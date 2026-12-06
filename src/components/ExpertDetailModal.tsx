@@ -2,25 +2,46 @@ import React, { useState } from 'react';
 import {
   BadgeCheck,
   Flag,
+  Map as MapIcon,
   MapPin,
   MessageCircle,
+  MessageSquareText,
+  Navigation,
   Phone,
   Send,
   Star,
   X,
 } from 'lucide-react';
-import { BRAND_INFO, KINSHASA_COMMUNES } from '../data/kinshasaData.ts';
-import { api, buildWhatsAppLink } from '../lib/api.ts';
-import { MultiPrice } from '../lib/currency.tsx';
+import { BRAND_INFO } from '../data/kinshasaData.ts';
+import { api, getContactGoUrl } from '../lib/api.ts';
+import { MultiPrice, extractCdfFromLabel } from '../lib/currency.tsx';
+import {
+  estimateDrivingMinutes,
+  formatDistanceLabel,
+  formatDurationLabel,
+  getCommuneCoords,
+  getProviderCoords,
+  haversineDistanceKm,
+  type GeoPoint,
+} from '../lib/geo.ts';
 import type { ExpertProfile, Review, UserAccount } from '../types.ts';
+import { tx, useLanguage } from '../lib/i18n.tsx';
 import { ExpertAvatar, RealizationVisual } from './BrandVisuals.tsx';
+import { DrcLocationFields } from './DrcLocationFields.tsx';
 
 interface ExpertDetailModalProps {
   expert: ExpertProfile;
   reviews: Review[];
   currentUser: UserAccount | null;
+  userGps?: GeoPoint | null;
+  referenceCommune?: string;
   onClose: () => void;
   onRequireAuth: () => void;
+  onViewOnMap: (expert: ExpertProfile) => void;
+  onShowRoute: (expert: ExpertProfile) => void;
+  onStartConversation?: (expert: ExpertProfile) => void;
+  onOpenQuoteFlow?: (expert: ExpertProfile) => void;
+  onOpenSos?: (expert: ExpertProfile) => void;
   onQuoteCreated: () => void;
   onReviewCreated: (review: Review, updatedProvider: ExpertProfile) => void;
 }
@@ -29,16 +50,25 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
   expert,
   reviews,
   currentUser,
+  userGps,
+  referenceCommune,
   onClose,
   onRequireAuth,
+  onViewOnMap,
+  onShowRoute,
+  onStartConversation,
+  onOpenQuoteFlow,
+  onOpenSos,
   onQuoteCreated,
   onReviewCreated,
 }) => {
+  const { lang } = useLanguage();
   const expertReviews = reviews.filter((r) => r.providerId === expert.id && !r.hidden);
   const [activePanel, setActivePanel] = useState<'profile' | 'quote' | 'review' | 'report'>('profile');
 
   // Formulaire Demande de Devis
   const [service, setService] = useState(expert.profession);
+  const [province, setProvince] = useState(currentUser?.province || expert.province || 'Kinshasa');
   const [commune, setCommune] = useState(currentUser?.commune || expert.commune);
   const [address, setAddress] = useState('');
   const [details, setDetails] = useState('');
@@ -74,6 +104,7 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
       await api.createQuote({
         providerId: expert.id,
         service,
+        province,
         commune,
         address,
         details,
@@ -82,11 +113,21 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
         photoName,
       });
       setQuoteMessage(
-        `Votre demande de devis a été transmise à ${expert.name}. Vous pouvez aussi poursuivre directement sur WhatsApp (${BRAND_INFO.phoneDisplay}).`
+        tx(
+          lang,
+          `Votre demande de devis a été transmise à ${expert.name}. Vous pouvez aussi poursuivre directement sur WhatsApp (${BRAND_INFO.phoneDisplay}).`,
+          `Senga na yo ya ntalo etindami epai ya ${expert.name}. Okoki mpe kokoba mbala moko na WhatsApp (${BRAND_INFO.phoneDisplay}).`,
+          `Your quote request has been sent to ${expert.name}. You can also continue directly on WhatsApp (${BRAND_INFO.phoneDisplay}).`,
+          `Ombi lako la bei limetumwa kwa ${expert.name}. Unaweza pia kuendelea moja kwa moja kwenye WhatsApp (${BRAND_INFO.phoneDisplay}).`
+        )
       );
       onQuoteCreated();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Impossible d’envoyer la demande.');
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : tx(lang, 'Impossible d’envoyer la demande.', 'Ekoki kotinda senga te.', 'Unable to send request.', 'Haiwezekani kutuma ombi.')
+      );
     } finally {
       setQuoteLoading(false);
     }
@@ -106,7 +147,17 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
       setComment('');
       setActivePanel('profile');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Erreur lors de la publication de l’avis.');
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : tx(
+              lang,
+              'Erreur lors de la publication de l’avis.',
+              'Libunga ntango ya kobimisa makanisi.',
+              'Error publishing review.',
+              'Hitilafu wakati wa kuchapisha maoni.'
+            )
+      );
     } finally {
       setReviewLoading(false);
     }
@@ -120,17 +171,32 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
         targetType: reportTarget.type,
         targetId: reportTarget.id,
         providerId: expert.id,
+        reportedUserId: expert.userId,
         reason: reportReason,
       });
       setReportDone(true);
       setReportReason('');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Erreur lors du signalement.');
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : tx(lang, 'Erreur lors du signalement.', 'Libunga ntango ya kotinda liyebisi.', 'Error while reporting.', 'Hitilafu wakati wa kuripoti.')
+      );
     }
   };
 
-  const waQuoteHref = buildWhatsAppLink(
-    `Bonjour NAYOpro, je demande un devis gratuit pour ${expert.name} (${expert.profession} à ${expert.commune}). Service : ${service}. Commune : ${commune}.`
+  const waQuoteHref = getContactGoUrl(
+    'provider',
+    expert.id,
+    'whatsapp',
+    tx(
+      lang,
+      `Bonjour ${expert.name} (via NAYOpro), je demande un devis gratuit pour ${expert.profession} à ${commune}. Service : ${service}.`,
+      `Mbote ${expert.name} (na nzela ya NAYOpro), nazali kosenga ntalo ofele mpo na ${expert.profession} na ${commune}. Mosala : ${service}.`,
+      `Hello ${expert.name} (via NAYOpro), I am requesting a free quote for ${expert.profession} in ${commune}. Service: ${service}.`,
+      `Habari ${expert.name} (kupitia NAYOpro), ninaomba makadirio ya bure kwa ${expert.profession} katika ${commune}. Huduma: ${service}.`
+    ),
+    'expert_detail'
   );
 
   return (
@@ -140,14 +206,18 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-[#0A2A5E] text-white">
           <div className="min-w-0">
             <p className="text-xs text-[#00C2A8] font-semibold">
-              {expert.accountType === 'ENTREPRISE' ? 'Entreprise NAYOpro' : 'Expert NAYOpro'} · {expert.commune}
+              {expert.accountType === 'ENTREPRISE'
+                ? tx(lang, 'Entreprise NAYOpro', 'Kompani NAYOpro', 'NAYOpro Company', 'Kampuni ya NAYOpro')
+                : tx(lang, 'Expert NAYOpro', 'Moyebi NAYOpro', 'NAYOpro Expert', 'Mtaalamu wa NAYOpro')}{' '}
+              · {expert.province ? `${expert.province} · ` : ''}
+              {expert.commune}
             </p>
             <h2 className="font-display font-bold text-lg truncate">{expert.name}</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Fermer la fiche"
+            aria-label={tx(lang, 'Fermer la fiche', 'Kanga lokasa', 'Close profile', 'Funga wasifu')}
             className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center shrink-0"
           >
             <X className="w-5 h-5" />
@@ -164,15 +234,27 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
                 <span className="inline-flex items-center gap-1">
                   <MapPin className="w-3.5 h-3.5 text-[#00C2A8]" />
-                  Zones : {expert.zones.join(', ')}
+                  {expert.province ? `${expert.province} · ` : ''}
+                  {expert.quartier
+                    ? `${expert.commune} · ${tx(lang, 'Quartier', 'Kartie', 'Neighborhood', 'Mtaa')} ${expert.quartier}`
+                    : expert.commune}
+                </span>
+                <span className="px-2 py-0.5 rounded-md bg-[#00C2A8]/15 text-[#0A2A5E] font-mono-num font-bold text-[11px]">
+                  {(() => {
+                    const origin = userGps || getCommuneCoords(referenceCommune || currentUser?.commune || 'Gombe', currentUser?.province || 'Kinshasa');
+                    const km = haversineDistanceKm(origin, getProviderCoords(expert));
+                    return `${formatDistanceLabel(km)} · ~${formatDurationLabel(estimateDrivingMinutes(km))}`;
+                  })()}
                 </span>
                 <span className="inline-flex items-center gap-1 font-semibold text-slate-900 font-mono-num">
                   <Star className="w-3.5 h-3.5 fill-[#FFC107] text-[#FFC107]" />
-                  {expert.rating > 0 ? `${expert.rating.toFixed(1)} (${expert.reviewCount} avis)` : 'Nouvel expert'}
+                  {expert.rating > 0
+                    ? `${expert.rating.toFixed(1)} (${expert.reviewCount} ${tx(lang, 'avis', 'makanisi', 'reviews', 'maoni')})`
+                    : tx(lang, 'Nouvel expert', 'Moyebi ya sika', 'New expert', 'Mtaalamu mpya')}
                 </span>
               </div>
 
-              <div className="mt-2.5 flex flex-wrap items-center gap-3 text-xs">
+              <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
                 <span
                   className={`font-semibold px-2.5 py-1 rounded-lg ${
                     expert.availability === 'Disponible'
@@ -180,18 +262,72 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
                       : 'bg-amber-100 text-amber-900'
                   }`}
                 >
-                  Statut : {expert.availability}
+                  {tx(lang, 'Statut :', 'Ezaleli :', 'Status:', 'Hali:')}{' '}
+                  {expert.availability === 'Disponible'
+                    ? tx(lang, 'Disponible', 'Azali', 'Available', 'Anapatikana')
+                    : expert.availability === 'Occupé'
+                      ? tx(lang, 'Occupé', 'Na mosala', 'Busy', 'Ana shughuli')
+                      : expert.availability}
                 </span>
-                {expert.priceCdf ? (
-                  <MultiPrice amountCdf={expert.priceCdf} inline size="xs" />
-                ) : (
-                  <span className="font-mono-num font-bold text-[#0A2A5E]">{expert.priceLabel}</span>
-                )}
-                {expert.verified && (
-                  <span className="inline-flex items-center gap-1 font-semibold text-[#0A2A5E]">
+                {(() => {
+                  const effectivePriceCdf =
+                    expert.priceCdf && expert.priceCdf > 0
+                      ? expert.priceCdf
+                      : extractCdfFromLabel(expert.priceLabel);
+                  return effectivePriceCdf ? (
+                    <MultiPrice amountCdf={effectivePriceCdf} inline size="xs" />
+                  ) : (
+                    <span className="font-mono-num font-bold text-[#0A2A5E]">{expert.priceLabel}</span>
+                  );
+                })()}
+                {(expert.verificationTier === 'VERIFIE' || expert.verified) ? (
+                  <span className="inline-flex items-center gap-1 font-extrabold text-[#0A2A5E] bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
                     <BadgeCheck className="w-4 h-4 text-[#00C2A8]" />
-                    Trust Passport Vérifié
+                    {tx(lang, 'EXPERT VÉRIFIÉ ✓', 'MOYEBI ANDIMAMI ✓', 'VERIFIED EXPERT ✓', 'MTAALAMU ALIYETHIBITISHWA ✓')}
                   </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 font-bold text-amber-900 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
+                    {tx(lang, 'NOUVEAU - À VÉRIFIER', 'YA SIKA - YA KOTALA', 'NEW - TO VERIFY', 'MPYA - YA KUHAKIKISHA')}
+                  </span>
+                )}
+              </div>
+
+              <div className="mt-3 flex flex-wrap gap-2">
+                {onOpenQuoteFlow && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenQuoteFlow(expert)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#00C2A8] text-[#071A3E] hover:bg-[#00d4b7] text-xs font-extrabold"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    {tx(lang, 'Devis Rapide 4 Étapes', 'Ntalo Mbangu Etape 4', 'Quick 4-Step Quote', 'Makadirio ya Haraka Hatua 4')}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onViewOnMap(expert)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-slate-50 hover:border-[#00C2A8] text-xs font-bold text-[#0A2A5E]"
+                >
+                  <MapIcon className="w-3.5 h-3.5 text-[#00C2A8]" />
+                  {tx(lang, 'Voir sur Map (NAYOpro)', 'Tala na Karte (NAYOpro)', 'View on Map (NAYOpro)', 'Ona kwenye Ramani (NAYOpro)')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onShowRoute(expert)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0A2A5E] text-white hover:bg-[#0D3678] text-xs font-bold"
+                >
+                  <Navigation className="w-3.5 h-3.5 text-[#FFC107]" />
+                  {tx(lang, 'Itinéraire sur la carte', 'Nzela na karte', 'Directions on map', 'Maelekezo kwenye ramani')}
+                </button>
+                {onOpenSos && currentUser && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenSos(expert)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-600 text-white hover:bg-red-700 text-xs font-extrabold"
+                  >
+                    <Flag className="w-3.5 h-3.5" />
+                    SOS
+                  </button>
                 )}
               </div>
             </div>
@@ -209,19 +345,23 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
                 activePanel === 'profile' ? 'bg-[#0A2A5E] text-white' : 'bg-slate-100 text-slate-700'
               }`}
             >
-              Profil &amp; Réalisations
+              {tx(lang, 'Profil & Réalisations', 'Kombo & Misala', 'Profile & Portfolio', 'Wasifu & Kazi')}
             </button>
             <button
               type="button"
               onClick={() => {
-                setActivePanel('quote');
-                setErrorMsg(null);
+                if (onOpenQuoteFlow) {
+                  onOpenQuoteFlow(expert);
+                } else {
+                  setActivePanel('quote');
+                  setErrorMsg(null);
+                }
               }}
               className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap ${
                 activePanel === 'quote' ? 'bg-[#00C2A8] text-[#0A2A5E]' : 'bg-slate-100 text-slate-700'
               }`}
             >
-              Formulaire Devis Gratuit
+              {tx(lang, 'Devis Gratuit', 'Ntalo Ofele', 'Free Quote', 'Makadirio ya Bure')}
             </button>
             <button
               type="button"
@@ -233,7 +373,7 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
                 activePanel === 'review' ? 'bg-[#FFC107] text-[#0A2A5E]' : 'bg-slate-100 text-slate-700'
               }`}
             >
-              Laisser un Avis
+              {tx(lang, 'Laisser un Avis', 'Tika Makanisi', 'Leave a Review', 'Acha Maoni')}
             </button>
             <button
               type="button"
@@ -246,7 +386,7 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
                 activePanel === 'report' ? 'bg-red-600 text-white' : 'bg-slate-100 text-slate-600'
               }`}
             >
-              Signaler
+              {tx(lang, 'Signaler', 'Yebisa', 'Report', 'Ripoti')}
             </button>
           </div>
 
@@ -255,13 +395,17 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
           {activePanel === 'profile' && (
             <div className="space-y-5">
               <div>
-                <h3 className="font-display font-bold text-sm text-[#0A2A5E] mb-1.5">Présentation</h3>
+                <h3 className="font-display font-bold text-sm text-[#0A2A5E] mb-1.5">
+                  {tx(lang, 'Présentation', 'Bolimboli', 'About', 'Maelezo')}
+                </h3>
                 <p className="text-sm text-slate-700 leading-relaxed">{expert.description}</p>
               </div>
 
               {expert.commercialOffers && expert.commercialOffers.length > 0 && (
                 <div>
-                  <h3 className="font-display font-bold text-sm text-[#0A2A5E] mb-2">Offres Commerciales</h3>
+                  <h3 className="font-display font-bold text-sm text-[#0A2A5E] mb-2">
+                    {tx(lang, 'Offres Commerciales', 'Misala ya Mombongo', 'Commercial Offers', 'Ofa za Kibiashara')}
+                  </h3>
                   <ul className="space-y-2">
                     {expert.commercialOffers.map((offer, i) => (
                       <li key={i} className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-3">
@@ -272,10 +416,45 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
                 </div>
               )}
 
+              {expert.workPhotos && expert.workPhotos.length > 0 && (
+                <div>
+                  <h3 className="font-display font-bold text-sm text-[#0A2A5E] mb-2">
+                    {tx(
+                      lang,
+                      'Photos de travaux vérifiés',
+                      'Bafoto ya misala endimami',
+                      'Verified work photos',
+                      'Picha za kazi zilizothibitishwa'
+                    )}{' '}
+                    ({expert.workPhotos.length})
+                  </h3>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    {expert.workPhotos.map((src, i) => (
+                      <img
+                        key={i}
+                        src={src}
+                        alt={`${tx(lang, 'Travail', 'Mosala', 'Work', 'Kazi')} ${i + 1}`}
+                        className="w-full h-28 object-cover rounded-xl border border-slate-200"
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div>
-                <h3 className="font-display font-bold text-sm text-[#0A2A5E] mb-2">Réalisations à Kinshasa</h3>
+                <h3 className="font-display font-bold text-sm text-[#0A2A5E] mb-2">
+                  {tx(lang, 'Réalisations', 'Misala esalamaki', 'Completed Projects', 'Kazi Zilizokamilika')}
+                </h3>
                 {expert.realizations.length === 0 ? (
-                  <p className="text-xs text-slate-500">Aucune réalisation ajoutée pour le moment.</p>
+                  <p className="text-xs text-slate-500">
+                    {tx(
+                      lang,
+                      'Aucune réalisation ajoutée pour le moment.',
+                      'Mosala moko ebakisami naino te.',
+                      'No projects added yet.',
+                      'Hakuna kazi zilizoongezwa bado.'
+                    )}
+                  </p>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     {expert.realizations.map((real) => (
@@ -287,10 +466,18 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
 
               <div>
                 <h3 className="font-display font-bold text-sm text-[#0A2A5E] mb-2">
-                  Avis Clients ({expertReviews.length})
+                  {tx(lang, 'Avis Clients', 'Makanisi ya Basombi', 'Client Reviews', 'Maoni ya Wateja')} ({expertReviews.length})
                 </h3>
                 {expertReviews.length === 0 ? (
-                  <p className="text-xs text-slate-500">Aucun avis pour l’instant. Soyez le premier à noter cet expert.</p>
+                  <p className="text-xs text-slate-500">
+                    {tx(
+                      lang,
+                      'Aucun avis pour l’instant. Soyez le premier à noter cet expert.',
+                      'Makanisi ezali te sikoyo. Zala moto ya liboso kopesa motuya na moyebi oyo.',
+                      'No reviews yet. Be the first to rate this expert.',
+                      'Hakuna maoni bado. Kuwa wa kwanza kumtathmini mtaalamu huyu.'
+                    )}
+                  </p>
                 ) : (
                   <div className="space-y-2.5">
                     {expertReviews.map((rev) => (
@@ -308,7 +495,7 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
                                 setReportTarget({ type: 'review', id: rev.id });
                                 setActivePanel('report');
                               }}
-                              title="Signaler cet avis"
+                              title={tx(lang, 'Signaler cet avis', 'Yebisa makanisi oyo', 'Report this review', 'Ripoti maoni haya')}
                               className="text-slate-400 hover:text-red-600 p-1"
                             >
                               <Flag className="w-3.5 h-3.5" />
@@ -326,7 +513,9 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
 
           {activePanel === 'quote' && (
             <form onSubmit={handleQuoteSubmit} className="space-y-3.5">
-              <h3 className="font-display font-bold text-base text-[#0A2A5E]">Demande de Devis Gratuit</h3>
+              <h3 className="font-display font-bold text-base text-[#0A2A5E]">
+                {tx(lang, 'Demande de Devis Gratuit', 'Senga Ntalo Ofele', 'Free Quote Request', 'Ombi la Makadirio ya Bure')}
+              </h3>
               {quoteMessage ? (
                 <div className="p-4 rounded-2xl bg-[#00C2A8]/15 border border-[#00C2A8]/30 space-y-3">
                   <p className="text-sm font-semibold text-[#0A2A5E]">{quoteMessage}</p>
@@ -337,65 +526,76 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
                     className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0A2A5E] text-white text-xs font-bold"
                   >
                     <MessageCircle className="w-4 h-4 text-[#00C2A8]" />
-                    Continuer sur WhatsApp ({BRAND_INFO.phoneDisplay})
+                    {tx(lang, 'Continuer sur WhatsApp', 'Koba na WhatsApp', 'Continue on WhatsApp', 'Endelea kwenye WhatsApp')}{' '}
+                    ({BRAND_INFO.phoneDisplay})
                   </a>
                 </div>
               ) : (
                 <>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Service demandé</label>
-                      <input
-                        type="text"
-                        required
-                        value={service}
-                        onChange={(e) => setService(e.target.value)}
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Commune</label>
-                      <select
-                        value={commune}
-                        onChange={(e) => setCommune(e.target.value)}
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
-                      >
-                        {KINSHASA_COMMUNES.map((c) => (
-                          <option key={c} value={c}>
-                            {c}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {tx(lang, 'Service demandé', 'Mosala osengi', 'Requested Service', 'Huduma Unayohitaji')}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={service}
+                      onChange={(e) => setService(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                    />
                   </div>
+                  <DrcLocationFields
+                    province={province}
+                    commune={commune}
+                    onChangeProvince={setProvince}
+                    onChangeCommune={setCommune}
+                  />
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Adresse / Point de repère</label>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {tx(lang, 'Adresse / Point de repère', 'Adresi / Esika ya elembo', 'Address / Landmark', 'Anwani / Alama ya Eneo')}
+                    </label>
                     <input
                       type="text"
                       required
                       value={address}
                       onChange={(e) => setAddress(e.target.value)}
-                      placeholder="Ex. Avenue Libération, réf. arrêt..."
+                      placeholder={tx(
+                        lang,
+                        'Ex. Avenue Libération, réf. arrêt...',
+                        'Ndakisa: Avenue Libération, pene na arrêt...',
+                        'E.g. Libération Avenue, near stop...',
+                        'Mfano: Mtaa wa Libération, karibu na kituo...'
+                      )}
                       className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Détails du besoin</label>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {tx(lang, 'Détails du besoin', 'Bolimboli ya bosenga', 'Request details', 'Maelezo ya hitaji')}
+                    </label>
                     <textarea
                       rows={3}
                       required
                       value={details}
                       onChange={(e) => setDetails(e.target.value)}
-                      placeholder="Décrivez les travaux ou la prestation attendue..."
+                      placeholder={tx(
+                        lang,
+                        'Décrivez les travaux ou la prestation attendue...',
+                        'Limbola mosala oyo olingi esalama...',
+                        'Describe the work or service expected...',
+                        'Eleza kazi au huduma inayotarajiwa...'
+                      )}
                       className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                     />
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Date souhaitée</label>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {tx(lang, 'Date souhaitée', 'Mokolo olingi', 'Preferred date', 'Tarehe inayotarajiwa')}
+                      </label>
                       <input
                         type="date"
                         value={desiredDate}
@@ -404,17 +604,21 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Budget estimé (CDF)</label>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {tx(lang, 'Budget estimé (CDF)', 'Mbongo oyebisi (CDF)', 'Estimated budget (CDF)', 'Bajeti inayokadiriwa (CDF)')}
+                      </label>
                       <input
                         type="text"
                         value={budgetCdf}
                         onChange={(e) => setBudgetCdf(e.target.value)}
-                        placeholder="Ex. 100 000 CDF"
+                        placeholder={tx(lang, 'Ex. 100 000 CDF', 'Ndakisa: 100 000 CDF', 'E.g. 100,000 CDF', 'Mfano: 100,000 CDF')}
                         className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Photo (facultative)</label>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {tx(lang, 'Photo (facultative)', 'Foto (soki olingi)', 'Photo (optional)', 'Picha (hiari)')}
+                      </label>
                       <input
                         type="file"
                         accept="image/*"
@@ -431,10 +635,22 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
                   >
                     <Send className="w-4 h-4 text-[#00C2A8]" />
                     {quoteLoading
-                      ? 'Envoi en cours...'
+                      ? tx(lang, 'Envoi en cours...', 'Ezali kotinda...', 'Sending...', 'Inatuma...')
                       : currentUser
-                        ? 'Envoyer la Demande au Prestataire Actif'
-                        : 'Se connecter gratuitement pour envoyer'}
+                        ? tx(
+                            lang,
+                            'Envoyer la Demande au Prestataire Actif',
+                            'Tinda Senga epai ya Mosali oyo azali',
+                            'Send Request to Active Provider',
+                            'Tuma Ombi kwa Mtoa Huduma Aliye Hai'
+                          )
+                        : tx(
+                            lang,
+                            'Se connecter gratuitement pour envoyer',
+                            'Kota ofele mpo na kotinda',
+                            'Sign in for free to send',
+                            'Ingia bure ili kutuma'
+                          )}
                   </button>
                 </>
               )}
@@ -443,7 +659,9 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
 
           {activePanel === 'review' && (
             <form onSubmit={handleReviewSubmit} className="space-y-4">
-              <h3 className="font-display font-bold text-base text-[#0A2A5E]">Noter cet expert (1 à 5 étoiles)</h3>
+              <h3 className="font-display font-bold text-base text-[#0A2A5E]">
+                {tx(lang, 'Noter cet expert (1 à 5 étoiles)', 'Pesa moyebi oyo minzoto (1 tii 5)', 'Rate this expert (1 to 5 stars)', 'Mpe mtaalamu huyu nyota (1 hadi 5)')}
+              </h3>
               <div className="flex items-center gap-2">
                 {[1, 2, 3, 4, 5].map((n) => (
                   <button
@@ -451,7 +669,7 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
                     type="button"
                     onClick={() => setRating(n)}
                     className="p-2 rounded-xl border border-slate-200 hover:border-[#FFC107]"
-                    aria-label={`${n} étoile(s)`}
+                    aria-label={`${n} ${tx(lang, 'étoile(s)', 'monzoto', 'star(s)', 'nyota')}`}
                   >
                     <Star className={`w-6 h-6 ${n <= rating ? 'fill-[#FFC107] text-[#FFC107]' : 'text-slate-300'}`} />
                   </button>
@@ -463,7 +681,13 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
                 required
                 value={comment}
                 onChange={(e) => setComment(e.target.value)}
-                placeholder="Partagez votre expérience avec cet expert à Kinshasa..."
+                placeholder={tx(
+                  lang,
+                  'Partagez votre expérience avec cet expert à Kinshasa...',
+                  'Kabola makambo omonaki na moyebi oyo na Kinshasa...',
+                  'Share your experience with this expert in Kinshasa...',
+                  'Shiriki uzoefu wako na mtaalamu huyu mjini Kinshasa...'
+                )}
                 className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
               />
               <button
@@ -471,7 +695,11 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
                 disabled={reviewLoading}
                 className="w-full min-h-[46px] rounded-xl bg-[#0A2A5E] text-white text-sm font-bold"
               >
-                {reviewLoading ? 'Publication...' : currentUser ? 'Publier mon avis' : 'Connectez-vous pour noter'}
+                {reviewLoading
+                  ? tx(lang, 'Publication...', 'Ezali kobimisa...', 'Publishing...', 'Inachapisha...')
+                  : currentUser
+                    ? tx(lang, 'Publier mon avis', 'Bimisa makanisi na ngai', 'Publish my review', 'Chapisha maoni yangu')
+                    : tx(lang, 'Connectez-vous pour noter', 'Kota mpo na kopesa motuya', 'Sign in to rate', 'Ingia ili kukadiria')}
               </button>
             </form>
           )}
@@ -479,11 +707,19 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
           {activePanel === 'report' && (
             <form onSubmit={handleReportSubmit} className="space-y-4">
               <h3 className="font-display font-bold text-base text-red-700">
-                Signaler {reportTarget.type === 'review' ? 'un avis abusif' : 'un problème avec ce profil'}
+                {reportTarget.type === 'review'
+                  ? tx(lang, 'Signaler un avis abusif', 'Yebisa makanisi ya mabe', 'Report an abusive review', 'Ripoti maoni yasiyofaa')
+                  : tx(lang, 'Signaler un problème avec ce profil', 'Yebisa likambo na kombo oyo', 'Report an issue with this profile', 'Ripoti tatizo kuhusu wasifu huu')}
               </h3>
               {reportDone ? (
                 <div className="p-3.5 rounded-xl bg-emerald-50 text-emerald-800 text-xs font-semibold">
-                  Signalement transmis à l’administrateur NAYOpro. Merci de votre vigilance.
+                  {tx(
+                    lang,
+                    'Signalement transmis à l’administrateur NAYOpro. Merci de votre vigilance.',
+                    'Liyebisi etindami epai ya mokambi ya NAYOpro. Matondi mpo na bokebi na yo.',
+                    'Report sent to the NAYOpro administrator. Thank you for your vigilance.',
+                    'Ripoti imetumwa kwa msimamizi wa NAYOpro. Asante kwa umakini wako.'
+                  )}
                 </div>
               ) : (
                 <>
@@ -492,14 +728,20 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
                     required
                     value={reportReason}
                     onChange={(e) => setReportReason(e.target.value)}
-                    placeholder="Expliquez la raison du signalement..."
+                    placeholder={tx(
+                      lang,
+                      'Expliquez la raison du signalement...',
+                      'Limbola ntina ya liyebisi...',
+                      'Explain the reason for the report...',
+                      'Eleza sababu ya ripoti...'
+                    )}
                     className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
                   />
                   <button
                     type="submit"
                     className="w-full min-h-[44px] rounded-xl bg-red-600 text-white text-sm font-bold"
                   >
-                    Envoyer le signalement à l’Admin
+                    {tx(lang, 'Envoyer le signalement à l’Admin', 'Tinda liyebisi epai ya Admin', 'Send report to Admin', 'Tuma ripoti kwa Msimamizi')}
                   </button>
                 </>
               )}
@@ -508,22 +750,32 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
         </div>
 
         {/* Barre d'actions directe bas de fiche */}
-        <div className="p-4 border-t border-slate-200 bg-slate-50 grid grid-cols-2 gap-3">
+        <div className="p-4 border-t border-slate-200 bg-slate-50 grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+          {onStartConversation && (
+            <button
+              type="button"
+              onClick={() => onStartConversation(expert)}
+              className="col-span-2 sm:col-span-1 min-h-[46px] rounded-xl bg-[#FFC107] text-[#0A2A5E] font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 hover:bg-[#ffca2c] transition-colors"
+            >
+              <MessageSquareText className="w-4 h-4" />
+              {tx(lang, 'Message Direct', 'Sango Mbala Moko', 'Direct Message', 'Ujumbe wa Moja kwa Moja')}
+            </button>
+          )}
           <a
             href={waQuoteHref}
             target="_blank"
             rel="noopener noreferrer"
-            className="min-h-[46px] rounded-xl bg-[#00C2A8] text-[#0A2A5E] font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 hover:bg-[#00d4b7] transition-colors"
+            className="min-h-[46px] rounded-xl bg-[#00C2A8] text-[#0A2A5E] font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 hover:bg-[#00d4b7] transition-colors"
           >
             <MessageCircle className="w-4 h-4" />
-            Demander un Devis Gratuit
+            {tx(lang, 'WhatsApp Devis', 'WhatsApp Ntalo', 'WhatsApp Quote', 'WhatsApp Makadirio')}
           </a>
           <a
-            href={`tel:${expert.phone.replace(/\s+/g, '')}`}
-            className="min-h-[46px] rounded-xl bg-[#0A2A5E] text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 hover:bg-[#0D3678] transition-colors"
+            href={getContactGoUrl('provider', expert.id, 'tel', undefined, 'expert_detail')}
+            className="min-h-[46px] rounded-xl bg-[#0A2A5E] text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 hover:bg-[#0D3678] transition-colors"
           >
             <Phone className="w-4 h-4 text-[#FFC107]" />
-            Appeler
+            {tx(lang, 'Appeler', 'Benga', 'Call', 'Piga Simu')}
           </a>
         </div>
       </div>

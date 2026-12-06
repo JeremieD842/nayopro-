@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
 
+const CLIENT_VERSION_KEY = 'nayopro_client_version';
+const TARGET_CLIENT_VERSION = 'v2 - 1 minute veille';
+
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
@@ -11,8 +14,49 @@ export function usePWAInstall() {
   const [isIOS, setIsIOS] = useState(false);
 
   useEffect(() => {
+    let reloading = false;
+    const onControllerChange = () => {
+      if (reloading) return;
+      reloading = true;
+      window.location.reload();
+    };
+
+    try {
+      const prevVersion = window.localStorage.getItem(CLIENT_VERSION_KEY);
+      if (prevVersion !== TARGET_CLIENT_VERSION) {
+        window.localStorage.setItem(CLIENT_VERSION_KEY, TARGET_CLIENT_VERSION);
+        if ('caches' in window) {
+          caches.keys().then((keys) => {
+            keys.forEach((k) => {
+              void caches.delete(k);
+            });
+          }).catch(() => {});
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').catch(() => {});
+      navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
+      navigator.serviceWorker
+        .register('/sw.js', { updateViaCache: 'none' })
+        .then((reg) => {
+          reg.update().catch(() => {});
+          if (reg.waiting) {
+            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+          }
+          reg.addEventListener('updatefound', () => {
+            const installing = reg.installing;
+            if (!installing) return;
+            installing.addEventListener('statechange', () => {
+              if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+                installing.postMessage({ type: 'SKIP_WAITING' });
+              }
+            });
+          });
+        })
+        .catch(() => {});
     }
 
     const standalone =
@@ -35,21 +79,24 @@ export function usePWAInstall() {
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
     window.addEventListener('appinstalled', onInstalled);
     return () => {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+      }
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.removeEventListener('appinstalled', onInstalled);
     };
   }, []);
 
-  const install = async (): Promise<boolean> => {
-    if (!deferredPrompt) return false;
+  const install = async (): Promise<'accepted' | 'dismissed' | 'unavailable'> => {
+    if (!deferredPrompt) return 'unavailable';
     await deferredPrompt.prompt();
     const choice = await deferredPrompt.userChoice;
     if (choice.outcome === 'accepted') {
       setIsInstalled(true);
       setDeferredPrompt(null);
-      return true;
+      return 'accepted';
     }
-    return false;
+    return 'dismissed';
   };
 
   return {

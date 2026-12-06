@@ -1,8 +1,9 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   :root {
-    --nayo-navy: #0A2A5E;
+    --nayo-navy: #071A3E;
     --nayo-teal: #00C2A8;
     --nayo-gold: #FFC107;
   }
@@ -37,3 +38,44 @@
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+.leaflet-container {
+  z-index: 10;
+  font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+}
+
+@keyframes nayo-marquee {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-nayo-marquee {
+  display: flex;
+  width: max-content;
+  animation: nayo-marquee 26s linear infinite;
+}
+
+.animate-nayo-marquee:hover {
+  animation-play-state: paused;
+}
+
+@keyframes nayo-shake {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  20%, 60% {
+    transform: translateX(-6px);
+  }
+  40%, 80% {
+    transform: translateX(6px);
+  }
+}
+
+.nayo-field-error-shake {
+  animation: nayo-shake 0.38s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+

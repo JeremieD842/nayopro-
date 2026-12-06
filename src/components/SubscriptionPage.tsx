@@ -1,302 +1,1666 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  BadgeCheck,
   CheckCircle2,
   Clock,
+  Copy,
+  FileText,
   Mail,
   MessageCircle,
   Phone,
   ShieldAlert,
+  ShieldCheck,
   Smartphone,
   Upload,
+  X,
 } from 'lucide-react';
 import { BRAND_INFO } from '../data/kinshasaData.ts';
 import { api, buildWhatsAppLink } from '../lib/api.ts';
+import { formatSpaced, resolveSubscriptionConfig, useCurrency } from '../lib/currency.tsx';
 import {
-  MultiPrice,
-  formatPriceInCurrency,
-  getOperatorsForCurrency,
-  useCurrency,
-} from '../lib/currency.tsx';
-import type { CurrencyCode, ExpertProfile, PaymentOperator, SubscriptionConfig, UserAccount } from '../types.ts';
+  CATEGORY_CODES,
+  SUBSCRIPTION_CATEGORIES,
+  computeRemainingCountdown,
+  findCategoryForAmount,
+  formatDateTimeExactCongo,
+  getCategoryPriceForProfile,
+  matchesOfficialRecipient,
+  normalizeRefKey,
+  resolvePaymentNumbers,
+  sanitizePaymentNumbers,
+  validateOperatorReferenceFormat,
+} from '../lib/currencyMath.ts';
+import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/formValidation.ts';
+import { CONDITIONS_ARTICLES, tx, useLanguage } from '../lib/i18n.tsx';
+import { useActionLock, BusyLabel } from '../lib/useActionLock.ts';
+import { compressImageFile } from '../lib/v5Assets.ts';
+import { MAX_PHOTO_BYTES, MEDIA_UPLOAD_LIMIT_BANNER, PHOTO_ONLY_INPUT_ACCEPT } from '../lib/mediaUpload.ts';
+import {
+  checkReferenceUsedOnline,
+  createAbonnementOnline,
+  createBlockedAttemptOnline,
+} from '../lib/firestoreSync.ts';
+import type {
+  AccountCategory,
+  AppLanguage,
+  AppSettingsConfig,
+  ExpertProfile,
+  OcrPaymentExtraction,
+  PaymentNumberEntry,
+  PaymentOperator,
+  SubscriptionCategoryCode,
+  SubscriptionConfig,
+  SubscriptionPayment,
+  TriageColor,
+  UserAccount,
+} from '../types.ts';
+import { MatriculeCard } from './MatriculeCard.tsx';
 
 interface SubscriptionPageProps {
   currentUser: UserAccount | null;
   currentProvider: ExpertProfile | null;
   subscriptionConfig: SubscriptionConfig;
+  appSettings?: AppSettingsConfig | null;
+  paymentNumbers?: PaymentNumberEntry[];
   onProofSubmitted: (updatedProvider: ExpertProfile) => void;
   onGoToProfile: () => void;
+}
+
+const SEVEN_DAYS_MS = 7 * 86400 * 1000;
+
+async function computeFileSha256(file: File): Promise<string> {
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const buffer = await file.arrayBuffer();
+    const hashBuffer = await crypto.subtle.digest('SHA-256', buffer);
+    return Array.from(new Uint8Array(hashBuffer))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  return `${file.name}-${file.size}-${file.lastModified}`;
+}
+
+function verifyImageDimensions(dataUrl: string): Promise<{ width: number; height: number }> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
+    img.onerror = () => reject(new Error('Image illisible'));
+    img.src = dataUrl;
+  });
 }
 
 export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
   currentUser,
   currentProvider,
   subscriptionConfig,
+  appSettings,
+  paymentNumbers,
   onProofSubmitted,
   onGoToProfile,
 }) => {
-  const { currency: globalCurrency, rates } = useCurrency();
-  const [payCurrency, setPayCurrency] = useState<CurrencyCode>(globalCurrency);
-  const [operator, setOperator] = useState<PaymentOperator>(getOperatorsForCurrency(globalCurrency)[0]);
+  const { lang, setLang } = useLanguage();
+  const { rates } = useCurrency();
+  const resolvedCfg = useMemo(
+    () => resolveSubscriptionConfig(subscriptionConfig, appSettings),
+    [subscriptionConfig, appSettings]
+  );
+  const activeNumbers = useMemo(
+    () =>
+      paymentNumbers && paymentNumbers.length > 0
+        ? sanitizePaymentNumbers(paymentNumbers)
+        : resolvePaymentNumbers(resolvedCfg, appSettings),
+    [paymentNumbers, resolvedCfg, appSettings]
+  );
+
+  const effAccountCategory: AccountCategory = (currentProvider?.accountCategory ||
+    (currentUser?.role === 'ENTREPRISE' ? 'ENTREPRISE' : 'EXPERT')) as AccountCategory;
+
+  const [selectedCategoryCode, setSelectedCategoryCode] = useState<SubscriptionCategoryCode>('C');
+  const catMeta = SUBSCRIPTION_CATEGORIES[selectedCategoryCode] || SUBSCRIPTION_CATEGORIES.C;
+
+  const expectedAmountCdf = useMemo(() => {
+    return getCategoryPriceForProfile(resolvedCfg, effAccountCategory, selectedCategoryCode, appSettings);
+  }, [resolvedCfg, effAccountCategory, selectedCategoryCode, appSettings]);
+
+  const [operator, setOperator] = useState<PaymentOperator>('M-Pesa');
+  const [paidAmountInput, setPaidAmountInput] = useState<string>(() => String(expectedAmountCdf));
+  const [payerPhone, setPayerPhone] = useState<string>(currentProvider?.phone || currentUser?.phone || '');
+  const [recipientPhone, setRecipientPhone] = useState<string>('');
+  const [recipientName, setRecipientName] = useState<string>('');
   const [transactionRef, setTransactionRef] = useState('');
   const [proofImageName, setProofImageName] = useState('');
   const [proofDataUrl, setProofDataUrl] = useState<string | undefined>(undefined);
+  const [proofHash, setProofHash] = useState<string>('');
+  const [proofFileModifiedAt, setProofFileModifiedAt] = useState<number | undefined>(undefined);
+  const [screenshotDims, setScreenshotDims] = useState<{ width: number; height: number } | null>(null);
+  const [analyzingCapture, setAnalyzingCapture] = useState(false);
+  const [ocrAnalysis, setOcrAnalysis] = useState<{
+    triageColor: TriageColor;
+    triageScore: number;
+    triageLabel: string;
+    ocrSummary: string;
+    ocrExtracted: OcrPaymentExtraction | null;
+    matchedPaiementRecuId: string | null;
+    redReasonCode: string | null;
+    redReasonDetail: string | null;
+  } | null>(null);
+  const [conditionsAccepted, setConditionsAccepted] = useState<boolean>(Boolean(currentUser?.conditionsAccepted));
+  const [showConditionsModal, setShowConditionsModal] = useState(false);
+  const [existingPayments, setExistingPayments] = useState<SubscriptionPayment[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [confirmationMsg, setConfirmationMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const { isLocked, runLocked } = useActionLock();
 
-  const handleSelectPayCurrency = (next: CurrencyCode) => {
-    setPayCurrency(next);
-    const ops = getOperatorsForCurrency(next);
-    if (!ops.includes(operator)) {
-      setOperator(ops[0]);
+  // Mismatch modal state (Point 9A)
+  const [mismatchSuggestion, setMismatchSuggestion] = useState<{
+    detectedCode: SubscriptionCategoryCode;
+    detectedLabel: string;
+    amountCdf: number;
+  } | null>(null);
+
+  const canPay = Boolean(currentUser && (currentUser.role === 'PRESTATAIRE' || currentUser.role === 'ENTREPRISE'));
+
+  // Update expected amount when category changes
+  useEffect(() => {
+    setPaidAmountInput(String(expectedAmountCdf));
+  }, [expectedAmountCdf]);
+
+  // Sync recipient phone and name with chosen operator
+  useEffect(() => {
+    const entry = activeNumbers.find(
+      (n) =>
+        n.enabled &&
+        n.phone.trim().length > 0 &&
+        n.operator === operator
+    );
+    if (entry) {
+      setRecipientPhone(entry.phone);
+      setRecipientName(entry.acceptedName);
+    } else if (operator === 'Orange Money') {
+      setRecipientPhone('+243 85 35 96 856');
+      setRecipientName('Jérémie DIMBELE Lukau');
+    } else if (operator === 'Airtel Money') {
+      setRecipientPhone('');
+      setRecipientName('');
+    } else {
+      setRecipientPhone('+243 82 13 38 794');
+      setRecipientName('GADI EZRA');
+    }
+  }, [operator, activeNumbers]);
+
+  useEffect(() => {
+    if (!canPay) return;
+    api
+      .getProviderDashboard()
+      .then((res) => {
+        setExistingPayments(res.payments || []);
+      })
+      .catch(() => {});
+  }, [canPay, currentUser?.id]);
+
+  const copyToClipboard = (text: string, key: string) => {
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(text).then(() => {
+        setCopiedKey(key);
+        setTimeout(() => setCopiedKey(null), 2500);
+      });
     }
   };
 
-  const availableOperators = getOperatorsForCurrency(payCurrency);
-  const formattedDue = formatPriceInCurrency(subscriptionConfig.monthlyPriceCdf, payCurrency, rates);
-
-  const handleFileChange = (file: File | null) => {
+  const handleFileChange = async (file: File | null) => {
     if (!file) return;
-    if (file.size > 1_800_000) {
-      setErrorMsg('L’image de preuve doit faire moins de 1,8 Mo.');
+    setErrorMsg(null);
+    if (file.size > MAX_PHOTO_BYTES) {
+      setErrorMsg(
+        tx(
+          lang,
+          `L'image de capture doit faire maximum 30 Mo (${MEDIA_UPLOAD_LIMIT_BANNER}).`,
+          `Fɔtɔ ya elembo esengeli kozala na nse ya 30 Mo (${MEDIA_UPLOAD_LIMIT_BANNER}).`,
+          `Screenshot image must be under 30 MB (${MEDIA_UPLOAD_LIMIT_BANNER}).`
+        )
+      );
       return;
     }
-    setProofImageName(file.name);
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setProofDataUrl(reader.result);
+
+    // Point 9D : Date de la capture <= 7 jours
+    const fileAgeMs = Date.now() - file.lastModified;
+    if (file.lastModified > 0 && fileAgeMs > SEVEN_DAYS_MS) {
+      const expiredMsg = tx(
+        lang,
+        'FACTURE EXPIRÉE : La capture date de plus de 7 jours. Envoyez un paiement récent.',
+        'FAKTIRE ESILI : Fɔtɔ eleki mikolo 7. Tinda lifuti ya sika.',
+        'EXPIRED RECEIPT: Screenshot is older than 7 days. Send a recent payment.'
+      );
+      setErrorMsg(expiredMsg);
+      setProofImageName('');
+      setProofDataUrl(undefined);
+      setProofHash('');
+      setProofFileModifiedAt(file.lastModified);
+      void createBlockedAttemptOnline({
+        id: `blk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        userId: currentUser?.id,
+        userName: currentProvider?.name || currentUser?.name || 'Membre',
+        userPhone: payerPhone,
+        accountCategory: effAccountCategory,
+        operator,
+        transactionRef: transactionRef.trim() || 'EXP-CAPTURE',
+        paidAmountCdf: Math.round(Number(paidAmountInput)) || expectedAmountCdf,
+        recipientPhone: recipientPhone.trim(),
+        reasonCode: 'EXPIRED_RECEIPT',
+        detail: expiredMsg,
+        createdAt: new Date().toISOString(),
+      }).catch(() => {});
+      return;
+    }
+
+    try {
+      const hash = await computeFileSha256(file);
+      const duplicateHash = existingPayments.some(
+        (p) => p.status !== 'Rejeté' && p.proofHash && p.proofHash === hash
+      );
+      if (duplicateHash) {
+        const dupMsg = tx(
+          lang,
+          'FACTURE DÉJÀ UTILISÉE : Cette capture a déjà été soumise sur NAYOpro.',
+          'FAKTIRE ESALELAMI KALA : Fɔtɔ oyo etindamaki kala na NAYOpro.',
+          'RECEIPT ALREADY USED: This screenshot was already submitted on NAYOpro.'
+        );
+        setErrorMsg(dupMsg);
+        setProofImageName('');
+        setProofDataUrl(undefined);
+        setProofHash('');
+        void createBlockedAttemptOnline({
+          id: `blk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          userId: currentUser?.id,
+          userName: currentProvider?.name || currentUser?.name || 'Membre',
+          userPhone: payerPhone,
+          accountCategory: effAccountCategory,
+          operator,
+          transactionRef: transactionRef.trim() || 'DUP-HASH',
+          paidAmountCdf: Math.round(Number(paidAmountInput)) || expectedAmountCdf,
+          recipientPhone: recipientPhone.trim(),
+          reasonCode: 'DUPLICATE_REF',
+          detail: dupMsg,
+          createdAt: new Date().toISOString(),
+        }).catch(() => {});
+        return;
       }
-    };
-    reader.readAsDataURL(file);
+
+      const compressed = await compressImageFile(file, 1200, 0.85);
+
+      // Point 9C : Vérifier intégrité (dimensions minimales de capture non rognée >= 220x220px)
+      const dims = await verifyImageDimensions(compressed);
+      if (dims.width < 220 || dims.height < 220) {
+        const incompleteMsg = tx(
+          lang,
+          'CAPTURE INCOMPLÈTE : L’image est rognée ou trop petite pour lire les détails du SMS.',
+          'FƆTƆ EKOKANI TE : Fɔtɔ ekatami to ezali moke mingi.',
+          'INCOMPLETE CAPTURE: Image is cropped or too small to read SMS details.'
+        );
+        setErrorMsg(incompleteMsg);
+        setProofImageName('');
+        setProofDataUrl(undefined);
+        setProofHash('');
+        void createBlockedAttemptOnline({
+          id: `blk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          userId: currentUser?.id,
+          userName: currentProvider?.name || currentUser?.name || 'Membre',
+          userPhone: payerPhone,
+          accountCategory: effAccountCategory,
+          operator,
+          transactionRef: transactionRef.trim() || 'INCOMPLETE',
+          paidAmountCdf: Math.round(Number(paidAmountInput)) || expectedAmountCdf,
+          recipientPhone: recipientPhone.trim(),
+          reasonCode: 'INCOMPLETE_CAPTURE',
+          detail: `${incompleteMsg} (${dims.width}x${dims.height}px)`,
+          createdAt: new Date().toISOString(),
+        }).catch(() => {});
+        return;
+      }
+
+      setProofImageName(file.name);
+      setProofDataUrl(compressed);
+      setProofHash(hash);
+      setProofFileModifiedAt(file.lastModified);
+      setScreenshotDims(dims);
+      setOcrAnalysis(null);
+      setFieldErrors((prev) => ({ ...prev, 'sub-proof-file': '' }));
+
+      // Section 19 : Analyse OCR & triage automatique en ~3 secondes (sans jamais auto-valider)
+      setAnalyzingCapture(true);
+      try {
+        const analysisRes = await api.analyzeSubscriptionCapture({
+          operator,
+          categoryCode: selectedCategoryCode,
+          paidAmountCdf: Math.round(Number(paidAmountInput)) || expectedAmountCdf,
+          recipientPhone: recipientPhone.trim(),
+          recipientName: recipientName.trim(),
+          transactionRef: transactionRef.trim(),
+          proofDataUrl: compressed,
+          proofHash: hash,
+          proofFileModifiedAt: file.lastModified,
+          screenshotWidth: dims.width,
+          screenshotHeight: dims.height,
+        });
+        setOcrAnalysis({
+          triageColor: analysisRes.triageColor,
+          triageScore: analysisRes.triageScore,
+          triageLabel: analysisRes.triageLabel,
+          ocrSummary: analysisRes.ocrSummary,
+          ocrExtracted: analysisRes.ocrExtracted,
+          matchedPaiementRecuId: analysisRes.matchedPaiementRecuId,
+          redReasonCode: analysisRes.redReasonCode,
+          redReasonDetail: analysisRes.redReasonDetail,
+        });
+        if (!transactionRef.trim() && analysisRes.ocrExtracted?.transactionRef) {
+          setTransactionRef(analysisRes.ocrExtracted.transactionRef);
+        }
+        if (analysisRes.categoryMismatch && analysisRes.categoryMismatch.detectedCode !== selectedCategoryCode) {
+          setMismatchSuggestion(analysisRes.categoryMismatch);
+        }
+        if (analysisRes.triageColor === 'ROUGE') {
+          const redMsg = analysisRes.redReasonDetail || analysisRes.triageLabel;
+          setErrorMsg(redMsg);
+          void createBlockedAttemptOnline({
+            id: `blk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            userId: currentUser?.id,
+            userName: currentProvider?.name || currentUser?.name || 'Membre',
+            userPhone: payerPhone,
+            accountCategory: effAccountCategory,
+            operator,
+            transactionRef: (transactionRef.trim() || analysisRes.ocrExtracted?.transactionRef || 'OCR-ROUGE').slice(0, 80),
+            paidAmountCdf: Math.round(Number(paidAmountInput)) || expectedAmountCdf,
+            recipientPhone: recipientPhone.trim(),
+            reasonCode: (analysisRes.redReasonCode as 'DUPLICATE_REF' | 'WRONG_RECIPIENT' | 'INCOMPLETE_CAPTURE' | 'EXPIRED_RECEIPT' | 'PIRACY_ATTEMPT' | 'INVALID_FORMAT' | 'WRONG_AMOUNT') || 'PIRACY_ATTEMPT',
+            detail: redMsg,
+            createdAt: new Date().toISOString(),
+          }).catch(() => {});
+        }
+      } catch {
+        // Repli silencieux : la vérification côté serveur à l'envoi reste active
+      } finally {
+        setAnalyzingCapture(false);
+      }
+    } catch {
+      setErrorMsg(
+        tx(
+          lang,
+          'Impossible de lire cette image. Vérifiez le format (JPG/PNG).',
+          'Ekoki kotanga fɔtɔ oyo te.',
+          'Unable to read this image.'
+        )
+      );
+    }
   };
+
+  // Point 9 : 4-Check Verification
+  const preValidationResult = useMemo(() => {
+    const cleanRef = transactionRef.trim();
+    const numericPaid = Math.round(Number(paidAmountInput));
+
+    // Duplicate check in existing payments
+    if (proofHash && existingPayments.some((p) => p.status !== 'Rejeté' && p.proofHash === proofHash)) {
+      return { ok: false as const, label: 'FACTURE DÉJÀ UTILISÉE' };
+    }
+    if (
+      cleanRef.length >= 4 &&
+      existingPayments.some((p) => p.status !== 'Rejeté' && normalizeRefKey(p.transactionRef) === normalizeRefKey(cleanRef))
+    ) {
+      return { ok: false as const, label: 'RÉFÉRENCE DÉJÀ UTILISÉE' };
+    }
+
+    // Expiry check
+    if (proofFileModifiedAt && Date.now() - proofFileModifiedAt > SEVEN_DAYS_MS) {
+      return { ok: false as const, label: 'FACTURE EXPIRÉE' };
+    }
+
+    // Reference format check (Point 8)
+    const refFormatCheck = validateOperatorReferenceFormat(operator, cleanRef);
+    if (cleanRef.length >= 4 && !refFormatCheck.valid) {
+      return {
+        ok: false as const,
+        label: `FORMAT RÉFÉRENCE INVALIDE (${operator === 'M-Pesa' ? 'Vodacom M-Pesa' : operator})`,
+      };
+    }
+
+    // Amount vs category check (Point 9A)
+    if (!Number.isFinite(numericPaid) || numericPaid <= 0) {
+      return { ok: false as const, label: 'MONTANT INCORRECT' };
+    }
+    if (numericPaid !== expectedAmountCdf) {
+      const detectedCat = findCategoryForAmount(resolvedCfg, effAccountCategory, numericPaid, appSettings);
+      if (detectedCat && detectedCat !== selectedCategoryCode) {
+        const meta = SUBSCRIPTION_CATEGORIES[detectedCat];
+        return {
+          ok: false as const,
+          label: `MONTANT CORRESPOND À CATÉGORIE ${detectedCat} (${meta.shortCode})`,
+          isCategoryMismatch: true,
+          detectedCat,
+        };
+      }
+      return {
+        ok: false as const,
+        label: `MONTANT INCORRECT, attendu ${formatSpaced(expectedAmountCdf)} CDF`,
+      };
+    }
+
+    if (!proofDataUrl) {
+      return {
+        ok: false as const,
+        label: tx(
+          lang,
+          "Capture d'écran obligatoire",
+          'Bakisa fɔtɔ ya lifuti (esengeli)',
+          'Payment screenshot required'
+        ),
+      };
+    }
+
+    if (payerPhone.replace(/\D/g, '').length < 8 || cleanRef.length < 4) {
+      return {
+        ok: false as const,
+        label: tx(
+          lang,
+          'Numéro et référence requis',
+          'Nimero mpe referansi esengeli',
+          'Phone and reference required'
+        ),
+      };
+    }
+
+    return {
+      ok: true as const,
+      label: `MONTANT CORRECT - Catégorie ${selectedCategoryCode} confirmée`,
+    };
+  }, [
+    appSettings,
+    effAccountCategory,
+    expectedAmountCdf,
+    existingPayments,
+    lang,
+    operator,
+    paidAmountInput,
+    payerPhone,
+    proofDataUrl,
+    proofFileModifiedAt,
+    proofHash,
+    resolvedCfg,
+    selectedCategoryCode,
+    transactionRef,
+  ]);
 
   const handleSubmitProof = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    setSubmitting(true);
-    try {
-      const res = await api.submitSubscriptionProof({
-        currency: payCurrency,
-        operator,
-        transactionRef,
-        proofImageName,
-        proofDataUrl,
-      });
-      setConfirmationMsg(res.message);
-      setTransactionRef('');
-      setProofImageName('');
-      setProofDataUrl(undefined);
-      onProofSubmitted(res.provider);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Erreur lors de l’envoi de la preuve.');
-    } finally {
-      setSubmitting(false);
+    const nextErrors: Record<string, string> = {};
+    let firstInvalidId = '';
+
+    const paidAmountCdf = Math.round(Number(paidAmountInput));
+    if (!Number.isFinite(paidAmountCdf) || paidAmountCdf <= 0) {
+      nextErrors['sub-paid-amount'] = tx(lang, 'Montant invalide.', 'Motango ezali malamu te.', 'Invalid amount.');
+      if (!firstInvalidId) firstInvalidId = 'sub-paid-amount';
     }
+
+    // Check category mismatch interactively (Point 9A)
+    if (paidAmountCdf !== expectedAmountCdf) {
+      const detectedCat = findCategoryForAmount(resolvedCfg, effAccountCategory, paidAmountCdf, appSettings);
+      if (detectedCat && detectedCat !== selectedCategoryCode) {
+        const meta = SUBSCRIPTION_CATEGORIES[detectedCat];
+        setMismatchSuggestion({
+          detectedCode: detectedCat,
+          detectedLabel: meta.shortCode,
+          amountCdf: paidAmountCdf,
+        });
+        return;
+      } else {
+        const msg = `MONTANT INCORRECT, attendu ${formatSpaced(expectedAmountCdf)} CDF pour Catégorie ${selectedCategoryCode}.`;
+        nextErrors['sub-paid-amount'] = msg;
+        if (!firstInvalidId) firstInvalidId = 'sub-paid-amount';
+      }
+    }
+
+    if (payerPhone.replace(/\D/g, '').length < 8) {
+      const msg = tx(lang, 'Entrez votre numéro Mobile Money.', 'Koma nimero ya solo ya Mobile Money.', 'Enter a valid Mobile Money number.');
+      nextErrors['sub-payer-phone'] = msg;
+      if (!firstInvalidId) firstInvalidId = 'sub-payer-phone';
+    }
+
+    const refCheckFormat = validateOperatorReferenceFormat(operator, transactionRef.trim());
+    if (transactionRef.trim().length < 4) {
+      const msg = tx(lang, 'Entrez la référence SMS exacte.', 'Koma referansi ya solo ya SMS.', 'Enter exact SMS transaction reference.');
+      nextErrors['sub-tx-ref'] = msg;
+      if (!firstInvalidId) firstInvalidId = 'sub-tx-ref';
+    } else if (!refCheckFormat.valid) {
+      const msg = `Format de référence non conforme (${refCheckFormat.expectedHint}).`;
+      nextErrors['sub-tx-ref'] = msg;
+      if (!firstInvalidId) firstInvalidId = 'sub-tx-ref';
+    }
+
+    if (!proofDataUrl) {
+      const msg = tx(lang, "Capture d'écran OBLIGATOIRE.", 'Fɔtɔ ya lifuti ESENGELI.', 'Payment screenshot is MANDATORY.');
+      nextErrors['sub-proof-file'] = msg;
+      if (!firstInvalidId) firstInvalidId = 'sub-proof-file';
+    }
+
+    if (ocrAnalysis?.triageColor === 'ROUGE') {
+      const msg = ocrAnalysis.redReasonDetail || ocrAnalysis.triageLabel || 'Capture détectée ROUGE — paiement invalide.';
+      setErrorMsg(msg);
+      return;
+    }
+
+    // Section 18 : Case obligatoire Conditions Générales NAYO PRO
+    if (!conditionsAccepted) {
+      const msg = tx(
+        lang,
+        "Tu dois cocher « J'AI LU ET J'ACCEPTE LES CONDITIONS GÉNÉRALES NAYO PRO » avant d'envoyer ta capture.",
+        'Osengeli kotia elembo na « NATANGI MPE NANDIMI MIBEKO YA NAYO PRO » liboso ya kotinda fɔtɔ.',
+        'You must check « I HAVE READ AND ACCEPT THE NAYO PRO TERMS & CONDITIONS » before sending.'
+      );
+      nextErrors['sub-conditions-checkbox'] = msg;
+      if (!firstInvalidId) firstInvalidId = 'sub-conditions-checkbox';
+    }
+
+    // Point 9C : Destinataire officiel
+    const recipientMatchRes = matchesOfficialRecipient(activeNumbers, operator, recipientPhone, recipientName);
+    if (!recipientMatchRes.ok) {
+      const fraudMsg = tx(
+        lang,
+        'PAIEMENT ENVOYÉ AU MAUVAIS NUMÉRO : Vous devez envoyer les fonds uniquement au numéro officiel NAYOpro.',
+        'LIFUTI ETINDAMI NA NIMERO YA MABE : Tinda mbongo KAKA na nimero ya Leta ya NAYOpro.',
+        'PAYMENT SENT TO WRONG NUMBER: Send funds strictly to the official NAYOpro number.'
+      );
+      setErrorMsg(fraudMsg);
+      void createBlockedAttemptOnline({
+        id: `blk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        userId: currentUser?.id,
+        userName: currentProvider?.name || currentUser?.name || 'Inconnu',
+        userPhone: payerPhone,
+        accountCategory: effAccountCategory,
+        operator,
+        transactionRef: transactionRef.trim() || 'WRONG-RECIPIENT',
+        paidAmountCdf,
+        recipientPhone: recipientPhone.trim(),
+        reasonCode: 'WRONG_RECIPIENT',
+        detail: fraudMsg,
+        createdAt: new Date().toISOString(),
+      }).catch(() => {});
+      return;
+    }
+
+    if (firstInvalidId) {
+      setFieldErrors(nextErrors);
+      setErrorMsg(Object.values(nextErrors)[0]);
+      focusAndShakeField(firstInvalidId);
+      return;
+    }
+
+    setFieldErrors({});
+
+    await runLocked('sub-submit', async () => {
+      setSubmitting(true);
+      try {
+        // Point 9B : Vérification en ligne de la référence avant tout
+        const refCheck = await checkReferenceUsedOnline(transactionRef.trim());
+        if (refCheck.used) {
+          const usedDate = formatDateTimeExactCongo(refCheck.usedAtIso, lang).full;
+          const fraudMsg = `RÉFÉRENCE DÉJÀ UTILISÉE par ${refCheck.subscriberName || 'un membre'} le ${usedDate} - TENTATIVE DE FRAUDE`;
+          setErrorMsg(fraudMsg);
+          await createBlockedAttemptOnline({
+            id: `blk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            userId: currentUser?.id,
+            userName: currentProvider?.name || currentUser?.name || 'Inconnu',
+            userPhone: payerPhone,
+            accountCategory: effAccountCategory,
+            operator,
+            transactionRef: transactionRef.trim(),
+            paidAmountCdf,
+            recipientPhone: recipientPhone.trim(),
+            reasonCode: 'DUPLICATE_REF',
+            detail: fraudMsg,
+            createdAt: new Date().toISOString(),
+          }).catch(() => {});
+          await api.reportFraudAttempt({
+            transactionRef: transactionRef.trim(),
+            fraudReason: 'DUPLICATE_REF',
+            reasonMessage: fraudMsg,
+            operator,
+            amountCdf: paidAmountCdf,
+            rawProofDataUrl: proofDataUrl,
+          }).catch(() => {});
+          return;
+        }
+
+        const nowIso = new Date().toISOString();
+        const aboId = `abo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const receiptCode = `NAYO-SUB-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 899)}`;
+
+        // Point 15 : Écriture Firestore OBLIGATOIRE EN PREMIER
+        try {
+          await createAbonnementOnline({
+            id: aboId,
+            userId: currentUser?.id || '',
+            providerId: currentProvider?.id || currentUser?.id || '',
+            providerName: currentProvider?.name || currentUser?.name || 'Membre NAYOpro',
+            accountType: currentUser?.role === 'ENTREPRISE' ? 'ENTREPRISE' : 'PRESTATAIRE',
+            accountCategory: effAccountCategory,
+            categoryCode: selectedCategoryCode,
+            categoryLabel: catMeta.shortLabel,
+            durationDays: catMeta.durationDays,
+            operator,
+            amountCdf: paidAmountCdf,
+            expectedAmountCdf,
+            paidAmountCdf,
+            payerPhone: payerPhone.trim(),
+            recipientPhone: recipientPhone.trim(),
+            recipientName: recipientName.trim(),
+            currency: 'CDF',
+            transactionRef: transactionRef.trim(),
+            proofImageName,
+            proofDataUrl,
+            proofHash,
+            proofFileModifiedAt,
+            screenshotWidth: screenshotDims?.width,
+            screenshotHeight: screenshotDims?.height,
+            conditionsAccepted: true,
+            conditionsAcceptedAt: nowIso,
+            triageColor: ocrAnalysis?.triageColor || 'ORANGE',
+            triageScore: ocrAnalysis?.triageScore ?? 65,
+            triageLabel: ocrAnalysis?.triageLabel || '🟡 ORANGE (À vérifier par Admin)',
+            ocrSummary: ocrAnalysis?.ocrSummary,
+            matchedPaiementRecuId: ocrAnalysis?.matchedPaiementRecuId || undefined,
+            verificationStatus: 'CORRECT',
+            verificationCheckSummary: `MONTANT CORRECT (${formatSpaced(paidAmountCdf)} CDF) · Catégorie ${selectedCategoryCode}`,
+            status: 'En attente',
+            receiptCode,
+            createdAt: nowIso,
+          });
+        } catch {
+          // Point 15 : Ne jamais afficher "Envoyé" si l'écriture Firestore échoue
+          setErrorMsg('Erreur de connexion - Réessaie');
+          return;
+        }
+
+        // Send to Express Backend to update local server state & admin dashboard
+        const res = await api.submitSubscriptionProof({
+          currency: 'CDF',
+          operator,
+          paidAmountCdf,
+          payerPhone: payerPhone.trim(),
+          recipientPhone: recipientPhone.trim(),
+          recipientName: recipientName.trim(),
+          transactionRef: transactionRef.trim(),
+          proofImageName,
+          proofDataUrl,
+          proofHash,
+          proofFileModifiedAt,
+          screenshotWidth: screenshotDims?.width,
+          screenshotHeight: screenshotDims?.height,
+          conditionsAccepted: true,
+          conditionsAcceptedAt: nowIso,
+          categoryCode: selectedCategoryCode,
+          categoryLabel: catMeta.shortLabel,
+          durationDays: catMeta.durationDays,
+        });
+
+        setConfirmationMsg(res.message);
+        setExistingPayments((prev) => [res.payment, ...prev]);
+        setTransactionRef('');
+        setProofImageName('');
+        setProofDataUrl(undefined);
+        setProofHash('');
+        setProofFileModifiedAt(undefined);
+        setScreenshotDims(null);
+        setOcrAnalysis(null);
+        onProofSubmitted(res.provider);
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : tx(lang, "Erreur lors de l'envoi de la capture.", 'Libunga ntango ya kotinda fɔtɔ ya lifuti.', 'Error sending screenshot.')
+        );
+      } finally {
+        setSubmitting(false);
+      }
+    });
   };
 
-  const canPay = currentUser && (currentUser.role === 'PRESTATAIRE' || currentUser.role === 'ENTREPRISE');
+  // Point 16 : Les 5 Statuts Exacts du Compte
+  const exactStatusInfo = useMemo(() => {
+    if (!currentProvider && !currentUser) return null;
+
+    if (currentUser?.suspended) {
+      return {
+        tone: 'bg-red-500 text-white border-red-600',
+        text: tx(
+          lang,
+          'Compte Bloqué - Tentative de fraude',
+          'Compte Ekangami - Momekano ya kobuba',
+          'Account Blocked - Fraud attempt'
+        ),
+        isBlocked: true,
+      };
+    }
+
+    if (currentProvider?.subscriptionStatus === 'ACTIF' && currentProvider.subscriptionEndAt) {
+      const endFormatted = formatDateTimeExactCongo(currentProvider.subscriptionEndAt, lang).full;
+      const countdown = computeRemainingCountdown(currentProvider.subscriptionEndAt, lang);
+      const catCode = currentProvider.subscriptionCategory || 'C';
+      const catLabel = catCode === 'A' ? 'A = 1S' : catCode === 'B' ? 'B = 15 JRS' : 'C = 1 MOIS';
+      return {
+        tone: 'bg-emerald-50 border-emerald-300 text-emerald-950 dark:bg-emerald-950/40 dark:border-emerald-700 dark:text-emerald-200',
+        text: `Abonnement Validé - Catégorie ${catLabel} jusqu'au ${endFormatted} - Compte Actif`,
+        countdownText: `Ton abonnement Catégorie ${catLabel} finit le ${endFormatted} - Il te reste ${countdown.days} Jours et ${countdown.hours} Heures`,
+        isActive: true,
+        daysRemaining: countdown.days,
+        hoursRemaining: countdown.hours,
+        endFormatted,
+        catLabel,
+      };
+    }
+
+    const hasPendingProof =
+      (currentProvider?.subscriptionStatus === 'EN ATTENTE' || !currentProvider?.subscriptionStatus) &&
+      existingPayments.some((p) => p.status === 'En attente');
+    if (hasPendingProof) {
+      return {
+        tone: 'bg-amber-50 border-amber-300 text-amber-950 dark:bg-amber-950/40 dark:border-amber-700 dark:text-amber-200',
+        text: tx(
+          lang,
+          'Abonnement en attente de validation',
+          'Abonnement ezali kozela kondimama',
+          'Subscription pending validation'
+        ),
+        isPending: true,
+      };
+    }
+
+    if (
+      currentProvider?.subscriptionStatus === 'EXPIRÉ' ||
+      currentProvider?.subscriptionStatus === 'INACTIF'
+    ) {
+      return {
+        tone: 'bg-red-50 border-red-300 text-red-900 dark:bg-red-950/40 dark:border-red-700 dark:text-red-200',
+        text: tx(
+          lang,
+          'Abonnement Expiré - Payez pour réactiver',
+          'Abonnement Esili - Futa mpo na kofungola lisusu',
+          'Subscription Expired - Pay to reactivate'
+        ),
+        isExpired: true,
+      };
+    }
+
+    if (resolvedCfg.freeUntilJanuary) {
+      return {
+        tone: 'bg-[#00C2A8]/15 border-[#00C2A8]/40 text-[#071A3E] dark:text-[#00C2A8]',
+        text: tx(
+          lang,
+          'Compte Gratuit - En attente Janvier',
+          'Compte Ofele - Kozela Janvier',
+          'Free Account - Pending January'
+        ),
+        isFree: true,
+      };
+    }
+
+    return {
+      tone: 'bg-amber-50 border-amber-300 text-amber-950',
+      text: tx(
+        lang,
+        'Abonnement en attente de validation',
+        'Abonnement ezali kozela kondimama',
+        'Subscription pending validation'
+      ),
+      isPending: true,
+    };
+  }, [currentProvider, currentUser, existingPayments, lang, resolvedCfg.freeUntilJanuary]);
+
+  const profilesTable = [
+    { key: 'EXPERT', label: tx(lang, 'EXPERT', 'EXPERT', 'EXPERT') },
+    { key: 'VENDEUR', label: tx(lang, 'VENDEUR', 'MOTEKISI', 'SELLER') },
+    { key: 'FOURNISSEUR', label: tx(lang, 'FOURNISSEUR', 'FOURNISSEUR', 'SUPPLIER') },
+    { key: 'ENTREPRISE', label: tx(lang, 'ENTREPRISE', 'ENTREPRISE', 'COMPANY') },
+  ] as const;
+
+  const isBusyDraftingProof = submitting || Boolean(proofDataUrl) || transactionRef.trim().length > 0;
 
   return (
-    <div className="max-w-4xl mx-auto px-4 lg:px-8 py-6 space-y-6">
-      <div className="bg-[#0A2A5E] text-white rounded-3xl p-6 sm:p-8 space-y-2">
-        <p className="text-xs font-semibold text-[#FFC107]">Abonnement 1 Mois (30 jours) · 0% Commission sur vos gains</p>
-        <h1 className="font-display font-extrabold text-2xl sm:text-3xl">
-          Activez votre visibilité sur NAYOpro
+    <div
+      data-nayopro-busy={isBusyDraftingProof ? 'true' : undefined}
+      className="max-w-5xl mx-auto px-4 lg:px-8 py-6 space-y-6"
+    >
+      {/* Header Banner */}
+      <div className="bg-[#071A3E] text-white rounded-3xl p-6 sm:p-8 space-y-3 shadow-lg border border-[#00C2A8]/30">
+        <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-[#FFC107] text-[#071A3E] text-xs font-extrabold">
+          <BadgeCheck className="w-4 h-4 shrink-0" />
+          <span>
+            {tx(
+              lang,
+              'Inscription gratuite - Abonnement payant à partir de Janvier',
+              'Bokomi ofele - Abonnement ya kofuta ekobanda na Janvier',
+              'Free registration - Paid subscription starts in January'
+            )}
+          </span>
+        </div>
+
+        <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-white">
+          {tx(
+            lang,
+            'Abonnement par Capture Mobile Money (Francs Congolais uniquement)',
+            'Abonnement na Fɔtɔ ya Mobile Money (Francs Congolais kaka)',
+            'Mobile Money Screenshot Subscription (Congolese Francs Only)'
+          )}
         </h1>
-        <p className="text-sm sm:text-base text-slate-200 max-w-2xl">
-          Pour être visible et recevoir des clients pendant 30 jours, payez votre abonnement.
+
+        <p className="text-sm text-slate-200 max-w-3xl leading-relaxed">
+          {tx(
+            lang,
+            'Paiement en Francs Congolais uniquement. Choisissez votre catégorie de durée (A = 1 Semaine, B = 15 Jours, C = 1 Mois), envoyez les fonds sur nos numéros officiels, et téléversez votre capture SMS.',
+            'Lifuti na Franc Congolais kaka. Pona catégorie ya mikolo (A = Poso 1, B = Mikolo 15, C = Sanza 1), tinda mbongo na ba nimero ya Leta ya NAYOpro, mpe kotisa fɔtɔ ya SMS.',
+            'Payment in Congolese Francs only. Select your duration category (A = 1 Week, B = 15 Days, C = 1 Month), send funds to our official numbers, and upload your SMS screenshot.'
+          )}
+        </p>
+
+        <p className="text-xs font-bold text-[#00C2A8]">
+          {tx(
+            lang,
+            `Taux de change indicatif : 1 $ = ${formatSpaced(rates.usdToCdf)} CDF · 1 € = ${formatSpaced(rates.eurToCdf)} CDF`,
+            `Taux ya lelo : 1 $ = ${formatSpaced(rates.usdToCdf)} CDF · 1 € = ${formatSpaced(rates.eurToCdf)} CDF`,
+            `Daily exchange rates: $1 = ${formatSpaced(rates.usdToCdf)} CDF · €1 = ${formatSpaced(rates.eurToCdf)} CDF`
+          )}
         </p>
       </div>
 
-      {!canPay ? (
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 text-center space-y-4">
-          <ShieldAlert className="w-10 h-10 text-[#FFC107] mx-auto" />
-          <h2 className="font-display font-bold text-lg text-[#0A2A5E]">
-            Créez d’abord votre profil Expert ou Entreprise
+      {/* Point 16 : Exact Account Status Card */}
+      {exactStatusInfo && (
+        <div className={`rounded-2xl border p-4 sm:p-5 text-xs font-extrabold space-y-2 ${exactStatusInfo.tone} shadow-sm`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-sm font-black">{exactStatusInfo.text}</span>
+            {currentProvider?.subscriptionRejectionReason && (
+              <span className="text-red-700 font-bold bg-white/80 px-2.5 py-1 rounded-lg">
+                {tx(lang, 'Motif :', 'Ntina :', 'Reason:')} {currentProvider.subscriptionRejectionReason}
+              </span>
+            )}
+          </div>
+          {exactStatusInfo.countdownText && (
+            <p className="text-xs font-bold text-emerald-800 dark:text-emerald-200">
+              {exactStatusInfo.countdownText}
+            </p>
+          )}
+
+          {/* Point 13 : Relances WhatsApp à J-2 et Jour J */}
+          {exactStatusInfo.isActive && exactStatusInfo.daysRemaining <= 2 && (
+            <div className="pt-2 border-t border-emerald-300 dark:border-emerald-700 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-xs font-bold text-emerald-950 dark:text-emerald-100">
+                {exactStatusInfo.daysRemaining === 0
+                  ? "Ton abonnement expire AUJOURD'HUI. Renouvelle maintenant pour ne pas perdre ta visibilité."
+                  : `Il te reste seulement ${exactStatusInfo.daysRemaining} jour(s). Pense à renouveler pour rester visible.`}
+              </span>
+              <a
+                href={buildWhatsAppLink(
+                  `Bonjour Administrateur NAYOpro, je souhaite renouveler mon abonnement ${exactStatusInfo.catLabel} pour mon profil ${currentProvider?.name}. Mon Matricule : ${currentProvider?.matricule}.`
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-[#071A3E] text-white text-xs font-bold hover:bg-[#0A2A5E]"
+              >
+                <MessageCircle className="w-4 h-4 text-[#00C2A8]" />
+                Renouveler sur WhatsApp
+              </a>
+            </div>
+          )}
+        </div>
+      )}
+
+      {canPay && (currentProvider?.matricule || currentUser?.matricule) && (
+        <MatriculeCard
+          matricule={currentProvider?.matricule || currentUser?.matricule || ''}
+          roleLabel={
+            effAccountCategory === 'ENTREPRISE'
+              ? tx(lang, 'Entreprise', 'Kompanyi', 'Company')
+              : effAccountCategory === 'FOURNISSEUR'
+                ? tx(lang, 'Fournisseur', 'Fournisseur', 'Supplier')
+                : effAccountCategory === 'VENDEUR'
+                  ? tx(lang, 'Vendeur', 'Motɛkisi', 'Seller')
+                  : tx(lang, 'Expert', 'Mosalisi', 'Expert')
+          }
+          status={currentProvider?.subscriptionStatus || 'EN ATTENTE'}
+          userName={currentProvider?.name || currentUser?.name}
+          compact
+        />
+      )}
+
+      {/* Point 3 : NUMÉROS OFFICIELS DE PAIEMENT NAYOPRO */}
+      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 space-y-4 shadow-sm">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Smartphone className="w-5 h-5 text-[#00C2A8]" />
+            <h2 className="font-display font-extrabold text-base text-[#071A3E] dark:text-white uppercase tracking-wider">
+              {tx(
+                lang,
+                'Numéros Officiels de Paiement NAYOpro',
+                'Ba Nimero ya Leta ya NAYOpro',
+                'Official NAYOpro Payment Numbers'
+              )}
+            </h2>
+          </div>
+          <span className="text-xs font-bold text-[#FFC107] bg-[#071A3E] px-3 py-1 rounded-xl">
+            CDF UNIQUEMENT
+          </span>
+        </div>
+
+        <p className="text-xs text-slate-600 dark:text-slate-300">
+          {tx(
+            lang,
+            'Envoyez votre paiement STRICTEMENT aux numéros ci-dessous et vérifiez scrupuleusement le nom du compte avant de valider votre code PIN :',
+            'Tinda lifuti na yo KAKA na ba nimero oyo ezali awa na nse mpe tala kombo malamu liboso ya kofuta :',
+            'Send your payment STRICTLY to the numbers below and carefully verify the account name before confirming your PIN:'
+          )}
+        </p>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {activeNumbers
+            .filter((n) => n.enabled && n.phone.trim().length > 0)
+            .map((num) => (
+              <div
+                key={num.id}
+                className="p-4 rounded-2xl border-2 border-emerald-200 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/30 space-y-2 relative"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-extrabold uppercase text-[#071A3E] dark:text-emerald-300">
+                    {num.label || num.operator}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => copyToClipboard(num.phone, num.id)}
+                    className="p-1 rounded-lg hover:bg-emerald-200 dark:hover:bg-emerald-900 text-emerald-800 dark:text-emerald-300 text-xs font-bold inline-flex items-center gap-1"
+                    title={tx(lang, 'Copier le numéro', 'Kopier nimero', 'Copy number')}
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>
+                      {copiedKey === num.id
+                        ? tx(lang, 'Copié !', 'Ekopiami !', 'Copied!')
+                        : tx(lang, 'Copier', 'Kopier', 'Copy')}
+                    </span>
+                  </button>
+                </div>
+                <p className="font-mono-num font-black text-base text-[#071A3E] dark:text-white">
+                  {num.phone}
+                </p>
+                {num.acceptedName && (
+                  <p className="text-xs text-slate-700 dark:text-slate-300">
+                    <span className="text-slate-500 text-[11px]">
+                      {tx(lang, 'Nom accepté : ', 'Kombo ya solo : ', 'Account name: ')}
+                    </span>
+                    <strong>{num.acceptedName}</strong>
+                  </p>
+                )}
+              </div>
+            ))}
+        </div>
+      </div>
+
+      {/* Point 2 & 4 : GRILLE OFFICIELLE 4 PROFILS × 3 CATÉGORIES (A = 1S / B = 15 JRS / C = 1 MOIS) */}
+      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 space-y-4 shadow-sm overflow-x-auto">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display font-extrabold text-base text-[#071A3E] dark:text-white uppercase tracking-wider">
+            {tx(
+              lang,
+              'Grille Officielle des Tarifs d’Abonnement (en Francs Congolais)',
+              'Ntalo ya Solo ya Abonnement (na Francs Congolais)',
+              'Official Subscription Tariff Matrix (Congolese Francs)'
+            )}
           </h2>
-          <p className="text-sm text-slate-600 max-w-md mx-auto">
-            Les clients utilisent NAYOpro 100% gratuitement. L’abonnement mensuel concerne uniquement les Prestataires et les Entreprises.
+          <span className="text-xs text-slate-500">
+            A = 1S (7j) · B = 15 JRS (15j) · C = 1 MOIS (30j)
+          </span>
+        </div>
+
+        <table className="w-full text-left text-xs border-collapse">
+          <thead>
+            <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-500 font-bold">
+              <th className="py-2.5 px-3">{tx(lang, 'PROFIL', 'PROFIL', 'PROFILE')}</th>
+              <th className="py-2.5 px-3">Catégorie A = 1S (7 Jours)</th>
+              <th className="py-2.5 px-3">Catégorie B = 15 JRS (15 Jours)</th>
+              <th className="py-2.5 px-3">Catégorie C = 1 MOIS (30 Jours)</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-medium">
+            {profilesTable.map((p) => {
+              const isMine = effAccountCategory === p.key;
+              const priceA = getCategoryPriceForProfile(resolvedCfg, p.key, 'A', appSettings);
+              const priceB = getCategoryPriceForProfile(resolvedCfg, p.key, 'B', appSettings);
+              const priceC = getCategoryPriceForProfile(resolvedCfg, p.key, 'C', appSettings);
+              return (
+                <tr
+                  key={p.key}
+                  className={
+                    isMine
+                      ? 'bg-[#00C2A8]/10 font-extrabold text-[#071A3E] dark:text-white'
+                      : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                  }
+                >
+                  <td className="py-3 px-3 flex items-center gap-2">
+                    <span>{p.label}</span>
+                    {isMine && (
+                      <span className="px-2 py-0.5 rounded-md bg-[#071A3E] text-white text-[10px] font-black">
+                        {tx(lang, 'MON PROFIL', 'PROFIL NA NGAI', 'MY PROFILE')}
+                      </span>
+                    )}
+                  </td>
+                  <td className="py-3 px-3 font-mono-num font-bold text-slate-800 dark:text-slate-200">
+                    {formatSpaced(priceA)} CDF
+                  </td>
+                  <td className="py-3 px-3 font-mono-num font-bold text-slate-800 dark:text-slate-200">
+                    {formatSpaced(priceB)} CDF
+                  </td>
+                  <td className="py-3 px-3 font-mono-num font-black text-[#00C2A8] text-sm">
+                    {formatSpaced(priceC)} CDF
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      {!canPay ? (
+        <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-8 text-center space-y-4">
+          <ShieldAlert className="w-12 h-12 text-[#FFC107] mx-auto" />
+          <h2 className="font-display font-extrabold text-lg text-[#071A3E] dark:text-white">
+            Créez d’abord votre profil Professionnel
+          </h2>
+          <p className="text-sm text-slate-600 dark:text-slate-300 max-w-md mx-auto">
+            Pour souscrire à un abonnement et devenir visible pour les clients de Kinshasa et de la RDC, connectez-vous ou créez votre profil Expert, Vendeur, Fournisseur ou Entreprise.
           </p>
           <button
             type="button"
             onClick={onGoToProfile}
-            className="px-6 py-3 rounded-xl bg-[#0A2A5E] text-white text-sm font-bold"
+            className="px-6 py-3 rounded-2xl bg-[#071A3E] text-white text-sm font-extrabold hover:bg-[#0A2A5E]"
           >
-            Créer mon profil Expert / Entreprise
+            Créer mon profil Professionnel
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
-          <div className="lg:col-span-2 space-y-4">
-            <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
-              <p className="text-xs font-semibold text-slate-500">Tarif mensuel unique (3 devises)</p>
-              <MultiPrice amountCdf={subscriptionConfig.monthlyPriceCdf} size="lg" />
-              <p className="text-xs text-slate-600">
-                Durée : <strong>{subscriptionConfig.durationDays} jours</strong> · Toutes demandes de devis illimitées · Aucune commission sur vos prestations.
-              </p>
-
-              {currentProvider && (
-                <div className="pt-3 border-t border-slate-100 text-xs space-y-1">
-                  <p>
-                    Profil : <strong>{currentProvider.name}</strong>
+        /* SOUMISSION PAR CAPTURE FORM */
+        <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6 shadow-sm">
+          {/* Mismatch interactive warning dialog (Point 9A) */}
+          {mismatchSuggestion && (
+            <div className="p-5 rounded-2xl bg-amber-50 border-2 border-amber-400 text-amber-950 space-y-3">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="w-6 h-6 text-amber-600 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="font-extrabold text-sm">
+                    ATTENTION - Discordance entre le montant et la catégorie choisie
                   </p>
-                  <p className="flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-[#00C2A8]" />
-                    Statut actuel :{' '}
-                    <strong className="text-[#0A2A5E]">{currentProvider.subscriptionStatus}</strong>
+                  <p className="text-xs leading-relaxed">
+                    Tu as sélectionné <strong>Catégorie {selectedCategoryCode} ({catMeta.shortCode})</strong> à {formatSpaced(expectedAmountCdf)} CDF, mais le montant saisi ({formatSpaced(mismatchSuggestion.amountCdf)} CDF) correspond exactement à la <strong>Catégorie {mismatchSuggestion.detectedCode} ({mismatchSuggestion.detectedLabel})</strong>.
                   </p>
-                </div>
-              )}
-            </div>
-
-            <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-2.5 text-xs text-slate-600">
-              <p className="font-display font-bold text-sm text-[#0A2A5E]">Instructions de Paiement</p>
-              <p>1. Choisissez votre devise : <strong>CDF</strong>, <strong>$</strong> ou <strong>€</strong>.</p>
-              <p>
-                2. En <strong>CDF / $</strong> : payez par Orange Money, Airtel Money ou M-Pesa sur{' '}
-                <strong className="text-[#0A2A5E] font-mono-num">{BRAND_INFO.phoneDisplay}</strong>.
-              </p>
-              <p>
-                3. En <strong>€</strong> : utilisez Transfert Bancaire, Carte, Western Union ou MoneyGram (contact : {BRAND_INFO.email}).
-              </p>
-              <p>4. Indiquez la référence et cliquez sur « J’ai payé - Envoyer ma preuve ».</p>
-            </div>
-          </div>
-
-          <div className="lg:col-span-3 bg-white rounded-2xl border border-slate-200 p-6 space-y-5">
-            {confirmationMsg ? (
-              <div className="p-5 rounded-2xl bg-[#00C2A8]/15 border border-[#00C2A8]/30 space-y-3">
-                <div className="flex items-start gap-3">
-                  <CheckCircle2 className="w-6 h-6 text-[#0A2A5E] shrink-0 mt-0.5" />
-                  <p className="text-sm font-semibold text-[#0A2A5E] leading-relaxed">{confirmationMsg}</p>
-                </div>
-                <div className="flex flex-wrap gap-3 pt-2">
-                  <a
-                    href={buildWhatsAppLink(
-                      `Bonjour NAYOpro, je viens d'envoyer ma preuve de paiement Mobile Money pour activer mon profil : ${currentProvider?.name}.`
-                    )}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0A2A5E] text-white text-xs font-bold"
-                  >
-                    <MessageCircle className="w-4 h-4 text-[#00C2A8]" />
-                    Notifier sur WhatsApp ({BRAND_INFO.phoneDisplay})
-                  </a>
-                  <button
-                    type="button"
-                    onClick={onGoToProfile}
-                    className="px-4 py-2.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-700"
-                  >
-                    Retour à mon Tableau de Bord
-                  </button>
                 </div>
               </div>
-            ) : (
-              <form onSubmit={handleSubmitProof} className="space-y-4">
-                <h2 className="font-display font-bold text-lg text-[#0A2A5E]">Envoyer ma preuve de paiement</h2>
-                {errorMsg && <div className="p-3 rounded-xl bg-red-50 text-red-700 text-xs font-semibold">{errorMsg}</div>}
+              <div className="flex flex-wrap gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategoryCode(mismatchSuggestion.detectedCode);
+                    setMismatchSuggestion(null);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-[#071A3E] text-white text-xs font-black hover:bg-[#0A2A5E]"
+                >
+                  OUI, CHANGER POUR CATÉGORIE {mismatchSuggestion.detectedCode} ({mismatchSuggestion.detectedLabel})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMismatchSuggestion(null)}
+                  className="px-4 py-2 rounded-xl border border-amber-600 text-xs font-bold text-amber-900 bg-white"
+                >
+                  NON, RENVOYER UNE AUTRE CAPTURE
+                </button>
+              </div>
+            </div>
+          )}
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-2">
-                    Devise de paiement choisie
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(
-                      [
-                        { code: 'CDF' as const, label: 'Je paie en CDF' },
-                        { code: 'USD' as const, label: 'Je paie en $' },
-                        { code: 'EUR' as const, label: 'Je paie en €' },
-                      ]
-                    ).map((item) => (
+          {confirmationMsg ? (
+            <div className="p-6 rounded-2xl bg-[#00C2A8]/15 border-2 border-[#00C2A8] space-y-4">
+              <div className="flex items-start gap-3">
+                <CheckCircle2 className="w-8 h-8 text-[#071A3E] shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <h3 className="font-display font-extrabold text-lg text-[#071A3E] dark:text-white">
+                    {tx(lang, 'Capture enregistrée avec succès !', 'Fɔtɔ ebombami malamu !', 'Screenshot saved successfully!')}
+                  </h3>
+                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                    {confirmationMsg}
+                  </p>
+                </div>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                {tx(
+                  lang,
+                  'L’Administrateur va valider votre paiement en 1 clic. Vous pouvez aussi le notifier immédiatement sur WhatsApp avec vos identifiants :',
+                  'Admin akondima lifuti na yo na clic 1. Okoki mpe koyebisa ye na WhatsApp sikoyo :',
+                  'The Admin will validate your payment in 1 click. You can also notify them on WhatsApp immediately:'
+                )}
+              </p>
+              <div className="flex flex-wrap gap-3 pt-2">
+                <a
+                  href={buildWhatsAppLink(
+                    `Bonjour Administrateur NAYOpro, j'ai soumis ma capture de paiement pour mon profil ${currentProvider?.name}. Matricule : ${currentProvider?.matricule || currentUser?.matricule}. Catégorie : ${selectedCategoryCode} (${catMeta.shortCode} - ${formatSpaced(expectedAmountCdf)} CDF). Merci de valider.`
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#071A3E] text-white text-xs font-black hover:bg-[#0A2A5E]"
+                >
+                  <MessageCircle className="w-4 h-4 text-[#00C2A8]" />
+                  {tx(lang, "Notifier l'Admin sur WhatsApp", 'Yebisa Admin na WhatsApp', 'Notify Admin on WhatsApp')}
+                </a>
+                <button
+                  type="button"
+                  onClick={onGoToProfile}
+                  className="px-4 py-2.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 dark:text-slate-200"
+                >
+                  {tx(lang, 'Retour à mon Tableau de Bord', 'Zonga na Tableau de Bord', 'Back to my Dashboard')}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <form noValidate onSubmit={handleSubmitProof} className="space-y-6">
+              <div>
+                <h3 className="font-display font-black text-lg text-[#071A3E] dark:text-white">
+                  {tx(
+                    lang,
+                    'Formulaire d’Envoi de Capture (Paiement en CDF uniquement)',
+                    'Fɔrmulɛr ya Kotinda Fɔtɔ (Lifuti na CDF kaka)',
+                    'Screenshot Submission Form (CDF Payment Only)'
+                  )}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {tx(
+                    lang,
+                    'Remplissez avec précision les informations telles qu’elles apparaissent sur votre reçu SMS.',
+                    'Koma na bosolo bansango ndenge emonani na SMS na yo.',
+                    'Enter the exact details as shown on your SMS receipt.'
+                  )}
+                </p>
+              </div>
+
+              {errorMsg && (
+                <div className="p-3.5 rounded-xl bg-red-50 border border-red-300 text-red-700 text-xs font-black flex items-center gap-2.5">
+                  <AlertTriangle className="w-5 h-5 shrink-0" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
+
+              {/* Point 2 : 3 BOUTONS DE CATÉGORIE DE DURÉE */}
+              <div className="space-y-2">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                  1. {tx(lang, 'Choisissez votre Catégorie de Durée :', 'Pona Katégorie ya Mikolo :', 'Choose your Duration Category:')}
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {CATEGORY_CODES.map((code) => {
+                    const meta = SUBSCRIPTION_CATEGORIES[code];
+                    const isSelected = selectedCategoryCode === code;
+                    const price = getCategoryPriceForProfile(resolvedCfg, effAccountCategory, code, appSettings);
+                    const durationText =
+                      lang === 'ln'
+                        ? meta.durationLabelLn
+                        : lang === 'en'
+                          ? meta.durationLabelEn
+                          : meta.durationLabelFr;
+                    return (
                       <button
-                        key={item.code}
+                        key={code}
                         type="button"
-                        onClick={() => handleSelectPayCurrency(item.code)}
-                        className={`min-h-[44px] px-2.5 py-2 rounded-xl border text-xs font-extrabold transition-colors ${
-                          payCurrency === item.code
-                            ? 'bg-[#FFC107] text-[#0A2A5E] border-[#FFC107]'
-                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-[#00C2A8]'
+                        onClick={() => setSelectedCategoryCode(code)}
+                        className={`p-3.5 rounded-2xl border-2 text-left transition-all ${
+                          isSelected
+                            ? 'border-[#00C2A8] bg-[#00C2A8]/10 text-[#071A3E] dark:text-white ring-2 ring-[#00C2A8]'
+                            : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-400'
                         }`}
                       >
-                        {item.label}
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-black uppercase">
+                            {tx(lang, `Catégorie ${code}`, `Katégorie ${code}`, `Category ${code}`)}
+                          </span>
+                          <span className="text-[11px] font-bold text-slate-500">
+                            {meta.shortCode}
+                          </span>
+                        </div>
+                        <p className="font-mono-num font-black text-base text-[#071A3E] dark:text-white mt-1">
+                          {formatSpaced(price)} CDF
+                        </p>
+                        <p className="text-[10px] text-slate-500 mt-0.5">
+                          {durationText}
+                        </p>
                       </button>
-                    ))}
-                  </div>
+                    );
+                  })}
                 </div>
+              </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-2">
-                    {payCurrency === 'EUR' ? 'Moyen de paiement (€)' : `Opérateur Mobile Money (${payCurrency === 'USD' ? '$' : 'CDF'})`}
-                  </label>
-                  <div className={`grid gap-2.5 ${availableOperators.length === 4 ? 'grid-cols-2' : 'grid-cols-3'}`}>
-                    {availableOperators.map((op) => (
+              {/* Opérateur de Paiement */}
+              <div className="space-y-2">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                  2. {tx(lang, 'Choisissez votre Opérateur Mobile Money :', 'Pona Opérateur Mobile Money :', 'Select Mobile Money Operator:')}
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {(
+                    [
+                      { value: 'M-Pesa' as PaymentOperator, label: 'Vodacom M-Pesa' },
+                      { value: 'Orange Money' as PaymentOperator, label: 'Orange Money' },
+                      { value: 'Airtel Money' as PaymentOperator, label: 'Airtel Money' },
+                    ]
+                  ).map((opItem) => {
+                    const isSelected = operator === opItem.value;
+                    return (
                       <button
-                        key={op}
+                        key={opItem.value}
                         type="button"
-                        onClick={() => setOperator(op)}
-                        className={`min-h-[46px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
-                          operator === op
-                            ? 'bg-[#0A2A5E] text-white border-[#0A2A5E]'
-                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-[#00C2A8]'
+                        onClick={() => setOperator(opItem.value)}
+                        className={`p-3 rounded-2xl border-2 text-center text-xs font-extrabold transition-all ${
+                          isSelected
+                            ? 'border-[#071A3E] bg-[#071A3E] text-white'
+                            : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
                         }`}
                       >
-                        <Smartphone className="w-3.5 h-3.5 text-[#00C2A8] shrink-0" />
-                        <span className="truncate">{op}</span>
+                        {opItem.label}
                       </button>
-                    ))}
-                  </div>
+                    );
+                  })}
                 </div>
+              </div>
 
+              {/* Montant & Numéro expéditeur */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Numéro / Référence de transaction ({operator} · {formattedDue})
+                  <label htmlFor="sub-paid-amount" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Montant payé (en Francs Congolais uniquement) *
                   </label>
                   <input
+                    id="sub-paid-amount"
+                    type="number"
+                    min={100}
+                    required
+                    value={paidAmountInput}
+                    onChange={(e) => {
+                      setPaidAmountInput(e.target.value);
+                      setFieldErrors((prev) => ({ ...prev, 'sub-paid-amount': '' }));
+                    }}
+                    className={fieldErrorClass(
+                      Boolean(fieldErrors['sub-paid-amount']),
+                      'w-full rounded-xl border border-slate-300 dark:border-slate-600 dark:bg-slate-800 dark:text-white px-3.5 py-2.5 text-sm font-mono-num font-bold'
+                    )}
+                  />
+                  <FieldErrorText message={fieldErrors['sub-paid-amount']} />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Montant officiel pour Catégorie {selectedCategoryCode} : {formatSpaced(expectedAmountCdf)} CDF
+                  </p>
+                </div>
+
+                <div>
+                  <label htmlFor="sub-payer-phone" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Numéro de l'expéditeur (qui a payé) *
+                  </label>
+                  <input
+                    id="sub-payer-phone"
+                    type="tel"
+                    required
+                    value={payerPhone}
+                    onChange={(e) => {
+                      setPayerPhone(e.target.value);
+                      setFieldErrors((prev) => ({ ...prev, 'sub-payer-phone': '' }));
+                    }}
+                    placeholder="+243 82 000 0000"
+                    className={fieldErrorClass(
+                      Boolean(fieldErrors['sub-payer-phone']),
+                      'w-full rounded-xl border border-slate-300 dark:border-slate-600 dark:bg-slate-800 dark:text-white px-3.5 py-2.5 text-sm font-mono-num'
+                    )}
+                  />
+                  <FieldErrorText message={fieldErrors['sub-payer-phone']} />
+                </div>
+              </div>
+
+              {/* Numéro et nom du destinataire */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="sub-recipient-phone" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Numéro du destinataire NAYOpro officiel *
+                  </label>
+                  <input
+                    id="sub-recipient-phone"
                     type="text"
                     required
-                    value={transactionRef}
-                    onChange={(e) => setTransactionRef(e.target.value)}
-                    placeholder="Ex. MP261124.1015.X92814"
-                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono-num"
+                    value={recipientPhone}
+                    onChange={(e) => setRecipientPhone(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-100 dark:bg-slate-800 dark:text-white px-3.5 py-2.5 text-sm font-mono-num font-bold text-[#071A3E]"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Capture d’écran du SMS / reçu (facultatif)
+                  <label htmlFor="sub-recipient-name" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Nom du compte destinataire officiel *
                   </label>
-                  <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-300 text-xs font-bold text-[#0A2A5E] bg-slate-50 hover:bg-slate-100 cursor-pointer">
-                    <Upload className="w-4 h-4 text-[#00C2A8]" />
-                    <span>{proofImageName ? `Capture jointe : ${proofImageName}` : 'Joindre une capture (PNG/JPG)'}</span>
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      onChange={(e) => handleFileChange(e.target.files?.[0] || null)}
-                      className="hidden"
-                    />
-                  </label>
+                  <input
+                    id="sub-recipient-name"
+                    type="text"
+                    required
+                    value={recipientName}
+                    onChange={(e) => setRecipientName(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-100 dark:bg-slate-800 dark:text-white px-3.5 py-2.5 text-sm font-bold text-[#071A3E]"
+                  />
+                </div>
+              </div>
+
+              {/* Point 8 : Référence exacte avec format SMS */}
+              <div>
+                <label htmlFor="sub-tx-ref" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Référence exacte / ID Transaction SMS *
+                </label>
+                <input
+                  id="sub-tx-ref"
+                  type="text"
+                  required
+                  value={transactionRef}
+                  onChange={(e) => {
+                    setTransactionRef(e.target.value);
+                    setFieldErrors((prev) => ({ ...prev, 'sub-tx-ref': '' }));
+                  }}
+                  placeholder={
+                    operator === 'M-Pesa'
+                      ? 'Ex. DL156RYIX6L'
+                      : operator === 'Orange Money'
+                        ? 'Ex. CI261127.1905.C24032'
+                        : 'Ex. CI261201.1003.B28614'
+                  }
+                  className={fieldErrorClass(
+                    Boolean(fieldErrors['sub-tx-ref']),
+                    'w-full rounded-xl border border-slate-300 dark:border-slate-600 dark:bg-slate-800 dark:text-white px-3.5 py-2.5 text-sm font-mono-num uppercase'
+                  )}
+                />
+                <FieldErrorText message={fieldErrors['sub-tx-ref']} />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Format Vodacom : <code>DL156RYIX6L</code> | Orange Money : <code>CI261127.1905.C24032</code> | Airtel Money : <code>CI261201.1003.B28614</code>
+                </p>
+              </div>
+
+              {/* Téléversement de la capture SMS */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                  {tx(
+                    lang,
+                    "Capture d'écran OBLIGATOIRE du SMS de confirmation Mobile Money *",
+                    'Fɔtɔ ya SMS ya Mobile Money ESENGELI *',
+                    'MANDATORY Mobile Money confirmation SMS screenshot *'
+                  )}
+                </label>
+                <label
+                  id="sub-proof-file"
+                  className={`w-full flex items-center justify-center gap-2 px-4 py-4 rounded-2xl border-2 border-dashed text-xs font-bold cursor-pointer transition-colors ${
+                    fieldErrors['sub-proof-file']
+                      ? 'border-red-500 bg-red-50 text-red-700'
+                      : proofDataUrl
+                        ? 'border-[#00C2A8] bg-emerald-50 text-[#071A3E]'
+                        : 'border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-[#071A3E] dark:text-white hover:border-[#00C2A8]'
+                  }`}
+                >
+                  <Upload className="w-5 h-5 text-[#00C2A8]" />
+                  <span className="text-center">
+                    {proofImageName
+                      ? `${tx(lang, 'Capture prête', 'Fɔtɔ ebongami', 'Screenshot ready')} : ${proofImageName}`
+                      : tx(lang, "Sélectionner la capture d'écran SMS (JPG, PNG, WEBP)", 'Pona fɔtɔ ya SMS (JPG, PNG, WEBP)', 'Select SMS screenshot (JPG, PNG, WEBP)')}
+                  </span>
+                  <input
+                    type="file"
+                    accept={PHOTO_ONLY_INPUT_ACCEPT}
+                    onChange={(e) => void handleFileChange(e.target.files?.[0] || null)}
+                    className="hidden"
+                  />
+                </label>
+                <p className="mt-1.5 text-[11px] font-black text-[#071A3E] dark:text-[#FFC107]">
+                  {MEDIA_UPLOAD_LIMIT_BANNER}
+                </p>
+                <FieldErrorText message={fieldErrors['sub-proof-file']} />
+
+                {proofDataUrl && (
+                  <div className="mt-3 p-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 space-y-2">
+                    <div className="flex items-center gap-3">
+                      <img
+                        src={proofDataUrl}
+                        alt="Aperçu capture"
+                        className="w-16 h-16 rounded-xl object-cover border border-slate-300 shrink-0"
+                      />
+                      <div className="text-xs space-y-0.5">
+                        <p className="font-bold text-[#071A3E] dark:text-white">{proofImageName}</p>
+                        <p className="text-[11px] text-emerald-700 dark:text-emerald-300 font-bold">
+                          {preValidationResult.label}
+                        </p>
+                      </div>
+                    </div>
+
+                    {analyzingCapture && (
+                      <div className="text-[11px] font-bold text-[#071A3E] dark:text-[#00C2A8] flex items-center gap-2 bg-[#00C2A8]/10 px-3 py-2 rounded-xl">
+                        <Clock className="w-3.5 h-3.5 animate-spin" />
+                        <span>Analyse automatique OCR & anti-doublon en cours (3 sec)...</span>
+                      </div>
+                    )}
+
+                    {ocrAnalysis && !analyzingCapture && (
+                      <div
+                        className={`text-[11px] font-bold px-3 py-2 rounded-xl border ${
+                          ocrAnalysis.triageColor === 'VERT'
+                            ? 'bg-emerald-50 border-emerald-300 text-emerald-800 dark:bg-emerald-950/50 dark:border-emerald-700 dark:text-emerald-200'
+                            : ocrAnalysis.triageColor === 'ROUGE'
+                              ? 'bg-red-50 border-red-300 text-red-700 dark:bg-red-950/50 dark:border-red-700 dark:text-red-200'
+                              : 'bg-amber-50 border-amber-300 text-amber-900 dark:bg-amber-950/50 dark:border-amber-700 dark:text-amber-200'
+                        }`}
+                      >
+                        <p className="font-black">{ocrAnalysis.triageLabel}</p>
+                        {ocrAnalysis.ocrSummary && <p className="mt-0.5 font-medium">{ocrAnalysis.ocrSummary}</p>}
+                        {ocrAnalysis.triageColor !== 'ROUGE' && (
+                          <p className="mt-0.5 text-[10px] opacity-80">
+                            {tx(
+                              lang,
+                              "Votre profil devient visible dès que l'Administrateur clique sur [ VALIDER ].",
+                              'Profil na yo ekomonana ntango Admin akofina [ VALIDER ].',
+                              'Your profile becomes visible as soon as Admin clicks [ VALIDATE ].'
+                            )}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Section 18 : Conditions Générales NAYO PRO + Case obligatoire */}
+              <div
+                id="sub-conditions-checkbox"
+                className={`rounded-2xl border p-4 space-y-3 ${
+                  fieldErrors['sub-conditions-checkbox']
+                    ? 'border-red-500 bg-red-50 dark:bg-red-950/40'
+                    : conditionsAccepted
+                      ? 'border-[#00C2A8] bg-[#00C2A8]/10'
+                      : 'border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-black text-[#071A3E] dark:text-white uppercase">
+                    <ShieldCheck className="w-4 h-4 text-[#00C2A8]" />
+                    CONDITIONS GÉNÉRALES NAYO PRO (FR / LN / EN)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowConditionsModal(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#071A3E] text-white text-[11px] font-black hover:bg-[#0A2A5E]"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-[#00C2A8]" />
+                    [ CONDITIONS GÉNÉRALES NAYO PRO ]
+                  </button>
                 </div>
 
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full min-h-[48px] rounded-xl bg-[#00C2A8] text-[#0A2A5E] text-sm font-extrabold hover:bg-[#00d4b7] transition-colors"
-                >
-                  {submitting ? 'Envoi en cours...' : `J'ai payé ${formattedDue} (${operator}) - Envoyer ma preuve`}
-                </button>
-              </form>
-            )}
-          </div>
+                <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={conditionsAccepted}
+                    onChange={(e) => {
+                      setConditionsAccepted(e.target.checked);
+                      setFieldErrors((prev) => ({ ...prev, 'sub-conditions-checkbox': '' }));
+                    }}
+                    className="mt-0.5 w-5 h-5 accent-[#00C2A8] rounded cursor-pointer shrink-0"
+                  />
+                  <span className="text-xs font-extrabold text-[#071A3E] dark:text-white leading-snug">
+                    {tx(
+                      lang,
+                      "J'AI LU ET J'ACCEPTE LES CONDITIONS GÉNÉRALES NAYO PRO",
+                      'NATANGI MPE NANDIMI MIBEKO YA NAYO PRO',
+                      'I HAVE READ AND ACCEPT THE NAYO PRO TERMS & CONDITIONS'
+                    )}
+                  </span>
+                </label>
+                <FieldErrorText message={fieldErrors['sub-conditions-checkbox']} />
+              </div>
+
+              {/* Bouton de soumission */}
+              <button
+                type="submit"
+                disabled={submitting || isLocked('sub-submit')}
+                className="w-full min-h-[52px] rounded-2xl bg-[#00C2A8] text-[#071A3E] text-sm font-black hover:bg-[#00d4b7] disabled:opacity-60 transition-all shadow-md inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Smartphone className="w-5 h-5" />
+                <BusyLabel
+                  busy={submitting || isLocked('sub-submit')}
+                  label={`J'AI PAYÉ ${formatSpaced(expectedAmountCdf)} CDF - ENVOYER MA CAPTURE`}
+                  loadingText={tx(lang, 'Vérification & Enregistrement en cours...', 'Ezali kotala mpe kobomba...', 'Verifying & Saving...')}
+                />
+              </button>
+            </form>
+          )}
+
+          {/* Modale Conditions Générales NAYO PRO */}
+          {showConditionsModal && (
+            <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+              <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-700 max-w-2xl w-full max-h-[85vh] flex flex-col overflow-hidden shadow-2xl">
+                <div className="bg-[#071A3E] text-white px-5 py-4 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="font-display font-black text-base">
+                      {(CONDITIONS_ARTICLES[lang] || CONDITIONS_ARTICLES.fr).title}
+                    </h4>
+                    <p className="text-[11px] text-[#00C2A8] font-bold">
+                      {(CONDITIONS_ARTICLES[lang] || CONDITIONS_ARTICLES.fr).subtitle}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {(['fr', 'ln', 'sw', 'en'] as AppLanguage[]).map((code) => (
+                      <button
+                        key={code}
+                        type="button"
+                        onClick={() => setLang(code)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-black uppercase ${
+                          lang === code ? 'bg-[#00C2A8] text-[#071A3E]' : 'bg-white/15 text-white'
+                        }`}
+                      >
+                        {code}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setShowConditionsModal(false)}
+                      aria-label="Fermer"
+                      className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white ml-1"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+                <div className="p-5 overflow-y-auto space-y-3 text-xs text-slate-700 dark:text-slate-300">
+                  <p className="font-bold text-[#071A3E] dark:text-white">
+                    {(CONDITIONS_ARTICLES[lang] || CONDITIONS_ARTICLES.fr).intro}
+                  </p>
+                  {(CONDITIONS_ARTICLES[lang] || CONDITIONS_ARTICLES.fr).articles.map((art) => (
+                    <div key={art.num} className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                      <p className="font-black text-[#071A3E] dark:text-white mb-1">{art.title}</p>
+                      <p className="whitespace-pre-line leading-relaxed">{art.body}</p>
+                    </div>
+                  ))}
+                  <p className="font-black text-emerald-700 dark:text-emerald-300">
+                    {(CONDITIONS_ARTICLES[lang] || CONDITIONS_ARTICLES.fr).closing}
+                  </p>
+                </div>
+                <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-700 flex flex-wrap justify-end gap-2 bg-slate-50 dark:bg-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setShowConditionsModal(false)}
+                    className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 dark:text-slate-200"
+                  >
+                    Fermer
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConditionsAccepted(true);
+                      setFieldErrors((prev) => ({ ...prev, 'sub-conditions-checkbox': '' }));
+                      setShowConditionsModal(false);
+                    }}
+                    className="px-4 py-2 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-black"
+                  >
+                    ✓ {tx(lang, "J'ACCEPTE LES CONDITIONS", 'NANDIMI MIBEKO', 'I ACCEPT THE TERMS')}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Historique des captures soumises */}
+          {existingPayments.length > 0 && (
+            <div className="pt-6 border-t border-slate-200 dark:border-slate-800 space-y-3">
+              <h3 className="font-display font-extrabold text-xs text-[#071A3E] dark:text-white uppercase tracking-wider">
+                {tx(lang, 'Mes 5 dernières captures soumises', 'Bafɔtɔ 5 ya suka etindami', 'My last 5 submitted screenshots')}
+              </h3>
+              <div className="space-y-2">
+                {existingPayments.slice(0, 5).map((pay) => (
+                  <div
+                    key={pay.id}
+                    className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  >
+                    <div>
+                      <p className="font-black text-[#071A3E] dark:text-white font-mono-num">
+                        {formatSpaced(pay.amountCdf)} CDF · {pay.categoryLabel || `Catégorie ${pay.categoryCode || 'C'}`} · {pay.operator} · Réf: {pay.transactionRef}
+                      </p>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Soumis le {formatDateTimeExactCongo(pay.createdAt, lang).full}
+                      </p>
+                      {pay.rejectionReason && (
+                        <p className="text-red-600 font-bold mt-0.5">Motif refus : {pay.rejectionReason}</p>
+                      )}
+                    </div>
+                    <span
+                      className={`px-3 py-1 rounded-xl font-black text-xs ${
+                        pay.status === 'Validé'
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : pay.status === 'Rejeté'
+                            ? 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
+                            : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                      }`}
+                    >
+                      {pay.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* Contacts obligatoires sur la page Abonnement */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <span className="text-slate-600">
-          Validation &amp; support abonnement NAYOpro ({BRAND_INFO.founder}) :
+      {/* Support NAYOpro */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <span className="text-slate-600 dark:text-slate-300 flex items-center gap-1.5 font-medium">
+          <Clock className="w-4 h-4 text-[#00C2A8]" />
+          Assistance & Validation NAYOpro ({BRAND_INFO.founder}) :
         </span>
-        <div className="flex flex-wrap items-center gap-4 font-semibold text-[#0A2A5E]">
+        <div className="flex flex-wrap items-center gap-4 font-semibold text-[#071A3E] dark:text-white">
           <a href={`mailto:${BRAND_INFO.email}`} className="inline-flex items-center gap-1.5 hover:underline">
             <Mail className="w-4 h-4 text-[#00C2A8]" />
             {BRAND_INFO.email}

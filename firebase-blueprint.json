@@ -1,0 +1,890 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized NAYOpro administrator record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "name": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["ADMIN"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "name", "role", "createdAt", "updatedAt"]
+    },
+    "SystemCatalogMeta": {
+      "title": "SystemCatalogMeta",
+      "description": "Synchronization flags indicating which V8 Firestore collections are initialized.",
+      "type": "object",
+      "properties": {
+        "adsSynced": { "type": "boolean" },
+        "partnersSynced": { "type": "boolean" },
+        "providersSynced": { "type": "boolean" },
+        "materialsSynced": { "type": "boolean" },
+        "subscribersSynced": { "type": "boolean" },
+        "companiesSynced": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adsSynced", "partnersSynced", "providersSynced", "materialsSynced", "subscribersSynced", "updatedAt"]
+    },
+    "CampagnePublicitaire": {
+      "title": "CampagnePublicitaire",
+      "description": "Public multi-media advertising campaign displayed on the NAYOpro Billboard Panel.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["externe", "compte"] },
+        "nom_societe": { "type": "string", "maxLength": 160 },
+        "nom_compte": { "type": "string", "maxLength": 160 },
+        "compte_id": { "type": "string", "maxLength": 128 },
+        "numero_whatsapp": { "type": "string", "maxLength": 80 },
+        "titre": { "type": "string", "maxLength": 160 },
+        "media_url": { "type": "string", "maxLength": 2048 },
+        "type_media": { "type": "string", "enum": ["photo", "video"] },
+        "date_creation": { "type": "string", "maxLength": 60 },
+        "statut": { "type": "string", "enum": ["actif", "inactif"] },
+        "providerId": { "type": "string", "maxLength": 128 },
+        "providerName": { "type": "string", "maxLength": 160 },
+        "accountCategory": { "type": "string", "enum": ["EXPERT", "VENDEUR", "FOURNISSEUR", "ENTREPRISE"] },
+        "providerProvince": { "type": "string", "maxLength": 80 },
+        "providerCommune": { "type": "string", "maxLength": 80 },
+        "providerRating": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 600 },
+        "photoDataUrl": { "type": "string", "maxLength": 300000 },
+        "videoDataUrl": { "type": "string", "maxLength": 300000 },
+        "mediaUrl": { "type": "string", "maxLength": 2048 },
+        "mediaItems": { "type": "array", "description": "Up to 10 mixed media items or Firebase Storage URLs." },
+        "mediaType": { "type": "string", "enum": ["PHOTO", "VIDEO"] },
+        "position": { "type": "string", "enum": ["HAUT", "MILIEU", "BAS"] },
+        "priceLabel": { "type": "string", "maxLength": 100 },
+        "isFounderAd": { "type": "boolean" },
+        "whatsappLink": { "type": "string", "maxLength": 300 },
+        "hasContact": { "type": "boolean" },
+        "targetScope": { "type": "string", "enum": ["RDC", "PROVINCE", "COMMUNE"] },
+        "targetProvince": { "type": "string", "maxLength": 80 },
+        "targetCommune": { "type": "string", "maxLength": 80 },
+        "pinnedTop": { "type": "boolean" },
+        "visualKey": { "type": "string", "maxLength": 60 },
+        "durationDays": { "type": "number" },
+        "status": { "type": "string", "enum": ["EN ATTENTE", "ACTIVE", "EN PAUSE", "TERMINÉE", "EXPIRÉE", "REFUSÉE", "SUSPENDUE"] },
+        "startDate": { "type": "string", "maxLength": 40 },
+        "endDate": { "type": "string", "maxLength": 40 },
+        "startAt": { "type": "string", "maxLength": 60 },
+        "endAt": { "type": "string", "maxLength": 60 },
+        "targetBlock": { "type": "string", "enum": ["market", "experts", "companies", "jobs"] },
+        "publishedAtIso": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "status", "providerName", "createdAt", "updatedAt"]
+    },
+    "PanneauPublicitaire": {
+      "title": "PanneauPublicitaire",
+      "description": "Public billboard media campaigns backed by Firebase Storage URLs (mediaUrl) displayed to all clients.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["externe", "compte"] },
+        "nom_societe": { "type": "string", "maxLength": 160 },
+        "nom_compte": { "type": "string", "maxLength": 160 },
+        "compte_id": { "type": "string", "maxLength": 128 },
+        "numero_whatsapp": { "type": "string", "maxLength": 80 },
+        "titre": { "type": "string", "maxLength": 160 },
+        "media_url": { "type": "string", "maxLength": 2048 },
+        "type_media": { "type": "string", "enum": ["photo", "video"] },
+        "date_creation": { "type": "string", "maxLength": 60 },
+        "statut": { "type": "string", "enum": ["actif", "inactif"] },
+        "providerId": { "type": "string", "maxLength": 128 },
+        "providerName": { "type": "string", "maxLength": 160 },
+        "accountCategory": { "type": "string", "enum": ["EXPERT", "VENDEUR", "FOURNISSEUR", "ENTREPRISE"] },
+        "providerProvince": { "type": "string", "maxLength": 80 },
+        "providerCommune": { "type": "string", "maxLength": 80 },
+        "providerRating": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 600 },
+        "mediaUrl": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "mediaType": { "type": "string", "enum": ["PHOTO", "VIDEO"] },
+        "mediaItems": { "type": "array", "description": "Up to 10 mixed media items with Firebase Storage mediaUrl." },
+        "position": { "type": "string", "enum": ["HAUT", "MILIEU", "BAS"] },
+        "priceLabel": { "type": "string", "maxLength": 100 },
+        "isFounderAd": { "type": "boolean" },
+        "whatsappLink": { "type": "string", "maxLength": 300 },
+        "hasContact": { "type": "boolean" },
+        "targetScope": { "type": "string", "enum": ["RDC", "PROVINCE", "COMMUNE"] },
+        "targetProvince": { "type": "string", "maxLength": 80 },
+        "targetCommune": { "type": "string", "maxLength": 80 },
+        "pinnedTop": { "type": "boolean" },
+        "visualKey": { "type": "string", "maxLength": 60 },
+        "durationDays": { "type": "number" },
+        "status": { "type": "string", "enum": ["EN ATTENTE", "ACTIVE", "EN PAUSE", "TERMINÉE", "EXPIRÉE", "REFUSÉE", "SUSPENDUE"] },
+        "startDate": { "type": "string", "maxLength": 40 },
+        "endDate": { "type": "string", "maxLength": 40 },
+        "startAt": { "type": "string", "maxLength": 60 },
+        "endAt": { "type": "string", "maxLength": 60 },
+        "targetBlock": { "type": "string", "enum": ["market", "experts", "companies", "jobs"] },
+        "publishedAtIso": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "mediaUrl", "mediaType", "status", "providerName", "createdAt", "updatedAt"]
+    },
+    "AdMediaChunk": {
+      "title": "AdMediaChunk",
+      "description": "Chunked media binary payload (<600KB per chunk) for billboard campaigns.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "campaignId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mediaId": { "type": "string", "maxLength": 128 },
+        "mediaType": { "type": "string", "enum": ["PHOTO", "VIDEO"] },
+        "index": { "type": "number" },
+        "totalChunks": { "type": "number" },
+        "chunkData": { "type": "string", "maxLength": 650000 },
+        "status": { "type": "string", "enum": ["ACTIVE", "EN PAUSE"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "campaignId", "mediaId", "mediaType", "index", "totalChunks", "chunkData", "status", "createdAt", "updatedAt"]
+    },
+    "Partenaire": {
+      "title": "Partenaire",
+      "description": "Official NAYOpro partner entry displayed in the partners banner.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "subtitle": { "type": "string", "maxLength": 200 },
+        "whatsapp": { "type": "string", "maxLength": 240 },
+        "url": { "type": "string", "maxLength": 300 },
+        "logoDataUrl": { "type": "string", "maxLength": 650000 },
+        "logoKey": { "type": "string", "maxLength": 80 },
+        "whatsappUrl": { "type": "string", "maxLength": 300 },
+        "active": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["ACTIF", "EN_PAUSE", "TERMINÉ"] },
+        "partnerPlan": { "type": "string", "enum": ["WEEK_50K", "MONTH_150K", "CUSTOM"] },
+        "partnerPriceCdf": { "type": "number" },
+        "contractStartDate": { "type": "string", "maxLength": 40 },
+        "contractEndDate": { "type": "string", "maxLength": 40 },
+        "order": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "active", "status", "order", "createdAt", "updatedAt"]
+    },
+    "ExpertPublic": {
+      "title": "ExpertPublic",
+      "description": "Public directory listing for verified/active Experts, Vendeurs, Fournisseurs, and Entreprises (sanitized, zero PII).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "accountType": { "type": "string", "enum": ["PRESTATAIRE", "ENTREPRISE"] },
+        "accountCategory": { "type": "string", "enum": ["EXPERT", "VENDEUR", "FOURNISSEUR", "ENTREPRISE"] },
+        "companyCategory": { "type": "string", "enum": ["VENTE", "SERVICE", "RECRUTEMENT"] },
+        "matricule": { "type": "string", "maxLength": 60 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "profession": { "type": "string", "maxLength": 160 },
+        "departmentId": { "type": "string", "maxLength": 80 },
+        "province": { "type": "string", "maxLength": 80 },
+        "commune": { "type": "string", "maxLength": 80 },
+        "quartier": { "type": "string", "maxLength": 100 },
+        "currentProvince": { "type": "string", "maxLength": 80 },
+        "currentCommune": { "type": "string", "maxLength": 80 },
+        "gpsLat": { "type": "number" },
+        "gpsLng": { "type": "number" },
+        "zones": { "type": "array" },
+        "canTravel": { "type": "boolean" },
+        "dispoNow": { "type": "boolean" },
+        "dispoMetier": { "type": "string", "maxLength": 120 },
+        "dispoUntil": { "type": "string", "maxLength": 60 },
+        "deliveryToday": { "type": "boolean" },
+        "stockCommune": { "type": "string", "maxLength": 80 },
+        "stockQuantityLabel": { "type": "string", "maxLength": 100 },
+        "priceCdf": { "type": "number" },
+        "priceLabel": { "type": "string", "maxLength": 100 },
+        "pricingMode": { "type": "string", "enum": ["FIXED", "NEGOTIABLE", "NO_PRICE"] },
+        "websiteUrl": { "type": "string", "maxLength": 300 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "verified": { "type": "boolean" },
+        "idVerified": { "type": "boolean" },
+        "whatsappVerified": { "type": "boolean" },
+        "verificationTier": { "type": "string", "enum": ["NIVEAU_1", "SOUMIS", "VERIFIE"] },
+        "availability": { "type": "string", "enum": ["Disponible", "Occupé"] },
+        "rating": { "type": "number" },
+        "reviewCount": { "type": "number" },
+        "viewsCount": { "type": "number" },
+        "requestsCount": { "type": "number" },
+        "avatarKey": { "type": "string", "maxLength": 80 },
+        "avatarDataUrl": { "type": "string", "maxLength": 550000 },
+        "hasContact": { "type": "boolean" },
+        "subscriptionStatus": { "type": "string", "enum": ["EN ATTENTE", "ACTIF", "EXPIRÉ", "SUSPENDU", "INACTIF"] },
+        "subscriptionStartAt": { "type": "string", "maxLength": 60 },
+        "subscriptionEndAt": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "accountType", "accountCategory", "name", "profession", "departmentId", "commune", "subscriptionStatus", "createdAt", "updatedAt"]
+    },
+    "ProduitMarche": {
+      "title": "ProduitMarche",
+      "description": "Public construction material or marketplace product listing.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 100 },
+        "unit": { "type": "string", "maxLength": 60 },
+        "priceCdf": { "type": "number" },
+        "supplier": { "type": "string", "maxLength": 160 },
+        "province": { "type": "string", "maxLength": 80 },
+        "commune": { "type": "string", "maxLength": 80 },
+        "stockCommune": { "type": "string", "maxLength": 80 },
+        "deliveryToday": { "type": "boolean" },
+        "stockQuantityLabel": { "type": "string", "maxLength": 100 },
+        "isRental": { "type": "boolean" },
+        "pricePerHourCdf": { "type": "number" },
+        "pricePerDayCdf": { "type": "number" },
+        "cautionCdf": { "type": "number" },
+        "photoDataUrl": { "type": "string", "maxLength": 600000 },
+        "visualKey": { "type": "string", "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 800 },
+        "inStock": { "type": "boolean" },
+        "featuredHome": { "type": "boolean" },
+        "marketCategory": { "type": "string", "enum": ["Matériaux", "Location Grue", "Boutique"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sellerId", "name", "category", "unit", "priceCdf", "supplier", "commune", "visualKey", "inStock", "createdAt", "updatedAt"]
+    },
+    "AbonnePublic": {
+      "title": "AbonnePublic",
+      "description": "Subscription status record for NAYOpro members.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "providerId": { "type": "string", "maxLength": 128 },
+        "providerName": { "type": "string", "maxLength": 160 },
+        "matricule": { "type": "string", "maxLength": 60 },
+        "accountType": { "type": "string", "enum": ["CLIENT", "PRESTATAIRE", "ENTREPRISE"] },
+        "accountCategory": { "type": "string", "enum": ["EXPERT", "VENDEUR", "FOURNISSEUR", "ENTREPRISE"] },
+        "profession": { "type": "string", "maxLength": 160 },
+        "province": { "type": "string", "maxLength": 80 },
+        "commune": { "type": "string", "maxLength": 80 },
+        "subscriptionStatus": { "type": "string", "enum": ["EN ATTENTE", "ACTIF", "EXPIRÉ", "SUSPENDU", "INACTIF"] },
+        "subscriptionStartAt": { "type": "string", "maxLength": 60 },
+        "subscriptionEndAt": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "providerId", "providerName", "accountCategory", "subscriptionStatus", "createdAt", "updatedAt"]
+    },
+    "DemandeCourse": {
+      "title": "DemandeCourse",
+      "description": "Client quote, course, or service request submitted in Kinshasa (PII read admin-only).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requestType": { "type": "string", "enum": ["DEVIS", "COURSE", "SERVICE", "MATERIAUX"] },
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "clientPhone": { "type": "string", "maxLength": 40 },
+        "providerId": { "type": "string", "maxLength": 128 },
+        "providerName": { "type": "string", "maxLength": 160 },
+        "serviceLabel": { "type": "string", "maxLength": 180 },
+        "commune": { "type": "string", "maxLength": 80 },
+        "destinationText": { "type": "string", "maxLength": 240 },
+        "estimatedPriceCdf": { "type": "number" },
+        "etaMinutes": { "type": "number" },
+        "gpsLat": { "type": "number" },
+        "gpsLng": { "type": "number" },
+        "details": { "type": "string", "maxLength": 1200 },
+        "status": { "type": "string", "enum": ["EN_ATTENTE", "ACCEPTEE", "TERMINEE", "ANNULEE"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "requestType", "clientName", "commune", "status", "createdAt", "updatedAt"]
+    },
+    "Vendeur": {
+      "title": "Vendeur",
+      "description": "Seller registration record in Kinshasa (PII read admin-only).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "matricule": { "type": "string", "maxLength": 60 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "shopName": { "type": "string", "maxLength": 160 },
+        "specialty": { "type": "string", "maxLength": 160 },
+        "commune": { "type": "string", "maxLength": 80 },
+        "quartier": { "type": "string", "maxLength": 100 },
+        "deliveryToday": { "type": "boolean" },
+        "subscriptionStatus": { "type": "string", "enum": ["EN ATTENTE", "ACTIF", "EXPIRÉ", "SUSPENDU"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "commune", "subscriptionStatus", "createdAt", "updatedAt"]
+    },
+    "Fournisseur": {
+      "title": "Fournisseur",
+      "description": "Wholesale / materials supplier registration record in Kinshasa (PII read admin-only).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "matricule": { "type": "string", "maxLength": 60 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "companyName": { "type": "string", "maxLength": 160 },
+        "supplyDomain": { "type": "string", "maxLength": 160 },
+        "commune": { "type": "string", "maxLength": 80 },
+        "stockQuantityLabel": { "type": "string", "maxLength": 120 },
+        "deliveryToday": { "type": "boolean" },
+        "subscriptionStatus": { "type": "string", "enum": ["EN ATTENTE", "ACTIF", "EXPIRÉ", "SUSPENDU"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "commune", "subscriptionStatus", "createdAt", "updatedAt"]
+    },
+    "CandidatEmploi": {
+      "title": "CandidatEmploi",
+      "description": "Job seeker application & CV submission in Kinshasa (PII read admin-only).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "jobOfferId": { "type": "string", "maxLength": 128 },
+        "jobTitle": { "type": "string", "maxLength": 160 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "commune": { "type": "string", "maxLength": 80 },
+        "desiredTrade": { "type": "string", "maxLength": 140 },
+        "experience": { "type": "string", "maxLength": 160 },
+        "motivation": { "type": "string", "maxLength": 1200 },
+        "cvFileName": { "type": "string", "maxLength": 160 },
+        "cvDataUrl": { "type": "string", "maxLength": 550000 },
+        "passportPhotoDataUrl": { "type": "string", "maxLength": 450000 },
+        "status": { "type": "string", "enum": ["NOUVEAU", "VU", "RETENU", "REFUSE"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fullName", "phone", "email", "commune", "status", "createdAt", "updatedAt"]
+    },
+    "Entreprise": {
+      "title": "Entreprise",
+      "description": "Public company profile directory in Kinshasa (sanitized, no private personal PII).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "matricule": { "type": "string", "maxLength": 60 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "domain": { "type": "string", "maxLength": 160 },
+        "companyCategory": { "type": "string", "enum": ["VENTE", "SERVICE", "RECRUTEMENT"] },
+        "commune": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "offersSummary": { "type": "string", "maxLength": 500 },
+        "pricingMode": { "type": "string", "enum": ["FIXED", "NEGOTIABLE", "NO_PRICE"] },
+        "priceLabel": { "type": "string", "maxLength": 100 },
+        "websiteUrl": { "type": "string", "maxLength": 300 },
+        "logoDataUrl": { "type": "string", "maxLength": 550000 },
+        "verified": { "type": "boolean" },
+        "rating": { "type": "number" },
+        "reviewCount": { "type": "number" },
+        "subscriptionStatus": { "type": "string", "enum": ["EN ATTENTE", "ACTIF", "EXPIRÉ", "SUSPENDU", "INACTIF"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "domain", "companyCategory", "commune", "subscriptionStatus", "createdAt", "updatedAt"]
+    },
+    "Utilisateur": {
+      "title": "Utilisateur",
+      "description": "Registered user identity and contact record (PII strictly admin-only).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "matricule": { "type": "string", "maxLength": 60 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["CLIENT", "PRESTATAIRE", "ENTREPRISE"] },
+        "accountCategory": { "type": "string", "enum": ["EXPERT", "VENDEUR", "FOURNISSEUR", "ENTREPRISE"] },
+        "province": { "type": "string", "maxLength": 80 },
+        "commune": { "type": "string", "maxLength": 80 },
+        "quartier": { "type": "string", "maxLength": 100 },
+        "avenue": { "type": "string", "maxLength": 120 },
+        "parcelNumber": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["EN ATTENTE", "ACTIF", "BLOQUÉ"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "phone", "role", "commune", "status", "createdAt", "updatedAt"]
+    },
+    "AlerteSos": {
+      "title": "AlerteSos",
+      "description": "1-tap SOS emergency alert with GPS coordinates and Kinshasa location (admin-only read/manage).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterId": { "type": "string", "maxLength": 128 },
+        "reporterName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "reporterPhone": { "type": "string", "maxLength": 40 },
+        "reporterMatricule": { "type": "string", "maxLength": 60 },
+        "accountType": { "type": "string", "enum": ["CLIENT", "PRESTATAIRE", "ENTREPRISE", "VISITEUR"] },
+        "commune": { "type": "string", "maxLength": 80 },
+        "quartier": { "type": "string", "maxLength": 100 },
+        "avenue": { "type": "string", "maxLength": 140 },
+        "gpsLat": { "type": "number" },
+        "gpsLng": { "type": "number" },
+        "mapsUrl": { "type": "string", "maxLength": 300 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "note": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["NOUVEAU", "PRIS EN CHARGE", "RÉSOLU"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "reporterName", "commune", "status", "createdAt", "updatedAt"]
+    },
+    "ParametreTaux": {
+      "title": "ParametreTaux",
+      "description": "Persisted USD/EUR to CDF exchange rates.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "usdToCdf": { "type": "number" },
+        "eurToCdf": { "type": "number" },
+        "updatedAtIso": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "usdToCdf", "eurToCdf", "updatedAt"]
+    },
+    "ParametreSiteSettings": {
+      "title": "ParametreSiteSettings",
+      "description": "Global site configuration saved by Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "siteName": { "type": "string", "maxLength": 120 },
+        "supportWhatsapp": { "type": "string", "maxLength": 40 },
+        "version_site": { "type": "string", "maxLength": 80 },
+        "temps_veille_secondes": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "siteName", "updatedAt"]
+    },
+    "ParametreConfig": {
+      "title": "ParametreConfig",
+      "description": "Runtime deployment version and 60s standby timer config in parametres/config.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 32 },
+        "version_site": { "type": "string", "maxLength": 80 },
+        "temps_veille_secondes": { "type": "number" },
+        "updatedAtIso": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "version_site", "temps_veille_secondes", "updatedAt"]
+    },
+    "ParametreDepartments": {
+      "title": "ParametreDepartments",
+      "description": "Persisted departments and services catalog.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "items": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "items", "updatedAt"]
+    },
+    "VisitorStats": {
+      "title": "VisitorStats",
+      "description": "Admin-only site visit counter aggregated by day.",
+      "type": "object",
+      "properties": {
+        "total": { "type": "number" },
+        "lastVisitDate": { "type": "string" },
+        "dailyLog": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["total", "lastVisitDate", "dailyLog", "updatedAt"]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Admin-controlled application settings (maxPriceFilter in CDF, tauxUSD, tauxEUR, category CDF subscription prices, M-Pesa collection info, freeUntilJanuary flag, priority splash photo, defaultLanguage, enabledLanguages) stored in settings/app.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 32 },
+        "maxPriceFilter": { "type": "number" },
+        "tauxUSD": { "type": "number" },
+        "tauxEUR": { "type": "number" },
+        "priceExpertCdf": { "type": "number" },
+        "priceVendeurCdf": { "type": "number" },
+        "priceFournisseurCdf": { "type": "number" },
+        "priceEntrepriseCdf": { "type": "number" },
+        "mpesaNumber": { "type": "string", "maxLength": 40 },
+        "mpesaName": { "type": "string", "maxLength": 120 },
+        "freeUntilJanuary": { "type": "boolean" },
+        "priorityPhotoUrl": { "type": "string", "maxLength": 650000 },
+        "priorityTitle": { "type": "string", "maxLength": 200 },
+        "priorityLink": { "type": "string", "maxLength": 500 },
+        "defaultLanguage": { "type": "string", "enum": ["fr", "ln", "en"] },
+        "enabledLanguages": { "type": "array", "description": "Active languages enabled by Admin (fr, ln, en)." },
+        "updatedAtIso": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "maxPriceFilter", "tauxUSD", "tauxEUR", "updatedAt"]
+    },
+    "ParametrePricingRates": {
+      "title": "ParametrePricingRates",
+      "description": "3-category CDF subscription pricing matrix (A=1S, B=15 JRS, C=1 MOIS) and daily USD/EUR reference rates in parametres/pricing_rates.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "categoryPricing": { "type": "object" },
+        "usdToCdf": { "type": "number" },
+        "eurToCdf": { "type": "number" },
+        "freeUntilJanuary": { "type": "boolean" },
+        "updatedAtIso": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "categoryPricing", "usdToCdf", "eurToCdf", "updatedAt"]
+    },
+    "ParametrePaymentNumbers": {
+      "title": "ParametrePaymentNumbers",
+      "description": "Official Mobile Money payment numbers and accepted recipient names managed by Admin in parametres/payment_numbers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "items": { "type": "array" },
+        "updatedAtIso": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "items", "updatedAt"]
+    },
+    "AbonnementRecord": {
+      "title": "AbonnementRecord",
+      "description": "Mobile Money screenshot subscription payment submissions and exact-second Admin validation records.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "providerId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "providerName": { "type": "string", "maxLength": 160 },
+        "accountType": { "type": "string", "enum": ["CLIENT", "PRESTATAIRE", "ENTREPRISE"] },
+        "accountCategory": { "type": "string", "enum": ["EXPERT", "VENDEUR", "FOURNISSEUR", "ENTREPRISE"] },
+        "categoryCode": { "type": "string", "enum": ["A", "B", "C"] },
+        "categoryLabel": { "type": "string", "maxLength": 64 },
+        "durationDays": { "type": "number" },
+        "operator": { "type": "string", "maxLength": 40 },
+        "amountCdf": { "type": "number" },
+        "expectedAmountCdf": { "type": "number" },
+        "paidAmountCdf": { "type": "number" },
+        "payerPhone": { "type": "string", "maxLength": 40 },
+        "recipientPhone": { "type": "string", "maxLength": 40 },
+        "recipientName": { "type": "string", "maxLength": 160 },
+        "transactionRef": { "type": "string", "maxLength": 80 },
+        "proofImageName": { "type": "string", "maxLength": 140 },
+        "proofDataUrl": { "type": "string", "maxLength": 900000 },
+        "proofHash": { "type": "string", "maxLength": 128 },
+        "proofFileModifiedAt": { "type": "number" },
+        "screenshotWidth": { "type": "number" },
+        "screenshotHeight": { "type": "number" },
+        "conditionsAccepted": { "type": "boolean" },
+        "conditionsAcceptedAt": { "type": "string", "maxLength": 64 },
+        "triageColor": { "type": "string", "enum": ["VERT", "ORANGE", "ROUGE"] },
+        "triageScore": { "type": "number" },
+        "triageLabel": { "type": "string", "maxLength": 120 },
+        "ocrSummary": { "type": "string", "maxLength": 300 },
+        "matchedPaiementRecuId": { "type": "string", "maxLength": 128 },
+        "verificationStatus": { "type": "string", "enum": ["CORRECT", "REJETÉE"] },
+        "verificationCheckSummary": { "type": "string", "maxLength": 300 },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["En attente", "Validé", "Rejeté", "Expiré"] },
+        "receiptCode": { "type": "string", "maxLength": 64 },
+        "validatedAt": { "type": "string", "maxLength": 64 },
+        "expiresAt": { "type": "string", "maxLength": 64 },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "providerId", "providerName", "accountCategory", "categoryCode", "operator", "amountCdf", "paidAmountCdf", "transactionRef", "status", "createdAt", "updatedAt"]
+    },
+    "ReferenceUtilisee": {
+      "title": "ReferenceUtilisee",
+      "description": "Immutable single-use transaction reference registry preventing reference reuse across accounts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "normalizedRef": { "type": "string", "maxLength": 80 },
+        "operator": { "type": "string", "maxLength": 40 },
+        "subscriberName": { "type": "string", "maxLength": 160 },
+        "categoryCode": { "type": "string", "enum": ["A", "B", "C"] },
+        "amountCdf": { "type": "number" },
+        "usedAtIso": { "type": "string", "maxLength": 64 },
+        "abonnementId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "normalizedRef", "operator", "subscriberName", "amountCdf", "usedAtIso", "createdAt"]
+    },
+    "TentativeBloquee": {
+      "title": "TentativeBloquee",
+      "description": "Anti-piracy and fraud attempt audit log written when duplicate references, wrong recipients, tampered captures, or piracy attempts occur.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 160 },
+        "userPhone": { "type": "string", "maxLength": 40 },
+        "accountCategory": { "type": "string", "enum": ["EXPERT", "VENDEUR", "FOURNISSEUR", "ENTREPRISE"] },
+        "operator": { "type": "string", "maxLength": 40 },
+        "transactionRef": { "type": "string", "maxLength": 80 },
+        "paidAmountCdf": { "type": "number" },
+        "recipientPhone": { "type": "string", "maxLength": 40 },
+        "reasonCode": { "type": "string", "enum": ["DUPLICATE_REF", "WRONG_RECIPIENT", "INCOMPLETE_CAPTURE", "EXPIRED_RECEIPT", "PIRACY_ATTEMPT", "INVALID_FORMAT", "WRONG_AMOUNT"] },
+        "detail": { "type": "string", "maxLength": 600 },
+        "reviewed": { "type": "boolean" },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userName", "userPhone", "operator", "transactionRef", "reasonCode", "detail", "createdAtIso", "createdAt", "updatedAt"]
+    },
+    "BannerItem": {
+      "title": "BannerItem",
+      "description": "Public top carousel advertising banner managed by Admin in Firestore banners collection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "photoUrl": { "type": "string", "minLength": 1, "maxLength": 650000 },
+        "whatsappLink": { "type": "string", "maxLength": 300 },
+        "description": { "type": "string", "maxLength": 600 },
+        "order": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "photoUrl", "active", "order", "createdAt", "updatedAt"]
+    },
+    "BroadcastMessage": {
+      "title": "BroadcastMessage",
+      "description": "Official NAYOpro admin broadcast announcements.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "sender": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "message", "sender", "createdAt", "updatedAt"]
+    },
+    "PaiementRecu": {
+      "title": "PaiementRecu",
+      "description": "Mobile Money SMS received payments stored for cross-verification (never blocks personal transfers).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "montant": { "type": "number" },
+        "reference": { "type": "string", "maxLength": 80 },
+        "numeroPayeur": { "type": "string", "maxLength": 40 },
+        "operateur": { "type": "string", "maxLength": 40 },
+        "date": { "type": "string", "maxLength": 24 },
+        "heure": { "type": "string", "maxLength": 24 },
+        "rawMessage": { "type": "string", "maxLength": 600 },
+        "source": { "type": "string", "enum": ["ANDROID_SMS", "ADMIN_MANUAL"] },
+        "matchedAbonnementId": { "type": "string", "maxLength": 128 },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "montant", "reference", "operateur", "source", "createdAt", "updatedAt"]
+    },
+    "ReclamationRecord": {
+      "title": "ReclamationRecord",
+      "description": "Admin side-by-side payment claim verdicts (VRAI / FAUX) with proof messages.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "searchQuery": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "transactionRef": { "type": "string", "maxLength": 80 },
+        "abonnementId": { "type": "string", "maxLength": 128 },
+        "providerName": { "type": "string", "maxLength": 160 },
+        "paiementRecuId": { "type": "string", "maxLength": 128 },
+        "verdict": { "type": "string", "enum": ["EN_ATTENTE", "VRAI", "FAUX"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "proofMessageForClient": { "type": "string", "maxLength": 1000 },
+        "resolvedBy": { "type": "string", "maxLength": 120 },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "updatedAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "searchQuery", "verdict", "notes", "createdAt", "updatedAt"]
+    },
+    "PublicMediaItem": {
+      "title": "PublicMediaItem",
+      "description": "Public publication, ad, video, or image asset displayed on the homepage and NayoPro TV.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 1500 },
+        "url": { "type": "string", "maxLength": 2048 },
+        "mediaUrl": { "type": "string", "maxLength": 2048 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "createdAt", "updatedAt"]
+    },
+    "PublicCategory": {
+      "title": "PublicCategory",
+      "description": "Public directory category visible to all visitors.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 160 },
+        "active": { "type": "boolean" },
+        "order": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Administrator registry."
+    },
+    "/system_meta/visitor_stats": {
+      "schema": { "$ref": "#/entities/VisitorStats" },
+      "description": "Admin-only visitor statistics counter."
+    },
+    "/system_meta/{metaId}": {
+      "schema": { "$ref": "#/entities/SystemCatalogMeta" },
+      "description": "Catalog synchronization metadata."
+    },
+    "/parametres/{paramId}": {
+      "schema": { "$ref": "#/entities/ParametreTaux" },
+      "description": "Global persisted settings (taux, site_settings, departments)."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppSettings" },
+      "description": "Admin-controlled max price filter and USD/EUR exchange rates (settings/app)."
+    },
+    "/broadcasts/{broadcastId}": {
+      "schema": { "$ref": "#/entities/BroadcastMessage" },
+      "description": "Official Admin broadcast announcements shown inside member accounts."
+    },
+    "/campagnes_publicitaires/{adId}": {
+      "schema": { "$ref": "#/entities/CampagnePublicitaire" },
+      "description": "Public multi-media advertising campaigns on the Billboard Panel."
+    },
+    "/panneau_publicitaire/{adId}": {
+      "schema": { "$ref": "#/entities/PanneauPublicitaire" },
+      "description": "V8.2 Billboard campaigns with Firebase Storage mediaUrl."
+    },
+    "/ad_media_chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/AdMediaChunk" },
+      "description": "Chunked media assets for billboard campaigns."
+    },
+    "/banners/{bannerId}": {
+      "schema": { "$ref": "#/entities/BannerItem" },
+      "description": "Public top-of-home auto-scrolling billboard banners managed by Admin."
+    },
+    "/partenaires/{partnerId}": {
+      "schema": { "$ref": "#/entities/Partenaire" },
+      "description": "Official partners shown in the Partners Banner."
+    },
+    "/partners/{partnerId}": {
+      "schema": { "$ref": "#/entities/Partenaire" },
+      "description": "Official partners collection shown in the horizontal partners strip."
+    },
+    "/experts/{providerId}": {
+      "schema": { "$ref": "#/entities/ExpertPublic" },
+      "description": "Public sanitized Experts, Vendeurs, Fournisseurs, and Entreprises."
+    },
+    "/produits_marche/{materialId}": {
+      "schema": { "$ref": "#/entities/ProduitMarche" },
+      "description": "Market products and construction materials."
+    },
+    "/abonnes/{subscriberId}": {
+      "schema": { "$ref": "#/entities/AbonnePublic" },
+      "description": "Public active subscription statuses for NAYOpro members."
+    },
+    "/demandes/{demandeId}": {
+      "schema": { "$ref": "#/entities/DemandeCourse" },
+      "description": "Client quote, course, and service requests."
+    },
+    "/vendeurs/{vendeurId}": {
+      "schema": { "$ref": "#/entities/Vendeur" },
+      "description": "Seller onboarding records."
+    },
+    "/fournisseurs/{fournisseurId}": {
+      "schema": { "$ref": "#/entities/Fournisseur" },
+      "description": "Supplier onboarding records."
+    },
+    "/candidats_emploi/{candidatId}": {
+      "schema": { "$ref": "#/entities/CandidatEmploi" },
+      "description": "Job seeker applications and CVs."
+    },
+    "/entreprises/{entrepriseId}": {
+      "schema": { "$ref": "#/entities/Entreprise" },
+      "description": "Registered companies directory."
+    },
+    "/utilisateurs/{utilisateurId}": {
+      "schema": { "$ref": "#/entities/Utilisateur" },
+      "description": "Private user identity and contact directory (admin read/write)."
+    },
+    "/alertes_sos/{alerteId}": {
+      "schema": { "$ref": "#/entities/AlerteSos" },
+      "description": "1-tap SOS emergency alerts with GPS coordinates (admin read/manage)."
+    },
+    "/abonnements/{aboId}": {
+      "schema": { "$ref": "#/entities/AbonnementRecord" },
+      "description": "Mobile Money capture subscription submissions and validations."
+    },
+    "/references_utilisees/{refKey}": {
+      "schema": { "$ref": "#/entities/ReferenceUtilisee" },
+      "description": "Immutable unique transaction reference registry (one use ever)."
+    },
+    "/tentatives_bloquees/{attemptId}": {
+      "schema": { "$ref": "#/entities/TentativeBloquee" },
+      "description": "Blocked fraud and piracy attempts recorded in real time for Admin security review."
+    },
+    "/paiements_recus/{smsId}": {
+      "schema": { "$ref": "#/entities/PaiementRecu" },
+      "description": "Received Mobile Money SMS payments (non-blocking for personal transfers)."
+    },
+    "/reclamations/{recId}": {
+      "schema": { "$ref": "#/entities/ReclamationRecord" },
+      "description": "Admin claim verifications and WhatsApp proof records."
+    },
+    "/publications/{pubId}": {
+      "schema": { "$ref": "#/entities/PublicMediaItem" },
+      "description": "Public homepage publications readable without authentication."
+    },
+    "/pubs/{pubId}": {
+      "schema": { "$ref": "#/entities/PublicMediaItem" },
+      "description": "Public promotional posts readable without authentication."
+    },
+    "/videos/{videoId}": {
+      "schema": { "$ref": "#/entities/PublicMediaItem" },
+      "description": "Public NayoPro TV videos readable without authentication."
+    },
+    "/images/{imageId}": {
+      "schema": { "$ref": "#/entities/PublicMediaItem" },
+      "description": "Public image entries readable without authentication."
+    },
+    "/categories/{catId}": {
+      "schema": { "$ref": "#/entities/PublicCategory" },
+      "description": "Public service categories readable without authentication."
+    }
+  }
+}

@@ -2,13 +2,13 @@
   "id": "/",
   "name": "NAYOpro",
   "short_name": "NAYOpro",
-  "description": "L'expertise sans frontières — Experts vérifiés, matériaux de construction, entreprises et emplois à Kinshasa, RDC.",
+  "description": "L'expertise sans frontières — Experts disponibles, matériaux de construction, Espace NAYO, entreprises et emplois dans les 26 provinces de la RDC (www.nayopro.com).",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "theme_color": "#0A2A5E",
-  "background_color": "#0A2A5E",
+  "theme_color": "#071A3E",
+  "background_color": "#071A3E",
   "lang": "fr",
   "icons": [
     {

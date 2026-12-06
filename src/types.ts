@@ -1,14 +1,66 @@
 export type CurrencyCode = 'CDF' | 'USD' | 'EUR';
 
+export type AppLanguage = 'fr' | 'ln' | 'sw' | 'en';
+export type SiteLanguage = 'fr' | 'ln' | 'en';
+
+export type CatalogPhase = 'Phase 1' | 'Phase 2' | 'Phase 3' | 'Phase 4';
+
 export interface ExchangeRates {
   usdToCdf: number;
   eurToCdf: number;
   updatedAt?: string;
 }
 
+export type SubscriptionCategoryCode = 'A' | 'B' | 'C';
+
+export type CategoryPriceMatrix = Record<AccountCategory, Record<SubscriptionCategoryCode, number>>;
+
+export interface PaymentNumberEntry {
+  id: string;
+  operator: 'M-Pesa' | 'Orange Money' | 'Airtel Money';
+  label: string;
+  phone: string;
+  acceptedName: string;
+  enabled: boolean;
+  order: number;
+}
+
+export interface AppSettingsConfig {
+  maxPriceFilter: number;
+  tauxUSD: number;
+  tauxEUR: number;
+  priceExpertCdf?: number;
+  priceVendeurCdf?: number;
+  priceFournisseurCdf?: number;
+  priceEntrepriseCdf?: number;
+  categoryPricing?: CategoryPriceMatrix;
+  paymentNumbers?: PaymentNumberEntry[];
+  mpesaNumber?: string;
+  mpesaName?: string;
+  freeUntilJanuary?: boolean;
+  priorityPhotoUrl?: string;
+  priorityTitle?: string;
+  priorityLink?: string;
+  defaultLanguage?: SiteLanguage;
+  enabledLanguages?: SiteLanguage[];
+  updatedAt?: string;
+}
+
+export interface BannerDocItem {
+  id: string;
+  title: string;
+  photoUrl: string;
+  whatsappLink?: string;
+  description?: string;
+  order?: number;
+  active: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export type UserRole = 'CLIENT' | 'PRESTATAIRE' | 'ENTREPRISE' | 'ADMIN';
 
-export type AccountCategory = 'EXPERT' | 'VENDEUR' | 'ENTREPRISE';
+export type AccountCategory = 'EXPERT' | 'VENDEUR' | 'FOURNISSEUR' | 'ENTREPRISE';
 
 export type SubscriptionStatus = 'EN ATTENTE' | 'ACTIF' | 'EXPIRÉ' | 'SUSPENDU' | 'INACTIF';
 
@@ -18,8 +70,8 @@ export type PaymentOperator =
   | 'Orange Money'
   | 'Airtel Money'
   | 'M-Pesa'
+  | 'Cash après livraison'
   | 'Transfert Bancaire'
-  | 'Carte'
   | 'Western Union'
   | 'MoneyGram';
 
@@ -29,11 +81,60 @@ export type JobModerationStatus = 'EN ATTENTE' | 'VALIDÉE' | 'REFUSÉE' | 'SUSP
 
 export type ApplicationStatus = 'Envoyée' | 'Acceptée' | 'Refusée';
 
-export type QuoteStatus = 'En attente' | 'Acceptée' | 'Terminée' | 'Refusée';
+export type QuoteStatus = 'En attente' | 'Proposé' | 'Acceptée' | 'Terminée' | 'Refusée' | 'Négociation';
 
-export type AdStatus = 'EN ATTENTE' | 'ACTIVE' | 'EXPIRÉE' | 'REFUSÉE' | 'SUSPENDUE';
+export type AdStatus = 'EN ATTENTE' | 'ACTIVE' | 'EN PAUSE' | 'TERMINÉE' | 'EXPIRÉE' | 'REFUSÉE' | 'SUSPENDUE';
 
-export type AdPlanDays = 7 | 30;
+export type AdPlanDays = 1 | 7 | 30;
+
+export type AdPosition = 'HAUT' | 'MILIEU' | 'BAS';
+
+export type AdMediaType = 'PHOTO' | 'VIDEO';
+
+export type FounderDurationKey =
+  | '5_DAYS'
+  | '7_DAYS'
+  | '2_WEEKS'
+  | '3_WEEKS'
+  | '4_WEEKS'
+  | '1_MONTH'
+  | '2_MONTHS'
+  | '3_MONTHS'
+  | '4_MONTHS'
+  | '1_YEAR';
+
+export interface SiteSettings {
+  logoDataUrl?: string;
+  siteName: string;
+  primaryColor: string;
+  accentColor: string;
+  heroTitle: string;
+  heroSubtitle: string;
+  supportWhatsapp: string;
+  price1WeekCdf: number;
+  price1MonthCdf: number;
+  price3MonthsCdf: number;
+  inactivityDays: number;
+  mapEnabled: boolean;
+  sosEnabled: boolean;
+  invoiceCompanyName?: string;
+  invoiceAddress?: string;
+  invoiceWhatsapp?: string;
+  invoiceStampDataUrl?: string;
+  invoiceSignatureLabel?: string;
+  promoDiscountText?: string;
+  promoDuration?: string;
+  promoStatus?: 'ACTIF' | 'EN PAUSE';
+  version_site?: string;
+  temps_veille_secondes?: number;
+}
+
+export interface RuntimeVersionConfig {
+  id: 'config';
+  version_site: string;
+  temps_veille_secondes: number;
+  updatedAt?: string;
+}
 
 export type MaterialVisualKey =
   | 'sable'
@@ -53,11 +154,40 @@ export interface UserAccount {
   name: string;
   email: string;
   phone: string;
+  whatsappVerified?: boolean;
+  hasSecretCode?: boolean;
+  province?: string;
   commune: string;
+  quartier?: string;
+  avenue?: string;
+  parcelNumber?: string;
+  currentProvince?: string;
+  currentCommune?: string;
+  gpsLat?: number | null;
+  gpsLng?: number | null;
+  canTravel?: boolean;
+  avatarDataUrl?: string;
+  matricule?: string;
+  jobMatricule?: string;
+  jobStatus?: 'EN ATTENTE' | 'ACTIF';
+  cvSummary?: string;
   suspended: boolean;
+  conditionsAccepted?: boolean;
+  conditionsAcceptedAt?: string;
+  hasContact?: boolean;
+  lastActiveAt?: string;
+  warned55At?: string | null;
+  inactiveCleanedAt?: string | null;
   createdAt: string;
   providerId?: string;
   companyId?: string;
+  adminVisibleCode?: string;
+}
+
+export interface IndustrialSubcategory {
+  code: 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I' | 'J';
+  title: string;
+  services: string[];
 }
 
 export interface DepartmentItem {
@@ -69,6 +199,11 @@ export interface DepartmentItem {
   description: string;
   services: string[];
   active: boolean;
+  phase?: CatalogPhase;
+  basePriceCdf?: number;
+  province?: string;
+  commune?: string;
+  photoDataUrl?: string;
 }
 
 export interface ExpertRealization {
@@ -77,24 +212,50 @@ export interface ExpertRealization {
   commune: string;
   visualKey: string;
   year: string;
+  beforePhotoDataUrl?: string;
+  afterPhotoDataUrl?: string;
 }
+
+export type VerificationTier = 'NIVEAU_1' | 'SOUMIS' | 'VERIFIE';
 
 export interface ExpertProfile {
   id: string;
   userId: string;
   accountType: 'PRESTATAIRE' | 'ENTREPRISE';
   accountCategory: AccountCategory;
+  matricule?: string;
   name: string;
   profession: string;
   departmentId: string;
+  province?: string;
   commune: string;
+  quartier?: string;
+  currentProvince?: string;
+  currentCommune?: string;
+  gpsLat?: number | null;
+  gpsLng?: number | null;
   zones: string[];
+  canTravel?: boolean;
+  dispoNow?: boolean;
+  dispoMetier?: string;
+  dispoUntil?: string | null;
+  deliveryToday?: boolean;
+  stockCommune?: string;
+  stockQuantityLabel?: string;
   phone: string;
   email: string;
   priceCdf: number | null;
   priceLabel: string;
   description: string;
   verified: boolean;
+  idVerified?: boolean;
+  whatsappVerified?: boolean;
+  verificationTier?: VerificationTier;
+  workPhotos?: string[];
+  idDocumentDataUrl?: string;
+  verificationVideoDataUrl?: string;
+  regulatedCertDataUrl?: string;
+  vehicleDocsDataUrl?: string;
   availability: AvailabilityStatus;
   rating: number;
   reviewCount: number;
@@ -102,16 +263,28 @@ export interface ExpertProfile {
   requestsCount: number;
   declaredRevenueCdf: number;
   avatarKey: string;
+  avatarDataUrl?: string;
+  photoUrl?: string;
   realizations: ExpertRealization[];
   commercialOffers?: string[];
   activities?: string[];
   servicesList?: string[];
   productsSummary?: string[];
+  companyCategory?: 'VENTE' | 'SERVICE' | 'RECRUTEMENT';
+  pricingMode?: 'FIXED' | 'NEGOTIABLE' | 'NO_PRICE';
+  websiteUrl?: string;
+  hasContact?: boolean;
   subscriptionStatus: SubscriptionStatus;
+  subscriptionCategory?: SubscriptionCategoryCode;
   subscriptionStartAt: string | null;
   subscriptionEndAt: string | null;
+  subscriptionRejectionReason?: string;
+  reminderSent2dAt?: string;
+  reminderSent0dAt?: string;
   createdAt: string;
 }
+
+export type RegistrationAccountType = 'CLIENT' | 'EXPERT' | 'VENDEUR' | 'FOURNISSEUR' | 'ENTREPRISE' | 'CV';
 
 export interface MaterialItem {
   id: string;
@@ -122,42 +295,191 @@ export interface MaterialItem {
   priceCdf: number;
   supplier: string;
   sellerPhone: string;
+  province?: string;
   commune: string;
+  stockCommune?: string;
+  deliveryToday?: boolean;
+  stockQuantityLabel?: string;
+  isRental?: boolean;
+  pricePerHourCdf?: number;
+  pricePerDayCdf?: number;
+  cautionCdf?: number;
+  photoDataUrl?: string;
   visualKey: MaterialVisualKey;
   description: string;
   inStock: boolean;
+  featuredHome?: boolean;
+  marketCategory?: 'Matériaux' | 'Location Grue' | 'Boutique';
+}
+
+export interface QuoteProposal {
+  quoteNumber: string;
+  description: string;
+  quantity: number;
+  unitPriceCdf: number;
+  totalCdf: number;
+  estimatedDate: string;
+  negotiationNote?: string;
+  respondedAt: string;
 }
 
 export interface QuoteRequest {
   id: string;
+  quoteGroupId?: string;
+  quoteNumber?: string;
   clientId: string;
   clientName: string;
+  clientMatricule?: string;
   clientPhone: string;
   providerId: string;
   providerName: string;
+  providerMatricule?: string;
   service: string;
+  problemCategory?: string;
+  problemChecklist?: string[];
+  urgency?: 'Normale' | 'Aujourd\'hui' | 'Urgente';
+  province?: string;
   commune: string;
+  quartier?: string;
+  avenue?: string;
   address: string;
+  destinationText?: string;
+  estimatedPriceCdf?: number;
+  etaMinutes?: number;
+  gpsLat?: number;
+  gpsLng?: number;
   details: string;
   photoName?: string;
+  photosDataUrls?: string[];
+  videoDataUrl?: string;
   desiredDate: string;
   budgetCdf: string;
   status: QuoteStatus;
+  locked?: boolean;
+  proposal?: QuoteProposal;
+  invoiceId?: string;
+  archived?: boolean;
   createdAt: string;
 }
 
+export interface InvoiceRecord {
+  id: string;
+  invoiceNumber: string; // NAYO-FAC-XXX
+  quoteId?: string;
+  clientId: string;
+  clientName: string;
+  clientMatricule: string;
+  clientPhone: string;
+  providerId: string;
+  providerName: string;
+  providerMatricule: string;
+  providerPhone: string;
+  service: string;
+  description: string;
+  quantity?: number;
+  unitPriceCdf?: number;
+  amountCdf: number;
+  currency: CurrencyCode;
+  paymentMethod: PaymentOperator | 'Espèces' | 'Mobile Money' | 'Cash';
+  tvaApplicable: false;
+  beforePhotos: string[];
+  afterPhotos: string[];
+  locked: true;
+  disputeFlagged?: boolean;
+  disputeReason?: string;
+  disputeAt?: string;
+  archived?: boolean;
+  createdAt: string;
+}
+
+export type MaterialOrderStatus =
+  | 'EN ATTENTE'
+  | 'EN PRÉPARATION'
+  | 'EN LIVRAISON'
+  | 'LIVRÉE'
+  | 'ANNULÉE'
+  | 'Envoyée via WhatsApp'
+  | 'Confirmée';
+
 export interface MaterialOrder {
   id: string;
+  orderNumber?: string; // NAYO-CMD-XXX
   clientId?: string;
   clientName: string;
+  clientMatricule?: string;
   clientPhone: string;
   materialId: string;
   materialName: string;
   quantity: number;
   unitPriceCdf: number;
   totalCdf: number;
+  province?: string;
   commune: string;
-  status: 'Envoyée via WhatsApp' | 'Confirmée';
+  status: MaterialOrderStatus;
+  whatsappAlertSentAt?: string;
+  whatsappAlertMessage?: string;
+  updatedAt?: string;
+  createdAt: string;
+}
+
+export type MachineryStatus = 'DISPO' | 'LOUÉ' | 'EN MAINTENANCE';
+
+export interface MachineryItem {
+  id: string;
+  name: string;
+  category: 'Grue' | 'Bétonnière' | 'Camion Benne' | 'Tracteur' | 'Groupe Électrogène' | 'Autre Engin';
+  photoDataUrl?: string;
+  pricePerDayCdf: number;
+  pricePerHourCdf: number;
+  province: string;
+  commune: string;
+  status: MachineryStatus;
+  description?: string;
+  operatorIncluded?: boolean;
+  createdAt: string;
+}
+
+export interface MachineryRental {
+  id: string;
+  rentalNumber: string; // NAYO-LOC-XXX
+  machineryId: string;
+  machineryName: string;
+  clientUserId?: string;
+  clientName: string;
+  clientMatricule?: string;
+  clientPhone: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string;   // YYYY-MM-DD
+  totalDays: number;
+  totalCdf: number;
+  province: string;
+  commune: string;
+  notes?: string;
+  status: 'EN COURS' | 'TERMINÉE' | 'ANNULÉE';
+  returnedAt?: string;
+  createdAt: string;
+}
+
+export type PosterTemplate =
+  | 'RECHERCHE_EXPERT'
+  | 'PROMO_MATERIAUX'
+  | 'LOCATION_ENGINS'
+  | 'RECRUTEMENT_EMPLOI'
+  | 'NOUVEAU_PARTENAIRE';
+
+export type PosterFormat = '1080x1080' | '1080x1920' | '1240x1754';
+
+export interface MarketingPoster {
+  id: string;
+  template: PosterTemplate;
+  format: PosterFormat;
+  title: string;
+  subtitle: string;
+  priceLabel?: string;
+  whatsapp: string;
+  matricule?: string;
+  photoDataUrl?: string;
+  previewDataUrl?: string;
   createdAt: string;
 }
 
@@ -176,33 +498,140 @@ export interface Review {
 
 export interface ReportItem {
   id: string;
-  targetType: 'review' | 'provider';
+  targetType: 'review' | 'provider' | 'conversation' | 'user' | 'espace' | 'invoice' | 'ad';
   targetId: string;
   providerId: string;
   providerName: string;
   reporterName: string;
+  reporterUserId?: string;
+  reporterMatricule?: string;
+  reporterPhone?: string;
+  reportedUserId?: string;
+  reportedUserName?: string;
+  reportedUserMatricule?: string;
+  conversationId?: string;
+  severity?: 'normal' | 'urgent';
   reason: string;
   status: 'Ouvert' | 'Résolu';
   createdAt: string;
 }
 
+export interface ConversationMessage {
+  id: string;
+  senderUserId: string;
+  senderName: string;
+  senderRole: UserRole;
+  senderMatricule: string;
+  text: string;
+  suspectFlagged?: boolean;
+  matchedKeywords?: string[];
+  createdAt: string;
+}
+
+export interface ConversationThread {
+  id: string;
+  clientUserId: string;
+  clientName: string;
+  clientMatricule: string;
+  clientPhone: string;
+  partnerUserId: string;
+  partnerProviderId?: string;
+  partnerName: string;
+  partnerMatricule: string;
+  partnerPhone: string;
+  partnerCategory: AccountCategory | 'CLIENT';
+  subject: string;
+  contextType: 'EXPERT' | 'VENDEUR' | 'FOURNISSEUR' | 'ENTREPRISE' | 'MARCHE' | 'EMPLOI';
+  messages: ConversationMessage[];
+  reported: boolean;
+  reportCount: number;
+  hasSuspectWords: boolean;
+  suspectKeywords: string[];
+  lastMessageAt: string;
+  createdAt: string;
+}
+
+export interface AdminSecurityAlerts {
+  newReports: ReportItem[];
+  repeatReportedAccounts: Array<{
+    userId: string;
+    name: string;
+    matricule: string;
+    phone: string;
+    role: UserRole;
+    reportCount: number;
+    suspended: boolean;
+    lastReason: string;
+  }>;
+  suspectConversations: ConversationThread[];
+}
+
 export interface SubscriptionPayment {
   id: string;
   providerId: string;
+  userId?: string;
   providerName: string;
-  accountType: 'PRESTATAIRE' | 'ENTREPRISE';
+  accountType: 'CLIENT' | 'PRESTATAIRE' | 'ENTREPRISE';
   accountCategory: AccountCategory;
+  categoryCode?: SubscriptionCategoryCode;
+  categoryLabel?: string;
+  durationDays?: number;
   operator: PaymentOperator;
   amountCdf: number;
+  expectedAmountCdf?: number;
+  paidAmountCdf?: number;
+  payerPhone?: string;
+  recipientPhone?: string;
+  recipientName?: string;
   currency?: CurrencyCode;
   paidAmount?: number;
   transactionRef: string;
   proofImageName?: string;
   proofDataUrl?: string;
-  status: 'En attente' | 'Validé' | 'Rejeté';
+  proofHash?: string;
+  proofFileModifiedAt?: number;
+  verificationStatus?: 'CORRECT' | 'REJETÉE';
+  verificationCheckSummary?: string;
+  rejectionReason?: string;
+  status: 'En attente' | 'Validé' | 'Rejeté' | 'Expiré';
   receiptCode: string;
   createdAt: string;
   validatedAt?: string;
+  expiresAt?: string;
+  triageColor?: TriageColor;
+  triageScore?: number;
+  triageLabel?: string;
+  conditionsAccepted?: boolean;
+  conditionsAcceptedAt?: string;
+  ocrSummary?: string;
+  screenshotWidth?: number;
+  screenshotHeight?: number;
+  matchedPaiementRecuId?: string;
+}
+
+export type FraudReasonCode =
+  | 'DUPLICATE_REF'
+  | 'WRONG_RECIPIENT'
+  | 'INCOMPLETE_CAPTURE'
+  | 'EXPIRED_RECEIPT'
+  | 'PIRACY_ATTEMPT'
+  | 'INVALID_FORMAT'
+  | 'WRONG_AMOUNT';
+
+export interface BlockedAttemptRecord {
+  id: string;
+  userId?: string;
+  userName: string;
+  userPhone: string;
+  accountCategory?: AccountCategory;
+  operator: string;
+  transactionRef: string;
+  paidAmountCdf?: number;
+  recipientPhone?: string;
+  reasonCode: FraudReasonCode;
+  detail: string;
+  reviewed?: boolean;
+  createdAt: string;
 }
 
 export interface JobOffer {
@@ -213,6 +642,7 @@ export interface JobOffer {
   title: string;
   type: JobOfferType;
   domain: string;
+  province?: string;
   commune: string;
   salaryCdf?: number | null;
   salaryLabel: string;
@@ -231,14 +661,20 @@ export interface JobApplication {
   companyId: string;
   companyName: string;
   candidateUserId?: string;
+  matricule?: string;
+  paymentStatus?: 'EN ATTENTE' | 'ACTIF';
   fullName: string;
   whatsapp: string;
   email: string;
+  province?: string;
   commune: string;
   skills: string;
   presentation: string;
   cvFileName?: string;
   cvDataUrl?: string;
+  passportPhotoDataUrl?: string;
+  desiredTrade?: string;
+  experience?: string;
   status: ApplicationStatus;
   createdAt: string;
 }
@@ -264,18 +700,175 @@ export interface AdminLogEntry {
 export interface SubscriptionConfig {
   monthlyPriceCdf: number;
   durationDays: number;
+  priceExpertCdf?: number;
+  priceVendeurCdf?: number;
+  priceFournisseurCdf?: number;
+  priceEntrepriseCdf?: number;
+  categoryPricing?: CategoryPriceMatrix;
+  paymentNumbers?: PaymentNumberEntry[];
+  mpesaNumber?: string;
+  mpesaName?: string;
+  freeUntilJanuary?: boolean;
+}
+
+export interface AdLikeEntry {
+  userId: string;
+  userName: string;
+  userMatricule: string;
+  likedAt: string;
+}
+
+export interface AdCommentReply {
+  id: string;
+  authorUserId: string;
+  authorName: string;
+  authorMatricule: string;
+  authorAvatarDataUrl?: string;
+  isAdmin?: boolean;
+  isAdOwner?: boolean;
+  text: string;
+  createdAt: string;
+}
+
+export interface AdComment {
+  id: string;
+  authorUserId: string;
+  authorName: string;
+  authorMatricule: string;
+  authorAvatarDataUrl?: string;
+  text: string;
+  pinned?: boolean;
+  replies?: AdCommentReply[];
+  createdAt: string;
+}
+
+export interface AdMediaItem {
+  id: string;
+  type: AdMediaType;
+  dataUrl: string;
+  mediaUrl?: string;
+  durationSec?: number;
+}
+
+export type AdDurationUnit = 'Heures' | 'Jours' | 'Semaines' | 'Mois' | 'Année';
+
+export type AdSoundType = 'voix_boss' | 'musique' | 'chanson' | 'son_pret' | 'vide';
+
+export type AdPresetSoundName = 'Promo' | 'Urgent' | 'Fête' | 'Aucun';
+
+export interface VisitorGeoZone {
+  province?: string;
+  ville?: string;
+  pays?: string;
+  zone?: 'PROVINCE' | 'PAYS' | 'INTERNATIONAL' | string;
+  source?: string;
+}
+export type AdZoneCategory = 'PROVINCE' | 'PAYS' | 'INTERNATIONAL';
+
+export interface BillboardZonePricing {
+  provinceCdf: number;
+  paysCdf: number;
+  internationalCdf: number;
+  priceProvinceCdf?: number;
+  pricePaysCdf?: number;
+  priceInternationalCdf?: number;
+  updatedAt?: string;
+  updatedAtIso?: string;
+}
+
+export interface SecurityBanRecord {
+  id: string;
+  targetType: 'ip' | 'phone' | 'user' | string;
+  value: string;
+  reason: string;
+  active: boolean;
+  bannedAt: string;
+  ville?: string;
+  pays?: string;
+  createdAt?: string;
+}
+
+export interface SecurityAttackLog {
+  id: string;
+  ip?: string;
+  type?: string;
+  attackType?: string;
+  detail?: string;
+  target?: string;
+  blockedAt: string;
+  date?: string;
+  heure?: string;
+  ville?: string;
+  pays?: string;
+}
+
+export interface RestoreBackupEntry {
+  id: string;
+  label: string;
+  createdAt: string;
+  sizeBytes?: number;
+  counts?: Record<string, number>;
+}
+
+export interface AdminNotificationInsight {
+  id: string;
+  level: 'info' | 'warn' | 'alert';
+  title?: string;
+  message: string;
+  createdAt: string;
 }
 
 export interface BillboardAd {
   id: string;
+  adType?: 'externe' | 'compte';
+  type?: 'externe' | 'compte';
+  nomSociete?: string;
+  numeroWhatsapp?: string;
+  compteId?: string;
+  nomCompte?: string;
+  dateCreation?: string;
+  statut?: 'actif' | 'inactif';
   providerId: string;
   providerName: string;
   accountCategory: AccountCategory;
+  providerProvince?: string;
   providerCommune: string;
   providerRating: number;
   title: string;
   description: string;
+  lien?: string;
+  imageUrl?: string;
+  imageUrls?: string[];
+  videoUrl?: string;
+  audioUrl?: string;
+  sonType?: AdSoundType;
+  sonPretLabel?: AdPresetSoundName | '';
+  aExpiration?: boolean;
+  dureeNombre?: number;
+  dureeUnite?: AdDurationUnit;
+  datePublication?: string;
+  dateExpiration?: string;
+  mediaUrl?: string;
   photoDataUrl?: string;
+  videoDataUrl?: string;
+  mediaItems?: AdMediaItem[];
+  mediaType?: AdMediaType;
+  videoDurationSec?: number;
+  position?: AdPosition;
+  priceLabel?: string;
+  isFounderAd?: boolean;
+  linkedUserId?: string;
+  linkedClientMatricule?: string;
+  linkedProfession?: string;
+  linkedAvatarDataUrl?: string;
+  linkedDispoNow?: boolean;
+  whatsappLink?: string;
+  hasContact?: boolean;
+  reportsCount?: number;
+  targetScope?: 'RDC' | 'PROVINCE' | 'COMMUNE';
+  targetProvince?: string;
+  targetCommune?: string;
+  pinnedTop?: boolean;
   visualKey: string;
   durationDays: AdPlanDays;
   amountCdf: number;
@@ -288,8 +881,283 @@ export interface BillboardAd {
   status: AdStatus;
   startAt: string | null;
   endAt: string | null;
+  startDate?: string;
+  endDate?: string;
   targetBlock: 'market' | 'experts' | 'companies' | 'jobs';
+  likedBy?: AdLikeEntry[];
+  likesCount?: number;
+  comments?: AdComment[];
+  publishedAt?: string;
+  vues_totales?: number;
+  zone_secrete?: 'PROVINCE' | 'PAYS' | 'INTERNATIONAL';
+  province_secrete?: string;
+  ville_secrete?: string;
+  pays_secret?: string;
   createdAt: string;
+}
+
+export type PartnerStatus = 'ACTIF' | 'EN_PAUSE' | 'TERMINÉ';
+
+export type PartnerPricingPlan = 'WEEK_50K' | 'MONTH_150K' | 'CUSTOM';
+
+export interface PartnerItem {
+  id: string;
+  name: string;
+  subtitle?: string;
+  whatsapp?: string;
+  url?: string;
+  logoDataUrl?: string;
+  logoKey?: string;
+  whatsappUrl?: string;
+  active: boolean;
+  status?: PartnerStatus;
+  partnerPlan?: PartnerPricingPlan;
+  partnerPriceCdf?: number;
+  contractStartDate?: string;
+  contractEndDate?: string;
+  order: number;
+  createdAt: string;
+}
+
+export interface ProblemRequest {
+  id: string;
+  requestNumber: string; // NAYO-DEM-001
+  userId?: string;
+  userName?: string;
+  userMatricule?: string;
+  clientUserId?: string;
+  clientName?: string;
+  clientMatricule?: string;
+  whatsapp: string;
+  province: string;
+  commune: string;
+  departmentId: string;
+  departmentLabel: string;
+  description: string;
+  photosDataUrls: string[];
+  conditionsAccepted: boolean;
+  conditionsAcceptedAt?: string;
+  status: 'NOUVEAU' | 'ENVOYÉ À L\'EXPERT' | 'RÉSOLU' | 'REFUSÉ';
+  assignedProviderId?: string;
+  assignedProviderName?: string;
+  assignedProviderMatricule?: string;
+  adminNote?: string;
+  createdAt: string;
+  resolvedAt?: string;
+}
+
+export interface RegistrationDraft {
+  id: string;
+  name: string;
+  phone?: string;
+  province?: string;
+  commune?: string;
+  accountChoice?: string;
+  profession?: string;
+  stepLabel?: string;
+  createdAt?: string;
+  updatedAt: string;
+}
+
+export type EspacePostType = 'DEMANDE' | 'VENTE' | 'TRAVAIL';
+
+export interface EspaceComment {
+  id: string;
+  authorUserId: string;
+  authorName: string;
+  authorMatricule: string;
+  text: string;
+  isAssistant?: boolean;
+  isAdmin?: boolean;
+  createdAt: string;
+}
+
+export interface EspacePost {
+  id: string;
+  type: EspacePostType;
+  authorUserId: string;
+  authorName: string;
+  authorMatricule: string;
+  authorRole: string;
+  authorPhone: string;
+  province: string;
+  commune: string;
+  quartier?: string;
+  title: string;
+  description: string;
+  priceCdf?: number | null;
+  quantityLabel?: string;
+  deliveryToday?: boolean;
+  photoDataUrl?: string;
+  likes: string[];
+  comments: EspaceComment[];
+  pinned?: boolean;
+  hidden?: boolean;
+  reported?: boolean;
+  createdAt: string;
+}
+
+export interface WaitingDemand {
+  id: string;
+  userId?: string;
+  userName: string;
+  userMatricule?: string;
+  userPhone: string;
+  query: string;
+  service: string;
+  province: string;
+  commune: string;
+  urgent: boolean;
+  status: 'En attente' | 'Prise en charge' | 'Résolue';
+  acceptedByProviderId?: string;
+  acceptedByProviderName?: string;
+  createdAt: string;
+}
+
+export interface UrgentBroadcast {
+  id: string;
+  demandId: string;
+  clientName: string;
+  service: string;
+  province: string;
+  commune: string;
+  targetProviderIds: string[];
+  responses: Array<{
+    providerId: string;
+    providerName: string;
+    providerMatricule: string;
+    answer: 'OUI' | 'NON';
+    respondedAt: string;
+  }>;
+  createdAt: string;
+}
+
+export interface TraceabilityEntry {
+  id: string;
+  traceNumber: string; // NAYO-TRC-XXX
+  category: 'INSCRIPTION' | 'MESSAGE' | 'APPEL' | 'DEVIS' | 'FACTURE' | 'CV' | 'SOS' | 'MODERATION' | 'NETTOYAGE_60J' | 'PUB' | 'ABONNEMENT' | 'BLOCAGE';
+  actorUserId?: string;
+  actorName: string;
+  actorMatricule?: string;
+  actorPhone?: string;
+  targetName?: string;
+  targetMatricule?: string;
+  province?: string;
+  commune?: string;
+  quartier?: string;
+  avenue?: string;
+  parcelNumber?: string;
+  gpsLat?: number | null;
+  gpsLng?: number | null;
+  summary: string;
+  refCode?: string;
+  createdAt: string;
+}
+
+export interface CallTraceEntry {
+  id: string;
+  callerUserId?: string;
+  callerName: string;
+  callerMatricule: string;
+  targetProviderId?: string;
+  targetName: string;
+  targetMatricule: string;
+  service: string;
+  sourceBlock: string;
+  createdAt: string;
+}
+
+export interface SosAlert {
+  id: string;
+  sosNumber: string; // NAYO-SOS-XXX
+  userId: string;
+  userName: string;
+  userMatricule: string;
+  userPhone: string;
+  province: string;
+  commune: string;
+  quartier?: string;
+  avenue?: string;
+  parcelNumber?: string;
+  gpsLat?: number | null;
+  gpsLng?: number | null;
+  mapsLink: string;
+  reason: string;
+  counterpartName?: string;
+  counterpartMatricule?: string;
+  counterpartPhone?: string;
+  service?: string;
+  quoteOrInvoiceRef?: string;
+  recentMessages?: string[];
+  status: 'OUVERT' | 'EN COURS' | 'RÉSOLU';
+  createdAt: string;
+}
+
+export interface CvActivityLog {
+  id: string;
+  applicationId?: string;
+  jobId: string;
+  jobTitle: string;
+  candidateName: string;
+  candidateMatricule: string;
+  companyId: string;
+  companyName: string;
+  action: 'ENVOYÉ' | 'CONSULTÉ' | 'CONTACTÉ';
+  createdAt: string;
+}
+
+export interface MissingServiceRequestItem {
+  id: string;
+  label: string;
+  count: number;
+  lastCommune?: string;
+  lastRequestedAt: string;
+  addedToCatalog?: boolean;
+}
+
+export interface UxFeedbackItem {
+  id: string;
+  authorName: string;
+  note: string;
+  createdAt: string;
+}
+
+export interface AssistantMetrics {
+  totalConversations: number;
+  helpedCount: number;
+  pendingDemandsCreated: number;
+  voiceSearchCount?: number;
+  photoSearchCount?: number;
+  voiceRegisterCount?: number;
+  missingServiceRequests?: MissingServiceRequestItem[];
+  uxFeedbackNotes?: UxFeedbackItem[];
+  lastUsedAt?: string;
+}
+
+export interface DailyNayoReport {
+  dateLabel: string;
+  summaryCounts: {
+    clientsHelped: number;
+    quotesAccepted: number;
+    missingServicesCount: number;
+    complaintsCount: number;
+    praisedCount: number;
+    callsLoggedCount: number;
+    voiceSearchCount: number;
+    photoSearchCount: number;
+  };
+  missingServices: MissingServiceRequestItem[];
+  uxFeedback: UxFeedbackItem[];
+  changesToday: Array<{ label: string; detail: string; at: string }>;
+  praisedExperts: Array<{ providerId: string; name: string; matricule: string; rating: number; reviewCount: number }>;
+  answerPrompt: string;
+}
+
+export interface AdminDailySeriesPoint {
+  date: string;
+  label: string;
+  inscriptions: number;
+  quotes: number;
 }
 
 export interface PlatformStats {
@@ -312,4 +1180,86 @@ export interface PlatformStats {
   pendingJobs: number;
   totalApplications: number;
   openReports: number;
+  waitingDemandsCount?: number;
+  openSosCount?: number;
+  totalInvoicesCount?: number;
+  totalQuotesToday?: number;
+  totalInvoicesToday?: number;
+  invoicesRevenueCdf?: number;
+  newTodayCount?: number;
+  activeCvsCount?: number;
+  assistantHelpedCount?: number;
+  inactiveWarnedCount?: number;
+  dispoProvidersCount?: number;
+  voiceSearchCount?: number;
+  photoSearchCount?: number;
+  totalCallsLogged?: number;
+  partnersCount?: number;
+  problemRequestsCount?: number;
+  openProblemRequestsCount?: number;
+  expiringSoonCount?: number;
+  incompleteDraftsCount?: number;
+  totalMembersCount?: number;
+  materialOrdersCount?: number;
+  pendingMaterialOrdersCount?: number;
+  machineryTotalCount?: number;
+  machineryRentedCount?: number;
 }
+
+export type TriageColor = 'VERT' | 'ORANGE' | 'ROUGE';
+
+export interface OcrPaymentExtraction {
+  matchedRef: boolean;
+  extractedRef?: string;
+  extractedAmountCdf?: number;
+  senderName?: string;
+  operator?: string;
+  triageColor: TriageColor;
+  confidenceNote: string;
+}
+
+export interface PaiementRecu {
+  id: string;
+  operator: string;
+  transactionRef: string;
+  amountCdf: number;
+  senderPhone?: string;
+  senderName?: string;
+  recipientPhone?: string;
+  receivedAtIso: string;
+  rawSmsText?: string;
+  source: 'SMS_WEBHOOK' | 'MANUAL';
+  createdAt: string;
+  montant?: number;
+  operateur?: string;
+  reference?: string;
+  numeroPayeur?: string;
+  date?: string;
+  heure?: string;
+  rawMessage?: string;
+  matchedAbonnementId?: string;
+}
+
+export type ReclamationVerdict = 'VERTE' | 'ROUGE' | 'ORANGE' | 'VRAI' | 'FAUX';
+
+export interface ReclamationRecord {
+  id: string;
+  providerId: string;
+  providerName: string;
+  providerPhone?: string;
+  transactionRef: string;
+  operator: string;
+  amountCdf: number;
+  proofDataUrl?: string;
+  subscriberName?: string;
+  submissionDate: string;
+  verdict: ReclamationVerdict;
+  adminVerdictNote?: string;
+  reviewed: boolean;
+  approved: boolean;
+  createdAt: string;
+  updatedAt?: string;
+  searchQuery?: string;
+  notes?: string;
+}
+

@@ -1,23 +1,71 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   BadgeCheck,
   Briefcase,
   Check,
+  CheckCircle2,
   Clock,
   CreditCard,
+  Download,
+  Edit3,
   Eye,
   FileText,
   LogOut,
+  MapPin,
   Megaphone,
   MessageCircle,
+  MessageSquareText,
+  Navigation,
+  Phone,
   Plus,
+  ShieldCheck,
   ShoppingBag,
   Star,
+  Trash2,
+  Truck,
   Upload,
   X,
 } from 'lucide-react';
-import { AD_PRICING, BRAND_INFO, KINSHASA_COMMUNES } from '../data/kinshasaData.ts';
+import {
+  AD_PRICING,
+  DRC_PROVINCE_CITIES,
+  REGULATED_METIER_KEYWORDS,
+  VEHICLE_METIER_KEYWORDS,
+  isExpertVerifiedStrict,
+} from '../data/kinshasaData.ts';
 import { api, buildWhatsAppLink } from '../lib/api.ts';
+import {
+  DEFAULT_PUB_ZONE_PRICING,
+  fetchBroadcastsOnline,
+  fetchPubZonePricingOnline,
+  formatHeureCongo,
+  publishBillboardAdOnline,
+  publishMaterialOnline,
+  type BroadcastMessageRecord,
+} from '../lib/firestoreSync.ts';
+import {
+  BILLBOARD_COUNTRY_OPTIONS,
+  BILLBOARD_PROVINCE_OPTIONS,
+  BILLBOARD_TOP_CITY_OPTIONS,
+  resolveProvinceAndCountryFromCity,
+} from '../lib/geoZone.ts';
+import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/formValidation.ts';
+import { tx, useLanguage } from '../lib/i18n.tsx';
+import {
+  detectMaliciousPayload,
+  detectPhishingOrScamUrl,
+  sanitizeUserInput,
+  validateSafeUploadFileName,
+} from '../lib/security.ts';
+import { BusyLabel, useActionLock } from '../lib/useActionLock.ts';
+import { compressImageFile } from '../lib/v5Assets.ts';
+import {
+  MAX_PHOTO_BYTES,
+  MAX_VIDEO_BYTES,
+  MEDIA_UPLOAD_LIMIT_BANNER,
+  PHOTO_ONLY_INPUT_ACCEPT,
+} from '../lib/mediaUpload.ts';
 import {
   MultiPrice,
   formatPriceInCurrency,
@@ -25,11 +73,18 @@ import {
   getOperatorsForCurrency,
   useCurrency,
 } from '../lib/currency.tsx';
+import {
+  computeRemainingCountdown,
+  formatDateTimeExactCongo,
+} from '../lib/currencyMath.ts';
 import type {
   AdPlanDays,
+  AdZoneCategory,
   BillboardAd,
+  BillboardZonePricing,
   CurrencyCode,
   ExpertProfile,
+  InvoiceRecord,
   JobApplication,
   JobOffer,
   MaterialItem,
@@ -39,25 +94,38 @@ import type {
   Review,
   SubscriptionPayment,
   UserAccount,
+  WaitingDemand,
 } from '../types.ts';
+import { DrcLocationFields } from './DrcLocationFields.tsx';
+import { InvoiceModal } from './InvoiceModal.tsx';
+import { MatriculeCard } from './MatriculeCard.tsx';
 
 interface ProviderCompanyDashboardProps {
   currentUser: UserAccount;
+  adZonePricing?: BillboardZonePricing;
   onOpenSubscription: () => void;
   onViewPublicProfile: (provider: ExpertProfile) => void;
   onOpenJobsPublish: () => void;
+  onOpenConversations?: () => void;
+  onOpenSos?: () => void;
   onDataChanged: () => void;
   onLogout: () => void;
 }
 
 export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> = ({
   currentUser,
+  adZonePricing: adZonePricingProp,
   onOpenSubscription,
   onViewPublicProfile,
   onOpenJobsPublish,
+  onOpenConversations,
+  onOpenSos,
   onDataChanged,
   onLogout,
 }) => {
+  const { currency: globalCurrency, formatTriple, rates } = useCurrency();
+  const { lang, t } = useLanguage();
+
   const [provider, setProvider] = useState<ExpertProfile | null>(null);
   const [quotes, setQuotes] = useState<QuoteRequest[]>([]);
   const [reviews, setReviews] = useState<Review[]>([]);
@@ -66,19 +134,60 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
   const [applications, setApplications] = useState<JobApplication[]>([]);
   const [products, setProducts] = useState<MaterialItem[]>([]);
   const [ads, setAds] = useState<BillboardAd[]>([]);
+  const [urgentDemands, setUrgentDemands] = useState<WaitingDemand[]>([]);
+  const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
+  const [selectedInvoice, setSelectedInvoice] = useState<InvoiceRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [previewCvApp, setPreviewCvApp] = useState<JobApplication | null>(null);
+  const [broadcasts, setBroadcasts] = useState<BroadcastMessageRecord[]>([]);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const { isLocked, runLocked } = useActionLock();
+
+  // Bouton JE SUIS DISPO MAINTENANT
+  const [dispoCommune, setDispoCommune] = useState(currentUser.commune || 'Gombe');
+  const [dispoProfession, setDispoProfession] = useState('');
+  const [dispoDuration, setDispoDuration] = useState<'1h' | '3h' | "Aujourd'hui">("Aujourd'hui");
+  const [dispoCanTravel, setDispoCanTravel] = useState(true);
+  const [dispoStockCommune, setDispoStockCommune] = useState(currentUser.commune || 'Gombe');
+  const [dispoStockQty, setDispoStockQty] = useState('');
+  const [dispoDeliverToday, setDispoDeliverToday] = useState(true);
+  const [dispoSaving, setDispoSaving] = useState(false);
+  const [dispoFeedback, setDispoFeedback] = useState<string | null>(null);
+
+  // Formulaire Réponse Devis (RÉPONDRE AVEC UN DEVIS)
+  const [replyQuoteId, setReplyQuoteId] = useState<string | null>(null);
+  const [replyDesc, setReplyDesc] = useState('');
+  const [replyQty, setReplyQty] = useState('1');
+  const [replyUnitCdf, setReplyUnitCdf] = useState('');
+  const [replyTotalCdf, setReplyTotalCdf] = useState('');
+  const [replyDate, setReplyDate] = useState('2026-11-30');
+  const [replyLoading, setReplyLoading] = useState(false);
+  const [replyFeedback, setReplyFeedback] = useState<string | null>(null);
+
+  // Émission facture manuelle avec photos Après
+  const [invoiceQuoteTarget, setInvoiceQuoteTarget] = useState<QuoteRequest | null>(null);
+  const [invAmountCdf, setInvAmountCdf] = useState('');
+  const [invPaymentMethod, setInvPaymentMethod] = useState('M-Pesa');
+  const [invAfterPhotos, setInvAfterPhotos] = useState<string[]>([]);
+  const [invCreating, setInvCreating] = useState(false);
 
   const [newOfferText, setNewOfferText] = useState('');
 
-  // Formulaire "Publier ma Pub" (Miroir Publicitaire / Panneau Premium séparé)
-  const { currency: globalCurrency, formatTriple, rates } = useCurrency();
+  // Formulaire "Publier ma Pub" (3 Catégories : PAR PROVINCE / PAR PAYS / INTERNATIONAL — CDF uniquement)
   const [showAdForm, setShowAdForm] = useState(false);
   const [adTitle, setAdTitle] = useState('');
   const [adDesc, setAdDesc] = useState('');
+  const [adLien, setAdLien] = useState('');
+  const [adZoneCategory, setAdZoneCategory] = useState<AdZoneCategory>('PROVINCE');
+  const [adSecretProvince, setAdSecretProvince] = useState(currentUser.province || 'Kinshasa');
+  const [adSecretCountry, setAdSecretCountry] = useState('RDC');
+  const [adSecretCity, setAdSecretCity] = useState(currentUser.commune || 'Kinshasa');
+  const [adZonePricingState, setAdZonePricingState] = useState<BillboardZonePricing>(
+    adZonePricingProp || DEFAULT_PUB_ZONE_PRICING
+  );
   const [adDuration, setAdDuration] = useState<AdPlanDays>(7);
-  const [adCurrency, setAdCurrency] = useState<CurrencyCode>(globalCurrency);
-  const [adOperator, setAdOperator] = useState<PaymentOperator>(getOperatorsForCurrency(globalCurrency)[0]);
+  const [adCurrency, setAdCurrency] = useState<CurrencyCode>('CDF');
+  const [adOperator, setAdOperator] = useState<PaymentOperator>('M-Pesa');
   const [adTxRef, setAdTxRef] = useState('');
   const [adPhotoDataUrl, setAdPhotoDataUrl] = useState<string | undefined>(undefined);
   const [adPhotoName, setAdPhotoName] = useState('');
@@ -88,6 +197,27 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
   const [adError, setAdError] = useState<string | null>(null);
   const [adSuccess, setAdSuccess] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (adZonePricingProp) {
+      setAdZonePricingState(adZonePricingProp);
+    }
+  }, [adZonePricingProp]);
+
+  useEffect(() => {
+    fetchPubZonePricingOnline()
+      .then((pricing) => {
+        if (pricing) setAdZonePricingState(pricing);
+      })
+      .catch(() => {});
+  }, []);
+
+  const selectedAdZonePriceCdf =
+    adZoneCategory === 'INTERNATIONAL'
+      ? adZonePricingState.priceInternationalCdf
+      : adZoneCategory === 'PAYS'
+        ? adZonePricingState.pricePaysCdf
+        : adZonePricingState.priceProvinceCdf;
+
   const handleSelectAdCurrency = (next: CurrencyCode) => {
     setAdCurrency(next);
     const ops = getOperatorsForCurrency(next);
@@ -96,21 +226,57 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
     }
   };
 
-  // Publication produit Marché (Vendeur ou Entreprise ACTIF)
+  // Publication & Modification produit Marché + Location Engin / Salle
   const [prodName, setProdName] = useState('');
-  const [prodUnit, setProdUnit] = useState('Sac 50 kg');
+  const [prodUnit, setProdUnit] = useState('50 kg');
   const [prodPrice, setProdPrice] = useState('');
+  const [prodProvince, setProdProvince] = useState(currentUser.province || 'Kinshasa');
   const [prodCommune, setProdCommune] = useState(currentUser.commune || 'Gombe');
+  const [prodStockQty, setProdStockQty] = useState('');
+  const [prodDeliverToday, setProdDeliverToday] = useState(true);
+  const [prodIsRental, setProdIsRental] = useState(false);
+  const [prodHourCdf, setProdHourCdf] = useState('');
+  const [prodDayCdf, setProdDayCdf] = useState('');
+  const [prodCautionCdf, setProdCautionCdf] = useState('');
   const [prodVisual, setProdVisual] = useState<MaterialVisualKey>('ciment');
   const [prodDesc, setProdDesc] = useState('');
   const [prodError, setProdError] = useState<string | null>(null);
+  const [prodSuccess, setProdSuccess] = useState<string | null>(null);
+  const [editingProdId, setEditingProdId] = useState<string | null>(null);
+  const [editProdPrice, setEditProdPrice] = useState('');
+  const [editProdStock, setEditProdStock] = useState('');
+
+  // Niveau 2 Vérification Expert / Vendeur
+  const [showL2Form, setShowL2Form] = useState(false);
+  const [l2WorkPhotos, setL2WorkPhotos] = useState<string[]>([]);
+  const [l2IdDoc, setL2IdDoc] = useState<string | undefined>(undefined);
+  const [l2Video, setL2Video] = useState<string | undefined>(undefined);
+  const [l2RegCert, setL2RegCert] = useState<string | undefined>(undefined);
+  const [l2VehicleDoc, setL2VehicleDoc] = useState<string | undefined>(undefined);
+  const [l2Saving, setL2Saving] = useState(false);
+  const [l2Feedback, setL2Feedback] = useState<string | null>(null);
+
+  const [locProvince, setLocProvince] = useState(currentUser.province || 'Kinshasa');
+  const [locCommune, setLocCommune] = useState(currentUser.commune || 'Gombe');
+  const [locQuartier, setLocQuartier] = useState('');
+  const [locGpsMsg, setLocGpsMsg] = useState<string | null>(null);
 
   const loadDashboard = () => {
     setLoading(true);
-    api
-      .getProviderDashboard()
-      .then((res) => {
+    Promise.all([api.getProviderDashboard(), api.getMyInvoices()])
+      .then(([res, invRes]) => {
         setProvider(res.provider);
+        setLocProvince(res.provider.province || currentUser.province || 'Kinshasa');
+        setLocCommune(res.provider.commune || 'Gombe');
+        setProdProvince(res.provider.province || currentUser.province || 'Kinshasa');
+        setProdCommune(res.provider.commune || 'Gombe');
+        setLocQuartier(res.provider.quartier || '');
+        setDispoCommune(res.provider.currentCommune || res.provider.commune || 'Gombe');
+        setDispoProfession(res.provider.profession || '');
+        setDispoCanTravel(res.provider.canTravel !== false);
+        setDispoStockCommune(res.provider.stockCommune || res.provider.commune || 'Gombe');
+        setDispoStockQty(res.provider.stockQuantityLabel || '');
+        setDispoDeliverToday(res.provider.deliveryToday !== false);
         setQuotes(res.quotes);
         setReviews(res.reviews);
         setPayments(res.payments);
@@ -118,6 +284,8 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
         setApplications(res.applications);
         setProducts(res.products);
         setAds(res.ads || []);
+        setUrgentDemands(res.urgentDemands || []);
+        setInvoices(invRes.invoices || []);
       })
       .catch(() => {})
       .finally(() => setLoading(false));
@@ -125,61 +293,532 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
 
   useEffect(() => {
     loadDashboard();
+    let active = true;
+    Promise.all([
+      fetchBroadcastsOnline().catch(() => [] as BroadcastMessageRecord[]),
+      api
+        .getPublicBroadcasts()
+        .then((r) => r.broadcasts || [])
+        .catch(() => [] as BroadcastMessageRecord[]),
+    ])
+      .then(([fsBc, apiBc]) => {
+        if (!active) return;
+        const merged = new Map<string, BroadcastMessageRecord>();
+        [...fsBc, ...apiBc].forEach((b) => {
+          if (!b?.message) return;
+          const key = b.id || `${b.sender}:${b.message.slice(0, 40)}`;
+          if (!merged.has(key)) merged.set(key, b);
+        });
+        setBroadcasts(
+          Array.from(merged.values()).sort(
+            (a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0)
+          )
+        );
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser.id]);
 
-  const handleToggleAvailability = async () => {
+  const handleToggleDispo = async (nextActive: boolean) => {
     if (!provider) return;
-    const next = provider.availability === 'Disponible' ? 'Occupé' : 'Disponible';
-    const res = await api.updateAvailability(next);
-    setProvider(res.provider);
+    await runLocked('prov-dispo', async () => {
+      setDispoSaving(true);
+      setDispoFeedback(null);
+      try {
+        const res = await api.setDispo({
+          dispoNow: nextActive,
+          currentCommune: dispoCommune,
+          currentProvince: locProvince,
+          dispoMetier: dispoProfession || provider.profession,
+          duration: dispoDuration === "Aujourd'hui" ? 'today' : dispoDuration,
+          canTravel: dispoCanTravel,
+          stockCommune: dispoStockCommune,
+          stockQuantityLabel: dispoStockQty,
+          deliveryToday: dispoDeliverToday,
+        });
+        setProvider(res.provider);
+        setDispoFeedback(
+          nextActive
+            ? tx(
+                lang,
+                `Vous êtes maintenant DISPO à ${dispoCommune} (${dispoDuration}) et visible en Vert sur la carte !`,
+                `Ozali sikoyo DISPO na ${dispoCommune} (${dispoDuration === "Aujourd'hui" ? 'Lelo' : dispoDuration}) mpe ozali komonana na Vert na carte !`,
+                `You are now AVAILABLE in ${dispoCommune} (${dispoDuration === "Aujourd'hui" ? 'Today' : dispoDuration}) and visible in Green on the map!`,
+                `Sasa unapatikana ${dispoCommune} (${dispoDuration === "Aujourd'hui" ? 'Leo' : dispoDuration}) na unaonekana kwa Kijani kwenye ramani!`
+              )
+            : tx(lang, 'Mode DISPO désactivé.', 'Mode DISPO ekangami.', 'AVAILABLE mode disabled.', 'Hali ya upatikanaji imezimwa.')
+        );
+        onDataChanged();
+      } catch (err) {
+        setDispoFeedback(
+          err instanceof Error
+            ? err.message
+            : tx(lang, 'Erreur mise à jour DISPO.', 'Libunga na bobongisi DISPO.', 'Error updating availability.', 'Hitilafu ya kusasisha upatikanaji.')
+        );
+      } finally {
+        setDispoSaving(false);
+      }
+    });
+  };
+
+  const handleToggleSimpleAvailability = async () => {
+    if (!provider) return;
+    await runLocked('prov-avail-simple', async () => {
+      const isCurrentlyAvailable = provider.availability === 'Disponible' || Boolean(provider.dispoNow);
+      const nextAvail: 'Disponible' | 'Occupé' = isCurrentlyAvailable ? 'Occupé' : 'Disponible';
+      setDispoSaving(true);
+      setDispoFeedback(null);
+      try {
+        const res = await api.updateAvailability(nextAvail);
+        setProvider(res.provider);
+        setDispoFeedback(
+          nextAvail === 'Disponible'
+            ? `${t.proAvailableToggleOn} — ${tx(lang, 'visible en Vert sur la carte.', 'ozali komonana na Vert na carte.', 'visible in Green on the map.', 'unaonekana kwa Kijani kwenye ramani.')}`
+            : t.proAvailableToggleOff
+        );
+        onDataChanged();
+      } catch (err) {
+        setDispoFeedback(
+          err instanceof Error
+            ? err.message
+            : tx(lang, 'Erreur mise à jour disponibilité.', 'Libunga na bobongisi disponibilité.', 'Error updating availability.', 'Hitilafu ya kusasisha upatikanaji.')
+        );
+      } finally {
+        setDispoSaving(false);
+      }
+    });
+  };
+
+  const handleRespondUrgentDemand = async (demandId: string, answer: 'OUI' | 'NON') => {
+    await runLocked(`prov-demand-${demandId}`, async () => {
+      try {
+        const res = await api.respondToDemand(demandId, answer);
+        setUrgentDemands((prev) => prev.map((d) => (d.id === demandId ? res.demand : d)));
+      } catch {
+        // silent
+      }
+    });
+  };
+
+  const handleSaveLocation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await runLocked('prov-save-loc', async () => {
+      const res = await api.updateProviderProfile({
+        province: locProvince,
+        commune: locCommune,
+        quartier: locQuartier,
+      });
+      setProvider(res.provider);
+      setLocGpsMsg(
+        tx(
+          lang,
+          'Province, Ville/Commune et Quartier enregistrés.',
+          'Province, Engumba/Commune mpe Quartier ebombami.',
+          'Province, City/Commune and Neighborhood saved.',
+          'Mkoa, Mji/Kata na Mtaa vimehifadhiwa.'
+        )
+      );
+      onDataChanged();
+    });
+  };
+
+  const handleShareGpsDashboard = () => {
+    if (!('geolocation' in navigator)) {
+      setLocGpsMsg(
+        tx(lang, 'GPS non supporté par ce navigateur.', 'GPS esalaka te na navigateur oyo.', 'GPS is not supported by this browser.', 'GPS haitegemezwi na kivinjari hiki.')
+      );
+      return;
+    }
+    void runLocked('prov-gps', async () => {
+      setLocGpsMsg(
+        tx(lang, 'Capture de votre position GPS...', 'Ezali kozwa esika na yo ya GPS...', 'Capturing your GPS location...', 'Inakamata eneo lako la GPS...')
+      );
+      await new Promise<void>((resolve) => {
+        navigator.geolocation.getCurrentPosition(
+          async (pos) => {
+            try {
+              const res = await api.updateProviderProfile({
+                province: locProvince,
+                commune: locCommune,
+                quartier: locQuartier,
+                gpsLat: Number(pos.coords.latitude.toFixed(5)),
+                gpsLng: Number(pos.coords.longitude.toFixed(5)),
+              });
+              setProvider(res.provider);
+              setLocGpsMsg(
+                tx(
+                  lang,
+                  'Position GPS mise à jour ! Seul votre quartier est visible aux clients.',
+                  'Esika ya GPS ebongisami ! Kaka quartier na yo nde ekomonana epai ya bakiliya.',
+                  'GPS location updated! Only your neighborhood is visible to clients.',
+                  'Eneo la GPS limesasishwa! Mtaa wako pekee ndio unaoonekana kwa wateja.'
+                )
+              );
+              onDataChanged();
+            } catch {
+              setLocGpsMsg(
+                tx(lang, 'Erreur enregistrement position GPS.', 'Libunga na kobomba esika ya GPS.', 'Error saving GPS location.', 'Hitilafu ya kuhifadhi eneo la GPS.')
+              );
+            } finally {
+              resolve();
+            }
+          },
+          () => {
+            setLocGpsMsg(
+              tx(lang, "Impossible d'accéder au GPS sur cet appareil.", 'Ekoki kozwa GPS te na telefone oyo.', 'Unable to access GPS on this device.', 'Imeshindikana kufikia GPS kwenye kifaa hiki.')
+            );
+            resolve();
+          },
+          { enableHighAccuracy: true, timeout: 10000 }
+        );
+      });
+    });
+  };
+
+  const handleSendQuoteProposal = async (e: React.FormEvent, q: QuoteRequest) => {
+    e.preventDefault();
+    const nextErrs: Record<string, string> = {};
+    let firstId = '';
+    if (!replyDesc.trim()) {
+      nextErrs[`replyDesc_${q.id}`] = tx(
+        lang,
+        'Précisez les détails de la prestation.',
+        'Limbola makambo ya mosala oyo.',
+        'Specify service details.',
+        'Bainisha maelezo ya huduma.'
+      );
+      if (!firstId) firstId = `prov-reply-desc-${q.id}`;
+    }
+    const totalNum = Number(replyTotalCdf) || Number(replyUnitCdf);
+    if (!Number.isFinite(totalNum) || totalNum <= 0) {
+      nextErrs[`replyTotal_${q.id}`] = tx(
+        lang,
+        'Indiquez un prix total valide en CDF.',
+        'Koma ntalo ya solo na CDF.',
+        'Enter a valid total price in CDF.',
+        'Weka bei halali ya jumla kwa CDF.'
+      );
+      if (!firstId) firstId = `prov-reply-total-${q.id}`;
+    }
+    if (firstId) {
+      setFieldErrors((prev) => ({ ...prev, ...nextErrs }));
+      focusAndShakeField(firstId);
+      return;
+    }
+    setFieldErrors((prev) => ({ ...prev, [`replyDesc_${q.id}`]: '', [`replyTotal_${q.id}`]: '' }));
+    await runLocked(`prov-quote-reply-${q.id}`, async () => {
+      setReplyLoading(true);
+      setReplyFeedback(null);
+      try {
+        const total = Number(replyTotalCdf) || Number(replyUnitCdf) || 50000;
+        const unit = Number(replyUnitCdf) || total;
+        const res = await api.respondToQuote(q.id, {
+          description: replyDesc.trim() || q.service,
+          quantity: Number(replyQty) || 1,
+          unitPriceCdf: unit,
+          totalCdf: total,
+          estimatedDate: replyDate,
+        });
+        setQuotes((prev) => prev.map((item) => (item.id === q.id ? res.quote : item)));
+        setReplyQuoteId(null);
+        setReplyDesc('');
+        setReplyUnitCdf('');
+        setReplyTotalCdf('');
+        setReplyFeedback(
+          tx(
+            lang,
+            `Proposition envoyée au client pour ${q.quoteNumber || q.id} !`,
+            `Devis etindami epai ya mokiliya pona ${q.quoteNumber || q.id} !`,
+            `Proposal sent to client for ${q.quoteNumber || q.id}!`,
+            `Ofa imetumwa kwa mteja kwa ${q.quoteNumber || q.id}!`
+          )
+        );
+      } catch (err) {
+        setReplyFeedback(
+          err instanceof Error
+            ? err.message
+            : tx(lang, 'Erreur envoi devis.', 'Libunga na kotinda devis.', 'Error sending quote.', 'Hitilafu ya kutuma makadirio.')
+        );
+      } finally {
+        setReplyLoading(false);
+      }
+    });
+  };
+
+  const handleCreateOfficialInvoice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!invoiceQuoteTarget) return;
+    const parsedAmt = Number(invAmountCdf);
+    if (!Number.isFinite(parsedAmt) || parsedAmt < 1000) {
+      setFieldErrors((prev) => ({
+        ...prev,
+        invAmount: tx(lang, 'Montant minimum 1 000 CDF requis.', 'Mbongo ya nse 1 000 CDF esengeli.', 'Minimum amount 1,000 CDF required.', 'Kiasi cha chini 1,000 CDF kinahitajika.'),
+      }));
+      focusAndShakeField('prov-inv-amount');
+      return;
+    }
+    setFieldErrors((prev) => ({ ...prev, invAmount: '' }));
+    await runLocked('prov-inv-create', async () => {
+      setInvCreating(true);
+      try {
+        const res = await api.createInvoice({
+          quoteId: invoiceQuoteTarget.id,
+          amountCdf: parsedAmt,
+          paymentMethod: invPaymentMethod,
+          afterPhotos: invAfterPhotos,
+        });
+        setInvoices((prev) => [res.invoice, ...prev]);
+        setInvoiceQuoteTarget(null);
+        setInvAmountCdf('');
+        setInvAfterPhotos([]);
+        setSelectedInvoice(res.invoice);
+        loadDashboard();
+      } catch {
+        // silent
+      } finally {
+        setInvCreating(false);
+      }
+    });
   };
 
   const handleQuoteStatus = async (q: QuoteRequest, status: 'Acceptée' | 'Terminée' | 'Refusée') => {
-    const revenue = status === 'Terminée' ? provider?.priceCdf || 50000 : undefined;
-    const res = await api.updateQuoteStatus(q.id, status, revenue);
-    setQuotes((prev) => prev.map((item) => (item.id === q.id ? res.quote : item)));
-    setProvider(res.provider);
+    await runLocked(`prov-quote-status-${q.id}`, async () => {
+      const revenue = status === 'Terminée' ? provider?.priceCdf || 50000 : undefined;
+      const res = await api.updateQuoteStatus(q.id, status, revenue);
+      setQuotes((prev) => prev.map((item) => (item.id === q.id ? res.quote : item)));
+      setProvider(res.provider);
+    });
   };
 
   const handleApplicationDecision = async (appId: string, status: 'Acceptée' | 'Refusée') => {
-    const res = await api.updateApplicationStatus(appId, status);
-    setApplications((prev) => prev.map((a) => (a.id === appId ? res.application : a)));
+    await runLocked(`prov-app-${appId}-${status}`, async () => {
+      const res = await api.updateApplicationStatus(appId, status);
+      setApplications((prev) => prev.map((a) => (a.id === appId ? res.application : a)));
+    });
+  };
+
+  const handleOpenCvWithLog = (app: JobApplication) => {
+    setPreviewCvApp(app);
+    void api.logCvActivity(app.id, 'CONSULTÉ').catch(() => {});
+  };
+
+  const handleDownloadCandidateCv = async (app: JobApplication) => {
+    if (!app.cvDataUrl) return;
+    await runLocked(
+      'prov-cv-dl',
+      async () => {
+        const a = document.createElement('a');
+        a.href = app.cvDataUrl!;
+        a.download = app.cvFileName || 'cv-candidat.pdf';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      },
+      { minSpinnerMs: 280 }
+    );
+  };
+
+  const handleContactCvWithLog = (app: JobApplication) => {
+    void api.logCvActivity(app.id, 'CONTACTÉ').catch(() => {});
   };
 
   const handleAddCommercialOffer = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!provider || !newOfferText.trim()) return;
-    const updatedOffers = [...(provider.commercialOffers || []), newOfferText.trim()];
-    const res = await api.updateProviderProfile({ commercialOffers: updatedOffers });
-    setProvider(res.provider);
-    setNewOfferText('');
+    if (!provider) return;
+    if (!newOfferText.trim()) {
+      setFieldErrors((prev) => ({
+        ...prev,
+        offerText: tx(lang, 'Veuillez écrire une offre commerciale.', 'Koma offre moko ya mombongo.', 'Please write a commercial offer.', 'Tafadhali andika ofa ya kibiashara.'),
+      }));
+      focusAndShakeField('prov-offer-text');
+      return;
+    }
+    setFieldErrors((prev) => ({ ...prev, offerText: '' }));
+    await runLocked('prov-offer-add', async () => {
+      const updatedOffers = [...(provider.commercialOffers || []), newOfferText.trim()];
+      const res = await api.updateProviderProfile({ commercialOffers: updatedOffers });
+      setProvider(res.provider);
+      setNewOfferText('');
+    });
   };
 
   const handlePublishProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     setProdError(null);
-    try {
-      const res = await api.createSellerProduct({
-        name: prodName,
-        unit: prodUnit,
-        priceCdf: Number(prodPrice),
-        commune: prodCommune,
-        visualKey: prodVisual,
-        description: prodDesc,
-      });
-      setProducts((prev) => [res.material, ...prev]);
-      setProdName('');
-      setProdPrice('');
-      setProdDesc('');
-      onDataChanged();
-    } catch (err) {
-      setProdError(err instanceof Error ? err.message : 'Erreur publication produit.');
+    setProdSuccess(null);
+    const nextErrs: Record<string, string> = {};
+    let firstId = '';
+    if (!prodName.trim() || prodName.trim().length < 2) {
+      nextErrs.prodName = tx(lang, 'Indiquez le nom du produit ou matériel.', 'Koma kombo ya eloko to bisaleli.', 'Enter product or equipment name.', 'Weka jina la bidhaa au kifaa.');
+      if (!firstId) firstId = 'prov-prod-name';
     }
+    if (!Number(prodPrice) || Number(prodPrice) <= 0) {
+      nextErrs.prodPrice = tx(lang, 'Indiquez un prix valide en CDF.', 'Koma ntalo ya solo na CDF.', 'Enter a valid price in CDF.', 'Weka bei halali kwa CDF.');
+      if (!firstId) firstId = 'prov-prod-price';
+    }
+    if (firstId) {
+      setFieldErrors((prev) => ({ ...prev, ...nextErrs }));
+      setProdError(Object.values(nextErrs)[0]);
+      focusAndShakeField(firstId);
+      return;
+    }
+    setFieldErrors((prev) => ({ ...prev, prodName: '', prodPrice: '' }));
+    await runLocked('prov-prod-publish', async () => {
+      try {
+        const res = await api.createSellerProduct({
+          name: prodName,
+          unit: prodUnit,
+          priceCdf: Number(prodPrice),
+          province: prodProvince,
+          commune: prodCommune,
+          stockCommune: prodCommune,
+          stockQuantityLabel: prodStockQty.trim() || undefined,
+          canDeliverToday: prodDeliverToday,
+          isRental: prodIsRental,
+          pricePerHourCdf: prodIsRental && Number(prodHourCdf) > 0 ? Number(prodHourCdf) : undefined,
+          pricePerDayCdf: prodIsRental && Number(prodDayCdf) > 0 ? Number(prodDayCdf) : undefined,
+          cautionCdf: prodIsRental && Number(prodCautionCdf) > 0 ? Number(prodCautionCdf) : undefined,
+          visualKey: prodVisual,
+          description: prodDesc,
+        });
+        await publishMaterialOnline(res.material, { isPublicSellerPost: true });
+        setProducts((prev) => [res.material, ...prev]);
+        setProdName('');
+        setProdPrice('');
+        setProdDesc('');
+        setProdStockQty('');
+        setProdHourCdf('');
+        setProdDayCdf('');
+        setProdCautionCdf('');
+        setProdSuccess(`${tx(lang, 'Enregistré dans Firestore', 'Ebombami na Firestore', 'Saved in Firestore', 'Imehifadhiwa kwenye Firestore')} - ${formatHeureCongo()}`);
+        onDataChanged();
+      } catch (err) {
+        setProdError(
+          err instanceof Error
+            ? err.message
+            : tx(lang, 'Erreur Firestore : impossible de publier le produit.', 'Libunga Firestore : ekoki kotia eloko te.', 'Firestore error: unable to publish product.', 'Hitilafu ya Firestore: imeshindikana kuchapisha bidhaa.')
+        );
+      }
+    });
+  };
+
+  const handleSaveProductEdit = async (id: string) => {
+    await runLocked(`prov-prod-edit-${id}`, async () => {
+      try {
+        const res = await api.updateSellerProduct(id, {
+          priceCdf: Number(editProdPrice) || undefined,
+          stockQuantityLabel: editProdStock.trim(),
+        });
+        setProducts((prev) => prev.map((m) => (m.id === id ? res.material : m)));
+        setEditingProdId(null);
+        onDataChanged();
+      } catch (err) {
+        setProdError(
+          err instanceof Error
+            ? err.message
+            : tx(lang, 'Erreur modification produit.', 'Libunga na kobongola eloko.', 'Error updating product.', 'Hitilafu ya kusasisha bidhaa.')
+        );
+      }
+    });
+  };
+
+  const handleDeleteProduct = async (id: string) => {
+    await runLocked(`prov-prod-del-${id}`, async () => {
+      try {
+        await api.deleteSellerProduct(id);
+        setProducts((prev) => prev.filter((m) => m.id !== id));
+        onDataChanged();
+      } catch (err) {
+        setProdError(
+          err instanceof Error
+            ? err.message
+            : tx(lang, 'Erreur suppression produit.', 'Libunga na kolongola eloko.', 'Error deleting product.', 'Hitilafu ya kufuta bidhaa.')
+        );
+      }
+    });
+  };
+
+  const handleConfirmPaymentDirect = async (q: QuoteRequest) => {
+    await runLocked(`prov-pay-direct-${q.id}`, async () => {
+      try {
+        const res = await api.confirmQuotePayment(q.id, { paymentMethod: 'Espèces' });
+        setInvoices((prev) => [res.invoice, ...prev]);
+        setSelectedInvoice(res.invoice);
+        loadDashboard();
+      } catch (err) {
+        setReplyFeedback(
+          err instanceof Error
+            ? err.message
+            : tx(lang, 'Impossible de confirmer le paiement.', 'Ekoki kondima lifuti te.', 'Unable to confirm payment.', 'Imeshindikana kuthibitisha malipo.')
+        );
+      }
+    });
+  };
+
+  const handleSubmitLevel2 = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await runLocked('prov-l2-submit', async () => {
+      setL2Saving(true);
+      setL2Feedback(null);
+      try {
+        const res = await api.submitLevel2Verification({
+          workPhotos: l2WorkPhotos,
+          idDocumentDataUrl: l2IdDoc,
+          verificationVideoDataUrl: l2Video,
+          regulatedCertDataUrl: l2RegCert,
+          vehicleDocsDataUrl: l2VehicleDoc,
+        });
+        setProvider(res.provider);
+        setL2Feedback(res.message);
+        setShowL2Form(false);
+        onDataChanged();
+      } catch (err) {
+        setL2Feedback(
+          err instanceof Error
+            ? err.message
+            : tx(lang, 'Erreur envoi Niveau 2.', 'Libunga na kotinda Niveau 2.', 'Error submitting Level 2.', 'Hitilafu ya kutuma Kiwango cha 2.')
+        );
+      } finally {
+        setL2Saving(false);
+      }
+    });
   };
 
   const handleReadFile = (file: File, cb: (dataUrl: string, name: string) => void) => {
-    if (file.size > 1_800_000) {
-      setAdError('Image trop volumineuse (maximum 1,8 Mo).');
+    const safeCheck = validateSafeUploadFileName(file.name, ['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif', 'bmp']);
+    if (!safeCheck.valid) {
+      setAdError(safeCheck.reason || 'Format de fichier interdit pour sécurité.');
+      return;
+    }
+    if (file.type.startsWith('image/')) {
+      if (file.size > MAX_PHOTO_BYTES) {
+        setAdError(
+          tx(
+            lang,
+            `Photo trop lourde (max 30 Mo). ${MEDIA_UPLOAD_LIMIT_BANNER}`,
+            `Fɔtɔ eleki kilo (max 30 Mo). ${MEDIA_UPLOAD_LIMIT_BANNER}`,
+            `Photo too large (max 30 MB). ${MEDIA_UPLOAD_LIMIT_BANNER}`,
+            `Picha ni kubwa sana (kiwango cha juu MB 30).`
+          )
+        );
+        return;
+      }
+      void compressImageFile(file, 1024, 0.78)
+        .then((compressed) => cb(compressed, file.name))
+        .catch(() =>
+          setAdError(tx(lang, 'Impossible de traiter cette image.', 'Ekoki kosala na elilingi oyo te.', 'Unable to process this image.', 'Imeshindikana kuchakata picha hii.'))
+        );
+      return;
+    }
+    if (file.size > MAX_VIDEO_BYTES) {
+      setAdError(tx(lang, `Fichier trop volumineux (${MEDIA_UPLOAD_LIMIT_BANNER}).`, `Fichier eleki monene (${MEDIA_UPLOAD_LIMIT_BANNER}).`, `File too large (${MEDIA_UPLOAD_LIMIT_BANNER}).`, `Faili ni kubwa sana (${MEDIA_UPLOAD_LIMIT_BANNER}).`));
+      return;
+    }
+    if (file.size > 4_000_000) {
+      setAdError(tx(lang, 'Ce fichier direct dépasse la taille maximale du formulaire.', 'Fichier oyo eleki ndelo ya formulaire.', 'This direct file exceeds the form inline limit.', 'Faili hii ni kubwa kwa fomu hii.'));
       return;
     }
     const reader = new FileReader();
@@ -193,174 +832,878 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
     e.preventDefault();
     setAdError(null);
     setAdSuccess(null);
-    setAdSubmitting(true);
-    try {
-      const res = await api.submitAdRequest({
-        title: adTitle,
-        description: adDesc,
-        durationDays: adDuration,
-        currency: adCurrency,
-        operator: adOperator,
-        transactionRef: adTxRef,
-        photoDataUrl: adPhotoDataUrl,
-        proofImageName: adProofName,
-        proofDataUrl: adProofDataUrl,
-      });
-      setAds((prev) => [res.ad, ...prev]);
-      setAdSuccess(res.message);
-      setAdTitle('');
-      setAdDesc('');
-      setAdTxRef('');
-      setAdPhotoDataUrl(undefined);
-      setAdPhotoName('');
-      setAdProofDataUrl(undefined);
-      setAdProofName('');
-      onDataChanged();
-    } catch (err) {
-      setAdError(err instanceof Error ? err.message : 'Erreur envoi publicité.');
-    } finally {
-      setAdSubmitting(false);
+    const nextErrs: Record<string, string> = {};
+    let firstId = '';
+    const threat = detectMaliciousPayload(`${adTitle} ${adDesc} ${adTxRef} ${adLien}`);
+    if (threat.malicious) {
+      setAdError('Contenu suspect bloqué pour raisons de sécurité.');
+      return;
     }
+    if (adLien.trim()) {
+      const linkCheck = detectPhishingOrScamUrl(adLien.trim());
+      if (linkCheck.suspicious) {
+        setAdError(linkCheck.reason || 'Lien suspect bloqué.');
+        return;
+      }
+    }
+    if (!adTitle.trim() || adTitle.trim().length < 2) {
+      nextErrs.adTitle = tx(lang, 'Veuillez saisir le titre de votre publicité.', 'Koma titre ya publicité na yo.', 'Please enter your ad title.', 'Tafadhali weka kichwa cha tangazo lako.');
+      if (!firstId) firstId = 'prov-ad-title';
+    }
+    if (!adDesc.trim() || adDesc.trim().length < 4) {
+      nextErrs.adDesc = tx(lang, 'Veuillez décrire brièvement votre offre.', 'Limbola mokuse mosala na yo.', 'Please briefly describe your offer.', 'Tafadhali eleza ofa yako kwa ufupi.');
+      if (!firstId) firstId = 'prov-ad-desc';
+    }
+    if (adTxRef.trim().length < 3) {
+      nextErrs.adTxRef = tx(
+        lang,
+        'Veuillez entrer la référence de transaction Mobile Money (min. 3 caractères).',
+        'Koma référence ya Mobile Money (ata makomi 3).',
+        'Please enter the Mobile Money transaction reference (min. 3 chars).',
+        'Tafadhali weka rejea ya muamala wa Mobile Money (angalau herufi 3).'
+      );
+      if (!firstId) firstId = 'prov-ad-txref';
+    }
+    if (firstId) {
+      setFieldErrors((prev) => ({ ...prev, ...nextErrs }));
+      setAdError(Object.values(nextErrs)[0]);
+      focusAndShakeField(firstId);
+      return;
+    }
+    setFieldErrors((prev) => ({ ...prev, adTitle: '', adDesc: '', adTxRef: '' }));
+    const resolvedTarget = resolveProvinceAndCountryFromCity(
+      adSecretCity || adSecretProvince,
+      adSecretProvince,
+      adSecretCountry
+    );
+    await runLocked('prov-ad-submit', async () => {
+      setAdSubmitting(true);
+      try {
+        const res = await api.submitAdRequest({
+          title: sanitizeUserInput(adTitle, 120),
+          description: sanitizeUserInput(adDesc, 260),
+          lien: adLien.trim() || undefined,
+          durationDays: adDuration,
+          zone_secrete: adZoneCategory,
+          province_secrete: adZoneCategory === 'PROVINCE' ? resolvedTarget.province : '',
+          pays_secret: adZoneCategory === 'INTERNATIONAL' ? '' : resolvedTarget.pays,
+          ville_secrete: adZoneCategory === 'PROVINCE' ? resolvedTarget.ville : '',
+          amountCdf: selectedAdZonePriceCdf,
+          currency: 'CDF',
+          operator: adOperator,
+          transactionRef: sanitizeUserInput(adTxRef, 80),
+          photoDataUrl: adPhotoDataUrl,
+          proofImageName: adProofName,
+          proofDataUrl: adProofDataUrl,
+        });
+        await publishBillboardAdOnline(res.ad, { requireGoogleAuth: false });
+        setAds((prev) => [res.ad, ...prev]);
+        setAdSuccess(
+          `Campagne enregistrée (EN ATTENTE de validation Admin) · ${formatSingleCurrency(selectedAdZonePriceCdf || 0, 'CDF')} · ${tx(lang, 'Enregistré dans Firestore', 'Ebombami na Firestore', 'Saved in Firestore', 'Imehifadhiwa kwenye Firestore')} - ${formatHeureCongo()}`
+        );
+        setAdTitle('');
+        setAdDesc('');
+        setAdLien('');
+        setAdTxRef('');
+        setAdPhotoDataUrl(undefined);
+        setAdPhotoName('');
+        setAdProofDataUrl(undefined);
+        setAdProofName('');
+        onDataChanged();
+      } catch (err) {
+        setAdError(
+          err instanceof Error
+            ? err.message
+            : tx(lang, 'Erreur Firestore : envoi publicité refusé.', 'Libunga Firestore : publicité etindami te.', 'Firestore error: ad submission failed.', 'Hitilafu ya Firestore: tangazo limekataliwa.')
+        );
+      } finally {
+        setAdSubmitting(false);
+      }
+    });
   };
 
   if (loading || !provider) {
     return (
       <div className="max-w-5xl mx-auto px-4 py-10 text-sm text-slate-500">
-        Chargement de votre tableau de bord...
+        {tx(lang, 'Chargement de votre tableau de bord...', 'Ezali kofungola tableau de bord na yo...', 'Loading your dashboard...', 'Inapakia dashibodi yako...')}
       </div>
     );
   }
 
   const isActive = provider.subscriptionStatus === 'ACTIF';
   const canSellInMarket = provider.accountCategory === 'VENDEUR' || provider.accountCategory === 'ENTREPRISE';
+  const isStrictVerified = isExpertVerifiedStrict(provider, currentUser);
+  const isAvailableNow = provider.availability === 'Disponible' || Boolean(provider.dispoNow);
+  const uniqueClientsCount = new Set(
+    quotes.map((q) => (q.clientPhone || q.clientName || q.id).trim().toLowerCase())
+  ).size;
   const daysRemaining =
     isActive && provider.subscriptionEndAt
       ? Math.max(0, Math.ceil((Date.parse(provider.subscriptionEndAt) - Date.now()) / 86400000))
       : 0;
+  const communeOptions = DRC_PROVINCE_CITIES[locProvince] || DRC_PROVINCE_CITIES.Kinshasa;
+  const dateLocale = lang === 'en' ? 'en-GB' : 'fr-FR';
 
   return (
     <div className="max-w-6xl mx-auto px-4 lg:px-8 py-6 space-y-6">
-      <div className="bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-700 p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <p className="text-xs font-semibold text-[#00C2A8]">
-            Tableau de Bord {provider.accountCategory} · {provider.commune}
+          <p className="text-xs font-semibold text-[#00C2A8] flex flex-wrap items-center gap-2">
+            <span>{tx(lang, 'Espace NAYOpro', 'Esika NAYOpro', 'NAYOpro Space', 'Nafasi ya NAYOpro')} · {provider.accountCategory}</span>
+            <span
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-extrabold ${
+                isStrictVerified
+                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+              }`}
+            >
+              {isStrictVerified ? (
+                <>
+                  <BadgeCheck className="w-3.5 h-3.5" />
+                  {t.verifiedBadgeLabel}
+                </>
+              ) : (
+                tx(lang, 'À VÉRIFIER (Photo + ID + WhatsApp)', 'YA KOTALA (Fɔtɔ + ID + WhatsApp)', 'PENDING REVIEW (Photo + ID + WhatsApp)', 'INASUBIRI UTHIBITISHO (Picha + ID + WhatsApp)')
+              )}
+            </span>
           </p>
-          <h1 className="font-display font-extrabold text-2xl text-[#0A2A5E] mt-0.5">{provider.name}</h1>
-          <p className="text-sm text-slate-600">{provider.profession}</p>
+          <h1 className="font-display font-extrabold text-2xl text-[#071A3E] dark:text-white mt-0.5">
+            {t.proGreeting}, {provider.name}
+          </h1>
+          <p className="text-sm text-slate-600 dark:text-slate-300">
+            {provider.profession} · {provider.province || 'Kinshasa'} ({provider.commune})
+          </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={handleToggleAvailability}
-            className={`px-4 py-2.5 rounded-xl text-xs font-bold min-h-[42px] ${
-              provider.availability === 'Disponible'
-                ? 'bg-[#00C2A8]/15 text-[#0A2A5E]'
-                : 'bg-amber-100 text-amber-900'
-            }`}
-          >
-            Disponibilité : {provider.availability}
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenSos && (
+            <button
+              type="button"
+              onClick={onOpenSos}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold min-h-[42px] shadow-sm"
+            >
+              <AlertTriangle className="w-4 h-4" />
+              {tx(lang, 'SOS URGENCE', 'SOS YA NOKI', 'EMERGENCY SOS', 'DHARURA SOS')}
+            </button>
+          )}
 
           {isActive && (
             <button
               type="button"
               onClick={() => onViewPublicProfile(provider)}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0A2A5E] text-white text-xs font-bold min-h-[42px]"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#071A3E] text-white text-xs font-bold min-h-[42px]"
             >
               <Eye className="w-4 h-4 text-[#00C2A8]" />
-              Voir mon profil public
+              {tx(lang, 'Profil public', 'Profil ya bato nyonso', 'Public Profile', 'Wasifu wa umma')}
+            </button>
+          )}
+
+          {onOpenConversations && (
+            <button
+              type="button"
+              onClick={onOpenConversations}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#FFC107] text-[#071A3E] text-xs font-extrabold min-h-[42px]"
+            >
+              <MessageSquareText className="w-4 h-4" />
+              {tx(lang, 'Messages', 'Mikanda', 'Messages', 'Ujumbe')}
             </button>
           )}
 
           <button
             type="button"
             onClick={onLogout}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50 min-h-[42px]"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[42px]"
           >
             <LogOut className="w-4 h-4" />
-            Déconnexion
+            {tx(lang, 'Déconnexion', 'Kobima', 'Log out', 'Toka')}
           </button>
         </div>
       </div>
 
-      {/* Statut Abonnement */}
-      <div
-        className={`rounded-2xl border p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
-          isActive
-            ? 'bg-[#00C2A8]/10 border-[#00C2A8]/40 text-[#0A2A5E]'
-            : 'bg-amber-50 border-amber-200 text-amber-950'
+      {broadcasts.length > 0 && (
+        <div className="rounded-2xl border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-950/30 p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-extrabold text-[#071A3E] dark:text-[#FFC107] flex items-center gap-1.5 uppercase tracking-wide">
+              <Megaphone className="w-4 h-4 text-amber-600 dark:text-[#FFC107] shrink-0" />
+              {tx(lang, 'Annonces Officielles NAYOpro', 'Maloba ya NAYOpro', 'Official NAYOpro Announcements', 'Matangazo Rasmi ya NAYOpro')}
+            </p>
+            {onOpenConversations && (
+              <button
+                type="button"
+                onClick={onOpenConversations}
+                className="text-[11px] font-extrabold text-[#0A2A5E] dark:text-[#00C2A8] hover:underline"
+              >
+                {tx(lang, 'Messages', 'Mikanda', 'Messages', 'Ujumbe')}
+              </button>
+            )}
+          </div>
+          <div className="space-y-2">
+            {broadcasts.slice(0, 4).map((b) => (
+              <div
+                key={b.id}
+                className="rounded-xl bg-white dark:bg-slate-900 border border-amber-200 dark:border-slate-700 px-3 py-2 text-xs space-y-0.5"
+              >
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                  <span className="font-bold text-[#071A3E] dark:text-white">{b.sender || tx(lang, 'Direction NAYOpro', 'Bokambi NAYOpro', 'NAYOpro Management', 'Usimamizi wa NAYOpro')}</span>
+                  <span className="font-mono-num">
+                    {b.createdAt ? new Date(b.createdAt).toLocaleDateString(dateLocale) : ''}
+                  </span>
+                </div>
+                <p className="text-slate-800 dark:text-slate-200 whitespace-pre-line">{b.message}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 3 CARTES CLAIRES : DEMANDES / CLIENTS / GAINS + BOUTON ON/OFF */}
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-4">
+          <p className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase">{t.proMetricRequests}</p>
+          <p className="font-mono-num font-extrabold text-2xl text-[#071A3E] dark:text-white mt-1">
+            {quotes.length || provider.requestsCount}
+          </p>
+        </div>
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-4">
+          <p className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase">{t.proMetricClients}</p>
+          <p className="font-mono-num font-extrabold text-2xl text-[#071A3E] dark:text-white mt-1">
+            {uniqueClientsCount}
+          </p>
+        </div>
+        <div id="portefeuille" className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-4 scroll-mt-24">
+          <p className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase">{t.proMetricEarnings}</p>
+          <MultiPrice amountCdf={provider.declaredRevenueCdf} size="md" className="mt-1" />
+        </div>
+        <button
+          type="button"
+          disabled={dispoSaving || isLocked('prov-avail-simple')}
+          onClick={() => void handleToggleSimpleAvailability()}
+          className={`rounded-2xl border-2 p-4 text-left flex flex-col justify-between transition-colors disabled:opacity-60 ${
+            isAvailableNow
+              ? 'bg-emerald-600 border-emerald-500 text-white hover:bg-emerald-700'
+              : 'bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-600 text-slate-800 dark:text-white hover:border-[#00C2A8]'
+          }`}
+        >
+          <span className="text-[11px] font-black uppercase tracking-wide opacity-90">
+            {tx(lang, 'Statut', 'Statut', 'Status', 'Hali')} : {isAvailableNow ? 'ON' : 'OFF'}
+          </span>
+          <span className="font-display font-extrabold text-sm mt-1">
+            <BusyLabel
+              busy={dispoSaving || isLocked('prov-avail-simple')}
+              label={isAvailableNow ? t.proAvailableToggleOn : t.proAvailableToggleOff}
+              loadingText={tx(lang, 'Chargement...', 'Ezali kofungola...', 'Loading...', 'Inapakia...')}
+            />
+          </span>
+        </button>
+      </div>
+
+      {/* BOUTON VERT / GRIS : JE SUIS DISPO MAINTENANT */}
+      <section
+        className={`rounded-3xl border-2 p-5 space-y-4 ${
+          provider.dispoNow
+            ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-500'
+            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700'
         }`}
       >
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 font-display font-bold text-base">
-            {isActive ? <BadgeCheck className="w-5 h-5 text-[#00C2A8]" /> : <Clock className="w-5 h-5 text-amber-700" />}
-            <span>Statut Abonnement : {provider.subscriptionStatus}</span>
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <p className="text-xs font-extrabold uppercase tracking-wide text-[#071A3E] dark:text-slate-200">
+              {tx(lang, 'Disponibilité Terrain Temps Réel', 'Bozali na Mosala Sikoyo', 'Real-Time Field Availability', 'Upatikanaji wa Shambani Moja kwa Moja')}
+            </p>
+            <h2 className="font-display font-extrabold text-lg text-[#071A3E] dark:text-white">
+              {provider.dispoNow
+                ? `${tx(lang, 'DISPO MAINTENANT', 'NAZALI SIKOYO', 'AVAILABLE NOW', 'NAPATIKANA SASA')} · ${provider.currentCommune || provider.commune} (${provider.dispoUntil ? `${tx(lang, "jusqu'à", 'kino', 'until', 'hadi')} ${new Date(provider.dispoUntil).toLocaleTimeString(dateLocale, { hour: '2-digit', minute: '2-digit' })}` : tx(lang, "Aujourd'hui", 'Lelo', 'Today', 'Leo')})`
+                : tx(lang, 'JE SUIS DISPO MAINTENANT (Désactivé)', 'NAZALI DISPO SIKOYO (Ekangami)', 'I AM AVAILABLE NOW (Off)', 'NAPATIKANA SASA (Imezimwa)')}
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+              {tx(
+                lang,
+                'Activez ce bouton pour passer en point Vert prioritaire sur la carte et recevoir les demandes urgentes proches.',
+                'Fina bouton oyo pona kokoma na point Vert ya liboso na carte mpe kozwa misala ya noki pene.',
+                'Turn this on to appear as a priority Green pin on the map and receive nearby urgent requests.',
+                'Washa kitufe hiki kuonekana kwa Kijani kwenye ramani na kupokea maombi ya dharura karibu nawe.'
+              )}
+            </p>
           </div>
-          {isActive ? (
-            <p className="text-xs">
-              Votre profil est <strong>VISIBLE</strong> aux clients de Kinshasa ·{' '}
-              <strong className="font-mono-num">{daysRemaining} jour(s) restant(s)</strong> (jusqu’au{' '}
-              {provider.subscriptionEndAt ? new Date(provider.subscriptionEndAt).toLocaleDateString('fr-FR') : '-'}).
+
+          <button
+            type="button"
+            disabled={dispoSaving || isLocked('prov-dispo')}
+            onClick={() => void handleToggleDispo(!provider.dispoNow)}
+            className={`px-6 py-3.5 rounded-2xl font-display font-extrabold text-sm transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 ${
+              provider.dispoNow
+                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                : 'bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-emerald-600 hover:text-white'
+            }`}
+          >
+            <BusyLabel
+              busy={dispoSaving || isLocked('prov-dispo')}
+              label={
+                provider.dispoNow
+                  ? tx(lang, 'JE SUIS DISPO MAINTENANT ✓ (Désactiver)', 'NAZALI DISPO SIKOYO ✓ (Kanga)', 'I AM AVAILABLE NOW ✓ (Turn off)', 'NAPATIKANA SASA ✓ (Zima)')
+                  : tx(lang, 'ACTIVER : JE SUIS DISPO MAINTENANT', 'FUNGOLA : NAZALI DISPO SIKOYO', 'TURN ON: I AM AVAILABLE NOW', 'WASHA: NAPATIKANA SASA')
+              }
+              loadingText={tx(lang, 'Mise à jour...', 'Ezali kobongisa...', 'Updating...', 'Inasasisha...')}
+            />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">
+              {tx(lang, 'Commune actuelle', 'Commune ya sikoyo', 'Current commune', 'Kata ya sasa')}
+            </label>
+            <select
+              value={dispoCommune}
+              onChange={(e) => setDispoCommune(e.target.value)}
+              className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3"
+            >
+              {communeOptions.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">
+              {tx(lang, 'Métier affiché', 'Mosala oyo ezali komonana', 'Displayed trade', 'Kazi inayoonekana')}
+            </label>
+            <input
+              type="text"
+              value={dispoProfession}
+              onChange={(e) => setDispoProfession(e.target.value)}
+              className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3"
+            />
+          </div>
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">
+              {tx(lang, 'Durée disponible', 'Ngonga ya kozala dispo', 'Available duration', 'Muda wa upatikanaji')}
+            </label>
+            <select
+              value={dispoDuration}
+              onChange={(e) => setDispoDuration(e.target.value as '1h' | '3h' | "Aujourd'hui")}
+              className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3"
+            >
+              <option value="1h">{tx(lang, 'Pendant 1h', 'Pona ngonga 1', 'For 1 hour', 'Kwa saa 1')}</option>
+              <option value="3h">{tx(lang, 'Pendant 3h', 'Pona bangonga 3', 'For 3 hours', 'Kwa saa 3')}</option>
+              <option value="Aujourd'hui">{tx(lang, 'Aujourd’hui', 'Lelo mobimba', 'Today', 'Leo')}</option>
+            </select>
+          </div>
+          <label className="flex items-center gap-2 pt-5 font-semibold text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={dispoCanTravel}
+              onChange={(e) => setDispoCanTravel(e.target.checked)}
+              className="accent-emerald-600 w-4 h-4"
+            />
+            {tx(lang, 'Je peux me déplacer', 'Nakoki kotambola', 'I can travel', 'Naweza kusafiri')}
+          </label>
+        </div>
+
+        {canSellInMarket && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-200/70 text-xs">
+            <input
+              type="text"
+              value={dispoStockCommune}
+              onChange={(e) => setDispoStockCommune(e.target.value)}
+              placeholder={tx(lang, 'Commune du dépôt stock', 'Commune ya dépôt ya stock', 'Warehouse commune', 'Kata ya ghala')}
+              className="h-10 rounded-xl border border-slate-300 bg-white px-3"
+            />
+            <input
+              type="text"
+              value={dispoStockQty}
+              onChange={(e) => setDispoStockQty(e.target.value)}
+              placeholder={tx(lang, 'Quantité / Tonnage dispo (ex. 35 Tonnes)', 'Motango / Tonne ezali (ndakisa 35 Tonnes)', 'Available quantity / tonnage (e.g. 35 Tons)', 'Kiasi / Tani zilizopo (mf. Tani 35)')}
+              className="h-10 rounded-xl border border-slate-300 bg-white px-3"
+            />
+            <label className="flex items-center gap-2 font-bold text-[#071A3E] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={dispoDeliverToday}
+                onChange={(e) => setDispoDeliverToday(e.target.checked)}
+                className="accent-[#00C2A8] w-4 h-4"
+              />
+              <Truck className="w-4 h-4 text-[#00C2A8]" />
+              {tx(lang, 'Je peux livrer aujourd’hui', 'Nakoki komema lelo', 'I can deliver today', 'Naweza kuleta leo')}
+            </label>
+          </div>
+        )}
+
+        {dispoFeedback && (
+          <p className="text-xs font-bold text-emerald-800">{dispoFeedback}</p>
+        )}
+      </section>
+
+      {/* DEMANDES URGENTES PROCHES (OUI / NON) */}
+      {urgentDemands.length > 0 && (
+        <section className="bg-amber-50 rounded-2xl border border-amber-300 p-5 space-y-3">
+          <h2 className="font-display font-extrabold text-base text-[#071A3E]">
+            {tx(lang, 'Demandes Urgentes à Proximité', 'Misala ya Noki Pene na Yo', 'Nearby Urgent Requests', 'Maombi ya Dharura Karibu')} ({urgentDemands.length})
+          </h2>
+          <div className="space-y-2.5">
+            {urgentDemands.map((d) => {
+              const acceptedByMe = d.acceptedByProviderId === provider.id;
+              return (
+                <div
+                  key={d.id}
+                  className="bg-white rounded-xl border border-amber-200 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                >
+                  <div>
+                    <p className="font-bold text-[#071A3E]">{d.service || d.query}</p>
+                    <p className="text-slate-500">
+                      {d.province} · {d.commune} · {tx(lang, 'Client', 'Mokiliya', 'Client', 'Mteja')} : {d.userName || tx(lang, 'Client NAYOpro', 'Mokiliya NAYOpro', 'NAYOpro Client', 'Mteja NAYOpro')}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {acceptedByMe || d.status !== 'En attente' ? (
+                      <span className="px-3 py-1.5 rounded-lg bg-slate-100 font-bold text-[#071A3E]">
+                        {acceptedByMe ? tx(lang, 'Accepté par vous ✓', 'Ondimi yango ✓', 'Accepted by you ✓', 'Umekubali ✓') : d.status}
+                      </span>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          disabled={isLocked(`prov-demand-${d.id}`)}
+                          onClick={() => void handleRespondUrgentDemand(d.id, 'OUI')}
+                          className="px-3.5 py-2 rounded-lg bg-[#00C2A8] text-[#071A3E] font-extrabold disabled:opacity-60"
+                        >
+                          <BusyLabel
+                            busy={isLocked(`prov-demand-${d.id}`)}
+                            label={tx(lang, 'OUI, DISPO', 'IYO, NAZALI', 'YES, AVAILABLE', 'NDIYO, NAPATIKANA')}
+                            loadingText={tx(lang, 'Envoi...', 'Ezali kotinda...', 'Sending...', 'Inatuma...')}
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isLocked(`prov-demand-${d.id}`)}
+                          onClick={() => void handleRespondUrgentDemand(d.id, 'NON')}
+                          className="px-3.5 py-2 rounded-lg bg-slate-200 text-slate-700 font-bold disabled:opacity-60"
+                        >
+                          {tx(lang, 'NON', 'TE', 'NO', 'HAPANA')}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* CARTE CODE MATRICULE */}
+      <MatriculeCard
+        matricule={
+          provider.matricule ||
+          currentUser.matricule ||
+          (provider.accountCategory === 'ENTREPRISE'
+            ? 'NAYO-EN-0001'
+            : provider.accountCategory === 'VENDEUR'
+              ? 'NAYO-VD-0001'
+              : 'NAYO-EX-0001')
+        }
+        roleLabel={
+          provider.accountCategory === 'ENTREPRISE'
+            ? tx(lang, 'Entreprise', 'Entreprise', 'Company', 'Kampuni')
+            : provider.accountCategory === 'VENDEUR'
+              ? tx(lang, 'Vendeur', 'Moteki', 'Seller', 'Muuzaji')
+              : tx(lang, 'Expert', 'Expert', 'Expert', 'Mtaalamu')
+        }
+        status={provider.subscriptionStatus}
+        userName={provider.name}
+      />
+
+      {/* Statut Abonnement (Point 13 & 16 verrouillés) */}
+      {(() => {
+        const catCode = provider.subscriptionCategory || 'C';
+        const catLabel = catCode === 'A' ? 'A = 1S' : catCode === 'B' ? 'B = 15 JRS' : 'C = 1 MOIS';
+        const endDateExact = provider.subscriptionEndAt
+          ? formatDateTimeExactCongo(provider.subscriptionEndAt, lang).full
+          : '—';
+        const startDateExact = provider.subscriptionStartAt
+          ? formatDateTimeExactCongo(provider.subscriptionStartAt, lang).full
+          : '—';
+        const countdown = provider.subscriptionEndAt
+          ? computeRemainingCountdown(provider.subscriptionEndAt, lang)
+          : { expired: false, days: 0, hours: 0, minutes: 0, totalHours: 0, text: '—' };
+        const hasPendingPayment = payments.some((p) => p.status === 'En attente');
+        const isExpiredOrInactive =
+          provider.subscriptionStatus === 'EXPIRÉ' ||
+          provider.subscriptionStatus === 'INACTIF' ||
+          (isActive && Boolean(provider.subscriptionEndAt) && countdown.expired);
+        const exactStatusTitle = currentUser.suspended
+          ? tx(lang, 'Compte Bloqué - Tentative de fraude', 'Compte Ekangami - Momekano ya kobuba', 'Account Blocked - Fraud attempt')
+          : isActive && !countdown.expired
+            ? `Abonnement Validé - Catégorie ${catLabel} jusqu'au ${endDateExact} - Compte Actif`
+            : hasPendingPayment
+              ? tx(lang, 'Abonnement en attente de validation', 'Abonnement ezali kozela kondimama', 'Subscription pending validation')
+              : isExpiredOrInactive
+                ? tx(lang, 'Abonnement Expiré - Payez pour réactiver', 'Abonnement Esili - Futa mpo na kofungola lisusu', 'Subscription Expired - Pay to reactivate')
+                : tx(lang, 'Compte Gratuit - En attente Janvier', 'Compte Ofele - Kozela Janvier', 'Free Account - Pending January');
+
+        const needsRenewalAlert =
+          (isActive && !countdown.expired && countdown.days <= 2) || isExpiredOrInactive;
+
+        return (
+          <div
+            className={`rounded-2xl border p-5 space-y-3 ${
+              currentUser.suspended
+                ? 'bg-red-600 text-white border-red-700'
+                : isActive && !countdown.expired
+                  ? 'bg-[#00C2A8]/10 border-[#00C2A8]/40 text-[#071A3E]'
+                  : isExpiredOrInactive
+                    ? 'bg-red-50 border-red-200 text-red-950'
+                    : 'bg-amber-50 border-amber-200 text-amber-950'
+            }`}
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 font-display font-black text-sm sm:text-base">
+                  {isActive && !countdown.expired ? (
+                    <BadgeCheck className="w-5 h-5 text-[#00C2A8] shrink-0" />
+                  ) : (
+                    <Clock className="w-5 h-5 text-amber-700 shrink-0" />
+                  )}
+                  <span>{exactStatusTitle}</span>
+                </div>
+                {isActive && !countdown.expired ? (
+                  <div className="space-y-0.5 text-xs">
+                    <p className="font-bold text-emerald-800 dark:text-emerald-300">
+                      Ton abonnement Catégorie {catLabel} finit le {endDateExact} - Il te reste{' '}
+                      <strong className="font-mono-num">{countdown.days} Jours et {countdown.hours} Heures</strong>.
+                    </p>
+                    {provider.subscriptionStartAt && (
+                      <p className="text-[11px] text-slate-600 font-mono-num">
+                        Début exact : {startDateExact} · Fin exacte : {endDateExact}
+                      </p>
+                    )}
+                    <p className="text-[11px] text-slate-600">
+                      Votre profil est <strong>VISIBLE et ACTIF</strong> pour tous les clients de Kinshasa et de la RDC.
+                    </p>
+                  </div>
+                ) : (
+                  <p className="text-xs leading-relaxed">
+                    Inscription gratuite - Abonnement payant à partir de Janvier · Tant que votre abonnement n’est pas validé par l’Admin, votre profil reste caché.
+                  </p>
+                )}
+                {provider.subscriptionRejectionReason && !isActive && (
+                  <p className="text-xs font-bold text-red-700">
+                    Motif du refus : {provider.subscriptionRejectionReason}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={onOpenSubscription}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#071A3E] text-white text-xs font-bold whitespace-nowrap"
+                >
+                  <CreditCard className="w-4 h-4 text-[#FFC107]" />
+                  {isActive && !countdown.expired
+                    ? tx(lang, 'Abonnement (Actif)', 'Abonnement (Ezali kopela)', 'Subscription (Active)')
+                    : tx(lang, 'Payer / Envoyer ma Capture (CDF)', 'Futa / Tinda Fɔtɔ (CDF)', 'Pay / Send Screenshot (CDF)')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAdForm(true);
+                    setAdSuccess(null);
+                  }}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#FFC107] text-[#071A3E] text-xs font-extrabold whitespace-nowrap hover:bg-[#ffca2c]"
+                >
+                  <Megaphone className="w-4 h-4" />
+                  {tx(lang, 'Publier ma Pub', 'Tia Pub na ngai', 'Post my Ad')}
+                </button>
+              </div>
+            </div>
+
+            {needsRenewalAlert && !currentUser.suspended && (
+              <div className="pt-3 border-t border-amber-300/70 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <span className="font-bold">
+                  {countdown.expired || isExpiredOrInactive
+                    ? tx(
+                        lang,
+                        "Rappel Jour J : votre abonnement est expiré. Renouvelez maintenant en CDF pour redevenir visible.",
+                        'Likebisi ya lelo : abonnement na yo esili. Futa lisusu na CDF mpo omonana.',
+                        'Day-0 Reminder: your subscription has expired. Renew now in CDF to stay visible.'
+                      )
+                    : tx(
+                        lang,
+                        `Rappel J-${countdown.days} : il reste ${countdown.days} Jours et ${countdown.hours} Heures avant expiration.`,
+                        `Likebisi J-${countdown.days} : etikali mikolo ${countdown.days} mpe ngonga ${countdown.hours}.`,
+                        `J-${countdown.days} Reminder: ${countdown.days} Days and ${countdown.hours} Hours remaining before expiry.`
+                      )}
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={onOpenSubscription}
+                    className="px-3.5 py-1.5 rounded-xl bg-[#00C2A8] text-[#071A3E] font-extrabold"
+                  >
+                    {tx(lang, 'Renouveler maintenant', 'Bongisa lisusu sikoyo', 'Renew now')}
+                  </button>
+                  <a
+                    href={buildWhatsAppLink(
+                      `Bonjour Admin NAYOpro, je souhaite renouveler mon abonnement ${catLabel} pour ${provider.name} (Matricule : ${provider.matricule || '-'}).`
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#071A3E] text-white font-bold"
+                  >
+                    <MessageCircle className="w-4 h-4 text-[#00C2A8]" />
+                    WhatsApp Admin
+                  </a>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* NIVEAU 2 VÉRIFICATION EXPERT / VENDEUR */}
+      <section className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-extrabold text-[#071A3E] flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-[#00C2A8]" />
+              {tx(lang, 'Badge Confiance Niveau 2', 'Badge ya Kondimama Niveau 2', 'Trust Badge Level 2', 'Beji ya Uaminifu Kiwango cha 2')} :{' '}
+              {provider.verificationTier === 'VERIFIE' || provider.verified
+                ? tx(lang, 'EXPERT VÉRIFIÉ ✓', 'EXPERT ENDIMAMI ✓', 'VERIFIED EXPERT ✓', 'MTAALAMU ALIYETHIBITISHWA ✓')
+                : provider.verificationTier === 'SOUMIS'
+                  ? tx(lang, 'Dossier soumis au Fondateur', 'Dossier etindami epai ya Mokeli', 'File submitted to Founder', 'Jalada limetumwa kwa Mwanzilishi')
+                  : tx(lang, 'NOUVEAU - À VÉRIFIER', 'YA SIKA - YA KOTALA', 'NEW - TO VERIFY', 'MPYA - KUHAKIKIWA')}
             </p>
-          ) : (
-            <p className="text-xs leading-relaxed">
-              Votre compte et vos produits sont actuellement <strong>INVISIBLES</strong> tant que l’Administrateur NAYOpro n’a pas validé votre abonnement 1 mois.
+            <p className="text-xs text-slate-600 mt-0.5">
+              {tx(
+                lang,
+                "Ajoutez 1 photo de réalisation + votre pièce d'identité (ou courte vidéo métier) pour obtenir le badge vérifié.",
+                'Bakisa fɔtɔ 1 ya mosala + mokanda ya bomoto (to vidéo mokuse ya mosala) pona kozwa badge endimami.',
+                'Add 1 work photo + your ID document (or short trade video) to earn the verified badge.',
+                'Ongeza picha 1 ya kazi + kitambulisho chako (au video fupi ya kazi) kupata beji iliyothibitishwa.'
+              )}
             </p>
+          </div>
+          {provider.verificationTier !== 'VERIFIE' && (
+            <button
+              type="button"
+              onClick={() => setShowL2Form((v) => !v)}
+              className="px-4 py-2.5 rounded-xl bg-[#071A3E] text-white text-xs font-extrabold whitespace-nowrap shrink-0"
+            >
+              {showL2Form
+                ? tx(lang, 'Fermer', 'Kanga', 'Close', 'Funga')
+                : tx(lang, 'Compléter Niveau 2', 'Kokisa Niveau 2', 'Complete Level 2', 'Kamilisha Kiwango cha 2')}
+            </button>
           )}
         </div>
 
-        <div className="flex flex-wrap gap-2 shrink-0">
+        {l2Feedback && (
+          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-900">
+            {l2Feedback}
+          </div>
+        )}
+
+        {showL2Form && (
+          <form noValidate onSubmit={handleSubmitLevel2} className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  {tx(lang, 'Photos de réalisations / Avant-Après', 'Bafɔtɔ ya misala / Liboso-Sima', 'Work photos / Before-After', 'Picha za kazi / Kabla-Baada')}
+                </label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleReadFile(f, (url) => setL2WorkPhotos((prev) => [...prev.slice(-4), url]));
+                  }}
+                  className="w-full"
+                />
+                {l2WorkPhotos.length > 0 && (
+                  <p className="text-[#00C2A8] font-bold mt-1">
+                    {l2WorkPhotos.length} {tx(lang, 'photo(s) prête(s)', 'fɔtɔ ebongi', 'photo(s) ready', 'picha tayari')}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  {tx(lang, 'Carte Électeur / Passeport / Permis', 'Carte Électeur / Passeport / Permis', 'Voter Card / Passport / License', 'Kadi ya Mpiga Kura / Pasipoti / Leseni')}
+                </label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleReadFile(f, (url) => setL2IdDoc(url));
+                  }}
+                  className="w-full"
+                />
+                {l2IdDoc && <p className="text-[#00C2A8] font-bold mt-1">{tx(lang, 'Pièce ajoutée ✓', 'Mokanda ebakisami ✓', 'ID added ✓', 'Kitambulisho kimeongezwa ✓')}</p>}
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  {tx(lang, 'Ou courte vidéo 10s métier (optionnel)', 'To vidéo mokuse 10s ya mosala (soki olingi)', 'Or short 10s trade video (optional)', 'Au video fupi ya sekunde 10 (hiari)')}
+                </label>
+                <input
+                  type="file"
+                  accept="video/*"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleReadFile(f, (url) => setL2Video(url));
+                  }}
+                  className="w-full"
+                />
+              </div>
+
+              {REGULATED_METIER_KEYWORDS.some((kw) => provider.profession.toLowerCase().includes(kw)) && (
+                <div>
+                  <label className="block font-bold text-amber-800 mb-1">
+                    {tx(lang, 'Certificat / Diplôme / Ordre Professionnel *', 'Certificat / Diplôme / Ordre Professionnel *', 'Certificate / Diploma / License *', 'Cheti / Stashahada / Leseni ya Kitaaluma *')}
+                  </label>
+                  <input
+                    type="file"
+                    accept="image/*,application/pdf"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleReadFile(f, (url) => setL2RegCert(url));
+                    }}
+                    className="w-full"
+                  />
+                </div>
+              )}
+
+              {VEHICLE_METIER_KEYWORDS.some((kw) => provider.profession.toLowerCase().includes(kw)) && (
+                <div>
+                  <label className="block font-bold text-amber-800 mb-1">
+                    {tx(lang, 'Permis + Carte Rose + Assurance Véhicule *', 'Permis + Carte Rose + Assurance ya Motuka *', 'License + Registration + Vehicle Insurance *', 'Leseni + Kadi ya Gari + Bima *')}
+                  </label>
+                  <input
+                    type="file"
+                    accept="image/*,application/pdf"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleReadFile(f, (url) => setL2VehicleDoc(url));
+                    }}
+                    className="w-full"
+                  />
+                </div>
+              )}
+            </div>
+            <button
+              type="submit"
+              disabled={l2Saving || isLocked('prov-l2-submit')}
+              className="px-5 py-2.5 rounded-xl bg-[#00C2A8] text-[#071A3E] font-extrabold disabled:opacity-60"
+            >
+              <BusyLabel
+                busy={l2Saving || isLocked('prov-l2-submit')}
+                label={tx(lang, 'Envoyer mon dossier Niveau 2 au Fondateur', 'Tinda dossier Niveau 2 epai ya Mokeli', 'Send Level 2 file to Founder', 'Tuma jalada la Kiwango cha 2 kwa Mwanzilishi')}
+                loadingText={tx(lang, 'Envoi...', 'Ezali kotinda...', 'Sending...', 'Inatuma...')}
+              />
+            </button>
+          </form>
+        )}
+      </section>
+
+      {/* Localisation & GPS */}
+      <form
+        noValidate
+        onSubmit={handleSaveLocation}
+        className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="space-y-1">
+            <p className="text-xs font-extrabold text-[#071A3E] flex items-center gap-1.5">
+              <MapPin className="w-4 h-4 text-[#00C2A8]" />
+              {tx(lang, 'Ma Localisation GPS & Quartier (Toute la RDC)', 'Esika na ngai ya GPS & Quartier (RDC mobimba)', 'My GPS Location & Neighborhood (All DRC)', 'Eneo langu la GPS & Mtaa (DRC Yote)')}
+            </p>
+            <p className="text-[11px] text-slate-500">
+              {tx(lang, 'Seul le quartier est affiché aux clients pour votre sécurité.', 'Kaka quartier nde ekomonana epai ya bakiliya pona libateli na yo.', 'Only your neighborhood is shown to clients for your safety.', 'Mtaa wako pekee ndio unaoonyeshwa kwa wateja kwa usalama wako.')}{' '}
+              {typeof provider.gpsLat === 'number'
+                ? tx(lang, 'GPS enregistré ✓', 'GPS ebombami ✓', 'GPS saved ✓', 'GPS imehifadhiwa ✓')
+                : tx(lang, 'GPS non encore partagé.', 'GPS ekabolami nanu te.', 'GPS not shared yet.', 'GPS bado haijashirikiwa.')}
+            </p>
+            {locGpsMsg && <p className="text-[11px] font-bold text-[#00C2A8]">{locGpsMsg}</p>}
+          </div>
+
           <button
             type="button"
-            onClick={onOpenSubscription}
-            className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#0A2A5E] text-white text-xs font-bold whitespace-nowrap"
+            disabled={isLocked('prov-gps')}
+            onClick={handleShareGpsDashboard}
+            className="h-10 px-4 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-60"
           >
-            <CreditCard className="w-4 h-4 text-[#FFC107]" />
-            {isActive ? 'Abonnement Visibilité (Actif)' : 'Payer Visibilité 1 Mois'}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setShowAdForm(true);
-              setAdSuccess(null);
-            }}
-            className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#FFC107] text-[#0A2A5E] text-xs font-extrabold whitespace-nowrap hover:bg-[#ffca2c]"
-          >
-            <Megaphone className="w-4 h-4" />
-            Mettre ma Pub sur le Panneau
+            <BusyLabel
+              busy={isLocked('prov-gps')}
+              label={tx(lang, 'Partager ma position GPS', 'Kabola esika na ngai ya GPS', 'Share my GPS location', 'Shiriki eneo langu la GPS')}
+              loadingText={tx(lang, 'GPS en cours...', 'GPS ezali kokamata...', 'Capturing GPS...', 'Inakamata GPS...')}
+              icon={<Navigation className="w-3.5 h-3.5" />}
+            />
           </button>
         </div>
-      </div>
 
-      {/* MODULE SÉPARÉ : PUBLICITÉ / PANNEAU PREMIUM */}
+        <div className="grid grid-cols-1 lg:grid-cols-4 gap-3 items-end">
+          <div className="lg:col-span-2">
+            <DrcLocationFields
+              province={locProvince}
+              commune={locCommune}
+              onChangeProvince={setLocProvince}
+              onChangeCommune={setLocCommune}
+              compact
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              {tx(lang, 'Quartier', 'Quartier', 'Neighborhood', 'Mtaa')}
+            </label>
+            <input
+              type="text"
+              value={locQuartier}
+              onChange={(e) => setLocQuartier(e.target.value)}
+              placeholder={tx(lang, 'Ex. Himbi, Makelele...', 'Ndakisa Himbi, Makelele...', 'E.g. Himbi, Makelele...', 'Mf. Himbi, Makelele...')}
+              className="w-full h-10 rounded-xl border border-slate-300 px-3 text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={isLocked('prov-save-loc')}
+            className="h-10 px-4 rounded-xl border border-[#071A3E] text-[#071A3E] text-xs font-bold hover:bg-slate-50 disabled:opacity-60"
+          >
+            <BusyLabel
+              busy={isLocked('prov-save-loc')}
+              label={tx(lang, 'Enregistrer Quartier', 'Bomba Quartier', 'Save Neighborhood', 'Hifadhi Mtaa')}
+              loadingText={tx(lang, 'Enregistrement...', 'Ezali kobomba...', 'Saving...', 'Inahifadhi...')}
+            />
+          </button>
+        </div>
+      </form>
+
+      {/* PUBLICITÉ PANNEAU PREMIUM (1 / 7 / 30 JOURS) */}
       <section className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="font-display font-bold text-base sm:text-lg text-[#0A2A5E] flex items-center gap-2">
+            <h2 className="font-display font-bold text-base sm:text-lg text-[#071A3E] flex items-center gap-2">
               <Megaphone className="w-5 h-5 text-[#FFC107]" />
-              Publicité Panneau Premium NAYOpro (Revenu séparé)
+              {tx(lang, 'Publicité Panneau Premium NAYOpro', 'Publicité Panneau Premium NAYOpro', 'NAYOpro Premium Billboard Ad', 'Tangazo la Bango Kuu NAYOpro')}
             </h2>
             <p className="text-xs text-slate-600 mt-0.5">
-              Pub Panneau 7 Jours : <strong>{formatTriple(AD_PRICING[7])}</strong> · Pub Panneau 30 Jours :{' '}
-              <strong>{formatTriple(AD_PRICING[30])}</strong>. Nécessite aussi la Visibilité active pour apparaître sur l’Accueil.
+              1 {tx(lang, 'Jour', 'Mokolo', 'Day', 'Siku')} : <strong>{formatTriple(AD_PRICING[1])}</strong> · 7 {tx(lang, 'Jours', 'Mikolo', 'Days', 'Siku')} :{' '}
+              <strong>{formatTriple(AD_PRICING[7])}</strong> · 30 {tx(lang, 'Jours', 'Mikolo', 'Days', 'Siku')} :{' '}
+              <strong>{formatTriple(AD_PRICING[30])}</strong>
             </p>
           </div>
           <button
             type="button"
             onClick={() => setShowAdForm((v) => !v)}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#00C2A8] text-[#0A2A5E] text-xs font-extrabold whitespace-nowrap shrink-0"
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-extrabold whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
-            {showAdForm ? 'Fermer le formulaire Pub' : 'Publier ma Pub'}
+            {showAdForm
+              ? tx(lang, 'Fermer', 'Kanga', 'Close', 'Funga')
+              : tx(lang, 'Publier ma Pub', 'Tia Pub na ngai', 'Post my Ad', 'Chapisha Tangazo')}
           </button>
         </div>
-
-        {!isActive && (
-          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950">
-            Rappel : pour apparaître sur le Panneau de l’Accueil, votre <strong>Visibilité 1 mois</strong> doit aussi être <strong>ACTIF</strong> (en plus de la Pub validée par l’Admin).
-          </div>
-        )}
 
         {adSuccess && (
           <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-900">
@@ -369,39 +1712,41 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
         )}
 
         {showAdForm && (
-          <form onSubmit={handleSubmitAd} className="p-4 sm:p-5 rounded-2xl bg-[#F5F7FB] border border-slate-200 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="font-display font-bold text-sm text-[#0A2A5E]">
-                Page « Publier ma Pub » — Panneau Publicitaire Gombe / Accueil
-              </h3>
-              <button type="button" onClick={() => setShowAdForm(false)} className="text-slate-500 hover:text-slate-900">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
+          <form noValidate onSubmit={handleSubmitAd} className="p-4 sm:p-5 rounded-2xl bg-[#F5F7FB] border border-slate-200 space-y-4">
             {adError && <div className="p-3 rounded-xl bg-red-50 text-red-700 text-xs font-bold">{adError}</div>}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Titre de la pub *</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {tx(lang, 'Titre de la pub *', 'Titre ya pub *', 'Ad title *', 'Kichwa cha tangazo *')}
+                </label>
                 <input
+                  id="prov-ad-title"
                   type="text"
                   required
                   value={adTitle}
-                  onChange={(e) => setAdTitle(e.target.value)}
-                  placeholder="Ex. Promo Dépannage Plomberie Express Bandal -20%"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white"
+                  onChange={(e) => {
+                    setAdTitle(e.target.value);
+                    if (fieldErrors.adTitle) setFieldErrors((prev) => ({ ...prev, adTitle: '' }));
+                  }}
+                  placeholder={tx(lang, 'Ex. Promo Plomberie Express -20%', 'Ndakisa Promo Plomberie Express -20%', 'E.g. Express Plumbing Promo -20%', 'Mf. Ofa ya Mabomba -20%')}
+                  className={fieldErrorClass(Boolean(fieldErrors.adTitle), 'w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white')}
                 />
+                <FieldErrorText message={fieldErrors.adTitle} />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Photo de votre offre / produit</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {tx(lang, 'Photo', 'Fɔtɔ', 'Photo', 'Picha')}
+                </label>
                 <label className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-slate-300 px-3 py-2 bg-white text-xs cursor-pointer hover:border-[#00C2A8]">
-                  <span className="truncate text-slate-600">{adPhotoName || 'Choisir une photo (PNG/JPG)'}</span>
+                  <span className="truncate text-slate-600">
+                    {adPhotoName || tx(lang, 'Choisir une photo', 'Pona fɔtɔ moko', 'Choose a photo', 'Chagua picha')}
+                  </span>
                   <Upload className="w-4 h-4 text-[#00C2A8] shrink-0" />
                   <input
                     type="file"
-                    accept="image/png,image/jpeg,image/webp"
+                    accept={PHOTO_ONLY_INPUT_ACCEPT}
                     className="hidden"
                     onChange={(e) => {
                       const file = e.target.files?.[0];
@@ -414,142 +1759,252 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
                     }}
                   />
                 </label>
+                <p className="mt-1 text-[11px] font-black text-[#071A3E]">
+                  {MEDIA_UPLOAD_LIMIT_BANNER}
+                </p>
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Description courte *</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {tx(lang, 'Description courte *', 'Ndimbola mokuse *', 'Short description *', 'Maelezo mafupi *')}
+              </label>
               <textarea
+                id="prov-ad-desc"
                 rows={2}
                 required
                 value={adDesc}
-                onChange={(e) => setAdDesc(e.target.value)}
-                placeholder="Décrivez votre promotion ou service vedette en 1 à 2 phrases..."
+                onChange={(e) => {
+                  setAdDesc(e.target.value);
+                  if (fieldErrors.adDesc) setFieldErrors((prev) => ({ ...prev, adDesc: '' }));
+                }}
+                className={fieldErrorClass(Boolean(fieldErrors.adDesc), 'w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white')}
+              />
+              <FieldErrorText message={fieldErrors.adDesc} />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Lien web / page de destination (optionnel, https://)
+              </label>
+              <input
+                type="url"
+                value={adLien}
+                onChange={(e) => setAdLien(e.target.value)}
+                placeholder="https://..."
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
               />
             </div>
 
-            <div className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Choix de durée Panneau Premium</label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {([7, 30] as const).map((days) => (
-                    <button
-                      key={days}
-                      type="button"
-                      onClick={() => setAdDuration(days)}
-                      className={`p-3 rounded-xl border text-left transition-colors ${
-                        adDuration === days
-                          ? 'border-[#0A2A5E] bg-[#0A2A5E] text-white'
-                          : 'border-slate-300 bg-white text-slate-800'
-                      }`}
-                    >
-                      <p className="text-xs font-bold">Pub {days} Jours</p>
-                      <MultiPrice
-                        amountCdf={AD_PRICING[days]}
-                        size="sm"
-                        inverted={adDuration === days}
-                        className="mt-1"
-                      />
-                    </button>
-                  ))}
-                </div>
+            <div className="rounded-xl border border-[#071A3E]/20 bg-white p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-black text-[#071A3E] uppercase">
+                  Zone de diffusion — 3 Catégories (CDF uniquement)
+                </p>
+                <span className="text-[11px] font-bold text-slate-500">
+                  Choisissez 1 catégorie · Aucun badge géographique affiché au public
+                </span>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Devise de paiement</label>
-                <div className="grid grid-cols-3 gap-2">
-                  {(
-                    [
-                      { code: 'CDF' as const, label: 'Je paie en CDF' },
-                      { code: 'USD' as const, label: 'Je paie en $' },
-                      { code: 'EUR' as const, label: 'Je paie en €' },
-                    ]
-                  ).map((item) => (
-                    <button
-                      key={item.code}
-                      type="button"
-                      onClick={() => handleSelectAdCurrency(item.code)}
-                      className={`py-2.5 px-2 rounded-xl border text-xs font-extrabold ${
-                        adCurrency === item.code
-                          ? 'border-[#FFC107] bg-[#FFC107] text-[#0A2A5E]'
-                          : 'border-slate-300 bg-white text-slate-700'
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {([
+                  {
+                    key: 'PROVINCE' as AdZoneCategory,
+                    label: 'PAR PROVINCE',
+                    sub: 'Ex : Kinshasa, Kongo-Central, Haut-Katanga...',
+                    price: adZonePricingState.priceProvinceCdf,
+                  },
+                  {
+                    key: 'PAYS' as AdZoneCategory,
+                    label: 'PAR PAYS',
+                    sub: 'Ex : RDC, Congo-Brazzaville, Cameroun...',
+                    price: adZonePricingState.pricePaysCdf,
+                  },
+                  {
+                    key: 'INTERNATIONAL' as AdZoneCategory,
+                    label: 'INTERNATIONAL',
+                    sub: 'Tout le monde voit partout',
+                    price: adZonePricingState.priceInternationalCdf,
+                  },
+                ]).map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setAdZoneCategory(opt.key)}
+                    className={`p-3 rounded-xl border text-left transition-colors ${
+                      adZoneCategory === opt.key
+                        ? 'border-[#071A3E] bg-[#071A3E] text-white'
+                        : 'border-slate-300 bg-slate-50 text-slate-800 hover:border-[#00C2A8]'
+                    }`}
+                  >
+                    <p className="text-xs font-black flex items-center justify-between gap-1">
+                      <span>{opt.label}</span>
+                      <span>{adZoneCategory === opt.key ? '☑' : '☐'}</span>
+                    </p>
+                    <p className={`text-[10px] mt-0.5 ${adZoneCategory === opt.key ? 'text-slate-200' : 'text-slate-500'}`}>
+                      {opt.sub}
+                    </p>
+                    <p className={`text-xs font-extrabold mt-1.5 tabular-nums ${adZoneCategory === opt.key ? 'text-[#FFC107]' : 'text-[#071A3E]'}`}>
+                      {formatSingleCurrency(opt.price || 0, 'CDF')}
+                    </p>
+                  </button>
+                ))}
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  {adCurrency === 'EUR'
-                    ? `Moyen de paiement en € (${BRAND_INFO.email})`
-                    : `Paiement Mobile Money (${BRAND_INFO.phoneDisplay})`}
-                </label>
-                <div className={`grid gap-2 ${getOperatorsForCurrency(adCurrency).length === 4 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'}`}>
-                  {getOperatorsForCurrency(adCurrency).map((op) => (
-                    <button
-                      key={op}
-                      type="button"
-                      onClick={() => setAdOperator(op)}
-                      className={`py-2.5 px-2 rounded-xl border text-xs font-bold ${
-                        adOperator === op
-                          ? 'border-[#00C2A8] bg-[#00C2A8]/20 text-[#0A2A5E]'
-                          : 'border-slate-300 bg-white text-slate-700'
-                      }`}
+              {adZoneCategory === 'PROVINCE' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Province cible *
+                    </label>
+                    <select
+                      value={adSecretProvince}
+                      onChange={(e) => {
+                        setAdSecretProvince(e.target.value);
+                        setAdSecretCountry('RDC');
+                      }}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold bg-white"
                     >
-                      {op}
-                    </button>
-                  ))}
+                      {BILLBOARD_PROVINCE_OPTIONS.map((prov) => (
+                        <option key={prov} value={prov}>{prov}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Ville principale (optionnel)
+                    </label>
+                    <select
+                      value={adSecretCity}
+                      onChange={(e) => setAdSecretCity(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold bg-white"
+                    >
+                      <option value="">-- Toute la province --</option>
+                      {BILLBOARD_TOP_CITY_OPTIONS.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
+              )}
+
+              {adZoneCategory === 'PAYS' && (
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Pays cible *
+                  </label>
+                  <select
+                    value={adSecretCountry}
+                    onChange={(e) => setAdSecretCountry(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold bg-white"
+                  >
+                    {BILLBOARD_COUNTRY_OPTIONS.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-950 space-y-0.5">
+                <p className="font-black">Paiement Mobile Money en CDF uniquement :</p>
+                <p>Vodacom M-Pesa : <strong>+243 82 13 38 794 (GADI EZRA)</strong></p>
+                <p>Orange Money : <strong>+243 85 35 96 856 (Jérémie DIMBELE Lukau)</strong></p>
               </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {tx(lang, 'Durée Panneau Premium', 'Ngonga ya Panneau Premium', 'Premium Billboard Duration', 'Muda wa Bango Kuu')}
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {([1, 7, 30] as const).map((days) => (
+                  <button
+                    key={days}
+                    type="button"
+                    onClick={() => setAdDuration(days)}
+                    className={`p-3 rounded-xl border text-left transition-colors ${
+                      adDuration === days
+                        ? 'border-[#071A3E] bg-[#071A3E] text-white'
+                        : 'border-slate-300 bg-white text-slate-800'
+                    }`}
+                  >
+                    <p className="text-xs font-bold">
+                      {tx(lang, `Pub ${days} Jour(s)`, `Pub Mikolo ${days}`, `${days}-Day Ad`, `Tangazo Siku ${days}`)}
+                    </p>
+                    <p className={`text-[11px] font-extrabold mt-1 tabular-nums ${adDuration === days ? 'text-[#FFC107]' : 'text-[#071A3E]'}`}>
+                      {formatSingleCurrency(selectedAdZonePriceCdf || 0, 'CDF')}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {getOperatorsForCurrency('CDF').map((op) => (
+                <button
+                  key={op}
+                  type="button"
+                  onClick={() => {
+                    setAdCurrency('CDF');
+                    setAdOperator(op);
+                  }}
+                  className={`py-2 rounded-xl border text-xs font-bold ${
+                    adOperator === op ? 'border-[#00C2A8] bg-[#00C2A8]/20 text-[#071A3E]' : 'bg-white border-slate-300'
+                  }`}
+                >
+                  {op}
+                </button>
+              ))}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Numéro / Référence transaction *</label>
                 <input
+                  id="prov-ad-txref"
                   type="text"
                   required
                   value={adTxRef}
-                  onChange={(e) => setAdTxRef(e.target.value)}
-                  placeholder="Ex. MP261124.1210.A901"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono-num bg-white"
+                  onChange={(e) => {
+                    setAdTxRef(e.target.value);
+                    if (fieldErrors.adTxRef) setFieldErrors((prev) => ({ ...prev, adTxRef: '' }));
+                  }}
+                  placeholder={tx(lang, 'Référence transaction *', 'Référence ya lifuti *', 'Transaction reference *', 'Rejea ya muamala *')}
+                  className={fieldErrorClass(Boolean(fieldErrors.adTxRef), 'w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono-num bg-white')}
                 />
+                <FieldErrorText message={fieldErrors.adTxRef} />
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Capture de paiement (facultatif)</label>
-                <label className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-slate-300 px-3 py-2 bg-white text-xs cursor-pointer hover:border-[#00C2A8]">
-                  <span className="truncate text-slate-600">{adProofName || 'Joindre capture reçu'}</span>
-                  <Upload className="w-4 h-4 text-[#00C2A8] shrink-0" />
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    className="hidden"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) {
-                        handleReadFile(file, (url, n) => {
-                          setAdProofDataUrl(url);
-                          setAdProofName(n);
-                        });
-                      }
-                    }}
-                  />
-                </label>
-              </div>
+              <label className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-slate-300 px-3 py-2 bg-white text-xs cursor-pointer h-[42px]">
+                <span className="truncate text-slate-600">
+                  {adProofName || tx(lang, 'Capture reçu * (image)', 'Fɔtɔ ya reçu', 'Receipt screenshot', 'Picha ya risiti')}
+                </span>
+                <Upload className="w-4 h-4 text-[#00C2A8] shrink-0" />
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) {
+                      handleReadFile(file, (url, n) => {
+                        setAdProofDataUrl(url);
+                        setAdProofName(n);
+                      });
+                    }
+                  }}
+                />
+              </label>
             </div>
 
             <button
               type="submit"
-              disabled={adSubmitting}
-              className="w-full min-h-[46px] rounded-xl bg-[#0A2A5E] text-white text-sm font-extrabold hover:bg-[#0D3678]"
+              disabled={adSubmitting || isLocked('prov-ad-submit')}
+              className="w-full min-h-[46px] rounded-xl bg-[#071A3E] text-white text-sm font-extrabold disabled:opacity-60"
             >
-              {adSubmitting
-                ? 'Envoi en cours...'
-                : `J'ai payé ${formatPriceInCurrency(AD_PRICING[adDuration], adCurrency, rates)} (${adOperator}) - Envoyer ma preuve`}
+              <BusyLabel
+                busy={adSubmitting || isLocked('prov-ad-submit')}
+                label={`${tx(lang, "J'ai payé", 'Nafuti', 'I paid', 'Nimelipa')} ${formatSingleCurrency(selectedAdZonePriceCdf || 0, 'CDF')} (${adOperator}) · Envoyer pour validation Admin`}
+                loadingText={tx(lang, 'Envoi en cours...', 'Ezali kotinda...', 'Sending...', 'Inatuma...')}
+              />
             </button>
           </form>
         )}
@@ -557,34 +2012,16 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
         {ads.length > 0 && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
             {ads.map((ad) => (
-              <div key={ad.id} className="rounded-xl border border-slate-200 p-3.5 text-xs flex items-start justify-between gap-3">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-slate-900 truncate">{ad.title}</span>
-                    <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded shrink-0 ${
-                        ad.status === 'ACTIVE'
-                          ? 'bg-[#00C2A8]/20 text-[#0A2A5E]'
-                          : ad.status === 'EN ATTENTE'
-                            ? 'bg-amber-100 text-amber-900'
-                            : 'bg-red-100 text-red-700'
-                      }`}
-                    >
-                      {ad.status}
-                    </span>
-                  </div>
-                  <p className="text-slate-500">
-                    Pub {ad.durationDays} jours · A payé{' '}
-                    <strong>{formatSingleCurrency(ad.paidAmount ?? ad.amountCdf, ad.currency ?? 'CDF')}</strong> par{' '}
-                    {ad.operator} #{ad.transactionRef}
-                  </p>
-                  <p className="text-[11px] font-mono-num text-slate-500">{formatTriple(ad.amountCdf)}</p>
-                  {ad.endAt && (
-                    <p className="text-[11px] font-mono-num text-[#0A2A5E]">
-                      Fin : {new Date(ad.endAt).toLocaleDateString('fr-FR')}
-                    </p>
-                  )}
+              <div key={ad.id} className="rounded-xl border border-slate-200 p-3.5 text-xs space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-slate-900 truncate">{ad.title}</span>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-[#071A3E]">
+                    {ad.status}
+                  </span>
                 </div>
+                <p className="text-slate-500">
+                  {tx(lang, `Pub ${ad.durationDays}j`, `Pub ${ad.durationDays}m`, `${ad.durationDays}d Ad`, `Tangazo ${ad.durationDays}s`)} · {formatSingleCurrency(ad.paidAmount ?? ad.amountCdf, ad.currency ?? 'CDF')}
+                </p>
               </div>
             ))}
           </div>
@@ -594,23 +2031,22 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
       {/* KPIs */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white rounded-2xl border border-slate-200 p-4">
-          <p className="text-xs text-slate-500">Nombre de vues</p>
-          <p className="font-mono-num font-extrabold text-2xl text-[#0A2A5E] mt-1">{provider.viewsCount}</p>
+          <p className="text-xs text-slate-500">{tx(lang, 'Vues', 'Botali', 'Views', 'Mionekano')}</p>
+          <p className="font-mono-num font-extrabold text-2xl text-[#071A3E] mt-1">{provider.viewsCount}</p>
         </div>
         <div className="bg-white rounded-2xl border border-slate-200 p-4">
-          <p className="text-xs text-slate-500">Nombre de demandes</p>
-          <p className="font-mono-num font-extrabold text-2xl text-[#0A2A5E] mt-1">{provider.requestsCount}</p>
+          <p className="text-xs text-slate-500">{tx(lang, 'Devis reçus', 'Badevis ezwami', 'Quotes received', 'Makadirio yaliyopokelewa')}</p>
+          <p className="font-mono-num font-extrabold text-2xl text-[#071A3E] mt-1">{provider.requestsCount}</p>
         </div>
         <div className="bg-white rounded-2xl border border-slate-200 p-4">
-          <p className="text-xs text-slate-500">Mes revenus (0% comm.)</p>
+          <p className="text-xs text-slate-500">{tx(lang, 'Revenus (0% comm.)', 'Mbongo ezwami (0% comm.)', 'Earnings (0% fee)', 'Mapato (0% kamisheni)')}</p>
           <MultiPrice amountCdf={provider.declaredRevenueCdf} size="md" className="mt-1" />
         </div>
         <div className="bg-white rounded-2xl border border-slate-200 p-4">
-          <p className="text-xs text-slate-500">Mes avis</p>
-          <p className="font-mono-num font-extrabold text-2xl text-[#0A2A5E] mt-1 flex items-center gap-1.5">
+          <p className="text-xs text-slate-500">{tx(lang, 'Note clients', 'Note ya bakiliya', 'Client rating', 'Ukadiriaji wa wateja')}</p>
+          <p className="font-mono-num font-extrabold text-2xl text-[#071A3E] mt-1 flex items-center gap-1.5">
             <span>{provider.rating > 0 ? provider.rating.toFixed(1) : '—'}</span>
             <Star className="w-5 h-5 fill-[#FFC107] text-[#FFC107]" />
-            <span className="text-xs font-normal text-slate-500">({reviews.length})</span>
           </p>
         </div>
       </div>
@@ -618,58 +2054,130 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
       {/* BLOC VENDEUR / ENTREPRISE : PUBLIER DES PRODUITS DANS LE MARCHÉ */}
       {canSellInMarket && (
         <section className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h2 className="font-display font-bold text-lg text-[#0A2A5E] flex items-center gap-2">
-                <ShoppingBag className="w-5 h-5 text-[#00C2A8]" />
-                Mes Produits dans le Marché NAYOpro ({products.length})
-              </h2>
-              <p className="text-xs text-slate-500">
-                Seuls les vendeurs/entreprises avec abonnement ACTIF peuvent publier et apparaître dans le Marché.
-              </p>
-            </div>
-          </div>
+          <h2 className="font-display font-bold text-lg text-[#071A3E] flex items-center gap-2">
+            <ShoppingBag className="w-5 h-5 text-[#00C2A8]" />
+            {tx(lang, 'Mes Produits dans le Marché NAYOpro', 'Biloko na ngai na Zando NAYOpro', 'My Products on NAYOpro Market', 'Bidhaa Zangu Sokoni NAYOpro')} ({products.length})
+          </h2>
 
           {products.length > 0 && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {products.map((m) => (
-                <div key={m.id} className="rounded-xl border border-slate-200 p-3 text-xs">
-                  <p className="font-bold text-slate-900">{m.name}</p>
-                  <p className="text-slate-500">
-                    {m.commune} · {m.unit}
-                  </p>
-                  <MultiPrice amountCdf={m.priceCdf} size="xs" className="mt-1" />
+                <div key={m.id} className="rounded-xl border border-slate-200 p-3 text-xs space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="font-bold text-slate-900">{m.name}</p>
+                      <p className="text-slate-500">
+                        {m.stockCommune || m.commune} · {m.unit}
+                        {m.stockQuantityLabel ? ` · ${tx(lang, 'Stock', 'Stock', 'Stock', 'Hifadhi')} : ${m.stockQuantityLabel}` : ''}
+                        {m.isRental ? ` · ${tx(lang, 'LOCATION', 'KODEFISA', 'RENTAL', 'KUKODISHA')}` : ''}
+                      </p>
+                      <MultiPrice amountCdf={m.priceCdf} size="xs" className="mt-1" />
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingProdId(editingProdId === m.id ? null : m.id);
+                          setEditProdPrice(String(m.priceCdf));
+                          setEditProdStock(m.stockQuantityLabel || '');
+                        }}
+                        aria-label={tx(lang, 'Modifier produit', 'Bongola eloko', 'Edit product', 'Hariri bidhaa')}
+                        className="p-1.5 rounded-lg bg-slate-100 text-[#071A3E] hover:bg-slate-200"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isLocked(`prov-prod-del-${m.id}`)}
+                        onClick={() => void handleDeleteProduct(m.id)}
+                        aria-label={tx(lang, 'Supprimer produit', 'Longola eloko', 'Delete product', 'Futa bidhaa')}
+                        className="p-1.5 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 disabled:opacity-50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  {editingProdId === m.id && (
+                    <div className="pt-2 border-t border-slate-100 flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        value={editProdPrice}
+                        onChange={(e) => setEditProdPrice(e.target.value)}
+                        placeholder={tx(lang, 'Prix CDF', 'Ntalo CDF', 'Price CDF', 'Bei CDF')}
+                        className="w-24 rounded-lg border border-slate-300 px-2 py-1 font-mono-num"
+                      />
+                      <input
+                        type="text"
+                        value={editProdStock}
+                        onChange={(e) => setEditProdStock(e.target.value)}
+                        placeholder={tx(lang, 'Stock', 'Stock', 'Stock', 'Hifadhi')}
+                        className="flex-1 min-w-0 rounded-lg border border-slate-300 px-2 py-1"
+                      />
+                      <button
+                        type="button"
+                        disabled={isLocked(`prov-prod-edit-${m.id}`)}
+                        onClick={() => void handleSaveProductEdit(m.id)}
+                        className="px-2.5 py-1 rounded-lg bg-[#00C2A8] text-[#071A3E] font-extrabold disabled:opacity-60"
+                      >
+                        <BusyLabel busy={isLocked(`prov-prod-edit-${m.id}`)} label="OK" loadingText="..." />
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
           )}
 
-          {isActive ? (
-            <form onSubmit={handlePublishProduct} className="pt-3 border-t border-slate-100 space-y-3">
-              <h3 className="font-display font-bold text-sm text-[#0A2A5E]">Publier un nouveau produit dans le Marché</h3>
-              {prodError && <div className="p-2.5 rounded-xl bg-red-50 text-red-700 text-xs font-bold">{prodError}</div>}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                <input
-                  type="text"
-                  required
-                  value={prodName}
-                  onChange={(e) => setProdName(e.target.value)}
-                  placeholder="Nom (ex. Ciment 42.5, Fer Ø12)"
-                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                />
-                <input
-                  type="number"
-                  required
-                  value={prodPrice}
-                  onChange={(e) => setProdPrice(e.target.value)}
-                  placeholder="Prix en CDF (ex. 32500)"
-                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono-num"
-                />
+          {isActive || products.length === 0 ? (
+            <form noValidate onSubmit={handlePublishProduct} className="pt-3 border-t border-slate-100 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-display font-bold text-sm text-[#071A3E]">
+                  {tx(lang, 'Publier un produit ou matériel à vendre / louer', 'Tia eloko to bisaleli ya koteka / kodefisa', 'Publish a product or equipment for sale / rent', 'Chapisha bidhaa au kifaa cha kuuza / kukodisha')}
+                </h3>
+                {!isActive && (
+                  <span className="text-[11px] font-semibold text-amber-800">
+                    {tx(lang, 'Niveau 1 : 1er produit offert (abonnement requis dès le 2e produit)', 'Niveau 1 : eloko ya liboso ofele (abonnement esengeli pona ya 2)', 'Level 1: 1st product free (subscription required from 2nd product)', 'Kiwango cha 1: bidhaa ya 1 bure (usajili unahitajika kuanzia ya 2)')}
+                  </span>
+                )}
+              </div>
+              {prodError && <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold">{prodError}</div>}
+              {prodSuccess && <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">{prodSuccess}</div>}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-start">
+                <div>
+                  <input
+                    id="prov-prod-name"
+                    type="text"
+                    required
+                    value={prodName}
+                    onChange={(e) => {
+                      setProdName(e.target.value);
+                      if (fieldErrors.prodName) setFieldErrors((prev) => ({ ...prev, prodName: '' }));
+                    }}
+                    placeholder={tx(lang, 'Nom (ex. Ciment 42.5, Sable, Groupe Électrogène)', 'Kombo (ndakisa Ciment 42.5, Zelo, Groupe)', 'Name (e.g. Cement 42.5, Sand, Generator)', 'Jina (mf. Saruji 42.5, Mchanga, Jenereta)')}
+                    className={fieldErrorClass(Boolean(fieldErrors.prodName), 'w-full rounded-xl border border-slate-300 px-3 py-2 text-sm')}
+                  />
+                  <FieldErrorText message={fieldErrors.prodName} />
+                </div>
+                <div>
+                  <input
+                    id="prov-prod-price"
+                    type="number"
+                    required
+                    value={prodPrice}
+                    onChange={(e) => {
+                      setProdPrice(e.target.value);
+                      if (fieldErrors.prodPrice) setFieldErrors((prev) => ({ ...prev, prodPrice: '' }));
+                    }}
+                    placeholder={tx(lang, 'Prix en CDF', 'Ntalo na CDF', 'Price in CDF', 'Bei kwa CDF')}
+                    className={fieldErrorClass(Boolean(fieldErrors.prodPrice), 'w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono-num')}
+                  />
+                  <FieldErrorText message={fieldErrors.prodPrice} />
+                </div>
                 <input
                   type="text"
                   value={prodUnit}
                   onChange={(e) => setProdUnit(e.target.value)}
-                  placeholder="Unité (ex. Sac 50kg, Camion 10T)"
+                  placeholder={tx(lang, 'Unité (Sac 50kg / Camion / Jour)', 'Unité (Sac 50kg / Camion / Mokolo)', 'Unit (50kg Bag / Truck / Day)', 'Kipimo (Mfuko 50kg / Lori / Siku)')}
                   className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 />
                 <select
@@ -677,105 +2185,362 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
                   onChange={(e) => setProdVisual(e.target.value as MaterialVisualKey)}
                   className="rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
                 >
-                  <option value="sable">Sable</option>
-                  <option value="ciment">Ciment</option>
-                  <option value="caillasse">Caillasse</option>
-                  <option value="bois">Bois</option>
-                  <option value="toles">Tôles</option>
-                  <option value="fer">Fer</option>
-                  <option value="gravier">Gravier</option>
-                  <option value="briques">Briques</option>
-                  <option value="peinture">Peinture</option>
-                  <option value="carrelage">Carrelage</option>
+                  <option value="sable">{tx(lang, 'Sable', 'Zelo', 'Sand', 'Mchanga')}</option>
+                  <option value="ciment">{tx(lang, 'Ciment', 'Ciment', 'Cement', 'Saruji')}</option>
+                  <option value="caillasse">{tx(lang, 'Caillasse', 'Mabanga', 'Crushed Stone', 'Kokoto')}</option>
+                  <option value="bois">{tx(lang, 'Bois', 'Mabaya', 'Wood', 'Mbao')}</option>
+                  <option value="toles">{tx(lang, 'Tôles', 'Tôles', 'Roofing Sheets', 'Mabati')}</option>
+                  <option value="fer">{tx(lang, 'Fer', 'Ebende', 'Rebar / Iron', 'Chuma')}</option>
+                  <option value="gravier">{tx(lang, 'Gravier', 'Gravier', 'Gravel', 'Kokoto ndogo')}</option>
+                  <option value="briques">{tx(lang, 'Briques', 'Briques', 'Bricks', 'Matofali')}</option>
+                  <option value="peinture">{tx(lang, 'Peinture', 'Langui', 'Paint', 'Rangi')}</option>
+                  <option value="carrelage">{tx(lang, 'Carrelage', 'Carreaux', 'Tiles', 'Vigae')}</option>
                 </select>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <select
-                  value={prodCommune}
-                  onChange={(e) => setProdCommune(e.target.value)}
-                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
-                >
-                  {KINSHASA_COMMUNES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 items-end">
+                <div className="lg:col-span-2">
+                  <DrcLocationFields
+                    province={prodProvince}
+                    commune={prodCommune}
+                    onChangeProvince={setProdProvince}
+                    onChangeCommune={setProdCommune}
+                    compact
+                  />
+                </div>
                 <input
                   type="text"
-                  value={prodDesc}
-                  onChange={(e) => setProdDesc(e.target.value)}
-                  placeholder="Description courte du produit..."
-                  className="sm:col-span-2 rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  value={prodStockQty}
+                  onChange={(e) => setProdStockQty(e.target.value)}
+                  placeholder={tx(lang, 'Tonnage dispo (ex. 40 Tonnes)', 'Tonne ezali (ndakisa 40 Tonnes)', 'Stock qty (e.g. 40 Tons)', 'Kiasi kilichopo (mf. Tani 40)')}
+                  className="h-10 rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
-              <button
-                type="submit"
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#00C2A8] text-[#0A2A5E] text-xs font-extrabold"
-              >
-                <Plus className="w-4 h-4" />
-                Publier dans le Marché
-              </button>
+
+              <div className="flex flex-wrap items-center gap-4 text-xs">
+                <label className="inline-flex items-center gap-2 font-bold text-[#071A3E] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={prodDeliverToday}
+                    onChange={(e) => setProdDeliverToday(e.target.checked)}
+                    className="accent-[#00C2A8]"
+                  />
+                  {tx(lang, 'Livraison possible aujourd’hui', 'Komema ekoki lelo', 'Same-day delivery available', 'Uwasilishaji unawezekana leo')}
+                </label>
+                <label className="inline-flex items-center gap-2 font-bold text-[#071A3E] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={prodIsRental}
+                    onChange={(e) => setProdIsRental(e.target.checked)}
+                    className="accent-[#00C2A8]"
+                  />
+                  {tx(lang, "C'est une Location (engin / véhicule / salle / matériel)", 'Ezali Location (masini / motuka / salle / bisaleli)', 'This is a Rental (machinery / vehicle / hall / equipment)', 'Hii ni Kukodisha (mitambo / gari / ukumbi / vifaa)')}
+                </label>
+              </div>
+
+              {prodIsRental && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    type="number"
+                    value={prodHourCdf}
+                    onChange={(e) => setProdHourCdf(e.target.value)}
+                    placeholder={tx(lang, 'Tarif / Heure (CDF)', 'Ntalo / Ngonga (CDF)', 'Hourly Rate (CDF)', 'Bei / Saa (CDF)')}
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono-num"
+                  />
+                  <input
+                    type="number"
+                    value={prodDayCdf}
+                    onChange={(e) => setProdDayCdf(e.target.value)}
+                    placeholder={tx(lang, 'Tarif / Jour (CDF)', 'Ntalo / Mokolo (CDF)', 'Daily Rate (CDF)', 'Bei / Siku (CDF)')}
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono-num"
+                  />
+                  <input
+                    type="number"
+                    value={prodCautionCdf}
+                    onChange={(e) => setProdCautionCdf(e.target.value)}
+                    placeholder={tx(lang, 'Caution (CDF)', 'Caution (CDF)', 'Security Deposit (CDF)', 'Amana (CDF)')}
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono-num"
+                  />
+                </div>
+              )}
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={isLocked('prov-prod-publish')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-extrabold disabled:opacity-60"
+                >
+                  <BusyLabel
+                    busy={isLocked('prov-prod-publish')}
+                    label={tx(lang, 'Publier dans le Marché', 'Tia na Zando', 'Publish to Market', 'Chapisha Sokoni')}
+                    loadingText={tx(lang, 'Publication...', 'Ezali kotia...', 'Publishing...', 'Inachapisha...')}
+                    icon={<Plus className="w-4 h-4" />}
+                  />
+                </button>
+              </div>
             </form>
           ) : (
             <p className="text-xs text-amber-800">
-              Activez votre abonnement 1 mois pour publier de nouveaux produits dans le Marché.
+              {tx(lang, 'Niveau 1 : votre 1er produit est publié. Activez votre abonnement pour ajouter d’autres produits.', 'Niveau 1 : eloko ya liboso etiami. Fungola abonnement pona kobakisa misusu.', 'Level 1: your 1st product is published. Activate your subscription to add more products.', 'Kiwango cha 1: bidhaa yako ya 1 imechapishwa. Washa usajili kuongeza bidhaa zaidi.')}
             </p>
           )}
         </section>
       )}
 
-      {/* Demandes Clients Reçues */}
-      <section className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-        <h2 className="font-display font-bold text-lg text-[#0A2A5E]">Demandes Clients Reçues ({quotes.length})</h2>
+      {/* DEMANDES DE DEVIS REÇUES + RÉPONDRE AVEC UN DEVIS + FACTURES */}
+      <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display font-bold text-lg text-[#071A3E] dark:text-white">
+            {tx(lang, 'Demandes Clients Reçues', 'Misala ya Bakiliya Ezwami', 'Client Requests Received', 'Maombi ya Wateja Yaliyopokelewa')} ({quotes.length})
+          </h2>
+          {replyFeedback && (
+            <span className="text-xs font-bold text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1">
+              <CheckCircle2 className="w-4 h-4" />
+              {replyFeedback}
+            </span>
+          )}
+        </div>
+
         {!isActive ? (
-          <p className="text-xs text-slate-500">
-            Les demandes clients seront débloquées dès l’activation de votre abonnement par l’Admin NAYOpro.
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {tx(
+              lang,
+              'Les demandes clients seront débloquées dès l’activation de votre abonnement.',
+              'Misala ya bakiliya ekofungwama tango abonnement na yo ekopela.',
+              'Client requests will unlock once your subscription is activated.',
+              'Maombi ya wateja yatafunguliwa mara usajili wako utakapowashwa.'
+            )}
           </p>
         ) : quotes.length === 0 ? (
-          <p className="text-xs text-slate-500">Aucune demande de devis reçue pour l’instant.</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {tx(lang, 'Aucune demande de devis reçue pour l’instant.', 'Devis moko te ezwami sikoyo.', 'No quote requests received yet.', 'Hakuna maombi ya makadirio bado.')}
+          </p>
         ) : (
           <div className="space-y-3">
             {quotes.map((q) => (
-              <div key={q.id} className="rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-1">
-                  <p className="font-display font-bold text-sm text-slate-900">
-                    {q.service} · <span className="text-[#0A2A5E]">{q.clientName}</span>
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    {q.commune} ({q.address}) · Date souhaitée : {q.desiredDate} · Budget : {q.budgetCdf}
-                  </p>
-                  <p className="text-xs text-slate-700">{q.details}</p>
+              <div key={q.id} className="rounded-xl border border-slate-200 dark:border-slate-700 dark:bg-slate-800/40 p-4 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <p className="text-[11px] font-mono-num font-bold text-[#00C2A8]">
+                      {q.quoteNumber || `#${q.id}`} {q.urgency ? `· ${q.urgency}` : ''}
+                    </p>
+                    <p className="font-display font-bold text-sm text-slate-900 dark:text-white">
+                      {q.service} · <span className="text-[#071A3E] dark:text-[#FFC107]">{q.clientName}</span>
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {q.commune} ({q.address}) · {tx(lang, 'Date souhaitée', 'Mokolo elingami', 'Requested date', 'Tarehe inayotakiwa')} : {q.desiredDate} · {tx(lang, 'Budget', 'Budget', 'Budget', 'Bajeti')} : {q.budgetCdf}
+                    </p>
+                    {q.problemChecklist && q.problemChecklist.length > 0 && (
+                      <p className="text-xs font-semibold text-[#071A3E] dark:text-slate-200">
+                        {tx(lang, 'Checklist', 'Checklist', 'Checklist', 'Orodha')} : {q.problemChecklist.join(', ')}
+                      </p>
+                    )}
+                    <p className="text-xs text-slate-700 dark:text-slate-300">{q.details}</p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-slate-100 text-[#071A3E]">
+                      {q.status}
+                    </span>
+                    {!q.locked && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReplyQuoteId(replyQuoteId === q.id ? null : q.id);
+                          setReplyDesc(q.service);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#00C2A8] text-[#071A3E] text-xs font-extrabold"
+                      >
+                        {tx(lang, 'RÉPONDRE AVEC UN DEVIS', 'ZONGISA NA DEVIS', 'REPLY WITH A QUOTE', 'JIBU KWA MAKADIRIO')}
+                      </button>
+                    )}
+                    {(q.status === 'Proposé' || q.status === 'Acceptée' || q.status === 'Terminée') && !q.invoiceId && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={isLocked(`prov-pay-direct-${q.id}`)}
+                          onClick={() => void handleConfirmPaymentDirect(q)}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-extrabold hover:bg-emerald-700 disabled:opacity-60"
+                        >
+                          <BusyLabel
+                            busy={isLocked(`prov-pay-direct-${q.id}`)}
+                            label={tx(lang, "J'ai reçu le paiement → Facture", 'Nazwi mbongo → Facture', 'Payment received → Invoice', 'Nimepokea malipo → Ankara')}
+                            loadingText={tx(lang, 'Création...', 'Ezali kosala...', 'Creating...', 'Inatengeneza...')}
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setInvoiceQuoteTarget(q);
+                            setInvAmountCdf(String(q.proposal?.totalCdf || provider.priceCdf || 50000));
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-[#071A3E] text-[#FFC107] text-xs font-extrabold"
+                        >
+                          {tx(lang, 'Facture + Photo Après', 'Facture + Fɔtɔ Sima', 'Invoice + After Photo', 'Ankara + Picha Baada')}
+                        </button>
+                      </>
+                    )}
+                    {q.status === 'Acceptée' && (
+                      <button
+                        type="button"
+                        disabled={isLocked(`prov-quote-status-${q.id}`)}
+                        onClick={() => void handleQuoteStatus(q, 'Terminée')}
+                        className="px-3 py-1.5 rounded-lg bg-[#071A3E] text-white text-xs font-bold disabled:opacity-60"
+                      >
+                        <BusyLabel
+                          busy={isLocked(`prov-quote-status-${q.id}`)}
+                          label={tx(lang, 'Marquer Terminée', 'Tia Esili', 'Mark Completed', 'Weka Imekamilika')}
+                          loadingText={tx(lang, 'Mise à jour...', 'Ezali kobongisa...', 'Updating...', 'Inasasisha...')}
+                        />
+                      </button>
+                    )}
+                    {q.clientPhone && (
+                      <a
+                        href={`tel:${q.clientPhone}`}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#00C2A8] text-[#071A3E] text-xs font-extrabold hover:bg-[#00b098]"
+                      >
+                        <Phone className="w-3.5 h-3.5" />
+                        {t.callNormalBtn}
+                      </a>
+                    )}
+                    <a
+                      href={buildWhatsAppLink(
+                        tx(
+                          lang,
+                          `Bonjour ${q.clientName}, suite à votre demande ${q.quoteNumber || q.id} sur NAYOpro (${q.service})...`,
+                          `Mbote ${q.clientName}, pona mosala na yo ${q.quoteNumber || q.id} na NAYOpro (${q.service})...`,
+                          `Hello ${q.clientName}, following your request ${q.quoteNumber || q.id} on NAYOpro (${q.service})...`,
+                          `Habari ${q.clientName}, kuhusu ombi lako ${q.quoteNumber || q.id} kwenye NAYOpro (${q.service})...`
+                        ),
+                        q.clientPhone
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 text-xs font-bold text-[#071A3E] dark:text-slate-100"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5 text-[#00C2A8]" />
+                      {t.whatsappBtn}
+                    </a>
+                  </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-slate-100 text-[#0A2A5E]">{q.status}</span>
-                  {q.status === 'En attente' && (
-                    <button
-                      type="button"
-                      onClick={() => void handleQuoteStatus(q, 'Acceptée')}
-                      className="px-3 py-1.5 rounded-lg bg-[#00C2A8] text-[#0A2A5E] text-xs font-bold"
-                    >
-                      Accepter
-                    </button>
-                  )}
-                  {q.status === 'Acceptée' && (
-                    <button
-                      type="button"
-                      onClick={() => void handleQuoteStatus(q, 'Terminée')}
-                      className="px-3 py-1.5 rounded-lg bg-[#0A2A5E] text-white text-xs font-bold"
-                    >
-                      Marquer Terminée
-                    </button>
-                  )}
-                  <a
-                    href={buildWhatsAppLink(`Bonjour ${q.clientName}, suite à votre demande sur NAYOpro (${q.service})...`, q.clientPhone)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-bold text-[#0A2A5E]"
+
+                {replyQuoteId === q.id && (
+                  <form
+                    noValidate
+                    onSubmit={(e) => void handleSendQuoteProposal(e, q)}
+                    className="p-3.5 rounded-xl bg-[#F5F7FB] border border-[#00C2A8]/40 space-y-2.5 text-xs"
                   >
-                    <MessageCircle className="w-3.5 h-3.5 text-[#00C2A8]" />
-                    WhatsApp
-                  </a>
+                    <p className="font-bold text-[#071A3E]">
+                      {tx(lang, 'Envoyer votre devis chiffré (0% commission) :', 'Tinda devis na yo ya ntalo (0% commission) :', 'Send your priced quote (0% commission):', 'Tuma makadirio yako ya bei (0% kamisheni):')}
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-start">
+                      <div className="sm:col-span-2">
+                        <input
+                          id={`prov-reply-desc-${q.id}`}
+                          type="text"
+                          required
+                          value={replyDesc}
+                          onChange={(e) => {
+                            setReplyDesc(e.target.value);
+                            if (fieldErrors[`replyDesc_${q.id}`]) {
+                              setFieldErrors((prev) => ({ ...prev, [`replyDesc_${q.id}`]: '' }));
+                            }
+                          }}
+                          placeholder={tx(lang, 'Détails prestation', 'Ndimbola ya mosala', 'Service details', 'Maelezo ya huduma')}
+                          className={fieldErrorClass(Boolean(fieldErrors[`replyDesc_${q.id}`]), 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2')}
+                        />
+                        <FieldErrorText message={fieldErrors[`replyDesc_${q.id}`]} />
+                      </div>
+                      <input
+                        type="text"
+                        value={replyQty}
+                        onChange={(e) => setReplyQty(e.target.value)}
+                        placeholder={tx(lang, 'Quantité', 'Motango', 'Quantity', 'Idadi')}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-2"
+                      />
+                      <input
+                        type="date"
+                        value={replyDate}
+                        onChange={(e) => setReplyDate(e.target.value)}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-2"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-start">
+                      <input
+                        type="number"
+                        value={replyUnitCdf}
+                        onChange={(e) => setReplyUnitCdf(e.target.value)}
+                        placeholder={tx(lang, 'Prix unitaire (CDF)', 'Ntalo ya moko (CDF)', 'Unit price (CDF)', 'Bei ya kimoja (CDF)')}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-num"
+                      />
+                      <div>
+                        <input
+                          id={`prov-reply-total-${q.id}`}
+                          type="number"
+                          required
+                          value={replyTotalCdf}
+                          onChange={(e) => {
+                            setReplyTotalCdf(e.target.value);
+                            if (fieldErrors[`replyTotal_${q.id}`]) {
+                              setFieldErrors((prev) => ({ ...prev, [`replyTotal_${q.id}`]: '' }));
+                            }
+                          }}
+                          placeholder={tx(lang, 'Prix Total (CDF) *', 'Ntalo Mobimba (CDF) *', 'Total Price (CDF) *', 'Bei ya Jumla (CDF) *')}
+                          className={fieldErrorClass(Boolean(fieldErrors[`replyTotal_${q.id}`]), 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-num')}
+                        />
+                        <FieldErrorText message={fieldErrors[`replyTotal_${q.id}`]} />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={replyLoading || isLocked(`prov-quote-reply-${q.id}`)}
+                        className="rounded-lg bg-[#071A3E] text-white font-extrabold px-4 py-2 disabled:opacity-60"
+                      >
+                        <BusyLabel
+                          busy={replyLoading || isLocked(`prov-quote-reply-${q.id}`)}
+                          label={tx(lang, 'Envoyer le Devis', 'Tinda Devis', 'Send Quote', 'Tuma Makadirio')}
+                          loadingText={tx(lang, 'Envoi...', 'Ezali kotinda...', 'Sending...', 'Inatuma...')}
+                        />
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* MES FACTURES OFFICIELLES ÉMISES */}
+      <section className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+        <h2 className="font-display font-bold text-base text-[#071A3E] flex items-center gap-2">
+          <FileText className="w-4 h-4 text-[#00C2A8]" />
+          {tx(lang, 'Factures Électroniques Officielles', 'Bafactures Officielles', 'Official Electronic Invoices', 'Ankara Rasmi za Kielektroniki')} ({invoices.length})
+        </h2>
+        {invoices.length === 0 ? (
+          <p className="text-xs text-slate-500">
+            {tx(lang, 'Aucune facture émise pour l’instant.', 'Facture moko te ebimi nanu.', 'No invoices issued yet.', 'Hakuna ankara iliyotolewa bado.')}
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {invoices.map((inv) => (
+              <div key={inv.id} className="rounded-xl border border-slate-200 p-3.5 flex items-center justify-between gap-2 text-xs">
+                <div>
+                  <p className="font-mono-num font-extrabold text-[#071A3E]">
+                    {inv.invoiceNumber} · {inv.disputeFlagged
+                      ? tx(lang, 'Litige signalé', 'Matata eyabisami', 'Dispute flagged', 'Mzozo umeripotiwa')
+                      : tx(lang, 'Officielle', 'Officielle', 'Official', 'Rasmi')}
+                  </p>
+                  <p className="font-bold text-slate-900">{inv.service}</p>
+                  <p className="text-slate-500">{tx(lang, 'Client', 'Mokiliya', 'Client', 'Mteja')} : {inv.clientName} ({inv.clientMatricule})</p>
+                </div>
+                <div className="text-right space-y-1">
+                  <MultiPrice amountCdf={inv.amountCdf} size="xs" />
+                  <button
+                    type="button"
+                    onClick={() => setSelectedInvoice(inv)}
+                    className="px-2.5 py-1 rounded-lg bg-[#071A3E] text-white font-bold"
+                  >
+                    {tx(lang, 'Voir / Imprimer', 'Tala / Bima', 'View / Print', 'Tazama / Chapisha')}
+                  </button>
                 </div>
               </div>
             ))}
@@ -783,11 +2548,13 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
         )}
       </section>
 
-      {/* SECTION SPÉCIFIQUE ENTREPRISE : Offres commerciales + Emploi & Suivi Candidatures */}
-      {provider.accountType === 'ENTREPRISE' && (
+      {/* SECTION SPÉCIFIQUE ENTREPRISE */}
+      {(provider.accountType === 'ENTREPRISE' || provider.accountCategory === 'ENTREPRISE') && (
         <div className="space-y-6">
           <section className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-            <h2 className="font-display font-bold text-lg text-[#0A2A5E]">Offres Commerciales de l’Entreprise</h2>
+            <h2 className="font-display font-bold text-lg text-[#071A3E]">
+              {tx(lang, 'Offres Commerciales de l’Entreprise', 'Baoffres ya Mombongo ya Entreprise', 'Company Commercial Offers', 'Ofa za Kibiashara za Kampuni')}
+            </h2>
             <ul className="space-y-2">
               {(provider.commercialOffers || []).map((o, idx) => (
                 <li key={idx} className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-3">
@@ -795,16 +2562,31 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
                 </li>
               ))}
             </ul>
-            <form onSubmit={handleAddCommercialOffer} className="flex flex-col sm:flex-row gap-2">
-              <input
-                type="text"
-                value={newOfferText}
-                onChange={(e) => setNewOfferText(e.target.value)}
-                placeholder="Ex. Promo fin de mois : -10% sur livraison ciment Gombe/Limete"
-                className="flex-1 rounded-xl border border-slate-300 px-3.5 py-2 text-sm"
-              />
-              <button type="submit" className="px-4 py-2 rounded-xl bg-[#0A2A5E] text-white text-xs font-bold whitespace-nowrap">
-                Publier l’offre commerciale
+            <form noValidate onSubmit={handleAddCommercialOffer} className="flex flex-col sm:flex-row gap-2 items-start">
+              <div className="flex-1 w-full">
+                <input
+                  id="prov-offer-text"
+                  type="text"
+                  value={newOfferText}
+                  onChange={(e) => {
+                    setNewOfferText(e.target.value);
+                    if (fieldErrors.offerText) setFieldErrors((prev) => ({ ...prev, offerText: '' }));
+                  }}
+                  placeholder={tx(lang, 'Ex. Promo fin de mois : -10% sur livraison ciment', 'Ndakisa Promo ya suka ya sanza : -10% pona ciment', 'E.g. End of month promo: -10% on cement delivery', 'Mf. Ofa ya mwisho wa mwezi: -10% kwa usafirishaji wa saruji')}
+                  className={fieldErrorClass(Boolean(fieldErrors.offerText), 'w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm')}
+                />
+                <FieldErrorText message={fieldErrors.offerText} />
+              </div>
+              <button
+                type="submit"
+                disabled={isLocked('prov-offer-add')}
+                className="px-4 py-2.5 rounded-xl bg-[#071A3E] text-white text-xs font-bold whitespace-nowrap disabled:opacity-60"
+              >
+                <BusyLabel
+                  busy={isLocked('prov-offer-add')}
+                  label={tx(lang, 'Publier l’offre', 'Tia offre', 'Publish offer', 'Chapisha ofa')}
+                  loadingText={tx(lang, 'Enregistrement...', 'Ezali kobomba...', 'Saving...', 'Inahifadhi...')}
+                />
               </button>
             </form>
           </section>
@@ -812,23 +2594,27 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
           <section className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="font-display font-bold text-lg text-[#0A2A5E]">
-                  Offres d’Emploi &amp; Suivi des Candidats ({applications.length})
+                <h2 className="font-display font-bold text-lg text-[#071A3E]">
+                  {tx(lang, 'Offres d’Emploi & Suivi des Candidats', 'Misala & Bolandi ya Bakandidat', 'Job Offers & Candidate Tracking', 'Nafasi za Kazi & Ufuatiliaji wa Waombaji')} ({applications.length})
                 </h2>
-                <p className="text-xs text-slate-500">Offres publiées : {jobs.length}</p>
+                <p className="text-xs text-slate-500">
+                  {tx(lang, 'Offres publiées', 'Misala etiami', 'Published jobs', 'Kazi zilizochapishwa')} : {jobs.length}
+                </p>
               </div>
               <button
                 type="button"
                 onClick={onOpenJobsPublish}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#00C2A8] text-[#0A2A5E] text-xs font-extrabold"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-extrabold"
               >
                 <Briefcase className="w-4 h-4" />
-                Publier une Offre d’Emploi / Stage
+                {tx(lang, 'Publier une Offre d’Emploi / Stage', 'Tia Mosala / Stage', 'Post a Job / Internship', 'Chapisha Kazi / Mafunzo')}
               </button>
             </div>
 
             {applications.length === 0 ? (
-              <p className="text-xs text-slate-500">Aucune candidature reçue pour le moment.</p>
+              <p className="text-xs text-slate-500">
+                {tx(lang, 'Aucune candidature reçue pour le moment.', 'Candidature moko te eyaki sikoyo.', 'No applications received yet.', 'Hakuna maombi yaliyopokelewa bado.')}
+              </p>
             ) : (
               <div className="space-y-3">
                 {applications.map((app) => (
@@ -838,51 +2624,68 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
                   >
                     <div className="space-y-1">
                       <p className="font-display font-bold text-sm text-slate-900">
-                        {app.fullName} · <span className="text-[#0A2A5E]">{app.jobTitle}</span>
+                        {app.fullName} · <span className="text-[#071A3E]">{app.jobTitle}</span>
                       </p>
                       <p className="text-xs text-slate-500">
-                        {app.commune} · {new Date(app.createdAt).toLocaleDateString('fr-FR')} · Statut :{' '}
+                        {app.commune} · {new Date(app.createdAt).toLocaleDateString(dateLocale)} · {tx(lang, 'Statut', 'Statut', 'Status', 'Hali')} :{' '}
                         <strong>{app.status}</strong>
                       </p>
-                      <p className="text-xs text-slate-700">Compétences : {app.skills}</p>
+                      <p className="text-xs text-slate-700">{tx(lang, 'Compétences', 'Mayele', 'Skills', 'Ujuzi')} : {app.skills}</p>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => setPreviewCvApp(app)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-bold text-[#0A2A5E]"
+                        onClick={() => handleOpenCvWithLog(app)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-bold text-[#071A3E]"
                       >
                         <FileText className="w-3.5 h-3.5" />
-                        Voir CV
+                        {tx(lang, 'Voir CV', 'Tala CV', 'View CV', 'Tazama CV')}
                       </button>
                       <button
                         type="button"
+                        disabled={isLocked(`prov-app-${app.id}-Acceptée`) || isLocked(`prov-app-${app.id}-Refusée`)}
                         onClick={() => void handleApplicationDecision(app.id, 'Acceptée')}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#00C2A8] text-[#0A2A5E] text-xs font-bold"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#00C2A8] text-[#071A3E] text-xs font-bold disabled:opacity-60"
                       >
-                        <Check className="w-3.5 h-3.5" />
-                        Accepter
+                        <BusyLabel
+                          busy={isLocked(`prov-app-${app.id}-Acceptée`)}
+                          label={tx(lang, 'Accepter', 'Ndima', 'Accept', 'Kubali')}
+                          loadingText="..."
+                          icon={<Check className="w-3.5 h-3.5" />}
+                        />
                       </button>
                       <button
                         type="button"
+                        disabled={isLocked(`prov-app-${app.id}-Acceptée`) || isLocked(`prov-app-${app.id}-Refusée`)}
                         onClick={() => void handleApplicationDecision(app.id, 'Refusée')}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-50 text-red-700 text-xs font-bold"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-50 text-red-700 text-xs font-bold disabled:opacity-60"
                       >
-                        <X className="w-3.5 h-3.5" />
-                        Refuser
+                        <BusyLabel
+                          busy={isLocked(`prov-app-${app.id}-Refusée`)}
+                          label={tx(lang, 'Refuser', 'Boya', 'Decline', 'Kataa')}
+                          loadingText="..."
+                          icon={<X className="w-3.5 h-3.5" />}
+                        />
                       </button>
                       <a
                         href={buildWhatsAppLink(
-                          `Bonjour ${app.fullName}, suite à votre candidature pour "${app.jobTitle}" sur NAYOpro...`,
+                          tx(
+                            lang,
+                            `Bonjour ${app.fullName}, suite à votre candidature pour "${app.jobTitle}" sur NAYOpro...`,
+                            `Mbote ${app.fullName}, pona mokanda na yo ya mosala "${app.jobTitle}" na NAYOpro...`,
+                            `Hello ${app.fullName}, regarding your application for "${app.jobTitle}" on NAYOpro...`,
+                            `Habari ${app.fullName}, kuhusu ombi lako la "${app.jobTitle}" kwenye NAYOpro...`
+                          ),
                           app.whatsapp
                         )}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0A2A5E] text-white text-xs font-bold"
+                        onClick={() => handleContactCvWithLog(app)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#071A3E] text-white text-xs font-bold"
                       >
                         <MessageCircle className="w-3.5 h-3.5 text-[#00C2A8]" />
-                        Contacter sur WhatsApp
+                        {tx(lang, 'Contacter sur WhatsApp', 'Solola na WhatsApp', 'Contact on WhatsApp', 'Wasiliana kwa WhatsApp')}
                       </a>
                     </div>
                   </div>
@@ -896,9 +2699,13 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
       {/* Mes Paiements & Avis */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <section className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
-          <h2 className="font-display font-bold text-base text-[#0A2A5E]">Historique Paiements Abonnement ({payments.length})</h2>
+          <h2 className="font-display font-bold text-base text-[#071A3E]">
+            {tx(lang, 'Historique Paiements Abonnement', 'Histori ya Mafuti ya Abonnement', 'Subscription Payment History', 'Historia ya Malipo ya Usajili')} ({payments.length})
+          </h2>
           {payments.length === 0 ? (
-            <p className="text-xs text-slate-500">Aucun paiement soumis pour l’instant.</p>
+            <p className="text-xs text-slate-500">
+              {tx(lang, 'Aucun paiement soumis pour l’instant.', 'Lifuti moko te etindami nanu.', 'No payments submitted yet.', 'Hakuna malipo yaliyowasilishwa bado.')}
+            </p>
           ) : (
             payments.map((pay) => (
               <div key={pay.id} className="rounded-xl border border-slate-200 p-3 flex items-center justify-between text-xs">
@@ -907,14 +2714,13 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
                     {pay.operator} · {pay.transactionRef}
                   </p>
                   <p className="text-slate-500 font-mono-num">
-                    Reçu {pay.receiptCode} · {new Date(pay.createdAt).toLocaleDateString('fr-FR')}
+                    {tx(lang, 'Reçu', 'Reçu', 'Receipt', 'Risiti')} {pay.receiptCode} · {new Date(pay.createdAt).toLocaleDateString(dateLocale)}
                   </p>
                 </div>
                 <div className="text-right">
-                  <p className="font-mono-num font-bold text-[#0A2A5E]">
-                    A payé {formatSingleCurrency(pay.paidAmount ?? pay.amountCdf, pay.currency ?? 'CDF')}
+                  <p className="font-mono-num font-bold text-[#071A3E]">
+                    {formatSingleCurrency(pay.paidAmount ?? pay.amountCdf, pay.currency ?? 'CDF')}
                   </p>
-                  <p className="text-[11px] font-mono-num text-slate-500">{formatTriple(pay.amountCdf)}</p>
                   <p className="font-semibold text-[#00C2A8]">{pay.status}</p>
                 </div>
               </div>
@@ -923,15 +2729,19 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
         </section>
 
         <section className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
-          <h2 className="font-display font-bold text-base text-[#0A2A5E]">Mes Avis Clients ({reviews.length})</h2>
+          <h2 className="font-display font-bold text-base text-[#071A3E]">
+            {tx(lang, 'Mes Avis Clients', 'Makanisi ya Bakiliya na Ngai', 'My Client Reviews', 'Maoni ya Wateja Wangu')} ({reviews.length})
+          </h2>
           {reviews.length === 0 ? (
-            <p className="text-xs text-slate-500">Aucun avis client pour le moment.</p>
+            <p className="text-xs text-slate-500">
+              {tx(lang, 'Aucun avis client pour le moment.', 'Likanisi moko te ya mokiliya sikoyo.', 'No client reviews yet.', 'Hakuna maoni ya wateja bado.')}
+            </p>
           ) : (
             reviews.map((rev) => (
               <div key={rev.id} className="rounded-xl border border-slate-200 p-3 text-xs space-y-1">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-slate-900">{rev.clientName}</span>
-                  <span className="font-mono-num font-bold text-[#0A2A5E]">{rev.rating}/5 ★</span>
+                  <span className="font-mono-num font-bold text-[#071A3E]">{rev.rating}/5 ★</span>
                 </div>
                 <p className="text-slate-600">{rev.comment}</p>
               </div>
@@ -940,36 +2750,144 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
         </section>
       </div>
 
+      {/* Modal Émission Facture Officielle NAYO-FAC */}
+      {invoiceQuoteTarget && (
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            noValidate
+            onSubmit={handleCreateOfficialInvoice}
+            className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 border border-slate-200"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display font-bold text-lg text-[#071A3E]">
+                {tx(lang, 'Émettre Facture NAYO-FAC', 'Bimisa Facture NAYO-FAC', 'Issue NAYO-FAC Invoice', 'Toa Ankara ya NAYO-FAC')}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setInvoiceQuoteTarget(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600">
+              {tx(lang, 'Client', 'Mokiliya', 'Client', 'Mteja')} : <strong>{invoiceQuoteTarget.clientName}</strong> · {tx(lang, 'Service', 'Mosala', 'Service', 'Huduma')} : {invoiceQuoteTarget.service}
+            </p>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {tx(lang, 'Montant Total (CDF — TVA non applicable)', 'Ntalo Mobimba (CDF — TVA ezali te)', 'Total Amount (CDF — VAT not applicable)', 'Kiasi cha Jumla (CDF — VAT haitumiki)')}
+              </label>
+              <input
+                id="prov-inv-amount"
+                type="number"
+                required
+                min={1000}
+                value={invAmountCdf}
+                onChange={(e) => {
+                  setInvAmountCdf(e.target.value);
+                  if (fieldErrors.invAmount) setFieldErrors((prev) => ({ ...prev, invAmount: '' }));
+                }}
+                className={fieldErrorClass(Boolean(fieldErrors.invAmount), 'w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono-num')}
+              />
+              <FieldErrorText message={fieldErrors.invAmount} />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {tx(lang, 'Moyen de paiement', 'Lolenge ya lifuti', 'Payment method', 'Njia ya malipo')}
+              </label>
+              <select
+                value={invPaymentMethod}
+                onChange={(e) => setInvPaymentMethod(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+              >
+                <option value="M-Pesa">M-Pesa</option>
+                <option value="Airtel Money">Airtel Money</option>
+                <option value="Orange Money">Orange Money</option>
+                <option value="Cash">{tx(lang, 'Espèces / Cash', 'Mbongo na maboko / Cash', 'Cash', 'Taslimu')}</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {tx(lang, 'Photo APRÈS prestation (optionnel)', 'Fɔtɔ SIMA ya mosala (soki olingi)', 'Photo AFTER service (optional)', 'Picha BAADA ya huduma (hiari)')}
+              </label>
+              <input
+                type="file"
+                accept="image/*"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) {
+                    handleReadFile(f, (url) => setInvAfterPhotos([url]));
+                  }
+                }}
+                className="w-full text-xs"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={invCreating || isLocked('prov-inv-create')}
+              className="w-full py-3 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-extrabold disabled:opacity-60"
+            >
+              <BusyLabel
+                busy={invCreating || isLocked('prov-inv-create')}
+                label={tx(lang, 'Générer Facture Officielle NAYO-FAC', 'Bimisa Facture Officielle NAYO-FAC', 'Generate Official NAYO-FAC Invoice', 'Tengeneza Ankara Rasmi NAYO-FAC')}
+                loadingText={tx(lang, 'Génération...', 'Ezali kobimisa...', 'Generating...', 'Inatengeneza...')}
+              />
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Facture */}
+      {selectedInvoice && (
+        <InvoiceModal
+          invoice={selectedInvoice}
+          currency={globalCurrency}
+          exchangeRates={rates}
+          onClose={() => setSelectedInvoice(null)}
+          onUpdated={(updated) => {
+            setInvoices((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
+            setSelectedInvoice(updated);
+          }}
+        />
+      )}
+
       {/* Modal Aperçu CV Candidat */}
       {previewCvApp && (
         <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 border border-slate-200">
             <div className="flex items-center justify-between">
-              <h3 className="font-display font-bold text-lg text-[#0A2A5E]">Dossier Candidat — {previewCvApp.fullName}</h3>
+              <h3 className="font-display font-bold text-lg text-[#071A3E]">
+                {tx(lang, 'Dossier Candidat', 'Dossier ya Mokandidat', 'Candidate File', 'Jalada la Mwombaji')} — {previewCvApp.fullName}
+              </h3>
               <button type="button" onClick={() => setPreviewCvApp(null)} className="p-1.5 rounded-lg hover:bg-slate-100">
                 <X className="w-5 h-5" />
               </button>
             </div>
             <div className="text-xs space-y-2 text-slate-700">
-              <p><strong>Poste :</strong> {previewCvApp.jobTitle}</p>
-              <p><strong>Commune :</strong> {previewCvApp.commune}</p>
-              <p><strong>Email :</strong> {previewCvApp.email}</p>
+              <p><strong>{tx(lang, 'Poste', 'Mosala', 'Position', 'Nafasi')} :</strong> {previewCvApp.jobTitle}</p>
+              <p><strong>{tx(lang, 'Commune', 'Commune', 'Commune', 'Kata')} :</strong> {previewCvApp.commune}</p>
               <p><strong>WhatsApp :</strong> {previewCvApp.whatsapp}</p>
-              <p><strong>Compétences :</strong> {previewCvApp.skills}</p>
-              <p><strong>Présentation :</strong> {previewCvApp.presentation}</p>
-              <p><strong>Fichier CV :</strong> {previewCvApp.cvFileName || 'Aucun fichier joint'}</p>
+              <p><strong>{tx(lang, 'Compétences', 'Mayele', 'Skills', 'Ujuzi')} :</strong> {previewCvApp.skills}</p>
+              <p><strong>{tx(lang, 'Présentation', 'Bolakisi', 'Summary', 'Utambulisho')} :</strong> {previewCvApp.presentation}</p>
+              <p><strong>{tx(lang, 'Fichier CV', 'Fichier CV', 'CV File', 'Faili ya CV')} :</strong> {previewCvApp.cvFileName || tx(lang, 'Aucun fichier joint', 'Fichier moko te ebakisami', 'No file attached', 'Hakuna faili iliyoambatanishwa')}</p>
             </div>
             {previewCvApp.cvDataUrl && previewCvApp.cvDataUrl.startsWith('data:image/') && (
-              <img src={previewCvApp.cvDataUrl} alt="CV Candidat" className="max-h-60 rounded-xl border border-slate-200 object-contain" />
+              <img src={previewCvApp.cvDataUrl} alt={tx(lang, 'CV Candidat', 'CV ya Mokandidat', 'Candidate CV', 'CV ya Mwombaji')} className="max-h-60 rounded-xl border border-slate-200 object-contain" />
             )}
             {previewCvApp.cvDataUrl && previewCvApp.cvDataUrl.startsWith('data:application/pdf') && (
-              <a
-                href={previewCvApp.cvDataUrl}
-                download={previewCvApp.cvFileName || 'cv-candidat.pdf'}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0A2A5E] text-white text-xs font-bold"
+              <button
+                type="button"
+                disabled={isLocked('prov-cv-dl')}
+                onClick={() => void handleDownloadCandidateCv(previewCvApp)}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#071A3E] text-white text-xs font-bold disabled:opacity-60"
               >
-                Télécharger le CV PDF
-              </a>
+                <BusyLabel
+                  busy={isLocked('prov-cv-dl')}
+                  label={tx(lang, 'Télécharger le CV PDF', 'Kamata CV PDF', 'Download PDF CV', 'Pakua CV ya PDF')}
+                  loadingText={tx(lang, 'Téléchargement...', 'Ezali kokamata...', 'Downloading...', 'Inapakua...')}
+                  icon={<Download className="w-4 h-4" />}
+                />
+              </button>
             )}
           </div>
         </div>

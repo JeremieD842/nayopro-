@@ -5,9 +5,9 @@ import {
   Calendar,
   CheckCircle2,
   FileText,
-  Mail,
   MapPin,
   MessageCircle,
+  Phone,
   Plus,
   Search,
   Trash2,
@@ -15,16 +15,24 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { BRAND_INFO, KINSHASA_COMMUNES } from '../data/kinshasaData.ts';
+import { BRAND_INFO, DRC_PROVINCES, KINSHASA_COMMUNES } from '../data/kinshasaData.ts';
 import { api, buildWhatsAppLink } from '../lib/api.ts';
 import { MultiPrice, extractCdfFromLabel } from '../lib/currency.tsx';
+import { formatHeureCongo, saveCandidatEmploiOnline } from '../lib/firestoreSync.ts';
+import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/formValidation.ts';
+import { tx, useLanguage } from '../lib/i18n.tsx';
+import { BusyLabel, useActionLock } from '../lib/useActionLock.ts';
+import { compressImageFile } from '../lib/v5Assets.ts';
 import type { ExpertProfile, JobOffer, JobOfferType, PortfolioEntry, UserAccount } from '../types.ts';
+import { DrcLocationFields } from './DrcLocationFields.tsx';
+import { MatriculeCard } from './MatriculeCard.tsx';
 
 interface JobsViewProps {
   jobs: JobOffer[];
   initialSelectedJob: JobOffer | null;
   currentUser: UserAccount | null;
   currentProvider: ExpertProfile | null;
+  onUserUpdated?: (user: UserAccount) => void;
   onGoToSubscription: () => void;
   onGoToProfile: () => void;
   onJobSubmitted: () => void;
@@ -35,32 +43,49 @@ export const JobsView: React.FC<JobsViewProps> = ({
   initialSelectedJob,
   currentUser,
   currentProvider,
+  onUserUpdated,
   onGoToSubscription,
   onGoToProfile,
   onJobSubmitted,
 }) => {
+  const { lang, t, tr } = useLanguage();
+  const formatJobType = (type: string) => {
+    if (type === 'Emploi CDI') return tr.jobs_type_cdi;
+    if (type === 'CDD') return tr.jobs_type_cdd;
+    if (type === 'Stage') return tr.jobs_type_internship;
+    if (type === 'Mission') return tx(lang, 'Mission', 'Mission', 'Contract', 'Kazi Maalum');
+    return type;
+  };
   const [subTab, setSubTab] = useState<'offers' | 'portfolio' | 'publish'>('offers');
   const [selectedJob, setSelectedJob] = useState<JobOffer | null>(initialSelectedJob);
 
   // Filtres offres
   const [searchQ, setSearchQ] = useState('');
   const [kindFilter, setKindFilter] = useState<'all' | 'emploi' | 'stage'>('all');
-  const [communeFilter, setCommuneFilter] = useState('all');
+  const [provinceFilter, setProvinceFilter] = useState('all');
   const [domainFilter, setDomainFilter] = useState('all');
 
-  // Formulaire candidature
+  // Formulaire candidature (spontanée immédiate + offre)
   const [showApplyForm, setShowApplyForm] = useState(false);
   const [fullName, setFullName] = useState(currentUser?.name || '');
   const [whatsapp, setWhatsapp] = useState(currentUser?.phone || '');
-  const [email, setEmail] = useState(currentUser?.email || '');
+  const [candidateEmail, setCandidateEmail] = useState(currentUser?.email || '');
+  const [province, setProvince] = useState(currentUser?.province || 'Kinshasa');
   const [commune, setCommune] = useState(currentUser?.commune || 'Gombe');
   const [skills, setSkills] = useState('');
+  const [desiredTrade, setDesiredTrade] = useState('');
+  const [experience, setExperience] = useState('');
   const [presentation, setPresentation] = useState('');
   const [cvFileName, setCvFileName] = useState('');
   const [cvDataUrl, setCvDataUrl] = useState<string | undefined>(undefined);
+  const [passportPhotoDataUrl, setPassportPhotoDataUrl] = useState<string | undefined>(undefined);
   const [applySubmitting, setApplySubmitting] = useState(false);
   const [applySuccessMsg, setApplySuccessMsg] = useState<string | null>(null);
+  const [applyJobMatricule, setApplyJobMatricule] = useState<string | null>(currentUser?.jobMatricule || null);
   const [applyErrorMsg, setApplyErrorMsg] = useState<string | null>(null);
+  const [generatingCode, setGeneratingCode] = useState(false);
+  const [directSuccessMsg, setDirectSuccessMsg] = useState<string | null>(null);
+  const [directErrorMsg, setDirectErrorMsg] = useState<string | null>(null);
 
   // Portfolio Skills to Jobs
   const [portfolioEntries, setPortfolioEntries] = useState<PortfolioEntry[]>([]);
@@ -73,7 +98,8 @@ export const JobsView: React.FC<JobsViewProps> = ({
   // Publication offre Entreprise
   const [jobTitle, setJobTitle] = useState('');
   const [jobType, setJobType] = useState<JobOfferType>('Stage');
-  const [jobCommune, setJobCommune] = useState('Gombe');
+  const [jobProvince, setJobProvince] = useState(currentUser?.province || 'Kinshasa');
+  const [jobCommune, setJobCommune] = useState(currentUser?.commune || 'Gombe');
   const [jobDomain, setJobDomain] = useState('Commerce & Vente');
   const [jobSalary, setJobSalary] = useState('250 000 CDF / mois');
   const [jobSalaryCdf, setJobSalaryCdf] = useState('250000');
@@ -83,6 +109,8 @@ export const JobsView: React.FC<JobsViewProps> = ({
   const [jobPositions, setJobPositions] = useState(1);
   const [jobStatusMsg, setJobStatusMsg] = useState<string | null>(null);
   const [jobErrorMsg, setJobErrorMsg] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const { isLocked, runLocked } = useActionLock();
 
   useEffect(() => {
     setSelectedJob(initialSelectedJob);
@@ -97,27 +125,121 @@ export const JobsView: React.FC<JobsViewProps> = ({
       .catch(() => {});
   }, [currentUser]);
 
-  const domains = useMemo(() => Array.from(new Set(jobs.map((j) => j.domain))), [jobs]);
+  const effectiveJobs = useMemo<JobOffer[]>(() => {
+    if (jobs.length > 0) return jobs;
+    return [
+      {
+        id: 'sample-job-1',
+        companyId: 'comp-kin-1',
+        companyName: 'Congo BTP & Construction SARL',
+        companyLogoKey: 'CB',
+        title: tx(lang, 'Maçon qualifié — Chantier BTP', 'Maçon ya mayele — Chantier BTP', 'Qualified Mason — Construction Site', 'Mwashi Mtaalamu — Eneo la Ujenzi'),
+        type: 'Emploi CDI',
+        domain: tx(lang, 'BTP & Construction', 'Botongi & BTP', 'Construction & Civil Works', 'Ujenzi'),
+        province: 'Kinshasa',
+        commune: 'Gombe',
+        salaryCdf: 350000,
+        salaryLabel: `350 000 CDF ${tr.jobs_per_month}`,
+        description: tx(
+          lang,
+          'Maçon expérimenté pour gros œuvre, crépissage et pose de carrelage à Kinshasa.',
+          'Maçon ya boyebi mpo na botongi, crépissage mpe kotia carreaux na Kinshasa.',
+          'Experienced mason for structural work, plastering and tiling in Kinshasa.',
+          'Mwashi mzoefu kwa ujenzi, upigaji lipu na vigae Kinshasa.'
+        ),
+        skills: [
+          tx(lang, 'Maçonnerie', 'Botongi', 'Masonry', 'Uashi'),
+          tx(lang, 'Carrelage', 'Carreaux', 'Tiling', 'Vigae'),
+          tx(lang, 'Lecture de plan', 'Kotanga plan', 'Blueprint reading', 'Kusoma ramani'),
+        ],
+        deadline: '2026-12-30',
+        positions: 2,
+        status: 'VALIDÉE',
+        createdAt: new Date().toISOString(),
+      },
+      {
+        id: 'sample-job-2',
+        companyId: 'comp-kin-2',
+        companyName: 'Kinshasa Énergie Solaire',
+        companyLogoKey: 'KE',
+        title: tx(lang, 'Électricien Bâtiment & Solaire', 'Électricien ya Ndako & Solaire', 'Building & Solar Electrician', 'Fundi Umeme & Jua'),
+        type: 'CDD',
+        domain: tx(lang, 'Électricité & Solaire', 'Kura & Solaire', 'Electrical & Solar', 'Umeme & Jua'),
+        province: 'Kinshasa',
+        commune: 'Ngaliema',
+        salaryCdf: 400000,
+        salaryLabel: `400 000 CDF ${tr.jobs_per_month}`,
+        description: tx(
+          lang,
+          'Installation de panneaux solaires, onduleurs et câblage résidentiel.',
+          'Kotia ba panneaux solaires, ba onduleurs mpe ba fils ya kura na ndako.',
+          'Installation of solar panels, inverters and residential wiring.',
+          'Ufungaji wa paneli za jua, vibadilishaji umeme na nyaya za nyumbani.'
+        ),
+        skills: [
+          tx(lang, 'Électricité', 'Kura', 'Electrical', 'Umeme'),
+          tx(lang, 'Solaire', 'Solaire', 'Solar', 'Jua'),
+          tx(lang, 'Onduleur', 'Onduleur', 'Inverter', 'Kibadilishaji'),
+        ],
+        deadline: '2026-12-30',
+        positions: 1,
+        status: 'VALIDÉE',
+        createdAt: new Date().toISOString(),
+      },
+      {
+        id: 'sample-job-3',
+        companyId: 'comp-kin-3',
+        companyName: 'Matériaux Limete Distribution',
+        companyLogoKey: 'ML',
+        title: tx(lang, 'Chauffeur Livreur Matériaux', 'Chauffeur ya Komema Bisaleli', 'Materials Delivery Driver', 'Dereva wa Kusafirisha Vifaa'),
+        type: 'Emploi CDI',
+        domain: tx(lang, 'Logistique & Transport', 'Transport & Logistique', 'Logistics & Transport', 'Usafirishaji'),
+        province: 'Kinshasa',
+        commune: 'Limete',
+        salaryCdf: 280000,
+        salaryLabel: `280 000 CDF ${tr.jobs_per_month}`,
+        description: tx(
+          lang,
+          'Livraison de ciment, sable et fer à béton dans les communes de Kinshasa.',
+          'Komema ciment, zelu mpe fer à béton na ba communes ya Kinshasa.',
+          'Delivery of cement, sand and rebar across Kinshasa communes.',
+          'Usafirishaji wa saruji, mchanga na chuma katika wilaya za Kinshasa.'
+        ),
+        skills: [
+          tx(lang, 'Permis B/C', 'Permis B/C', 'License B/C', 'Leseni B/C'),
+          tx(lang, 'Connaissance Kinshasa', 'Boyebi ya Kinshasa', 'Kinshasa routes', 'Ujuzi wa Kinshasa'),
+        ],
+        deadline: '2026-12-30',
+        positions: 2,
+        status: 'VALIDÉE',
+        createdAt: new Date().toISOString(),
+      },
+    ];
+  }, [jobs, lang, tr.jobs_per_month]);
+
+  const domains = useMemo(() => Array.from(new Set(effectiveJobs.map((j) => j.domain))), [effectiveJobs]);
 
   const filteredJobs = useMemo(() => {
     const q = searchQ.trim().toLowerCase();
-    return jobs.filter((j) => {
+    return effectiveJobs.filter((j) => {
       if (kindFilter === 'stage' && j.type !== 'Stage') return false;
       if (kindFilter === 'emploi' && j.type === 'Stage') return false;
-      if (communeFilter !== 'all' && j.commune !== communeFilter) return false;
+      if (provinceFilter !== 'all' && (j.province || 'Kinshasa') !== provinceFilter) return false;
       if (domainFilter !== 'all' && j.domain !== domainFilter) return false;
       if (q) {
-        const hay = `${j.title} ${j.companyName} ${j.commune} ${j.domain} ${j.skills.join(' ')}`.toLowerCase();
+        const hay = `${j.title} ${j.companyName} ${j.province || ''} ${j.commune} ${j.domain} ${j.skills.join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [jobs, searchQ, kindFilter, communeFilter, domainFilter]);
+  }, [effectiveJobs, searchQ, kindFilter, provinceFilter, domainFilter]);
 
   const handleCvUpload = (file: File | null) => {
     if (!file) return;
     if (file.size > 1_800_000) {
-      setApplyErrorMsg('Le fichier CV doit faire moins de 1,8 Mo (PDF ou Image).');
+      setApplyErrorMsg(
+        tx(lang, 'Le fichier CV doit faire moins de 1,8 Mo (PDF ou Image).', 'Fichier ya CV esengeli ezala na nse ya 1,8 Mo.', 'CV file must be under 1.8 MB (PDF or Image).', 'Faili ya CV lazima iwe chini ya MB 1.8.')
+      );
       return;
     }
     setCvFileName(file.name);
@@ -130,99 +252,336 @@ export const JobsView: React.FC<JobsViewProps> = ({
     reader.readAsDataURL(file);
   };
 
+  const handlePassportUpload = async (file: File | null) => {
+    if (!file) return;
+    try {
+      const compressed = await compressImageFile(file, 600, 0.78);
+      setPassportPhotoDataUrl(compressed);
+    } catch {
+      setDirectErrorMsg(tx(lang, 'Impossible de lire la photo passeport.', 'Ekoki te kotanga photo passeport.', 'Unable to read passport photo.', 'Imeshindwa kusoma picha ya pasipoti.'));
+    }
+  };
+
+  const handleDirectCandidateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setDirectErrorMsg(null);
+    setDirectSuccessMsg(null);
+    const errs: Record<string, string> = {};
+    if (!fullName.trim()) {
+      errs['job-direct-fullname'] = tx(lang, 'Nom complet obligatoire.', 'Kombo mobimba esengeli.', 'Full name is required.', 'Jina kamili linahitajika.');
+    }
+    if (!whatsapp.trim()) {
+      errs['job-direct-whatsapp'] = tx(lang, 'Téléphone / WhatsApp obligatoire.', 'Téléphone / WhatsApp esengeli.', 'Phone / WhatsApp is required.', 'Simu / WhatsApp inahitajika.');
+    }
+    if (!candidateEmail.trim() || !candidateEmail.includes('@')) {
+      errs['job-direct-email'] = tx(lang, 'Email valide obligatoire.', 'Email ya solo esengeli.', 'Valid email is required.', 'Barua pepe halali inahitajika.');
+    }
+    if (!desiredTrade.trim()) {
+      errs['job-direct-trade'] = tx(lang, 'Métier souhaité obligatoire.', 'Musala olingi esengeli.', 'Desired job is required.', 'Kazi unayotaka inahitajika.');
+    }
+    if (Object.keys(errs).length > 0) {
+      setFieldErrors((prev) => ({ ...prev, ...errs }));
+      const firstId = Object.keys(errs)[0];
+      setDirectErrorMsg(errs[firstId]);
+      focusAndShakeField(firstId);
+      return;
+    }
+    setFieldErrors((prev) => ({
+      ...prev,
+      'job-direct-fullname': '',
+      'job-direct-whatsapp': '',
+      'job-direct-email': '',
+      'job-direct-trade': '',
+    }));
+    await runLocked('job-direct-submit', async () => {
+      setApplySubmitting(true);
+      try {
+        const candId = `cand_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        await saveCandidatEmploiOnline({
+          id: candId,
+          jobOfferId: 'candidature-spontanee',
+          jobTitle: desiredTrade.trim(),
+          fullName: fullName.trim(),
+          phone: whatsapp.trim(),
+          email: candidateEmail.trim(),
+          commune: commune || 'Gombe',
+          desiredTrade: desiredTrade.trim(),
+          experience: experience.trim() || 'Non précisée',
+          motivation: presentation.trim() || `Candidature pour ${desiredTrade.trim()} à ${commune}`,
+          cvFileName: cvFileName || undefined,
+          cvDataUrl,
+          passportPhotoDataUrl,
+        });
+
+        const targetOfferId = jobs[0]?.id;
+        if (targetOfferId) {
+          try {
+            const res = await api.applyToJob(targetOfferId, {
+              fullName: fullName.trim(),
+              whatsapp: whatsapp.trim(),
+              email: candidateEmail.trim(),
+              province,
+              commune,
+              skills: desiredTrade.trim(),
+              desiredTrade: desiredTrade.trim(),
+              experience: experience.trim(),
+              presentation: presentation.trim() || `Candidature directe ${desiredTrade.trim()}`,
+              cvFileName,
+              cvDataUrl,
+              passportPhotoDataUrl,
+            });
+            setApplyJobMatricule(res.jobMatricule);
+            if (res.user) onUserUpdated?.(res.user);
+          } catch {
+            // Firestore principal déjà réussi
+          }
+        }
+
+        setDirectSuccessMsg(`${tx(lang, 'Candidature enregistrée en ligne', 'Candidature ekomami na ligne', 'Application saved online', 'Ombi limehifadhiwa mtandaoni')} - ${formatHeureCongo()}`);
+        setDesiredTrade('');
+        setExperience('');
+        setPresentation('');
+        setCvFileName('');
+        setCvDataUrl(undefined);
+        setPassportPhotoDataUrl(undefined);
+      } catch (err) {
+        setDirectErrorMsg(
+          err instanceof Error
+            ? `${tx(lang, 'Erreur :', 'Libunga :', 'Error:', 'Hitilafu:')} ${err.message}`
+            : tx(lang, 'Erreur réseau lors de l’envoi.', 'Libunga ya réseau ntango ya kotinda.', 'Network error while sending.', 'Hitilafu ya mtandao.')
+        );
+      } finally {
+        setApplySubmitting(false);
+      }
+    });
+  };
+
+  const handleGenerateApplicantMatricule = async () => {
+    await runLocked('job-gen-code', async () => {
+      setGeneratingCode(true);
+      try {
+        const res = await api.registerJobApplicant();
+        setApplyJobMatricule(res.jobMatricule);
+        onUserUpdated?.(res.user);
+      } finally {
+        setGeneratingCode(false);
+      }
+    });
+  };
+
   const handleApplySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedJob) return;
     setApplyErrorMsg(null);
-    setApplySubmitting(true);
-    try {
-      const res = await api.applyToJob(selectedJob.id, {
-        fullName,
-        whatsapp,
-        email,
-        commune,
-        skills,
-        presentation,
-        cvFileName,
-        cvDataUrl,
-      });
-      setApplySuccessMsg(res.message);
-      setShowApplyForm(false);
-      setSkills('');
-      setPresentation('');
-      setCvFileName('');
-      setCvDataUrl(undefined);
-    } catch (err) {
-      setApplyErrorMsg(err instanceof Error ? err.message : 'Erreur lors de l’envoi de votre candidature.');
-    } finally {
-      setApplySubmitting(false);
+    const errs: Record<string, string> = {};
+    if (!fullName.trim()) {
+      errs['job-apply-fullname'] = tx(lang, 'Nom complet obligatoire.', 'Kombo mobimba esengeli.', 'Full name is required.', 'Jina kamili linahitajika.');
     }
+    if (!whatsapp.trim()) {
+      errs['job-apply-whatsapp'] = tx(lang, 'Téléphone WhatsApp obligatoire.', 'Téléphone WhatsApp esengeli.', 'WhatsApp phone is required.', 'Simu ya WhatsApp inahitajika.');
+    }
+    if (!candidateEmail.trim() || !candidateEmail.includes('@')) {
+      errs['job-apply-email'] = tx(lang, 'Votre adresse Email est obligatoire.', 'Email na yo esengeli.', 'Your email address is required.', 'Barua pepe yako inahitajika.');
+    }
+    if (!skills.trim()) {
+      errs['job-apply-skills'] = tx(lang, 'Indiquez vos compétences.', 'Koma mayele na yo.', 'Enter your skills.', 'Weka ujuzi wako.');
+    }
+    if (!presentation.trim()) {
+      errs['job-apply-presentation'] = tx(lang, 'Ajoutez une courte présentation.', 'Koma bolakisi ya mokuse.', 'Add a short introduction.', 'Ongeza utambulisho mfupi.');
+    }
+    if (Object.keys(errs).length > 0) {
+      setFieldErrors((prev) => ({ ...prev, ...errs }));
+      const firstId = Object.keys(errs)[0];
+      setApplyErrorMsg(errs[firstId]);
+      focusAndShakeField(firstId);
+      return;
+    }
+    setFieldErrors((prev) => ({
+      ...prev,
+      'job-apply-fullname': '',
+      'job-apply-whatsapp': '',
+      'job-apply-email': '',
+      'job-apply-skills': '',
+      'job-apply-presentation': '',
+    }));
+    await runLocked('job-apply-submit', async () => {
+      setApplySubmitting(true);
+      try {
+        const candId = `cand_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        await saveCandidatEmploiOnline({
+          id: candId,
+          jobOfferId: selectedJob.id,
+          jobTitle: selectedJob.title,
+          fullName: fullName.trim(),
+          phone: whatsapp.trim(),
+          email: candidateEmail.trim(),
+          commune: commune || 'Gombe',
+          desiredTrade: desiredTrade.trim() || skills.trim() || selectedJob.title,
+          experience: experience.trim() || undefined,
+          motivation: presentation.trim(),
+          cvFileName: cvFileName || undefined,
+          cvDataUrl,
+          passportPhotoDataUrl,
+        });
+
+        let matriculeOut = applyJobMatricule;
+        try {
+          const res = await api.applyToJob(selectedJob.id, {
+            fullName,
+            whatsapp,
+            email: candidateEmail,
+            province,
+            commune,
+            skills,
+            desiredTrade: desiredTrade || skills,
+            experience,
+            presentation,
+            cvFileName,
+            cvDataUrl,
+            passportPhotoDataUrl,
+          });
+          matriculeOut = res.jobMatricule;
+          setApplyJobMatricule(res.jobMatricule);
+          if (res.user) {
+            onUserUpdated?.(res.user);
+          }
+        } catch {
+          // Firestore déjà enregistré
+        }
+
+        setApplySuccessMsg(`${tx(lang, 'Candidature enregistrée', 'Candidature ekomami', 'Application saved', 'Ombi limehifadhiwa')} - ${formatHeureCongo()}${matriculeOut ? ` · ${tx(lang, 'Matricule', 'Matricule', 'ID', 'Namba')} ${matriculeOut}` : ''}`);
+        setShowApplyForm(false);
+        setSkills('');
+        setPresentation('');
+        setCvFileName('');
+        setCvDataUrl(undefined);
+      } catch (err) {
+        setApplyErrorMsg(err instanceof Error ? `${tx(lang, 'Erreur :', 'Libunga :', 'Error:', 'Hitilafu:')} ${err.message}` : tx(lang, 'Erreur lors de l’envoi.', 'Libunga ntango ya kotinda.', 'Error sending.', 'Hitilafu wakati wa kutuma.'));
+      } finally {
+        setApplySubmitting(false);
+      }
+    });
   };
 
   const handleAddPortfolio = async (e: React.FormEvent) => {
     e.preventDefault();
-    setPortLoading(true);
-    try {
-      const res = await api.addPortfolioEntry({
-        kind: portKind,
-        title: portTitle,
-        detail: portDetail,
-        yearOrDuration: portYear,
-      });
-      setPortfolioEntries((prev) => [res.entry, ...prev]);
-      setPortTitle('');
-      setPortDetail('');
-    } finally {
-      setPortLoading(false);
+    const errs: Record<string, string> = {};
+    if (!portTitle.trim()) {
+      errs['port-title'] = tx(lang, 'Titre obligatoire.', 'Kombo ya musala esengeli.', 'Title is required.', 'Kichwa kinahitajika.');
     }
+    if (!portDetail.trim()) {
+      errs['port-detail'] = tx(lang, 'Description obligatoire.', 'Ndimbola esengeli.', 'Description is required.', 'Maelezo yanahitajika.');
+    }
+    if (Object.keys(errs).length > 0) {
+      setFieldErrors((prev) => ({ ...prev, ...errs }));
+      focusAndShakeField(Object.keys(errs)[0]);
+      return;
+    }
+    setFieldErrors((prev) => ({ ...prev, 'port-title': '', 'port-detail': '' }));
+    await runLocked('job-port-add', async () => {
+      setPortLoading(true);
+      try {
+        const res = await api.addPortfolioEntry({
+          kind: portKind,
+          title: portTitle.trim(),
+          detail: portDetail.trim(),
+          yearOrDuration: portYear,
+        });
+        setPortfolioEntries((prev) => [res.entry, ...prev]);
+        setPortTitle('');
+        setPortDetail('');
+      } finally {
+        setPortLoading(false);
+      }
+    });
   };
 
   const handleDeletePortfolio = async (id: string) => {
-    await api.deletePortfolioEntry(id);
-    setPortfolioEntries((prev) => prev.filter((item) => item.id !== id));
+    await runLocked(`job-port-del-${id}`, async () => {
+      await api.deletePortfolioEntry(id);
+      setPortfolioEntries((prev) => prev.filter((item) => item.id !== id));
+    });
   };
 
   const handlePublishJob = async (e: React.FormEvent) => {
     e.preventDefault();
     setJobErrorMsg(null);
     setJobStatusMsg(null);
-    try {
-      const res = await api.createJob({
-        title: jobTitle,
-        type: jobType,
-        commune: jobCommune,
-        domain: jobDomain,
-        salaryCdf: Number(jobSalaryCdf) || undefined,
-        salaryLabel: jobSalary,
-        description: jobDescription,
-        skills: jobSkills,
-        deadline: jobDeadline,
-        positions: jobPositions,
-      });
-      setJobStatusMsg(res.message);
-      setJobTitle('');
-      setJobDescription('');
-      setJobSkills('');
-      onJobSubmitted();
-    } catch (err) {
-      setJobErrorMsg(err instanceof Error ? err.message : 'Impossible de publier l’offre.');
+    const errs: Record<string, string> = {};
+    if (!jobTitle.trim()) {
+      errs['job-pub-title'] = tx(lang, 'Titre du poste obligatoire.', 'Kombo ya musala esengeli.', 'Job title is required.', 'Jina la nafasi linahitajika.');
     }
+    if (!jobDescription.trim()) {
+      errs['job-pub-desc'] = tx(lang, 'Description du poste obligatoire.', 'Ndimbola ya musala esengeli.', 'Job description is required.', 'Maelezo ya kazi yanahitajika.');
+    }
+    if (!jobDeadline) {
+      errs['job-pub-deadline'] = tx(lang, 'Date limite obligatoire.', 'Mokolo ya suka esengeli.', 'Deadline is required.', 'Tarehe ya mwisho inahitajika.');
+    }
+    if (Object.keys(errs).length > 0) {
+      setFieldErrors((prev) => ({ ...prev, ...errs }));
+      const firstId = Object.keys(errs)[0];
+      setJobErrorMsg(errs[firstId]);
+      focusAndShakeField(firstId);
+      return;
+    }
+    setFieldErrors((prev) => ({
+      ...prev,
+      'job-pub-title': '',
+      'job-pub-desc': '',
+      'job-pub-deadline': '',
+    }));
+    await runLocked('job-pub-submit', async () => {
+      try {
+        const res = await api.createJob({
+          title: jobTitle.trim(),
+          type: jobType,
+          province: jobProvince,
+          commune: jobCommune,
+          domain: jobDomain,
+          salaryCdf: Number(jobSalaryCdf) || undefined,
+          salaryLabel: jobSalary,
+          description: jobDescription.trim(),
+          skills: jobSkills,
+          deadline: jobDeadline,
+          positions: jobPositions,
+        });
+        setJobStatusMsg(res.message);
+        setJobTitle('');
+        setJobDescription('');
+        setJobSkills('');
+        onJobSubmitted();
+      } catch (err) {
+        setJobErrorMsg(
+          err instanceof Error
+            ? err.message
+            : tx(lang, 'Impossible de publier l’offre.', 'Ekoki kobimisa offre te.', 'Unable to publish offer.', 'Imeshindwa kuchapisha tangazo.')
+        );
+      }
+    });
   };
 
   const isActiveCompany =
     currentUser?.role === 'ENTREPRISE' && currentProvider?.subscriptionStatus === 'ACTIF';
 
   return (
-    <div className="max-w-7xl mx-auto px-4 lg:px-8 py-6 space-y-6">
+    <div id="emploi" className="max-w-7xl mx-auto px-4 lg:px-8 py-6 space-y-6 scroll-mt-24">
       {/* En-tête Skills to Jobs */}
       <div className="bg-[#0A2A5E] text-white rounded-3xl p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
         <div>
-          <p className="text-xs font-semibold text-[#00C2A8]">NAYOpro Emploi &amp; Stages · Skills to Jobs</p>
+          <p className="text-xs font-semibold text-[#00C2A8]">
+            {tx(lang, 'NAYOpro Emploi & Stages · 26 Provinces RDC', 'NAYOpro Misala & Stages · Bituka 26 ya RDC', 'NAYOpro Jobs & Internships · 26 DRC Provinces', 'NAYOpro Ajira & Mafunzo · Mikoa 26 ya DRC')}
+          </p>
           <h1 className="font-display font-extrabold text-2xl sm:text-3xl mt-1">
-            Trouvez un emploi ou un stage à Kinshasa
+            {tx(lang, 'Trouvez un emploi ou un stage en RDC', 'Zwa musala to stage na RDC', 'Find a job or internship in DRC', 'Pata kazi au mafunzo nchini DRC')}
           </h1>
           <p className="text-sm text-slate-200 mt-1.5 max-w-2xl">
-            100% gratuit pour les jeunes et candidats. Montrez vos compétences réelles même sans diplôme grâce à votre Portfolio.
+            {tx(
+              lang,
+              "Postulez en 1 clic et recevez votre Code Matricule Postulant (NAYO-JB) à transmettre à l'Administrateur NAYOpro sur WhatsApp pour validation.",
+              'Tinda candidature na clic 1 mpe zwa Code Matricule Postulant (NAYO-JB) pona kotindela Administrateur NAYOpro na WhatsApp.',
+              'Apply in 1 click and receive your Applicant ID Code (NAYO-JB) to send to NAYOpro Admin on WhatsApp.',
+              'Omba kwa mbofyo 1 na upate Msimbo wako wa Mwombaji (NAYO-JB) wa kutuma kwa Msimamizi wa NAYOpro kwenye WhatsApp.'
+            )}
           </p>
         </div>
 
@@ -234,7 +593,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
               subTab === 'offers' ? 'bg-[#00C2A8] text-[#0A2A5E]' : 'bg-white/10 text-white hover:bg-white/20'
             }`}
           >
-            Offres ({jobs.length})
+            {tx(lang, 'Offres', 'Misala', 'Offers', 'Nafasi')} ({jobs.length})
           </button>
           <button
             type="button"
@@ -243,7 +602,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
               subTab === 'portfolio' ? 'bg-[#FFC107] text-[#0A2A5E]' : 'bg-white/10 text-white hover:bg-white/20'
             }`}
           >
-            Mon Portfolio
+            {tx(lang, 'Mon Portfolio', 'Portfolio na Ngai', 'My Portfolio', 'Kazi Zangu')}
           </button>
           <button
             type="button"
@@ -252,10 +611,249 @@ export const JobsView: React.FC<JobsViewProps> = ({
               subTab === 'publish' ? 'bg-white text-[#0A2A5E]' : 'bg-white/10 text-white hover:bg-white/20'
             }`}
           >
-            Publier une Offre (Entreprise)
+            {tx(lang, 'Publier une Offre (Entreprise)', 'Kotia Offre (Entreprise)', 'Post a Job (Company)', 'Tangaza Kazi (Kampuni)')}
           </button>
         </div>
       </div>
+
+      {/* FORMULAIRE IMMÉDIAT "JE CHERCHE UN EMPLOI" */}
+      <form
+        noValidate
+        onSubmit={handleDirectCandidateSubmit}
+        className="bg-white rounded-3xl border border-[#00C2A8]/50 p-5 sm:p-6 shadow-sm space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display font-extrabold text-lg sm:text-xl text-[#0A2A5E]">
+              {tx(lang, 'Je cherche un emploi à Kinshasa — Candidature Immédiate', 'Nazali koluka musala na Kinshasa — Candidature ya mbangu', 'Looking for a job in Kinshasa — Instant Application', 'Natafuta kazi Kinshasa — Maombi ya Haraka')}
+            </h2>
+            <p className="text-xs text-slate-600 mt-0.5">
+              {tx(lang, 'Déposez votre profil en 1 minute : visible par les entreprises qui recrutent et l’administration NAYOpro.', 'Tia profil na yo na minuti 1 : ba entreprises oyo elukaka bato bakomona yango.', 'Submit your profile in 1 minute: visible to hiring companies and NAYOpro team.', 'Wasilisha wasifu wako kwa dakika 1: utaonekana na kampuni zinazoajiri.')}
+            </p>
+          </div>
+          {applyJobMatricule && (
+            <span className="px-3 py-1 rounded-xl bg-[#0A2A5E] text-[#FFC107] font-mono-num text-xs font-extrabold">
+              {applyJobMatricule}
+            </span>
+          )}
+        </div>
+
+        {directSuccessMsg && (
+          <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs font-extrabold flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{directSuccessMsg}</span>
+          </div>
+        )}
+        {directErrorMsg && (
+          <div className="p-3.5 rounded-xl bg-red-50 border border-red-300 text-red-700 text-xs font-extrabold">
+            {directErrorMsg}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div>
+            <label htmlFor="job-direct-fullname" className="block text-xs font-bold text-slate-700 mb-1">
+              {tx(lang, 'Nom complet *', 'Kombo mobimba *', 'Full name *', 'Jina kamili *')}
+            </label>
+            <input
+              id="job-direct-fullname"
+              type="text"
+              required
+              value={fullName}
+              onChange={(e) => {
+                setFullName(e.target.value);
+                setFieldErrors((prev) => ({ ...prev, 'job-direct-fullname': '' }));
+              }}
+              placeholder={tx(lang, 'Ex. Sarah Mbemba', 'Ndakisa: Sarah Mbemba', 'e.g. Sarah Mbemba', 'Mfano: Sarah Mbemba')}
+              className={fieldErrorClass(
+                Boolean(fieldErrors['job-direct-fullname']),
+                'w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm'
+              )}
+            />
+            <FieldErrorText message={fieldErrors['job-direct-fullname']} />
+          </div>
+          <div>
+            <label htmlFor="job-direct-whatsapp" className="block text-xs font-bold text-slate-700 mb-1">
+              {tx(lang, 'Téléphone / WhatsApp *', 'Téléphone / WhatsApp *', 'Phone / WhatsApp *', 'Simu / WhatsApp *')}
+            </label>
+            <input
+              id="job-direct-whatsapp"
+              type="tel"
+              required
+              value={whatsapp}
+              onChange={(e) => {
+                setWhatsapp(e.target.value);
+                setFieldErrors((prev) => ({ ...prev, 'job-direct-whatsapp': '' }));
+              }}
+              placeholder="+243 8XX XXX XXX"
+              className={fieldErrorClass(
+                Boolean(fieldErrors['job-direct-whatsapp']),
+                'w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm'
+              )}
+            />
+            <FieldErrorText message={fieldErrors['job-direct-whatsapp']} />
+          </div>
+          <div>
+            <label htmlFor="job-direct-email" className="block text-xs font-bold text-slate-700 mb-1">
+              {tx(lang, 'Email obligatoire *', 'Email esengeli *', 'Required Email *', 'Barua pepe *')}
+            </label>
+            <input
+              id="job-direct-email"
+              type="email"
+              required
+              value={candidateEmail}
+              onChange={(e) => {
+                setCandidateEmail(e.target.value);
+                setFieldErrors((prev) => ({ ...prev, 'job-direct-email': '' }));
+              }}
+              placeholder={tx(lang, 'nom@exemple.com', 'kombo@ndakisa.com', 'name@example.com', 'jina@mfano.com')}
+              className={fieldErrorClass(
+                Boolean(fieldErrors['job-direct-email']),
+                'w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm'
+              )}
+            />
+            <FieldErrorText message={fieldErrors['job-direct-email']} />
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              {tx(lang, 'Commune (Kinshasa) *', 'Commune (Kinshasa) *', 'Area (Kinshasa) *', 'Eneo (Kinshasa) *')}
+            </label>
+            <select
+              value={commune}
+              onChange={(e) => setCommune(e.target.value)}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white"
+            >
+              {KINSHASA_COMMUNES.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="job-direct-trade" className="block text-xs font-bold text-slate-700 mb-1">
+              {tx(lang, 'Métier souhaité *', 'Musala olingi *', 'Desired job *', 'Kazi unayotaka *')}
+            </label>
+            <input
+              id="job-direct-trade"
+              type="text"
+              required
+              value={desiredTrade}
+              onChange={(e) => {
+                setDesiredTrade(e.target.value);
+                setFieldErrors((prev) => ({ ...prev, 'job-direct-trade': '' }));
+              }}
+              placeholder={tx(lang, 'Ex. Caissière, Chauffeur, Électricien...', 'Ndakisa: Caissière, Chauffeur, Électricien...', 'e.g. Cashier, Driver, Electrician...', 'Mfano: Keshia, Dereva, Fundi umeme...')}
+              className={fieldErrorClass(
+                Boolean(fieldErrors['job-direct-trade']),
+                'w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm'
+              )}
+            />
+            <FieldErrorText message={fieldErrors['job-direct-trade']} />
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              {tx(lang, 'Expérience', 'Boyebi ya musala', 'Experience', 'Uzoefu')}
+            </label>
+            <input
+              type="text"
+              value={experience}
+              onChange={(e) => setExperience(e.target.value)}
+              placeholder={tx(lang, 'Ex. 2 ans en boutique, Débutant motivé...', 'Ndakisa: Mbula 2 na boutique...', 'e.g. 2 years in retail, Motivated beginner...', 'Mfano: Miaka 2 dukani...')}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-bold text-slate-700 mb-1">
+            {tx(lang, 'Motivation / Présentation', 'Posa / Bolakisi', 'Motivation / Introduction', 'Motisha / Utambulisho')}
+          </label>
+          <textarea
+            rows={2}
+            value={presentation}
+            onChange={(e) => setPresentation(e.target.value)}
+            placeholder={tx(lang, 'Décrivez brièvement vos compétences et disponibilités...', 'Limbola na mokuse makoki na yo...', 'Briefly describe your skills and availability...', 'Eleza kwa ufupi ujuzi wako...')}
+            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-300 text-xs font-bold text-[#0A2A5E] bg-slate-50 hover:bg-slate-100 cursor-pointer">
+            <Upload className="w-4 h-4 text-[#00C2A8]" />
+            <span>
+              {cvFileName
+                ? `CV : ${cvFileName}`
+                : tx(lang, 'Joindre CV (PDF / Image)', 'Tia CV (PDF / Photo)', 'Attach CV (PDF / Image)', 'Ambatanisha CV (PDF / Picha)')}
+            </span>
+            <input
+              type="file"
+              accept=".pdf,image/png,image/jpeg,image/webp"
+              onChange={(e) => handleCvUpload(e.target.files?.[0] || null)}
+              className="hidden"
+            />
+          </label>
+          <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-300 text-xs font-bold text-[#0A2A5E] bg-slate-50 hover:bg-slate-100 cursor-pointer">
+            <Upload className="w-4 h-4 text-[#FFC107]" />
+            <span>
+              {passportPhotoDataUrl
+                ? tx(lang, 'Photo passeport ajoutée', 'Photo passeport ebakisami', 'Passport photo added', 'Picha ya pasipoti imeongezwa')
+                : tx(lang, 'Photo Passeport (optionnel)', 'Photo Passeport (soki olingi)', 'Passport Photo (optional)', 'Picha ya Pasipoti (hiari)')}
+            </span>
+            <input
+              type="file"
+              accept="image/*"
+              onChange={(e) => void handlePassportUpload(e.target.files?.[0] || null)}
+              className="hidden"
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={applySubmitting || isLocked('job-direct-submit')}
+            className="ml-auto min-h-[44px] px-6 rounded-xl bg-[#00C2A8] hover:bg-[#00d4b7] disabled:opacity-60 text-[#0A2A5E] text-sm font-extrabold inline-flex items-center justify-center"
+          >
+            <BusyLabel
+              busy={applySubmitting || isLocked('job-direct-submit')}
+              label={tx(lang, 'Envoyer ma Candidature', 'Tinda Candidature na ngai', 'Submit My Application', 'Tuma Maombi Yangu')}
+              loadingText={tx(lang, 'Chargement...', 'Ezali kobombama...', 'Loading...', 'Inapakia...')}
+            />
+          </button>
+        </div>
+      </form>
+
+      {/* CARTE MATRICULE POSTULANT EMPLOI (NAYO-JB) */}
+      {(currentUser?.jobMatricule || applyJobMatricule) ? (
+        <MatriculeCard
+          matricule={currentUser?.jobMatricule || applyJobMatricule || ''}
+          roleLabel={tx(lang, 'Postulant Emploi', 'Moluki Musala', 'Job Applicant', 'Mwombaji Kazi')}
+          status={currentUser?.jobStatus || 'EN ATTENTE'}
+          userName={currentUser?.name}
+          compact
+        />
+      ) : (
+        <div className="bg-white rounded-2xl border border-[#00C2A8]/40 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-bold text-[#0A2A5E]">
+              {tx(lang, 'Devenir Postulant Emploi (Code Matricule NAYO-JB)', 'Kokoma Moluki Musala (Code Matricule NAYO-JB)', 'Become a Job Applicant (NAYO-JB ID Code)', 'Kuwa Mwombaji Kazi (Msimbo wa NAYO-JB)')}
+            </p>
+            <p className="text-xs text-slate-600">
+              {tx(lang, 'Générez votre Code Matricule personnel ou postulez directement à une offre ci-dessous.', 'Salisa Code Matricule na yo to tinda candidature mbala moko na nse.', 'Generate your personal ID Code or apply directly below.', 'Tengeneza Msimbo wako au omba moja kwa moja hapa chini.')}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={generatingCode || isLocked('job-gen-code')}
+            onClick={() => void handleGenerateApplicantMatricule()}
+            className="px-4 py-2.5 rounded-xl bg-[#00C2A8] text-[#0A2A5E] text-xs font-extrabold whitespace-nowrap shrink-0 hover:bg-[#00d4b7] disabled:opacity-60 inline-flex items-center justify-center"
+          >
+            <BusyLabel
+              busy={generatingCode || isLocked('job-gen-code')}
+              label={tx(lang, 'Obtenir mon Code Postulant (NAYO-JB)', 'Zwa Code Postulant (NAYO-JB)', 'Get my Applicant Code (NAYO-JB)', 'Pata Msimbo wangu (NAYO-JB)')}
+              loadingText={tx(lang, 'Chargement...', 'Ezali kosalema...', 'Loading...', 'Inapakia...')}
+            />
+          </button>
+        </div>
+      )}
 
       {/* SOUS-VUE 1 : LISTE DES OFFRES */}
       {subTab === 'offers' && (
@@ -267,7 +865,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
                 type="search"
                 value={searchQ}
                 onChange={(e) => setSearchQ(e.target.value)}
-                placeholder="Poste, entreprise, compétence..."
+                placeholder={tx(lang, 'Poste, entreprise, ville, compétence...', 'Musala, entreprise, engumba, mayele...', 'Position, company, city, skill...', 'Nafasi, kampuni, mji, ujuzi...')}
                 className="w-full h-11 pl-10 pr-3 rounded-xl border border-slate-300 text-sm focus:border-[#00C2A8] focus:outline-none"
               />
             </div>
@@ -282,20 +880,24 @@ export const JobsView: React.FC<JobsViewProps> = ({
                     kindFilter === k ? 'bg-white text-[#0A2A5E] shadow-sm' : 'text-slate-600'
                   }`}
                 >
-                  {k === 'all' ? 'Tout' : k === 'emploi' ? 'Emploi' : 'Stage'}
+                  {k === 'all'
+                    ? tx(lang, 'Tout', 'Nyonso', 'All', 'Zote')
+                    : k === 'emploi'
+                      ? tx(lang, 'Emploi', 'Musala', 'Job', 'Ajira')
+                      : tx(lang, 'Stage', 'Stage', 'Internship', 'Mafunzo')}
                 </button>
               ))}
             </div>
 
             <select
-              value={communeFilter}
-              onChange={(e) => setCommuneFilter(e.target.value)}
+              value={provinceFilter}
+              onChange={(e) => setProvinceFilter(e.target.value)}
               className="h-11 rounded-xl border border-slate-300 px-3 text-sm bg-white"
             >
-              <option value="all">Toutes communes</option>
-              {KINSHASA_COMMUNES.map((c) => (
-                <option key={c} value={c}>
-                  {c}
+              <option value="all">{tx(lang, 'Toutes provinces (RDC)', 'Bituka nyonso (RDC)', 'All provinces (DRC)', 'Mikoa yote (DRC)')}</option>
+              {DRC_PROVINCES.map((p) => (
+                <option key={p} value={p}>
+                  {p}
                 </option>
               ))}
             </select>
@@ -305,7 +907,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
               onChange={(e) => setDomainFilter(e.target.value)}
               className="h-11 rounded-xl border border-slate-300 px-3 text-sm bg-white"
             >
-              <option value="all">Tous domaines</option>
+              <option value="all">{tx(lang, 'Tous domaines', 'Makambo nyonso', 'All fields', 'Sekta zote')}</option>
               {domains.map((d) => (
                 <option key={d} value={d}>
                   {d}
@@ -316,16 +918,15 @@ export const JobsView: React.FC<JobsViewProps> = ({
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredJobs.map((job) => (
-              <button
+              <div
                 key={job.id}
-                type="button"
                 onClick={() => {
                   setSelectedJob(job);
                   setShowApplyForm(false);
                   setApplySuccessMsg(null);
                   setApplyErrorMsg(null);
                 }}
-                className="text-left bg-white rounded-2xl border border-slate-200 hover:border-[#00C2A8] p-5 flex flex-col justify-between gap-4 transition-colors"
+                className="text-left bg-white rounded-2xl border border-slate-200 hover:border-[#00C2A8] p-5 flex flex-col justify-between gap-4 transition-colors cursor-pointer"
               >
                 <div className="space-y-3">
                   <div className="flex items-start gap-3">
@@ -342,7 +943,8 @@ export const JobsView: React.FC<JobsViewProps> = ({
                     <p className="flex items-center gap-1.5">
                       <MapPin className="w-3.5 h-3.5 text-[#00C2A8]" />
                       <span>
-                        {job.commune} · {job.type}
+                        {job.province ? `${job.province} · ` : ''}
+                        {job.commune} · {formatJobType(job.type)}
                       </span>
                     </p>
                     {(() => {
@@ -355,16 +957,58 @@ export const JobsView: React.FC<JobsViewProps> = ({
                     })()}
                     <p className="flex items-center gap-1.5 text-slate-500">
                       <Calendar className="w-3.5 h-3.5" />
-                      <span>Date limite : {job.deadline}</span>
+                      <span>
+                        {tx(lang, 'Date limite :', 'Mokolo ya suka :', 'Deadline:', 'Mwisho:')} {job.deadline}
+                      </span>
                     </p>
                   </div>
                 </div>
 
-                <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-[#0A2A5E]">
-                  <span>{job.positions} place(s)</span>
-                  <span className="text-[#00C2A8]">Voir l’offre &amp; Postuler →</span>
+                <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                  <div className="flex items-center justify-between text-xs font-bold text-[#0A2A5E]">
+                    <span>
+                      {job.positions} {tx(lang, 'place(s)', 'esika', 'position(s)', 'nafasi')}
+                    </span>
+                    <span className="text-[#00C2A8]">
+                      {tx(lang, 'Voir l’offre →', 'Tala offre →', 'View offer →', 'Ona tangazo →')}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedJob(job);
+                        setShowApplyForm(true);
+                        setApplySuccessMsg(null);
+                        setApplyErrorMsg(null);
+                      }}
+                      className="flex-1 min-h-[38px] rounded-xl bg-[#0A2A5E] text-white text-xs font-extrabold px-3 hover:opacity-90 transition-opacity"
+                    >
+                      {tr.jobs_apply_btn}
+                    </button>
+                    <a
+                      href={buildWhatsAppLink(
+                        tx(
+                          lang,
+                          `Bonjour ${job.companyName}, je souhaite postuler pour le poste "${job.title}" (${job.commune}) vu sur NAYOpro Emploi.`,
+                          `Mbote ${job.companyName}, nalingi kotinda dossier mpo na mosala "${job.title}" (${job.commune}) oyo namoni na NAYOpro Misala.`,
+                          `Hello ${job.companyName}, I would like to apply for "${job.title}" (${job.commune}) seen on NAYOpro Jobs.`,
+                          `Habari ${job.companyName}, ningependa kuomba nafasi ya "${job.title}" (${job.commune}) kwenye NAYOpro Ajira.`
+                        ),
+                        BRAND_INFO.phoneRaw
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="flex-1 min-h-[38px] rounded-xl bg-[#25D366] text-white text-xs font-extrabold px-3 inline-flex items-center justify-center gap-1.5 hover:opacity-90 transition-opacity"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      {tr.btn_whatsapp}
+                    </a>
+                  </div>
                 </div>
-              </button>
+              </div>
             ))}
           </div>
         </div>
@@ -373,78 +1017,126 @@ export const JobsView: React.FC<JobsViewProps> = ({
       {/* SOUS-VUE 2 : MON PORTFOLIO SKILLS TO JOBS */}
       {subTab === 'portfolio' && (
         <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
-          <form onSubmit={handleAddPortfolio} className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 space-y-4 h-fit">
-            <h2 className="font-display font-bold text-lg text-[#0A2A5E]">Enrichir Mon Portfolio</h2>
+          <form noValidate onSubmit={handleAddPortfolio} className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 space-y-4 h-fit">
+            <h2 className="font-display font-bold text-lg text-[#0A2A5E]">
+              {tx(lang, 'Enrichir Mon Portfolio', 'Kobakisa na Portfolio', 'Enrich My Portfolio', 'Boresha Wasifu Wangu')}
+            </h2>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Même sans diplôme, valorisez vos compétences pratiques, réalisations, formations et missions déjà effectuées à Kinshasa.
+              {tx(
+                lang,
+                'Même sans diplôme, valorisez vos compétences pratiques, réalisations, formations et missions déjà effectuées à Kinshasa.',
+                'Ata ozali na diplôme te, lakisa mayele na yo, misala osali mpe ba formations na Kinshasa.',
+                'Even without a degree, showcase your practical skills, projects, training and completed work in Kinshasa.',
+                'Hata bila shahada, onyesha ujuzi wako wa vitendo, miradi, mafunzo na kazi ulizokamilisha Kinshasa.'
+              )}
             </p>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Catégorie</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {tx(lang, 'Catégorie', 'Lolenge', 'Category', 'Aina')}
+              </label>
               <select
                 value={portKind}
                 onChange={(e) => setPortKind(e.target.value as PortfolioEntry['kind'])}
                 className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white"
               >
-                <option value="Compétence">Compétence</option>
-                <option value="Réalisation">Réalisation</option>
-                <option value="Formation">Formation suivie</option>
-                <option value="Mission">Mission déjà faite</option>
+                <option value="Compétence">{tx(lang, 'Compétence', 'Mayele', 'Skill', 'Ujuzi')}</option>
+                <option value="Réalisation">{tx(lang, 'Réalisation', 'Musala esalemi', 'Project', 'Kazi iliyofanywa')}</option>
+                <option value="Formation">{tx(lang, 'Formation suivie', 'Formation', 'Training', 'Mafunzo')}</option>
+                <option value="Mission">{tx(lang, 'Mission déjà faite', 'Musala ya liboso', 'Past mission', 'Kazi ya awali')}</option>
               </select>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Titre</label>
+              <label htmlFor="port-title" className="block text-xs font-semibold text-slate-700 mb-1">
+                {tx(lang, 'Titre', 'Kombo ya musala', 'Title', 'Kichwa')}
+              </label>
               <input
+                id="port-title"
                 type="text"
                 required
                 value={portTitle}
-                onChange={(e) => setPortTitle(e.target.value)}
-                placeholder="Ex. Gestion de caisse Mobile Money"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
+                onChange={(e) => {
+                  setPortTitle(e.target.value);
+                  setFieldErrors((prev) => ({ ...prev, 'port-title': '' }));
+                }}
+                placeholder={tx(lang, 'Ex. Gestion de caisse Mobile Money', 'Ndakisa: Gestion ya Mobile Money', 'e.g. Mobile Money Cashier', 'Mfano: Usimamizi wa Mobile Money')}
+                className={fieldErrorClass(
+                  Boolean(fieldErrors['port-title']),
+                  'w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm'
+                )}
               />
+              <FieldErrorText message={fieldErrors['port-title']} />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Description / Preuve concrète</label>
+              <label htmlFor="port-detail" className="block text-xs font-semibold text-slate-700 mb-1">
+                {tx(lang, 'Description / Preuve concrète', 'Ndimbola / Elembo', 'Description / Concrete proof', 'Maelezo / Ushahidi halisi')}
+              </label>
               <textarea
+                id="port-detail"
                 rows={3}
                 required
                 value={portDetail}
-                onChange={(e) => setPortDetail(e.target.value)}
-                placeholder="Décrivez ce que vous savez faire ou ce que vous avez réalisé..."
-                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
+                onChange={(e) => {
+                  setPortDetail(e.target.value);
+                  setFieldErrors((prev) => ({ ...prev, 'port-detail': '' }));
+                }}
+                placeholder={tx(
+                  lang,
+                  'Décrivez ce que vous savez faire ou ce que vous avez réalisé...',
+                  'Limbola oyo oyebi kosala to oyo osala...',
+                  'Describe what you can do or what you have accomplished...',
+                  'Eleza unachoweza kufanya au ulichokamilisha...'
+                )}
+                className={fieldErrorClass(
+                  Boolean(fieldErrors['port-detail']),
+                  'w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm'
+                )}
               />
+              <FieldErrorText message={fieldErrors['port-detail']} />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Année ou Durée</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {tx(lang, 'Année ou Durée', 'Mbula to ntango', 'Year or Duration', 'Mwaka au Muda')}
+              </label>
               <input
                 type="text"
                 value={portYear}
                 onChange={(e) => setPortYear(e.target.value)}
-                placeholder="Ex. 2026 ou 6 mois"
+                placeholder={tx(lang, 'Ex. 2026 ou 6 mois', 'Ndakisa: 2026 to sanza 6', 'e.g. 2026 or 6 months', 'Mfano: 2026 au miezi 6')}
                 className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
               />
             </div>
 
             <button
               type="submit"
-              disabled={portLoading}
-              className="w-full min-h-[44px] rounded-xl bg-[#0A2A5E] text-white text-sm font-bold inline-flex items-center justify-center gap-2"
+              disabled={portLoading || isLocked('job-port-add')}
+              className="w-full min-h-[44px] rounded-xl bg-[#0A2A5E] disabled:opacity-60 text-white text-sm font-bold inline-flex items-center justify-center gap-2"
             >
-              <Plus className="w-4 h-4 text-[#00C2A8]" />
-              Ajouter à mon Portfolio
+              <BusyLabel
+                busy={portLoading || isLocked('job-port-add')}
+                label={tx(lang, 'Ajouter à mon Portfolio', 'Bakisa na Portfolio', 'Add to my Portfolio', 'Ongeza kwenye Wasifu')}
+                loadingText={tx(lang, 'Chargement...', 'Ezali kobakisa...', 'Loading...', 'Inapakia...')}
+                icon={<Plus className="w-4 h-4 text-[#00C2A8]" />}
+              />
             </button>
           </form>
 
           <div className="lg:col-span-3 space-y-3">
             <h2 className="font-display font-bold text-lg text-[#0A2A5E]">
-              Mon Portfolio — Skills to Jobs ({portfolioEntries.length})
+              {tx(lang, 'Mon Portfolio — Skills to Jobs', 'Portfolio na Ngai — Skills to Jobs', 'My Portfolio — Skills to Jobs', 'Wasifu Wangu — Skills to Jobs')} ({portfolioEntries.length})
             </h2>
             {portfolioEntries.length === 0 ? (
               <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
-                Ajoutez votre première compétence ou mission réalisée à gauche.
+                {tx(
+                  lang,
+                  'Ajoutez votre première compétence ou mission réalisée à gauche.',
+                  'Bakisa mayele to musala na yo ya liboso na loboko ya mwasi.',
+                  'Add your first skill or completed job on the left.',
+                  'Ongeza ujuzi wako wa kwanza au kazi iliyokamilika upande wa kushoto.'
+                )}
               </div>
             ) : (
               portfolioEntries.map((item) => (
@@ -458,9 +1150,10 @@ export const JobsView: React.FC<JobsViewProps> = ({
                   </div>
                   <button
                     type="button"
+                    disabled={isLocked(`job-port-del-${item.id}`)}
                     onClick={() => void handleDeletePortfolio(item.id)}
-                    aria-label="Supprimer cet élément"
-                    className="p-2 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 shrink-0"
+                    aria-label={tx(lang, 'Supprimer cet élément', 'Longola eloko oyo', 'Delete item', 'Futa kipengele hiki')}
+                    className="p-2 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-50 shrink-0"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -474,17 +1167,37 @@ export const JobsView: React.FC<JobsViewProps> = ({
       {/* SOUS-VUE 3 : PUBLIER UNE OFFRE (ENTREPRISE ABONNÉE ACTIVE) */}
       {subTab === 'publish' && (
         <div className="bg-white rounded-2xl border border-slate-200 p-6 max-w-3xl">
-          <h2 className="font-display font-bold text-xl text-[#0A2A5E]">Publier une Offre d’Emploi / Stage</h2>
+          <h2 className="font-display font-bold text-xl text-[#0A2A5E]">
+            {tx(lang, 'Publier une Offre d’Emploi / Stage', 'Kotia Offre ya Musala / Stage', 'Post a Job / Internship Offer', 'Tangaza Nafasi ya Kazi / Mafunzo')}
+          </h2>
           <p className="text-xs text-slate-500 mt-1">
-            Réservé aux entreprises ayant un abonnement actif (1 mois). Toute offre est vérifiée par l’Admin NAYOpro avant publication.
+            {tx(
+              lang,
+              'Réservé aux entreprises ayant un abonnement actif (1 mois). Toute offre est vérifiée par l’Admin NAYOpro avant publication.',
+              'Pona ba entreprises oyo efuti abonnement (sanza 1). Offre nyonso etalamaka na Admin NAYOpro.',
+              'Reserved for companies with an active 1-month subscription. All offers are reviewed by NAYOpro Admin.',
+              'Ni kwa kampuni zenye usajili hai (mwezi 1) pekee. Kila tangazo hukaguliwa na Msimamizi wa NAYOpro.'
+            )}
           </p>
 
           {!isActiveCompany && currentUser?.role !== 'ADMIN' ? (
             <div className="mt-5 p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
               <p className="text-sm font-semibold text-[#0A2A5E]">
                 {currentUser?.role === 'ENTREPRISE'
-                  ? `Votre entreprise est actuellement en statut : ${currentProvider?.subscriptionStatus || 'EN ATTENTE'}. Un abonnement actif est obligatoire pour publier.`
-                  : 'Connectez-vous ou créez un compte Entreprise avec abonnement actif pour publier des offres.'}
+                  ? tx(
+                      lang,
+                      `Votre entreprise est actuellement en statut : ${currentProvider?.subscriptionStatus || 'EN ATTENTE'}. Un abonnement actif est obligatoire pour publier.`,
+                      `Entreprise na yo ezali sikoyo : ${currentProvider?.subscriptionStatus || 'EN ATTENTE'}. Abonnement esengeli pona kotia offre.`,
+                      `Your company status is currently: ${currentProvider?.subscriptionStatus || 'PENDING'}. An active subscription is required to post.`,
+                      `Hali ya kampuni yako sasa ni: ${currentProvider?.subscriptionStatus || 'INASUBIRI'}. Usajili hai unahitajika ili kuchapisha.`
+                    )
+                  : tx(
+                      lang,
+                      'Connectez-vous ou créez un compte Entreprise avec abonnement actif pour publier des offres.',
+                      'Kota to sala compte Entreprise na abonnement actif pona kotia misala.',
+                      'Sign in or create a Company account with an active subscription to post job offers.',
+                      'Ingia au fungua akaunti ya Kampuni yenye usajili hai ili kutangaza nafasi za kazi.'
+                    )}
               </p>
               <div className="flex flex-wrap gap-3">
                 {currentUser?.role === 'ENTREPRISE' ? (
@@ -493,7 +1206,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
                     onClick={onGoToSubscription}
                     className="px-4 py-2.5 rounded-xl bg-[#00C2A8] text-[#0A2A5E] text-xs font-extrabold"
                   >
-                    Activer mon abonnement 1 Mois
+                    {tx(lang, 'Activer mon abonnement 1 Mois', 'Fungola abonnement 1 Mois', 'Activate 1-Month Subscription', 'Washa Usajili wa Mwezi 1')}
                   </button>
                 ) : (
                   <button
@@ -501,13 +1214,13 @@ export const JobsView: React.FC<JobsViewProps> = ({
                     onClick={onGoToProfile}
                     className="px-4 py-2.5 rounded-xl bg-[#0A2A5E] text-white text-xs font-bold"
                   >
-                    Créer / Connecter un compte Entreprise
+                    {tx(lang, 'Créer / Connecter un compte Entreprise', 'Sala / Kota compte Entreprise', 'Create / Sign In Company Account', 'Unda / Ingia Akaunti ya Kampuni')}
                   </button>
                 )}
               </div>
             </div>
           ) : (
-            <form onSubmit={handlePublishJob} className="mt-5 space-y-4">
+            <form noValidate onSubmit={handlePublishJob} className="mt-5 space-y-4">
               {jobStatusMsg && (
                 <div className="p-3.5 rounded-xl bg-[#00C2A8]/15 text-[#0A2A5E] text-xs font-bold">{jobStatusMsg}</div>
               )}
@@ -517,48 +1230,55 @@ export const JobsView: React.FC<JobsViewProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Titre du poste</label>
+                  <label htmlFor="job-pub-title" className="block text-xs font-semibold text-slate-700 mb-1">
+                    {tx(lang, 'Titre du poste', 'Kombo ya musala', 'Job title', 'Jina la nafasi')}
+                  </label>
                   <input
+                    id="job-pub-title"
                     type="text"
                     required
                     value={jobTitle}
-                    onChange={(e) => setJobTitle(e.target.value)}
-                    placeholder="Ex. Caissière, Stagiaire Comptable, Chauffeur"
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
+                    onChange={(e) => {
+                      setJobTitle(e.target.value);
+                      setFieldErrors((prev) => ({ ...prev, 'job-pub-title': '' }));
+                    }}
+                    placeholder={tx(lang, 'Ex. Caissière, Stagiaire Comptable, Chauffeur', 'Ndakisa: Caissière, Stagiaire, Chauffeur', 'e.g. Cashier, Accounting Intern, Driver', 'Mfano: Keshia, Mwanafunzi Uhasibu, Dereva')}
+                    className={fieldErrorClass(
+                      Boolean(fieldErrors['job-pub-title']),
+                      'w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm'
+                    )}
                   />
+                  <FieldErrorText message={fieldErrors['job-pub-title']} />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Type de contrat</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {tx(lang, 'Type de contrat', 'Lolenge ya contrat', 'Contract type', 'Aina ya mkataba')}
+                  </label>
                   <select
                     value={jobType}
                     onChange={(e) => setJobType(e.target.value as JobOfferType)}
                     className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white"
                   >
-                    <option value="Emploi CDI">Emploi CDI</option>
-                    <option value="CDD">CDD</option>
-                    <option value="Stage">Stage</option>
-                    <option value="Mission">Mission</option>
+                    <option value="Emploi CDI">{tx(lang, 'Emploi CDI', 'Musala ya libela (CDI)', 'Permanent Job (CDI)', 'Ajira ya Kudumu (CDI)')}</option>
+                    <option value="CDD">{tx(lang, 'CDD', 'Contrat ya ntango (CDD)', 'Fixed-term (CDD)', 'Mkataba wa Muda (CDD)')}</option>
+                    <option value="Stage">{tx(lang, 'Stage', 'Stage', 'Internship', 'Mafunzo')}</option>
+                    <option value="Mission">{tx(lang, 'Mission', 'Mission', 'Contract Mission', 'Kazi Maalum')}</option>
                   </select>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <DrcLocationFields
+                province={jobProvince}
+                commune={jobCommune}
+                onChangeProvince={setJobProvince}
+                onChangeCommune={setJobCommune}
+              />
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Commune</label>
-                  <select
-                    value={jobCommune}
-                    onChange={(e) => setJobCommune(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white"
-                  >
-                    {KINSHASA_COMMUNES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Domaine</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {tx(lang, 'Domaine', 'Secteur', 'Field', 'Sekta')}
+                  </label>
                   <input
                     type="text"
                     value={jobDomain}
@@ -567,7 +1287,9 @@ export const JobsView: React.FC<JobsViewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Salaire / Indemnité (CDF)</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {tx(lang, 'Salaire / Indemnité (CDF)', 'Lifuta (CDF)', 'Salary / Allowance (CDF)', 'Mshahara / Posho (CDF)')}
+                  </label>
                   <input
                     type="number"
                     min={0}
@@ -575,48 +1297,72 @@ export const JobsView: React.FC<JobsViewProps> = ({
                     onChange={(e) => {
                       setJobSalaryCdf(e.target.value);
                       const num = Number(e.target.value);
-                      if (num > 0) setJobSalary(`${num.toLocaleString('fr-FR')} CDF / mois`);
+                      if (num > 0) setJobSalary(`${num.toLocaleString('fr-FR')} CDF / ${tx(lang, 'mois', 'sanza', 'month', 'mwezi')}`);
                     }}
-                    placeholder="Ex. 250000"
+                    placeholder="250000"
                     className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-mono-num"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Description du poste</label>
+                <label htmlFor="job-pub-desc" className="block text-xs font-semibold text-slate-700 mb-1">
+                  {tx(lang, 'Description du poste', 'Ndimbola ya musala', 'Job description', 'Maelezo ya kazi')}
+                </label>
                 <textarea
+                  id="job-pub-desc"
                   rows={3}
                   required
                   value={jobDescription}
-                  onChange={(e) => setJobDescription(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
+                  onChange={(e) => {
+                    setJobDescription(e.target.value);
+                    setFieldErrors((prev) => ({ ...prev, 'job-pub-desc': '' }));
+                  }}
+                  className={fieldErrorClass(
+                    Boolean(fieldErrors['job-pub-desc']),
+                    'w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm'
+                  )}
                 />
+                <FieldErrorText message={fieldErrors['job-pub-desc']} />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="sm:col-span-1">
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Compétences (virgules)</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {tx(lang, 'Compétences (virgules)', 'Mayele (virgules)', 'Skills (comma separated)', 'Ujuzi (koma)')}
+                  </label>
                   <input
                     type="text"
                     value={jobSkills}
                     onChange={(e) => setJobSkills(e.target.value)}
-                    placeholder="Excel, Accueil, Permis B"
+                    placeholder={tx(lang, 'Excel, Accueil, Permis B', 'Excel, Boyambi, Permis B', 'Excel, Reception, Driver License', 'Excel, Mapokezi, Leseni B')}
                     className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Date limite</label>
+                  <label htmlFor="job-pub-deadline" className="block text-xs font-semibold text-slate-700 mb-1">
+                    {tx(lang, 'Date limite', 'Mokolo ya suka', 'Deadline', 'Tarehe ya mwisho')}
+                  </label>
                   <input
+                    id="job-pub-deadline"
                     type="date"
                     required
                     value={jobDeadline}
-                    onChange={(e) => setJobDeadline(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
+                    onChange={(e) => {
+                      setJobDeadline(e.target.value);
+                      setFieldErrors((prev) => ({ ...prev, 'job-pub-deadline': '' }));
+                    }}
+                    className={fieldErrorClass(
+                      Boolean(fieldErrors['job-pub-deadline']),
+                      'w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm'
+                    )}
                   />
+                  <FieldErrorText message={fieldErrors['job-pub-deadline']} />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Nombre de places</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {tx(lang, 'Nombre de places', 'Motango ya bisika', 'Number of positions', 'Idadi ya nafasi')}
+                  </label>
                   <input
                     type="number"
                     min={1}
@@ -630,9 +1376,14 @@ export const JobsView: React.FC<JobsViewProps> = ({
 
               <button
                 type="submit"
-                className="min-h-[46px] px-6 rounded-xl bg-[#0A2A5E] text-white text-sm font-bold hover:bg-[#0D3678]"
+                disabled={isLocked('job-pub-submit')}
+                className="min-h-[46px] px-6 rounded-xl bg-[#0A2A5E] text-white text-sm font-bold hover:bg-[#0D3678] disabled:opacity-60 inline-flex items-center justify-center"
               >
-                Publier une Offre d’Emploi / Stage
+                <BusyLabel
+                  busy={isLocked('job-pub-submit')}
+                  label={tx(lang, 'Publier une Offre d’Emploi / Stage', 'Kotia Offre ya Musala / Stage', 'Publish Job / Internship', 'Chapisha Tangazo la Kazi')}
+                  loadingText={tx(lang, 'Chargement...', 'Ezali kotia...', 'Loading...', 'Inapakia...')}
+                />
               </button>
             </form>
           )}
@@ -642,21 +1393,41 @@ export const JobsView: React.FC<JobsViewProps> = ({
       {/* BANDEAU CONTACT EMPLOI OBLIGATOIRE */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="text-xs text-slate-600">
-          <strong className="text-[#0A2A5E]">Assistance NAYOpro Emploi &amp; Stages :</strong> Besoin d’aide pour votre candidature ou votre recrutement à Kinshasa ?
+          <strong className="text-[#0A2A5E]">
+            {tx(lang, 'Assistance NAYOpro Emploi & Stages :', 'Lisungi NAYOpro Misala & Stages :', 'NAYOpro Jobs & Internships Support:', 'Msaada wa NAYOpro Ajira & Mafunzo:')}
+          </strong>{' '}
+          {tx(
+            lang,
+            'Besoin d’aide pour votre candidature ou votre recrutement à Kinshasa ?',
+            'Oza na posa ya lisungi pona candidature to kozwa bato ya musala na Kinshasa ?',
+            'Need help with your application or hiring in Kinshasa?',
+            'Unahitaji msaada kwa maombi yako au kuajiri Kinshasa?'
+          )}
         </div>
-        <div className="flex flex-wrap items-center gap-3 text-xs font-semibold">
-          <a href={`mailto:${BRAND_INFO.email}`} className="inline-flex items-center gap-1.5 text-[#0A2A5E] hover:underline">
-            <Mail className="w-4 h-4 text-[#00C2A8]" />
-            {BRAND_INFO.email}
+        <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+          <a
+            href={`tel:+${BRAND_INFO.phoneRaw}`}
+            onClick={() =>
+              void api.logCall({
+                targetName: 'Assistance NAYOpro Emploi',
+                service: 'Emploi & Stages',
+                sourceBlock: 'jobs',
+                callerName: currentUser?.name,
+              })
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0A2A5E] text-white font-bold"
+          >
+            <Phone className="w-3.5 h-3.5 text-[#00C2A8]" />
+            {t.callNormalBtn} {BRAND_INFO.phoneDisplay}
           </a>
           <a
-            href={buildWhatsAppLink("Bonjour NAYOpro, j'ai une question concernant Emploi & Stages.")}
+            href={buildWhatsAppLink(tr.jobs_whatsapp_help)}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 text-[#0A2A5E] hover:underline"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#00C2A8] text-[#0A2A5E] font-extrabold"
           >
-            <MessageCircle className="w-4 h-4 text-[#00C2A8]" />
-            {BRAND_INFO.phoneDisplay}
+            <MessageCircle className="w-3.5 h-3.5" />
+            {t.whatsappBtn} {BRAND_INFO.phoneDisplay}
           </a>
         </div>
       </div>
@@ -676,7 +1447,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
                 type="button"
                 onClick={() => setSelectedJob(null)}
                 className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center shrink-0"
-                aria-label="Fermer l'offre"
+                aria-label={tx(lang, 'Fermer', 'Kanga', 'Close', 'Funga')}
               >
                 <X className="w-5 h-5" />
               </button>
@@ -685,15 +1456,15 @@ export const JobsView: React.FC<JobsViewProps> = ({
             <div className="flex-1 overflow-y-auto p-5 space-y-5">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                  <p className="text-slate-500">Type</p>
-                  <p className="font-bold text-[#0A2A5E] mt-0.5">{selectedJob.type}</p>
+                  <p className="text-slate-500">{tx(lang, 'Type', 'Lolenge', 'Type', 'Aina')}</p>
+                  <p className="font-bold text-[#0A2A5E] mt-0.5">{formatJobType(selectedJob.type)}</p>
                 </div>
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                  <p className="text-slate-500">Commune</p>
+                  <p className="text-slate-500">{tx(lang, 'Commune', 'Commune', 'Area', 'Eneo')}</p>
                   <p className="font-bold text-[#0A2A5E] mt-0.5">{selectedJob.commune}</p>
                 </div>
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                  <p className="text-slate-500">Rémunération</p>
+                  <p className="text-slate-500">{tx(lang, 'Rémunération', 'Lifuta', 'Salary', 'Malipo')}</p>
                   {(() => {
                     const salCdf = selectedJob.salaryCdf ?? extractCdfFromLabel(selectedJob.salaryLabel);
                     return salCdf ? (
@@ -704,7 +1475,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
                   })()}
                 </div>
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                  <p className="text-slate-500">Places / Limite</p>
+                  <p className="text-slate-500">{tx(lang, 'Places / Limite', 'Bisika / Suka', 'Openings / Deadline', 'Nafasi / Mwisho')}</p>
                   <p className="font-bold text-[#0A2A5E] mt-0.5">
                     {selectedJob.positions} · {selectedJob.deadline}
                   </p>
@@ -712,110 +1483,177 @@ export const JobsView: React.FC<JobsViewProps> = ({
               </div>
 
               <div>
-                <h3 className="font-display font-bold text-sm text-[#0A2A5E] mb-1.5">Description du poste</h3>
+                <h3 className="font-display font-bold text-sm text-[#0A2A5E] mb-1.5">
+                  {tx(lang, 'Description du poste', 'Ndimbola ya musala', 'Job description', 'Maelezo ya kazi')}
+                </h3>
                 <p className="text-sm text-slate-700 leading-relaxed">{selectedJob.description}</p>
               </div>
 
               <div>
-                <h3 className="font-display font-bold text-sm text-[#0A2A5E] mb-1.5">Compétences demandées</h3>
+                <h3 className="font-display font-bold text-sm text-[#0A2A5E] mb-1.5">
+                  {tx(lang, 'Compétences demandées', 'Mayele esengeli', 'Required skills', 'Ujuzi unaohitajika')}
+                </h3>
                 <p className="text-sm text-slate-700">{selectedJob.skills.join(' · ')}</p>
               </div>
 
               {applySuccessMsg && (
-                <div className="p-4 rounded-2xl bg-[#00C2A8]/15 border border-[#00C2A8]/30 flex items-start gap-3">
-                  <CheckCircle2 className="w-5 h-5 text-[#0A2A5E] shrink-0 mt-0.5" />
-                  <p className="text-sm font-semibold text-[#0A2A5E]">{applySuccessMsg}</p>
+                <div className="space-y-3">
+                  <div className="p-4 rounded-2xl bg-[#00C2A8]/15 border border-[#00C2A8]/30 flex items-start gap-3">
+                    <CheckCircle2 className="w-5 h-5 text-[#0A2A5E] shrink-0 mt-0.5" />
+                    <p className="text-sm font-semibold text-[#0A2A5E]">{applySuccessMsg}</p>
+                  </div>
+                  {(applyJobMatricule || currentUser?.jobMatricule) && (
+                    <MatriculeCard
+                      matricule={applyJobMatricule || currentUser?.jobMatricule || ''}
+                      roleLabel={tx(lang, 'Postulant Emploi', 'Moluki Musala', 'Job Applicant', 'Mwombaji Kazi')}
+                      status={currentUser?.jobStatus || 'EN ATTENTE'}
+                      userName={fullName || currentUser?.name}
+                      compact
+                    />
+                  )}
                 </div>
               )}
 
               {showApplyForm && !applySuccessMsg && (
-                <form onSubmit={handleApplySubmit} className="space-y-3.5 pt-3 border-t border-slate-200">
-                  <h3 className="font-display font-bold text-base text-[#0A2A5E]">Formulaire de Candidature</h3>
+                <form noValidate onSubmit={handleApplySubmit} className="space-y-3.5 pt-3 border-t border-slate-200">
+                  <h3 className="font-display font-bold text-base text-[#0A2A5E]">
+                    {tx(lang, 'Formulaire de Candidature', 'Formulaire ya Candidature', 'Application Form', 'Fomu ya Maombi')}
+                  </h3>
                   {applyErrorMsg && (
                     <div className="p-3 rounded-xl bg-red-50 text-red-700 text-xs font-semibold">{applyErrorMsg}</div>
                   )}
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Nom complet</label>
+                      <label htmlFor="job-apply-fullname" className="block text-xs font-semibold text-slate-700 mb-1">
+                        {tx(lang, 'Nom complet', 'Kombo mobimba', 'Full name', 'Jina kamili')}
+                      </label>
                       <input
+                        id="job-apply-fullname"
                         type="text"
                         required
                         value={fullName}
-                        onChange={(e) => setFullName(e.target.value)}
-                        placeholder="Ex. Sarah Mbemba"
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                        onChange={(e) => {
+                          setFullName(e.target.value);
+                          setFieldErrors((prev) => ({ ...prev, 'job-apply-fullname': '' }));
+                        }}
+                        placeholder={tx(lang, 'Ex. Sarah Mbemba', 'Ndakisa: Sarah Mbemba', 'e.g. Sarah Mbemba', 'Mfano: Sarah Mbemba')}
+                        className={fieldErrorClass(
+                          Boolean(fieldErrors['job-apply-fullname']),
+                          'w-full rounded-xl border border-slate-300 px-3 py-2 text-sm'
+                        )}
                       />
+                      <FieldErrorText message={fieldErrors['job-apply-fullname']} />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Téléphone WhatsApp</label>
+                      <label htmlFor="job-apply-whatsapp" className="block text-xs font-semibold text-slate-700 mb-1">
+                        {tx(lang, 'Téléphone WhatsApp', 'Téléphone WhatsApp', 'WhatsApp phone', 'Simu ya WhatsApp')}
+                      </label>
                       <input
+                        id="job-apply-whatsapp"
                         type="tel"
                         required
                         value={whatsapp}
-                        onChange={(e) => setWhatsapp(e.target.value)}
+                        onChange={(e) => {
+                          setWhatsapp(e.target.value);
+                          setFieldErrors((prev) => ({ ...prev, 'job-apply-whatsapp': '' }));
+                        }}
                         placeholder="+243 ..."
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                        className={fieldErrorClass(
+                          Boolean(fieldErrors['job-apply-whatsapp']),
+                          'w-full rounded-xl border border-slate-300 px-3 py-2 text-sm'
+                        )}
                       />
+                      <FieldErrorText message={fieldErrors['job-apply-whatsapp']} />
                     </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Email</label>
+                      <label htmlFor="job-apply-email" className="block text-xs font-semibold text-slate-700 mb-1">
+                        {tx(lang, 'Email obligatoire *', 'Email esengeli *', 'Required Email *', 'Barua pepe *')}
+                      </label>
                       <input
+                        id="job-apply-email"
                         type="email"
                         required
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="nom@exemple.cd"
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                        value={candidateEmail}
+                        onChange={(e) => {
+                          setCandidateEmail(e.target.value);
+                          setFieldErrors((prev) => ({ ...prev, 'job-apply-email': '' }));
+                        }}
+                        placeholder={tx(lang, 'nom@exemple.com', 'kombo@ndakisa.com', 'name@example.com', 'jina@mfano.com')}
+                        className={fieldErrorClass(
+                          Boolean(fieldErrors['job-apply-email']),
+                          'w-full rounded-xl border border-slate-300 px-3 py-2 text-sm'
+                        )}
                       />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Commune</label>
-                      <select
-                        value={commune}
-                        onChange={(e) => setCommune(e.target.value)}
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
-                      >
-                        {KINSHASA_COMMUNES.map((c) => (
-                          <option key={c} value={c}>
-                            {c}
-                          </option>
-                        ))}
-                      </select>
+                      <FieldErrorText message={fieldErrors['job-apply-email']} />
                     </div>
                   </div>
 
+                  <DrcLocationFields
+                    province={province}
+                    commune={commune}
+                    onChangeProvince={setProvince}
+                    onChangeCommune={setCommune}
+                  />
+
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Vos compétences</label>
+                    <label htmlFor="job-apply-skills" className="block text-xs font-semibold text-slate-700 mb-1">
+                      {tx(lang, 'Vos compétences', 'Mayele na yo', 'Your skills', 'Ujuzi wako')}
+                    </label>
                     <input
+                      id="job-apply-skills"
                       type="text"
                       required
                       value={skills}
-                      onChange={(e) => setSkills(e.target.value)}
-                      placeholder="Ex. Excel, Caisse, Permis B, Développement Web..."
-                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                      onChange={(e) => {
+                        setSkills(e.target.value);
+                        setFieldErrors((prev) => ({ ...prev, 'job-apply-skills': '' }));
+                      }}
+                      placeholder={tx(lang, 'Excel, Caisse, Permis B...', 'Excel, Kesi, Permis B...', 'Excel, Cashier, Driver License...', 'Excel, Keshia, Leseni B...')}
+                      className={fieldErrorClass(
+                        Boolean(fieldErrors['job-apply-skills']),
+                        'w-full rounded-xl border border-slate-300 px-3 py-2 text-sm'
+                      )}
                     />
+                    <FieldErrorText message={fieldErrors['job-apply-skills']} />
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Présentation rapide</label>
+                    <label htmlFor="job-apply-presentation" className="block text-xs font-semibold text-slate-700 mb-1">
+                      {tx(lang, 'Présentation rapide', 'Bolakisi ya mokuse', 'Short introduction', 'Utambulisho mfupi')}
+                    </label>
                     <textarea
+                      id="job-apply-presentation"
                       rows={3}
                       required
                       value={presentation}
-                      onChange={(e) => setPresentation(e.target.value)}
-                      placeholder="Expliquez votre motivation et votre expérience..."
-                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                      onChange={(e) => {
+                        setPresentation(e.target.value);
+                        setFieldErrors((prev) => ({ ...prev, 'job-apply-presentation': '' }));
+                      }}
+                      placeholder={tx(
+                        lang,
+                        'Expliquez votre motivation et votre expérience...',
+                        'Limbola posa na yo mpe boyebi na yo...',
+                        'Explain your motivation and experience...',
+                        'Eleza motisha na uzoefu wako...'
+                      )}
+                      className={fieldErrorClass(
+                        Boolean(fieldErrors['job-apply-presentation']),
+                        'w-full rounded-xl border border-slate-300 px-3 py-2 text-sm'
+                      )}
                     />
+                    <FieldErrorText message={fieldErrors['job-apply-presentation']} />
                   </div>
 
                   <div>
                     <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-300 text-xs font-bold text-[#0A2A5E] bg-slate-50 hover:bg-slate-100 cursor-pointer">
                       <Upload className="w-4 h-4 text-[#00C2A8]" />
-                      <span>{cvFileName ? `CV joint : ${cvFileName}` : 'Joindre mon CV PDF / Photo'}</span>
+                      <span>
+                        {cvFileName
+                          ? `CV : ${cvFileName}`
+                          : tx(lang, 'Joindre mon CV PDF / Photo', 'Tia CV PDF / Photo', 'Attach my CV PDF / Image', 'Ambatanisha CV PDF / Picha')}
+                      </span>
                       <input
                         type="file"
                         accept=".pdf,image/png,image/jpeg,image/webp"
@@ -827,24 +1665,43 @@ export const JobsView: React.FC<JobsViewProps> = ({
 
                   <button
                     type="submit"
-                    disabled={applySubmitting}
-                    className="w-full min-h-[46px] rounded-xl bg-[#00C2A8] text-[#0A2A5E] text-sm font-extrabold hover:bg-[#00d4b7]"
+                    disabled={applySubmitting || isLocked('job-apply-submit')}
+                    className="w-full min-h-[46px] rounded-xl bg-[#00C2A8] text-[#0A2A5E] text-sm font-extrabold hover:bg-[#00d4b7] disabled:opacity-60 inline-flex items-center justify-center"
                   >
-                    {applySubmitting ? 'Envoi en cours...' : 'Envoyer ma candidature'}
+                    <BusyLabel
+                      busy={applySubmitting || isLocked('job-apply-submit')}
+                      label={tx(lang, 'Envoyer ma candidature', 'Tinda candidature na ngai', 'Submit my application', 'Tuma maombi yangu')}
+                      loadingText={tx(lang, 'Chargement...', 'Ezali kotindama...', 'Loading...', 'Inapakia...')}
+                    />
                   </button>
                 </form>
               )}
             </div>
 
             {!showApplyForm && !applySuccessMsg && (
-              <div className="p-4 border-t border-slate-200 bg-slate-50">
+              <div className="p-4 border-t border-slate-200 bg-slate-50 flex flex-wrap gap-2">
+                <a
+                  href={`tel:+${BRAND_INFO.phoneRaw}`}
+                  onClick={() =>
+                    void api.logCall({
+                      targetName: selectedJob.companyName,
+                      service: selectedJob.title,
+                      sourceBlock: 'jobs_modal',
+                      callerName: currentUser?.name,
+                    })
+                  }
+                  className="min-h-[46px] px-4 rounded-xl bg-slate-900 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 hover:bg-slate-800"
+                >
+                  <Phone className="w-4 h-4 text-[#00C2A8]" />
+                  {t.callNormalBtn}
+                </a>
                 <button
                   type="button"
                   onClick={() => setShowApplyForm(true)}
-                  className="w-full min-h-[46px] rounded-xl bg-[#0A2A5E] text-white text-sm font-bold flex items-center justify-center gap-2 hover:bg-[#0D3678]"
+                  className="flex-1 min-h-[46px] rounded-xl bg-[#0A2A5E] text-white text-sm font-bold flex items-center justify-center gap-2 hover:bg-[#0D3678]"
                 >
                   <FileText className="w-4 h-4 text-[#00C2A8]" />
-                  Postuler Maintenant
+                  {tx(lang, 'Postuler Maintenant', 'Postuler Sikoyo', 'Apply Now', 'Omba Sasa')}
                 </button>
               </div>
             )}

@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useState } from 'react';
 import type { CurrencyCode, ExchangeRates } from '../types.ts';
+import { useLanguage, tx } from './i18n.tsx';
 import {
   DEFAULT_EXCHANGE_RATES,
   convertFromCdf,
@@ -9,8 +10,6 @@ import {
 } from './currencyMath.ts';
 
 export * from './currencyMath.ts';
-
-const STORAGE_KEY = 'nayopro_selected_currency';
 
 interface CurrencyContextValue {
   currency: CurrencyCode;
@@ -34,32 +33,11 @@ export const CurrencyProvider: React.FC<{
   rates: ExchangeRates;
   children: React.ReactNode;
 }> = ({ rates, children }) => {
-  const [currency, setCurrencyState] = useState<CurrencyCode>(() => {
-    try {
-      const saved = window.localStorage.getItem(STORAGE_KEY);
-      if (saved === 'CDF' || saved === 'USD' || saved === 'EUR') return saved;
-    } catch {
-      // Ignore storage access restriction
-    }
-    return 'CDF';
-  });
+  const [currency, setCurrencyState] = useState<CurrencyCode>('CDF');
 
   const setCurrency = (next: CurrencyCode) => {
     setCurrencyState(next);
-    try {
-      window.localStorage.setItem(STORAGE_KEY, next);
-    } catch {
-      // Ignore storage access restriction
-    }
   };
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, currency);
-    } catch {
-      // Ignore storage access restriction
-    }
-  }, [currency]);
 
   const value: CurrencyContextValue = {
     currency,
@@ -81,6 +59,7 @@ export const CurrencySelector: React.FC<{
   compact?: boolean;
   dark?: boolean;
 }> = ({ compact = false, dark = false }) => {
+  const { lang } = useLanguage();
   const { currency, setCurrency } = useCurrency();
   const options: { code: CurrencyCode; label: string }[] = [
     { code: 'CDF', label: 'CDF' },
@@ -91,7 +70,7 @@ export const CurrencySelector: React.FC<{
   return (
     <div
       role="group"
-      aria-label="Sélecteur de devise CDF, Dollar, Euro"
+      aria-label={tx(lang, 'Sélecteur de devise CDF, Dollar, Euro', 'Kopona mbongo CDF, Dollar, Euro', 'Currency selector CDF, Dollar, Euro', 'Chagua sarafu CDF, Dola, Euro')}
       className={`inline-flex items-center rounded-xl p-0.5 border shrink-0 ${
         dark
           ? 'bg-white/10 border-white/20'
@@ -157,21 +136,30 @@ export const MultiPrice: React.FC<{
 
   if (inline) {
     return (
-      <span className={`font-mono-num inline-flex flex-wrap items-center gap-1 ${className}`}>
-        <span className={`font-extrabold ${primarySizeClass} ${inverted ? 'text-[#FFC107]' : 'text-[#0A2A5E]'}`}>
-          {primary}
-          {suffix ? ` ${suffix}` : ''}
-        </span>
-        <span className={`text-[11px] ${inverted ? 'text-slate-200' : 'text-slate-500'}`}>
-          ({parts.map((p, idx) => (
-            <React.Fragment key={p.code}>
-              {idx > 0 && ' / '}
-              <span className={p.code === currency ? (inverted ? 'font-bold text-white' : 'font-bold text-[#00C2A8]') : ''}>
-                {p.text}
-              </span>
-            </React.Fragment>
-          ))})
-        </span>
+      <span
+        className={`font-mono-num inline-flex flex-wrap items-center gap-1 font-bold ${primarySizeClass} ${
+          inverted ? 'text-white' : 'text-[#0A2A5E]'
+        } ${className}`}
+      >
+        {parts.map((p, idx) => (
+          <React.Fragment key={p.code}>
+            {idx > 0 && <span className="text-slate-400 font-normal">/</span>}
+            <span
+              className={
+                p.code === currency
+                  ? inverted
+                    ? 'font-extrabold text-[#FFC107]'
+                    : 'font-extrabold text-[#0A2A5E]'
+                  : inverted
+                    ? 'text-slate-200 font-semibold'
+                    : 'text-slate-600 font-semibold'
+              }
+            >
+              {p.text}
+            </span>
+          </React.Fragment>
+        ))}
+        {suffix ? <span className="text-[11px] font-semibold">{suffix}</span> : null}
       </span>
     );
   }
