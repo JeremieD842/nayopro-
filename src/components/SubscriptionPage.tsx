@@ -65,6 +65,7 @@ interface SubscriptionPageProps {
   paymentNumbers?: PaymentNumberEntry[];
   onProofSubmitted: (updatedProvider: ExpertProfile) => void;
   onGoToProfile: () => void;
+  globalMessage?: { title: string; subtitle: string; enabled: boolean };
 }
 
 const SEVEN_DAYS_MS = 7 * 86400 * 1000;
@@ -97,6 +98,7 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
   paymentNumbers,
   onProofSubmitted,
   onGoToProfile,
+  globalMessage,
 }) => {
   const { lang, setLang } = useLanguage();
   const { rates } = useCurrency();
@@ -264,9 +266,9 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
       if (duplicateHash) {
         const dupMsg = tx(
           lang,
-          'FACTURE DÉJÀ UTILISÉE : Cette capture a déjà été soumise sur NAYOpro.',
-          'FAKTIRE ESALELAMI KALA : Fɔtɔ oyo etindamaki kala na NAYOpro.',
-          'RECEIPT ALREADY USED: This screenshot was already submitted on NAYOpro.'
+          'FACTURE DÉJÀ UTILISÉE : Cette capture a déjà été soumise sur NAYOPRO.',
+          'FAKTIRE ESALELAMI KALA : Fɔtɔ oyo etindamaki kala na NAYOPRO.',
+          'RECEIPT ALREADY USED: This screenshot was already submitted on NAYOPRO.'
         );
         setErrorMsg(dupMsg);
         setProofImageName('');
@@ -568,9 +570,9 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
     if (!recipientMatchRes.ok) {
       const fraudMsg = tx(
         lang,
-        'PAIEMENT ENVOYÉ AU MAUVAIS NUMÉRO : Vous devez envoyer les fonds uniquement au numéro officiel NAYOpro.',
-        'LIFUTI ETINDAMI NA NIMERO YA MABE : Tinda mbongo KAKA na nimero ya Leta ya NAYOpro.',
-        'PAYMENT SENT TO WRONG NUMBER: Send funds strictly to the official NAYOpro number.'
+        'PAIEMENT ENVOYÉ AU MAUVAIS NUMÉRO : Vous devez envoyer les fonds uniquement au numéro officiel NAYOPRO.',
+        'LIFUTI ETINDAMI NA NIMERO YA MABE : Tinda mbongo KAKA na nimero ya Leta ya NAYOPRO.',
+        'PAYMENT SENT TO WRONG NUMBER: Send funds strictly to the official NAYOPRO number.'
       );
       setErrorMsg(fraudMsg);
       void createBlockedAttemptOnline({
@@ -643,7 +645,7 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
             id: aboId,
             userId: currentUser?.id || '',
             providerId: currentProvider?.id || currentUser?.id || '',
-            providerName: currentProvider?.name || currentUser?.name || 'Membre NAYOpro',
+            providerName: currentProvider?.name || currentUser?.name || 'Membre NAYOPRO',
             accountType: currentUser?.role === 'ENTREPRISE' ? 'ENTREPRISE' : 'PRESTATAIRE',
             accountCategory: effAccountCategory,
             categoryCode: selectedCategoryCode,
@@ -834,17 +836,19 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
     >
       {/* Header Banner */}
       <div className="bg-[#071A3E] text-white rounded-3xl p-6 sm:p-8 space-y-3 shadow-lg border border-[#00C2A8]/30">
-        <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-[#FFC107] text-[#071A3E] text-xs font-extrabold">
-          <BadgeCheck className="w-4 h-4 shrink-0" />
-          <span>
-            {tx(
-              lang,
-              'Inscription gratuite - Abonnement payant à partir de Janvier',
-              'Bokomi ofele - Abonnement ya kofuta ekobanda na Janvier',
-              'Free registration - Paid subscription starts in January'
-            )}
-          </span>
-        </div>
+        {globalMessage?.enabled !== false && (
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-[#FFC107] text-[#071A3E] text-xs font-extrabold">
+            <BadgeCheck className="w-4 h-4 shrink-0" />
+            <span>
+              {tx(
+                lang,
+                globalMessage?.subtitle || 'Inscription gratuite - Abonnement payant à partir de Janvier',
+                globalMessage?.subtitle || 'Bokomi ofele - Abonnement ya kofuta ekobanda na Janvier',
+                globalMessage?.subtitle || 'Free registration - Paid subscription starts in January'
+              )}
+            </span>
+          </div>
+        )}
 
         <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-white">
           {tx(
@@ -859,7 +863,7 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
           {tx(
             lang,
             'Paiement en Francs Congolais uniquement. Choisissez votre catégorie de durée (A = 1 Semaine, B = 15 Jours, C = 1 Mois), envoyez les fonds sur nos numéros officiels, et téléversez votre capture SMS.',
-            'Lifuti na Franc Congolais kaka. Pona catégorie ya mikolo (A = Poso 1, B = Mikolo 15, C = Sanza 1), tinda mbongo na ba nimero ya Leta ya NAYOpro, mpe kotisa fɔtɔ ya SMS.',
+            'Lifuti na Franc Congolais kaka. Pona catégorie ya mikolo (A = Poso 1, B = Mikolo 15, C = Sanza 1), tinda mbongo na ba nimero ya Leta ya NAYOPRO, mpe kotisa fɔtɔ ya SMS.',
             'Payment in Congolese Francs only. Select your duration category (A = 1 Week, B = 15 Days, C = 1 Month), send funds to our official numbers, and upload your SMS screenshot.'
           )}
         </p>
@@ -901,7 +905,7 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
               </span>
               <a
                 href={buildWhatsAppLink(
-                  `Bonjour Administrateur NAYOpro, je souhaite renouveler mon abonnement ${exactStatusInfo.catLabel} pour mon profil ${currentProvider?.name}. Mon Matricule : ${currentProvider?.matricule}.`
+                  `Bonjour Administrateur NAYOPRO, je souhaite renouveler mon abonnement ${exactStatusInfo.catLabel} pour mon profil ${currentProvider?.name}. Mon Matricule : ${currentProvider?.matricule}.`
                 )}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -941,9 +945,9 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
             <h2 className="font-display font-extrabold text-base text-[#071A3E] dark:text-white uppercase tracking-wider">
               {tx(
                 lang,
-                'Numéros Officiels de Paiement NAYOpro',
-                'Ba Nimero ya Leta ya NAYOpro',
-                'Official NAYOpro Payment Numbers'
+                'Numéros Officiels de Paiement NAYOPRO',
+                'Ba Nimero ya Leta ya NAYOPRO',
+                'Official NAYOPRO Payment Numbers'
               )}
             </h2>
           </div>
@@ -1147,7 +1151,7 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
               <div className="flex flex-wrap gap-3 pt-2">
                 <a
                   href={buildWhatsAppLink(
-                    `Bonjour Administrateur NAYOpro, j'ai soumis ma capture de paiement pour mon profil ${currentProvider?.name}. Matricule : ${currentProvider?.matricule || currentUser?.matricule}. Catégorie : ${selectedCategoryCode} (${catMeta.shortCode} - ${formatSpaced(expectedAmountCdf)} CDF). Merci de valider.`
+                    `Bonjour Administrateur NAYOPRO, j'ai soumis ma capture de paiement pour mon profil ${currentProvider?.name}. Matricule : ${currentProvider?.matricule || currentUser?.matricule}. Catégorie : ${selectedCategoryCode} (${catMeta.shortCode} - ${formatSpaced(expectedAmountCdf)} CDF). Merci de valider.`
                   )}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -1326,7 +1330,7 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label htmlFor="sub-recipient-phone" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Numéro du destinataire NAYOpro officiel *
+                    Numéro du destinataire NAYOPRO officiel *
                   </label>
                   <input
                     id="sub-recipient-phone"
@@ -1654,11 +1658,11 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
         </div>
       )}
 
-      {/* Support NAYOpro */}
+      {/* Support NAYOPRO */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 text-xs">
         <span className="text-slate-600 dark:text-slate-300 flex items-center gap-1.5 font-medium">
           <Clock className="w-4 h-4 text-[#00C2A8]" />
-          Assistance & Validation NAYOpro ({BRAND_INFO.founder}) :
+          Assistance & Validation NAYOPRO ({BRAND_INFO.founder}) :
         </span>
         <div className="flex flex-wrap items-center gap-4 font-semibold text-[#071A3E] dark:text-white">
           <a href={`mailto:${BRAND_INFO.email}`} className="inline-flex items-center gap-1.5 hover:underline">

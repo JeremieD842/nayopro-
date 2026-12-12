@@ -6,11 +6,13 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import {
   ADMIN_SUPPORT_PHONE,
+  CLIENT_PREVIEW_USER_ID,
   FOUNDER_ADMIN_EMAIL,
   addAdminLog,
   computeAdminDailySeries,
   computePlatformStats,
   computeSecurityAlerts,
+  createIsolatedPreviewState,
   detectSuspectWords,
   encryptSecretCode,
   ensureAdminAccount,
@@ -21,9 +23,11 @@ import {
   getMachineryExpiryAlerts,
   getPartnerExpiryAlerts,
   hashPassword,
+  isInPreviewStore,
   recordTraceability,
   resolveBillboardAds,
   restoreDatabaseFromBackup,
+  runInPreviewStore,
   runInactivityCleanup,
   sanitizePublicEspacePost,
   sanitizePublicMaterial,
@@ -35,6 +39,7 @@ import {
   verifyPassword,
   type DatabaseState,
   type MatriculePrefix,
+  type StoredUser,
 } from './server/store.ts';
 import type {
   AccountCategory,
@@ -44,9 +49,15 @@ import type {
   AdMediaType,
   AdPlanDays,
   AdPosition,
+  AdminNotificationChannelStatus,
+  AdminNotificationChannelsConfig,
+  AdminNotificationItem,
+  AdminNotificationTargetMenu,
+  AdminNotificationType,
   BillboardAd,
   BlockedAttemptRecord,
   CategoryPriceMatrix,
+  ContactMessageRecord,
   ConversationMessage,
   ConversationThread,
   CurrencyCode,
@@ -225,13 +236,26 @@ const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toSt
 const TOKEN_TTL_MS = 1000 * 60 * 60 * 12; // 12 heures
 
 const ADMIN_IDLE_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes d'inactivité Admin
+const CLIENT_PREVIEW_TTL_MS = 60 * 60 * 1000; // 1 heure d'aperçu Client isolé
 const adminSessionActivity = new Map<string, number>();
+
+interface ClientPreviewSandboxRecord {
+  jti: string;
+  adminUserId: string;
+  adminSessionVersion: number;
+  state: DatabaseState;
+  createdAt: number;
+  expiresAt: number;
+}
+const clientPreviewSandboxes = new Map<string, ClientPreviewSandboxRecord>();
 
 interface TokenPayload {
   sub: string;
   role: UserRole;
   exp: number;
   jti?: string;
+  v?: number;
+  isClientPreview?: boolean;
 }
 
 interface AuthenticatedRequest extends Request {
@@ -239,19 +263,77 @@ interface AuthenticatedRequest extends Request {
     id: string;
     role: UserRole;
     jti?: string;
+    isClientPreview?: boolean;
   };
 }
 
-function signSessionToken(userId: string, role: UserRole): string {
-  const jti = crypto.randomBytes(12).toString('hex');
-  if (role === 'ADMIN') {
+function getUserSessionVersion(user?: StoredUser | null): number {
+  const raw = user?.sessionVersion;
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : 1;
+}
+
+function invalidateUserSessions(user: StoredUser, previousJti?: string): void {
+  user.sessionVersion = getUserSessionVersion(user) + 1;
+  if (previousJti) {
+    adminSessionActivity.delete(previousJti);
+  }
+  if (user.role === 'ADMIN') {
+    for (const [sandboxKey, entry] of clientPreviewSandboxes.entries()) {
+      if (entry.adminUserId === user.id) {
+        clientPreviewSandboxes.delete(sandboxKey);
+      }
+    }
+  }
+}
+
+function pruneExpiredPreviewSandboxes(now = Date.now()): void {
+  for (const [key, entry] of clientPreviewSandboxes.entries()) {
+    if (now > entry.expiresAt) {
+      clientPreviewSandboxes.delete(key);
+    }
+  }
+}
+
+function resolvePreviewSandbox(payload: TokenPayload): DatabaseState | null {
+  if (!payload.isClientPreview || payload.role !== 'CLIENT' || payload.sub !== CLIENT_PREVIEW_USER_ID || !payload.jti) {
+    return null;
+  }
+  const entry = clientPreviewSandboxes.get(payload.jti);
+  if (!entry || Date.now() > entry.expiresAt) {
+    clientPreviewSandboxes.delete(payload.jti);
+    return null;
+  }
+  const realDb = getDb();
+  const adminUser = realDb.users.find((u) => u.id === entry.adminUserId && u.role === 'ADMIN' && !u.suspended);
+  if (
+    !adminUser ||
+    getUserSessionVersion(adminUser) !== entry.adminSessionVersion ||
+    (payload.v ?? 1) !== entry.adminSessionVersion
+  ) {
+    clientPreviewSandboxes.delete(payload.jti);
+    return null;
+  }
+  return entry.state;
+}
+
+function signSessionToken(
+  userId: string,
+  role: UserRole,
+  sessionVersion = 1,
+  options?: { isClientPreview?: boolean; ttlMs?: number; jti?: string }
+): string {
+  const jti = options?.jti || crypto.randomBytes(12).toString('hex');
+  const isClientPreview = Boolean(options?.isClientPreview);
+  if (role === 'ADMIN' && !isClientPreview) {
     adminSessionActivity.set(jti, Date.now());
   }
   const payload: TokenPayload = {
     sub: userId,
     role,
-    exp: Date.now() + TOKEN_TTL_MS,
+    exp: Date.now() + (options?.ttlMs ?? TOKEN_TTL_MS),
     jti,
+    v: sessionVersion,
+    ...(isClientPreview ? { isClientPreview: true } : {}),
   };
   const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const signature = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
@@ -277,24 +359,65 @@ function verifySessionToken(token: string): TokenPayload | null {
   }
 }
 
-// Limitation des tentatives de connexion (Rate Limiting anti brute-force)
+// Limitation des tentatives de connexion (Rate Limiting anti brute-force & anti-abus)
 interface RateBucket {
   count: number;
   resetAt: number;
 }
 const authFailureBuckets = new Map<string, RateBucket>();
 const apiRequestBuckets = new Map<string, RateBucket>();
+const publicActionBuckets = new Map<string, RateBucket>();
 const AUTH_MAX_FAILURES = 5;
 const AUTH_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 const API_MAX_REQUESTS = 180;
 const API_WINDOW_MS = 60 * 1000; // 1 minute
+const MAX_RATE_BUCKET_ENTRIES = 10_000;
+
+function pruneRateBuckets(map: Map<string, RateBucket>, now: number): void {
+  if (map.size <= MAX_RATE_BUCKET_ENTRIES) return;
+  for (const [k, v] of map.entries()) {
+    if (now > v.resetAt || map.size > MAX_RATE_BUCKET_ENTRIES) {
+      map.delete(k);
+    }
+    if (map.size <= Math.floor(MAX_RATE_BUCKET_ENTRIES * 0.8)) break;
+  }
+}
+
+function normalizeIpAddress(rawIp: string | undefined): string {
+  if (!rawIp) return 'unknown';
+  const trimmed = rawIp.trim();
+  if (!trimmed) return 'unknown';
+  return trimmed.startsWith('::ffff:') ? trimmed.slice(7) : trimmed;
+}
 
 function getClientIp(req: Request): string {
-  const fwd = req.headers['x-forwarded-for'];
-  if (typeof fwd === 'string' && fwd.length > 0) {
-    return fwd.split(',')[0].trim();
+  return normalizeIpAddress(req.ip || req.socket.remoteAddress);
+}
+
+function getClientFingerprint(req: Request, userId?: string): string {
+  const ip = getClientIp(req);
+  const ua = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : '';
+  const uaHash = crypto.createHash('sha256').update(ua).digest('hex').slice(0, 16);
+  return userId ? `${ip}_${uaHash}_${userId}` : `${ip}_${uaHash}`;
+}
+
+function checkPublicActionRateLimit(
+  key: string,
+  maxRequests: number,
+  windowMs: number
+): { allowed: boolean; retryAfterSec: number } {
+  const now = Date.now();
+  pruneRateBuckets(publicActionBuckets, now);
+  const bucket = publicActionBuckets.get(key);
+  if (!bucket || now > bucket.resetAt) {
+    publicActionBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return { allowed: true, retryAfterSec: 0 };
   }
-  return req.socket.remoteAddress || 'unknown';
+  if (bucket.count >= maxRequests) {
+    return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)) };
+  }
+  bucket.count += 1;
+  return { allowed: true, retryAfterSec: 0 };
 }
 
 function checkAuthRateLimit(key: string): { allowed: boolean; retryAfterSec: number } {
@@ -311,6 +434,7 @@ function checkAuthRateLimit(key: string): { allowed: boolean; retryAfterSec: num
 
 function recordAuthFailure(key: string): void {
   const now = Date.now();
+  pruneRateBuckets(authFailureBuckets, now);
   const bucket = authFailureBuckets.get(key);
   if (!bucket || now > bucket.resetAt) {
     authFailureBuckets.set(key, { count: 1, resetAt: now + AUTH_WINDOW_MS });
@@ -330,6 +454,7 @@ function apiRateLimiter(req: Request, res: Response, next: NextFunction): void {
   }
   const ip = getClientIp(req);
   const now = Date.now();
+  pruneRateBuckets(apiRequestBuckets, now);
   const bucket = apiRequestBuckets.get(ip);
   if (!bucket || now > bucket.resetAt) {
     apiRequestBuckets.set(ip, { count: 1, resetAt: now + API_WINDOW_MS });
@@ -342,6 +467,40 @@ function apiRateLimiter(req: Request, res: Response, next: NextFunction): void {
   }
   bucket.count += 1;
   next();
+}
+
+function resolveTrustedPublicOrigin(req: Request): string {
+  const configuredAppUrl = process.env.APP_URL?.trim();
+  if (configuredAppUrl && /^https?:\/\/[^\s<>"']+$/i.test(configuredAppUrl)) {
+    return configuredAppUrl.replace(/\/+$/, '');
+  }
+  const rawHost = String((req.headers['x-forwarded-host'] as string | undefined) || req.headers.host || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (!/^[a-z0-9.-]+(:\d+)?$/.test(rawHost)) {
+    return '';
+  }
+  const hostnameOnly = rawHost.split(':')[0];
+  const extraHost = process.env.APP_HOST?.trim().toLowerCase();
+  const isTrustedHost =
+    hostnameOnly === 'localhost' ||
+    hostnameOnly === '127.0.0.1' ||
+    hostnameOnly === 'nayo.pro' ||
+    hostnameOnly.endsWith('.nayo.pro') ||
+    hostnameOnly === 'nayopro.pro' ||
+    hostnameOnly.endsWith('.nayopro.pro') ||
+    hostnameOnly.endsWith('.run.app') ||
+    Boolean(extraHost && hostnameOnly === extraHost);
+  if (!isTrustedHost) {
+    return '';
+  }
+  const protoHeader = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const proto = protoHeader === 'http' && (hostnameOnly === 'localhost' || hostnameOnly === '127.0.0.1') ? 'http' : 'https';
+  return `${proto}://${rawHost}`;
 }
 
 function sanitizeText(val: unknown, maxLen = 400): string {
@@ -418,7 +577,41 @@ function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunctio
     res.status(401).json({ error: 'Session expirée ou invalide. Veuillez vous reconnecter.' });
     return;
   }
-  if (payload.role === 'ADMIN') {
+  if (payload.isClientPreview) {
+    const previewState = resolvePreviewSandbox(payload);
+    if (!previewState) {
+      res.status(401).json({ error: 'Session Aperçu Client expirée ou révoquée.' });
+      return;
+    }
+    const previewUser = previewState.users.find((u) => u.id === CLIENT_PREVIEW_USER_ID && !u.suspended);
+    if (!previewUser) {
+      res.status(401).json({ error: 'Compte Aperçu Client introuvable.' });
+      return;
+    }
+    previewUser.lastActiveAt = new Date().toISOString();
+    req.authUser = { id: previewUser.id, role: 'CLIENT', jti: payload.jti, isClientPreview: true };
+    runInPreviewStore(previewState, () => next());
+    return;
+  }
+  const db = getDb();
+  const user = db.users.find((u) => u.id === payload.sub);
+  if (!user) {
+    res.status(401).json({ error: 'Session invalide ou expirée. Veuillez vous reconnecter.' });
+    return;
+  }
+  if (user.suspended) {
+    res.status(403).json({
+      error: 'Compte Bloqué - Tentative de fraude',
+      code: 'ACCOUNT_BLOCKED_FRAUD',
+    });
+    return;
+  }
+  if ((payload.v ?? 1) !== getUserSessionVersion(user)) {
+    if (payload.jti) adminSessionActivity.delete(payload.jti);
+    res.status(401).json({ error: 'Session révoquée ou expirée. Veuillez vous reconnecter.' });
+    return;
+  }
+  if (payload.role === 'ADMIN' && user.role === 'ADMIN') {
     const lastActivity = payload.jti ? adminSessionActivity.get(payload.jti) : undefined;
     if (!lastActivity || Date.now() - lastActivity > ADMIN_IDLE_TIMEOUT_MS) {
       if (payload.jti) adminSessionActivity.delete(payload.jti);
@@ -426,15 +619,6 @@ function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunctio
       return;
     }
     adminSessionActivity.set(payload.jti!, Date.now());
-  }
-  const db = getDb();
-  const user = db.users.find((u) => u.id === payload.sub);
-  if (!user || user.suspended) {
-    res.status(403).json({
-      error: 'Compte Bloqué - Tentative de fraude',
-      code: 'ACCOUNT_BLOCKED_FRAUD',
-    });
-    return;
   }
   user.lastActiveAt = new Date().toISOString();
   user.warned55At = null;
@@ -448,7 +632,15 @@ function requireRole(...roles: UserRole[]) {
       res.status(403).json({ error: 'Accès refusé pour votre rôle.' });
       return;
     }
+    if (req.authUser.isClientPreview && (!roles.includes('CLIENT') || roles.includes('ADMIN'))) {
+      res.status(403).json({ error: 'Action désactivée en mode Aperçu Client.' });
+      return;
+    }
     if (roles.length === 1 && roles[0] === 'ADMIN') {
+      if (req.authUser.isClientPreview) {
+        res.status(403).json({ error: 'Accès réservé uniquement au Fondateur NAYOpro.' });
+        return;
+      }
       const db = getDb();
       const effectiveEmail = getEffectiveFounderEmail(db);
       const adminUser = db.users.find((u) => u.id === req.authUser!.id && u.role === 'ADMIN' && !u.suspended);
@@ -466,19 +658,40 @@ function optionalAuth(req: AuthenticatedRequest, _res: Response, next: NextFunct
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const payload = verifySessionToken(authHeader.slice(7).trim());
     if (payload) {
+      if (payload.isClientPreview) {
+        const previewState = resolvePreviewSandbox(payload);
+        if (previewState) {
+          const previewUser = previewState.users.find((u) => u.id === CLIENT_PREVIEW_USER_ID && !u.suspended);
+          if (previewUser) {
+            req.authUser = { id: previewUser.id, role: 'CLIENT', jti: payload.jti, isClientPreview: true };
+            runInPreviewStore(previewState, () => next());
+            return;
+          }
+        }
+        next();
+        return;
+      }
       const db = getDb();
       const user = db.users.find((u) => u.id === payload.sub && !u.suspended);
-      if (user) {
-        req.authUser = { id: user.id, role: user.role };
+      if (user && (payload.v ?? 1) === getUserSessionVersion(user)) {
+        req.authUser = { id: user.id, role: user.role, jti: payload.jti };
       }
     }
   }
   next();
 }
 
-async function startServer(): Promise<void> {
+export async function createApp(options: { includeFrontend?: boolean } = {}): Promise<express.Express> {
+  const { includeFrontend = true } = options;
   const app = express();
-  app.set('trust proxy', 1);
+  const trustProxyEnv = process.env.TRUST_PROXY?.trim();
+  if (trustProxyEnv === 'false' || trustProxyEnv === '0') {
+    app.set('trust proxy', false);
+  } else if (trustProxyEnv && /^\d+$/.test(trustProxyEnv)) {
+    app.set('trust proxy', Number(trustProxyEnv));
+  } else {
+    app.set('trust proxy', 1);
+  }
   app.disable('x-powered-by');
 
   // Redirection HTTPS en production & en-têtes de sécurité stricts
@@ -497,7 +710,41 @@ async function startServer(): Promise<void> {
     next();
   });
 
-  app.use(express.json({ limit: '60mb' }));
+  const LARGE_JSON_PREFIXES = [
+    '/api/admin/data/import',
+    '/api/admin/ads',
+    '/api/admin/posters',
+    '/api/admin/site-settings',
+    '/api/admin/partners',
+    '/api/admin/materials',
+    '/api/provider/ads',
+    '/api/provider/subscription-proof',
+    '/api/provider/level2-verify',
+    '/api/seller/products',
+    '/api/quotes',
+    '/api/problem-requests',
+    '/api/espace',
+    '/api/jobs/',
+  ];
+  const standardJsonParser = express.json({ limit: '2mb' });
+  const largeJsonParser = express.json({ limit: '60mb' });
+  app.use((req, res, next) => {
+    if (req.path === '/api/admin/media/upload/chunk') {
+      next();
+      return;
+    }
+    const useLarge = LARGE_JSON_PREFIXES.some((prefix) => req.path.startsWith(prefix));
+    (useLarge ? largeJsonParser : standardJsonParser)(req, res, (err) => {
+      if (err) {
+        const status = (err as { status?: number; type?: string }).status === 413 || (err as { type?: string }).type === 'entity.too.large' ? 413 : 400;
+        res.status(status).json({
+          error: status === 413 ? 'Charge utile trop volumineuse.' : 'Corps JSON invalide.',
+        });
+        return;
+      }
+      next();
+    });
+  });
   app.use('/api', (_req, res, next) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.setHeader('Pragma', 'no-cache');
@@ -532,6 +779,130 @@ async function startServer(): Promise<void> {
     }
   }
 
+  function getAdminNotificationChannelsConfig(state?: DatabaseState): AdminNotificationChannelsConfig {
+    const emailConfigured = Boolean(process.env.RESEND_API_KEY?.trim());
+    const waToken = process.env.WHATSAPP_API_TOKEN?.trim();
+    const waPhoneId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
+    const waTarget = process.env.ADMIN_NOTIFICATION_WHATSAPP?.trim();
+    const whatsappConfigured = Boolean(waToken && waPhoneId && waTarget);
+    const email = getEffectiveFounderEmail(state);
+    const [localPart, domainPart] = email.split('@');
+    const maskedLocal =
+      localPart && localPart.length > 2
+        ? `${localPart.slice(0, 2)}***${localPart.slice(-1)}`
+        : '***';
+    return {
+      emailConfigured,
+      whatsappConfigured,
+      founderEmailMasked: domainPart ? `${maskedLocal}@${domainPart}` : undefined,
+      whatsappTargetConfigured: Boolean(waTarget),
+    };
+  }
+
+  async function sendAdminWhatsappAlert(messageBody: string): Promise<AdminNotificationChannelStatus> {
+    const token = process.env.WHATSAPP_API_TOKEN?.trim();
+    const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
+    const adminWaRaw = process.env.ADMIN_NOTIFICATION_WHATSAPP?.trim();
+    if (!token || !phoneNumberId || !adminWaRaw) {
+      return 'not_configured';
+    }
+    const toDigits = normalizeKinshasaPhone(adminWaRaw).replace(/[^\d]/g, '');
+    if (toDigits.length < 8) {
+      return 'not_configured';
+    }
+    try {
+      const resWa = await fetch(`https://graph.facebook.com/v20.0/${encodeURIComponent(phoneNumberId)}/messages`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          recipient_type: 'individual',
+          to: toDigits,
+          type: 'text',
+          text: {
+            preview_url: false,
+            body: messageBody.slice(0, 1500),
+          },
+        }),
+      });
+      return resWa.ok ? 'sent' : 'failed';
+    } catch {
+      return 'failed';
+    }
+  }
+
+  function notifyAdminClientEvent(
+    state: DatabaseState,
+    opts: {
+      type: AdminNotificationType;
+      title: string;
+      summary: string;
+      clientName: string;
+      clientPhone?: string;
+      commune?: string;
+      refCode?: string;
+      targetMenu: AdminNotificationTargetMenu;
+      emailSubject?: string;
+      emailHtml?: string;
+      whatsappText?: string;
+    }
+  ): AdminNotificationItem {
+    if (!Array.isArray(state.adminNotifications)) {
+      state.adminNotifications = [];
+    }
+    const channelsCfg = getAdminNotificationChannelsConfig(state);
+    const notif: AdminNotificationItem = {
+      id: `notif-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      type: opts.type,
+      title: opts.title.slice(0, 140),
+      summary: opts.summary.slice(0, 320),
+      clientName: opts.clientName.slice(0, 120),
+      clientPhone: opts.clientPhone ? opts.clientPhone.slice(0, 40) : undefined,
+      commune: opts.commune ? opts.commune.slice(0, 80) : undefined,
+      refCode: opts.refCode ? opts.refCode.slice(0, 60) : undefined,
+      targetMenu: opts.targetMenu,
+      read: false,
+      channels: {
+        inApp: true,
+        email: channelsCfg.emailConfigured ? 'failed' : 'not_configured',
+        whatsapp: channelsCfg.whatsappConfigured ? 'failed' : 'not_configured',
+      },
+      createdAt: new Date().toISOString(),
+    };
+    state.adminNotifications.unshift(notif);
+    if (state.adminNotifications.length > 200) {
+      state.adminNotifications = state.adminNotifications.slice(0, 200);
+    }
+
+    if (!isInPreviewStore()) {
+      const founderEmail = getEffectiveFounderEmail(state);
+      if (channelsCfg.emailConfigured) {
+        const subject = opts.emailSubject || `[NAYOpro] ${opts.title}`;
+        const html =
+          opts.emailHtml ||
+          `<p><strong>${escapeHtmlSafe(opts.title)}</strong></p><p>${escapeHtmlSafe(opts.summary)}</p><p>Client : ${escapeHtmlSafe(opts.clientName)}${opts.clientPhone ? ` · WhatsApp : ${escapeHtmlSafe(opts.clientPhone)}` : ''}${opts.commune ? ` · Commune : ${escapeHtmlSafe(opts.commune)}` : ''}</p>`;
+        void sendResendEmail(founderEmail, subject, html).then((ok) => {
+          notif.channels.email = ok ? 'sent' : 'failed';
+          saveDatabase(state);
+        });
+      }
+      if (channelsCfg.whatsappConfigured) {
+        const waText =
+          opts.whatsappText ||
+          `NAYOpro Admin — ${opts.title}\n${opts.summary}\nClient : ${opts.clientName}${opts.clientPhone ? ` (${opts.clientPhone})` : ''}${opts.commune ? ` · ${opts.commune}` : ''}`;
+        void sendAdminWhatsappAlert(waText).then((waStatus) => {
+          notif.channels.whatsapp = waStatus;
+          saveDatabase(state);
+        });
+      }
+    }
+
+    return notif;
+  }
+
   function autoPauseOnThreeReports(
     state: DatabaseState,
     opts: {
@@ -550,37 +921,33 @@ async function startServer(): Promise<void> {
       if (targetType === 'espace' && r.targetType === 'espace' && r.targetId === targetId) return true;
       if (reportedUser && r.reportedUserId === reportedUser.id) return true;
       if (provider && r.providerId === provider.id) return true;
-      return targetId && r.targetId === targetId;
+      return Boolean(targetId && r.targetId === targetId);
     });
-    if (openMatching.length < 3) return false;
+    const distinctReporters = new Set(
+      openMatching
+        .map((r) => r.reporterUserId)
+        .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+    );
+    if (distinctReporters.size < 3) return false;
 
+    // Prévention du sabotage : seuls le contenu ciblé (pub / publication Espace) est mis en pause en attente de revue Admin,
+    // sans suspendre automatiquement le compte utilisateur ni son abonnement avant décision du Fondateur.
     if (ad && ad.status === 'ACTIVE') {
       ad.status = 'EN PAUSE';
-      ad.reportsCount = openMatching.length;
+      ad.reportsCount = distinctReporters.size;
     }
     if (espacePost && !espacePost.hidden) {
       espacePost.hidden = true;
     }
-    if (reportedUser && reportedUser.role !== 'ADMIN') {
-      reportedUser.suspended = true;
-    }
-    if (provider) {
-      provider.subscriptionStatus = 'SUSPENDU';
-      for (const a of state.billboardAds) {
-        if (a.providerId === provider.id && a.status === 'ACTIVE') {
-          a.status = 'EN PAUSE';
-        }
-      }
-    }
     const label = ad?.title || espacePost?.title || reportedUser?.name || provider?.name || targetId;
-    addAdminLog('Pause Automatique (3 signalements)', `${targetType.toUpperCase()} — ${label}`);
+    addAdminLog('Revue Urgente Automatique (3 signalements distincts)', `${targetType.toUpperCase()} — ${label}`);
     recordTraceability({
       category: 'BLOCAGE',
       actorName: 'Sécurité Automatique NAYOpro',
       actorMatricule: 'SYSTEM-3-REPORTS',
       targetName: label,
       targetMatricule: reportedUser?.matricule || provider?.matricule || targetId,
-      summary: `Mise en pause automatique après ${openMatching.length} signalements ouverts.`,
+      summary: `Alerte modération automatique après ${distinctReporters.size} signalements distincts (mise en pause préventive du contenu).`,
       refCode: targetId,
     });
     return true;
@@ -657,11 +1024,22 @@ async function startServer(): Promise<void> {
   }
 
   // ========================
+  // SANTÉ SERVEUR (HEALTHCHECK)
+  // ========================
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      status: 'healthy',
+      service: 'nayopro-api',
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  // ========================
   // PUBLIC CATALOG & DATA
   // ========================
   app.get('/api/public/bootstrap', (_req, res) => {
     const db = getDb();
-    expireOutdatedSubscriptions();
     const todayIso = new Date().toISOString().slice(0, 10);
     // RÈGLE D'OR : Seuls les profils ACTIFS sont visibles aux clients (sans avenue ni numéro de parcelle ni téléphone brut)
     const activeProviders = db.providers
@@ -704,7 +1082,13 @@ async function startServer(): Promise<void> {
     });
   });
 
-  app.post('/api/public/visit', (_req, res) => {
+  app.post('/api/public/visit', optionalAuth, (req: AuthenticatedRequest, res) => {
+    const fp = getClientFingerprint(req, req.authUser?.id);
+    const visitLimit = checkPublicActionRateLimit(`visit:${fp}`, 1, 60 * 60 * 1000);
+    if (!visitLimit.allowed) {
+      res.json({ ok: true, deduplicated: true });
+      return;
+    }
     const db = getDb();
     const now = new Date();
     const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -728,22 +1112,18 @@ async function startServer(): Promise<void> {
   // REDIRECTION PRIVÉE WHATSAPP / APPEL NORMAL (ne jamais exposer les vrais numéros dans le DOM public)
   app.get('/api/contact/go/:kind/:id', optionalAuth, (req: AuthenticatedRequest, res) => {
     const db = getDb();
+    const isAdminCaller = req.authUser?.role === 'ADMIN' && !req.authUser?.isClientPreview;
     const kind = sanitizeText(req.params.kind, 20).toLowerCase();
     const id = sanitizeText(req.params.id, 80);
     const channel = sanitizeText(req.query.channel, 20).toLowerCase() === 'tel' ? 'tel' : 'whatsapp';
     const text = sanitizeText(req.query.text, 400);
-    const sourceBlock = sanitizeText(req.query.sourceBlock, 40) || kind;
 
     let rawPhone = '';
-    let targetName = 'NAYOpro';
-    let targetMatricule = 'NAYO-PRO';
-    let service = 'Contact direct';
-    let targetProviderId: string | undefined;
 
     if (kind === 'provider') {
       const prov = db.providers.find((p) => p.id === id);
-      if (!prov) {
-        res.status(404).json({ error: 'Prestataire introuvable.' });
+      if (!prov || (!isAdminCaller && prov.subscriptionStatus !== 'ACTIF')) {
+        res.status(404).json({ error: 'Prestataire introuvable ou indisponible.' });
         return;
       }
       if (channel === 'tel' && prov.availability === 'Occupé') {
@@ -751,10 +1131,6 @@ async function startServer(): Promise<void> {
         return;
       }
       rawPhone = prov.phone;
-      targetName = prov.name;
-      targetMatricule = prov.matricule || 'NAYO-EX';
-      service = prov.profession;
-      targetProviderId = prov.id;
     } else if (kind === 'material') {
       const mat = db.materials.find((m) => m.id === id);
       if (!mat) {
@@ -762,38 +1138,39 @@ async function startServer(): Promise<void> {
         return;
       }
       const seller = db.providers.find((p) => p.id === mat.sellerId);
+      if (seller && !isAdminCaller && seller.subscriptionStatus !== 'ACTIF') {
+        res.status(404).json({ error: 'Vendeur temporairement indisponible.' });
+        return;
+      }
       rawPhone = seller?.phone || mat.sellerPhone || '';
-      targetName = seller?.name || mat.supplier;
-      targetMatricule = seller?.matricule || 'NAYO-VD';
-      service = mat.name;
-      targetProviderId = seller?.id;
     } else if (kind === 'espace') {
       const post = (db.espacePosts || []).find((p) => p.id === id);
-      if (!post) {
-        res.status(404).json({ error: 'Publication introuvable.' });
+      if (!post || (!isAdminCaller && post.hidden)) {
+        res.status(404).json({ error: 'Publication introuvable ou masquée.' });
         return;
       }
       const owner = db.users.find((u) => u.id === post.authorUserId);
+      if (owner?.suspended && !isAdminCaller) {
+        res.status(404).json({ error: 'Contact indisponible.' });
+        return;
+      }
       rawPhone = owner?.phone || post.authorPhone || '';
-      targetName = post.authorName;
-      targetMatricule = post.authorMatricule || 'NAYO-CL';
-      service = post.title;
     } else if (kind === 'ad') {
       const ad = db.billboardAds.find((a) => a.id === id);
-      if (!ad) {
-        res.status(404).json({ error: 'Publicité introuvable.' });
+      if (!ad || (!isAdminCaller && ad.status !== 'ACTIVE')) {
+        res.status(404).json({ error: 'Publicité introuvable ou inactive.' });
         return;
       }
       const prov = ad.providerId ? db.providers.find((p) => p.id === ad.providerId) : undefined;
       const linkedUser = ad.linkedUserId ? db.users.find((u) => u.id === ad.linkedUserId) : undefined;
+      if (!isAdminCaller && ((prov && prov.subscriptionStatus === 'SUSPENDU') || linkedUser?.suspended)) {
+        res.status(404).json({ error: 'Contact annonceur temporairement suspendu.' });
+        return;
+      }
       rawPhone =
         ad.isFounderAd || ad.providerId === 'admin-founder'
           ? ad.whatsappLink || db.siteSettings?.supportWhatsapp || ADMIN_SUPPORT_PHONE
           : prov?.phone || linkedUser?.phone || ad.whatsappLink || db.siteSettings?.supportWhatsapp || ADMIN_SUPPORT_PHONE;
-      targetName = ad.isFounderAd ? 'NAYOpro' : ad.providerName;
-      targetMatricule = ad.linkedClientMatricule || 'NAYO-PUB';
-      service = ad.title;
-      targetProviderId = prov?.id;
     } else {
       res.status(400).json({ error: 'Type de contact invalide.' });
       return;
@@ -808,8 +1185,86 @@ async function startServer(): Promise<void> {
       waDigits = BRAND_INFO.phoneRaw;
     }
 
+    if (channel === 'tel') {
+      res.redirect(302, `tel:+${waDigits}`);
+      return;
+    }
+    const msgParam = text ? `?text=${encodeURIComponent(text)}` : '';
+    res.redirect(302, `https://wa.me/${waDigits}${msgParam}`);
+  });
+
+  const contactIntentCache = new Map<string, number>();
+
+  app.post('/api/contact/intent', optionalAuth, (req: AuthenticatedRequest, res) => {
+    const prefetch = req.headers['sec-purpose'] || req.headers['purpose'];
+    if (prefetch) {
+      res.json({ ok: true });
+      return;
+    }
+    const db = getDb();
+    const kind = sanitizeText(req.body?.kind, 20).toLowerCase();
+    const id = sanitizeText(req.body?.id, 80);
+    const channel = sanitizeText(req.body?.channel, 20).toLowerCase() === 'tel' ? 'tel' : 'whatsapp';
+    const sourceBlock = sanitizeText(req.body?.sourceBlock, 40) || kind;
+
+    const ip = getClientIp(req);
+    const ua = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : '';
+    const visitorKey = `${ip}_${crypto.createHash('sha256').update(ua).digest('hex').slice(0, 16)}`;
+    const intentKey = `${kind}_${id}_${channel}_${visitorKey}`;
+    const now = Date.now();
+    if (now - (contactIntentCache.get(intentKey) || 0) < 3000) {
+      res.json({ ok: true });
+      return;
+    }
+    contactIntentCache.set(intentKey, now);
+    if (contactIntentCache.size > 5000) {
+      const oldest = contactIntentCache.keys().next().value;
+      if (oldest) contactIntentCache.delete(oldest);
+    }
+
+    let targetName = 'NAYOpro';
+    let targetMatricule = 'NAYO-PRO';
+    let service = 'Contact direct';
+    let targetProviderId: string | undefined;
+
+    if (kind === 'provider') {
+      const prov = db.providers.find((p) => p.id === id);
+      if (prov) {
+        targetName = prov.name;
+        targetMatricule = prov.matricule || 'NAYO-EX';
+        service = prov.profession;
+        targetProviderId = prov.id;
+      }
+    } else if (kind === 'material') {
+      const mat = db.materials.find((m) => m.id === id);
+      if (mat) {
+        const seller = db.providers.find((p) => p.id === mat.sellerId);
+        targetName = seller?.name || mat.supplier;
+        targetMatricule = seller?.matricule || 'NAYO-VD';
+        service = mat.name;
+        targetProviderId = seller?.id;
+      }
+    } else if (kind === 'espace') {
+      const post = (db.espacePosts || []).find((p) => p.id === id);
+      if (post) {
+        targetName = post.authorName;
+        targetMatricule = post.authorMatricule || 'NAYO-CL';
+        service = post.title;
+      }
+    } else if (kind === 'ad') {
+      const ad = db.billboardAds.find((a) => a.id === id);
+      if (ad) {
+        targetName = ad.isFounderAd ? 'NAYOpro' : ad.providerName;
+        targetMatricule = ad.linkedClientMatricule || 'NAYO-PUB';
+        service = ad.title;
+      }
+    } else {
+      res.json({ ok: true });
+      return;
+    }
+
     const caller = req.authUser ? db.users.find((u) => u.id === req.authUser!.id) : undefined;
-    const now = new Date();
+    const nowIso = new Date().toISOString();
     if (channel === 'tel') {
       if (!Array.isArray(db.callLogs)) db.callLogs = [];
       db.callLogs.unshift({
@@ -822,7 +1277,7 @@ async function startServer(): Promise<void> {
         targetMatricule,
         service,
         sourceBlock,
-        createdAt: now.toISOString(),
+        createdAt: nowIso,
       });
     }
     recordTraceability({
@@ -837,20 +1292,20 @@ async function startServer(): Promise<void> {
       refCode: id,
     });
     saveDatabase();
-
-    if (channel === 'tel') {
-      res.redirect(302, `tel:+${waDigits}`);
-      return;
-    }
-    const msgParam = text ? `?text=${encodeURIComponent(text)}` : '';
-    res.redirect(302, `https://wa.me/${waDigits}${msgParam}`);
+    res.json({ ok: true });
   });
 
-  app.post('/api/providers/:id/view', (req, res) => {
+  app.post('/api/providers/:id/view', optionalAuth, (req: AuthenticatedRequest, res) => {
     const db = getDb();
     const provider = db.providers.find((p) => p.id === req.params.id && p.subscriptionStatus === 'ACTIF');
     if (!provider) {
       res.status(404).json({ error: 'Profil non disponible.' });
+      return;
+    }
+    const fp = getClientFingerprint(req, req.authUser?.id);
+    const viewLimit = checkPublicActionRateLimit(`prov-view:${provider.id}:${fp}`, 1, 15 * 60 * 1000);
+    if (!viewLimit.allowed) {
+      res.json({ viewsCount: provider.viewsCount, deduplicated: true });
       return;
     }
     provider.viewsCount += 1;
@@ -861,6 +1316,12 @@ async function startServer(): Promise<void> {
   // ========================
   // AUTHENTICATION & SECURITY
   // ========================
+  function isAdmin2faEmailEnabled(): boolean {
+    const resendKey = process.env.RESEND_API_KEY?.trim();
+    const explicitDisable = process.env.ADMIN_2FA_ENABLED?.trim().toLowerCase() === 'false';
+    return Boolean(resendKey) && !explicitDisable;
+  }
+
   app.get('/api/auth/admin-status', (_req, res) => {
     const db = getDb();
     const envConfigured = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0);
@@ -869,15 +1330,35 @@ async function startServer(): Promise<void> {
       configured: envConfigured || Boolean(db.adminCredentialHash),
       envOverride: envConfigured,
       pinConfigured,
+      twoFactorEmailActive: isAdmin2faEmailEnabled(),
     });
   });
 
-  app.post('/api/auth/logout', optionalAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/auth/logout', (req, res) => {
     const authHeader = req.headers.authorization;
     if (authHeader && authHeader.startsWith('Bearer ')) {
       const payload = verifySessionToken(authHeader.slice(7).trim());
-      if (payload?.jti) {
-        adminSessionActivity.delete(payload.jti);
+      if (payload?.isClientPreview) {
+        if (payload.jti) {
+          clientPreviewSandboxes.delete(payload.jti);
+        }
+      } else if (payload) {
+        if (payload.jti) {
+          adminSessionActivity.delete(payload.jti);
+        }
+        const db = getDb();
+        const user = db.users.find((u) => u.id === payload.sub);
+        if (user && (payload.v ?? 1) === getUserSessionVersion(user)) {
+          user.sessionVersion = getUserSessionVersion(user) + 1;
+          if (user.role === 'ADMIN') {
+            for (const [sandboxKey, entry] of clientPreviewSandboxes.entries()) {
+              if (entry.adminUserId === user.id) {
+                clientPreviewSandboxes.delete(sandboxKey);
+              }
+            }
+          }
+          saveDatabase(db);
+        }
       }
     }
     res.json({ ok: true });
@@ -919,6 +1400,17 @@ async function startServer(): Promise<void> {
       return;
     }
 
+    const hasLiveGateway = Boolean(process.env.WHATSAPP_API_TOKEN?.trim());
+    const allowSandboxPreview =
+      process.env.NODE_ENV !== 'production' &&
+      process.env.ENABLE_WHATSAPP_SANDBOX_PREVIEW?.trim().toLowerCase() === 'true';
+    if (!hasLiveGateway && !allowSandboxPreview) {
+      res.status(503).json({
+        error: 'Service OTP WhatsApp temporairement indisponible (passerelle WhatsApp non configurée).',
+      });
+      return;
+    }
+
     const mode = sanitizeText(req.body?.mode, 20) || 'register';
     const db = getDb();
     if (mode === 'register' && isPhoneBlocked(db, normalizedPhone)) {
@@ -935,58 +1427,85 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const otpCode = String(Math.floor(100000 + Math.random() * 900000));
+    const now = Date.now();
+    for (const [k, entry] of whatsappOtpStore.entries()) {
+      if (now > entry.expiresAt) whatsappOtpStore.delete(k);
+    }
+    const otpCode = String(crypto.randomInt(100000, 1000000));
     const codeHash = crypto.createHash('sha256').update(otpCode).digest('hex');
     whatsappOtpStore.set(normalizedPhone, {
       codeHash,
-      expiresAt: Date.now() + 10 * 60 * 1000,
+      expiresAt: now + 10 * 60 * 1000,
       attempts: 0,
     });
 
-    const hasLiveGateway = Boolean(process.env.WHATSAPP_API_TOKEN?.trim());
     res.json({
       ok: true,
       normalizedPhone,
       expiresInSec: 600,
-      sandboxCode: hasLiveGateway ? undefined : otpCode,
+      ...(allowSandboxPreview && !hasLiveGateway ? { sandboxCode: otpCode } : {}),
       message: hasLiveGateway
         ? 'Un code de vérification WhatsApp à 6 chiffres vient d’être envoyé sur votre numéro.'
-        : `Mode Aperçu : votre code de vérification WhatsApp est ${otpCode}.`,
+        : `Mode Aperçu Local : votre code de vérification WhatsApp est ${otpCode}.`,
     });
   });
 
   app.post('/api/auth/whatsapp-verify-code', (req, res) => {
+    const ip = getClientIp(req);
     const phone = sanitizeText(req.body?.phone, 40);
     const normalizedPhone = normalizeKinshasaPhone(phone);
+    const rateKey = `wa-verify:${ip}:${normalizedPhone || 'empty'}`;
+    const limit = checkAuthRateLimit(rateKey);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
+      res.status(429).json({ error: 'Trop de tentatives de vérification OTP. Patientez quelques minutes.' });
+      return;
+    }
+
     const code = sanitizeText(req.body?.code, 12).replace(/\s+/g, '');
     const record = whatsappOtpStore.get(normalizedPhone);
     if (!record || Date.now() > record.expiresAt) {
+      recordAuthFailure(rateKey);
       res.status(400).json({ error: 'Code WhatsApp expiré ou introuvable. Demandez un nouveau code.' });
       return;
     }
     if (record.attempts >= 5) {
       whatsappOtpStore.delete(normalizedPhone);
+      recordAuthFailure(rateKey);
       res.status(429).json({ error: 'Trop de tentatives erronées. Demandez un nouveau code.' });
       return;
     }
     const candidateHash = crypto.createHash('sha256').update(code).digest('hex');
     if (!timingSafeEqualSecret(candidateHash, record.codeHash)) {
       record.attempts += 1;
+      recordAuthFailure(rateKey);
       res.status(400).json({ error: 'Code WhatsApp incorrect.' });
       return;
     }
 
     whatsappOtpStore.delete(normalizedPhone);
+    clearAuthFailures(rateKey);
+    const now = Date.now();
+    for (const [k, entry] of verifiedWhatsappTokens.entries()) {
+      if (now > entry.expiresAt) verifiedWhatsappTokens.delete(k);
+    }
     const verificationToken = crypto.randomBytes(24).toString('hex');
     verifiedWhatsappTokens.set(verificationToken, {
       normalizedPhone,
-      expiresAt: Date.now() + 30 * 60 * 1000,
+      expiresAt: now + 30 * 60 * 1000,
     });
     res.json({ ok: true, verificationToken, normalizedPhone });
   });
 
   // SAUVEGARDE AUTOMATIQUE BROUILLON INSCRIPTION INCOMPLÈTE (VISIBLE CHEZ L'ADMIN)
   app.post('/api/auth/registration-draft', (req, res) => {
+    const ip = getClientIp(req);
+    const draftLimit = checkPublicActionRateLimit(`reg-draft:${ip}`, 15, 10 * 60 * 1000);
+    if (!draftLimit.allowed) {
+      res.setHeader('Retry-After', String(draftLimit.retryAfterSec));
+      res.status(429).json({ error: 'Trop de sauvegardes de brouillon. Réessayez dans un instant.' });
+      return;
+    }
     const db = getDb();
     const name = sanitizeText(req.body?.name, 100);
     const phone = sanitizeText(req.body?.phone, 40);
@@ -1219,7 +1738,7 @@ async function startServer(): Promise<void> {
       db.providers.unshift(provider);
     }
 
-    const newUser = {
+    const newUser: StoredUser = {
       id: userId,
       role,
       name,
@@ -1252,6 +1771,7 @@ async function startServer(): Promise<void> {
       passwordHash: hashPassword(password),
       secretCodeHash: secretCode ? hashPassword(secretCode) : undefined,
       secretCodeEnc: secretCode ? encryptSecretCode(secretCode) : undefined,
+      sessionVersion: 1,
     };
 
     db.users.unshift(newUser);
@@ -1276,10 +1796,20 @@ async function startServer(): Promise<void> {
       summary: `Inscription ${accountChoice} (${matricule}) — Conditions NAYOpro acceptées (${now})${whatsappVerified ? ' · WhatsApp vérifié' : ''}.`,
       refCode: matricule,
     });
+    notifyAdminClientEvent(db, {
+      type: 'INSCRIPTION',
+      title: `Nouvelle inscription ${accountChoice} (${matricule})`,
+      summary: `${newUser.name} (${province} / ${commune}) vient de créer un compte ${accountChoice}.`,
+      clientName: newUser.name,
+      clientPhone: newUser.phone,
+      commune,
+      refCode: matricule,
+      targetMenu: 'members',
+    });
     saveDatabase();
     clearAuthFailures(rateKey);
 
-    const token = signSessionToken(newUser.id, newUser.role);
+    const token = signSessionToken(newUser.id, newUser.role, getUserSessionVersion(newUser));
     res.status(201).json({
       token,
       user: sanitizeUser(newUser),
@@ -1350,16 +1880,37 @@ async function startServer(): Promise<void> {
     saveDatabase();
 
     const provider = user.providerId ? db.providers.find((p) => p.id === user.providerId) || null : null;
-    const token = signSessionToken(user.id, user.role);
+    const token = signSessionToken(user.id, user.role, getUserSessionVersion(user));
     res.json({ token, user: sanitizeUser(user), provider });
   });
 
   app.post('/api/auth/forgot-secret-code', (req, res) => {
+    const ip = getClientIp(req);
     const phone = sanitizeText(req.body?.phone, 40);
     const normalizedPhone = normalizeKinshasaPhone(phone);
+    const rateKey = `forgot-secret:${ip}:${normalizedPhone || 'empty'}`;
+    const limit = checkAuthRateLimit(rateKey);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
+      res.status(429).json({ error: 'Trop de tentatives de réinitialisation. Patientez quelques minutes.' });
+      return;
+    }
+
     const verificationToken = sanitizeText(req.body?.verificationToken, 100);
     if (normalizedPhone.length < 9) {
+      recordAuthFailure(rateKey);
       res.status(400).json({ error: 'Numéro WhatsApp invalide.' });
+      return;
+    }
+
+    const hasLiveGateway = Boolean(process.env.WHATSAPP_API_TOKEN?.trim());
+    const allowSandboxPreview =
+      process.env.NODE_ENV !== 'production' &&
+      process.env.ENABLE_WHATSAPP_SANDBOX_PREVIEW?.trim().toLowerCase() === 'true';
+    if (!hasLiveGateway && !allowSandboxPreview) {
+      res.status(503).json({
+        error: 'Réinitialisation automatique indisponible (passerelle WhatsApp non configurée). Contactez l’Administrateur.',
+      });
       return;
     }
 
@@ -1368,29 +1919,34 @@ async function startServer(): Promise<void> {
       (u) => u.role !== 'ADMIN' && !u.inactiveCleanedAt && normalizeKinshasaPhone(u.phone) === normalizedPhone
     );
     if (!user) {
+      recordAuthFailure(rateKey);
       res.status(404).json({ error: 'Aucun compte associé à ce numéro WhatsApp.' });
       return;
     }
 
     if (!verificationToken) {
+      recordAuthFailure(rateKey);
       res.status(400).json({ error: 'Vérification OTP WhatsApp obligatoire avant réinitialisation.' });
       return;
     }
     const vt = verifiedWhatsappTokens.get(verificationToken);
     if (!vt || Date.now() > vt.expiresAt || vt.normalizedPhone !== normalizedPhone) {
+      recordAuthFailure(rateKey);
       res.status(400).json({ error: 'Vérification WhatsApp invalide ou expirée.' });
       return;
     }
     verifiedWhatsappTokens.delete(verificationToken);
+    clearAuthFailures(rateKey);
 
     const requestedCode = sanitizeText(req.body?.newSecretCode, 10).replace(/\s+/g, '');
     const newSecretCode = /^\d{4}$/.test(requestedCode)
       ? requestedCode
-      : String(Math.floor(1000 + Math.random() * 9000));
+      : String(crypto.randomInt(1000, 10000));
     user.secretCodeHash = hashPassword(newSecretCode);
     user.secretCodeEnc = encryptSecretCode(newSecretCode);
     user.hasSecretCode = true;
     user.lastActiveAt = new Date().toISOString();
+    invalidateUserSessions(user);
     const matUpper = (user.matricule || '').toUpperCase();
     const jobMatUpper = (user.jobMatricule || '').toUpperCase();
     for (const key of codeLoginFailures.keys()) {
@@ -1400,14 +1956,13 @@ async function startServer(): Promise<void> {
     }
     saveDatabase();
 
-    const hasLiveGateway = Boolean(process.env.WHATSAPP_API_TOKEN?.trim());
     res.json({
       ok: true,
       matricule: user.matricule || user.jobMatricule || '',
-      newSecretCode: hasLiveGateway ? undefined : newSecretCode,
+      ...(allowSandboxPreview && !hasLiveGateway ? { newSecretCode } : {}),
       message: hasLiveGateway
         ? `Votre nouveau Code Secret à 4 chiffres a été envoyé sur votre WhatsApp (${user.phone}).`
-        : `Nouveau Code Secret généré pour ${user.matricule} : ${newSecretCode} (à conserver précieusement).`,
+        : `Mode Aperçu Local : nouveau Code Secret généré pour ${user.matricule} (${newSecretCode}).`,
     });
   });
 
@@ -1490,7 +2045,6 @@ async function startServer(): Promise<void> {
   // RECHERCHE INTELLIGENTE À 3 NIVEAUX (JAMAIS VIDE)
   app.get('/api/search/smart', (req, res) => {
     const db = getDb();
-    expireOutdatedSubscriptions();
     const qRaw = sanitizeText(req.query.q, 100);
     const q = normalizeSearchStr(qRaw);
     const province = sanitizeText(req.query.province, 60) || 'Kinshasa';
@@ -1602,7 +2156,7 @@ async function startServer(): Promise<void> {
     });
   });
 
-  app.patch('/api/client/profile', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.patch('/api/client/profile', requireAuth, requireRole('CLIENT'), (req: AuthenticatedRequest, res) => {
     const db = getDb();
     const user = db.users.find((u) => u.id === req.authUser!.id);
     if (!user) {
@@ -1639,7 +2193,11 @@ async function startServer(): Promise<void> {
   });
 
   // ÉTAPE 2 OBLIGATOIRE : Un Client inscrit peut devenir Expert, Vendeur Marché ou Entreprise
-  app.post('/api/client/upgrade', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/client/upgrade', requireAuth, requireRole('CLIENT'), (req: AuthenticatedRequest, res) => {
+    if (req.authUser?.isClientPreview) {
+      res.status(403).json({ error: 'Action désactivée en mode Aperçu Client.' });
+      return;
+    }
     const db = getDb();
     const user = db.users.find((u) => u.id === req.authUser!.id);
     if (!user) {
@@ -1784,7 +2342,7 @@ async function startServer(): Promise<void> {
     user.companyId = accountCategory === 'ENTREPRISE' ? provider.id : undefined;
 
     saveDatabase();
-    const token = signSessionToken(user.id, user.role);
+    const token = signSessionToken(user.id, user.role, getUserSessionVersion(user));
     res.status(201).json({
       token,
       user: sanitizeUser(user),
@@ -1792,7 +2350,7 @@ async function startServer(): Promise<void> {
     });
   });
 
-  app.post('/api/client/job-applicant', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/client/job-applicant', requireAuth, requireRole('CLIENT'), (req: AuthenticatedRequest, res) => {
     const db = getDb();
     const user = db.users.find((u) => u.id === req.authUser!.id);
     if (!user) {
@@ -1852,12 +2410,19 @@ async function startServer(): Promise<void> {
 
     clearAuthFailures(rateKey);
     const provider = user.providerId ? db.providers.find((p) => p.id === user.providerId) || null : null;
-    const token = signSessionToken(user.id, user.role);
+    const token = signSessionToken(user.id, user.role, getUserSessionVersion(user));
     res.json({ token, user: sanitizeUser(user), provider });
   });
 
-  // Accès démonstration rapide uniquement pour rôles non-administrateur (Client / Expert / Entreprise)
+  // Accès démonstration rapide strictement désactivé en production et désactivé par défaut hors tests locaux
   app.post('/api/auth/demo-session', (req, res) => {
+    const isDemoAllowed =
+      process.env.NODE_ENV !== 'production' &&
+      process.env.ENABLE_DEMO_SESSION?.trim().toLowerCase() === 'true';
+    if (!isDemoAllowed) {
+      res.status(403).json({ error: 'La connexion de démonstration sans mot de passe est désactivée.' });
+      return;
+    }
     const persona = sanitizeText(req.body?.persona, 30);
     const db = getDb();
     let targetUserId = '';
@@ -1877,11 +2442,11 @@ async function startServer(): Promise<void> {
       return;
     }
     const provider = user.providerId ? db.providers.find((p) => p.id === user.providerId) || null : null;
-    const token = signSessionToken(user.id, user.role);
+    const token = signSessionToken(user.id, user.role, getUserSessionVersion(user));
     res.json({ token, user: sanitizeUser(user), provider });
   });
 
-  // Configuration initiale sécurisée du mot de passe Admin (verrouillée dès que définie ou si ADMIN_PASSCODE est configuré)
+  // Configuration initiale sécurisée des accès Admin (verrouillée dès que définie ou si ADMIN_PASSCODE est configuré)
   app.post('/api/auth/admin-claim', (req, res) => {
     const ip = getClientIp(req);
     const rateKey = `admin-claim:${ip}`;
@@ -1895,15 +2460,51 @@ async function startServer(): Promise<void> {
     const db = getDb();
     const envPass = process.env.ADMIN_PASSCODE?.trim();
     if (envPass || db.adminCredentialHash) {
+      recordAuthFailure(rateKey);
       res.status(403).json({ error: 'Le compte Administrateur est déjà configuré. Utilisez la connexion Admin.' });
       return;
     }
 
-    const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    if (password.length < 8) {
-      recordAuthFailure(rateKey);
-      res.status(400).json({ error: 'Le mot de passe Admin doit contenir au moins 8 caractères.' });
+    const expectedClaimToken = process.env.ADMIN_CLAIM_TOKEN?.trim();
+    const providedClaimToken = sanitizeText(req.body?.claimToken, 200);
+    if (process.env.NODE_ENV === 'production' && !expectedClaimToken) {
+      res.status(403).json({
+        error: 'Initialisation Admin verrouillée en production. Configurez ADMIN_PASSCODE ou ADMIN_CLAIM_TOKEN dans Secrets.',
+      });
       return;
+    }
+    if (expectedClaimToken && (!providedClaimToken || !timingSafeEqualSecret(providedClaimToken, expectedClaimToken))) {
+      recordAuthFailure(rateKey);
+      res.status(403).json({ error: "Jeton d'initialisation Admin invalide ou manquant." });
+      return;
+    }
+
+    const effectiveEmail = getEffectiveFounderEmail(db);
+    const emailRaw = sanitizeText(req.body?.email, 160).toLowerCase();
+    if (!emailRaw || !isValidEmail(emailRaw) || !timingSafeEqualSecret(emailRaw, effectiveEmail)) {
+      recordAuthFailure(rateKey);
+      res.status(403).json({ error: 'Email Administrateur Fondateur invalide.' });
+      return;
+    }
+
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const hasLetterAndDigit = /[a-zA-Z]/.test(password) && /\d/.test(password);
+    if (password.length < 8 || !hasLetterAndDigit) {
+      recordAuthFailure(rateKey);
+      res.status(400).json({ error: 'Le mot de passe Admin doit contenir au moins 8 caractères avec lettres et chiffres.' });
+      return;
+    }
+
+    const envPin = process.env.ADMIN_PIN?.trim();
+    const hasEnvPin = Boolean(envPin && /^\d{4}$/.test(envPin));
+    const pin = sanitizeText(req.body?.pin, 10).replace(/\s+/g, '');
+    if (!hasEnvPin) {
+      if (!/^\d{4}$/.test(pin) || pin === password) {
+        recordAuthFailure(rateKey);
+        res.status(400).json({ error: 'Un Code PIN Admin à 4 chiffres (différent du mot de passe) est requis.' });
+        return;
+      }
+      db.adminPinHash = hashPassword(pin);
     }
 
     const hashed = hashPassword(password);
@@ -1914,7 +2515,7 @@ async function startServer(): Promise<void> {
     saveDatabase();
     clearAuthFailures(rateKey);
 
-    const token = signSessionToken(admin.id, 'ADMIN');
+    const token = signSessionToken(admin.id, 'ADMIN', getUserSessionVersion(admin));
     res.status(201).json({ token, user: sanitizeUser(admin), provider: null });
   });
 
@@ -1922,6 +2523,72 @@ async function startServer(): Promise<void> {
   const adminLockouts = new Map<string, { count: number; lockedUntil: number }>();
   const ADMIN_MAX_FAILURES = 3;
   const ADMIN_LOCKOUT_MS = 30 * 60 * 1000;
+  const ADMIN_2FA_TTL_MS = 5 * 60 * 1000;
+  const ADMIN_2FA_MAX_ATTEMPTS = 3;
+
+  interface Admin2faChallengeRecord {
+    challengeId: string;
+    tokenHash: string;
+    codeHash: string;
+    email: string;
+    uaDigest: string;
+    expiresAt: number;
+    attempts: number;
+  }
+  const admin2faChallenges = new Map<string, Admin2faChallengeRecord>();
+
+  function maskFounderEmailForDisplay(email: string): string {
+    const parts = email.split('@');
+    if (parts.length !== 2) return '***';
+    const [local, domain] = parts;
+    if (local.length <= 2) return `${local[0] || '*'}***@${domain}`;
+    return `${local.slice(0, 2)}***${local.slice(-1)}@${domain}`;
+  }
+
+  function normalizeUserAgentBinding(req: Request): string {
+    const rawUa = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : '';
+    const normalized = rawUa.replace(/[\u0000-\u001F\u007F]/g, '').trim().toLowerCase().slice(0, 240);
+    return crypto.createHash('sha256').update(normalized).digest('hex');
+  }
+
+  function issueAdmin2faChallengeToken(challengeId: string, expiresAt: number): string {
+    const payload = Buffer.from(
+      JSON.stringify({
+        cid: challengeId,
+        exp: expiresAt,
+        nonce: crypto.randomBytes(16).toString('hex'),
+      })
+    ).toString('base64url');
+    const sig = crypto.createHmac('sha256', SESSION_SECRET).update(`2fa:${payload}`).digest('base64url');
+    return `${payload}.${sig}`;
+  }
+
+  function verifyAdmin2faChallengeToken(token: string, expectedChallengeId: string): boolean {
+    const parts = token.split('.');
+    if (parts.length !== 2) return false;
+    const [payload, sig] = parts;
+    if (!payload || !sig) return false;
+    const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(`2fa:${payload}`).digest('base64url');
+    if (!timingSafeEqualSecret(sig, expectedSig)) return false;
+    try {
+      const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+        cid?: string;
+        exp?: number;
+      };
+      if (!parsed || parsed.cid !== expectedChallengeId || typeof parsed.exp !== 'number') return false;
+      return Date.now() <= parsed.exp;
+    } catch {
+      return false;
+    }
+  }
+
+  function pruneExpired2faChallenges(now: number): void {
+    for (const [id, entry] of admin2faChallenges.entries()) {
+      if (now > entry.expiresAt) {
+        admin2faChallenges.delete(id);
+      }
+    }
+  }
 
   app.post('/api/auth/admin-login', async (req, res) => {
     const ip = getClientIp(req);
@@ -1953,19 +2620,24 @@ async function startServer(): Promise<void> {
     }
 
     const envPin = process.env.ADMIN_PIN?.trim();
+    const hasEnvPin = Boolean(envPin && /^\d{4}$/.test(envPin));
+    const hasConfiguredPin = hasEnvPin || Boolean(db.adminPinHash);
     const hasValidPinFormat = /^\d{4}$/.test(pin) && pin !== password;
     let validPin = false;
     if (hasValidPinFormat) {
-      if (envPin && /^\d{4}$/.test(envPin)) {
-        validPin = timingSafeEqualSecret(pin, envPin);
+      if (hasEnvPin) {
+        validPin = timingSafeEqualSecret(pin, envPin!);
       } else if (db.adminPinHash) {
         validPin = verifyPassword(pin, db.adminPinHash);
-      } else if (emailValid && validPass) {
-        // Premier paramétrage automatique du code PIN 4 chiffres par le Fondateur vérifié
-        db.adminPinHash = hashPassword(pin);
-        saveDatabase();
-        validPin = true;
       }
+    }
+
+    if (emailValid && validPass && !hasConfiguredPin) {
+      res.status(403).json({
+        error:
+          'Code PIN Admin non configuré. Définissez ADMIN_PIN dans Settings → Secrets ou utilisez la récupération d’accès Admin.',
+      });
+      return;
     }
 
     if (!emailValid || !validPass || !validPin) {
@@ -2000,8 +2672,148 @@ async function startServer(): Promise<void> {
 
     adminLockouts.delete(rateKey);
     const admin = ensureAdminAccount();
-    const token = signSessionToken(admin.id, 'ADMIN');
-    res.json({ token, user: sanitizeUser(admin), provider: null });
+
+    if (!isAdmin2faEmailEnabled()) {
+      const token = signSessionToken(admin.id, 'ADMIN', getUserSessionVersion(admin));
+      res.json({ token, user: sanitizeUser(admin), provider: null });
+      return;
+    }
+
+    pruneExpired2faChallenges(now);
+    const challengeId = crypto.randomBytes(24).toString('hex');
+    const expiresAt = now + ADMIN_2FA_TTL_MS;
+    const challengeToken = issueAdmin2faChallengeToken(challengeId, expiresAt);
+    const otpCode = String(crypto.randomInt(100000, 1000000));
+    const codeHash = crypto.createHmac('sha256', SESSION_SECRET).update(`${challengeId}:${otpCode}`).digest('hex');
+    const tokenHash = crypto.createHash('sha256').update(challengeToken).digest('hex');
+
+    admin2faChallenges.set(challengeId, {
+      challengeId,
+      tokenHash,
+      codeHash,
+      email: effectiveEmail,
+      uaDigest: normalizeUserAgentBinding(req),
+      expiresAt,
+      attempts: 0,
+    });
+
+    const maskedEmail = maskFounderEmailForDisplay(effectiveEmail);
+    const sent = await sendResendEmail(
+      effectiveEmail,
+      'Code de vérification Admin (2FA) — NAYOpro',
+      `<p>Bonjour ${escapeHtmlSafe(BRAND_INFO.founder)},</p><p>Voici votre code de double authentification à usage unique pour accéder au Bureau Admin NAYOpro (valable 5 minutes) :</p><p style="font-size:24px;font-weight:bold;letter-spacing:4px;">${escapeHtmlSafe(otpCode)}</p><p>Si vous n'êtes pas à l'origine de cette connexion, changez immédiatement vos accès Fondateur.</p>`
+    );
+
+    if (!sent) {
+      admin2faChallenges.delete(challengeId);
+      res.status(502).json({
+        error:
+          "Impossible d'envoyer le code 2FA par email pour le moment. Vérifiez RESEND_API_KEY dans Settings → Secrets.",
+      });
+      return;
+    }
+
+    res.json({
+      requires2fa: true,
+      challengeId,
+      challengeToken,
+      maskedEmail,
+      emailSent: true,
+      expiresInSec: Math.floor(ADMIN_2FA_TTL_MS / 1000),
+      message: `Code 2FA à 6 chiffres envoyé à ${maskedEmail}.`,
+    });
+  });
+
+  app.post('/api/auth/verify-2fa', (req, res) => {
+    const ip = getClientIp(req);
+    const rateKey = `admin-2fa:${ip}`;
+    const limit = checkAuthRateLimit(rateKey);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
+      res.status(429).json({ error: 'Trop de tentatives 2FA. Réessayez dans quelques minutes.' });
+      return;
+    }
+
+    const now = Date.now();
+    pruneExpired2faChallenges(now);
+
+    if (!isAdmin2faEmailEnabled()) {
+      res.status(400).json({ error: 'La double authentification par email n’est pas active.' });
+      return;
+    }
+
+    const challengeId = sanitizeText(req.body?.challengeId, 120);
+    const challengeToken = typeof req.body?.challengeToken === 'string' ? req.body.challengeToken.trim() : '';
+    const code = sanitizeText(req.body?.code, 16).replace(/\D/g, '');
+
+    if (!challengeId || !challengeToken || !/^\d{6}$/.test(code)) {
+      recordAuthFailure(rateKey);
+      res.status(400).json({ error: 'Code 2FA à 6 chiffres ou session de vérification invalide.' });
+      return;
+    }
+
+    if (!verifyAdmin2faChallengeToken(challengeToken, challengeId)) {
+      recordAuthFailure(rateKey);
+      res.status(401).json({ error: 'Session de vérification 2FA invalide ou expirée. Veuillez recommencer.' });
+      return;
+    }
+
+    const record = admin2faChallenges.get(challengeId);
+    const db = getDb();
+    const effectiveEmail = getEffectiveFounderEmail(db);
+    const presentedTokenHash = crypto.createHash('sha256').update(challengeToken).digest('hex');
+    const uaDigest = normalizeUserAgentBinding(req);
+
+    if (
+      !record ||
+      now > record.expiresAt ||
+      !timingSafeEqualSecret(presentedTokenHash, record.tokenHash) ||
+      !timingSafeEqualSecret(uaDigest, record.uaDigest) ||
+      !timingSafeEqualSecret(record.email, effectiveEmail)
+    ) {
+      if (record && now > record.expiresAt) {
+        admin2faChallenges.delete(challengeId);
+      }
+      recordAuthFailure(rateKey);
+      res.status(401).json({ error: 'Session de vérification 2FA invalide ou expirée. Veuillez recommencer.' });
+      return;
+    }
+
+    const presentedCodeHash = crypto.createHmac('sha256', SESSION_SECRET).update(`${challengeId}:${code}`).digest('hex');
+    if (!timingSafeEqualSecret(presentedCodeHash, record.codeHash)) {
+      record.attempts += 1;
+      recordAuthFailure(rateKey);
+      if (record.attempts >= ADMIN_2FA_MAX_ATTEMPTS) {
+        admin2faChallenges.delete(challengeId);
+        const whenStr = new Date().toLocaleString('fr-FR');
+        addAdminLog('Alerte Sécurité : 3 échecs 2FA Admin', `Challenge expiré/annulé (${whenStr})`);
+        recordTraceability({
+          category: 'BLOCAGE',
+          actorName: 'Sécurité Admin NAYOpro',
+          actorMatricule: 'ADMIN-SEC',
+          summary: `3 codes 2FA Admin erronés le ${whenStr} -> challenge invalidé.`,
+          refCode: 'ADMIN-2FA-FAIL',
+        });
+        saveDatabase();
+        res.status(429).json({
+          error: '3 codes 2FA erronés — vérification annulée par sécurité. Veuillez recommencer.',
+        });
+        return;
+      }
+      res.status(401).json({
+        error: `Code 2FA invalide (${ADMIN_2FA_MAX_ATTEMPTS - record.attempts} essai(s) restant(s)).`,
+      });
+      return;
+    }
+
+    // Usage unique : suppression immédiate avant délivrance du jeton ADMIN
+    clearAuthFailures(rateKey);
+    admin2faChallenges.delete(challengeId);
+    const admin = ensureAdminAccount();
+    const token = signSessionToken(admin.id, 'ADMIN', getUserSessionVersion(admin));
+    addAdminLog('Connexion Admin Fondateur (3 clés + 2FA Email)', admin.email);
+    saveDatabase();
+    res.json({ ok: true, token, user: sanitizeUser(admin), provider: null });
   });
 
   // Jetons de réinitialisation Admin en mémoire uniquement (hachés SHA-256, usage unique, 15 min)
@@ -2055,19 +2867,13 @@ async function startServer(): Promise<void> {
       expiresAt: now + 15 * 60 * 1000,
     });
 
-    const configuredAppUrl = process.env.APP_URL?.trim();
-    let origin = '';
-    if (configuredAppUrl && /^https?:\/\//i.test(configuredAppUrl)) {
-      origin = configuredAppUrl.replace(/\/+$/, '');
-    } else {
-      const hostHeader = sanitizeText(
-        (req.headers['x-forwarded-host'] as string | undefined) || req.headers.host || '',
-        160
-      );
-      if (/^[a-zA-Z0-9.-]+(:\d+)?$/.test(hostHeader)) {
-        const proto = req.headers['x-forwarded-proto'] === 'https' ? 'https' : req.protocol || 'https';
-        origin = `${proto}://${hostHeader}`;
-      }
+    const origin = resolveTrustedPublicOrigin(req);
+    if (!origin) {
+      adminResetTokens.delete(tokenHash);
+      res.status(500).json({
+        error: 'URL publique APP_URL non configurée pour générer un lien de réinitialisation sécurisé.',
+      });
+      return;
     }
     const resetLink = `${origin}/admin-nayopro?resetToken=${encodeURIComponent(rawToken)}`;
 
@@ -2075,7 +2881,7 @@ async function startServer(): Promise<void> {
       const sent = await sendResendEmail(
         effectiveEmail,
         'Réinitialisation mot de passe Bureau Admin — NAYOpro',
-        `<p>Bonjour ${escapeHtmlSafe(BRAND_INFO.founder)},</p><p>Cliquez sur le lien ci-dessous pour définir un nouveau mot de passe pour votre Bureau Admin NAYOpro (valable 15 minutes) :</p><p><a href="${resetLink}">${resetLink}</a></p><p>Si vous n'êtes pas à l'origine de cette demande, ignorez simplement ce message.</p>`
+        `<p>Bonjour ${escapeHtmlSafe(BRAND_INFO.founder)},</p><p>Cliquez sur le lien ci-dessous pour définir un nouveau mot de passe pour votre Bureau Admin NAYOpro (valable 15 minutes) :</p><p><a href="${escapeHtmlSafe(resetLink)}">${escapeHtmlSafe(resetLink)}</a></p><p>Si vous n'êtes pas à l'origine de cette demande, ignorez simplement ce message.</p>`
       );
       if (!sent) {
         adminResetTokens.delete(tokenHash);
@@ -2113,10 +2919,16 @@ async function startServer(): Promise<void> {
 
     const tokenRaw = sanitizeText(req.body?.token, 200);
     const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+    const newPin = sanitizeText(req.body?.newPin, 10).replace(/\s+/g, '');
     const hasLetterAndDigit = /[a-zA-Z]/.test(newPassword) && /\d/.test(newPassword);
     if (!tokenRaw || newPassword.length < 8 || !hasLetterAndDigit) {
       recordAuthFailure(rateKey);
       res.status(400).json({ error: 'Lien invalide ou mot de passe trop faible (min. 8 caractères avec lettres et chiffres).' });
+      return;
+    }
+    if (newPin && (!/^\d{4}$/.test(newPin) || newPin === newPassword)) {
+      recordAuthFailure(rateKey);
+      res.status(400).json({ error: 'Le Code PIN Admin doit contenir 4 chiffres et être différent du mot de passe.' });
       return;
     }
 
@@ -2142,13 +2954,22 @@ async function startServer(): Promise<void> {
 
     const hashed = hashPassword(newPassword);
     db.adminCredentialHash = hashed;
+    if (newPin && !(process.env.ADMIN_PIN?.trim() && /^\d{4}$/.test(process.env.ADMIN_PIN.trim()))) {
+      db.adminPinHash = hashPassword(newPin);
+    }
     const admin = ensureAdminAccount();
     admin.passwordHash = hashed;
+    admin.sessionVersion = getUserSessionVersion(admin) + 1;
+    for (const [sandboxKey, entry] of clientPreviewSandboxes.entries()) {
+      if (entry.adminUserId === admin.id) {
+        clientPreviewSandboxes.delete(sandboxKey);
+      }
+    }
     addAdminLog('Réinitialisation mot de passe Fondateur', admin.email);
     saveDatabase();
     clearAuthFailures(rateKey);
 
-    const sessionToken = signSessionToken(admin.id, 'ADMIN');
+    const sessionToken = signSessionToken(admin.id, 'ADMIN', getUserSessionVersion(admin));
     res.json({
       token: sessionToken,
       user: sanitizeUser(admin),
@@ -2178,9 +2999,11 @@ async function startServer(): Promise<void> {
     db.adminCredentialHash = hashed;
     const admin = ensureAdminAccount();
     admin.passwordHash = hashed;
+    invalidateUserSessions(admin, req.authUser?.jti);
     addAdminLog('Modification mot de passe Fondateur', admin.email);
     saveDatabase();
-    res.json({ ok: true, message: 'Mot de passe Admin modifié avec succès.' });
+    const freshToken = signSessionToken(admin.id, 'ADMIN', getUserSessionVersion(admin));
+    res.json({ ok: true, token: freshToken, message: 'Mot de passe Admin modifié avec succès.' });
   });
 
   app.patch('/api/admin/credentials', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
@@ -2233,10 +3056,16 @@ async function startServer(): Promise<void> {
 
     const admin = ensureAdminAccount();
     if (db.adminCredentialHash) admin.passwordHash = db.adminCredentialHash;
+    let freshToken: string | undefined;
+    if (newEmail || newPassword || newPin) {
+      invalidateUserSessions(admin, req.authUser?.jti);
+      freshToken = signSessionToken(admin.id, 'ADMIN', getUserSessionVersion(admin));
+    }
     addAdminLog('Mise à jour Identifiants Admin Fondateur', admin.email);
     saveDatabase();
     res.json({
       ok: true,
+      ...(freshToken ? { token: freshToken } : {}),
       adminEmail: getEffectiveFounderEmail(db),
       pinConfigured: Boolean(process.env.ADMIN_PIN?.trim() || db.adminPinHash),
       logs: db.adminLogs,
@@ -2271,6 +3100,10 @@ async function startServer(): Promise<void> {
     const user = db.users.find((u) => u.id === req.authUser!.id);
     if (!user) {
       res.status(404).json({ error: 'Utilisateur introuvable.' });
+      return;
+    }
+    if (primaryProvider.userId === user.id || (user.providerId && user.providerId === primaryProvider.id)) {
+      res.status(403).json({ error: 'Vous ne pouvez pas envoyer une demande de devis à votre propre profil.' });
       return;
     }
 
@@ -2309,6 +3142,8 @@ async function startServer(): Promise<void> {
         .filter(
           (p) =>
             p.id !== primaryProvider.id &&
+            p.userId !== user.id &&
+            p.id !== user.providerId &&
             p.subscriptionStatus === 'ACTIF' &&
             p.accountCategory === primaryProvider.accountCategory &&
             (p.departmentId === primaryProvider.departmentId || p.dispoNow)
@@ -2427,6 +3262,16 @@ async function startServer(): Promise<void> {
       summary: `Devis envoyé (${createdQuotes.length} prestataire(s)) : ${service} — ${urgency}.`,
       refCode: createdQuotes[0].quoteNumber,
     });
+    notifyAdminClientEvent(db, {
+      type: 'DEVIS',
+      title: `Nouveau devis ${createdQuotes[0].quoteNumber} (${urgency})`,
+      summary: `${user.name} demande « ${service} » auprès de ${primaryProvider.name} (${commune}).`,
+      clientName: user.name,
+      clientPhone: user.phone,
+      commune,
+      refCode: createdQuotes[0].quoteNumber,
+      targetMenu: 'quotes',
+    });
 
     saveDatabase();
     res.status(201).json({ quote: createdQuotes[0], dispatchedQuotes: createdQuotes, quoteGroupId });
@@ -2481,7 +3326,7 @@ async function startServer(): Promise<void> {
   });
 
   // DÉCISION CLIENT SUR DEVIS (ACCEPTER -> VERROUILLE + FACTURE / REFUSER / NÉGOCIER)
-  app.patch('/api/quotes/:id/client-decision', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.patch('/api/quotes/:id/client-decision', requireAuth, requireRole('CLIENT'), (req: AuthenticatedRequest, res) => {
     const db = getDb();
     const user = db.users.find((u) => u.id === req.authUser!.id);
     const quote = db.quotes.find((q) => q.id === req.params.id);
@@ -2732,6 +3577,13 @@ async function startServer(): Promise<void> {
 
   // DEMANDES EN ATTENTE & PING PRESTATAIRES DISPO (OUI / NON)
   app.post('/api/demands', optionalAuth, (req: AuthenticatedRequest, res) => {
+    const ip = getClientIp(req);
+    const demandLimit = checkPublicActionRateLimit(`demands:${ip}`, 8, 15 * 60 * 1000);
+    if (!demandLimit.allowed) {
+      res.setHeader('Retry-After', String(demandLimit.retryAfterSec));
+      res.status(429).json({ error: 'Trop de demandes envoyées. Réessayez dans quelques minutes.' });
+      return;
+    }
     const db = getDb();
     const user = req.authUser ? db.users.find((u) => u.id === req.authUser!.id) : undefined;
     const query = sanitizeText(req.body?.query, 240);
@@ -2742,8 +3594,8 @@ async function startServer(): Promise<void> {
     const userPhone = sanitizeText(req.body?.userPhone, 40) || user?.phone || '';
     const urgent = Boolean(req.body?.urgent);
 
-    if (!query || (!userPhone && !user)) {
-      res.status(400).json({ error: 'Indiquez votre besoin et votre numéro WhatsApp pour être recontacté.' });
+    if (!query || query.length < 3 || normalizeKinshasaPhone(userPhone).length < 8) {
+      res.status(400).json({ error: 'Indiquez votre besoin (min. 3 caractères) et un numéro WhatsApp valide.' });
       return;
     }
 
@@ -2773,7 +3625,7 @@ async function startServer(): Promise<void> {
       existingMissing.count += 1;
       existingMissing.lastCommune = commune;
       existingMissing.lastRequestedAt = demand.createdAt;
-    } else {
+    } else if (db.assistantMetrics.missingServiceRequests.length < 500) {
       db.assistantMetrics.missingServiceRequests.unshift({
         id: `ms-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
         label: service,
@@ -2809,12 +3661,29 @@ async function startServer(): Promise<void> {
       createdAt: new Date().toISOString(),
     };
     db.urgentBroadcasts.unshift(broadcast);
+    notifyAdminClientEvent(db, {
+      type: 'DEMANDE',
+      title: `Nouvelle demande client : ${service}`,
+      summary: `${userName} (${province} / ${commune}) : ${query.slice(0, 140)}`,
+      clientName: userName,
+      clientPhone: userPhone,
+      commune,
+      refCode: demand.id,
+      targetMenu: 'assistant',
+    });
     saveDatabase();
     res.status(201).json({ demand, broadcast, pingedCount: targets.length });
   });
 
   // TRAÇABILITÉ APPELS NORMAUX + MODE ILLETTRÉ ANALYTICS
   app.post('/api/calls/log', optionalAuth, (req: AuthenticatedRequest, res) => {
+    const ip = getClientIp(req);
+    const callLimit = checkPublicActionRateLimit(`calls-log:${ip}`, 25, 10 * 60 * 1000);
+    if (!callLimit.allowed) {
+      res.setHeader('Retry-After', String(callLimit.retryAfterSec));
+      res.status(429).json({ error: 'Trop d’appels journalisés sur cette connexion.' });
+      return;
+    }
     const db = getDb();
     const user = req.authUser ? db.users.find((u) => u.id === req.authUser!.id) : undefined;
     const targetProviderId = sanitizeText(req.body?.providerId, 60) || undefined;
@@ -2924,6 +3793,13 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/material-orders', optionalAuth, (req: AuthenticatedRequest, res) => {
+    const ip = getClientIp(req);
+    const ordLimit = checkPublicActionRateLimit(`mat-order:${ip}`, 10, 15 * 60 * 1000);
+    if (!ordLimit.allowed) {
+      res.setHeader('Retry-After', String(ordLimit.retryAfterSec));
+      res.status(429).json({ error: 'Trop de commandes soumises. Patientez quelques minutes.' });
+      return;
+    }
     const db = getDb();
     const materialId = sanitizeText(req.body?.materialId, 60);
     const material = db.materials.find((m) => m.id === materialId);
@@ -2931,12 +3807,21 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Matériau introuvable.' });
       return;
     }
-    const quantity = Math.max(1, Math.min(500, Number(req.body?.quantity) || 1));
+    if (material.inStock === false) {
+      res.status(409).json({ error: 'Ce matériau est actuellement en rupture de stock.' });
+      return;
+    }
+    const rawQty = Number(req.body?.quantity);
+    const quantity = Number.isFinite(rawQty) ? Math.max(1, Math.min(500, Math.round(rawQty))) : 1;
     const user = req.authUser ? db.users.find((u) => u.id === req.authUser!.id) : undefined;
     const province = sanitizeText(req.body?.province, 60) || material.province || user?.province || 'Kinshasa';
     const commune = sanitizeText(req.body?.commune, 60) || user?.commune || 'Gombe';
     const clientName = sanitizeText(req.body?.clientName, 100) || user?.name || 'Client NAYOpro';
-    const clientPhone = sanitizeText(req.body?.clientPhone, 40) || user?.phone || '+243';
+    const clientPhone = sanitizeText(req.body?.clientPhone, 40) || user?.phone || '';
+    if (normalizeKinshasaPhone(clientPhone).length < 8) {
+      res.status(400).json({ error: 'Numéro WhatsApp client valide requis pour commander.' });
+      return;
+    }
     const orderNumber = generateNextMatricule('CMD');
     const nowIso = new Date().toISOString();
 
@@ -2971,11 +3856,21 @@ async function startServer(): Promise<void> {
       summary: `Commande Matériaux ${orderNumber} : ${quantity}x ${material.name} (${order.totalCdf.toLocaleString('fr-FR')} CDF).`,
       refCode: orderNumber,
     });
+    notifyAdminClientEvent(db, {
+      type: 'COMMANDE',
+      title: `Nouvelle commande ${orderNumber}`,
+      summary: `${quantity}x ${material.name} (${order.totalCdf.toLocaleString('fr-FR')} CDF) — ${province} / ${commune}`,
+      clientName,
+      clientPhone,
+      commune,
+      refCode: orderNumber,
+      targetMenu: 'orders-market',
+    });
     saveDatabase();
     res.status(201).json({ order });
   });
 
-  app.post('/api/machinery/:id/request-rent', optionalAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/machinery/:id/request-rent', requireAuth, (req: AuthenticatedRequest, res) => {
     const db = getDb();
     const machine = (db.machineryFleet || []).find((m) => m.id === req.params.id);
     if (!machine) {
@@ -2986,13 +3881,27 @@ async function startServer(): Promise<void> {
       res.status(400).json({ error: 'Cet engin est actuellement en maintenance.' });
       return;
     }
+    const user = db.users.find((u) => u.id === req.authUser!.id);
+    if (!user) {
+      res.status(401).json({ error: 'Compte utilisateur introuvable.' });
+      return;
+    }
+    const activeRentalsCount = (db.machineryRentals || []).filter(
+      (r) => r.clientUserId === user.id && r.status === 'EN COURS'
+    ).length;
+    const pendingRequestsCount = (db.waitingDemands || []).filter(
+      (d) => d.userId === user.id && d.status === 'En attente' && d.service.startsWith('Location Engin :')
+    ).length;
+    if (activeRentalsCount + pendingRequestsCount >= 2) {
+      res.status(429).json({ error: 'Vous avez déjà 2 demandes ou locations d’engins actives.' });
+      return;
+    }
     const startDate = sanitizeText(req.body?.startDate, 20);
     const endDate = sanitizeText(req.body?.endDate, 20);
-    const user = req.authUser ? db.users.find((u) => u.id === req.authUser!.id) : undefined;
-    const clientName = sanitizeText(req.body?.clientName, 100) || user?.name || 'Client NAYOpro';
-    const clientPhone = sanitizeText(req.body?.clientPhone, 40) || user?.phone || '';
+    const clientName = sanitizeText(req.body?.clientName, 100) || user.name || 'Client NAYOpro';
+    const clientPhone = sanitizeText(req.body?.clientPhone, 40) || user.phone || '';
     const province = sanitizeText(req.body?.province, 60) || machine.province || 'Kinshasa';
-    const commune = sanitizeText(req.body?.commune, 60) || user?.commune || machine.commune;
+    const commune = sanitizeText(req.body?.commune, 60) || user.commune || machine.commune;
     const notes = sanitizeText(req.body?.notes, 240) || undefined;
 
     if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate) || endDate < startDate) {
@@ -3012,16 +3921,34 @@ async function startServer(): Promise<void> {
     }
     const startMs = Date.parse(`${startDate}T00:00:00Z`);
     const endMs = Date.parse(`${endDate}T00:00:00Z`);
-    const totalDays = Math.max(1, Math.round((endMs - startMs) / 86400000) + 1);
+    const totalDays = Math.min(180, Math.max(1, Math.round((endMs - startMs) / 86400000) + 1));
     const rentalNumber = generateNextMatricule('LOC');
-    const rental: MachineryRental = {
-      id: `loc-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    const nowIso = new Date().toISOString();
+    const demand: WaitingDemand = {
+      id: `dem-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      userId: user.id,
+      userName: clientName,
+      userMatricule: user.matricule,
+      userPhone: clientPhone,
+      query: `${rentalNumber} · ${machine.name} du ${startDate} au ${endDate} (${totalDays} j · ${(totalDays * machine.pricePerDayCdf).toLocaleString('fr-FR')} CDF)${notes ? ` — ${notes}` : ''}`,
+      service: `Location Engin : ${machine.name}`,
+      province,
+      commune,
+      urgent: false,
+      status: 'En attente',
+      createdAt: nowIso,
+    };
+    if (!Array.isArray(db.waitingDemands)) db.waitingDemands = [];
+    db.waitingDemands.unshift(demand);
+
+    const rentalPreview: MachineryRental = {
+      id: `loc-req-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
       rentalNumber,
       machineryId: machine.id,
       machineryName: machine.name,
-      clientUserId: user?.id,
+      clientUserId: user.id,
       clientName,
-      clientMatricule: user?.matricule,
+      clientMatricule: user.matricule,
       clientPhone,
       startDate,
       endDate,
@@ -3031,14 +3958,21 @@ async function startServer(): Promise<void> {
       commune,
       notes,
       status: 'EN COURS',
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
     };
-    if (!Array.isArray(db.machineryRentals)) db.machineryRentals = [];
-    db.machineryRentals.unshift(rental);
-    machine.status = 'LOUÉ';
-    addAdminLog('Réservation Location Engin', `${rentalNumber} · ${machine.name} (${startDate} -> ${endDate})`);
+    addAdminLog('Demande Location Engin (En attente validation)', `${rentalNumber} · ${machine.name} (${startDate} -> ${endDate})`);
+    notifyAdminClientEvent(db, {
+      type: 'RESERVATION',
+      title: `Réservation engin ${rentalNumber} (${machine.name})`,
+      summary: `${clientName} demande du ${startDate} au ${endDate} (${totalDays} j · ${(totalDays * machine.pricePerDayCdf).toLocaleString('fr-FR')} CDF) à ${commune}.`,
+      clientName,
+      clientPhone,
+      commune,
+      refCode: rentalNumber,
+      targetMenu: 'machinery',
+    });
     saveDatabase();
-    res.status(201).json({ rental, machinery: machine });
+    res.status(201).json({ rental: rentalPreview, pendingApproval: true, demand, machinery: machine });
   });
 
   app.post('/api/reviews', requireAuth, (req: AuthenticatedRequest, res) => {
@@ -3056,6 +3990,10 @@ async function startServer(): Promise<void> {
       return;
     }
     const user = db.users.find((u) => u.id === req.authUser!.id)!;
+    if (provider.userId === user.id || (user.providerId && user.providerId === provider.id)) {
+      res.status(403).json({ error: 'Vous ne pouvez pas publier un avis sur votre propre profil.' });
+      return;
+    }
     const review = {
       id: `rev-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
       providerId: provider.id,
@@ -3080,7 +4018,7 @@ async function startServer(): Promise<void> {
     res.status(201).json({ review, provider });
   });
 
-  app.post('/api/reports', optionalAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/reports', requireAuth, (req: AuthenticatedRequest, res) => {
     const db = getDb();
     const rawType = sanitizeText(req.body?.targetType, 30);
     const targetType: ReportItem['targetType'] =
@@ -3108,14 +4046,18 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const reporterUser = req.authUser ? db.users.find((u) => u.id === req.authUser!.id) : undefined;
-    if (targetType === 'review') {
-      const rev = db.reviews.find((r) => r.id === targetId);
-      if (rev) rev.reported = true;
+    const reporterUser = db.users.find((u) => u.id === req.authUser!.id);
+    if (!reporterUser) {
+      res.status(401).json({ error: 'Compte utilisateur introuvable.' });
+      return;
+    }
+    if (conv && req.authUser!.role !== 'ADMIN' && conv.clientUserId !== reporterUser.id && conv.partnerUserId !== reporterUser.id) {
+      res.status(403).json({ error: 'Accès refusé à cette conversation.' });
+      return;
     }
 
     let reportedUser = reportedUserIdInput ? db.users.find((u) => u.id === reportedUserIdInput) : undefined;
-    if (!reportedUser && conv && reporterUser) {
+    if (!reportedUser && conv) {
       const otherId = conv.clientUserId === reporterUser.id ? conv.partnerUserId : conv.clientUserId;
       reportedUser = db.users.find((u) => u.id === otherId);
     }
@@ -3126,6 +4068,28 @@ async function startServer(): Promise<void> {
       reportedUser = db.users.find((u) => u.id === provider.userId);
     }
 
+    if (reportedUser?.id === reporterUser.id || (provider && provider.userId === reporterUser.id)) {
+      res.status(400).json({ error: 'Vous ne pouvez pas vous signaler vous-même.' });
+      return;
+    }
+
+    const resolvedTargetId = targetId || ad?.id || conv?.id || provider?.id || reportedUser?.id || '';
+    const alreadyReported = db.reports.some(
+      (r) =>
+        r.status === 'Ouvert' &&
+        r.reporterUserId === reporterUser.id &&
+        r.targetType === targetType &&
+        r.targetId === resolvedTargetId
+    );
+    if (alreadyReported) {
+      res.status(409).json({ error: 'Vous avez déjà transmis un signalement ouvert pour cet élément.' });
+      return;
+    }
+
+    if (targetType === 'review') {
+      const rev = db.reviews.find((r) => r.id === targetId);
+      if (rev) rev.reported = true;
+    }
     if (conv) {
       conv.reported = true;
       conv.reportCount = (conv.reportCount || 0) + 1;
@@ -3135,17 +4099,16 @@ async function startServer(): Promise<void> {
     }
 
     const matchedReasonKeywords = detectSuspectWords(reason);
-    const resolvedTargetId = targetId || ad?.id || conv?.id || provider?.id || reportedUser?.id || '';
     const report: ReportItem = {
       id: `rep-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
       targetType,
       targetId: resolvedTargetId,
       providerId: provider?.id || '',
       providerName: ad ? ad.title : reportedUser?.name || provider?.name || conv?.partnerName || 'Utilisateur NAYOpro',
-      reporterName: reporterUser?.name || 'Client NAYOpro',
-      reporterUserId: reporterUser?.id,
-      reporterMatricule: reporterUser?.matricule || 'NAYO-CL-0000',
-      reporterPhone: reporterUser?.phone,
+      reporterName: reporterUser.name,
+      reporterUserId: reporterUser.id,
+      reporterMatricule: reporterUser.matricule || 'NAYO-CL-0000',
+      reporterPhone: reporterUser.phone,
       reportedUserId: reportedUser?.id,
       reportedUserName: reportedUser?.name || provider?.name || ad?.providerName,
       reportedUserMatricule: reportedUser?.matricule || provider?.matricule || ad?.linkedClientMatricule,
@@ -3634,6 +4597,10 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/provider/report-fraud', requireAuth, (req: AuthenticatedRequest, res) => {
+    if (req.authUser?.isClientPreview) {
+      res.status(403).json({ error: 'Action désactivée en mode Aperçu Client.' });
+      return;
+    }
     const db = getDb();
     const user = db.users.find((u) => u.id === req.authUser!.id);
     if (!user) {
@@ -4155,6 +5122,9 @@ async function startServer(): Promise<void> {
     res.status(201).json({ ad: resolved, reply });
   });
 
+  const adViewCache = new Map<string, number>();
+  const adActionCache = new Map<string, number>();
+
   app.post('/api/ads/:id/track', optionalAuth, (req: AuthenticatedRequest, res) => {
     const db = getDb();
     const ad = db.billboardAds.find((a) => a.id === req.params.id);
@@ -4162,18 +5132,65 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Publicité introuvable.' });
       return;
     }
-    const user = req.authUser ? db.users.find((u) => u.id === req.authUser!.id) : undefined;
+    const prefetch = req.headers['sec-purpose'] || req.headers['purpose'];
+    if (prefetch) {
+      res.json({ ok: true, vues_totales: ad.vues_totales || 0 });
+      return;
+    }
+
     const actionRaw = sanitizeText(req.body?.action, 30).toUpperCase();
-    const action =
-      actionRaw === 'WHATSAPP' || actionRaw === 'CALL' || actionRaw === 'VIEW_PROFILE'
-        ? actionRaw
-        : 'VIEW_PROFILE';
+    const VALID_ACTIONS = ['VIEW', 'CLICK', 'VIEW_PROFILE', 'WHATSAPP', 'CALL', 'MESSAGE'];
+    if (!VALID_ACTIONS.includes(actionRaw)) {
+      res.status(400).json({ error: 'Action publicitaire invalide.' });
+      return;
+    }
+
+    const visitorKey = getClientFingerprint(req, req.authUser?.id);
+    const now = Date.now();
+
+    if (actionRaw === 'VIEW') {
+      const cacheKey = `${ad.id}_${visitorKey}`;
+      const lastSeen = adViewCache.get(cacheKey) || 0;
+      if (now - lastSeen < 6 * 3600000) {
+        res.json({ ok: true, vues_totales: ad.vues_totales || 0 });
+        return;
+      }
+      adViewCache.set(cacheKey, now);
+      if (adViewCache.size > 5000) {
+        const oldestKey = adViewCache.keys().next().value;
+        if (oldestKey) adViewCache.delete(oldestKey);
+      }
+
+      ad.vues_totales = (Number(ad.vues_totales) || 0) + 1;
+      saveDatabase();
+      res.json({ ok: true, vues_totales: ad.vues_totales });
+      return;
+    }
+
+    const actionCacheKey = `${ad.id}_${actionRaw}_${visitorKey}`;
+    const lastActionTime = adActionCache.get(actionCacheKey) || 0;
+    if (now - lastActionTime < 3000) {
+      res.json({ ok: true });
+      return;
+    }
+    adActionCache.set(actionCacheKey, now);
+    if (adActionCache.size > 5000) {
+      const oldestKey = adActionCache.keys().next().value;
+      if (oldestKey) adActionCache.delete(oldestKey);
+    }
+
+    const user = req.authUser ? db.users.find((u) => u.id === req.authUser!.id) : undefined;
     const actionLabel =
-      action === 'WHATSAPP'
+      actionRaw === 'WHATSAPP'
         ? 'Clic WhatsApp sur publicité'
-        : action === 'CALL'
+        : actionRaw === 'CALL'
           ? 'Clic Appel Normal sur publicité'
-          : 'Ouverture profil client depuis publicité';
+          : actionRaw === 'CLICK'
+            ? 'Clic lien externe sur publicité'
+            : actionRaw === 'MESSAGE'
+              ? 'Message sur publicité'
+              : 'Ouverture profil client depuis publicité';
+
     recordTraceability({
       category: 'PUB',
       actorUserId: user?.id,
@@ -4581,6 +5598,21 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Publication introuvable.' });
       return;
     }
+    if (post.authorUserId === user.id) {
+      res.status(400).json({ error: 'Vous ne pouvez pas signaler votre propre publication.' });
+      return;
+    }
+    const alreadyReported = db.reports.some(
+      (r) =>
+        r.status === 'Ouvert' &&
+        r.reporterUserId === user.id &&
+        r.targetType === 'espace' &&
+        r.targetId === post.id
+    );
+    if (alreadyReported) {
+      res.status(409).json({ error: 'Vous avez déjà signalé cette publication.' });
+      return;
+    }
     const reason = sanitizeText(req.body?.reason, 300) || 'Publication suspecte ou inappropriée';
     post.reported = true;
     const report: ReportItem = {
@@ -4617,17 +5649,23 @@ async function startServer(): Promise<void> {
 
   // DEMANDES PHOTO PROBLÈME CLIENT (1-3 photos + 1 phrase + 9 départements + commune + WhatsApp + Conditions)
   app.post('/api/problem-requests', optionalAuth, async (req: AuthenticatedRequest, res) => {
+    const ip = getClientIp(req);
+    const probLimit = checkPublicActionRateLimit(`problem-req:${ip}`, 4, 60 * 60 * 1000);
+    if (!probLimit.allowed) {
+      res.setHeader('Retry-After', String(probLimit.retryAfterSec));
+      res.status(429).json({ error: 'Trop de demandes photo envoyées. Patientez avant de réessayer.' });
+      return;
+    }
     const db = getDb();
     if (req.body?.conditionsAccepted !== true) {
       res.status(400).json({ error: "Veuillez accepter les Conditions NAYOpro avant d'envoyer votre demande." });
       return;
     }
 
-    const photosRaw = Array.isArray(req.body?.photosDataUrls) ? req.body.photosDataUrls : [];
+    const photosRaw = Array.isArray(req.body?.photosDataUrls) ? req.body.photosDataUrls.slice(0, 3) : [];
     const photosDataUrls = photosRaw
       .map((p: unknown) => isSafeAttachmentDataUrl(p))
-      .filter((v: string | undefined): v is string => Boolean(v))
-      .slice(0, 3);
+      .filter((v: string | undefined): v is string => Boolean(v));
     const description = sanitizeText(req.body?.description, 320);
     const departmentId = sanitizeText(req.body?.departmentId, 60);
     const commune = sanitizeText(req.body?.commune, 60);
@@ -4680,19 +5718,92 @@ async function startServer(): Promise<void> {
       summary: `Photo Problème ${requestNumber} (${deptMatch.labelFr}) : ${description.slice(0, 120)}`,
       refCode: requestNumber,
     });
+    notifyAdminClientEvent(db, {
+      type: 'DEMANDE',
+      title: `Nouvelle Photo Problème ${requestNumber}`,
+      summary: `${deptMatch.labelFr} (${province} / ${commune}) — ${description.slice(0, 140)}`,
+      clientName,
+      clientPhone: whatsapp,
+      commune,
+      refCode: requestNumber,
+      targetMenu: 'demandes-photo',
+      emailSubject: `Nouvelle Photo Problème ${requestNumber} — ${deptMatch.labelFr} (${commune})`,
+      emailHtml: `<p><strong>Demande ${escapeHtmlSafe(requestNumber)}</strong></p><p>Client : ${escapeHtmlSafe(clientName)} · WhatsApp : ${escapeHtmlSafe(whatsapp)}</p><p>Département : ${escapeHtmlSafe(deptMatch.labelFr)} · Commune : ${escapeHtmlSafe(commune)}</p><p>Problème : ${escapeHtmlSafe(description)}</p><p>Ouvrez <code>/admin-nayopro</code> → Demandes / Photo Problème pour traiter.</p>`,
+    });
     saveDatabase();
-
-    const founderEmail = getEffectiveFounderEmail(db);
-    void sendResendEmail(
-      founderEmail,
-      `Nouvelle Photo Problème ${requestNumber} — ${deptMatch.labelFr} (${commune})`,
-      `<p><strong>Demande ${escapeHtmlSafe(requestNumber)}</strong></p><p>Client : ${escapeHtmlSafe(clientName)} · WhatsApp : ${escapeHtmlSafe(whatsapp)}</p><p>Département : ${escapeHtmlSafe(deptMatch.labelFr)} · Commune : ${escapeHtmlSafe(commune)}</p><p>Problème : ${escapeHtmlSafe(description)}</p><p>Ouvrez <code>/admin-nayopro</code> → Demandes / Photo Problème pour traiter.</p>`
-    );
 
     res.status(201).json({
       problemRequest: item,
       message: 'Demande reçue. NAYOpro te répond sur WhatsApp dans quelques minutes.',
     });
+  });
+
+  // MESSAGES CONTACT DIRECT CLIENTS (ENREGISTREMENT AUTOMATIQUE ADMIN + NOTIFICATIONS)
+  app.post('/api/contact-messages', optionalAuth, (req: AuthenticatedRequest, res) => {
+    const ip = getClientIp(req);
+    const contactLimit = checkPublicActionRateLimit(`contact-msg:${ip}`, 10, 15 * 60 * 1000);
+    if (!contactLimit.allowed) {
+      res.setHeader('Retry-After', String(contactLimit.retryAfterSec));
+      res.status(429).json({ error: 'Trop de messages envoyés. Patientez quelques minutes.' });
+      return;
+    }
+    const db = getDb();
+    const user = req.authUser ? db.users.find((u) => u.id === req.authUser!.id) : undefined;
+    const name = sanitizeText(req.body?.name, 100) || user?.name || '';
+    const phone = sanitizeText(req.body?.phone, 40) || user?.phone || '';
+    const email = sanitizeText(req.body?.email, 140) || user?.email || '';
+    const commune = sanitizeText(req.body?.commune, 60) || user?.commune || 'Gombe';
+    const subject = sanitizeText(req.body?.subject, 120) || 'Demande de renseignements';
+    const message = sanitizeText(req.body?.message, 1200);
+
+    if (name.trim().length < 2 || message.trim().length < 4) {
+      res.status(400).json({ error: 'Veuillez indiquer votre nom et votre message (min. 4 caractères).' });
+      return;
+    }
+
+    if (!Array.isArray(db.contactMessages)) db.contactMessages = [];
+    const nextNum = db.contactMessages.length + 1;
+    const messageNumber = `NAYO-CT-${String(nextNum).padStart(3, '0')}`;
+    const record: ContactMessageRecord = {
+      id: `ct-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      messageNumber,
+      clientUserId: user?.id,
+      name: name.trim(),
+      phone: phone ? phone.trim() : undefined,
+      email: email ? email.trim() : undefined,
+      commune,
+      subject,
+      message: message.trim(),
+      status: 'NOUVEAU',
+      createdAt: new Date().toISOString(),
+    };
+    db.contactMessages.unshift(record);
+    if (db.contactMessages.length > 500) {
+      db.contactMessages = db.contactMessages.slice(0, 500);
+    }
+
+    recordTraceability({
+      category: 'MESSAGE',
+      actorUserId: user?.id,
+      actorName: record.name,
+      actorMatricule: user?.matricule || messageNumber,
+      actorPhone: record.phone,
+      commune,
+      summary: `Contact ${messageNumber} (${subject}) : ${record.message.slice(0, 140)}`,
+      refCode: messageNumber,
+    });
+    notifyAdminClientEvent(db, {
+      type: 'CONTACT',
+      title: `Nouveau message Contact ${messageNumber} (${subject})`,
+      summary: `${record.name} (${commune}) : ${record.message.slice(0, 160)}`,
+      clientName: record.name,
+      clientPhone: record.phone,
+      commune,
+      refCode: messageNumber,
+      targetMenu: 'assistant',
+    });
+    saveDatabase();
+    res.status(201).json({ contactMessage: record });
   });
 
   // ========================
@@ -5050,15 +6161,15 @@ async function startServer(): Promise<void> {
     });
   });
 
-  // Portfolio Skills to Jobs (Jeunes & Candidats)
-  app.get('/api/portfolio', optionalAuth, (req: AuthenticatedRequest, res) => {
+  // Portfolio Skills to Jobs (Jeunes & Candidats — strictement rattaché au compte connecté)
+  app.get('/api/portfolio', requireAuth, (req: AuthenticatedRequest, res) => {
     const db = getDb();
-    const key = req.authUser?.id || 'demo-candidate';
-    const entries = db.portfolio.filter((p) => p.userId === key || p.userId === 'demo-candidate');
+    const userId = req.authUser!.id;
+    const entries = db.portfolio.filter((p) => p.userId === userId);
     res.json({ entries });
   });
 
-  app.post('/api/portfolio', optionalAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/portfolio', requireAuth, (req: AuthenticatedRequest, res) => {
     const db = getDb();
     const allowedKinds = ['Compétence', 'Réalisation', 'Formation', 'Mission'] as const;
     const kind = req.body?.kind;
@@ -5075,7 +6186,7 @@ async function startServer(): Promise<void> {
     }
     const entry = {
       id: `port-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
-      userId: req.authUser?.id || 'demo-candidate',
+      userId: req.authUser!.id,
       kind,
       title,
       detail,
@@ -5087,10 +6198,10 @@ async function startServer(): Promise<void> {
     res.status(201).json({ entry });
   });
 
-  app.delete('/api/portfolio/:id', optionalAuth, (req: AuthenticatedRequest, res) => {
+  app.delete('/api/portfolio/:id', requireAuth, (req: AuthenticatedRequest, res) => {
     const db = getDb();
-    const key = req.authUser?.id || 'demo-candidate';
-    const idx = db.portfolio.findIndex((p) => p.id === req.params.id && (p.userId === key || p.userId === 'demo-candidate'));
+    const userId = req.authUser!.id;
+    const idx = db.portfolio.findIndex((p) => p.id === req.params.id && p.userId === userId);
     if (idx === -1) {
       res.status(404).json({ error: 'Élément introuvable.' });
       return;
@@ -5131,6 +6242,9 @@ async function startServer(): Promise<void> {
       billboardAds: resolveBillboardAds(db, false),
       partners: db.partners || [],
       problemRequests: db.problemRequests || [],
+      contactMessages: db.contactMessages || [],
+      adminNotifications: db.adminNotifications || [],
+      notificationChannels: getAdminNotificationChannelsConfig(db),
       registrationDrafts: db.registrationDrafts || [],
       blockedPhones: db.blockedPhones || [],
       blockedAttempts: db.blockedAttempts || [],
@@ -5152,6 +6266,48 @@ async function startServer(): Promise<void> {
       exchangeRates: db.exchangeRates,
       visitorStats: db.visitorStats || { total: 0, dailyLog: {} },
       broadcasts: db.broadcasts || [],
+    });
+  });
+
+  app.post('/api/admin/enter-client-mode', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    if (req.authUser?.isClientPreview) {
+      res.status(403).json({ error: 'Déjà en mode Aperçu Client.' });
+      return;
+    }
+    const db = getDb();
+    const adminUser = db.users.find((u) => u.id === req.authUser!.id && u.role === 'ADMIN' && !u.suspended);
+    if (!adminUser) {
+      res.status(403).json({ error: 'Accès réservé uniquement au Fondateur NAYOpro.' });
+      return;
+    }
+    const now = Date.now();
+    pruneExpiredPreviewSandboxes(now);
+    const jti = `prev-${crypto.randomBytes(12).toString('hex')}`;
+    const adminSessionVersion = getUserSessionVersion(adminUser);
+    const previewState = createIsolatedPreviewState();
+    const clientUser = previewState.users.find((u) => u.id === CLIENT_PREVIEW_USER_ID);
+    if (!clientUser) {
+      res.status(500).json({ error: 'Impossible d’initialiser la session Aperçu Client.' });
+      return;
+    }
+    clientPreviewSandboxes.set(jti, {
+      jti,
+      adminUserId: adminUser.id,
+      adminSessionVersion,
+      state: previewState,
+      createdAt: now,
+      expiresAt: now + CLIENT_PREVIEW_TTL_MS,
+    });
+    const clientToken = signSessionToken(CLIENT_PREVIEW_USER_ID, 'CLIENT', adminSessionVersion, {
+      isClientPreview: true,
+      ttlMs: CLIENT_PREVIEW_TTL_MS,
+      jti,
+    });
+    res.json({
+      ok: true,
+      clientToken,
+      clientUser: sanitizeUser(clientUser),
+      expiresInSec: Math.floor(CLIENT_PREVIEW_TTL_MS / 1000),
     });
   });
 
@@ -6397,6 +7553,7 @@ async function startServer(): Promise<void> {
       return;
     }
     user.suspended = !user.suspended;
+    invalidateUserSessions(user);
     if (user.providerId) {
       const prov = db.providers.find((p) => p.id === user.providerId);
       if (prov) {
@@ -6428,6 +7585,7 @@ async function startServer(): Promise<void> {
     const action = sanitizeText(req.body?.action, 20).toUpperCase() === 'UNBLOCK' ? 'UNBLOCK' : 'BLOCK';
     const reason = sanitizeText(req.body?.reason, 200);
     user.suspended = action === 'BLOCK';
+    invalidateUserSessions(user);
 
     if (user.providerId) {
       const prov = db.providers.find((p) => p.id === user.providerId);
@@ -7006,6 +8164,7 @@ async function startServer(): Promise<void> {
     }
     const reason = sanitizeText(req.body?.reason, 200) || 'Blocage définitif par Administrateur NAYOpro';
     user.suspended = true;
+    invalidateUserSessions(user);
     const normPhone = normalizeKinshasaPhone(user.phone);
     if (!Array.isArray(db.blockedPhones)) db.blockedPhones = [];
     if (normPhone.length >= 8 && !db.blockedPhones.includes(normPhone)) {
@@ -7051,10 +8210,11 @@ async function startServer(): Promise<void> {
       return;
     }
     const requested = sanitizeText(req.body?.newCode, 10).replace(/\s+/g, '');
-    const newCode = /^\d{4}$/.test(requested) ? requested : String(Math.floor(1000 + Math.random() * 9000));
+    const newCode = /^\d{4}$/.test(requested) ? requested : String(crypto.randomInt(1000, 10000));
     user.secretCodeHash = hashPassword(newCode);
     user.secretCodeEnc = encryptSecretCode(newCode);
     user.hasSecretCode = true;
+    invalidateUserSessions(user);
     addAdminLog('Réinitialisation Code Secret Membre', `${user.name} (${user.matricule || user.phone})`);
     saveDatabase();
     res.json({ user: sanitizeUserForAdmin(user), newCode, logs: db.adminLogs });
@@ -8115,6 +9275,46 @@ async function startServer(): Promise<void> {
     res.json({ waitingDemands: db.waitingDemands, stats: computePlatformStats(), logs: db.adminLogs });
   });
 
+  app.patch('/api/admin/contact-messages/:id', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    if (!Array.isArray(db.contactMessages)) db.contactMessages = [];
+    const idx = db.contactMessages.findIndex((c) => c.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Message contact introuvable.' });
+      return;
+    }
+    const action = sanitizeText(req.body?.action, 20).toUpperCase();
+    if (action === 'DELETE') {
+      const [removed] = db.contactMessages.splice(idx, 1);
+      addAdminLog('Suppression Message Contact', removed.messageNumber);
+    } else {
+      const msg = db.contactMessages[idx];
+      msg.status = action === 'LU' ? 'LU' : action === 'NOUVEAU' ? 'NOUVEAU' : 'TRAITÉ';
+      addAdminLog(`Message Contact (${msg.status})`, `${msg.messageNumber} — ${msg.name}`);
+    }
+    saveDatabase();
+    res.json({ contactMessages: db.contactMessages, stats: computePlatformStats(), logs: db.adminLogs });
+  });
+
+  app.post('/api/admin/notifications/mark-read', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    if (!Array.isArray(db.adminNotifications)) db.adminNotifications = [];
+    const targetId = sanitizeText(req.body?.id, 100);
+    if (targetId) {
+      const item = db.adminNotifications.find((n) => n.id === targetId);
+      if (item) item.read = true;
+    } else {
+      for (const n of db.adminNotifications) {
+        n.read = true;
+      }
+    }
+    saveDatabase();
+    res.json({
+      adminNotifications: db.adminNotifications,
+      stats: computePlatformStats(),
+    });
+  });
+
   app.post('/api/admin/inactivity-cleanup', requireAuth, requireRole('ADMIN'), (_req, res) => {
     const raw = runInactivityCleanup();
     addAdminLog('Nettoyage Automatique Inactivité', `${raw.warnedCount} averti(s) · ${raw.cleanedCount} nettoyé(s)`);
@@ -8273,7 +9473,10 @@ async function startServer(): Promise<void> {
   // =========================================================================
   // STARTER AI STUDIO : UPLOAD RESUMABLE CHUNKED & STREAMING PANNEAU PUBLICITAIRE
   // =========================================================================
-  const MEDIA_UPLOAD_ROOT = path.resolve(process.cwd(), 'data', 'media');
+  const SERVER_DATA_DIR = process.env.NAYOPRO_DATA_DIR?.trim()
+    ? path.resolve(process.env.NAYOPRO_DATA_DIR.trim())
+    : path.resolve(process.cwd(), 'data');
+  const MEDIA_UPLOAD_ROOT = path.resolve(SERVER_DATA_DIR, 'media');
   const BILLBOARD_MEDIA_DIR = path.resolve(MEDIA_UPLOAD_ROOT, 'panneau_publicitaire');
   const BILLBOARD_TMP_DIR = path.resolve(MEDIA_UPLOAD_ROOT, '.tmp_uploads');
   fs.mkdirSync(BILLBOARD_MEDIA_DIR, { recursive: true });
@@ -8480,17 +9683,11 @@ async function startServer(): Promise<void> {
       pendingStarterUploads.delete(uploadId);
 
       const relativeUrl = `/media/panneau_publicitaire/${sess.finalFileName}`;
-      const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http')
-        .split(',')[0]
-        .trim()
-        .toLowerCase();
-      const host = String(req.headers['x-forwarded-host'] || req.headers.host || '')
-        .split(',')[0]
-        .trim();
-      const isEphemeralDevHost = /^ais-dev-/i.test(host);
+      const trustedOrigin = resolveTrustedPublicOrigin(req);
+      const isEphemeralDevHost = /^https:\/\/ais-dev-/i.test(trustedOrigin);
       const url =
-        !isEphemeralDevHost && proto === 'https' && host && !/[\s<>"']/.test(host)
-          ? `https://${host}${relativeUrl}`
+        trustedOrigin && !isEphemeralDevHost && trustedOrigin.startsWith('https://')
+          ? `${trustedOrigin}${relativeUrl}`
           : relativeUrl;
 
       res.json({
@@ -8550,6 +9747,10 @@ async function startServer(): Promise<void> {
 
       const rangeHeader = req.headers.range;
       if (rangeHeader && /^bytes=\d*-\d*$/.test(rangeHeader)) {
+        if (stat.size === 0) {
+          res.status(416).setHeader('Content-Range', 'bytes */0').end();
+          return;
+        }
         const [startStr, endStr] = rangeHeader.replace('bytes=', '').split('-');
         const start = startStr ? Math.min(stat.size - 1, Math.max(0, Number(startStr))) : 0;
         const end = endStr ? Math.min(stat.size - 1, Math.max(start, Number(endStr))) : stat.size - 1;
@@ -8568,41 +9769,72 @@ async function startServer(): Promise<void> {
     }
   });
 
-  // Vite Dev Middleware ou Serveur Statique Production
-  if (process.env.NODE_ENV !== 'production') {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'Route API introuvable.' });
+  });
+
+  if (includeFrontend) {
+    // Vite Dev Middleware ou Serveur Statique Production
+    if (process.env.NODE_ENV !== 'production') {
+      const { createServer: createViteServer } = await import('vite');
+      const vite = await createViteServer({
+        server: { middlewareMode: true },
+        appType: 'spa',
+      });
+      app.use(vite.middlewares);
+    } else {
+      const distDir = path.resolve(process.cwd(), 'dist');
+      const distIndexPath = path.join(distDir, 'index.html');
+      if (fs.existsSync(distIndexPath)) {
+        app.use(
+          express.static(distDir, {
+            setHeaders: (res, filePath) => {
+              if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
+                res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+                res.setHeader('Pragma', 'no-cache');
+                res.setHeader('Expires', '0');
+              }
+            },
+          })
+        );
+        app.get('*', (_req, res) => {
+          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+          res.setHeader('Pragma', 'no-cache');
+          res.setHeader('Expires', '0');
+          res.sendFile(distIndexPath);
+        });
+      } else {
+        app.get('/', (_req, res) => {
+          res.json({ ok: true, status: 'healthy', service: 'nayopro-api' });
+        });
+        app.use((_req, res) => {
+          res.status(404).json({ error: 'Ressource introuvable.' });
+        });
+      }
+    }
   } else {
-    const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(
-      express.static(distDir, {
-        setHeaders: (res, filePath) => {
-          if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
-            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-            res.setHeader('Pragma', 'no-cache');
-            res.setHeader('Expires', '0');
-          }
-        },
-      })
-    );
-    app.get('*', (_req, res) => {
-      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-      res.setHeader('Pragma', 'no-cache');
-      res.setHeader('Expires', '0');
-      res.sendFile(path.join(distDir, 'index.html'));
+    app.get('/', (_req, res) => {
+      res.json({ ok: true, status: 'healthy', service: 'nayopro-api' });
+    });
+    app.use((_req, res) => {
+      res.status(404).json({ error: 'Ressource introuvable.' });
     });
   }
 
+  return app;
+}
+
+async function startServer(): Promise<void> {
+  const includeFrontend = process.env.INCLUDE_FRONTEND !== 'false';
+  const app = await createApp({ includeFrontend });
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`NAYOpro serveur actif sur http://0.0.0.0:${PORT}`);
   });
 }
 
-startServer().catch((err) => {
-  console.error('Échec démarrage serveur NAYOpro:', err);
-  process.exit(1);
-});
+if (process.env.NAYOPRO_NO_LISTEN !== '1') {
+  startServer().catch((err) => {
+    console.error('Échec démarrage serveur NAYOpro:', err);
+    process.exit(1);
+  });
+}

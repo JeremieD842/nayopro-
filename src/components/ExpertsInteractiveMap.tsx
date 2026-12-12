@@ -208,7 +208,7 @@ export const ExpertsInteractiveMap: React.FC<ExpertsInteractiveMapProps> = ({
     routeLayerRef.current = routeGroup;
     markersLayerRef.current = markersGroup;
 
-    // Écoute les boutons "Voir la fiche" et "Itinéraire" à l'intérieur des popups Leaflet (sans quitter NAYOpro)
+    // Écoute les boutons "Voir la fiche" et "Itinéraire" à l'intérieur des popups Leaflet (sans quitter NAYOPRO)
     const container = map.getContainer();
     const handlePopupButton = (ev: Event) => {
       const target = ev.target as HTMLElement | null;
@@ -352,10 +352,10 @@ export const ExpertsInteractiveMap: React.FC<ExpertsInteractiveMapProps> = ({
         'whatsapp',
         tx(
           lang,
-          `Bonjour ${expert.name} (NAYOpro) - ${expert.profession} (${activeCommune}).`,
-          `Mbote ${expert.name} (NAYOpro) - ${expert.profession} (${activeCommune}).`,
-          `Hello ${expert.name} (NAYOpro) - ${expert.profession} (${activeCommune}).`,
-          `Habari ${expert.name} (NAYOpro) - ${expert.profession} (${activeCommune}).`
+          `Bonjour ${expert.name} (NAYOPRO) - ${expert.profession} (${activeCommune}).`,
+          `Mbote ${expert.name} (NAYOPRO) - ${expert.profession} (${activeCommune}).`,
+          `Hello ${expert.name} (NAYOPRO) - ${expert.profession} (${activeCommune}).`,
+          `Habari ${expert.name} (NAYOPRO) - ${expert.profession} (${activeCommune}).`
         ),
         'map-popup'
       );
@@ -382,10 +382,10 @@ export const ExpertsInteractiveMap: React.FC<ExpertsInteractiveMapProps> = ({
       const dispoSuffix = isDispo ? ` · ${tx(lang, 'DISPO', 'AZALI', 'AVAILABLE', 'YUKO HAPA')}` : '';
       const secureContactTxt = tx(
         lang,
-        'Contact sécurisé NAYOpro',
-        'Boyokani ya bokengi NAYOpro',
-        'Verified NAYOpro contact',
-        'Mawasiliano salama NAYOpro'
+        'Contact sécurisé NAYOPRO',
+        'Boyokani ya bokengi NAYOPRO',
+        'Verified NAYOPRO contact',
+        'Mawasiliano salama NAYOPRO'
       );
       const viewProfileTxt = tx(lang, 'Voir la fiche', 'Tala fiche', 'View profile', 'Ona wasifu');
       const routeHereTxt = tx(lang, 'Itinéraire ici', 'Nzela awa', 'Route here', 'Njia hapa');
@@ -457,10 +457,10 @@ export const ExpertsInteractiveMap: React.FC<ExpertsInteractiveMapProps> = ({
             <MapPin className="w-3.5 h-3.5" />
             {tx(
               lang,
-              'Carte Interactive NAYOpro · Point Bleu : Toi · Points Verts : Experts DISPO',
-              'Carte NAYOpro · Point Bleu : Yo · Points Vert : Bato ya musala DISPO',
-              'NAYOpro Interactive Map · Blue Dot: You · Green Dots: AVAILABLE Experts',
-              'Ramani ya NAYOpro · Nukta Bluu: Wewe · Nukta Kijani: Wataalamu WALIOPO'
+              'Carte Interactive NAYOPRO · Point Bleu : Toi · Points Verts : Experts DISPO',
+              'Carte NAYOPRO · Point Bleu : Yo · Points Vert : Bato ya musala DISPO',
+              'NAYOPRO Interactive Map · Blue Dot: You · Green Dots: AVAILABLE Experts',
+              'Ramani ya NAYOPRO · Nukta Bluu: Wewe · Nukta Kijani: Wataalamu WALIOPO'
             )}
           </p>
           <h2 className="font-display font-extrabold text-lg sm:text-xl mt-0.5">{effectiveTitle}</h2>
@@ -543,10 +543,10 @@ export const ExpertsInteractiveMap: React.FC<ExpertsInteractiveMapProps> = ({
               <RouteIcon className="w-4 h-4 text-[#00C2A8]" />
               {tx(
                 lang,
-                'Calcul de l’itinéraire sur la carte NAYOpro...',
-                'Kotanga nzela na carte NAYOpro...',
-                'Calculating route on NAYOpro map...',
-                'Inakokotoa njia kwenye ramani ya NAYOpro...'
+                'Calcul de l’itinéraire sur la carte NAYOPRO...',
+                'Kotanga nzela na carte NAYOPRO...',
+                'Calculating route on NAYOPRO map...',
+                'Inakokotoa njia kwenye ramani ya NAYOPRO...'
               )}
             </p>
           ) : activeRoute ? (
@@ -620,7 +620,7 @@ export const ExpertsInteractiveMap: React.FC<ExpertsInteractiveMapProps> = ({
                 <p className="flex items-center gap-1.5 font-mono-num text-[#0A2A5E] font-semibold">
                   <Phone className="w-3.5 h-3.5 text-[#00C2A8] shrink-0" />
                   <span>
-                    {tx(lang, 'Contact direct protégé', 'Boyokani ya bokengi', 'Protected direct contact', 'Mawasiliano salama')} ({activeSelection.expert.matricule || 'NAYOpro'})
+                    {tx(lang, 'Contact direct protégé', 'Boyokani ya bokengi', 'Protected direct contact', 'Mawasiliano salama')} ({activeSelection.expert.matricule || 'NAYOPRO'})
                   </span>
                 </p>
               </div>
@@ -656,10 +656,10 @@ export const ExpertsInteractiveMap: React.FC<ExpertsInteractiveMapProps> = ({
                     'whatsapp',
                     tx(
                       lang,
-                      `Bonjour ${activeSelection.expert.name} (NAYOpro) - ${activeSelection.expert.profession}.`,
-                      `Mbote ${activeSelection.expert.name} (NAYOpro) - ${activeSelection.expert.profession}.`,
-                      `Hello ${activeSelection.expert.name} (NAYOpro) - ${activeSelection.expert.profession}.`,
-                      `Habari ${activeSelection.expert.name} (NAYOpro) - ${activeSelection.expert.profession}.`
+                      `Bonjour ${activeSelection.expert.name} (NAYOPRO) - ${activeSelection.expert.profession}.`,
+                      `Mbote ${activeSelection.expert.name} (NAYOPRO) - ${activeSelection.expert.profession}.`,
+                      `Hello ${activeSelection.expert.name} (NAYOPRO) - ${activeSelection.expert.profession}.`,
+                      `Habari ${activeSelection.expert.name} (NAYOPRO) - ${activeSelection.expert.profession}.`
                     ),
                     'map-sidebar'
                   )}

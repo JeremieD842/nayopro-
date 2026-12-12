@@ -18,17 +18,21 @@ import {
 import { BRAND_INFO, DRC_PROVINCES, KINSHASA_COMMUNES } from '../data/kinshasaData.ts';
 import { api, buildWhatsAppLink } from '../lib/api.ts';
 import { MultiPrice, extractCdfFromLabel } from '../lib/currency.tsx';
-import { formatHeureCongo, saveCandidatEmploiOnline } from '../lib/firestoreSync.ts';
+import { formatHeureCongo, publishCvOnline, saveCandidatEmploiOnline } from '../lib/firestoreSync.ts';
+import { buildCardWhatsappUrl, formatPubDate, formatWhatsappDisplay } from '../lib/cardFormat.ts';
 import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/formValidation.ts';
 import { tx, useLanguage } from '../lib/i18n.tsx';
 import { BusyLabel, useActionLock } from '../lib/useActionLock.ts';
 import { compressImageFile } from '../lib/v5Assets.ts';
-import type { ExpertProfile, JobOffer, JobOfferType, PortfolioEntry, UserAccount } from '../types.ts';
+import type { CvItem, ExpertProfile, JobOffer, JobOfferType, PortfolioEntry, UserAccount } from '../types.ts';
 import { DrcLocationFields } from './DrcLocationFields.tsx';
 import { MatriculeCard } from './MatriculeCard.tsx';
 
 interface JobsViewProps {
   jobs: JobOffer[];
+  cvs?: CvItem[];
+  hasMoreCvs?: boolean;
+  onLoadMoreCvs?: () => void;
   initialSelectedJob: JobOffer | null;
   currentUser: UserAccount | null;
   currentProvider: ExpertProfile | null;
@@ -40,6 +44,9 @@ interface JobsViewProps {
 
 export const JobsView: React.FC<JobsViewProps> = ({
   jobs,
+  cvs = [],
+  hasMoreCvs = false,
+  onLoadMoreCvs,
   initialSelectedJob,
   currentUser,
   currentProvider,
@@ -56,8 +63,23 @@ export const JobsView: React.FC<JobsViewProps> = ({
     if (type === 'Mission') return tx(lang, 'Mission', 'Mission', 'Contract', 'Kazi Maalum');
     return type;
   };
-  const [subTab, setSubTab] = useState<'offers' | 'portfolio' | 'publish'>('offers');
+  const [subTab, setSubTab] = useState<'cvs' | 'offers' | 'portfolio' | 'publish'>('cvs');
   const [selectedJob, setSelectedJob] = useState<JobOffer | null>(initialSelectedJob);
+
+  // Modal Publier mon CV (collection 'cvs')
+  const [showPublishCvModal, setShowPublishCvModal] = useState(false);
+  const [cvNom, setCvNom] = useState(currentUser?.name || '');
+  const [cvMetier, setCvMetier] = useState('');
+  const [cvExperience, setCvExperience] = useState('');
+  const [cvWhatsapp, setCvWhatsapp] = useState(currentUser?.phone || '');
+  const [cvVille, setCvVille] = useState(currentUser?.commune || currentUser?.province || 'Kinshasa');
+  const [cvDesc, setCvDesc] = useState('');
+  const [cvPhotoDataUrl, setCvPhotoDataUrl] = useState<string>('');
+  const [cvSaving, setCvSaving] = useState(false);
+  const [cvSuccessMsg, setCvSuccessMsg] = useState<string | null>(null);
+  const [cvErrorMsg, setCvErrorMsg] = useState<string | null>(null);
+  const [cvSearchQ, setCvSearchQ] = useState('');
+  const [failedCvPhotos, setFailedCvPhotos] = useState<Record<string, true>>({});
 
   // Filtres offres
   const [searchQ, setSearchQ] = useState('');
@@ -114,6 +136,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
 
   useEffect(() => {
     setSelectedJob(initialSelectedJob);
+    if (initialSelectedJob) setSubTab('offers');
     setShowApplyForm(false);
     setApplySuccessMsg(null);
   }, [initialSelectedJob]);
@@ -261,6 +284,72 @@ export const JobsView: React.FC<JobsViewProps> = ({
       setDirectErrorMsg(tx(lang, 'Impossible de lire la photo passeport.', 'Ekoki te kotanga photo passeport.', 'Unable to read passport photo.', 'Imeshindwa kusoma picha ya pasipoti.'));
     }
   };
+
+  const handleCvPhotoUpload = async (file: File | null) => {
+    if (!file) return;
+    try {
+      const compressed = await compressImageFile(file, 720, 0.8);
+      setCvPhotoDataUrl(compressed);
+    } catch {
+      setCvErrorMsg(tx(lang, 'Impossible de lire la photo.', 'Ekoki te kotanga photo.', 'Unable to read photo.', 'Imeshindwa kusoma picha.'));
+    }
+  };
+
+  const handlePublishCvSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCvErrorMsg(null);
+    if (!cvNom.trim() || !cvMetier.trim() || !cvWhatsapp.trim()) {
+      setCvErrorMsg(
+        tx(
+          lang,
+          'Veuillez remplir votre nom, métier et numéro WhatsApp.',
+          'Koma kombo, musala mpe nimero ya WhatsApp.',
+          'Please fill in your name, trade and WhatsApp number.',
+          'Tafadhali jaza jina, kazi na nambari ya WhatsApp.'
+        )
+      );
+      return;
+    }
+    setCvSaving(true);
+    try {
+      await publishCvOnline({
+        nom: cvNom.trim(),
+        photoUrl: cvPhotoDataUrl || undefined,
+        metier: cvMetier.trim(),
+        experience: cvExperience.trim() || 'Expérience confirmée',
+        whatsapp: cvWhatsapp.trim(),
+        ville: cvVille.trim() || 'Kinshasa',
+        description: cvDesc.trim() || undefined,
+      });
+      setCvSuccessMsg(
+        tx(
+          lang,
+          'Votre CV est publié en direct ! Les entreprises peuvent maintenant vous contacter sur WhatsApp.',
+          'CV na yo ebimi na direct ! Ba entreprises bakoki kobenga yo na WhatsApp.',
+          'Your CV is now live! Companies can contact you on WhatsApp.',
+          'CV yako imechapishwa moja kwa moja! Kampuni zinaweza kuwasiliana nawe WhatsApp.'
+        )
+      );
+      setCvMetier('');
+      setCvExperience('');
+      setCvDesc('');
+      setCvPhotoDataUrl('');
+      setShowPublishCvModal(false);
+      setSubTab('cvs');
+    } catch (err) {
+      setCvErrorMsg(err instanceof Error ? err.message : 'Erreur lors de la publication du CV.');
+    } finally {
+      setCvSaving(false);
+    }
+  };
+
+  const filteredCvs = useMemo(() => {
+    const q = cvSearchQ.trim().toLowerCase();
+    if (!q) return cvs;
+    return cvs.filter((c) =>
+      `${c.nom} ${c.metier} ${c.experience} ${c.ville} ${c.description || ''}`.toLowerCase().includes(q)
+    );
+  }, [cvs, cvSearchQ]);
 
   const handleDirectCandidateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -565,22 +654,22 @@ export const JobsView: React.FC<JobsViewProps> = ({
 
   return (
     <div id="emploi" className="max-w-7xl mx-auto px-4 lg:px-8 py-6 space-y-6 scroll-mt-24">
-      {/* En-tête Skills to Jobs */}
+      {/* En-tête CV / Emploi */}
       <div className="bg-[#0A2A5E] text-white rounded-3xl p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
         <div>
           <p className="text-xs font-semibold text-[#00C2A8]">
-            {tx(lang, 'NAYOpro Emploi & Stages · 26 Provinces RDC', 'NAYOpro Misala & Stages · Bituka 26 ya RDC', 'NAYOpro Jobs & Internships · 26 DRC Provinces', 'NAYOpro Ajira & Mafunzo · Mikoa 26 ya DRC')}
+            {tx(lang, 'NAYOPRO CV & Emploi · Temps réel · 26 Provinces RDC', 'NAYOPRO CV & Misala · Temps réel · Bituka 26 ya RDC', 'NAYOPRO CVs & Jobs · Real-time · 26 DRC Provinces', 'NAYOPRO CV & Ajira · Moja kwa moja · Mikoa 26 ya DRC')}
           </p>
           <h1 className="font-display font-extrabold text-2xl sm:text-3xl mt-1">
-            {tx(lang, 'Trouvez un emploi ou un stage en RDC', 'Zwa musala to stage na RDC', 'Find a job or internship in DRC', 'Pata kazi au mafunzo nchini DRC')}
+            {tx(lang, 'CV & Offres d’Emploi en RDC', 'Ba CV & Misala na RDC', 'CVs & Job Offers in DRC', 'CV na Nafasi za Kazi DRC')}
           </h1>
           <p className="text-sm text-slate-200 mt-1.5 max-w-2xl">
             {tx(
               lang,
-              "Postulez en 1 clic et recevez votre Code Matricule Postulant (NAYO-JB) à transmettre à l'Administrateur NAYOpro sur WhatsApp pour validation.",
-              'Tinda candidature na clic 1 mpe zwa Code Matricule Postulant (NAYO-JB) pona kotindela Administrateur NAYOpro na WhatsApp.',
-              'Apply in 1 click and receive your Applicant ID Code (NAYO-JB) to send to NAYOpro Admin on WhatsApp.',
-              'Omba kwa mbofyo 1 na upate Msimbo wako wa Mwombaji (NAYO-JB) wa kutuma kwa Msimamizi wa NAYOpro kwenye WhatsApp.'
+              'Publiez votre CV en 30 secondes pour être visible en direct par toutes les entreprises qui recrutent sur NAYOPRO.',
+              'Bimisa CV na yo na mbangu mpo ba entreprises nyonso na NAYOPRO emona yo.',
+              'Publish your CV in 30 seconds to appear live for all hiring companies on NAYOPRO.',
+              'Chapisha CV yako kwa sekunde 30 ionekane moja kwa moja na kampuni zinazoajiri kwenye NAYOPRO.'
             )}
           </p>
         </div>
@@ -588,8 +677,28 @@ export const JobsView: React.FC<JobsViewProps> = ({
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
+            onClick={() => {
+              setCvErrorMsg(null);
+              setShowPublishCvModal(true);
+            }}
+            className="px-5 py-3 rounded-xl bg-[#FFC107] hover:bg-amber-300 text-[#071A3E] text-xs sm:text-sm font-black whitespace-nowrap transition-colors min-h-[44px] inline-flex items-center gap-2 shadow-md"
+          >
+            <Plus className="w-4 h-4" />
+            {tx(lang, 'Publier mon CV', 'Tia CV na ngai', 'Publish my CV', 'Chapisha CV yangu')}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('cvs')}
+            className={`px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors min-h-[44px] ${
+              subTab === 'cvs' ? 'bg-[#00C2A8] text-[#0A2A5E]' : 'bg-white/10 text-white hover:bg-white/20'
+            }`}
+          >
+            {tx(lang, 'Voir les CV', 'Tala ba CV', 'Browse CVs', 'Tazama CV')} ({cvs.length})
+          </button>
+          <button
+            type="button"
             onClick={() => setSubTab('offers')}
-            className={`px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors min-h-[42px] ${
+            className={`px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors min-h-[44px] ${
               subTab === 'offers' ? 'bg-[#00C2A8] text-[#0A2A5E]' : 'bg-white/10 text-white hover:bg-white/20'
             }`}
           >
@@ -598,7 +707,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
           <button
             type="button"
             onClick={() => setSubTab('portfolio')}
-            className={`px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors min-h-[42px] ${
+            className={`px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors min-h-[44px] ${
               subTab === 'portfolio' ? 'bg-[#FFC107] text-[#0A2A5E]' : 'bg-white/10 text-white hover:bg-white/20'
             }`}
           >
@@ -607,7 +716,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
           <button
             type="button"
             onClick={() => setSubTab('publish')}
-            className={`px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors min-h-[42px] ${
+            className={`px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors min-h-[44px] ${
               subTab === 'publish' ? 'bg-white text-[#0A2A5E]' : 'bg-white/10 text-white hover:bg-white/20'
             }`}
           >
@@ -615,6 +724,157 @@ export const JobsView: React.FC<JobsViewProps> = ({
           </button>
         </div>
       </div>
+
+      {cvSuccessMsg && (
+        <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-700 text-emerald-900 dark:text-emerald-200 text-xs sm:text-sm font-bold flex items-center justify-between gap-3">
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+            {cvSuccessMsg}
+          </span>
+          <button type="button" onClick={() => setCvSuccessMsg(null)} className="text-xs underline">
+            OK
+          </button>
+        </div>
+      )}
+
+      {/* SOUS-VUE 0 : FIL EN DIRECT DES CV (STYLE FACEBOOK / TIKTOK POUR ENTREPRISES & RECRUTEURS) */}
+      {subTab === 'cvs' && (
+        <section className="space-y-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                value={cvSearchQ}
+                onChange={(e) => setCvSearchQ(e.target.value)}
+                placeholder={tx(lang, 'Rechercher un métier, nom, ville (ex: Plombier, Caissière, Kinshasa)...', 'Luka musala, kombo, engumba...', 'Search trade, name, city...', 'Tafuta kazi, jina, mji...')}
+                className="w-full h-11 pl-10 pr-3 rounded-xl border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white text-sm focus:border-[#00C2A8] focus:outline-none"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setCvErrorMsg(null);
+                setShowPublishCvModal(true);
+              }}
+              className="min-h-[44px] px-5 rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] font-black text-xs sm:text-sm inline-flex items-center justify-center gap-2 shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              {tx(lang, 'Publier mon CV', 'Tia CV na ngai', 'Publish my CV', 'Chapisha CV yangu')}
+            </button>
+          </div>
+
+          {filteredCvs.length === 0 ? (
+            <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-8 text-center space-y-3">
+              <Users className="w-10 h-10 text-[#00C2A8] mx-auto" />
+              <h2 className="font-display font-black text-lg text-[#071A3E] dark:text-white">
+                {tx(lang, 'Aucun CV publié pour le moment', 'CV moko te mpo na sikoyo', 'No CV published yet', 'Hakuna CV iliyochapishwa bado')}
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                {tx(
+                  lang,
+                  'Soyez parmi les premiers candidats ! Cliquez sur "Publier mon CV" pour apparaître instantanément devant les entreprises.',
+                  'Zala wa liboso ! Finika "Tia CV na ngai" mpo ba entreprises emona yo mbala moko.',
+                  'Be among the first candidates! Click "Publish my CV" to appear instantly for hiring companies.',
+                  'Kuwa miongoni mwa wa kwanza! Bonyeza "Chapisha CV yangu" kuonekana mara moja kwa kampuni.'
+                )}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setCvErrorMsg(null);
+                  setShowPublishCvModal(true);
+                }}
+                className="min-h-[44px] px-6 rounded-xl bg-[#FFC107] hover:bg-amber-300 text-[#071A3E] font-black text-sm inline-flex items-center gap-2"
+              >
+                <Plus className="w-4 h-4" />
+                {tx(lang, 'Publier mon CV', 'Tia CV na ngai', 'Publish my CV', 'Chapisha CV yangu')}
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {filteredCvs.map((cv) => {
+                  const initials = (cv.nom || 'CV').slice(0, 2).toUpperCase();
+                  const contactUrl = buildCardWhatsappUrl(
+                    cv.whatsapp,
+                    `Bonjour ${cv.nom}, une entreprise sur NAYOPRO est intéressée par votre profil (${cv.metier}).`
+                  );
+                  return (
+                    <article
+                      key={cv.id}
+                      className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-3.5 shadow-xs hover:border-[#00C2A8] transition-colors"
+                    >
+                      <div className="space-y-3">
+                        <div className="flex items-start gap-3">
+                          <div className="w-14 h-14 rounded-2xl overflow-hidden bg-[#071A3E] text-[#FFC107] flex items-center justify-center font-display font-black text-base shrink-0 border border-slate-200 dark:border-slate-700">
+                            {cv.photoUrl && !failedCvPhotos[cv.id] ? (
+                              <img
+                                src={cv.photoUrl}
+                                alt={cv.nom}
+                                referrerPolicy="no-referrer"
+                                onError={() => setFailedCvPhotos((p) => ({ ...p, [cv.id]: true }))}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <span>{initials}</span>
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <h3 className="font-display font-black text-base text-[#071A3E] dark:text-white truncate">
+                              {cv.nom}
+                            </h3>
+                            <p className="text-sm font-extrabold text-[#00C2A8] truncate">{cv.metier}</p>
+                            <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1 mt-0.5 truncate">
+                              <MapPin className="w-3.5 h-3.5 text-[#00C2A8] shrink-0" />
+                              <span>{cv.ville}</span>
+                              <span aria-hidden="true">·</span>
+                              <span>{formatPubDate(cv.createdAt)}</span>
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="text-xs text-slate-700 dark:text-slate-300 space-y-1 bg-slate-50 dark:bg-slate-800/60 rounded-xl p-3">
+                          <p className="font-bold">
+                            <Briefcase className="w-3.5 h-3.5 inline mr-1.5 text-[#071A3E] dark:text-[#FFC107]" />
+                            {tx(lang, 'Expérience :', 'Boyebi :', 'Experience:', 'Uzoefu:')} {cv.experience}
+                          </p>
+                          {cv.description && <p className="line-clamp-2 text-slate-600 dark:text-slate-300">{cv.description}</p>}
+                          <p className="font-mono-num font-bold text-[#071A3E] dark:text-emerald-300 pt-1">
+                            WhatsApp : {formatWhatsappDisplay(cv.whatsapp)}
+                          </p>
+                        </div>
+                      </div>
+
+                      <a
+                        href={contactUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full min-h-[44px] rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-sm font-black flex items-center justify-center gap-2 transition-colors shadow-xs"
+                      >
+                        <MessageCircle className="w-4 h-4 shrink-0" />
+                        <span>{tx(lang, 'Contacter', 'Benga', 'Contact', 'Wasiliana')}</span>
+                      </a>
+                    </article>
+                  );
+                })}
+              </div>
+
+              {hasMoreCvs && onLoadMoreCvs && (
+                <div className="flex justify-center pt-2">
+                  <button
+                    type="button"
+                    onClick={onLoadMoreCvs}
+                    className="min-h-[44px] px-6 py-2.5 rounded-xl bg-[#071A3E] hover:bg-[#0A2A5E] text-white font-black text-xs sm:text-sm shadow-sm transition-colors"
+                  >
+                    {tx(lang, 'Charger 20 CV suivants', 'Tala ba CV 20 mosusu', 'Load 20 more CVs', 'Pakia CV 20 zaidi')}
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </section>
+      )}
 
       {/* FORMULAIRE IMMÉDIAT "JE CHERCHE UN EMPLOI" */}
       <form
@@ -628,7 +888,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
               {tx(lang, 'Je cherche un emploi à Kinshasa — Candidature Immédiate', 'Nazali koluka musala na Kinshasa — Candidature ya mbangu', 'Looking for a job in Kinshasa — Instant Application', 'Natafuta kazi Kinshasa — Maombi ya Haraka')}
             </h2>
             <p className="text-xs text-slate-600 mt-0.5">
-              {tx(lang, 'Déposez votre profil en 1 minute : visible par les entreprises qui recrutent et l’administration NAYOpro.', 'Tia profil na yo na minuti 1 : ba entreprises oyo elukaka bato bakomona yango.', 'Submit your profile in 1 minute: visible to hiring companies and NAYOpro team.', 'Wasilisha wasifu wako kwa dakika 1: utaonekana na kampuni zinazoajiri.')}
+              {tx(lang, 'Déposez votre profil en 1 minute : visible par les entreprises qui recrutent et l’administration NAYOPRO.', 'Tia profil na yo na minuti 1 : ba entreprises oyo elukaka bato bakomona yango.', 'Submit your profile in 1 minute: visible to hiring companies and NAYOPRO team.', 'Wasilisha wasifu wako kwa dakika 1: utaonekana na kampuni zinazoajiri.')}
             </p>
           </div>
           {applyJobMatricule && (
@@ -991,10 +1251,10 @@ export const JobsView: React.FC<JobsViewProps> = ({
                       href={buildWhatsAppLink(
                         tx(
                           lang,
-                          `Bonjour ${job.companyName}, je souhaite postuler pour le poste "${job.title}" (${job.commune}) vu sur NAYOpro Emploi.`,
-                          `Mbote ${job.companyName}, nalingi kotinda dossier mpo na mosala "${job.title}" (${job.commune}) oyo namoni na NAYOpro Misala.`,
-                          `Hello ${job.companyName}, I would like to apply for "${job.title}" (${job.commune}) seen on NAYOpro Jobs.`,
-                          `Habari ${job.companyName}, ningependa kuomba nafasi ya "${job.title}" (${job.commune}) kwenye NAYOpro Ajira.`
+                          `Bonjour ${job.companyName}, je souhaite postuler pour le poste "${job.title}" (${job.commune}) vu sur NAYOPRO Emploi.`,
+                          `Mbote ${job.companyName}, nalingi kotinda dossier mpo na mosala "${job.title}" (${job.commune}) oyo namoni na NAYOPRO Misala.`,
+                          `Hello ${job.companyName}, I would like to apply for "${job.title}" (${job.commune}) seen on NAYOPRO Jobs.`,
+                          `Habari ${job.companyName}, ningependa kuomba nafasi ya "${job.title}" (${job.commune}) kwenye NAYOPRO Ajira.`
                         ),
                         BRAND_INFO.phoneRaw
                       )}
@@ -1173,10 +1433,10 @@ export const JobsView: React.FC<JobsViewProps> = ({
           <p className="text-xs text-slate-500 mt-1">
             {tx(
               lang,
-              'Réservé aux entreprises ayant un abonnement actif (1 mois). Toute offre est vérifiée par l’Admin NAYOpro avant publication.',
-              'Pona ba entreprises oyo efuti abonnement (sanza 1). Offre nyonso etalamaka na Admin NAYOpro.',
-              'Reserved for companies with an active 1-month subscription. All offers are reviewed by NAYOpro Admin.',
-              'Ni kwa kampuni zenye usajili hai (mwezi 1) pekee. Kila tangazo hukaguliwa na Msimamizi wa NAYOpro.'
+              'Réservé aux entreprises ayant un abonnement actif (1 mois). Toute offre est vérifiée par l’Admin NAYOPRO avant publication.',
+              'Pona ba entreprises oyo efuti abonnement (sanza 1). Offre nyonso etalamaka na Admin NAYOPRO.',
+              'Reserved for companies with an active 1-month subscription. All offers are reviewed by NAYOPRO Admin.',
+              'Ni kwa kampuni zenye usajili hai (mwezi 1) pekee. Kila tangazo hukaguliwa na Msimamizi wa NAYOPRO.'
             )}
           </p>
 
@@ -1394,7 +1654,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
       <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="text-xs text-slate-600">
           <strong className="text-[#0A2A5E]">
-            {tx(lang, 'Assistance NAYOpro Emploi & Stages :', 'Lisungi NAYOpro Misala & Stages :', 'NAYOpro Jobs & Internships Support:', 'Msaada wa NAYOpro Ajira & Mafunzo:')}
+            {tx(lang, 'Assistance NAYOPRO Emploi & Stages :', 'Lisungi NAYOPRO Misala & Stages :', 'NAYOPRO Jobs & Internships Support:', 'Msaada wa NAYOPRO Ajira & Mafunzo:')}
           </strong>{' '}
           {tx(
             lang,
@@ -1409,7 +1669,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
             href={`tel:+${BRAND_INFO.phoneRaw}`}
             onClick={() =>
               void api.logCall({
-                targetName: 'Assistance NAYOpro Emploi',
+                targetName: 'Assistance NAYOPRO Emploi',
                 service: 'Emploi & Stages',
                 sourceBlock: 'jobs',
                 callerName: currentUser?.name,
@@ -1431,6 +1691,160 @@ export const JobsView: React.FC<JobsViewProps> = ({
           </a>
         </div>
       </div>
+
+      {/* MODAL PUBLIER MON CV (COLLECTION FIRESTORE 'cvs') */}
+      {showPublishCvModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 overflow-y-auto">
+          <form
+            onSubmit={(e) => void handlePublishCvSubmit(e)}
+            className="bg-white dark:bg-slate-900 w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-700 my-auto"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-[11px] font-black text-[#00C2A8] uppercase">NAYOPRO CV · Temps réel</p>
+                <h3 className="font-display font-black text-lg text-[#071A3E] dark:text-white">
+                  {tx(lang, 'Publier mon CV', 'Tia CV na ngai', 'Publish my CV', 'Chapisha CV yangu')}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPublishCvModal(false)}
+                className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500"
+                aria-label="Fermer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {cvErrorMsg && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold">
+                {cvErrorMsg}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  {tx(lang, 'Nom complet *', 'Kombo mobimba *', 'Full name *', 'Jina kamili *')}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={cvNom}
+                  onChange={(e) => setCvNom(e.target.value)}
+                  placeholder="Ex: Patrick Mukendi"
+                  className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  {tx(lang, 'Métier / Poste *', 'Musala *', 'Trade / Role *', 'Kazi *')}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={cvMetier}
+                  onChange={(e) => setCvMetier(e.target.value)}
+                  placeholder="Ex: Électricien, Caissière, Chauffeur..."
+                  className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  {tx(lang, 'Expérience *', 'Boyebi ya musala *', 'Experience *', 'Uzoefu *')}
+                </label>
+                <input
+                  type="text"
+                  value={cvExperience}
+                  onChange={(e) => setCvExperience(e.target.value)}
+                  placeholder="Ex: 3 ans, Débutant motivé..."
+                  className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  {tx(lang, 'Numéro WhatsApp *', 'Nimero ya WhatsApp *', 'WhatsApp number *', 'Nambari ya WhatsApp *')}
+                </label>
+                <input
+                  type="tel"
+                  required
+                  value={cvWhatsapp}
+                  onChange={(e) => setCvWhatsapp(e.target.value)}
+                  placeholder="+243 8XX XXX XXX"
+                  className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white px-3 text-sm font-mono-num"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  {tx(lang, 'Ville / Commune *', 'Engumba / Commune *', 'City / Area *', 'Mji / Eneo *')}
+                </label>
+                <input
+                  type="text"
+                  value={cvVille}
+                  onChange={(e) => setCvVille(e.target.value)}
+                  placeholder="Kinshasa · Gombe"
+                  className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  {tx(lang, 'Photo (Profil)', 'Photo ya Profil', 'Profile Photo', 'Picha ya Wasifu')}
+                </label>
+                <label className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 flex items-center gap-2 cursor-pointer font-bold text-[#071A3E] dark:text-white">
+                  <Upload className="w-4 h-4 text-[#00C2A8] shrink-0" />
+                  <span className="truncate">
+                    {cvPhotoDataUrl
+                      ? tx(lang, 'Photo prête ✓', 'Photo ezali ✓', 'Photo ready ✓', 'Picha tayari ✓')
+                      : tx(lang, 'Choisir une photo', 'Pona photo', 'Choose photo', 'Chagua picha')}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => void handleCvPhotoUpload(e.target.files?.[0] || null)}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {cvPhotoDataUrl && (
+              <div className="flex items-center gap-3">
+                <img src={cvPhotoDataUrl} alt="Aperçu CV" className="w-14 h-14 rounded-2xl object-cover border border-slate-200" />
+                <button
+                  type="button"
+                  onClick={() => setCvPhotoDataUrl('')}
+                  className="text-xs font-bold text-red-600 underline"
+                >
+                  {tx(lang, 'Retirer la photo', 'Longola photo', 'Remove photo', 'Ondoa picha')}
+                </button>
+              </div>
+            )}
+
+            <div className="text-xs">
+              <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                {tx(lang, 'Compétences / Résumé (optionnel)', 'Mayele (soki olingi)', 'Skills / Summary (optional)', 'Ujuzi / Muhtasari (hiari)')}
+              </label>
+              <textarea
+                rows={2}
+                value={cvDesc}
+                onChange={(e) => setCvDesc(e.target.value)}
+                placeholder={tx(lang, 'Ex: Disponible immédiatement, sérieux, permis B...', 'Ndakisa: Nazali libre sikoyo...', 'E.g. Immediately available, reliable...', 'Mfano: Niko tayari sasa hivi...')}
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white px-3 py-2 text-sm"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={cvSaving}
+              className="w-full min-h-[46px] rounded-xl bg-[#00C2A8] hover:bg-emerald-400 disabled:opacity-60 text-[#071A3E] font-black text-sm shadow-md"
+            >
+              {cvSaving
+                ? tx(lang, 'Publication en cours...', 'Ezali kobimisa...', 'Publishing...', 'Inachapisha...')
+                : tx(lang, 'Publier mon CV maintenant', 'Bimisa CV na ngai sikoyo', 'Publish my CV now', 'Chapisha CV yangu sasa')}
+            </button>
+          </form>
+        </div>
+      )}
 
       {/* MODAL DÉTAIL OFFRE & CANDIDATURE */}
       {selectedJob && (

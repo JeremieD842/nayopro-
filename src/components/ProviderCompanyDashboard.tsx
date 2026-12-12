@@ -110,6 +110,7 @@ interface ProviderCompanyDashboardProps {
   onOpenSos?: () => void;
   onDataChanged: () => void;
   onLogout: () => void;
+  globalMessage?: { title: string; subtitle: string; enabled: boolean };
 }
 
 export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> = ({
@@ -122,6 +123,7 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
   onOpenSos,
   onDataChanged,
   onLogout,
+  globalMessage,
 }) => {
   const { currency: globalCurrency, formatTriple, rates } = useCurrency();
   const { lang, t } = useLanguage();
@@ -949,7 +951,7 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
       <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-700 p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <p className="text-xs font-semibold text-[#00C2A8] flex flex-wrap items-center gap-2">
-            <span>{tx(lang, 'Espace NAYOpro', 'Esika NAYOpro', 'NAYOpro Space', 'Nafasi ya NAYOpro')} · {provider.accountCategory}</span>
+            <span>{tx(lang, 'Espace NAYOPRO', 'Esika NAYOPRO', 'NAYOPRO Space', 'Nafasi ya NAYOPRO')} · {provider.accountCategory}</span>
             <span
               className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-extrabold ${
                 isStrictVerified
@@ -1025,7 +1027,7 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-extrabold text-[#071A3E] dark:text-[#FFC107] flex items-center gap-1.5 uppercase tracking-wide">
               <Megaphone className="w-4 h-4 text-amber-600 dark:text-[#FFC107] shrink-0" />
-              {tx(lang, 'Annonces Officielles NAYOpro', 'Maloba ya NAYOpro', 'Official NAYOpro Announcements', 'Matangazo Rasmi ya NAYOpro')}
+              {tx(lang, 'Annonces Officielles NAYOPRO', 'Maloba ya NAYOPRO', 'Official NAYOPRO Announcements', 'Matangazo Rasmi ya NAYOPRO')}
             </p>
             {onOpenConversations && (
               <button
@@ -1044,7 +1046,7 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
                 className="rounded-xl bg-white dark:bg-slate-900 border border-amber-200 dark:border-slate-700 px-3 py-2 text-xs space-y-0.5"
               >
                 <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                  <span className="font-bold text-[#071A3E] dark:text-white">{b.sender || tx(lang, 'Direction NAYOpro', 'Bokambi NAYOpro', 'NAYOpro Management', 'Usimamizi wa NAYOpro')}</span>
+                  <span className="font-bold text-[#071A3E] dark:text-white">{b.sender || tx(lang, 'Direction NAYOPRO', 'Bokambi NAYOPRO', 'NAYOPRO Management', 'Usimamizi wa NAYOPRO')}</span>
                   <span className="font-mono-num">
                     {b.createdAt ? new Date(b.createdAt).toLocaleDateString(dateLocale) : ''}
                   </span>
@@ -1252,7 +1254,7 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
                   <div>
                     <p className="font-bold text-[#071A3E]">{d.service || d.query}</p>
                     <p className="text-slate-500">
-                      {d.province} · {d.commune} · {tx(lang, 'Client', 'Mokiliya', 'Client', 'Mteja')} : {d.userName || tx(lang, 'Client NAYOpro', 'Mokiliya NAYOpro', 'NAYOpro Client', 'Mteja NAYOpro')}
+                      {d.province} · {d.commune} · {tx(lang, 'Client', 'Mokiliya', 'Client', 'Mteja')} : {d.userName || tx(lang, 'Client NAYOPRO', 'Mokiliya NAYOPRO', 'NAYOPRO Client', 'Mteja NAYOPRO')}
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
@@ -1338,9 +1340,11 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
             ? `Abonnement Validé - Catégorie ${catLabel} jusqu'au ${endDateExact} - Compte Actif`
             : hasPendingPayment
               ? tx(lang, 'Abonnement en attente de validation', 'Abonnement ezali kozela kondimama', 'Subscription pending validation')
-              : isExpiredOrInactive
+                : isExpiredOrInactive
                 ? tx(lang, 'Abonnement Expiré - Payez pour réactiver', 'Abonnement Esili - Futa mpo na kofungola lisusu', 'Subscription Expired - Pay to reactivate')
-                : tx(lang, 'Compte Gratuit - En attente Janvier', 'Compte Ofele - Kozela Janvier', 'Free Account - Pending January');
+                : (globalMessage?.enabled !== false && globalMessage?.title
+                    ? globalMessage.title
+                    : tx(lang, 'Compte Gratuit - En attente Janvier', 'Compte Ofele - Kozela Janvier', 'Free Account - Pending January'));
 
         const needsRenewalAlert =
           (isActive && !countdown.expired && countdown.days <= 2) || isExpiredOrInactive;
@@ -1384,7 +1388,9 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
                   </div>
                 ) : (
                   <p className="text-xs leading-relaxed">
-                    Inscription gratuite - Abonnement payant à partir de Janvier · Tant que votre abonnement n’est pas validé par l’Admin, votre profil reste caché.
+                    {globalMessage?.enabled !== false
+                      ? `${globalMessage?.subtitle || 'Inscription gratuite - Abonnement payant à partir de Janvier'} · Tant que votre abonnement n’est pas validé par l’Admin, votre profil reste caché.`
+                      : 'Tant que votre abonnement n’est pas validé par l’Admin, votre profil reste caché.'}
                   </p>
                 )}
                 {provider.subscriptionRejectionReason && !isActive && (
@@ -1446,7 +1452,7 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
                   </button>
                   <a
                     href={buildWhatsAppLink(
-                      `Bonjour Admin NAYOpro, je souhaite renouveler mon abonnement ${catLabel} pour ${provider.name} (Matricule : ${provider.matricule || '-'}).`
+                      `Bonjour Admin NAYOPRO, je souhaite renouveler mon abonnement ${catLabel} pour ${provider.name} (Matricule : ${provider.matricule || '-'}).`
                     )}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -1685,7 +1691,7 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
           <div>
             <h2 className="font-display font-bold text-base sm:text-lg text-[#071A3E] flex items-center gap-2">
               <Megaphone className="w-5 h-5 text-[#FFC107]" />
-              {tx(lang, 'Publicité Panneau Premium NAYOpro', 'Publicité Panneau Premium NAYOpro', 'NAYOpro Premium Billboard Ad', 'Tangazo la Bango Kuu NAYOpro')}
+              {tx(lang, 'Publicité Panneau Premium NAYOPRO', 'Publicité Panneau Premium NAYOPRO', 'NAYOPRO Premium Billboard Ad', 'Tangazo la Bango Kuu NAYOPRO')}
             </h2>
             <p className="text-xs text-slate-600 mt-0.5">
               1 {tx(lang, 'Jour', 'Mokolo', 'Day', 'Siku')} : <strong>{formatTriple(AD_PRICING[1])}</strong> · 7 {tx(lang, 'Jours', 'Mikolo', 'Days', 'Siku')} :{' '}
@@ -2056,7 +2062,7 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
         <section className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
           <h2 className="font-display font-bold text-lg text-[#071A3E] flex items-center gap-2">
             <ShoppingBag className="w-5 h-5 text-[#00C2A8]" />
-            {tx(lang, 'Mes Produits dans le Marché NAYOpro', 'Biloko na ngai na Zando NAYOpro', 'My Products on NAYOpro Market', 'Bidhaa Zangu Sokoni NAYOpro')} ({products.length})
+            {tx(lang, 'Mes Produits dans le Marché NAYOPRO', 'Biloko na ngai na Zando NAYOPRO', 'My Products on NAYOPRO Market', 'Bidhaa Zangu Sokoni NAYOPRO')} ({products.length})
           </h2>
 
           {products.length > 0 && (
@@ -2406,10 +2412,10 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
                       href={buildWhatsAppLink(
                         tx(
                           lang,
-                          `Bonjour ${q.clientName}, suite à votre demande ${q.quoteNumber || q.id} sur NAYOpro (${q.service})...`,
-                          `Mbote ${q.clientName}, pona mosala na yo ${q.quoteNumber || q.id} na NAYOpro (${q.service})...`,
-                          `Hello ${q.clientName}, following your request ${q.quoteNumber || q.id} on NAYOpro (${q.service})...`,
-                          `Habari ${q.clientName}, kuhusu ombi lako ${q.quoteNumber || q.id} kwenye NAYOpro (${q.service})...`
+                          `Bonjour ${q.clientName}, suite à votre demande ${q.quoteNumber || q.id} sur NAYOPRO (${q.service})...`,
+                          `Mbote ${q.clientName}, pona mosala na yo ${q.quoteNumber || q.id} na NAYOPRO (${q.service})...`,
+                          `Hello ${q.clientName}, following your request ${q.quoteNumber || q.id} on NAYOPRO (${q.service})...`,
+                          `Habari ${q.clientName}, kuhusu ombi lako ${q.quoteNumber || q.id} kwenye NAYOPRO (${q.service})...`
                         ),
                         q.clientPhone
                       )}
@@ -2672,10 +2678,10 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
                         href={buildWhatsAppLink(
                           tx(
                             lang,
-                            `Bonjour ${app.fullName}, suite à votre candidature pour "${app.jobTitle}" sur NAYOpro...`,
-                            `Mbote ${app.fullName}, pona mokanda na yo ya mosala "${app.jobTitle}" na NAYOpro...`,
-                            `Hello ${app.fullName}, regarding your application for "${app.jobTitle}" on NAYOpro...`,
-                            `Habari ${app.fullName}, kuhusu ombi lako la "${app.jobTitle}" kwenye NAYOpro...`
+                            `Bonjour ${app.fullName}, suite à votre candidature pour "${app.jobTitle}" sur NAYOPRO...`,
+                            `Mbote ${app.fullName}, pona mokanda na yo ya mosala "${app.jobTitle}" na NAYOPRO...`,
+                            `Hello ${app.fullName}, regarding your application for "${app.jobTitle}" on NAYOPRO...`,
+                            `Habari ${app.fullName}, kuhusu ombi lako la "${app.jobTitle}" kwenye NAYOPRO...`
                           ),
                           app.whatsapp
                         )}

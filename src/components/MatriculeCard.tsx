@@ -53,10 +53,10 @@ export const MatriculeCard: React.FC<MatriculeCardProps> = ({
 
   const waMessage = tx(
     lang,
-    `Bonjour Administrateur NAYOpro, je viens de m'inscrire (${roleLabel}${userName ? ` : ${userName}` : ''}). Mon Code Matricule est : ${matricule}. Merci de vérifier mon paiement et d'activer mon compte.`,
-    `Mbote Administrateur NAYOpro, nawuti kokomisa kombo (${roleLabel}${userName ? ` : ${userName}` : ''}). Code Matricule na ngai ezali : ${matricule}. Tala mbongo mpe fungola compte na ngai.`,
-    `Hello NAYOpro Admin, I just registered (${roleLabel}${userName ? `: ${userName}` : ''}). My ID Code is: ${matricule}. Please verify my payment and activate my account.`,
-    `Habari Msimamizi wa NAYOpro, nimejisajili (${roleLabel}${userName ? `: ${userName}` : ''}). Nambari yangu ya Usajili ni: ${matricule}. Tafadhali thibitisha malipo na uwashe akaunti yangu.`
+    `Bonjour Administrateur NAYOPRO, je viens de m'inscrire (${roleLabel}${userName ? ` : ${userName}` : ''}). Mon Code Matricule est : ${matricule}. Merci de vérifier mon paiement et d'activer mon compte.`,
+    `Mbote Administrateur NAYOPRO, nawuti kokomisa kombo (${roleLabel}${userName ? ` : ${userName}` : ''}). Code Matricule na ngai ezali : ${matricule}. Tala mbongo mpe fungola compte na ngai.`,
+    `Hello NAYOPRO Admin, I just registered (${roleLabel}${userName ? `: ${userName}` : ''}). My ID Code is: ${matricule}. Please verify my payment and activate my account.`,
+    `Habari Msimamizi wa NAYOPRO, nimejisajili (${roleLabel}${userName ? `: ${userName}` : ''}). Nambari yangu ya Usajili ni: ${matricule}. Tafadhali thibitisha malipo na uwashe akaunti yangu.`
   );
 
   return (
@@ -119,10 +119,10 @@ export const MatriculeCard: React.FC<MatriculeCardProps> = ({
           <p className="text-xs text-[#0A2A5E] font-medium">
             {tx(
               lang,
-              'Votre compte est EN ATTENTE jusqu’au paiement. Envoyez votre Code Matricule à l’Administrateur NAYOpro sur WhatsApp pour activation.',
-              'Compte na yo ezali KOZELA kino ofuta mbongo. Tinda Code Matricule na yo epai ya Administrateur NAYOpro na WhatsApp mpo efungwama.',
-              'Your account is PENDING until payment. Send your ID Code to the NAYOpro Administrator on WhatsApp for activation.',
-              'Akaunti yako INASUBIRI hadi malipo. Tuma Nambari yako ya Usajili kwa Msimamizi wa NAYOpro kwenye WhatsApp ili iwashwe.'
+              'Votre compte est EN ATTENTE jusqu’au paiement. Envoyez votre Code Matricule à l’Administrateur NAYOPRO sur WhatsApp pour activation.',
+              'Compte na yo ezali KOZELA kino ofuta mbongo. Tinda Code Matricule na yo epai ya Administrateur NAYOPRO na WhatsApp mpo efungwama.',
+              'Your account is PENDING until payment. Send your ID Code to the NAYOPRO Administrator on WhatsApp for activation.',
+              'Akaunti yako INASUBIRI hadi malipo. Tuma Nambari yako ya Usajili kwa Msimamizi wa NAYOPRO kwenye WhatsApp ili iwashwe.'
             )}
           </p>
           <a

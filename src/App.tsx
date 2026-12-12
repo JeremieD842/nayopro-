@@ -42,7 +42,9 @@ import {
   INITIAL_SITE_SETTINGS,
   INITIAL_SUBSCRIPTION_CONFIG,
 } from './data/kinshasaData.ts';
+import { onAuthStateChanged } from 'firebase/auth';
 import { api, getAuthToken, setAuthToken } from './lib/api.ts';
+import { firebaseAuth, isFirebaseAdminSignedIn, signOutFirebaseAdmin } from './lib/firebase.ts';
 import {
   CurrencyProvider,
   DEFAULT_EXCHANGE_RATES,
@@ -54,28 +56,37 @@ import {
   APP_SITE_VERSION,
   DEFAULT_PUB_ZONE_PRICING,
   DEFAULT_VEILLE_SECONDS,
+  deleteBillboardAdOnline,
   fetchAppSettingsDocOnline,
   fetchDepartmentsOnline,
   fetchExchangeRatesOnline,
   fetchOnlineEntreprises,
   fetchOnlinePublicCatalogFromServer,
+  fetchGlobalMessageOnline,
   fetchPaymentNumbersOnline,
   fetchPricingRatesOnline,
   fetchPubZonePricingOnline,
   fetchRuntimeConfigOnline,
   fetchSiteSettingsOnline,
   recordVisitorVisit,
+  saveDemandeOnline,
   subscribeAppSettingsDocOnline,
+  subscribeCvsPaginated,
   subscribeDepartmentsOnline,
   subscribeExchangeRatesOnline,
-  subscribeOnlinePublicCatalog,
+  subscribeExpertsPaginated,
+  subscribeOnlineBillboardAds,
+  subscribePartnersCollectionOnline,
   subscribePaymentNumbersOnline,
   subscribePricingRatesOnline,
+  subscribeProduitsMarchePaginated,
   subscribePubZonePricingOnline,
+  subscribeGlobalMessageOnline,
   subscribeRuntimeConfigOnline,
   subscribeSiteSettingsOnline,
   type SystemCatalogMeta,
 } from './lib/firestoreSync.ts';
+import { subscribePublishedCmsContents } from './lib/cmsService.ts';
 import type { GeoPoint } from './lib/geo.ts';
 import { detectVisitorZoneSilent } from './lib/geoZone.ts';
 import { tx, useLanguage } from './lib/i18n.tsx';
@@ -85,7 +96,9 @@ import type {
   AppSettingsConfig,
   BillboardAd,
   BillboardZonePricing,
+  CmsPublicContent,
   ConversationThread,
+  CvItem,
   DepartmentItem,
   EspacePost,
   ExchangeRates,
@@ -187,7 +200,9 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     materialsSynced: false,
     subscribersSynced: false,
   });
+  const firestoreAdsLiveRef = useRef(false);
   const visitRecordedRef = useRef(false);
+  const [firebaseAuthReady, setFirebaseAuthReady] = useState<boolean>(() => Boolean(firebaseAuth.currentUser));
   const [activeTab, setActiveTab] = useState<MainTab>(() => (isConditionsUrl() ? 'conditions' : 'home'));
   const [departments, setDepartments] = useState<DepartmentItem[]>(INITIAL_DEPARTMENTS);
   const [providers, setProviders] = useState<ExpertProfile[]>(() =>
@@ -206,6 +221,12 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   const [billboardAds, setBillboardAds] = useState<BillboardAd[]>(() =>
     INITIAL_BILLBOARD_ADS.filter((a) => a.status === 'ACTIVE')
   );
+  const [cvs, setCvs] = useState<CvItem[]>([]);
+  const [adsLimit, setAdsLimit] = useState(20);
+  const [expertsLimit, setExpertsLimit] = useState(20);
+  const [productsLimit, setProductsLimit] = useState(20);
+  const [cvsLimit, setCvsLimit] = useState(20);
+  const [cmsPublicContents, setCmsPublicContents] = useState<CmsPublicContent[]>([]);
   const [adZonePricing, setAdZonePricing] = useState<BillboardZonePricing>(DEFAULT_PUB_ZONE_PRICING);
   const [ipGeoHint, setIpGeoHint] = useState<VisitorGeoZone | null>(null);
   const [cityManuallySelected, setCityManuallySelected] = useState(false);
@@ -219,6 +240,11 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     id: 'config',
     version_site: APP_SITE_VERSION,
     temps_veille_secondes: DEFAULT_VEILLE_SECONDS,
+  });
+  const [globalMessage, setGlobalMessage] = useState<{ title: string; subtitle: string; enabled: boolean }>({
+    title: "Période gratuite jusqu'en Janvier",
+    subtitle: "Inscription gratuite - Abonnement payant à partir de Janvier",
+    enabled: true,
   });
   const [showStandby, setShowStandby] = useState(false);
   const lastActivityAtRef = useRef<number>(Date.now());
@@ -368,11 +394,39 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     }
   }, [userGps, currentUser?.id]);
 
+  useEffect(() => {
+    const handleGlobalClick = (e: MouseEvent) => {
+      const target = (e.target as HTMLElement)?.closest('a[href*="/api/contact/go/"]');
+      if (target && target instanceof HTMLAnchorElement) {
+        const href = target.getAttribute('href');
+        if (href) {
+          const match = href.match(/\/api\/contact\/go\/([^/]+)\/([^/?]+)/);
+          if (match) {
+            const [, kind, id] = match;
+            try {
+              const urlObj = new URL(href, window.location.origin);
+              const channel = urlObj.searchParams.get('channel') || 'whatsapp';
+              const sourceBlock = urlObj.searchParams.get('sourceBlock') || kind;
+              api.trackContactIntent(kind, id, channel, sourceBlock).catch(() => {});
+            } catch {
+              api.trackContactIntent(kind, id, 'whatsapp', kind).catch(() => {});
+            }
+          }
+        }
+      }
+    };
+    document.addEventListener('click', handleGlobalClick, { capture: true });
+    return () => document.removeEventListener('click', handleGlobalClick, { capture: true });
+  }, []);
+
   const fetchBootstrap = useCallback(async () => {
     try {
+      const isFirebaseSignedIn = Boolean(firebaseAuth.currentUser);
       if (!visitRecordedRef.current) {
         visitRecordedRef.current = true;
-        recordVisitorVisit().catch(() => {});
+        if (isFirebaseSignedIn) {
+          recordVisitorVisit().catch(() => {});
+        }
         api.recordPublicVisit().catch(() => {});
       }
       const [
@@ -387,18 +441,20 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         onlinePaymentNumbersRes,
         onlineRuntimeConfigRes,
         onlinePubZonePricingRes,
+        onlineGlobalMsgRes,
       ] = await Promise.allSettled([
         api.getBootstrap(),
-        fetchOnlinePublicCatalogFromServer(),
-        fetchOnlineEntreprises(false),
-        fetchAppSettingsDocOnline(),
-        fetchExchangeRatesOnline(),
-        fetchSiteSettingsOnline(),
-        fetchDepartmentsOnline(),
-        fetchPricingRatesOnline(),
-        fetchPaymentNumbersOnline(),
-        fetchRuntimeConfigOnline(),
-        fetchPubZonePricingOnline(),
+        isFirebaseSignedIn ? fetchOnlinePublicCatalogFromServer() : Promise.resolve(null),
+        isFirebaseSignedIn ? fetchOnlineEntreprises(false) : Promise.resolve([]),
+        isFirebaseSignedIn ? fetchAppSettingsDocOnline() : Promise.resolve(null),
+        isFirebaseSignedIn ? fetchExchangeRatesOnline() : Promise.resolve(null),
+        isFirebaseSignedIn ? fetchSiteSettingsOnline() : Promise.resolve(null),
+        isFirebaseSignedIn ? fetchDepartmentsOnline() : Promise.resolve(null),
+        isFirebaseSignedIn ? fetchPricingRatesOnline() : Promise.resolve(null),
+        isFirebaseSignedIn ? fetchPaymentNumbersOnline() : Promise.resolve(null),
+        isFirebaseSignedIn ? fetchRuntimeConfigOnline() : Promise.resolve(null),
+        isFirebaseSignedIn ? fetchPubZonePricingOnline() : Promise.resolve(null),
+        isFirebaseSignedIn ? fetchGlobalMessageOnline() : Promise.resolve(null),
       ]);
 
       const data = serverRes.status === 'fulfilled' ? serverRes.value : null;
@@ -411,8 +467,12 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       const onlinePaymentNumbers = onlinePaymentNumbersRes.status === 'fulfilled' ? onlinePaymentNumbersRes.value : null;
       const onlineRuntimeConfig = onlineRuntimeConfigRes.status === 'fulfilled' ? onlineRuntimeConfigRes.value : null;
       const onlinePubZonePricing = onlinePubZonePricingRes.status === 'fulfilled' ? onlinePubZonePricingRes.value : null;
+      const onlineGlobalMsg = onlineGlobalMsgRes.status === 'fulfilled' ? onlineGlobalMsgRes.value : null;
       if (onlineRuntimeConfig) {
         setRuntimeConfig(onlineRuntimeConfig);
+      }
+      if (onlineGlobalMsg) {
+        setGlobalMessage(onlineGlobalMsg);
       }
       if (onlinePubZonePricing) {
         setAdZonePricing(onlinePubZonePricing);
@@ -501,8 +561,9 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
 
       // Priorité absolue à la base en ligne partagée Firebase Firestore dès qu'elle est synchronisée ou contient des données
       if (online && (online.meta.adsSynced || online.billboardAds.length > 0)) {
+        firestoreAdsLiveRef.current = true;
         setBillboardAds(online.billboardAds);
-      } else if (data?.billboardAds) {
+      } else if (!firestoreAdsLiveRef.current && data?.billboardAds) {
         setBillboardAds(data.billboardAds);
       }
 
@@ -530,37 +591,65 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         setMaterials(data.materials);
       }
     } catch (err) {
-      console.error('Erreur chargement NAYOpro:', err);
+      console.error('Erreur chargement NAYOPRO:', err);
     }
   }, [onRatesUpdated]);
 
   useEffect(() => {
+    const unsubscribeAuth = onAuthStateChanged(firebaseAuth, (user) => {
+      setFirebaseAuthReady(Boolean(user));
+    });
+    return () => unsubscribeAuth();
+  }, []);
+
+  // Écouteurs temps réel paginés (20 éléments par défaut + chargement incrémental +20)
+  useEffect(() => {
+    const unsubscribeAds = subscribeOnlineBillboardAds(
+      (ads) => {
+        firestoreAdsLiveRef.current = true;
+        onlineFlagsRef.current.adsSynced = true;
+        setBillboardAds(ads);
+      },
+      undefined,
+      adsLimit
+    );
+    return () => unsubscribeAds();
+  }, [adsLimit]);
+
+  useEffect(() => {
+    const unsubscribeExperts = subscribeExpertsPaginated(expertsLimit, (provs) => {
+      if (onlineFlagsRef.current.providersSynced || provs.length > 0) {
+        onlineFlagsRef.current.providersSynced = true;
+        setProviders(provs);
+      }
+    });
+    return () => unsubscribeExperts();
+  }, [expertsLimit]);
+
+  useEffect(() => {
+    const unsubscribeProducts = subscribeProduitsMarchePaginated(productsLimit, (mats) => {
+      if (onlineFlagsRef.current.materialsSynced || mats.length > 0) {
+        onlineFlagsRef.current.materialsSynced = true;
+        setMaterials(mats);
+      }
+    });
+    return () => unsubscribeProducts();
+  }, [productsLimit]);
+
+  useEffect(() => {
+    const unsubscribeCvs = subscribeCvsPaginated(cvsLimit, (nextCvs) => {
+      setCvs(nextCvs);
+    });
+    return () => unsubscribeCvs();
+  }, [cvsLimit]);
+
+  useEffect(() => {
     void fetchBootstrap();
-    const unsubscribeCatalog = subscribeOnlinePublicCatalog({
-      onAds: (ads) => {
-        if (onlineFlagsRef.current.adsSynced || ads.length > 0) {
-          onlineFlagsRef.current.adsSynced = true;
-          setBillboardAds(ads);
-        }
-      },
-      onPartners: (pts) => {
-        if (onlineFlagsRef.current.partnersSynced || pts.length > 0) {
-          onlineFlagsRef.current.partnersSynced = true;
-          setPartners(pts);
-        }
-      },
-      onProviders: (provs) => {
-        if (onlineFlagsRef.current.providersSynced || provs.length > 0) {
-          onlineFlagsRef.current.providersSynced = true;
-          setProviders(provs);
-        }
-      },
-      onMaterials: (mats) => {
-        if (onlineFlagsRef.current.materialsSynced || mats.length > 0) {
-          onlineFlagsRef.current.materialsSynced = true;
-          setMaterials(mats);
-        }
-      },
+    const unsubscribePartners = subscribePartnersCollectionOnline((pts) => {
+      if (onlineFlagsRef.current.partnersSynced || pts.length > 0) {
+        onlineFlagsRef.current.partnersSynced = true;
+        setPartners(pts);
+      }
     });
     const unsubscribeAppSettings = subscribeAppSettingsDocOnline((cfg: AppSettingsConfig) => {
       syncAppSettingsLive(cfg);
@@ -604,6 +693,17 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     const unsubscribePubZonePricing = subscribePubZonePricingOnline((pricing) => {
       setAdZonePricing(pricing);
     });
+    const unsubscribeGlobalMsg = subscribeGlobalMessageOnline((msg) => {
+      setGlobalMessage(msg);
+    });
+    const unsubscribeCmsPublic = subscribePublishedCmsContents(
+      (items) => {
+        setCmsPublicContents(items);
+      },
+      () => {
+        // Tolérance silencieuse
+      }
+    );
     api
       .getPublicGeo()
       .then((geo) => {
@@ -620,7 +720,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     window.addEventListener('nayopro-security-blocked', onSecurityBlocked);
 
     return () => {
-      unsubscribeCatalog();
+      unsubscribePartners();
       unsubscribeAppSettings();
       unsubscribeRates();
       unsubscribeSettings();
@@ -629,9 +729,11 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       unsubscribePaymentNumbers();
       unsubscribeRuntimeConfig();
       unsubscribePubZonePricing();
+      unsubscribeGlobalMsg();
+      unsubscribeCmsPublic();
       window.removeEventListener('nayopro-security-blocked', onSecurityBlocked);
     };
-  }, [fetchBootstrap, onRatesUpdated, syncAppSettingsLive]);
+  }, [fetchBootstrap, firebaseAuthReady, onRatesUpdated, syncAppSettingsLive]);
 
   // Signal sonore doux pour un Expert/Entreprise lorsqu'un nouveau devis ou demande urgente arrive
   const lastAlertCountsRef = useRef<{ quotes: number; urgent: number } | null>(null);
@@ -687,7 +789,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   // Inject/remove <meta name="robots" content="noindex, nofollow"> on /admin-nayopro
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    const isAdminSurface = forceAdminGate || currentUser?.role === 'ADMIN' || isHiddenAdminUrl();
+    const isAdminSurface = forceAdminGate || currentUser?.role === 'ADMIN' || isHiddenAdminUrl() || isTestUploadUrl();
     const existing = document.querySelector('meta[name="robots"][data-nayopro-admin="1"]');
     if (isAdminSurface && !existing) {
       const m = document.createElement('meta');
@@ -778,6 +880,23 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         quantity: 1,
         province: currentUser?.province || material.province || 'Kinshasa',
         commune: currentUser?.commune || material.commune,
+        clientName: currentUser?.name || undefined,
+        clientPhone: currentUser?.phone || undefined,
+      })
+      .then((res) => {
+        if (firebaseAuth.currentUser) {
+          void saveDemandeOnline({
+            id: res.order.id,
+            requestType: 'MATERIAUX',
+            clientName: res.order.clientName || currentUser?.name || 'Client NAYOPRO',
+            clientPhone: currentUser?.phone || undefined,
+            providerName: material.supplier,
+            serviceLabel: `${material.name} (x1)`,
+            commune: currentUser?.commune || material.commune,
+            estimatedPriceCdf: material.priceCdf,
+            details: `Commande ${res.order.orderNumber} · 1 × ${material.name}`,
+          }).catch(() => {});
+        }
       })
       .catch(() => {});
   };
@@ -845,9 +964,14 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   };
 
   const handleLogout = useCallback(() => {
-    if (currentUser?.role === 'ADMIN' || savedAdminSession) {
-      api.logout().catch(() => {});
+    const activeToken = getAuthToken();
+    if (activeToken) {
+      api.logout(activeToken).catch(() => {});
     }
+    if (savedAdminSession?.token && savedAdminSession.token !== activeToken) {
+      api.logout(savedAdminSession.token).catch(() => {});
+    }
+    signOutFirebaseAdmin().catch(() => {});
     setAuthToken(null);
     setCurrentUser(null);
     setCurrentProvider(null);
@@ -872,17 +996,28 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     if (!currentUser || currentUser.role !== 'ADMIN') return;
     const currentAdminToken = getAuthToken();
     if (!currentAdminToken) return;
-    const res = await api.adminEnterClientMode();
-    setSavedAdminSession({ token: currentAdminToken, user: currentUser });
-    setAuthToken(res.clientToken);
-    setCurrentUser(res.clientUser);
-    setCurrentProvider(null);
-    setInAdminClientMode(true);
-    navigateTo('home');
+    try {
+      const res = await api.adminEnterClientMode();
+      if (!res?.ok || !res.clientToken || res.clientUser?.role !== 'CLIENT' || res.clientToken === currentAdminToken) {
+        return;
+      }
+      setSavedAdminSession({ token: currentAdminToken, user: currentUser });
+      setAuthToken(res.clientToken);
+      setCurrentUser(res.clientUser);
+      setCurrentProvider(null);
+      setInAdminClientMode(true);
+      navigateTo('home');
+    } catch {
+      // Ne jamais basculer en mode aperçu si le serveur refuse ou si la session Admin a expiré
+    }
   }, [currentUser, navigateTo]);
 
   const handleReturnToAdminMode = useCallback(() => {
     if (!savedAdminSession) return;
+    const previewToken = getAuthToken();
+    if (previewToken && previewToken !== savedAdminSession.token) {
+      api.logout(previewToken).catch(() => {});
+    }
     setAuthToken(savedAdminSession.token);
     setCurrentUser(savedAdminSession.user);
     setCurrentProvider(null);
@@ -893,7 +1028,15 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
 
   const handleAdViewedCountUpdated = useCallback((adId: string, vuesTotales: number) => {
     setBillboardAds((prev) =>
-      prev.map((a) => (a.id === adId ? { ...a, vues_totales: Math.max(a.vues_totales || 0, vuesTotales) } : a))
+      prev.map((a) =>
+        a.id === adId
+          ? {
+              ...a,
+              vues: Math.max(Number(a.vues || 0), Number(a.vues_totales || 0), vuesTotales),
+              vues_totales: Math.max(Number(a.vues || 0), Number(a.vues_totales || 0), vuesTotales),
+            }
+          : a
+      )
     );
   }, []);
 
@@ -998,7 +1141,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       ? prioritySplash.link.trim()
       : undefined;
 
-  if (isTestUploadUrl()) {
+  if (isTestUploadUrl() && currentUser?.role === 'ADMIN') {
     return <TestUploadPage />;
   }
 
@@ -1022,7 +1165,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
               {siteSettings.logoDataUrl ? (
                 <img
                   src={siteSettings.logoDataUrl}
-                  alt="NAYOpro"
+                  alt="NAYOPRO"
                   className="w-9 h-9 rounded-xl object-contain bg-white p-0.5"
                 />
               ) : (
@@ -1032,7 +1175,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
               )}
               <div className="leading-tight">
                 <p className="font-display font-black text-sm sm:text-base text-white tracking-tight">
-                  NAYOpro
+                  NAYOPRO
                 </p>
                 <p className="text-[11px] font-bold text-[#FFC107]">
                   {tr.splash_tagline}
@@ -1136,7 +1279,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
             <h2 className="font-display font-black text-2xl">Accès refusé. Compte bloqué.</h2>
             <p className="text-sm text-red-50 font-semibold">{securityBlockedMsg}</p>
             <p className="text-xs text-red-100">
-              Votre tentative a été bloquée par la sécurité automatique de NAYOpro. Contactez le Fondateur Admin pour réexamen.
+              Votre tentative a été bloquée par la sécurité automatique de NAYOPRO. Contactez le Fondateur Admin pour réexamen.
             </p>
           </div>
         </div>
@@ -1172,6 +1315,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
           appSettings={appSettingsState}
           paymentNumbers={subscriptionConfig.paymentNumbers || appSettingsState?.paymentNumbers}
           onOpenSubscription={() => navigateTo('subscription')}
+          globalMessage={globalMessage}
         />
       )}
 
@@ -1182,10 +1326,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
               {tx(
                 lang,
-                "Rappel NAYOpro : votre compte était inactif depuis plus de 55 jours. Votre connexion d'aujourd'hui le maintient actif pour les 60 prochains jours.",
-                'Likebisi ya NAYOpro : compte na yo esalaki mikolo 55 te. Kokota lelo ebateli yango mikolo 60 mosusu.',
-                'NAYOpro Reminder: your account was inactive for over 55 days. Logging in today keeps it active for the next 60 days.',
-                'Ukumbusho wa NAYOpro: akaunti yako haikutumika kwa siku 55+. Kuingia leo kunaiweka hai kwa siku 60 zijazo.'
+                "Rappel NAYOPRO : votre compte était inactif depuis plus de 55 jours. Votre connexion d'aujourd'hui le maintient actif pour les 60 prochains jours.",
+                'Likebisi ya NAYOPRO : compte na yo esalaki mikolo 55 te. Kokota lelo ebateli yango mikolo 60 mosusu.',
+                'NAYOPRO Reminder: your account was inactive for over 55 days. Logging in today keeps it active for the next 60 days.',
+                'Ukumbusho wa NAYOPRO: akaunti yako haikutumika kwa siku 55+. Kuingia leo kunaiweka hai kwa siku 60 zijazo.'
               )}
             </span>
             <button
@@ -1221,6 +1365,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
               }
             }}
             onAdminDataChanged={() => void fetchBootstrap()}
+            globalMessage={globalMessage}
           />
         ) : (
           <>
@@ -1232,8 +1377,16 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                 materials={materials}
                 partners={partners}
                 billboardAds={billboardAds}
+                hasMoreAds={billboardAds.length >= adsLimit}
+                onLoadMoreAds={() => setAdsLimit((n) => n + 20)}
+                cmsPublicContents={cmsPublicContents}
                 visitorZone={visitorZone}
                 onAdViewed={handleAdViewedCountUpdated}
+                isAdmin={Boolean(currentUser?.role === 'ADMIN' || savedAdminSession || isFirebaseAdminSignedIn())}
+                onDeleteAd={async (ad) => {
+                  await deleteBillboardAdOnline(ad.id);
+                  setBillboardAds((prev) => prev.filter((item) => item.id !== ad.id));
+                }}
                 siteSettings={siteSettings}
                 maxPriceFilter={maxPriceFilter}
                 referenceProvince={referenceProvince}
@@ -1316,7 +1469,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                     setActiveConversation(null);
                     setShowConversations(true);
                   }}
-                  onOpenSos={() => handleOpenSos({ service: 'Espace NAYOpro' })}
+                  onOpenSos={() => handleOpenSos({ service: 'Espace NAYOPRO' })}
                   onDataChanged={() => void fetchBootstrap()}
                   onLogout={handleLogout}
                 />
@@ -1361,6 +1514,8 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                 initialQuery={marketQuery}
                 initialCatTab={marketInitialTab}
                 initialReserveItem={pendingReserveItem}
+                hasMoreMaterials={materials.length >= productsLimit}
+                onLoadMoreMaterials={() => setProductsLimit((n) => n + 20)}
                 onClearInitialReserve={() => setPendingReserveItem(null)}
                 onOrderMaterial={handleOrderMaterial}
                 onContactSeller={(mat) =>
@@ -1408,6 +1563,8 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                 externalActionNonce={mapActionNonce}
                 onSelectExpert={handleSelectExpert}
                 onBecomeExpert={() => handleOpenUpgrade('expert')}
+                hasMoreExperts={activeExperts.length >= expertsLimit}
+                onLoadMoreExperts={() => setExpertsLimit((n) => n + 20)}
                 expertProducts={expertProducts}
                 onAddExpertProduct={(product) => setExpertProducts((prev) => [product, ...prev])}
                 materials={materials}
@@ -1438,6 +1595,9 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
             {activeTab === 'jobs' && (
               <JobsView
                 jobs={jobs}
+                cvs={cvs}
+                hasMoreCvs={cvs.length >= cvsLimit}
+                onLoadMoreCvs={() => setCvsLimit((n) => n + 20)}
                 initialSelectedJob={selectedJob}
                 currentUser={currentUser}
                 currentProvider={currentProvider}
@@ -1495,6 +1655,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                   syncAppSettingsLive(cfg);
                 }}
                 onEnterClientMode={handleEnterAdminClientMode}
+                globalMessage={globalMessage}
               />
             )}
 
@@ -1546,6 +1707,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                   void fetchBootstrap();
                 }}
                 onGoToProfile={() => navigateTo('profile')}
+                globalMessage={globalMessage}
               />
             )}
 
@@ -1695,6 +1857,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
           paymentNumbers={subscriptionConfig.paymentNumbers || appSettingsState?.paymentNumbers}
           visitorZone={visitorZone}
           onAdViewed={handleAdViewedCountUpdated}
+          globalMessage={globalMessage}
         />
       )}
     </div>

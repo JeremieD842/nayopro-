@@ -191,7 +191,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
               onClick={onRequireAuth}
               className="px-6 py-3 rounded-xl bg-[#071A3E] text-white text-sm font-bold"
             >
-              {tx(lang, 'Entrer avec mon Code NAYOpro', 'Kɔtá na Kode na ngai ya NAYOpro', 'Sign in with my NAYOpro Code', 'Ingia kwa Nambari yangu ya NAYOpro')}
+              {tx(lang, 'Entrer avec mon Code NAYOPRO', 'Kɔtá na Kode na ngai ya NAYOPRO', 'Sign in with my NAYOPRO Code', 'Ingia kwa Nambari yangu ya NAYOPRO')}
             </button>
             {onOpenSos && (
               <button
@@ -544,10 +544,10 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                         href={buildWhatsAppLink(
                           tx(
                             lang,
-                            `Bonjour NAYOpro, suivi de ma demande ${q.quoteNumber || q.id} avec ${q.providerName}.`,
-                            `Mbote NAYOpro, bolandi ya bosɛngi na ngai ${q.quoteNumber || q.id} na ${q.providerName}.`,
-                            `Hello NAYOpro, following up on my request ${q.quoteNumber || q.id} with ${q.providerName}.`,
-                            `Habari NAYOpro, ufuatiliaji wa ombi langu ${q.quoteNumber || q.id} na ${q.providerName}.`
+                            `Bonjour NAYOPRO, suivi de ma demande ${q.quoteNumber || q.id} avec ${q.providerName}.`,
+                            `Mbote NAYOPRO, bolandi ya bosɛngi na ngai ${q.quoteNumber || q.id} na ${q.providerName}.`,
+                            `Hello NAYOPRO, following up on my request ${q.quoteNumber || q.id} with ${q.providerName}.`,
+                            `Habari NAYOPRO, ufuatiliaji wa ombi langu ${q.quoteNumber || q.id} na ${q.providerName}.`
                           )
                         )}
                         target="_blank"
@@ -635,10 +635,10 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                       href={buildWhatsAppLink(
                         tx(
                           lang,
-                          `Bonjour NAYOpro, suivi de ma commande matériaux ${ord.orderNumber || ord.id} (${ord.materialName}, statut : ${ord.status}).`,
-                          `Mbote NAYOpro, bolandi ya komande na ngai ya biloko ${ord.orderNumber || ord.id} (${ord.materialName}, ezalela : ${ord.status}).`,
-                          `Hello NAYOpro, following up on my material order ${ord.orderNumber || ord.id} (${ord.materialName}, status: ${ord.status}).`,
-                          `Habari NAYOpro, ufuatiliaji wa oda yangu ya vifaa ${ord.orderNumber || ord.id} (${ord.materialName}, hali: ${ord.status}).`
+                          `Bonjour NAYOPRO, suivi de ma commande matériaux ${ord.orderNumber || ord.id} (${ord.materialName}, statut : ${ord.status}).`,
+                          `Mbote NAYOPRO, bolandi ya komande na ngai ya biloko ${ord.orderNumber || ord.id} (${ord.materialName}, ezalela : ${ord.status}).`,
+                          `Hello NAYOPRO, following up on my material order ${ord.orderNumber || ord.id} (${ord.materialName}, status: ${ord.status}).`,
+                          `Habari NAYOPRO, ufuatiliaji wa oda yangu ya vifaa ${ord.orderNumber || ord.id} (${ord.materialName}, hali: ${ord.status}).`
                         )
                       )}
                       target="_blank"

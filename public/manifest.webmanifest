@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "NAYOpro",
-  "short_name": "NAYOpro",
-  "description": "L'expertise sans frontières — Experts disponibles, matériaux de construction, Espace NAYO, entreprises et emplois dans les 26 provinces de la RDC (www.nayopro.com).",
+  "name": "NAYOPRO",
+  "short_name": "NAYOPRO",
+  "description": "L'expertise sans frontières — Experts disponibles, matériaux de construction, Espace NAYO, entreprises et emplois dans les 26 provinces de la RDC (www.nayopro.pro).",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

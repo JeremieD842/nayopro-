@@ -327,10 +327,10 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
               <p className="font-display font-black text-sm sm:text-base text-[#071A3E] dark:text-white leading-relaxed">
                 {tx(
                   lang,
-                  'Aucun prestataire pour ce service à Kinshasa pour le moment - Appeler NAYOpro +243 821 338 794',
-                  'Moto ya mosala mpo na service oyo azali nanu te na Kinshasa sikoyo - Bengisa NAYOpro +243 821 338 794',
-                  'No provider for this service in Kinshasa at the moment - Call NAYOpro +243 821 338 794',
-                  'Hakuna mtaalamu wa huduma hii Kinshasa kwa sasa - Piga Simu NAYOpro +243 821 338 794'
+                  'Aucun prestataire pour ce service à Kinshasa pour le moment - Appeler NAYOPRO +243 821 338 794',
+                  'Moto ya mosala mpo na service oyo azali nanu te na Kinshasa sikoyo - Bengisa NAYOPRO +243 821 338 794',
+                  'No provider for this service in Kinshasa at the moment - Call NAYOPRO +243 821 338 794',
+                  'Hakuna mtaalamu wa huduma hii Kinshasa kwa sasa - Piga Simu NAYOPRO +243 821 338 794'
                 )}
               </p>
               <a
@@ -449,10 +449,10 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
                           'whatsapp',
                           tx(
                             lang,
-                            `Bonjour ${exp.name}, je vous contacte depuis NAYOpro (${deptName}).`,
-                            `Mbote ${exp.name}, nabengi yo na NAYOpro (${deptName}).`,
-                            `Hello ${exp.name}, I am contacting you via NAYOpro (${deptName}).`,
-                            `Habari ${exp.name}, nawasiliana nawe kupitia NAYOpro (${deptName}).`
+                            `Bonjour ${exp.name}, je vous contacte depuis NAYOPRO (${deptName}).`,
+                            `Mbote ${exp.name}, nabengi yo na NAYOPRO (${deptName}).`,
+                            `Hello ${exp.name}, I am contacting you via NAYOPRO (${deptName}).`,
+                            `Habari ${exp.name}, nawasiliana nawe kupitia NAYOPRO (${deptName}).`
                           ),
                           'depts_services'
                         )}

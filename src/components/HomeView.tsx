@@ -32,6 +32,7 @@ import { parseVoiceQuery, speakNayo } from '../lib/v5Assets.ts';
 import { MAX_SEARCH_LENGTH, sanitizeUserInput } from '../lib/security.ts';
 import type {
   BillboardAd,
+  CmsPublicContent,
   DepartmentItem,
   ExpertProfile,
   MaterialItem,
@@ -42,6 +43,7 @@ import type {
 } from '../types.ts';
 import { BillboardPanel } from './BillboardPanel.tsx';
 import { MaterialVisual } from './BrandVisuals.tsx';
+import { CmsPublicShowcaseSection } from './CmsPublicShowcaseSection.tsx';
 import { PartnersBanner } from './PartnersBanner.tsx';
 
 interface HomeViewProps {
@@ -51,8 +53,13 @@ interface HomeViewProps {
   materials: MaterialItem[];
   partners: PartnerItem[];
   billboardAds?: BillboardAd[];
+  hasMoreAds?: boolean;
+  onLoadMoreAds?: () => void;
+  cmsPublicContents?: CmsPublicContent[];
   visitorZone?: VisitorGeoZone;
   onAdViewed?: (adId: string, vuesTotales: number) => void;
+  isAdmin?: boolean;
+  onDeleteAd?: (ad: BillboardAd) => void | Promise<void>;
   siteSettings?: SiteSettings;
   maxPriceFilter?: number;
   referenceProvince: string;
@@ -82,16 +89,22 @@ interface AutocompleteSuggestion {
   expert?: ExpertProfile;
 }
 
-const APP_SHARE_URL = 'https://nayopro-l-expertise-sans-fronti-res.ai.studio';
+const APP_SHARE_URL = 'https://www.nayopro.pro';
 
 export const HomeView: React.FC<HomeViewProps> = ({
+  currentUser,
   departments,
   experts,
   materials,
   partners,
   billboardAds = [],
+  hasMoreAds = false,
+  onLoadMoreAds,
+  cmsPublicContents = [],
   visitorZone,
   onAdViewed,
+  isAdmin = false,
+  onDeleteAd,
   siteSettings,
   maxPriceFilter = DEFAULT_MAX_PRICE_FILTER,
   referenceProvince,
@@ -226,10 +239,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
       speakNayo(
         tx(
           lang,
-          'Tapez votre recherche ou appelez NAYOpro.',
-          'Koma oyo oluki to bengisa NAYOpro.',
-          'Type your search or call NAYOpro.',
-          'Andika utafutaji wako au piga simu NAYOpro.'
+          'Tapez votre recherche ou appelez NAYOPRO.',
+          'Koma oyo oluki to bengisa NAYOPRO.',
+          'Type your search or call NAYOPRO.',
+          'Andika utafutaji wako au piga simu NAYOPRO.'
         ),
         lang
       );
@@ -344,12 +357,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
       <div className="space-y-3">
         <BillboardPanel
           ads={billboardAds}
+          hasMoreAds={hasMoreAds}
+          onLoadMoreAds={onLoadMoreAds}
           seamlessBottom={false}
           visitorZone={visitorZone}
           onAdViewed={onAdViewed}
+          isAdmin={Boolean(isAdmin || currentUser?.role === 'ADMIN')}
+          onDeleteAd={onDeleteAd}
         />
         <PartnersBanner partners={partners} seamlessTop={false} />
       </div>
+
+      <CmsPublicShowcaseSection
+        items={cmsPublicContents}
+        supportWhatsapp={siteSettings?.supportWhatsapp}
+      />
 
       {/* 1. ACCUEIL SIMPLE : TITRE CLAIR + GRANDE BARRE DE RECHERCHE + MICRO + PHOTO */}
       <section className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-4 sm:p-6 shadow-sm space-y-5">
@@ -382,7 +404,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             ) : (
               <div className="w-full h-full flex flex-col items-center justify-center p-4 text-center text-white bg-[#071A3E]">
                 <Search className="w-8 h-8 text-[#00C2A8] mb-2" />
-                <p className="font-display font-black text-sm">NAYOpro Kinshasa</p>
+                <p className="font-display font-black text-sm">NAYOPRO Kinshasa</p>
                 <p className="text-xs text-slate-300 mt-1">{t.slogan}</p>
               </div>
             )}
@@ -549,6 +571,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </button>
       </section>
 
+      {/* CARTE BLANCHE QR CODE OFFICIEL */}
+      <section className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm text-center space-y-4">
+        <h2 className="font-display font-black text-lg text-[#071A3E] dark:text-white">
+          Scannez pour ouvrir NAYOPRO
+        </h2>
+        <div className="flex justify-center">
+          <img
+            src="/assets/aistudio/t_l_chargement_65007543.png"
+            alt="QR Code officiel NAYOPRO"
+            className="w-48 h-48 sm:w-56 sm:h-56 object-contain rounded-2xl border border-slate-100 p-2 bg-white shadow-sm"
+          />
+        </div>
+        <p className="text-xs sm:text-sm font-semibold text-slate-500 dark:text-slate-400">
+          Scannez avec l'appareil photo - www.nayopro.pro
+        </p>
+      </section>
+
       {/* 3. GUIDE RAPIDE EN 3 ÉTAPES POUR DÉBUTANTS */}
       <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -686,14 +725,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </section>
 
-      {/* 5. GROS BOUTON VERT : BESOIN D'AIDE ? APPELEZ NAYOpro */}
+      {/* 5. GROS BOUTON VERT : BESOIN D'AIDE ? APPELEZ NAYOPRO */}
       <section>
         <a
           href={`tel:${supportPhoneRaw}`}
           onClick={() => {
             api
               .logCall({
-                targetName: 'Direction NAYOpro',
+                targetName: 'Direction NAYOPRO',
                 service: 'Gros Bouton Vert Accueil',
                 sourceBlock: 'home-call-green',
               })
@@ -926,10 +965,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         'whatsapp',
                         tx(
                           lang,
-                          `Bonjour ${expert.name}, je vous contacte via nayo.PRO (${expert.profession}).`,
-                          `Mbote ${expert.name}, nabengi yo na nzela ya nayo.PRO (${expert.profession}).`,
-                          `Hello ${expert.name}, I am contacting you via nayo.PRO (${expert.profession}).`,
-                          `Habari ${expert.name}, nawasiliana nawe kupitia nayo.PRO (${expert.profession}).`
+                          `Bonjour ${expert.name}, je vous contacte via NAYOPRO (${expert.profession}).`,
+                          `Mbote ${expert.name}, nabengi yo na nzela ya NAYOPRO (${expert.profession}).`,
+                          `Hello ${expert.name}, I am contacting you via NAYOPRO (${expert.profession}).`,
+                          `Habari ${expert.name}, nawasiliana nawe kupitia NAYOPRO (${expert.profession}).`
                         ),
                         'home-featured'
                       )}
@@ -948,10 +987,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </section>
       )}
 
-      {/* 7. OPPORTUNITÉS NAYOpro : 2 CARTES BIEN SÉPARÉES */}
-      <section aria-label={tx(lang, 'Opportunités NAYOpro', 'Ba Opportunités NAYOpro', 'NAYOpro Opportunities', 'Fursa za NAYOpro')} className="space-y-3">
+      {/* 7. OPPORTUNITÉS NAYOPRO : 2 CARTES BIEN SÉPARÉES */}
+      <section aria-label={tx(lang, 'Opportunités NAYOPRO', 'Ba Opportunités NAYOPRO', 'NAYOPRO Opportunities', 'Fursa za NAYOPRO')} className="space-y-3">
         <h2 className="font-display font-black text-base sm:text-lg text-[#071A3E] dark:text-white tracking-tight">
-          {tx(lang, 'Opportunités NAYOpro', 'Ba Opportunités NAYOpro', 'NAYOpro Opportunities', 'Fursa za NAYOpro')}
+          {tx(lang, 'Opportunités NAYOPRO', 'Ba Opportunités NAYOPRO', 'NAYOPRO Opportunities', 'Fursa za NAYOPRO')}
         </h2>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           <div className="bg-white dark:bg-slate-900 rounded-2xl border-2 border-[#00C2A8]/50 p-5 flex flex-col justify-between gap-4 shadow-sm">
@@ -1035,11 +1074,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <div className="flex flex-col sm:flex-row items-center gap-5">
           <div
             className="rounded-xl bg-white p-2 border-2 border-[#071A3E]/20 shadow-sm inline-flex items-center justify-center shrink-0"
-            aria-label={tx(lang, 'Scanner QR Code nayo.PRO', 'Scan QR Code nayo.PRO', 'Scan nayo.PRO QR Code', 'Changanua QR Code nayo.PRO')}
+            aria-label={tx(lang, 'Scanner QR Code NAYOPRO', 'Scan QR Code NAYOPRO', 'Scan NAYOPRO QR Code', 'Changanua QR Code NAYOPRO')}
           >
             <img
-              src="/assets/aistudio/IMG-20261130-WA0001_29ae957d.jpg"
-              alt="QR Code NAYOpro"
+              src="/assets/aistudio/t_l_chargement_65007543.png"
+              alt="QR Code officiel NAYOPRO"
               width={116}
               height={116}
               className="w-[116px] h-[116px] object-contain block"
@@ -1050,19 +1089,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <Smartphone className="w-4 h-4" />
               {tx(
                 lang,
-                'Emportez nayo.PRO partout à Kinshasa',
-                'Mema nayo.PRO bisika nyonso na Kinshasa',
-                'Take nayo.PRO everywhere in Kinshasa',
-                'Beba nayo.PRO popote Kinshasa'
+                'Emportez NAYOPRO partout à Kinshasa',
+                'Mema NAYOPRO bisika nyonso na Kinshasa',
+                'Take NAYOPRO everywhere in Kinshasa',
+                'Beba NAYOPRO popote Kinshasa'
               )}
             </div>
             <h3 className="font-display font-black text-base sm:text-lg text-[#071A3E] dark:text-white">
               {tx(
                 lang,
-                'Scannez pour ouvrir nayo.pro sur votre téléphone',
-                'Scan mpo na kofungola nayo.pro na téléphone na yo',
-                'Scan to open nayo.pro on your phone',
-                'Changanua kufungua nayo.pro kwenye simu yako'
+                'Scannez pour ouvrir NAYOPRO sur votre téléphone',
+                'Scan mpo na kofungola NAYOPRO na téléphone na yo',
+                'Scan to open NAYOPRO on your phone',
+                'Changanua kufungua NAYOPRO kwenye simu yako'
               )}
             </h3>
             <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
@@ -1070,10 +1109,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 href={buildWhatsAppLink(
                   tx(
                     lang,
-                    `Découvrez nayo.PRO à Kinshasa : ${APP_SHARE_URL}`,
-                    `Tala nayo.PRO na Kinshasa : ${APP_SHARE_URL}`,
-                    `Discover nayo.PRO in Kinshasa: ${APP_SHARE_URL}`,
-                    `Gundua nayo.PRO Kinshasa: ${APP_SHARE_URL}`
+                    `Découvrez NAYOPRO à Kinshasa : ${APP_SHARE_URL}`,
+                    `Tala NAYOPRO na Kinshasa : ${APP_SHARE_URL}`,
+                    `Discover NAYOPRO in Kinshasa: ${APP_SHARE_URL}`,
+                    `Gundua NAYOPRO Kinshasa: ${APP_SHARE_URL}`
                   ),
                   supportPhoneRaw
                 )}

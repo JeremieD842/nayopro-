@@ -1,5 +1,5 @@
 // Shared media upload validation, conditional >10 Mo compression, resumable 3x retry engine,
-// and single-video playback coordinator for Panneau Publicitaire & NAYOpro media surfaces.
+// and single-video playback coordinator for Panneau Publicitaire & NAYOPRO media surfaces.
 
 export const DEFAULT_NAYO_AD_IMAGE = '/icon-512.png';
 
@@ -19,7 +19,7 @@ export const MAX_UPLOAD_RETRIES = 3;
 export const UPLOAD_FAILED_CONNECTION_MESSAGE = 'Échec upload - Vérifie ta connexion - Réessaie';
 export const MEDIA_UPLOAD_LIMIT_BANNER = 'Photo max 30 Mo • Vidéo max 150 Mo • 2 min max';
 export const MEDIA_ADDED_SUCCESS_MESSAGE = 'Média ajouté avec succès';
-export const EXPECTED_STORAGE_BUCKET = 'curious-creek-9drm3.firebasestorage.app';
+export const EXPECTED_STORAGE_BUCKET = 'nayopro-gratuit.firebasestorage.app';
 export const STORAGE_BILLBOARD_FOLDER = 'panneau_publicitaire';
 
 export const ALLOWED_PHOTO_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp']);
@@ -1144,11 +1144,20 @@ export function formatExpirationDateFr(iso?: string | null): string {
 }
 
 export function isBillboardAdExpired(
-  ad: { aExpiration?: boolean; dateExpiration?: string | null } | null | undefined,
-  nowMs: number = Date.now()
+  _ad: { aExpiration?: boolean; dateExpiration?: string | null } | null | undefined,
+  _nowMs: number = Date.now()
 ): boolean {
-  if (!ad || !ad.aExpiration || !ad.dateExpiration) return false;
-  const expMs = Date.parse(ad.dateExpiration);
-  return Number.isFinite(expMs) && expMs <= nowMs;
+  // Les vidéos et publicités publiées restent pour toujours dans Firestore
+  // jusqu'à suppression manuelle par l'administrateur.
+  return false;
+}
+
+export function appendCacheBuster(url: string, v = '3'): string {
+  if (!url || typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.startsWith('data:') || /^blob:/i.test(trimmed)) return trimmed;
+  const separator = trimmed.includes('?') ? '&' : '?';
+  if (trimmed.includes(`v=${v}`)) return trimmed;
+  return `${trimmed}${separator}v=${v}`;
 }
 

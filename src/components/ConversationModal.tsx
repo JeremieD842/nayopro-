@@ -204,10 +204,10 @@ export const ConversationModal: React.FC<ConversationModalProps> = ({
         setReportSentMsg(
           tx(
             lang,
-            `Alerte envoyée directement à l'Administrateur NAYOpro avec votre nom (${currentUser.name}), votre Code Matricule (${currentUser.matricule || '-'}) et cette conversation.`,
-            `Liyebisi etindami mbala moko epai ya Mokambi ya NAYOpro na kombo na yo (${currentUser.name}), Kode Matricule na yo (${currentUser.matricule || '-'}) mpe lisolo oyo.`,
-            `Alert sent directly to the NAYOpro Administrator with your name (${currentUser.name}), your ID Code (${currentUser.matricule || '-'}), and this conversation.`,
-            `Tahadhari imetumwa moja kwa moja kwa Msimamizi wa NAYOpro pamoja na jina lako (${currentUser.name}), Msimbo wako (${currentUser.matricule || '-'}), na mazungumzo haya.`
+            `Alerte envoyée directement à l'Administrateur NAYOPRO avec votre nom (${currentUser.name}), votre Code Matricule (${currentUser.matricule || '-'}) et cette conversation.`,
+            `Liyebisi etindami mbala moko epai ya Mokambi ya NAYOPRO na kombo na yo (${currentUser.name}), Kode Matricule na yo (${currentUser.matricule || '-'}) mpe lisolo oyo.`,
+            `Alert sent directly to the NAYOPRO Administrator with your name (${currentUser.name}), your ID Code (${currentUser.matricule || '-'}), and this conversation.`,
+            `Tahadhari imetumwa moja kwa moja kwa Msimamizi wa NAYOPRO pamoja na jina lako (${currentUser.name}), Msimbo wako (${currentUser.matricule || '-'}), na mazungumzo haya.`
           )
         );
       } catch (err) {
@@ -233,7 +233,7 @@ export const ConversationModal: React.FC<ConversationModalProps> = ({
               <h2 className="font-display font-bold text-base truncate">
                 {activeThread
                   ? `${tx(lang, 'Discussion :', 'Lisolo :', 'Chat:', 'Mazungumzo:')} ${otherName}`
-                  : tx(lang, 'Mes Discussions NAYOpro', 'Masolo na ngai NAYOpro', 'My NAYOpro Chats', 'Mazungumzo Yangu ya NAYOpro')}
+                  : tx(lang, 'Mes Discussions NAYOPRO', 'Masolo na ngai NAYOPRO', 'My NAYOPRO Chats', 'Mazungumzo Yangu ya NAYOPRO')}
               </h2>
               <p className="text-[11px] text-slate-300 truncate">
                 {activeThread
@@ -293,13 +293,13 @@ export const ConversationModal: React.FC<ConversationModalProps> = ({
           </div>
         </div>
 
-        {/* Annonces Officielles NAYOpro (toujours visibles en haut) */}
+        {/* Annonces Officielles NAYOPRO (toujours visibles en haut) */}
         {broadcasts.length > 0 && (
           <div className="px-4 py-2.5 bg-amber-50 border-b border-amber-200 max-h-36 overflow-y-auto space-y-2 shrink-0">
             <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#071A3E]">
               <Megaphone className="w-4 h-4 text-[#00A38C] shrink-0" />
               <span>
-                {tx(lang, 'Annonces Officielles NAYOpro', 'Bansango ya Leta NAYOpro', 'Official NAYOpro Announcements', 'Matangazo Rasmi ya NAYOpro')} ({broadcasts.length})
+                {tx(lang, 'Annonces Officielles NAYOPRO', 'Bansango ya Leta NAYOPRO', 'Official NAYOPRO Announcements', 'Matangazo Rasmi ya NAYOPRO')} ({broadcasts.length})
               </span>
             </div>
             <div className="space-y-1.5">
@@ -415,10 +415,10 @@ export const ConversationModal: React.FC<ConversationModalProps> = ({
                         <ShieldAlert className="w-4 h-4" />
                         {tx(
                           lang,
-                          `Signaler ${otherName} (${otherMatricule}) à l'Administrateur NAYOpro`,
-                          `Yebisa ${otherName} (${otherMatricule}) epai ya Mokambi ya NAYOpro`,
-                          `Report ${otherName} (${otherMatricule}) to the NAYOpro Administrator`,
-                          `Ripoti ${otherName} (${otherMatricule}) kwa Msimamizi wa NAYOpro`
+                          `Signaler ${otherName} (${otherMatricule}) à l'Administrateur NAYOPRO`,
+                          `Yebisa ${otherName} (${otherMatricule}) epai ya Mokambi ya NAYOPRO`,
+                          `Report ${otherName} (${otherMatricule}) to the NAYOPRO Administrator`,
+                          `Ripoti ${otherName} (${otherMatricule}) kwa Msimamizi wa NAYOPRO`
                         )}
                       </p>
                       <button
@@ -473,10 +473,10 @@ export const ConversationModal: React.FC<ConversationModalProps> = ({
                         busy={reporting || isLocked('conv-report')}
                         label={tx(
                           lang,
-                          "Envoyer Alerte Rouge à l'Administrateur NAYOpro",
-                          'Tinda Liyebisi ya Motane epai ya Mokambi ya NAYOpro',
-                          'Send Red Alert to NAYOpro Administrator',
-                          'Tuma Tahadhari Nyekundu kwa Msimamizi wa NAYOpro'
+                          "Envoyer Alerte Rouge à l'Administrateur NAYOPRO",
+                          'Tinda Liyebisi ya Motane epai ya Mokambi ya NAYOPRO',
+                          'Send Red Alert to NAYOPRO Administrator',
+                          'Tuma Tahadhari Nyekundu kwa Msimamizi wa NAYOPRO'
                         )}
                         loadingText={tx(lang, 'Chargement...', 'Ezali kotinda...', 'Loading...', 'Inapakia...')}
                       />
@@ -490,10 +490,10 @@ export const ConversationModal: React.FC<ConversationModalProps> = ({
                     <div className="p-4 rounded-2xl bg-white border border-slate-200 text-center text-xs text-slate-500">
                       {tx(
                         lang,
-                        'Démarrez la discussion ci-dessous. NAYOpro protège vos échanges.',
-                        'Banda lisolo awa na se. NAYOpro ebatelaka masolo na yo.',
-                        'Start the conversation below. NAYOpro protects your messages.',
-                        'Anza mazungumzo hapa chini. NAYOpro inalinda ujumbe wako.'
+                        'Démarrez la discussion ci-dessous. NAYOPRO protège vos échanges.',
+                        'Banda lisolo awa na se. NAYOPRO ebatelaka masolo na yo.',
+                        'Start the conversation below. NAYOPRO protects your messages.',
+                        'Anza mazungumzo hapa chini. NAYOPRO inalinda ujumbe wako.'
                       )}
                     </div>
                   ) : (
@@ -588,10 +588,10 @@ export const ConversationModal: React.FC<ConversationModalProps> = ({
                         href={buildWhatsAppLink(
                           tx(
                             lang,
-                            `Bonjour ${otherName}, suite à notre discussion sur NAYOpro (${activeThread.subject}).`,
-                            `Mbote ${otherName}, na kolanda lisolo na biso na NAYOpro (${activeThread.subject}).`,
-                            `Hello ${otherName}, following up on our NAYOpro chat (${activeThread.subject}).`,
-                            `Habari ${otherName}, kufuatia mazungumzo yetu kwenye NAYOpro (${activeThread.subject}).`
+                            `Bonjour ${otherName}, suite à notre discussion sur NAYOPRO (${activeThread.subject}).`,
+                            `Mbote ${otherName}, na kolanda lisolo na biso na NAYOPRO (${activeThread.subject}).`,
+                            `Hello ${otherName}, following up on our NAYOPRO chat (${activeThread.subject}).`,
+                            `Habari ${otherName}, kufuatia mazungumzo yetu kwenye NAYOPRO (${activeThread.subject}).`
                           ),
                           otherPhone
                         )}

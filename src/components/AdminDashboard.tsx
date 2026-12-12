@@ -21,6 +21,7 @@ import {
   ClipboardList,
   Clock,
   CreditCard,
+  Crown,
   Download,
   Edit3,
   ExternalLink,
@@ -30,6 +31,7 @@ import {
   FileText,
   Flag,
   FolderKanban,
+  Globe,
   Handshake,
   Heart,
   Image as ImageIcon,
@@ -72,6 +74,7 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import { DRC_PROVINCES, DRC_PROVINCE_CITIES, INITIAL_SITE_SETTINGS, isExpertVerifiedStrict } from '../data/kinshasaData.ts';
+import { WORLD_COUNTRIES } from '../data/worldCountries.ts';
 import {
   api,
   buildWhatsAppLink,
@@ -102,16 +105,19 @@ import {
   extendBillboardAdDurationOnline,
   fetchAbonnementsOnline,
   fetchAdminCandidatsOnline,
+  fetchAdminDemandesOnline,
   fetchAdminSosAlertsOnline,
   fetchAppSettingsDocOnline,
   fetchBannersOnline,
   fetchBillboardAdByIdOnline,
+  fetchBlockedCountriesOnline,
   fetchBroadcastsOnline,
   fetchOnlineBillboardAds,
   fetchOnlinePartners,
   fetchOnlineProviders,
   fetchOnlineUtilisateursForAdmin,
   fetchPaiementsRecusOnline,
+  fetchGlobalMessageOnline,
   fetchPaymentNumbersOnline,
   fetchPricingRatesOnline,
   fetchPubZonePricingOnline,
@@ -129,18 +135,21 @@ import {
   publishPartnerOnline,
   publishProviderAndSubscriberOnline,
   saveAppSettingsDocOnline,
+  saveBlockedCountriesOnline,
   saveBroadcastMessageOnline,
   saveDepartmentsOnline,
   saveExchangeRatesOnline,
   savePaiementRecuOnline,
   savePaymentNumbersOnline,
   savePricingRatesOnline,
+  saveGlobalMessageOnline,
   savePubZonePricingOnline,
   saveReclamationOnline,
   saveRuntimeConfigOnline,
   saveSiteSettingsOnline,
   subscribeAbonnementsOnline,
   subscribeBlockedAttemptsOnline,
+  subscribeBlockedCountriesOnline,
   subscribeOnlineBillboardAds,
   subscribePaiementsRecusOnline,
   subscribeReclamationsOnline,
@@ -149,6 +158,7 @@ import {
   updateAlerteSosStatusOnline,
   updateBillboardAdOnline,
   updateBillboardAdStatusOnline,
+  updateDemandeStatusOnline,
   uploadBillboardMediaToStorage,
   verifyAdminUploadAuth,
   verifyClientModeFromServer,
@@ -220,6 +230,7 @@ import type {
   DepartmentItem,
   EspacePost,
   ExpertProfile,
+  FirestoreDemandeRecord,
   FounderDurationKey,
   InvoiceRecord,
   MachineryItem,
@@ -265,6 +276,11 @@ import { AdminProfileMap } from './AdminProfileMap.tsx';
 import { AdminSecurityBansPanel } from './AdminSecurityBansPanel.tsx';
 import { BillboardPanel } from './BillboardPanel.tsx';
 import { ExpertAvatar } from './BrandVisuals.tsx';
+import { AdminCmsVaultPanel } from './AdminCmsVaultPanel.tsx';
+import { FounderAdminPanel } from './FounderAdminPanel.tsx';
+import { getAdExactViews, getAdExactVoirClicks, getAdExactWhatsappClicks } from '../lib/pubViews.ts';
+import { sanitizeSafeHttpUrl } from '../lib/security.ts';
+import { NetflixVideoPlayer } from './NetflixVideoPlayer.tsx';
 
 interface AdminDashboardProps {
   onDataChanged: () => void;
@@ -275,6 +291,7 @@ interface AdminDashboardProps {
 
 type AdminMenu =
   | 'dashboard'
+  | 'founder'
   | 'pricing'
   | 'visitors'
   | 'members'
@@ -291,7 +308,10 @@ type AdminMenu =
   | 'espace'
   | 'security'
   | 'assistant'
-  | 'settings';
+  | 'settings'
+  | 'countries'
+  | 'cms-public'
+  | 'private-vault';
 
 type MemberTab = 'TOUS' | 'CLIENTS' | 'EXPERTS' | 'VENDEURS' | 'FOURNISSEURS' | 'POSTULANTS' | 'ENTREPRISES';
 type MemberDateFilter = 'ALL' | 'TODAY' | 'YESTERDAY' | 'WEEK';
@@ -339,14 +359,15 @@ const ADMIN_I18N: Record<
   }
 > = {
   fr: {
-    badge: 'COMPTE ADMINISTRATEUR NAYOpro · CONTRÔLE TOTAL 100%',
-    title: 'Centre de Contrôle Administrateur NAYOpro',
+    badge: 'COMPTE ADMINISTRATEUR NAYOPRO · CONTRÔLE TOTAL 100%',
+    title: 'Centre de Contrôle Administrateur NAYOPRO',
     subtitle: 'Membres · Abonnements · Photo Problème · Partenaires · Pubs Multi-Média · Sécurité · Paramètres',
     refresh: 'Actualiser',
     logout: 'Déconnexion',
     searchPlaceholder: 'Fouiller tout : Nom, WhatsApp, Matricule (NAYO-CL / EX / VD / FO / EN / CV / DEV / FAC / DEM), Quartier...',
     menus: {
       dashboard: '1. Tableau de Bord',
+      founder: 'ADMIN FONDATEUR - NAYOPRO',
       pricing: 'PRIX + TAUX',
       members: '2. Membres & Drafts',
       subscriptions: '3. Abonnements',
@@ -364,6 +385,9 @@ const ADMIN_I18N: Record<
       assistant: '15. Assistant + Rapport',
       settings: '16. Paramètres Site',
       visitors: '17. Visites du Site',
+      'cms-public': '18. CMS Public (Site)',
+      'private-vault': '19. Coffre Privé Admin',
+      countries: '20. Gestion des Pays',
     },
     dateFilters: { TODAY: "AUJOURD'HUI", YESTERDAY: 'HIER', WEEK: 'CETTE SEMAINE', ALL: 'TOUT' },
     subTabs: {
@@ -375,14 +399,15 @@ const ADMIN_I18N: Record<
     },
   },
   ln: {
-    badge: 'COMPTE ADMINISTRATEUR NAYOpro · BOKONZI MOBIMBA 100%',
-    title: 'Esika ya Bokonzi ya Administrateur NAYOpro',
+    badge: 'COMPTE ADMINISTRATEUR NAYOPRO · BOKONZI MOBIMBA 100%',
+    title: 'Esika ya Bokonzi ya Administrateur NAYOPRO',
     subtitle: 'Bato · Abonnements · Photo ya Problème · Baninga · Ba Pubs · Sécurité · Paramètres',
     refresh: 'Bongisa lisusu',
     logout: 'Bima',
     searchPlaceholder: 'Luka nyonso : Kombo, WhatsApp, Matricule (NAYO-CL / EX / VD / FO / EN / CV / DEV / FAC / DEM)...',
     menus: {
       dashboard: '1. Tableau de Bord',
+      founder: 'ADMIN FONDATEUR - NAYOPRO',
       pricing: 'PRIX + TAUX',
       members: '2. Bato Nyonso',
       subscriptions: '3. Abonnements',
@@ -400,6 +425,9 @@ const ADMIN_I18N: Record<
       assistant: '15. Assistant + Rapport',
       settings: '16. Paramètres',
       visitors: '17. Ba Visites ya Site',
+      'cms-public': '18. CMS Public (Site)',
+      'private-vault': '19. Coffre Privé Admin',
+      countries: '20. Bokambi Bikolo',
     },
     dateFilters: { TODAY: 'LELO', YESTERDAY: 'LOBI', WEEK: 'POSO OYO', ALL: 'NYONSO' },
     subTabs: {
@@ -411,14 +439,15 @@ const ADMIN_I18N: Record<
     },
   },
   sw: {
-    badge: 'AKAUNTI YA MSIMAMIZI NAYOpro · UDHIBITI KAMILI 100%',
-    title: 'Kituo cha Udhibiti cha Msimamizi NAYOpro',
+    badge: 'AKAUNTI YA MSIMAMIZI NAYOPRO · UDHIBITI KAMILI 100%',
+    title: 'Kituo cha Udhibiti cha Msimamizi NAYOPRO',
     subtitle: 'Wanachama · Usajili · Picha za Matatizo · Washirika · Matangazo · Usalama · Mipangilio',
     refresh: 'Onyesha upya',
     logout: 'Toka',
     searchPlaceholder: 'Tafuta : Jina, WhatsApp, Matricule (NAYO-CL / EX / VD / FO / EN / CV / DEV / FAC / DEM)...',
     menus: {
       dashboard: '1. Dashibodi',
+      founder: 'ADMIN FONDATEUR - NAYOPRO',
       pricing: 'BEI + VIWANGO',
       members: '2. Wanachama Wote',
       subscriptions: '3. Usajili (Abonnements)',
@@ -436,6 +465,9 @@ const ADMIN_I18N: Record<
       assistant: '15. Msaidizi + Ripoti',
       settings: '16. Mipangilio',
       visitors: '17. Wanaotembelea Tovuti',
+      'cms-public': '18. CMS Public (Tovuti)',
+      'private-vault': '19. Hifadhi ya Siri Admin',
+      countries: '20. Usimamizi wa Nchi',
     },
     dateFilters: { TODAY: 'LEO', YESTERDAY: 'JANA', WEEK: 'WIKI HII', ALL: 'ZOTE' },
     subTabs: {
@@ -447,14 +479,15 @@ const ADMIN_I18N: Record<
     },
   },
   en: {
-    badge: 'NAYOpro ADMIN ACCOUNT · 100% FULL CONTROL',
-    title: 'NAYOpro Founder Administration Center',
+    badge: 'NAYOPRO ADMIN ACCOUNT · 100% FULL CONTROL',
+    title: 'NAYOPRO Founder Administration Center',
     subtitle: 'Members · Subscriptions · Problem Photos · Partners · Multi-Media Ads · Security · Settings',
     refresh: 'Refresh',
     logout: 'Sign Out',
     searchPlaceholder: 'Search all: Name, WhatsApp, Matricule (NAYO-CL / EX / VD / FO / EN / CV / DEV / FAC / DEM), Area...',
     menus: {
       dashboard: '1. Dashboard',
+      founder: 'ADMIN FONDATEUR - NAYOPRO',
       pricing: 'PRICES + RATES',
       members: '2. All Members',
       subscriptions: '3. Subscriptions',
@@ -472,6 +505,9 @@ const ADMIN_I18N: Record<
       assistant: '15. Assistant + Report',
       settings: '16. Site Settings',
       visitors: '17. Site Visits',
+      'cms-public': '18. Public CMS (Live)',
+      'private-vault': '19. Private Admin Vault',
+      countries: '20. Country Management',
     },
     dateFilters: { TODAY: 'TODAY', YESTERDAY: 'YESTERDAY', WEEK: 'THIS WEEK', ALL: 'ALL' },
     subTabs: {
@@ -554,7 +590,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [payBusy, setPayBusy] = useState(false);
 
   const [permBlockTargetUser, setPermBlockTargetUser] = useState<UserAccount | null>(null);
-  const [permBlockReason, setPermBlockReason] = useState('Arnaque / Non-respect des Conditions NAYOpro');
+  const [permBlockReason, setPermBlockReason] = useState('Arnaque / Non-respect des Conditions NAYOPRO');
 
   // Menu 3 : Abonnements 5 onglets
   const [subTab, setSubTab] = useState<SubscriptionTab>('ACTIFS');
@@ -751,6 +787,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   } | null>(null);
   const [previewAdModal, setPreviewAdModal] = useState<BillboardAd | null>(null);
   const [previewAdCarouselIdx, setPreviewAdCarouselIdx] = useState(0);
+  const [adminPreviewVideoMuted, setAdminPreviewVideoMuted] = useState(true);
   const [likersAdModal, setLikersAdModal] = useState<BillboardAd | null>(null);
 
   // Menu 9 : Partenaires de Confiance (Pouvoir Total)
@@ -787,7 +824,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [posterSubtitle, setPosterSubtitle] = useState('Plombier, Électricien, Maçon, Frigoriste vérifiés et disponibles 7j/7.');
   const [posterPriceLabel, setPosterPriceLabel] = useState('');
   const [posterWhatsapp, setPosterWhatsapp] = useState('+243 821 338 794');
-  const [posterMatricule, setPosterMatricule] = useState('NAYOpro-RDC');
+  const [posterMatricule, setPosterMatricule] = useState('NAYOPRO-RDC');
   const [posterPhotoDataUrl, setPosterPhotoDataUrl] = useState('');
   const [posterPreviewUrl, setPosterPreviewUrl] = useState('');
   const [posterBusy, setPosterBusy] = useState(false);
@@ -818,7 +855,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [newMatName, setNewMatName] = useState('');
   const [newMatPrice, setNewMatPrice] = useState('');
   const [newMatUnit, setNewMatUnit] = useState('Unité');
-  const [newMatSupplier, setNewMatSupplier] = useState('NAYOpro Marché');
+  const [newMatSupplier, setNewMatSupplier] = useState('NAYOPRO Marché');
   const [newMatPhone, setNewMatPhone] = useState('');
   const [newMatProvince, setNewMatProvince] = useState('Kinshasa');
   const [newMatCommune, setNewMatCommune] = useState('Gombe');
@@ -857,9 +894,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [priceFournisseurInput, setPriceFournisseurInput] = useState('15000');
   const [priceEntrepriseInput, setPriceEntrepriseInput] = useState('25000');
   const [mpesaNumberInput, setMpesaNumberInput] = useState('+243 821 338 794');
-  const [mpesaNameInput, setMpesaNameInput] = useState('NAYOpro / Direction');
-  const [freeUntilJanuaryInput, setFreeUntilJanuaryInput] = useState(true);
+  const [mpesaNameInput, setMpesaNameInput] = useState('NAYOPRO / Direction');
+  const [globalMsgTitleInput, setGlobalMsgTitleInput] = useState("Période gratuite jusqu'en Janvier");
+  const [globalMsgSubtitleInput, setGlobalMsgSubtitleInput] = useState("Inscription gratuite - Abonnement payant à partir de Janvier");
+  const [globalMsgEnabledInput, setGlobalMsgEnabledInput] = useState(true);
   const [savingPricingRates, setSavingPricingRates] = useState(false);
+  const [blockedCountryCodes, setBlockedCountryCodes] = useState<string[]>([]);
+  const [countrySearchQuery, setCountrySearchQuery] = useState('');
+  const [countryFilterOnlyBlocked, setCountryFilterOnlyBlocked] = useState(false);
+  const [savingBlockedCountries, setSavingBlockedCountries] = useState(false);
   const [capturePreviewPayment, setCapturePreviewPayment] = useState<SubscriptionPayment | null>(null);
   const [paymentDecisionBusyId, setPaymentDecisionBusyId] = useState<string | null>(null);
   const [defaultLanguageInput, setDefaultLanguageInput] = useState<SiteLanguage>(defaultLanguage || 'fr');
@@ -1003,6 +1046,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [clientVerifyReport, setClientVerifyReport] = useState<ClientVerificationSnapshot | null>(null);
   const [firestoreSosAlerts, setFirestoreSosAlerts] = useState<Awaited<ReturnType<typeof fetchAdminSosAlertsOnline>>>([]);
   const [firestoreCandidats, setFirestoreCandidats] = useState<Awaited<ReturnType<typeof fetchAdminCandidatsOnline>>>([]);
+  const [firestoreDemandes, setFirestoreDemandes] = useState<FirestoreDemandeRecord[]>([]);
   const [loadingFirestoreAdmin, setLoadingFirestoreAdmin] = useState(false);
 
   const notifySuccess = (msg: string) => {
@@ -1021,9 +1065,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (!forceAuth && !isFirebaseAdminSignedIn()) return;
     if (forceAuth) setLoadingFirestoreAdmin(true);
     try {
-      const [sosList, candList, fsUsers, fsProviders, fsAbos, fsSmsList, fsRecList, runtimeCfg] = await Promise.all([
+      const [sosList, candList, demList, fsUsers, fsProviders, fsAbos, fsSmsList, fsRecList, runtimeCfg] = await Promise.all([
         fetchAdminSosAlertsOnline(),
         fetchAdminCandidatsOnline(),
+        fetchAdminDemandesOnline().catch(() => [] as FirestoreDemandeRecord[]),
         fetchOnlineUtilisateursForAdmin().catch(() => [] as UserAccount[]),
         fetchOnlineProviders(true).catch(() => [] as ExpertProfile[]),
         fetchAbonnementsOnline().catch(() => [] as SubscriptionPayment[]),
@@ -1043,6 +1088,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
       setFirestoreSosAlerts(sosList);
       setFirestoreCandidats(candList);
+      setFirestoreDemandes(demList);
       if (fsAbos.length > 0) {
         setFirestoreAbonnements(fsAbos);
       }
@@ -1097,12 +1143,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       silent ? Promise.resolve(null) : fetchPricingRatesOnline().catch(() => null),
       silent ? Promise.resolve(null) : fetchPaymentNumbersOnline().catch(() => null),
       silent ? Promise.resolve(null) : fetchPubZonePricingOnline().catch(() => null),
+      silent ? Promise.resolve(null) : fetchGlobalMessageOnline().catch(() => null),
+      silent ? Promise.resolve(null) : fetchBlockedCountriesOnline().catch(() => null),
     ])
-      .then(([res, repRes, vStats, [fsBroadcasts, srvBroadcasts], appCfg, fsBanners, fsPartners, fsPricingRates, fsPayNumbers, fsPubZonePricing]) => {
+      .then(([res, repRes, vStats, [fsBroadcasts, srvBroadcasts], appCfg, fsBanners, fsPartners, fsPricingRates, fsPayNumbers, fsPubZonePricing, fsGlobalMsg, fsBlockedCountries]) => {
         setData(res);
         if (vStats) setVisitorStats(vStats);
         if (fsBanners) setBannersList(fsBanners);
         if (fsPartners) setPartnersFirestoreList(fsPartners);
+        if (Array.isArray(fsBlockedCountries)) setBlockedCountryCodes(fsBlockedCountries);
         if (fsPubZonePricing || res.adZonePricing) {
           setAdZonePricing(fsPubZonePricing || res.adZonePricing || DEFAULT_PUB_ZONE_PRICING);
         }
@@ -1149,11 +1198,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           setPriceEntrepriseInput(String(hydratedMatrix.ENTREPRISE.C));
           setMpesaNumberInput(resolvedSub.mpesaNumber || '+243 82 13 38 794');
           setMpesaNameInput(resolvedSub.mpesaName || 'GADI EZRA');
-          setFreeUntilJanuaryInput(
-            typeof fsPricingRates?.freeUntilJanuary === 'boolean'
-              ? fsPricingRates.freeUntilJanuary
-              : resolvedSub.freeUntilJanuary !== false
-          );
+          if (fsGlobalMsg) {
+            setGlobalMsgTitleInput(fsGlobalMsg.title);
+            setGlobalMsgSubtitleInput(fsGlobalMsg.subtitle);
+            setGlobalMsgEnabledInput(fsGlobalMsg.enabled);
+          } else if (typeof fsPricingRates?.freeUntilJanuary === 'boolean') {
+            setGlobalMsgEnabledInput(fsPricingRates.freeUntilJanuary);
+          }
           if (appCfg || fsPricingRates) {
             if (appCfg) {
               setMaxPriceFilterInput(String(appCfg.maxPriceFilter));
@@ -1223,6 +1274,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     });
     const unsubAds = subscribeOnlineBillboardAds((ads) => {
       setFirestoreBillboardAds(Array.isArray(ads) ? ads : []);
+    }, undefined, 500);
+    const unsubBlockedCountries = subscribeBlockedCountriesOnline((codes) => {
+      setBlockedCountryCodes(Array.isArray(codes) ? codes : []);
     });
     const unsubAuth = subscribeFirebaseAdminAuth((_user, isAdmin) => {
       setFirebaseAdminConnected(isAdmin);
@@ -1234,6 +1288,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       unsubSmsRecus();
       unsubReclamations();
       unsubAds();
+      unsubBlockedCountries();
       unsubAuth();
     };
   }, []);
@@ -1253,7 +1308,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       matricule: posterMatricule,
       photoDataUrl: posterPhotoDataUrl,
       siteLogoDataUrl: settingsForm.logoDataUrl,
-      siteName: settingsForm.siteName || 'NAYOpro',
+      siteName: settingsForm.siteName || 'NAYOPRO',
     }).then((dataUrl) => {
       if (active && dataUrl) setPosterPreviewUrl(dataUrl);
     });
@@ -2289,11 +2344,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (/publicit[ée]\s+introuvable/i.test(raw)) {
       return 'Erreur : Publicité introuvable';
     }
-    if (/permission/i.test(raw) || /insufficient/i.test(raw)) {
-      return 'Pas de permission Firebase, vérifie les règles pour dimbelejeremie50@gmail.com';
+    if (/permission/i.test(raw) || /insufficient/i.test(raw) || /auth\/no-current-user/i.test(raw)) {
+      const code = (err as { code?: string })?.code || 'permission-denied';
+      console.log(code, raw, err);
+      return `[${code}] ${raw}`;
     }
     const cleaned = raw.replace(/^(Erreur Firebase\s*:\s*)+/i, '').trim() || fallback;
-    return `Erreur : ${cleaned}`;
+    const errCode = (err as { code?: string })?.code;
+    console.log(errCode || 'ad-error', cleaned, err);
+    return errCode ? `[${errCode}] ${cleaned}` : `Erreur : ${cleaned}`;
   };
 
   const handleRefreshAdsList = async () => {
@@ -3133,9 +3192,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setAdFormError(null);
     try {
       await api.adminDeleteAd(ad.id).catch(() => null);
-      if (isFirebaseAdminSignedIn()) {
-        await deleteBillboardAdOnline(ad.id);
-      }
+      await deleteBillboardAdOnline(ad.id);
       if (editingAd?.id === ad.id) {
         closeEditingAd();
       }
@@ -3347,7 +3404,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setNewMachHourPrice('');
       setNewMachDesc('');
       setNewMachPhoto('');
-      setActionNotice(tx(lang, 'Engin BTP ajouté à la flotte NAYOpro.', 'Engin BTP ebakisami na flotte NAYOpro.', 'BTP equipment added to NAYOpro fleet.', 'Mtambo umeongezwa kwenye kundi.'));
+      setActionNotice(tx(lang, 'Engin BTP ajouté à la flotte NAYOPRO.', 'Engin BTP ebakisami na flotte NAYOPRO.', 'BTP equipment added to NAYOPRO fleet.', 'Mtambo umeongezwa kwenye kundi.'));
       loadOverview();
       onDataChanged();
     } catch (err) {
@@ -3422,7 +3479,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         photoDataUrl: posterPhotoDataUrl || undefined,
         previewDataUrl: posterPreviewUrl || undefined,
       });
-      setActionNotice(tx(lang, 'Affiche HD sauvegardée dans la galerie officielle NAYOpro !', 'Affiche HD ebombami na galerie officielle NAYOpro !', 'HD Poster saved in official NAYOpro gallery!', 'Bango la HD limehifadhiwa!'));
+      setActionNotice(tx(lang, 'Affiche HD sauvegardée dans la galerie officielle NAYOPRO !', 'Affiche HD ebombami na galerie officielle NAYOPRO !', 'HD Poster saved in official NAYOPRO gallery!', 'Bango la HD limehifadhiwa!'));
       loadOverview();
     } catch (err) {
       setActionNotice(err instanceof Error ? err.message : tx(lang, 'Erreur sauvegarde affiche.', 'Libunga na kobomba affiche.', 'Error saving poster.', 'Hitilafu ya kuhifadhi bango.'));
@@ -3592,7 +3649,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         name: newMatName.trim(),
         priceCdf: Number(newMatPrice),
         unit: newMatUnit.trim() || 'Unité',
-        supplier: newMatSupplier.trim() || 'NAYOpro Marché',
+        supplier: newMatSupplier.trim() || 'NAYOPRO Marché',
         sellerPhone: newMatPhone.trim() || undefined,
         province: newMatProvince,
         commune: newMatCommune,
@@ -4068,7 +4125,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         const activeMpesa = paymentNumbersList.find((n) => n.operator === 'M-Pesa' && n.enabled && n.phone.trim());
         const mpesaNumber = activeMpesa?.phone.trim() || mpesaNumberInput.trim() || '+243 82 13 38 794';
         const mpesaName = activeMpesa?.acceptedName.trim() || mpesaNameInput.trim() || 'GADI EZRA';
-        const freeUntilJanuary = freeUntilJanuaryInput;
+        const freeUntilJanuary = globalMsgEnabledInput;
         const maxPriceFilter = Math.round(Number(maxPriceFilterInput)) || DEFAULT_MAX_PRICE_FILTER;
 
         await api
@@ -4092,6 +4149,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             usdToCdf: tauxUSD,
             eurToCdf: tauxEUR,
             freeUntilJanuary,
+          },
+          { requireGoogleAuth: true }
+        );
+
+        await saveGlobalMessageOnline(
+          {
+            title: globalMsgTitleInput.trim() || "Période gratuite jusqu'en Janvier",
+            subtitle: globalMsgSubtitleInput.trim() || "Inscription gratuite - Abonnement payant à partir de Janvier",
+            enabled: globalMsgEnabledInput,
           },
           { requireGoogleAuth: true }
         );
@@ -4251,7 +4317,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       try {
         const reason =
           decision === 'REFUSER'
-            ? tx(lang, 'Capture refusée par Administrateur NAYOpro.', 'Fɔtɔ eboyami na Admin NAYOpro.', 'Screenshot rejected by NAYOpro Admin.')
+            ? tx(lang, 'Capture refusée par Administrateur NAYOPRO.', 'Fɔtɔ eboyami na Admin NAYOPRO.', 'Screenshot rejected by NAYOPRO Admin.')
             : undefined;
         const durationDays =
           pay.durationDays || (pay.categoryCode === 'A' ? 7 : pay.categoryCode === 'B' ? 15 : 30);
@@ -4369,7 +4435,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setVerifyRefResult({
           exists: false,
           blocked: false,
-          message: `Référence ${cleaned} : LIBRE — Jamais utilisée sur NAYOpro.`,
+          message: `Référence ${cleaned} : LIBRE — Jamais utilisée sur NAYOPRO.`,
         });
       }
     } finally {
@@ -4512,8 +4578,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       const proofMsg =
         verdict === 'FAUX'
-          ? `NAYOpro — Vérification officielle de réclamation\nClient / Tél : ${clientName} (${clientPhone || reclamationResult.query})\nRéférence déclarée : ${refText}\nCaptures soumises : ${reclamationResult.leftAbonnements.length}\nSMS Mobile Money reçus sur compte NAYOpro : ${reclamationResult.rightPaiementsRecus.length} (AUCUNE TRACE CONFIRMÉE)\nTentatives bloquées : ${reclamationResult.blockedAttempts.length}\nDécision : 🔴 C'EST FAUX — Paiement non reçu. Merci d'envoyer un vrai transfert CDF vers le numéro officiel NAYOpro.`
-          : `NAYOpro — Paiement confirmé\nClient : ${clientName}\nRéférence : ${refText}\nMontant reçu : ${formatSpaced(targetSms?.montant || targetAbo?.amountCdf || 0)} CDF\nDécision : 🟢 C'EST VRAI — Compte activé.`;
+          ? `NAYOPRO — Vérification officielle de réclamation\nClient / Tél : ${clientName} (${clientPhone || reclamationResult.query})\nRéférence déclarée : ${refText}\nCaptures soumises : ${reclamationResult.leftAbonnements.length}\nSMS Mobile Money reçus sur compte NAYOPRO : ${reclamationResult.rightPaiementsRecus.length} (AUCUNE TRACE CONFIRMÉE)\nTentatives bloquées : ${reclamationResult.blockedAttempts.length}\nDécision : 🔴 C'EST FAUX — Paiement non reçu. Merci d'envoyer un vrai transfert CDF vers le numéro officiel NAYOPRO.`
+          : `NAYOPRO — Paiement confirmé\nClient : ${clientName}\nRéférence : ${refText}\nMontant reçu : ${formatSpaced(targetSms?.montant || targetAbo?.amountCdf || 0)} CDF\nDécision : 🟢 C'EST VRAI — Compte activé.`;
 
       if (verdict === 'FAUX') {
         setReclamationProofPreview(proofMsg);
@@ -4663,7 +4729,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
-          a.download = `NAYOpro-sauvegarde-complete-${new Date().toISOString().slice(0, 10)}.json`;
+          a.download = `NAYOPRO-sauvegarde-complete-${new Date().toISOString().slice(0, 10)}.json`;
           document.body.appendChild(a);
           a.click();
           a.remove();
@@ -4687,7 +4753,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const parsed = JSON.parse(text) as Record<string, unknown>;
       const candidate = (parsed.data && typeof parsed.data === 'object' ? parsed.data : parsed) as Record<string, unknown>;
       if (!candidate || (!Array.isArray(candidate.users) && !Array.isArray(candidate.providers))) {
-        setActionNotice(tx(lang, 'Ce fichier JSON ne contient pas de sauvegarde NAYOpro valide.', 'Fichier JSON oyo ezali sauvegarde ya solo ya NAYOpro te.', 'This JSON file does not contain a valid NAYOpro backup.', 'Faili hili la JSON si halali.'));
+        setActionNotice(tx(lang, 'Ce fichier JSON ne contient pas de sauvegarde NAYOPRO valide.', 'Fichier JSON oyo ezali sauvegarde ya solo ya NAYOPRO te.', 'This JSON file does not contain a valid NAYOPRO backup.', 'Faili hili la JSON si halali.'));
         return;
       }
       setPendingBackupImport({
@@ -4788,7 +4854,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const u = dossier.user;
     const html = `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>${tx(lang, 'Fiche', 'Dossier', 'Profile', 'Faili')} ${u.name}</title>
 <style>body{font-family:Arial,sans-serif;padding:24px;color:#0f172a}h1{color:#071A3E}table{width:100%;border-collapse:collapse;margin-top:12px}th,td{border:1px solid #cbd5e1;padding:8px;font-size:12px;text-align:left}th{background:#f1f5f9}</style></head>
-<body><h1>NAYOpro — ${tx(lang, 'Fiche Membre Complète', 'Dossier Mobimba', 'Full Member Profile', 'Faili Kamili la Mwanachama')}</h1>
+<body><h1>NAYOPRO — ${tx(lang, 'Fiche Membre Complète', 'Dossier Mobimba', 'Full Member Profile', 'Faili Kamili la Mwanachama')}</h1>
 <p><strong>${tx(lang, 'Nom', 'Kombo', 'Name', 'Jina')} :</strong> ${u.name} · <strong>Matricule :</strong> ${u.matricule || u.jobMatricule || '-'}</p>
 <p><strong>WhatsApp :</strong> ${u.phone} · <strong>${tx(lang, 'Code Secret', 'Code Secret', 'Secret Code', 'Msimbo wa Siri')} :</strong> ${u.adminVisibleCode || tx(lang, 'Non défini', 'Ekomami te', 'Not set', 'Haijawekwa')}</p>
 <p><strong>${tx(lang, 'Adresse', 'Adresi', 'Address', 'Anwani')} :</strong> ${u.province || '-'} / ${u.commune || '-'} / Q.${u.quartier || '-'} / Av.${u.avenue || '-'} / N°${u.parcelNumber || '-'}</p>
@@ -4840,7 +4906,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
 
     const categoryLabel =
       u.role === 'ADMIN'
-        ? tx(lang, 'Administrateur NAYOpro', 'Administrateur NAYOpro', 'NAYOpro Administrator', 'Msimamizi NAYOpro')
+        ? tx(lang, 'Administrateur NAYOPRO', 'Administrateur NAYOPRO', 'NAYOPRO Administrator', 'Msimamizi NAYOPRO')
         : provider?.accountCategory === 'ENTREPRISE'
           ? tx(lang, 'Entreprise', 'Entreprise', 'Company', 'Kampuni')
           : provider?.accountCategory === 'FOURNISSEUR'
@@ -4854,7 +4920,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                   : tx(lang, 'Client', 'Client', 'Client', 'Mteja');
 
     const metier =
-      provider?.profession || (u.jobMatricule ? userApps[0]?.skills || tx(lang, 'Postulant Emploi', 'Moluki Mosala', 'Job Applicant', 'Mwombaji Kazi') : tx(lang, 'Client NAYOpro', 'Client NAYOpro', 'NAYOpro Client', 'Mteja wa NAYOpro'));
+      provider?.profession || (u.jobMatricule ? userApps[0]?.skills || tx(lang, 'Postulant Emploi', 'Moluki Mosala', 'Job Applicant', 'Mwombaji Kazi') : tx(lang, 'Client NAYOPRO', 'Client NAYOPRO', 'NAYOPRO Client', 'Mteja wa NAYOPRO'));
     const province = provider?.province || u.province || 'Kinshasa';
     const commune = provider?.commune || u.commune || 'Gombe';
     const quartier = provider?.quartier || u.quartier || '';
@@ -5041,7 +5107,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
   if (loading && !data) {
     return (
       <div className="max-w-7xl mx-auto px-4 py-10 text-sm text-slate-500">
-        {tx(lang, 'Chargement du COMPTE ADMINISTRATEUR NAYOpro...', 'Ezali kofungola COMPTE ADMINISTRATEUR NAYOpro...', 'Loading NAYOpro ADMIN ACCOUNT...', 'Inapakia Akaunti ya Msimamizi...')}
+        {tx(lang, 'Chargement du COMPTE ADMINISTRATEUR NAYOPRO...', 'Ezali kofungola COMPTE ADMINISTRATEUR NAYOPRO...', 'Loading NAYOPRO ADMIN ACCOUNT...', 'Inapakia Akaunti ya Msimamizi...')}
       </div>
     );
   }
@@ -5060,6 +5126,8 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
   const activeAdsCount = (data?.billboardAds || []).filter((a) => a.status === 'ACTIVE').length;
   const openSosCount = (data.sosAlerts || []).filter((s) => s.status !== 'RÉSOLU').length;
   const openProblemsCount = (data.problemRequests || []).filter((p) => p.status === 'NOUVEAU').length;
+  const unreadNotificationsList = (data.adminNotifications || []).filter((n) => !n.read);
+  const newContactMessagesCount = (data.contactMessages || []).filter((c) => c.status === 'NOUVEAU').length;
   const unreadUsers = lastSeenCounts ? Math.max(0, data.users.length - lastSeenCounts.users) : 0;
   const unreadDrafts = lastSeenCounts
     ? Math.max(0, (data.registrationDrafts?.length || 0) - lastSeenCounts.drafts)
@@ -5067,7 +5135,10 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
   const unreadProblems = lastSeenCounts
     ? Math.max(0, (data.problemRequests?.length || 0) - lastSeenCounts.problems)
     : 0;
-  const totalUnreadBell = unreadUsers + unreadDrafts + unreadProblems;
+  const totalUnreadBell =
+    unreadNotificationsList.length > 0
+      ? unreadNotificationsList.length + unreadDrafts
+      : unreadUsers + unreadDrafts + unreadProblems + newContactMessagesCount;
 
   const handleToggleBell = () => {
     if (!bellOpen) {
@@ -5084,6 +5155,23 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
       setBellOpen(true);
     } else {
       setBellOpen(false);
+    }
+  };
+
+  const handleMarkNotificationsRead = async (notifId?: string) => {
+    try {
+      const res = await api.adminMarkNotificationsRead(notifId);
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              adminNotifications: res.adminNotifications,
+              stats: res.stats,
+            }
+          : prev
+      );
+    } catch {
+      // ignore transient network failure
     }
   };
 
@@ -5114,7 +5202,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
     : undefined;
   const selectedAccountLabel =
     adTargetUserId === '__FOUNDER__'
-      ? 'NAYOpro (Fondateur) · +243 821 338 794'
+      ? 'NAYOPRO (Fondateur) · +243 821 338 794'
       : selectedAccountUser
         ? `${selectedAccountUser.name} · ${selectedAccountUser.phone || selectedAccountUser.matricule || ''}`
         : '';
@@ -5144,6 +5232,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
 
   const MENUS: { id: AdminMenu; label: string; icon: React.ReactNode; badge?: number }[] = [
     { id: 'dashboard', label: tr.menus.dashboard, icon: <LayoutDashboard className="w-4 h-4" /> },
+    { id: 'founder', label: tr.menus.founder, icon: <Crown className="w-4 h-4 text-[#FFC107]" />, badge: mergedAdminAds.length },
     { id: 'pricing', label: tr.menus.pricing, icon: <ArrowRightLeft className="w-4 h-4" /> },
     { id: 'visitors', label: tr.menus.visitors, icon: <BarChart3 className="w-4 h-4" />, badge: effectiveVisitorStats.total },
     { id: 'members', label: tr.menus.members, icon: <Users className="w-4 h-4" />, badge: nonAdminUsers.length },
@@ -5166,15 +5255,18 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
     { id: 'security', label: tr.menus.security, icon: <ShieldAlert className="w-4 h-4" />, badge: totalRedAlerts },
     { id: 'assistant', label: tr.menus.assistant, icon: <Bot className="w-4 h-4" /> },
     { id: 'settings', label: tr.menus.settings, icon: <Settings className="w-4 h-4" /> },
+    { id: 'cms-public', label: tr.menus['cms-public'], icon: <Sparkles className="w-4 h-4 text-[#00C2A8]" /> },
+    { id: 'private-vault', label: tr.menus['private-vault'], icon: <Lock className="w-4 h-4 text-amber-500" /> },
+    { id: 'countries', label: tr.menus.countries, icon: <Globe className="w-4 h-4 text-[#071A3E]" />, badge: blockedCountryCodes.length },
   ];
 
   const reportWhatsappSummary = dailyReport
-    ? `Rapport Quotidien NAYOpro (${dailyReport.dateLabel}) :\n- Clients aidés : ${dailyReport.summaryCounts.clientsHelped}\n- Devis acceptés : ${dailyReport.summaryCounts.quotesAccepted}\n- Services manquants : ${dailyReport.summaryCounts.missingServicesCount}\n- SOS ouverts : ${openSosCount}\n- Revenus totaux : ${formatSingleCurrency(stats.grandTotalConvertedCdf, 'CDF')}`
+    ? `Rapport Quotidien NAYOPRO (${dailyReport.dateLabel}) :\n- Clients aidés : ${dailyReport.summaryCounts.clientsHelped}\n- Devis acceptés : ${dailyReport.summaryCounts.quotesAccepted}\n- Services manquants : ${dailyReport.summaryCounts.missingServicesCount}\n- SOS ouverts : ${openSosCount}\n- Revenus totaux : ${formatSingleCurrency(stats.grandTotalConvertedCdf, 'CDF')}`
     : '';
 
   return (
     <div className="max-w-7xl mx-auto px-4 lg:px-8 py-6 space-y-5">
-      {/* EN-TÊTE COMPTE ADMINISTRATEUR NAYOpro + 4 LANGUES + CLOCHE TEMPS RÉEL */}
+      {/* EN-TÊTE COMPTE ADMINISTRATEUR NAYOPRO + 4 LANGUES + CLOCHE TEMPS RÉEL */}
       <div className="bg-[#071A3E] text-white rounded-3xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4 border border-slate-800 relative">
         <div>
           <p className="text-xs font-extrabold text-[#00C2A8] flex items-center gap-1.5 uppercase tracking-wider">
@@ -5220,51 +5312,129 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
               )}
             </button>
             {bellOpen && (
-              <div className="absolute right-0 mt-2 w-72 rounded-2xl bg-white text-slate-900 shadow-2xl border border-slate-200 p-4 z-40 space-y-2.5 text-xs">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl bg-white text-slate-900 shadow-2xl border border-slate-200 p-4 z-40 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2 gap-2">
                   <strong className="text-[#071A3E]">{tx(lang, 'Notifications Temps Réel', 'Biyebisi ya Sikoyo', 'Real-time Notifications', 'Arifa za Moja kwa Moja')}</strong>
-                  <button type="button" onClick={() => setBellOpen(false)} className="text-slate-400">
-                    <X className="w-4 h-4" />
+                  <div className="flex items-center gap-2">
+                    {unreadNotificationsList.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void handleMarkNotificationsRead()}
+                        className="text-[10px] font-extrabold text-[#00C2A8] hover:underline"
+                      >
+                        Tout marquer lu
+                      </button>
+                    )}
+                    <button type="button" onClick={() => setBellOpen(false)} className="text-slate-400">
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px] pb-1">
+                  <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 font-bold">
+                    Admin : Actif
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded font-bold ${
+                      data.notificationChannels?.emailConfigured
+                        ? 'bg-emerald-100 text-emerald-900'
+                        : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    Email : {data.notificationChannels?.emailConfigured ? 'Configuré' : 'Non configuré'}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded font-bold ${
+                      data.notificationChannels?.whatsappConfigured
+                        ? 'bg-emerald-100 text-emerald-900'
+                        : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    WhatsApp API : {data.notificationChannels?.whatsappConfigured ? 'Configuré' : 'Non configuré'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenu('members');
+                      setBellOpen(false);
+                    }}
+                    className="text-left p-2 rounded-xl bg-slate-50 hover:bg-emerald-50 flex justify-between"
+                  >
+                    <span>{tx(lang, 'Membres', 'Bato', 'Members', 'Wanachama')}</span>
+                    <strong className="font-mono-num text-[#00C2A8]">+{bellSnapshot.users}</strong>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenu('members');
+                      setShowIncompleteDrafts(true);
+                      setBellOpen(false);
+                    }}
+                    className="text-left p-2 rounded-xl bg-slate-50 hover:bg-amber-50 flex justify-between"
+                  >
+                    <span>{tx(lang, 'Incomplets', 'Esili te', 'Drafts', 'Rasimu')}</span>
+                    <strong className="font-mono-num text-amber-600">
+                      {bellSnapshot.drafts > 0 ? `+${bellSnapshot.drafts}` : data.registrationDrafts?.length || 0}
+                    </strong>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenu('assistant');
+                      setBellOpen(false);
+                    }}
+                    className="text-left p-2 rounded-xl bg-slate-50 hover:bg-emerald-50 flex justify-between"
+                  >
+                    <span>{tx(lang, 'Contacts', 'Contacts', 'Contacts', 'Mawasiliano')}</span>
+                    <strong className="font-mono-num text-[#071A3E]">{newContactMessagesCount}</strong>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenu('demandes-photo');
+                      setBellOpen(false);
+                    }}
+                    className="text-left p-2 rounded-xl bg-slate-50 hover:bg-emerald-50 flex justify-between"
+                  >
+                    <span>{tx(lang, 'Photo Probl.', 'Photo', 'Photo Req.', 'Maombi')}</span>
+                    <strong className="font-mono-num text-[#071A3E]">
+                      {bellSnapshot.problems > 0 ? `+${bellSnapshot.problems}` : openProblemsCount}
+                    </strong>
                   </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenu('members');
-                    setBellOpen(false);
-                  }}
-                  className="w-full text-left p-2 rounded-xl bg-slate-50 hover:bg-emerald-50 flex justify-between"
-                >
-                  <span>{tx(lang, 'Nouveaux membres', 'Bato ya sika', 'New members', 'Wanachama wapya')}</span>
-                  <strong className="font-mono-num text-[#00C2A8]">+{bellSnapshot.users}</strong>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenu('members');
-                    setShowIncompleteDrafts(true);
-                    setBellOpen(false);
-                  }}
-                  className="w-full text-left p-2 rounded-xl bg-slate-50 hover:bg-amber-50 flex justify-between"
-                >
-                  <span>{tx(lang, 'Inscriptions incomplètes', 'Bakomi esili te', 'Incomplete registrations', 'Usajili usiokamilika')}</span>
-                  <strong className="font-mono-num text-amber-600">
-                    {bellSnapshot.drafts > 0 ? `+${bellSnapshot.drafts}` : data.registrationDrafts?.length || 0}
-                  </strong>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenu('demandes-photo');
-                    setBellOpen(false);
-                  }}
-                  className="w-full text-left p-2 rounded-xl bg-slate-50 hover:bg-emerald-50 flex justify-between"
-                >
-                  <span>{tx(lang, 'Demandes Photo Problème', 'Basɛngi Photo ya Problème', 'Problem Photo Requests', 'Maombi ya Picha')}</span>
-                  <strong className="font-mono-num text-[#071A3E]">
-                    {bellSnapshot.problems > 0 ? `+${bellSnapshot.problems}` : openProblemsCount}
-                  </strong>
-                </button>
+                {(data.adminNotifications || []).length > 0 && (
+                  <div className="border-t border-slate-100 pt-2 space-y-1.5 max-h-60 overflow-y-auto">
+                    {(data.adminNotifications || []).slice(0, 10).map((n) => (
+                      <button
+                        key={n.id}
+                        type="button"
+                        onClick={() => {
+                          if (!n.read) void handleMarkNotificationsRead(n.id);
+                          setMenu(n.targetMenu);
+                          setBellOpen(false);
+                        }}
+                        className={`w-full text-left p-2 rounded-xl border transition-colors ${
+                          n.read
+                            ? 'bg-slate-50/70 border-slate-100 text-slate-600'
+                            : 'bg-emerald-50/70 border-emerald-200 text-[#071A3E]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="px-1.5 py-0.5 rounded bg-[#071A3E] text-[#FFC107] text-[9px] font-black">
+                            {n.type}
+                          </span>
+                          <span className="text-[10px] font-mono-num text-slate-500">
+                            {formatDateTimeFr(n.createdAt)}
+                          </span>
+                        </div>
+                        <p className="font-bold mt-1 leading-snug">{n.title}</p>
+                        <p className="text-[11px] text-slate-600 line-clamp-2">{n.summary}</p>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -5488,11 +5658,26 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
         })}
       </div>
 
+      {menu === 'founder' && (
+        <FounderAdminPanel
+          ads={mergedAdminAds}
+          onDeleteAd={handleDeleteAd}
+          onDataChanged={onDataChanged}
+        />
+      )}
+
       {/* ================================================================ */}
       {/* MENU 1 : TABLEAU DE BORD (10 KPIS + ALERTES CONTRATS + GRAPHIQUES + DEVISES) */}
       {/* ================================================================ */}
       {menu === 'dashboard' && (
         <div className="space-y-5">
+          {/* PANNEAU ADMIN FONDATEUR - NAYOPRO EN DIRECT */}
+          <FounderAdminPanel
+            ads={mergedAdminAds}
+            onDeleteAd={handleDeleteAd}
+            onDataChanged={onDataChanged}
+          />
+
           {/* COMPTEUR DE VISITES — TOUT EN HAUT DU TABLEAU DE BORD (ADMIN UNIQUEMENT) */}
           <div className="bg-white rounded-2xl border-2 border-[#071A3E] p-5 space-y-4 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -5501,7 +5686,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                   {tx(lang, 'Visites du Site (Admin Uniquement)', 'Botali ba Visites (Admin kaka)', 'Site Visits (Admin Only)', 'Ziara za Tovuti (Admin Pekee)')}
                 </p>
                 <h2 className="font-display font-bold text-base text-[#071A3E]">
-                  {tx(lang, 'Compteur de Visiteurs Réel NAYOpro', 'Motango ya Bato ya Solo NAYOpro', 'NAYOpro Live Visitor Counter', 'Kihesabu Halisi cha Wageni NAYOpro')}
+                  {tx(lang, 'Compteur de Visiteurs Réel NAYOPRO', 'Motango ya Bato ya Solo NAYOPRO', 'NAYOPRO Live Visitor Counter', 'Kihesabu Halisi cha Wageni NAYOPRO')}
                 </h2>
               </div>
               <button
@@ -5642,6 +5827,134 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
             ))}
           </div>
 
+          {/* RÉCEPTION AUTOMATIQUE CLIENTS (6 FLUX EN DIRECT + NOTIFICATIONS ADMIN) */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-[11px] font-extrabold text-[#00C2A8] uppercase tracking-wider">
+                  Gestion Automatique Clients &amp; Notifications
+                </p>
+                <h2 className="font-display font-bold text-base text-[#071A3E]">
+                  6 Flux Clients Enregistrés Automatiquement (Sans Copier-Coller)
+                </h2>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 font-bold">
+                  Interne Admin : Actif
+                </span>
+                <span
+                  className={`px-2.5 py-1 rounded-lg font-bold ${
+                    data.notificationChannels?.emailConfigured
+                      ? 'bg-emerald-100 text-emerald-900'
+                      : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  Email Resend : {data.notificationChannels?.emailConfigured ? 'Configuré' : 'Non configuré'}
+                </span>
+                <span
+                  className={`px-2.5 py-1 rounded-lg font-bold ${
+                    data.notificationChannels?.whatsappConfigured
+                      ? 'bg-emerald-100 text-emerald-900'
+                      : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  WhatsApp API : {data.notificationChannels?.whatsappConfigured ? 'Configuré' : 'Non configuré'}
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+              {[
+                { label: 'Inscriptions', count: nonAdminUsers.length, menuTarget: 'members' as const },
+                { label: 'Commandes', count: (data.materialOrders || []).length, menuTarget: 'orders-market' as const },
+                { label: 'Devis', count: (data.quotes || []).length, menuTarget: 'quotes' as const },
+                {
+                  label: 'Réservations Engins',
+                  count:
+                    (data.machineryRentals || []).length +
+                    (data.waitingDemands || []).filter((d) => d.service.startsWith('Location Engin :')).length,
+                  menuTarget: 'machinery' as const,
+                },
+                {
+                  label: 'Contacts Directs',
+                  count: (data.contactMessages || []).length,
+                  badge: newContactMessagesCount > 0 ? `${newContactMessagesCount} nouveau(x)` : undefined,
+                  menuTarget: 'assistant' as const,
+                },
+                {
+                  label: 'Demandes Clients',
+                  count:
+                    (data.problemRequests || []).length +
+                    (data.waitingDemands || []).length +
+                    firestoreDemandes.length,
+                  menuTarget: 'demandes-photo' as const,
+                },
+              ].map((card) => (
+                <button
+                  key={card.label}
+                  type="button"
+                  onClick={() => setMenu(card.menuTarget)}
+                  className="text-left rounded-xl border border-slate-200 hover:border-[#00C2A8] bg-slate-50/70 p-3 transition-colors"
+                >
+                  <p className="text-[11px] font-bold text-slate-600">{card.label}</p>
+                  <p className="font-mono-num font-extrabold text-xl text-[#071A3E] mt-1">{card.count}</p>
+                  {card.badge && (
+                    <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-red-600 text-white text-[10px] font-bold">
+                      {card.badge}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+
+            {(data.adminNotifications || []).length > 0 && (
+              <div className="border-t border-slate-100 pt-3 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-extrabold text-[#071A3E]">
+                    Dernières Alertes Clients ({unreadNotificationsList.length} non lue(s))
+                  </span>
+                  {unreadNotificationsList.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void handleMarkNotificationsRead()}
+                      className="text-[11px] font-bold text-[#00C2A8] hover:underline"
+                    >
+                      Tout marquer lu
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+                  {(data.adminNotifications || []).slice(0, 6).map((n) => (
+                    <button
+                      key={n.id}
+                      type="button"
+                      onClick={() => {
+                        if (!n.read) void handleMarkNotificationsRead(n.id);
+                        setMenu(n.targetMenu);
+                      }}
+                      className={`text-left rounded-xl border p-2.5 transition-colors ${
+                        n.read
+                          ? 'bg-slate-50/60 border-slate-200'
+                          : 'bg-emerald-50/70 border-emerald-300'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="px-1.5 py-0.5 rounded bg-[#071A3E] text-[#FFC107] text-[10px] font-black">
+                          {n.type}
+                        </span>
+                        <span className="text-[10px] font-mono-num text-slate-500">
+                          {formatDateTimeFr(n.createdAt)}
+                        </span>
+                      </div>
+                      <p className="font-bold text-[#071A3E] mt-1">{n.title}</p>
+                      <p className="text-slate-600 text-[11px] line-clamp-1">{n.summary}</p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* GRAPHIQUES : INSCRIPTIONS PAR JOUR & DEVIS PAR JOUR */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-sm">
@@ -5777,7 +6090,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
           <div className="bg-[#071A3E] text-white rounded-2xl p-5 space-y-4 border border-slate-800 shadow-xl">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-xs font-extrabold text-[#00C2A8] uppercase tracking-wider">{tx(lang, 'Communication Officielle', 'Liyebo ya Leta NAYOpro', 'Official Communication', 'Mawasiliano Rasmi')}</p>
+                <p className="text-xs font-extrabold text-[#00C2A8] uppercase tracking-wider">{tx(lang, 'Communication Officielle', 'Liyebo ya Leta NAYOPRO', 'Official Communication', 'Mawasiliano Rasmi')}</p>
                 <h3 className="font-display font-bold text-base">{tx(lang, 'Envoyer un message à tout le monde', 'Tinda sango na bato nyonso', 'Broadcast Message to Everyone', 'Tuma Ujumbe kwa Kila Mtu')}</h3>
               </div>
               <Megaphone className="w-6 h-6 text-[#FFC107]" />
@@ -5788,13 +6101,13 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                 required
                 value={broadcastInput}
                 onChange={(e) => setBroadcastInput(e.target.value)}
-                placeholder={tx(lang, 'Ex: Bonjour chers experts et clients NAYOpro, nouvelle mise à jour disponible sur nayo.pro...', 'Ndakisa: Mbote na ba experts mpe ba clients nyonso ya NAYOpro...', 'E.g., Hello dear NAYOpro experts and clients, new update available...', 'Mf: Habari wataalam na wateja wa NAYOpro...')}
+                placeholder={tx(lang, 'Ex: Bonjour chers experts et clients NAYOPRO, nouvelle mise à jour disponible sur nayo.pro...', 'Ndakisa: Mbote na ba experts mpe ba clients nyonso ya NAYOPRO...', 'E.g., Hello dear NAYOPRO experts and clients, new update available...', 'Mf: Habari wataalam na wateja wa NAYOPRO...')}
                 className="w-full rounded-xl bg-white/10 border border-white/20 p-3 text-xs text-white placeholder-white/50 focus:outline-none focus:border-[#00C2A8]"
               />
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <a
                   href={buildWhatsAppLink(
-                    broadcastInput || tx(lang, "Bonjour chers membres NAYOpro, message de l'Administrateur.", 'Mbote baninga ya NAYOpro, sango uta Administrateur.', 'Hello NAYOpro members, message from Admin.', 'Habari wanachama wa NAYOpro.'),
+                    broadcastInput || tx(lang, "Bonjour chers membres NAYOPRO, message de l'Administrateur.", 'Mbote baninga ya NAYOPRO, sango uta Administrateur.', 'Hello NAYOPRO members, message from Admin.', 'Habari wanachama wa NAYOPRO.'),
                     "+243821338794"
                   )}
                   target="_blank"
@@ -5831,7 +6144,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                       <a
                         key={u.id}
                         href={buildWhatsAppLink(
-                          broadcastInput.trim() || broadcastsList[0]?.message || tx(lang, `Bonjour ${u.name}, annonce officielle NAYOpro.`, `Mbote ${u.name}, sango ya NAYOpro.`, `Hello ${u.name}, official NAYOpro announcement.`, `Habari ${u.name}, tangazo la NAYOpro.`),
+                          broadcastInput.trim() || broadcastsList[0]?.message || tx(lang, `Bonjour ${u.name}, annonce officielle NAYOPRO.`, `Mbote ${u.name}, sango ya NAYOPRO.`, `Hello ${u.name}, official NAYOPRO announcement.`, `Habari ${u.name}, tangazo la NAYOPRO.`),
                           u.phone
                         )}
                         target="_blank"
@@ -5876,7 +6189,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                   {tx(lang, 'Visites du Site (Confidentiel Admin)', 'Visites ya Site (Admin kaka)', 'Site Visits (Admin Confidential)', 'Ziara za Tovuti (Siri ya Admin)')}
                 </p>
                 <h2 className="font-display font-bold text-lg text-[#071A3E]">
-                  {tx(lang, 'Audience Réelle & Historique Journalier NAYOpro', 'Bato ya Solo & Istware ya Mokolo NAYOpro', 'Real Audience & Daily History NAYOpro', 'Watazamaji Halisi & Historia ya Siku')}
+                  {tx(lang, 'Audience Réelle & Historique Journalier NAYOPRO', 'Bato ya Solo & Istware ya Mokolo NAYOPRO', 'Real Audience & Daily History NAYOPRO', 'Watazamaji Halisi & Historia ya Siku')}
                 </h2>
               </div>
               <button
@@ -6118,7 +6431,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                       {draft.phone && (
                         <a
                           href={buildWhatsAppLink(
-                            tx(lang, `Bonjour ${draft.name || ''}, nous avons vu votre inscription NAYOpro en cours. Besoin d'aide pour finaliser ?`, `Mbote ${draft.name || ''}, tomoni okomi na NAYOpro. Olingi lisalisi mpo na kosilisa ?`, `Hello ${draft.name || ''}, we saw your NAYOpro signup in progress. Need help completing it?`, `Habari ${draft.name || ''}, unahitaji msaada kukamilisha usajili wa NAYOpro?`),
+                            tx(lang, `Bonjour ${draft.name || ''}, nous avons vu votre inscription NAYOPRO en cours. Besoin d'aide pour finaliser ?`, `Mbote ${draft.name || ''}, tomoni okomi na NAYOPRO. Olingi lisalisi mpo na kosilisa ?`, `Hello ${draft.name || ''}, we saw your NAYOPRO signup in progress. Need help completing it?`, `Habari ${draft.name || ''}, unahitaji msaada kukamilisha usajili wa NAYOPRO?`),
                             draft.phone
                           )}
                           target="_blank"
@@ -6198,7 +6511,12 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                               </span>
                             )}
                           </td>
-                          <td className="py-3 px-3 font-mono-num whitespace-nowrap text-slate-700">{m.user.phone}</td>
+                          <td className="py-3 px-3 font-mono-num whitespace-nowrap text-slate-700">
+                            {m.user.phone || m.user.email || '-'}
+                            {m.user.phone && m.user.email && (
+                              <span className="block text-[10px] text-slate-500">{m.user.email}</span>
+                            )}
+                          </td>
                           <td className="py-3 px-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                             <div className="flex items-center gap-1.5">
                               <span className="font-mono-num font-extrabold text-[#071A3E] bg-slate-100 px-2 py-0.5 rounded">
@@ -6426,22 +6744,48 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
               </div>
             </div>
 
-            <label className="flex items-center gap-3 p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs font-extrabold text-amber-950 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={freeUntilJanuaryInput}
-                onChange={(e) => setFreeUntilJanuaryInput(e.target.checked)}
-                className="w-4 h-4 accent-[#071A3E]"
-              />
-              <span>
-                {tx(
-                  lang,
-                  'Période gratuite jusqu’en Janvier active (« Inscription gratuite - Abonnement payant à partir de Janvier »)',
-                  'Période ofele kino Janvier ezali kopela (« Bokomi ofele - Abonnement ya kofuta ekobanda na Janvier »)',
-                  'Free period until January active ("Free registration - Paid subscription starts in January")'
-                )}
-              </span>
-            </label>
+            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 space-y-3 text-xs">
+              <div className="space-y-1">
+                <label className="block font-extrabold text-amber-950">
+                  {tx(lang, 'Titre du message global', 'Moto ya sango ya mokili mobimba', 'Global message title')}
+                </label>
+                <input
+                  type="text"
+                  value={globalMsgTitleInput}
+                  onChange={(e) => setGlobalMsgTitleInput(e.target.value)}
+                  className="w-full rounded-xl border border-amber-300 bg-white px-3 py-2 font-bold text-slate-900"
+                  placeholder="Période gratuite jusqu'en Janvier"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="block font-extrabold text-amber-950">
+                  {tx(lang, 'Sous-texte du message', 'Mwa sango ya pembeni', 'Message subtitle')}
+                </label>
+                <input
+                  type="text"
+                  value={globalMsgSubtitleInput}
+                  onChange={(e) => setGlobalMsgSubtitleInput(e.target.value)}
+                  className="w-full rounded-xl border border-amber-300 bg-white px-3 py-2 font-bold text-slate-900"
+                  placeholder="Inscription gratuite - Abonnement payant à partir de Janvier"
+                />
+              </div>
+              <label className="flex items-center gap-3 pt-1 font-extrabold text-amber-950 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={globalMsgEnabledInput}
+                  onChange={(e) => setGlobalMsgEnabledInput(e.target.checked)}
+                  className="w-4 h-4 accent-[#071A3E]"
+                />
+                <span>
+                  {tx(
+                    lang,
+                    'Afficher ce message chez tout le monde',
+                    'Lakisa sango oyo epai ya moto nyonso',
+                    'Show this message to everyone'
+                  )}
+                </span>
+              </label>
+            </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-slate-500">
@@ -6613,7 +6957,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                   type="text"
                   value={newOpAccountName}
                   onChange={(e) => setNewOpAccountName(e.target.value)}
-                  placeholder="Ex: NAYOpro"
+                  placeholder="Ex: NAYOPRO"
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2"
                 />
               </div>
@@ -7035,8 +7379,8 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                     const needsReminder = subTab === 'EXPIRING_3D' || subTab === 'EXPIRED' || (endIso && countdown.days <= 2);
                     const reminderMsg =
                       subTab === 'EXPIRED' || countdown.expired
-                        ? `Bonjour ${m.user.name}, votre abonnement NAYOpro est expiré. Renouvelez votre abonnement en CDF dès maintenant pour rester visible.`
-                        : `Bonjour ${m.user.name}, votre abonnement NAYOpro expire bientôt (reste ${countdown.text}). Pensez à renouveler en CDF sur NAYOpro.`;
+                        ? `Bonjour ${m.user.name}, votre abonnement NAYOPRO est expiré. Renouvelez votre abonnement en CDF dès maintenant pour rester visible.`
+                        : `Bonjour ${m.user.name}, votre abonnement NAYOPRO expire bientôt (reste ${countdown.text}). Pensez à renouveler en CDF sur NAYOPRO.`;
                     return (
                       <div key={m.user.id} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 text-xs">
                         <div className="flex items-start justify-between gap-2">
@@ -7311,8 +7655,8 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                           const targetSms = reclamationResult.exactSmsMatch || reclamationResult.rightPaiementsRecus[0];
                           const msg =
                             reclamationResult.suggestedVerdict === 'VRAI' && targetSms
-                              ? `NAYOpro — Confirmation : Paiement ${formatSpaced(targetSms.montant ?? targetSms.amountCdf ?? 0)} CDF (Réf ${targetSms.reference || targetSms.transactionRef}) bien reçu. Compte en cours d'activation.`
-                              : `NAYOpro — Preuve officielle : Aucun SMS Mobile Money reçu sur les comptes NAYOpro pour ${reclamationResult.query}${targetAbo?.transactionRef ? ` (Réf ${targetAbo.transactionRef})` : ''}. Captures soumises : ${reclamationResult.leftAbonnements.length}, SMS reçus : ${reclamationResult.rightPaiementsRecus.length}.`;
+                              ? `NAYOPRO — Confirmation : Paiement ${formatSpaced(targetSms.montant ?? targetSms.amountCdf ?? 0)} CDF (Réf ${targetSms.reference || targetSms.transactionRef}) bien reçu. Compte en cours d'activation.`
+                              : `NAYOPRO — Preuve officielle : Aucun SMS Mobile Money reçu sur les comptes NAYOPRO pour ${reclamationResult.query}${targetAbo?.transactionRef ? ` (Réf ${targetAbo.transactionRef})` : ''}. Captures soumises : ${reclamationResult.leftAbonnements.length}, SMS reçus : ${reclamationResult.rightPaiementsRecus.length}.`;
                           setReclamationProofPreview(msg);
                         }}
                         className="px-4 py-2.5 rounded-xl bg-[#071A3E] text-[#FFC107] font-black"
@@ -7681,7 +8025,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                             </button>
                             <a
                               href={buildWhatsAppLink(
-                                `Devis officiel NAYOpro ${q.quoteNumber || q.id} · Service: ${q.service} · Client: ${q.clientName}`,
+                                `Devis officiel NAYOPRO ${q.quoteNumber || q.id} · Service: ${q.service} · Client: ${q.clientName}`,
                                 q.clientPhone
                               )}
                               target="_blank"
@@ -7802,7 +8146,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                   type="text"
                   value={settingsForm.invoiceCompanyName || ''}
                   onChange={(e) => setSettingsForm({ ...settingsForm, invoiceCompanyName: e.target.value })}
-                  placeholder={tx(lang, 'Nom entreprise (ex. NAYOpro RDC)', 'Kombo ya entreprise', 'Company name (e.g. NAYOpro DRC)', 'Jina la kampuni')}
+                  placeholder={tx(lang, 'Nom entreprise (ex. NAYOPRO RDC)', 'Kombo ya entreprise', 'Company name (e.g. NAYOPRO DRC)', 'Jina la kampuni')}
                   className="rounded-xl border border-slate-300 px-3 py-2"
                 />
                 <input
@@ -8002,7 +8346,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                             </button>
                             <a
                               href={buildWhatsAppLink(
-                                `Facture officielle NAYOpro ${inv.invoiceNumber}\nClient : ${inv.clientName}\nService : ${inv.service}\nTotal : ${formatSingleCurrency(inv.amountCdf, 'CDF')}\nMode : ${inv.paymentMethod}`,
+                                `Facture officielle NAYOPRO ${inv.invoiceNumber}\nClient : ${inv.clientName}\nService : ${inv.service}\nTotal : ${formatSingleCurrency(inv.amountCdf, 'CDF')}\nMode : ${inv.paymentMethod}`,
                                 inv.clientPhone
                               )}
                               target="_blank"
@@ -8353,7 +8697,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                       <img src={eng.photoDataUrl} alt={eng.name} className="w-full h-36 object-cover bg-slate-100" />
                     ) : (
                       <div className="w-full h-24 bg-[#071A3E] text-white flex items-center justify-center font-display font-bold">
-                        {eng.category} · NAYOpro BTP
+                        {eng.category} · NAYOPRO BTP
                       </div>
                     )}
                     <div className="p-4 flex-1 flex flex-col justify-between space-y-3">
@@ -8420,6 +8764,67 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
               })}
             </div>
 
+            {/* DEMANDES DE RÉSERVATION ENGINS EN ATTENTE (CLIENTS) */}
+            {(() => {
+              const pendingMachineryRequests = (data.waitingDemands || []).filter((d) =>
+                d.service.startsWith('Location Engin :')
+              );
+              if (pendingMachineryRequests.length === 0) return null;
+              return (
+                <div className="bg-white rounded-2xl border-2 border-[#00C2A8]/50 p-5 space-y-3 text-xs">
+                  <h3 className="font-display font-bold text-sm text-[#071A3E]">
+                    Demandes de Réservation Clients en Attente ({pendingMachineryRequests.length})
+                  </h3>
+                  <div className="space-y-2">
+                    {pendingMachineryRequests.map((dem) => (
+                      <div key={dem.id} className="rounded-xl border border-slate-200 p-3 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="font-bold text-[#071A3E]">
+                            {dem.service} ({dem.status})
+                          </p>
+                          <p className="text-slate-600">{dem.query}</p>
+                          <p className="text-slate-500">
+                            {dem.userName} · {dem.userPhone} · {dem.province} / {dem.commune} · {formatDateTimeFr(dem.createdAt)}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <a
+                            href={buildWhatsAppLink(
+                              `Bonjour ${dem.userName}, concernant votre demande ${dem.service} (${dem.commune}), notre équipe NAYOPRO vous confirme la suite.`,
+                              dem.userPhone
+                            )}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-2.5 py-1.5 rounded-xl bg-emerald-600 text-white font-extrabold"
+                          >
+                            WHATSAPP
+                          </a>
+                          {dem.status === 'En attente' && (
+                            <button
+                              type="button"
+                              onClick={() => void api.adminUpdateDemandStatus(dem.id, 'Prise en charge').then(() => loadOverview())}
+                              className="px-2.5 py-1.5 rounded-xl bg-[#071A3E] text-white font-bold"
+                            >
+                              Prise en charge
+                            </button>
+                          )}
+                          {dem.status !== 'Résolue' && (
+                            <button
+                              type="button"
+                              onClick={() => void api.adminUpdateDemandStatus(dem.id, 'Résolue').then(() => loadOverview())}
+                              className="px-2.5 py-1.5 rounded-xl bg-[#00C2A8] text-[#071A3E] font-bold"
+                            >
+                              Résolue
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* LISTE DES LOCATIONS */}
             <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 text-xs">
               <h3 className="font-display font-bold text-sm text-[#071A3E]">
@@ -8483,7 +8888,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                 {tx(lang, '8. Gestion Panneau Publicitaire', '8. Boyangeli Panneau Publicitaire', '8. Billboard Management', '8. Usimamizi wa Mabango')}
               </h2>
               <p className="text-xs text-slate-600 mt-0.5">
-                {mergedAdminAds.length} pub(s) dans panneau_publicitaire (synchronisées avec Accueil &amp; TV Veille).
+                {mergedAdminAds.length} pub(s) dans publicites (synchronisées avec Accueil &amp; TV Veille).
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -9058,7 +9463,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                   </div>
                 ) : (
                   <p className="text-slate-500 font-semibold">
-                    Sans expiration : la publication reste visible sur Accueil &amp; TV Veille jusqu&apos;à désactivation.
+                    Permanent : la publication et sa vidéo restent pour toujours dans Firestore jusqu&apos;à suppression manuelle par l&apos;administrateur.
                   </p>
                 )}
               </div>
@@ -9586,7 +9991,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                       const displayName = isExt
                         ? ad.nomSociete || ad.providerName
                         : ad.isFounderAd
-                          ? 'NAYOpro (Fondateur)'
+                          ? 'NAYOPRO (Fondateur)'
                           : ad.nomCompte || ad.providerName;
                       const adExpired = isBillboardAdExpired(ad);
                       const expFormatted = ad.aExpiration && ad.dateExpiration ? formatExpirationDateFr(ad.dateExpiration) : '';
@@ -9636,7 +10041,13 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                                   </p>
                                   <div className="flex flex-wrap items-center gap-1.5 mt-1">
                                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 text-[#071A3E] text-[10px] font-black tabular-nums">
-                                      👁️ {formatViewsCountFr(ad.vues_totales || 0)} vues
+                                      👁️ {formatViewsCountFr(getAdExactViews(ad))} vues
+                                    </span>
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[10px] font-black tabular-nums">
+                                      📲 {getAdExactWhatsappClicks(ad)} WhatsApp
+                                    </span>
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-100 text-sky-900 text-[10px] font-black tabular-nums">
+                                      🔍 {getAdExactVoirClicks(ad)} VOIR
                                     </span>
                                     <span className="inline-flex items-center px-2 py-0.5 rounded bg-[#071A3E]/10 text-[#071A3E] text-[10px] font-bold">
                                       Zone : {ad.zone_secrete || 'INTERNATIONAL'}
@@ -10198,17 +10609,21 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                       >
                         {tx(lang, 'REMPLACER', 'KITISA', 'REPLACE', 'BADILISHA')}
                       </button>
-                      {p.url && (
-                        <a
-                          href={p.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 text-[#071A3E] font-bold"
-                        >
-                          <ExternalLink className="w-3 h-3" />
-                          {tx(lang, 'SITE', 'SITE', 'WEBSITE', 'TOVUTI')}
-                        </a>
-                      )}
+                      {(() => {
+                        const safePartnerUrl = sanitizeSafeHttpUrl(p.url);
+                        if (!safePartnerUrl) return null;
+                        return (
+                          <a
+                            href={safePartnerUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 text-[#071A3E] font-bold"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            {tx(lang, 'SITE', 'SITE', 'WEBSITE', 'TOVUTI')}
+                          </a>
+                        );
+                      })()}
                       <button
                         type="button"
                         onClick={() => void handleDeletePartner(p)}
@@ -10366,7 +10781,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                             </button>
                             <a
                               href={buildWhatsAppLink(
-                                `Bonjour, votre demande Photo Problème ${pr.requestNumber} (${pr.departmentLabel}) est prise en charge sur NAYOpro.`,
+                                `Bonjour, votre demande Photo Problème ${pr.requestNumber} (${pr.departmentLabel}) est prise en charge sur NAYOPRO.`,
                                 pr.whatsapp
                               )}
                               target="_blank"
@@ -10392,7 +10807,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
       {/* ================================================================ */}
       {menu === 'posters' && (() => {
         const shareSummary = encodeURIComponent(
-          `${posterTitle}\n${posterSubtitle}${posterPriceLabel ? `\n${tx(lang, 'Prix', 'Ntalo', 'Price', 'Bei')} : ${posterPriceLabel}` : ''}\nWhatsApp : ${posterWhatsapp}\nSur www.nayopro.com`
+          `${posterTitle}\n${posterSubtitle}${posterPriceLabel ? `\n${tx(lang, 'Prix', 'Ntalo', 'Price', 'Bei')} : ${posterPriceLabel}` : ''}\nWhatsApp : ${posterWhatsapp}\nSur www.nayopro.pro`
         );
         return (
           <div className="space-y-6">
@@ -10535,7 +10950,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                     WhatsApp
                   </a>
                   <a
-                    href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent('https://www.nayopro.com')}&quote=${shareSummary}`}
+                    href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent('https://www.nayopro.pro')}&quote=${shareSummary}`}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-blue-600 text-white font-bold"
@@ -10561,7 +10976,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                 {posterPreviewUrl ? (
                   <img
                     src={posterPreviewUrl}
-                    alt="Aperçu Affiche HD NAYOpro"
+                    alt="Aperçu Affiche HD NAYOPRO"
                     className="max-h-[500px] w-auto rounded-2xl border border-slate-200 shadow-lg object-contain"
                   />
                 ) : (
@@ -11051,7 +11466,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                       onChange={(e) =>
                         setEspaceReplyDrafts((prev) => ({ ...prev, [post.id]: e.target.value }))
                       }
-                      placeholder={tx(lang, 'Répondre en tant que Administrateur NAYOpro...', 'Yanola lokola Administrateur NAYOpro...', 'Reply as NAYOpro Administrator...', 'Jibu kama Msimamizi...')}
+                      placeholder={tx(lang, 'Répondre en tant que Administrateur NAYOPRO...', 'Yanola lokola Administrateur NAYOPRO...', 'Reply as NAYOPRO Administrator...', 'Jibu kama Msimamizi...')}
                       className="flex-1 rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
                     />
                     <button
@@ -11061,7 +11476,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                         if (!txt) return;
                         void api.adminReplyEspacePost(post.id, txt).then(() => {
                           setEspaceReplyDrafts((prev) => ({ ...prev, [post.id]: '' }));
-                          setActionNotice(tx(lang, 'Réponse Administrateur NAYOpro publiée.', 'Eyano ya Administrateur NAYOpro ebimi.', 'NAYOpro Administrator reply published.', 'Jibu limechapishwa.'));
+                          setActionNotice(tx(lang, 'Réponse Administrateur NAYOPRO publiée.', 'Eyano ya Administrateur NAYOPRO ebimi.', 'NAYOPRO Administrator reply published.', 'Jibu limechapishwa.'));
                           loadOverview();
                           onDataChanged();
                         });
@@ -11238,7 +11653,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                       )}
                       {fsSos.reporterPhone && (
                         <a
-                          href={buildWhatsAppLink(`Urgence NAYOpro: nous avons reçu votre alerte SOS à ${fsSos.commune}.`, fsSos.reporterPhone)}
+                          href={buildWhatsAppLink(`Urgence NAYOPRO: nous avons reçu votre alerte SOS à ${fsSos.commune}.`, fsSos.reporterPhone)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-bold"
@@ -11321,7 +11736,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                         {siteTr.btn_call.toUpperCase()}
                       </a>
                       <a
-                        href={buildWhatsAppLink(`Urgence NAYOpro ${sos.sosNumber}: nous intervenons.`, sos.userPhone)}
+                        href={buildWhatsAppLink(`Urgence NAYOPRO ${sos.sosNumber}: nous intervenons.`, sos.userPhone)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-bold"
@@ -11749,6 +12164,128 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                   </div>
                 ))}
               </div>
+
+              {/* MESSAGES CONTACT DIRECT CLIENTS */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+                <h3 className="font-display font-bold text-sm text-[#071A3E]">
+                  Messages Contact Clients ({(data.contactMessages || []).length})
+                </h3>
+                {(data.contactMessages || []).length === 0 ? (
+                  <p className="text-xs text-slate-500">Aucun message reçu depuis la page Contact pour le moment.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {(data.contactMessages || []).map((cm) => (
+                      <div key={cm.id} className="rounded-xl border border-slate-200 p-3 text-xs flex flex-wrap justify-between gap-2">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono-num font-extrabold text-[#071A3E]">{cm.messageNumber}</span>
+                            <span
+                              className={`px-2 py-0.5 rounded font-bold text-[10px] ${
+                                cm.status === 'TRAITÉ'
+                                  ? 'bg-emerald-100 text-emerald-900'
+                                  : cm.status === 'LU'
+                                    ? 'bg-sky-100 text-sky-900'
+                                    : 'bg-amber-100 text-amber-950'
+                              }`}
+                            >
+                              {cm.status}
+                            </span>
+                            <span className="font-bold text-[#071A3E]">{cm.subject}</span>
+                            <span className="text-[11px] text-slate-500 font-mono-num">{formatDateTimeFr(cm.createdAt)}</span>
+                          </div>
+                          <p className="text-slate-800">{cm.message}</p>
+                          <p className="text-slate-500">
+                            {cm.name} {cm.phone ? `· ${cm.phone}` : ''} · {cm.commune}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          {cm.phone && (
+                            <a
+                              href={buildWhatsAppLink(
+                                `Bonjour ${cm.name}, suite à votre message NAYOPRO (${cm.messageNumber} — ${cm.subject}) : `,
+                                cm.phone
+                              )}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2.5 py-1 rounded bg-emerald-600 text-white font-bold"
+                            >
+                              WhatsApp
+                            </a>
+                          )}
+                          {cm.status === 'NOUVEAU' && (
+                            <button
+                              type="button"
+                              onClick={() => void api.adminUpdateContactMessageStatus(cm.id, 'LU').then(() => loadOverview(true))}
+                              className="px-2.5 py-1 rounded bg-slate-100 text-[#071A3E] font-bold"
+                            >
+                              Marquer Lu
+                            </button>
+                          )}
+                          {cm.status !== 'TRAITÉ' && (
+                            <button
+                              type="button"
+                              onClick={() => void api.adminUpdateContactMessageStatus(cm.id, 'TRAITÉ').then(() => loadOverview(true))}
+                              className="px-2.5 py-1 rounded bg-[#00C2A8] text-[#071A3E] font-bold"
+                            >
+                              Traité
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void api.adminUpdateContactMessageStatus(cm.id, 'DELETE').then(() => loadOverview(true))}
+                            className="px-2.5 py-1 rounded bg-red-50 text-red-700 font-bold"
+                          >
+                            Supprimer
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* DEMANDES SYNCHRONISÉES FIREBASE (COLLECTION demandes) */}
+              {firestoreDemandes.length > 0 && (
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+                  <h3 className="font-display font-bold text-sm text-[#071A3E]">
+                    Demandes Clients Temps Réel Firebase ({firestoreDemandes.length})
+                  </h3>
+                  <div className="space-y-2 max-h-96 overflow-y-auto">
+                    {firestoreDemandes.slice(0, 40).map((fd) => (
+                      <div key={fd.id} className="rounded-xl border border-slate-200 p-3 text-xs flex flex-wrap justify-between gap-2">
+                        <div className="space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="px-2 py-0.5 rounded bg-[#071A3E] text-[#FFC107] text-[10px] font-black">
+                              {fd.requestType}
+                            </span>
+                            <span className="font-bold text-[#071A3E]">
+                              {fd.serviceLabel || fd.requestType} ({fd.status})
+                            </span>
+                            <span className="text-[11px] text-slate-500 font-mono-num">{formatDateTimeFr(fd.createdAt)}</span>
+                          </div>
+                          {fd.details && <p className="text-slate-700">{fd.details}</p>}
+                          <p className="text-slate-500">
+                            {fd.clientName} {fd.clientPhone ? `· ${fd.clientPhone}` : ''} · {fd.commune}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          {fd.status !== 'TERMINEE' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void updateDemandeStatusOnline(fd.id, 'TERMINEE').then(() => loadFirestoreAdminData(false))
+                              }
+                              className="px-2.5 py-1 rounded bg-[#00C2A8] text-[#071A3E] font-bold"
+                            >
+                              Terminer
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -12011,7 +12548,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                     />
                     <div className="min-w-0 flex-1">
                       <p className="font-bold text-[#071A3E] truncate">{b.title}</p>
-                      <p className="text-[11px] text-slate-500 truncate">{b.whatsappLink || 'WhatsApp NAYOpro'}</p>
+                      <p className="text-[11px] text-slate-500 truncate">{b.whatsappLink || 'WhatsApp NAYOPRO'}</p>
                       <div className="flex gap-2 mt-1.5">
                         <button
                           type="button"
@@ -12373,7 +12910,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="font-display font-bold text-lg text-[#071A3E]">
-                {tx(lang, 'Paramètres du Site NAYOpro', 'Mabongisi ya Site NAYOpro', 'NAYOpro Site Settings', 'Mipangilio ya Tovuti NAYOpro')}
+                {tx(lang, 'Paramètres du Site NAYOPRO', 'Mabongisi ya Site NAYOPRO', 'NAYOPRO Site Settings', 'Mipangilio ya Tovuti NAYOPRO')}
               </h2>
               <p className="text-xs text-slate-500">
                 {tx(lang, 'Modifiez logo, couleurs, textes accueil, WhatsApp, tarifs et modules actifs.', 'Bongola logo, ba couleurs, makomi ya accueil, WhatsApp, batali mpe ba modules.', 'Customize logo, colors, home copy, WhatsApp, pricing and active modules.', 'Badilisha nembo, rangi, maandishi, WhatsApp na bei.')}
@@ -12699,10 +13236,10 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                 <ShieldCheck className="w-5 h-5 text-[#00C2A8]" />
                 {tx(
                   lang,
-                  'Base Partagée Firebase Firestore & Sauvegarde Permanente NAYOpro',
-                  'Esika ya Kobomba Firebase Firestore & Sauvegarde NAYOpro',
-                  'Shared Firebase Firestore & Permanent NAYOpro Backup',
-                  'Hifadhi ya Pamoja Firebase Firestore & NAYOpro'
+                  'Base Partagée Firebase Firestore & Sauvegarde Permanente NAYOPRO',
+                  'Esika ya Kobomba Firebase Firestore & Sauvegarde NAYOPRO',
+                  'Shared Firebase Firestore & Permanent NAYOPRO Backup',
+                  'Hifadhi ya Pamoja Firebase Firestore & NAYOPRO'
                 )}
               </h3>
               <p className="text-slate-600 mt-0.5">
@@ -12762,6 +13299,162 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
           </div>
         </div>
       )}
+
+      {menu === 'cms-public' && <AdminCmsVaultPanel initialTab="cms" />}
+      {menu === 'private-vault' && <AdminCmsVaultPanel initialTab="vault" />}
+
+      {menu === 'countries' && (() => {
+        const q = countrySearchQuery.trim().toLowerCase();
+        const filteredCountries = WORLD_COUNTRIES.filter((c) => {
+          if (countryFilterOnlyBlocked && !blockedCountryCodes.includes(c.code)) return false;
+          if (!q) return true;
+          return (
+            c.name.toLowerCase().includes(q) ||
+            c.dialCode.toLowerCase().includes(q) ||
+            c.code.toLowerCase().includes(q)
+          );
+        });
+
+        const persistBlockedCountries = async (nextCodes: string[]) => {
+          setSavingBlockedCountries(true);
+          try {
+            const saved = await saveBlockedCountriesOnline(nextCodes, {
+              requireGoogleAuth: isFirebaseAdminSignedIn(),
+            });
+            setBlockedCountryCodes(saved);
+            notifySuccess(
+              tx(
+                lang,
+                `Gestion des pays enregistrée dans Firebase (parametres/pays_bloques · ${saved.length} pays bloqué(s))`,
+                `Bokambi bikolo ebombami na Firebase (${saved.length} ekangami)`,
+                `Country management saved in Firebase (parametres/pays_bloques · ${saved.length} blocked)`
+              )
+            );
+          } catch (err) {
+            setErrorMsg(err instanceof Error ? err.message : 'Erreur sauvegarde Firebase pays_bloques.');
+          } finally {
+            setSavingBlockedCountries(false);
+          }
+        };
+
+        const toggleCountryBlocked = (code: string) => {
+          const exists = blockedCountryCodes.includes(code);
+          const next = exists
+            ? blockedCountryCodes.filter((c) => c !== code)
+            : [...blockedCountryCodes, code];
+          setBlockedCountryCodes(next);
+          void persistBlockedCountries(next);
+        };
+
+        return (
+          <div className="space-y-4">
+            <div className="bg-white rounded-2xl border-2 border-[#071A3E] p-5 sm:p-6 space-y-4 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                <div>
+                  <p className="text-xs font-extrabold text-[#00C2A8] uppercase tracking-wider">
+                    {tx(lang, 'Contrôle Inscription Mondiale', 'Bokonzi ya Bokomi na Mokili', 'Global Registration Control')}
+                  </p>
+                  <h2 className="font-display font-extrabold text-xl text-[#071A3E] flex items-center gap-2">
+                    <Globe className="w-5 h-5 text-[#00C2A8]" />
+                    <span>{tx(lang, 'Gestion des Pays', 'Bokambi Bikolo', 'Country Management')}</span>
+                  </h2>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    {tx(
+                      lang,
+                      'Cochez "Bloquer ce pays" pour empêcher l’inscription depuis ce pays. Sauvegardé en temps réel dans Firebase (parametres/pays_bloques).',
+                      'Tia elembo "Bloquer ce pays" mpo na kopekisa bokomi na ekolo yango.',
+                      'Check "Block this country" to disable registration for that country. Saved in Firebase (parametres/pays_bloques).'
+                    )}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-extrabold text-[#071A3E] font-mono-num">
+                    {WORLD_COUNTRIES.length} pays · {blockedCountryCodes.length} bloqué(s)
+                  </span>
+                  <button
+                    type="button"
+                    disabled={savingBlockedCountries}
+                    onClick={() => void persistBlockedCountries(blockedCountryCodes)}
+                    className="px-4 py-2 rounded-xl bg-[#071A3E] text-white text-xs font-extrabold hover:bg-[#0A2A5E] disabled:opacity-60"
+                  >
+                    {savingBlockedCountries
+                      ? tx(lang, 'Enregistrement...', 'Ezali kobomba...', 'Saving...')
+                      : tx(lang, 'ENREGISTRER PAYS BLOQUÉS', 'BOMBA BIKOLO EKANGAMI', 'SAVE BLOCKED COUNTRIES')}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={countrySearchQuery}
+                    onChange={(e) => setCountrySearchQuery(e.target.value)}
+                    placeholder={tx(lang, 'Rechercher un pays ou indicatif (+243, France, +1, Congo...)...', 'Luka ekolo to nimero (+243, France...)...', 'Search country or dialing code (+243, France, +1...)...')}
+                    className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2 text-sm"
+                  />
+                </div>
+                <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-[#071A3E] cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={countryFilterOnlyBlocked}
+                    onChange={(e) => setCountryFilterOnlyBlocked(e.target.checked)}
+                    className="w-4 h-4 accent-red-600"
+                  />
+                  <span>{tx(lang, 'Bloqués uniquement', 'Ekangami kaka', 'Blocked only')} ({blockedCountryCodes.length})</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-[540px] overflow-y-auto pr-1">
+                {filteredCountries.length === 0 ? (
+                  <p className="col-span-full text-center text-sm text-slate-500 py-8">
+                    {tx(lang, 'Aucun pays trouvé.', 'Ekolo moko te emonani.', 'No country found.')}
+                  </p>
+                ) : (
+                  filteredCountries.map((country) => {
+                    const isBlocked = blockedCountryCodes.includes(country.code);
+                    return (
+                      <div
+                        key={country.code}
+                        className={`flex items-center justify-between gap-2 p-3 rounded-xl border transition-colors ${
+                          isBlocked
+                            ? 'bg-red-50 border-red-300'
+                            : 'bg-slate-50/70 border-slate-200 hover:border-[#00C2A8]'
+                        }`}
+                      >
+                        <div className="min-w-0 flex items-center gap-2">
+                          <span className="text-lg shrink-0" aria-hidden="true">{country.flag}</span>
+                          <div className="min-w-0">
+                            <p className="text-xs font-extrabold text-[#071A3E] truncate">
+                              {country.name}
+                            </p>
+                            <p className="text-[11px] font-mono-num text-slate-500">
+                              {country.dialCode} · {country.code}
+                            </p>
+                          </div>
+                        </div>
+                        <label className="flex items-center gap-1.5 text-[11px] font-extrabold cursor-pointer shrink-0 select-none">
+                          <input
+                            type="checkbox"
+                            checked={isBlocked}
+                            onChange={() => toggleCountryBlocked(country.code)}
+                            className="w-4 h-4 accent-red-600"
+                          />
+                          <span className={isBlocked ? 'text-red-700' : 'text-slate-700'}>
+                            {tx(lang, 'Bloquer ce pays', 'Kanga ekolo oyo', 'Block country')}
+                          </span>
+                        </label>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ================================================================ */}
       {/* MODALS (FICHE COMPLÈTE, RESET CODE, DEVIS, FACTURE PDF, PUB PREVIEW, LIKERS, SOS MAP) */}
@@ -12989,7 +13682,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                   </a>
                   <a
                     href={buildWhatsAppLink(
-                      tx(lang, `Bonjour ${m.user.name}, message de l'Administrateur NAYOpro.`, `Mbote ${m.user.name}, nsango uta na Mokambi NAYOpro.`, `Hello ${m.user.name}, message from NAYOpro Administrator.`, `Habari ${m.user.name}, ujumbe kutoka kwa Msimamizi wa NAYOpro.`),
+                      tx(lang, `Bonjour ${m.user.name}, message de l'Administrateur NAYOPRO.`, `Mbote ${m.user.name}, nsango uta na Mokambi NAYOPRO.`, `Hello ${m.user.name}, message from NAYOPRO Administrator.`, `Habari ${m.user.name}, ujumbe kutoka kwa Msimamizi wa NAYOPRO.`),
                       m.user.phone
                     )}
                     target="_blank"
@@ -13194,7 +13887,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                 )}
                 <div>
                   <h3 className="font-display font-extrabold text-base">
-                    {settingsForm.invoiceCompanyName || settingsForm.siteName || 'NAYOpro RDC'}
+                    {settingsForm.invoiceCompanyName || settingsForm.siteName || 'NAYOPRO RDC'}
                   </h3>
                   <p className="text-[11px] text-[#00C2A8] font-bold">
                     {tx(lang, 'Facture Officielle', 'Facture ya Leta', 'Official Invoice', 'Ankara Rasmi')} {invoicePdfModal.invoiceNumber}
@@ -13240,14 +13933,14 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                   <img src={settingsForm.invoiceStampDataUrl} alt={tx(lang, 'Cachet officiel', 'Cachet ya leta', 'Official stamp', 'Muhuri rasmi')} className="h-14 object-contain" />
                 ) : (
                   <div className="px-3 py-1.5 rounded-xl border-2 border-[#071A3E] text-[10px] font-extrabold text-[#071A3E] text-center">
-                    {tx(lang, 'CACHET OFFICIEL', 'CACHET YA LETA', 'OFFICIAL STAMP', 'MUHURI RASMI')} · {settingsForm.invoiceSignatureLabel || 'Direction NAYOpro'}
+                    {tx(lang, 'CACHET OFFICIEL', 'CACHET YA LETA', 'OFFICIAL STAMP', 'MUHURI RASMI')} · {settingsForm.invoiceSignatureLabel || 'Direction NAYOPRO'}
                   </div>
                 )}
               </div>
               <div className="flex flex-wrap justify-end gap-2 pt-2">
                 <a
                   href={buildWhatsAppLink(
-                    `${tx(lang, 'Facture Officielle NAYOpro', 'Facture ya Leta NAYOpro', 'NAYOpro Official Invoice', 'Ankara Rasmi ya NAYOpro')} ${invoicePdfModal.invoiceNumber}\nService : ${invoicePdfModal.service}\nTotal : ${formatSingleCurrency(invoicePdfModal.amountCdf, 'CDF')}`,
+                    `${tx(lang, 'Facture Officielle NAYOPRO', 'Facture ya Leta NAYOPRO', 'NAYOPRO Official Invoice', 'Ankara Rasmi ya NAYOPRO')} ${invoicePdfModal.invoiceNumber}\nService : ${invoicePdfModal.service}\nTotal : ${formatSingleCurrency(invoicePdfModal.amountCdf, 'CDF')}`,
                     invoicePdfModal.clientPhone
                   )}
                   target="_blank"
@@ -13346,16 +14039,18 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
               <div className="relative bg-[#071A3E] flex items-center justify-center p-3">
                 {activeMedia ? (
                   activeMedia.type === 'VIDEO' ? (
-                    <video
-                      key={activeMedia.id}
+                    <NetflixVideoPlayer
                       src={activeMedia.dataUrl}
-                      muted
-                      controls
-                      playsInline
-                      preload="none"
-                      onPlay={(e) => notifyVideoWillPlay(e.currentTarget)}
-                      onPause={(e) => clearActiveVideoIfMatches(e.currentTarget)}
-                      className="block max-w-full max-h-[300px] w-auto h-auto mx-auto object-contain bg-black rounded-lg"
+                      muted={adminPreviewVideoMuted}
+                      onToggleMute={() => setAdminPreviewVideoMuted((prev) => !prev)}
+                      canSwitchMedia={modalMedia.length > 1}
+                      isFirstMedia={safeIdx === 0}
+                      loopVideo={modalMedia.length <= 1}
+                      onPrev={() => setPreviewAdCarouselIdx((safeIdx - 1 + modalMedia.length) % modalMedia.length)}
+                      onNext={() => setPreviewAdCarouselIdx((safeIdx + 1) % modalMedia.length)}
+                      initialShowControls={true}
+                      className="relative w-full h-[280px] sm:h-[320px] bg-black flex items-center justify-center overflow-hidden rounded-lg select-none"
+                      videoClassName="w-full h-full max-h-full object-contain bg-black"
                     />
                   ) : (
                     <img
@@ -13397,7 +14092,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
               <div className="p-4 bg-[#071A3E] text-white border-t border-white/15 space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="px-2 py-0.5 rounded bg-[#FFC107] text-[#071A3E] font-black text-[10px]">
-                    {previewAdModal.isFounderAd ? 'NAYOpro' : previewAdModal.providerName}
+                    {previewAdModal.isFounderAd ? 'NAYOPRO' : previewAdModal.providerName}
                   </span>
                   {previewAdModal.priceLabel && (
                     <span className="px-2 py-0.5 rounded bg-[#00C2A8] text-[#071A3E] font-black text-[10px]">
@@ -13493,19 +14188,19 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
               </div>
               <div className="relative bg-[#071A3E] flex items-center justify-center p-3">
                 {cur.type === 'VIDEO' ? (
-                  <video
-                    key={cur.id}
-                    src={cur.dataUrl}
-                    autoPlay
-                    muted
-                    loop
-                    controls
-                    playsInline
-                    preload="metadata"
-                    onPlay={(e) => notifyVideoWillPlay(e.currentTarget)}
-                    onPause={(e) => clearActiveVideoIfMatches(e.currentTarget)}
-                    className="block max-w-full w-auto h-auto mx-auto object-contain bg-black rounded-lg"
-                  />
+                    <NetflixVideoPlayer
+                      src={cur.dataUrl}
+                      muted={adminPreviewVideoMuted}
+                      onToggleMute={() => setAdminPreviewVideoMuted((prev) => !prev)}
+                      canSwitchMedia={adMediaItems.length > 1}
+                      isFirstMedia={safeIdx === 0}
+                      loopVideo={adMediaItems.length <= 1}
+                      onPrev={() => setDraftPreviewIdx((safeIdx - 1 + adMediaItems.length) % adMediaItems.length)}
+                      onNext={() => setDraftPreviewIdx((safeIdx + 1) % adMediaItems.length)}
+                      initialShowControls={true}
+                      className="relative w-full h-[280px] sm:h-[320px] bg-black flex items-center justify-center overflow-hidden rounded-lg select-none"
+                      videoClassName="w-full h-full max-h-full object-contain bg-black"
+                    />
                 ) : (
                   <img
                     src={cur.dataUrl}
@@ -13536,7 +14231,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
               <div className="p-4 bg-[#071A3E] text-white border-t border-white/15 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="px-2 py-0.5 rounded bg-[#FFC107] text-[#071A3E] font-black text-[10px]">
-                    {adPublisherMode === 'EXTERNE' ? (adNomSociete || 'Partenaire') : (selectedAccountLabel || 'NAYOpro')}
+                    {adPublisherMode === 'EXTERNE' ? (adNomSociete || 'Partenaire') : (selectedAccountLabel || 'NAYOPRO')}
                   </span>
                   {adPublisherMode === 'EXTERNE' && (
                     <span className="px-2 py-0.5 rounded bg-sky-500 text-white font-black text-[10px]">
@@ -13737,7 +14432,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
               {tx(lang, 'Bloquer Définitivement ce Numéro ?', 'Kanga Nimero oyo Libela ?', 'Permanently Block This Number?', 'Zuia Namba Hii Kabisa?')}
             </h3>
             <p className="text-slate-700">
-              <strong>{permBlockTargetUser.name}</strong> ({permBlockTargetUser.phone}) {tx(lang, 'sera suspendu ET son numéro ne pourra plus jamais recréer de compte sur NAYOpro.', 'akokangama mpe nimero na ye ekokoka lisusu kosala compte na NAYOpro te.', 'will be suspended AND this number will never be able to create an account on NAYOpro again.', 'atasimamishwa NA namba hii haitaweza kuunda akaunti tena kwenye NAYOpro.')}
+              <strong>{permBlockTargetUser.name}</strong> ({permBlockTargetUser.phone}) {tx(lang, 'sera suspendu ET son numéro ne pourra plus jamais recréer de compte sur NAYOPRO.', 'akokangama mpe nimero na ye ekokoka lisusu kosala compte na NAYOPRO te.', 'will be suspended AND this number will never be able to create an account on NAYOPRO again.', 'atasimamishwa NA namba hii haitaweza kuunda akaunti tena kwenye NAYOPRO.')}
             </p>
             <input
               type="text"

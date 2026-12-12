@@ -3,6 +3,7 @@ import { ExternalLink, ShieldCheck } from 'lucide-react';
 import type { PartnerItem } from '../types.ts';
 import { BRAND_INFO } from '../data/kinshasaData.ts';
 import { useLanguage, tx } from '../lib/i18n.tsx';
+import { sanitizeSafeHttpUrl } from '../lib/security.ts';
 
 interface PartnersBannerProps {
   partners: PartnerItem[];
@@ -11,8 +12,9 @@ interface PartnersBannerProps {
 
 function resolvePartnerHref(partner: PartnerItem, lang: 'fr' | 'ln' | 'en' | 'sw'): string {
   const rawWa = (partner.whatsappUrl || partner.whatsapp || '').trim();
-  if (rawWa.startsWith('https://') || rawWa.startsWith('http://')) {
-    return rawWa;
+  const safeWaUrl = sanitizeSafeHttpUrl(rawWa);
+  if (safeWaUrl) {
+    return safeWaUrl;
   }
   const digits = rawWa.replace(/[^\d]/g, '');
   if (digits.length >= 8) {
@@ -20,23 +22,24 @@ function resolvePartnerHref(partner: PartnerItem, lang: 'fr' | 'ln' | 'en' | 'sw
     return `https://wa.me/${normalized}?text=${encodeURIComponent(
       tx(
         lang,
-        `Bonjour ${partner.name}, je viens depuis la bannière Partenaires NAYOpro.`,
-        `Mbote ${partner.name}, nawuti na bannière ya Baninga NAYOpro.`,
-        `Hello ${partner.name}, I am reaching out from the NAYOpro Partners banner.`,
-        `Habari ${partner.name}, nawasiliana kutoka kwenye bango la Washirika wa NAYOpro.`
+        `Bonjour ${partner.name}, je viens depuis la bannière Partenaires NAYOPRO.`,
+        `Mbote ${partner.name}, nawuti na bannière ya Baninga NAYOPRO.`,
+        `Hello ${partner.name}, I am reaching out from the NAYOPRO Partners banner.`,
+        `Habari ${partner.name}, nawasiliana kutoka kwenye bango la Washirika wa NAYOPRO.`
       )
     )}`;
   }
-  if (partner.url && (partner.url.startsWith('https://') || partner.url.startsWith('http://'))) {
-    return partner.url;
+  const safePartnerSite = sanitizeSafeHttpUrl(partner.url);
+  if (safePartnerSite) {
+    return safePartnerSite;
   }
   return `https://wa.me/${BRAND_INFO.phoneRaw}?text=${encodeURIComponent(
     tx(
       lang,
-      `Bonjour NAYOpro, je souhaite contacter le partenaire ${partner.name}.`,
-      `Mbote NAYOpro, nalingi kosolola na moninga ${partner.name}.`,
-      `Hello NAYOpro, I would like to contact partner ${partner.name}.`,
-      `Habari NAYOpro, nataka kuwasiliana na mshirika ${partner.name}.`
+      `Bonjour NAYOPRO, je souhaite contacter le partenaire ${partner.name}.`,
+      `Mbote NAYOPRO, nalingi kosolola na moninga ${partner.name}.`,
+      `Hello NAYOPRO, I would like to contact partner ${partner.name}.`,
+      `Habari NAYOPRO, nataka kuwasiliana na mshirika ${partner.name}.`
     )
   )}`;
 }

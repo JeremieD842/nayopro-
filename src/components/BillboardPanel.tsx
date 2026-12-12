@@ -7,33 +7,38 @@ import {
   Megaphone,
   MessageCircle,
   Square,
+  Trash2,
   Volume2,
   X,
 } from 'lucide-react';
 import type { AdMediaItem, BillboardAd, VisitorGeoZone } from '../types.ts';
 import { BRAND_INFO } from '../data/kinshasaData.ts';
 import { api } from '../lib/api.ts';
-import { recordPubActionOnline, recordPubViewOnline } from '../lib/firestoreSync.ts';
-import { formatViewsCountFr, shouldShowBillboardAdForZone } from '../lib/geoZone.ts';
+import { ADMIN_FOUNDER_EMAIL, ensureAdminFirebaseSession, firebaseAuth } from '../lib/firebase.ts';
+import { deleteBillboardAdOnline, recordPubActionOnline } from '../lib/firestoreSync.ts';
+import { formatViewsCountFr } from '../lib/geoZone.ts';
 import { useLanguage, tx } from '../lib/i18n.tsx';
 import {
-  clearActiveVideoIfMatches,
   DEFAULT_NAYO_AD_IMAGE,
-  isBillboardAdExpired,
   isStandbyActive,
   normalizeClientLink,
   notifyAudioWillPlay,
-  notifyVideoWillPlay,
   stopActiveAdAudio,
   subscribeStandbyActive,
 } from '../lib/mediaUpload.ts';
-import { getOrCreateVisitorClientId, getVisitorDateKey } from '../lib/security.ts';
+import { buildCardWhatsappUrl, formatPubDate, formatWhatsappDisplay } from '../lib/cardFormat.ts';
+import { getAdExactViews, hasViewedAdToday, tryRecordAdViewAfter3s } from '../lib/pubViews.ts';
+import { NetflixVideoPlayer } from './NetflixVideoPlayer.tsx';
 
 interface BillboardPanelProps {
   ads: BillboardAd[];
+  hasMoreAds?: boolean;
+  onLoadMoreAds?: () => void;
   seamlessBottom?: boolean;
   visitorZone?: VisitorGeoZone;
   onAdViewed?: (adId: string, vuesTotales: number) => void;
+  isAdmin?: boolean;
+  onDeleteAd?: (ad: BillboardAd) => void | Promise<void>;
 }
 
 type BannerMediaItem = AdMediaItem & {
@@ -62,10 +67,10 @@ function resolveBillboardHref(ad: BillboardAd | undefined, lang: 'fr' | 'ln' | '
     return `https://wa.me/${BRAND_INFO.phoneRaw}?text=${encodeURIComponent(
       tx(
         lang,
-        'Bonjour NAYOpro, je souhaite publier une campagne sur le Panneau Publicitaire.',
-        'Mbote NAYOpro, nalingi kobimisa campagne na Panneau Publicitaire.',
-        'Hello NAYOpro, I want to publish a campaign on the Billboard.',
-        'Habari NAYOpro, nataka kuchapisha kampeni kwenye Bango la Matangazo.'
+        'Bonjour NAYOPRO, je souhaite publier une campagne sur le Panneau Publicitaire.',
+        'Mbote NAYOPRO, nalingi kobimisa campagne na Panneau Publicitaire.',
+        'Hello NAYOPRO, I want to publish a campaign on the Billboard.',
+        'Habari NAYOPRO, nataka kuchapisha kampeni kwenye Bango la Matangazo.'
       )
     )}`;
   }
@@ -79,20 +84,20 @@ function resolveBillboardHref(ad: BillboardAd | undefined, lang: 'fr' | 'ln' | '
     return `https://wa.me/${normalized}?text=${encodeURIComponent(
       tx(
         lang,
-        `Bonjour, je vous contacte suite à votre publicité « ${ad.title} » sur NAYOpro.`,
-        `Mbote, nabengi yo mpo na publicité « ${ad.title} » na NAYOpro.`,
-        `Hello, I am contacting you regarding your ad "${ad.title}" on NAYOpro.`,
-        `Habari, nawasiliana nawe kuhusu tangazo lako "${ad.title}" kwenye NAYOpro.`
+        `Bonjour, je vous contacte suite à votre publicité « ${ad.title} » sur NAYOPRO.`,
+        `Mbote, nabengi yo mpo na publicité « ${ad.title} » na NAYOPRO.`,
+        `Hello, I am contacting you regarding your ad "${ad.title}" on NAYOPRO.`,
+        `Habari, nawasiliana nawe kuhusu tangazo lako "${ad.title}" kwenye NAYOPRO.`
       )
     )}`;
   }
   return `https://wa.me/${BRAND_INFO.phoneRaw}?text=${encodeURIComponent(
     tx(
       lang,
-      `Bonjour NAYOpro, je souhaite plus d'informations sur la campagne « ${ad.title} ».`,
-      `Mbote NAYOpro, nalingi koyeba makambo mingi mpo na campagne « ${ad.title} ».`,
-      `Hello NAYOpro, I would like more details about the campaign "${ad.title}".`,
-      `Habari NAYOpro, nahitaji maelezo zaidi kuhusu kampeni "${ad.title}".`
+      `Bonjour NAYOPRO, je souhaite plus d'informations sur la campagne « ${ad.title} ».`,
+      `Mbote NAYOPRO, nalingi koyeba makambo mingi mpo na campagne « ${ad.title} ».`,
+      `Hello NAYOPRO, I would like more details about the campaign "${ad.title}".`,
+      `Habari NAYOPRO, nahitaji maelezo zaidi kuhusu kampeni "${ad.title}".`
     )
   )}`;
 }
@@ -209,9 +214,13 @@ function getCampaignBannerMedias(ad: BillboardAd, brokenUrls?: Record<string, tr
 
 export const BillboardPanel: React.FC<BillboardPanelProps> = ({
   ads,
+  hasMoreAds = false,
+  onLoadMoreAds,
   seamlessBottom = false,
   visitorZone,
   onAdViewed,
+  isAdmin = false,
+  onDeleteAd,
 }) => {
   const { lang } = useLanguage();
   const [campaignIndex, setCampaignIndex] = useState(0);
@@ -224,12 +233,27 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
   const [playingAudioUrl, setPlayingAudioUrl] = useState<string>('');
   const [standbyOpen, setStandbyOpen] = useState(() => isStandbyActive());
   const [isBannerInView, setIsBannerInView] = useState(true);
-  const [localViewOffsets, setLocalViewOffsets] = useState<Record<string, number>>({});
+  const [panelControlsVisible, setPanelControlsVisible] = useState<boolean>(true);
+  const [confirmDeleteAdId, setConfirmDeleteAdId] = useState<string | null>(null);
+  const [deletingAdId, setDeletingAdId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<{ message: string; needsAuth: boolean } | null>(null);
+  const [reconnectingAuth, setReconnectingAuth] = useState<boolean>(false);
+  const [isPanelVideoPaused, setIsPanelVideoPaused] = useState<boolean>(false);
+  const [isPanelVideoScrubbing, setIsPanelVideoScrubbing] = useState<boolean>(false);
   const sectionRef = useRef<HTMLElement | null>(null);
-  const bannerVideoRef = useRef<HTMLVideoElement | null>(null);
   const adAudioRef = useRef<HTMLAudioElement | null>(null);
-  const userMutedRef = useRef<boolean>(false);
-  const viewedTodayRef = useRef<Set<string>>(new Set());
+  const panelControlsTimerRef = useRef<number | null>(null);
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const revealPanelControlsFor3s = useCallback(() => {
+    setPanelControlsVisible(true);
+    if (panelControlsTimerRef.current !== null) {
+      window.clearTimeout(panelControlsTimerRef.current);
+    }
+    panelControlsTimerRef.current = window.setTimeout(() => {
+      setPanelControlsVisible(false);
+    }, 3000);
+  }, []);
 
   const stopPanelAudio = useCallback(() => {
     if (adAudioRef.current) {
@@ -252,7 +276,6 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
   }, []);
 
   const activeCampaigns = useMemo(() => {
-    const nowMs = Date.now();
     const list = (Array.isArray(ads) ? ads : [])
       .filter((ad) => {
         if (!ad) return false;
@@ -270,10 +293,6 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
         ) {
           return false;
         }
-        if (isBillboardAdExpired(ad, nowMs)) return false;
-        if (visitorZone && !shouldShowBillboardAdForZone(ad, visitorZone)) {
-          return false;
-        }
         return true;
       });
     return list.sort((a, b) => {
@@ -283,7 +302,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
       const aTime = Date.parse(a.dateCreation || a.createdAt || a.startAt || '') || 0;
       return bTime - aTime;
     });
-  }, [ads, visitorZone]);
+  }, [ads]);
 
   const totalMediaAcrossCampaigns = useMemo(() => {
     return activeCampaigns.reduce((sum, c) => sum + getCampaignBannerMedias(c, brokenMediaUrls).length, 0);
@@ -297,6 +316,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
   const activeMediaSrc = activeMedia ? (getUsableMediaSrc(activeMedia.mediaUrl) || getUsableMediaSrc(activeMedia.dataUrl)) : '';
   const currentVideoSrc = useMemo(() => getCampaignVideoSrc(current, brokenMediaUrls), [current, brokenMediaUrls]);
   const currentAudioSrc = useMemo(() => getUsableMediaSrc(current?.audioUrl), [current?.audioUrl]);
+  const isFirstMediaInPanel = safeCampaignIdx === 0 && safeMediaIdx === 0;
 
   const advanceNext = useCallback(() => {
     if (activeCampaigns.length === 0) return;
@@ -310,13 +330,20 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
 
   const advancePrev = useCallback(() => {
     if (activeCampaigns.length === 0) return;
-    if (currentMedias.length > 0 && safeMediaIdx > 0) {
+    if (safeMediaIdx > 0) {
       setMediaIndex(safeMediaIdx - 1);
       return;
     }
-    setCampaignIndex((prev) => (prev - 1 + activeCampaigns.length) % activeCampaigns.length);
-    setMediaIndex(0);
-  }, [activeCampaigns.length, currentMedias.length, safeMediaIdx]);
+    if (safeCampaignIdx === 0) {
+      setCampaignIndex(0);
+      setMediaIndex(0);
+      return;
+    }
+    const prevCampaignIdx = safeCampaignIdx - 1;
+    const prevMedias = getCampaignBannerMedias(activeCampaigns[prevCampaignIdx], brokenMediaUrls);
+    setCampaignIndex(prevCampaignIdx);
+    setMediaIndex(Math.max(0, prevMedias.length - 1));
+  }, [activeCampaigns, brokenMediaUrls, safeCampaignIdx, safeMediaIdx]);
 
   const startAudioOnce = useCallback(
     (audioUrl: string) => {
@@ -369,54 +396,15 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
     });
   }, []);
 
-  // Débloquer le son automatiquement dès que l'utilisateur clique/touche une fois sur la page
+  // Affiche les boutons de navigation 3 secondes au chargement / changement de pub puis masque tout automatiquement
   useEffect(() => {
-    if (typeof window === 'undefined' || sonAutorise) return;
-    const unlockSound = () => {
-      if (userMutedRef.current || isStandbyActive()) return;
-      setSonAutorise(true);
-      const vid = bannerVideoRef.current;
-      if (vid && !viewerAd) {
-        vid.muted = false;
-        notifyVideoWillPlay(vid);
-        vid.play().catch(() => {
-          vid.muted = true;
-        });
-      }
-    };
-    window.addEventListener('click', unlockSound, { passive: true });
-    window.addEventListener('touchstart', unlockSound, { passive: true });
+    revealPanelControlsFor3s();
     return () => {
-      window.removeEventListener('click', unlockSound);
-      window.removeEventListener('touchstart', unlockSound);
-    };
-  }, [sonAutorise, viewerAd]);
-
-  // Lecture automatique de la vidéo de la pub active (uniquement celle affichée)
-  useEffect(() => {
-    const vid = bannerVideoRef.current;
-    if (!vid) return;
-    if (activeMedia?.type !== 'VIDEO' || !activeMediaSrc || Boolean(viewerAd) || standbyOpen) {
-      if (!vid.paused) {
-        try {
-          vid.pause();
-        } catch {
-          // ignore
-        }
+      if (panelControlsTimerRef.current !== null) {
+        window.clearTimeout(panelControlsTimerRef.current);
       }
-      clearActiveVideoIfMatches(vid);
-      return;
-    }
-    vid.muted = !sonAutorise;
-    notifyVideoWillPlay(vid);
-    const playPromise = vid.play();
-    if (playPromise && typeof playPromise.catch === 'function') {
-      playPromise.catch(() => {
-        vid.muted = true;
-        vid.play().catch(() => {});
-      });
-    }
-  }, [activeMedia?.id, activeMedia?.type, activeMediaSrc, sonAutorise, viewerAd, standbyOpen]);
+    };
+  }, [current?.id, activeMedia?.id, revealPanelControlsFor3s]);
 
   // Audio-only (voix/musique sans vidéo) : si sonAutorise, lance l'audio automatiquement pendant 10 sec
   useEffect(() => {
@@ -431,7 +419,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
 
   // Rotation automatique des slides / campagnes :
   // - Photo : 10 secondes puis passe automatiquement à la pub suivante
-  // - Vidéo : joue jusqu'à 2 minutes max (ou passe dès onEnded) sans clic
+  // - Vidéo : joue en entièreté et passe via onEnded (jamais coupée prématurément si pause/scrubbing)
   useEffect(() => {
     if (!current || viewerAd || standbyOpen) return;
     const isAudioOnlyAuto = !currentVideoSrc && Boolean(currentAudioSrc) && sonAutorise;
@@ -444,11 +432,13 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
       }
       return;
     }
-    const delayMs = activeMedia?.type === 'VIDEO' ? 120_000 : 10_000;
+    if (activeMedia?.type === 'VIDEO' || isPanelVideoPaused || isPanelVideoScrubbing) {
+      return;
+    }
     const timer = window.setTimeout(() => {
       stopPanelAudio();
       advanceNext();
-    }, delayMs);
+    }, 10_000);
     return () => window.clearTimeout(timer);
   }, [
     current,
@@ -462,6 +452,8 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
     viewerAd,
     standbyOpen,
     stopPanelAudio,
+    isPanelVideoPaused,
+    isPanelVideoScrubbing,
   ]);
 
   useEffect(() => {
@@ -489,49 +481,23 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!current || !isBannerInView || standbyOpen) return;
-    const adId = current.id;
-    const dateKey = getVisitorDateKey();
-    const dedupeKey = `${adId}_${dateKey}`;
-    if (viewedTodayRef.current.has(dedupeKey)) return;
+    const activeTargetAd = viewerAd || current;
+    if (!activeTargetAd || standbyOpen || (!viewerAd && !isBannerInView)) return;
+    const adId = activeTargetAd.id;
+    if (hasViewedAdToday(adId)) return;
+    const baseViews = getAdExactViews(activeTargetAd);
 
     const timer = window.setTimeout(() => {
-      if (viewedTodayRef.current.has(dedupeKey)) return;
-      viewedTodayRef.current.add(dedupeKey);
-      const visitorId = getOrCreateVisitorClientId();
-      const ville = visitorZone?.ville || 'Kinshasa';
-      const province = visitorZone?.province || 'Kinshasa';
-      const pays = visitorZone?.pays || 'RDC';
-
-      api
-        .recordPublicAdView(adId, {
-          dureeVueMs: 2100,
-          visitorId,
-          ville,
-          province,
-          pays,
-        })
-        .then((res) => {
-          const totalViews = res.vues_totales;
-          if (typeof totalViews === 'number') {
-            setLocalViewOffsets((prev) => ({ ...prev, [adId]: totalViews }));
-            onAdViewed?.(adId, totalViews);
-          }
-        })
-        .catch(() => {});
-
-      recordPubViewOnline({
-        pubId: adId,
-        visitorId,
-        ville,
-        province,
-        pays,
-        dureeVueMs: 2100,
-      }).catch(() => {});
-    }, 2100);
+      if (hasViewedAdToday(adId)) return;
+      void tryRecordAdViewAfter3s(adId).then((recorded) => {
+        if (recorded) {
+          onAdViewed?.(adId, baseViews + 1);
+        }
+      });
+    }, 3100);
 
     return () => window.clearTimeout(timer);
-  }, [current?.id, isBannerInView, standbyOpen, visitorZone?.pays, visitorZone?.province, visitorZone?.ville, onAdViewed]);
+  }, [viewerAd?.id, current?.id, isBannerInView, standbyOpen, onAdViewed]);
 
   const handleTrackAdAction = useCallback((adId: string, action: 'CLICK' | 'WHATSAPP' | 'CALL' | 'MESSAGE' | 'VIEW_PROFILE') => {
     api.trackAd(adId, action).catch(() => {});
@@ -548,22 +514,110 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
     ? isExternalAd
       ? current.nomSociete || current.providerName
       : current.isFounderAd
-        ? 'NAYOpro'
+        ? 'NAYOPRO'
         : current.nomCompte || current.providerName
     : '';
 
   const openFullscreenViewer = (adToView: BillboardAd, startIdx = 0) => {
     stopPanelAudio();
-    if (bannerVideoRef.current && !bannerVideoRef.current.paused) {
-      try {
-        bannerVideoRef.current.pause();
-      } catch {
-        // ignore
-      }
-    }
     setViewerMediaIdx(startIdx);
     setViewerAd(adToView);
   };
+
+  const handleAdminDeleteAd = useCallback(
+    async (ad: BillboardAd) => {
+      if (!isAdmin || deletingAdId) return;
+      if (confirmDeleteAdId !== ad.id) {
+        setConfirmDeleteAdId(ad.id);
+        window.setTimeout(() => {
+          setConfirmDeleteAdId((prev) => (prev === ad.id ? null : prev));
+        }, 4000);
+        return;
+      }
+      setConfirmDeleteAdId(null);
+      setDeleteError(null);
+      if (!firebaseAuth.currentUser) {
+        const msg = `Session Firebase non connectée (auth.currentUser == null). Veuillez vous reconnecter avec ${ADMIN_FOUNDER_EMAIL}.`;
+        console.log('auth/no-current-user', msg);
+        setDeleteError({ message: msg, needsAuth: true });
+        return;
+      }
+      setDeletingAdId(ad.id);
+      try {
+        if (onDeleteAd) {
+          await onDeleteAd(ad);
+        } else {
+          await deleteBillboardAdOnline(ad.id);
+        }
+        if (viewerAd?.id === ad.id) {
+          setViewerAd(null);
+        }
+      } catch (err) {
+        const code = (err as { code?: string })?.code;
+        const message = err instanceof Error ? err.message : String(err);
+        console.log(code || 'delete-error', message, err);
+        setDeleteError({
+          message: code ? `[${code}] ${message}` : message,
+          needsAuth: !firebaseAuth.currentUser || code === 'auth/no-current-user',
+        });
+      } finally {
+        setDeletingAdId(null);
+      }
+    },
+    [isAdmin, deletingAdId, confirmDeleteAdId, onDeleteAd, viewerAd?.id]
+  );
+
+  const handleReconnectGoogle = useCallback(async () => {
+    if (reconnectingAuth) return;
+    setReconnectingAuth(true);
+    try {
+      await ensureAdminFirebaseSession();
+      setDeleteError(null);
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      const message = err instanceof Error ? err.message : String(err);
+      console.log(code || 'auth-error', message, err);
+      setDeleteError({
+        message: code ? `[${code}] ${message}` : message,
+        needsAuth: !firebaseAuth.currentUser,
+      });
+    } finally {
+      setReconnectingAuth(false);
+    }
+  }, [reconnectingAuth]);
+
+  const handleStageTouchStart = useCallback(
+    (e: React.TouchEvent) => {
+      revealPanelControlsFor3s();
+      const touch = e.touches[0];
+      if (touch) {
+        swipeStartRef.current = { x: touch.clientX, y: touch.clientY };
+      }
+    },
+    [revealPanelControlsFor3s]
+  );
+
+  const handleStageTouchEnd = useCallback(
+    (e: React.TouchEvent) => {
+      const start = swipeStartRef.current;
+      swipeStartRef.current = null;
+      if (!start || totalMediaAcrossCampaigns <= 1) return;
+      const touch = e.changedTouches[0];
+      if (!touch) return;
+      const dx = touch.clientX - start.x;
+      const dy = touch.clientY - start.y;
+      if (Math.abs(dx) >= 45 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+        stopPanelAudio();
+        if (dx < 0) {
+          advanceNext();
+        } else {
+          advancePrev();
+        }
+        revealPanelControlsFor3s();
+      }
+    },
+    [advanceNext, advancePrev, revealPanelControlsFor3s, stopPanelAudio, totalMediaAcrossCampaigns]
+  );
 
   return (
     <section
@@ -633,7 +687,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
           <div className="w-full min-h-[160px] px-5 sm:px-8 py-6 bg-[#071A3E] flex flex-col sm:flex-row items-center justify-between gap-4">
             <div className="text-center sm:text-left space-y-1.5 min-w-0">
               <p className="text-xs font-bold uppercase tracking-wider text-[#FFC107]">
-                {tx(lang, 'Panneau Publicitaire NAYOpro', 'Panneau Publicitaire NAYOpro', 'NAYOpro Billboard', 'Bango la Matangazo NAYOpro')}
+                {tx(lang, 'Panneau Publicitaire NAYOPRO', 'Panneau Publicitaire NAYOPRO', 'NAYOPRO Billboard', 'Bango la Matangazo NAYOPRO')}
               </p>
               <p className="font-display font-black text-base sm:text-xl leading-snug text-white whitespace-normal break-words">
                 {tx(
@@ -667,92 +721,94 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
           </div>
         ) : (
           <div className="w-full flex flex-col">
-            <div className="relative w-full h-[200px] sm:h-[240px] bg-[#071A3E] flex items-center justify-center px-9 py-2 overflow-hidden">
-              {totalMediaAcrossCampaigns > 1 && (
+            <div
+              onClick={revealPanelControlsFor3s}
+              onTouchStart={handleStageTouchStart}
+              onTouchEnd={handleStageTouchEnd}
+              className="relative w-full h-[210px] sm:h-[260px] bg-black flex items-center justify-center overflow-hidden touch-pan-y"
+            >
+              {totalMediaAcrossCampaigns > 1 && activeMedia.type !== 'VIDEO' && (
                 <>
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
+                      stopPanelAudio();
                       advancePrev();
+                      revealPanelControlsFor3s();
                     }}
                     aria-label={tx(lang, 'Précédent', 'Liboso', 'Previous', 'Iliyopita')}
-                    className="absolute left-1.5 sm:left-2.5 top-1/2 -translate-y-1/2 z-10 w-7 h-7 rounded-full bg-black/50 hover:bg-black/80 text-white flex items-center justify-center border border-white/20 shadow transition-colors"
+                    className={`absolute left-2 top-1/2 -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 text-white flex items-center justify-center border border-white/25 shadow transition-opacity duration-200 ${
+                      panelControlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+                    }`}
                   >
-                    <ChevronLeft className="w-4 h-4" />
+                    <ChevronLeft className="w-5 h-5" />
                   </button>
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
+                      stopPanelAudio();
                       advanceNext();
+                      revealPanelControlsFor3s();
                     }}
                     aria-label={tx(lang, 'Suivant', 'Oyo elandi', 'Next', 'Ifuatayo')}
-                    className="absolute right-1.5 sm:right-2.5 top-1/2 -translate-y-1/2 z-10 w-7 h-7 rounded-full bg-black/50 hover:bg-black/80 text-white flex items-center justify-center border border-white/20 shadow transition-colors"
+                    className={`absolute right-2 top-1/2 -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 text-white flex items-center justify-center border border-white/25 shadow transition-opacity duration-200 ${
+                      panelControlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+                    }`}
                   >
-                    <ChevronRight className="w-4 h-4" />
+                    <ChevronRight className="w-5 h-5" />
                   </button>
                 </>
               )}
 
               {activeMedia.type === 'VIDEO' ? (
-                <div
-                  onClick={() => openFullscreenViewer(current, safeMediaIdx)}
-                  className="relative w-full h-full bg-black rounded-lg flex items-center justify-center cursor-pointer overflow-hidden"
-                >
-                  <video
-                    ref={bannerVideoRef}
-                    key={`${current.id}-${activeMedia.id}`}
-                    src={activeMediaSrc}
-                    poster={activeMedia.posterUrl}
-                    autoPlay
-                    muted={!sonAutorise}
-                    loop={totalMediaAcrossCampaigns <= 1}
-                    playsInline
-                    preload="metadata"
-                    onEnded={() => {
-                      if (totalMediaAcrossCampaigns > 1) {
-                        stopPanelAudio();
-                        advanceNext();
-                      }
-                    }}
-                    onPlay={(e) => notifyVideoWillPlay(e.currentTarget)}
-                    onPause={(e) => clearActiveVideoIfMatches(e.currentTarget)}
-                    onError={() => markMediaBroken(activeMediaSrc)}
-                    className="max-h-full max-w-full w-auto h-auto mx-auto object-contain rounded-lg bg-black"
-                  />
-                  <button
-                    type="button"
-                    aria-label={sonAutorise ? 'Son activé' : 'Son coupé'}
-                    onTouchStart={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      const vid = bannerVideoRef.current;
-                      if (sonAutorise) {
-                        userMutedRef.current = true;
-                        setSonAutorise(false);
-                        if (vid) vid.muted = true;
-                      } else {
-                        userMutedRef.current = false;
-                        setSonAutorise(true);
-                        if (vid) {
-                          vid.muted = false;
-                          notifyVideoWillPlay(vid);
-                          vid.play().catch(() => {});
-                        }
-                      }
-                    }}
-                    className="w-[34px] h-[34px] rounded-full bg-black/45 hover:bg-black/65 absolute bottom-2 right-2 z-10 text-[16px] leading-none flex items-center justify-center border-0 p-0 cursor-pointer"
-                  >
-                    {sonAutorise ? '🔊' : '🔇'}
-                  </button>
-                </div>
+                <NetflixVideoPlayer
+                  src={activeMediaSrc}
+                  poster={activeMedia.posterUrl}
+                  muted={!sonAutorise}
+                  onToggleMute={() => setSonAutorise((prev) => !prev)}
+                  canSwitchMedia={totalMediaAcrossCampaigns > 1}
+                  isFirstMedia={isFirstMediaInPanel}
+                  loopVideo={totalMediaAcrossCampaigns <= 1}
+                  onPlayingChange={(playing) => setIsPanelVideoPaused(!playing)}
+                  onScrubbingChange={(seeking) => setIsPanelVideoScrubbing(seeking)}
+                  onPrev={() => {
+                    stopPanelAudio();
+                    advancePrev();
+                  }}
+                  onNext={() => {
+                    stopPanelAudio();
+                    advanceNext();
+                  }}
+                  onEnded={() => {
+                    if (totalMediaAcrossCampaigns > 1) {
+                      stopPanelAudio();
+                      advanceNext();
+                    }
+                  }}
+                  onError={() => markMediaBroken(activeMediaSrc)}
+                  onOpenFullscreenFallback={() => openFullscreenViewer(current, safeMediaIdx)}
+                  onControlsVisibilityChange={(vis) => {
+                    if (vis) {
+                      revealPanelControlsFor3s();
+                    } else {
+                      setPanelControlsVisible(false);
+                    }
+                  }}
+                  pausedByHost={Boolean(viewerAd) || standbyOpen}
+                  initialShowControls={true}
+                  className="relative w-full h-full bg-black flex items-center justify-center overflow-hidden select-none"
+                  videoClassName="w-full h-full max-h-full object-contain bg-black"
+                />
               ) : activeMediaSrc && activeMediaSrc !== DEFAULT_NAYO_AD_IMAGE ? (
                 <button
                   type="button"
-                  onClick={() => openFullscreenViewer(current, safeMediaIdx)}
-                  className="w-full h-full flex items-center justify-center cursor-pointer"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openFullscreenViewer(current, safeMediaIdx);
+                  }}
+                  className="w-full h-full flex items-center justify-center cursor-pointer bg-[#071A3E]"
                   aria-label={tx(lang, 'Voir la publicité en grand', 'Tala pub ya monene', 'View ad fullscreen', 'Tazama tangazo kwa ukubwa kamili')}
                 >
                   <img
@@ -762,14 +818,14 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                     loading="lazy"
                     referrerPolicy="no-referrer"
                     onError={() => markMediaBroken(activeMediaSrc)}
-                    className="max-h-full max-w-full w-auto h-auto mx-auto object-contain rounded-lg"
+                    className="max-h-full max-w-full w-auto h-auto mx-auto object-contain"
                   />
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => openFullscreenViewer(current, safeMediaIdx)}
-                  className="w-full h-full rounded-lg bg-slate-700/80 border border-slate-500/50 flex flex-col items-center justify-center gap-1.5 text-slate-200 cursor-pointer px-4"
+                  className="w-full h-full bg-slate-700/80 border border-slate-500/50 flex flex-col items-center justify-center gap-1.5 text-slate-200 cursor-pointer px-4"
                 >
                   <Megaphone className="w-6 h-6 text-slate-300" />
                   <span className="text-xs font-bold">
@@ -779,11 +835,13 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
               )}
             </div>
 
-            {/* Barre propre sous le média : titre complet sur 2 lignes + métadonnées sobres + boutons visibles */}
+            {/* Barre propre sous le média : titre, description, vendeur, date, WhatsApp, vues + VOIR / Contacter / Admin Supprimer */}
             <div className="w-full px-3.5 sm:px-5 py-3 bg-[#071A3E] border-t border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold text-slate-300">
                   <span className="text-[#FFC107] font-black uppercase">{displayEntityName}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{formatPubDate(current.dateCreation || current.createdAt || current.datePublication)}</span>
                   {current.priceLabel && (
                     <>
                       <span aria-hidden="true">·</span>
@@ -791,13 +849,22 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                     </>
                   )}
                   <span aria-hidden="true">·</span>
+                  <span className="font-mono-num text-emerald-300">
+                    WhatsApp : {formatWhatsappDisplay(getRawAdContact(current))}
+                  </span>
+                  <span aria-hidden="true">·</span>
                   <span className="tabular-nums text-slate-200">
-                    👁️ {formatViewsCountFr(Math.max(current.vues_totales || 0, localViewOffsets[current.id] || 0))} vues
+                    👁️ {formatViewsCountFr(getAdExactViews(current))} vues
                   </span>
                 </div>
                 <p className="font-display font-black text-sm sm:text-base text-white line-clamp-2 whitespace-normal break-words leading-snug">
                   {current.title}
                 </p>
+                {current.description && (
+                  <p className="text-xs text-slate-300 line-clamp-2 whitespace-normal break-words">
+                    {current.description}
+                  </p>
+                )}
               </div>
               <div className="shrink-0 flex flex-wrap items-center gap-2">
                 {!currentVideoSrc && currentAudioSrc && (
@@ -850,21 +917,87 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                   </button>
                 )}
 
-                {showWhatsappBtn && (
-                  <a
-                    href={href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => handleTrackAdAction(current.id, 'WHATSAPP')}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-xs font-black shadow-sm transition-colors"
+                <a
+                  href={
+                    showWhatsappBtn
+                      ? href
+                      : buildCardWhatsappUrl(
+                          getRawAdContact(current),
+                          `Bonjour ${displayEntityName || 'NAYOPRO'}, je vous contacte suite à votre publicité « ${current.title} » sur NAYOPRO.`
+                        )
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => handleTrackAdAction(current.id, 'WHATSAPP')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-xs font-black shadow-sm transition-colors min-h-[38px]"
+                >
+                  <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{tx(lang, 'Contacter', 'Benga', 'Contact', 'Wasiliana')}</span>
+                  <ExternalLink className="w-3 h-3 shrink-0 opacity-80" />
+                </a>
+
+                {isAdmin && (
+                  <button
+                    type="button"
+                    disabled={deletingAdId === current.id}
+                    onClick={() => void handleAdminDeleteAd(current)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black shadow-sm transition-colors min-h-[38px] ${
+                      confirmDeleteAdId === current.id
+                        ? 'bg-red-700 hover:bg-red-800 text-white ring-2 ring-white'
+                        : 'bg-red-600/90 hover:bg-red-600 text-white'
+                    }`}
                   >
-                    <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-                    <span>WhatsApp</span>
-                    <ExternalLink className="w-3 h-3 shrink-0 opacity-80" />
-                  </a>
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {deletingAdId === current.id
+                        ? 'Suppression...'
+                        : confirmDeleteAdId === current.id
+                          ? 'Confirmer ?'
+                          : 'Supprimer'}
+                    </span>
+                  </button>
                 )}
               </div>
             </div>
+            {deleteError && (
+              <div
+                role="alert"
+                className="w-full px-4 py-3 bg-red-900/95 border-t border-red-400 text-white text-xs font-bold flex flex-wrap items-center justify-between gap-2"
+              >
+                <span className="break-words">{deleteError.message}</span>
+                <div className="flex items-center gap-2">
+                  {deleteError.needsAuth && (
+                    <button
+                      type="button"
+                      disabled={reconnectingAuth}
+                      onClick={() => void handleReconnectGoogle()}
+                      className="px-3 py-1.5 rounded-lg bg-[#FFC107] text-[#071A3E] font-black text-[11px]"
+                    >
+                      {reconnectingAuth ? 'Connexion...' : 'Se reconnecter Google'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setDeleteError(null)}
+                    className="p-1 rounded bg-white/15 hover:bg-white/25"
+                    aria-label="Fermer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+            {hasMoreAds && onLoadMoreAds && (
+              <div className="w-full px-4 py-2 bg-[#05122B] border-t border-white/10 flex justify-center">
+                <button
+                  type="button"
+                  onClick={onLoadMoreAds}
+                  className="text-xs font-extrabold text-[#FFC107] hover:text-amber-300 underline"
+                >
+                  {tx(lang, 'Charger 20 publicités suivantes', 'Tala ba pubs 20 mosusu', 'Load 20 more ads', 'Pakia matangazo 20 zaidi')}
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -879,7 +1012,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
         const viewerName = viewerIsExternal
           ? viewerAd.nomSociete || viewerAd.providerName
           : viewerAd.isFounderAd
-            ? 'NAYOpro'
+            ? 'NAYOPRO'
             : viewerAd.nomCompte || viewerAd.providerName;
         const viewerHasWhatsapp = hasAdWhatsapp(viewerAd);
         const viewerHref = resolveBillboardHref(viewerAd, lang);
@@ -913,7 +1046,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                     </span>
                   )}
                   <span className="px-2 py-0.5 rounded-md bg-white/10 text-slate-200 text-[10px] font-bold tabular-nums">
-                    👁️ {formatViewsCountFr(Math.max(viewerAd.vues_totales || 0, localViewOffsets[viewerAd.id] || 0))} vues
+                    👁️ {formatViewsCountFr(getAdExactViews(viewerAd))} vues
                   </span>
                 </div>
                 <button
@@ -928,21 +1061,23 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                   <X className="w-5 h-5" />
                 </button>
               </div>
-              <div className="relative bg-black flex items-center justify-center p-3 sm:p-4 min-h-[260px]">
+              <div className="relative bg-black flex items-center justify-center min-h-[280px] h-[52vh] sm:h-[60vh]">
                 {item && src ? (
                   item.type === 'VIDEO' ? (
-                    <video
-                      key={item.id}
+                    <NetflixVideoPlayer
                       src={src}
                       poster={item.posterUrl}
-                      autoPlay
-                      controls
-                      playsInline
-                      preload="metadata"
-                      onPlay={(e) => notifyVideoWillPlay(e.currentTarget)}
-                      onPause={(e) => clearActiveVideoIfMatches(e.currentTarget)}
+                      muted={!sonAutorise}
+                      onToggleMute={() => setSonAutorise((prev) => !prev)}
+                      canSwitchMedia={viewerMedias.length > 1}
+                      isFirstMedia={safeIdx === 0}
+                      loopVideo={true}
+                      onPrev={() => setViewerMediaIdx((prev) => Math.max(0, prev - 1))}
+                      onNext={() => setViewerMediaIdx((safeIdx + 1) % viewerMedias.length)}
                       onError={() => markMediaBroken(src)}
-                      className="block max-w-full max-h-[68vh] w-auto h-auto mx-auto object-contain rounded-lg"
+                      initialShowControls={true}
+                      className="relative w-full h-full bg-black flex items-center justify-center overflow-hidden select-none"
+                      videoClassName="w-full h-full max-h-full object-contain bg-black"
                     />
                   ) : (
                     <img
@@ -953,13 +1088,13 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                           e.currentTarget.src = DEFAULT_NAYO_AD_IMAGE;
                         }
                       }}
-                      className="block max-w-full max-h-[68vh] w-auto h-auto mx-auto object-contain rounded-lg"
+                      className="block max-w-full max-h-full w-auto h-auto mx-auto object-contain rounded-lg p-3"
                     />
                   )
                 ) : (
                   <p className="p-6 text-slate-300 text-sm">{viewerAd.description || viewerAd.title}</p>
                 )}
-                {viewerMedias.length > 1 && (
+                {viewerMedias.length > 1 && item?.type !== 'VIDEO' && (
                   <>
                     <button
                       type="button"
@@ -1018,6 +1153,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                       href={viewerClientLink}
                       target="_blank"
                       rel="noopener noreferrer"
+                      onClick={() => handleTrackAdAction(viewerAd.id, 'CLICK')}
                       className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 text-sm font-black shadow-md"
                     >
                       <ExternalLink className="w-4 h-4 shrink-0" />
@@ -1029,12 +1165,34 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                       href={viewerHref}
                       target="_blank"
                       rel="noopener noreferrer"
+                      onClick={() => handleTrackAdAction(viewerAd.id, 'WHATSAPP')}
                       className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-sm font-black shadow-md"
                     >
                       <MessageCircle className="w-4 h-4 shrink-0" />
                       <span>WhatsApp</span>
                       <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-80" />
                     </a>
+                  )}
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      disabled={deletingAdId === viewerAd.id}
+                      onClick={() => void handleAdminDeleteAd(viewerAd)}
+                      className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-black shadow-md transition-colors ${
+                        confirmDeleteAdId === viewerAd.id
+                          ? 'bg-red-700 hover:bg-red-800 text-white ring-2 ring-white'
+                          : 'bg-red-600 hover:bg-red-700 text-white'
+                      }`}
+                    >
+                      <Trash2 className="w-4 h-4 shrink-0" />
+                      <span>
+                        {deletingAdId === viewerAd.id
+                          ? 'Suppression...'
+                          : confirmDeleteAdId === viewerAd.id
+                            ? 'Confirmer ?'
+                            : 'Supprimer'}
+                      </span>
+                    </button>
                   )}
                 </div>
               </div>

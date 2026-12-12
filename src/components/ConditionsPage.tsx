@@ -39,7 +39,7 @@ export const ConditionsPage: React.FC<ConditionsPageProps> = ({ siteSettings, on
           <div
             className="flex items-center gap-1.5"
             role="group"
-            aria-label={tx(lang, 'Langue des Conditions NAYOpro', 'Lokota ya Mibeko ya NAYOpro', 'NAYOpro Terms Language', 'Lugha ya Masharti ya NAYOpro')}
+            aria-label={tx(lang, 'Langue des Conditions NAYOPRO', 'Lokota ya Mibeko ya NAYOPRO', 'NAYOPRO Terms Language', 'Lugha ya Masharti ya NAYOPRO')}
           >
             {LANG_BUTTONS.map((b) => (
               <button
@@ -107,10 +107,10 @@ export const ConditionsPage: React.FC<ConditionsPageProps> = ({ siteSettings, on
             href={buildWhatsAppLink(
               tx(
                 lang,
-                'Bonjour NAYOpro, question sur les Conditions Générales.',
-                'Mbote NAYOpro, motuna mpo na Mibeko ya NAYOpro.',
-                'Hello NAYOpro, question about the Terms & Conditions.',
-                'Habari NAYOpro, swali kuhusu Masharti na Vigezo.'
+                'Bonjour NAYOPRO, question sur les Conditions Générales.',
+                'Mbote NAYOPRO, motuna mpo na Mibeko ya NAYOPRO.',
+                'Hello NAYOPRO, question about the Terms & Conditions.',
+                'Habari NAYOPRO, swali kuhusu Masharti na Vigezo.'
               ),
               supportPhoneRaw
             )}

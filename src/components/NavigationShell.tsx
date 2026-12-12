@@ -337,7 +337,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 </button>
               )}
 
-              {/* 2. Espace NAYOpro */}
+              {/* 2. Espace NAYOPRO */}
               <button
                 type="button"
                 onClick={() => go('espace-pro')}
@@ -517,7 +517,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <ChevronRight className="w-4 h-4 opacity-50" />
               </button>
 
-              {/* 12. À propos de NAYOpro */}
+              {/* 12. À propos de NAYOPRO */}
               <button
                 type="button"
                 onClick={() => go('about')}
@@ -530,13 +530,13 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <ChevronRight className="w-4 h-4 opacity-50" />
               </button>
 
-              {/* 13. Appeler NAYOpro */}
+              {/* 13. Appeler NAYOPRO */}
               <a
                 href={`tel:${supportPhoneRaw}`}
                 onClick={() => {
                   setDrawerOpen(false);
                   api
-                    .logCall({ targetName: 'Direction NAYOpro', service: 'Tiroir Menu', sourceBlock: 'drawer' })
+                    .logCall({ targetName: 'Direction NAYOPRO', service: 'Tiroir Menu', sourceBlock: 'drawer' })
                     .catch(() => {});
                 }}
                 className="w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-sm font-black bg-[#00C2A8] text-[#071A3E] hover:bg-emerald-400 transition-colors"
@@ -631,16 +631,16 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-sm w-full p-6 border border-slate-200 dark:border-slate-700 shadow-xl">
             <h3 className="font-display font-bold text-lg text-[#071A3E] dark:text-white">
-              {t.installAppBtn} (nayo.PRO)
+              {t.installAppBtn} (NAYOPRO)
             </h3>
             <p className="mt-2 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
               {isIOS
                 ? tx(
                     lang,
-                    '1. Touchez Partager en bas de Safari. 2. Choisissez « Sur l’écran d’accueil » pour ouvrir nayo.PRO en 1 clic.',
-                    '1. Finika Partager na Safari. 2. Pona « Sur l’écran d’accueil » mpo na kofungola nayo.PRO mbala moko.',
-                    '1. Tap Share at the bottom of Safari. 2. Choose "Add to Home Screen" to open nayo.PRO in 1 tap.',
-                    '1. Gusa Shiriki chini ya Safari. 2. Chagua "Ongeza kwenye Skrini ya Kwanza" kufungua nayo.PRO kwa mguso 1.'
+                    '1. Touchez Partager en bas de Safari. 2. Choisissez « Sur l’écran d’accueil » pour ouvrir NAYOPRO en 1 clic.',
+                    '1. Finika Partager na Safari. 2. Pona « Sur l’écran d’accueil » mpo na kofungola NAYOPRO mbala moko.',
+                    '1. Tap Share at the bottom of Safari. 2. Choose "Add to Home Screen" to open NAYOPRO in 1 tap.',
+                    '1. Gusa Shiriki chini ya Safari. 2. Chagua "Ongeza kwenye Skrini ya Kwanza" kufungua NAYOPRO kwa mguso 1.'
                   )
                 : tx(
                     lang,
@@ -740,55 +740,44 @@ export const Footer: React.FC<{
   const { t, tr } = useLanguage();
   return (
     <footer
-      style={{ backgroundColor: '#111111' }}
+      style={{ backgroundColor: '#000000' }}
       className={`text-white mt-10 ${locked ? 'pb-8' : 'pb-32 lg:pb-14'} border-t border-slate-800`}
     >
       <div className="max-w-7xl mx-auto px-4 lg:px-8 py-10 flex flex-col md:flex-row items-center justify-between gap-6">
         <div className="flex flex-col items-center md:items-start text-center md:text-left">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-3">
             <span className="font-display font-black text-xl tracking-tight text-white">
               <span style={{ color: '#1490A8' }}>nayo</span>.<span className="text-white">PRO</span>
             </span>
+            <img
+              src="/assets/aistudio/t_l_chargement_65007543.png"
+              alt="QR Code NAYOPRO"
+              className="w-10 h-10 object-contain rounded-lg bg-white p-1"
+            />
           </div>
           <p className="text-xs text-[#666666] font-extrabold mt-1 uppercase tracking-wider">{t.slogan}</p>
           <p className="text-xs text-slate-400 mt-2">
-            {tr.footer_copyright}
+            © 2026 NAYOPRO - Kinshasa - www.nayopro.pro
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
-          <a
-            href="https://play.google.com/store"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold text-white transition-colors"
-          >
-            Google Play
-          </a>
-          <a
-            href="https://www.apple.com/app-store/"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold text-white transition-colors"
-          >
-            App Store
-          </a>
+        <div className="flex items-center gap-4 text-xs font-bold text-slate-300">
+          <button type="button" onClick={() => onNavigate('experts')} className="hover:text-white transition-colors">
+            {tr.nav_expert}
+          </button>
+          <button type="button" onClick={() => onNavigate('market')} className="hover:text-white transition-colors">
+            {tr.nav_market}
+          </button>
+          <button type="button" onClick={() => onNavigate('jobs')} className="hover:text-white transition-colors">
+            {tr.nav_jobs}
+          </button>
+          <button type="button" onClick={() => onNavigate('companies')} className="hover:text-white transition-colors">
+            {tr.nav_companies}
+          </button>
+          <button type="button" onClick={() => onNavigate('contact')} className="hover:text-white transition-colors">
+            Contact
+          </button>
         </div>
-      </div>
-
-      <div className="max-w-7xl mx-auto px-4 lg:px-8 pb-8 flex flex-col items-center text-center border-t border-slate-800/80 pt-6">
-        <p className="text-sm font-bold text-white mb-3">{tr.footer_scan_qr}</p>
-        <a
-          href="https://nayopro-l-expertise-sans-fronti-res.ai.studio/NAYOpro"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-xs font-bold text-[#1490A8] hover:underline"
-        >
-          https://nayopro-l-expertise-sans-fronti-res.ai.studio/NAYOpro
-        </a>
-        <p className="text-[10px] text-slate-500 mt-4 tracking-wide">
-          Version {siteVersion || siteSettings?.version_site || 'v3 - 30s veille'}
-        </p>
       </div>
     </footer>
   );

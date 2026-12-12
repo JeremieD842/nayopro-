@@ -48,7 +48,7 @@ export const SettingsDrawerView: React.FC<{
     <div className="max-w-3xl mx-auto px-4 py-6 space-y-5">
       <div className="bg-[#071A3E] text-white rounded-3xl p-5 sm:p-6 flex items-center justify-between gap-3">
         <div>
-          <p className="text-xs font-extrabold uppercase tracking-wider text-[#FFC107]">nayo.PRO PWA</p>
+          <p className="text-xs font-extrabold uppercase tracking-wider text-[#FFC107]">NAYOPRO PWA</p>
           <h1 className="font-display font-extrabold text-2xl flex items-center gap-2 mt-0.5">
             <Settings className="w-6 h-6 text-[#00C2A8]" />
             {t.settingsTitle}
@@ -287,7 +287,7 @@ export const HelpDrawerView: React.FC<{
         </a>
         <a
           href={buildWhatsAppLink(
-            tx(lang, "Bonjour NAYOpro, j'ai besoin d'aide.", 'Mbote NAYOpro, nazali na mposa ya lisungi.', 'Hello NAYOpro, I need help.', 'Habari NAYOpro, nahitaji msaada.'),
+            tx(lang, "Bonjour NAYOPRO, j'ai besoin d'aide.", 'Mbote NAYOPRO, nazali na mposa ya lisungi.', 'Hello NAYOPRO, I need help.', 'Habari NAYOPRO, nahitaji msaada.'),
             phoneRaw
           )}
           target="_blank"
@@ -325,7 +325,7 @@ export const AboutDrawerView: React.FC<{
         <div className="flex items-center justify-between gap-3">
           <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#FFC107]">
             <Info className="w-4 h-4 text-[#00C2A8]" />
-            nayo.PRO · RDC
+            NAYOPRO · RDC
           </span>
           <button
             type="button"
@@ -340,10 +340,10 @@ export const AboutDrawerView: React.FC<{
         <p className="text-sm text-slate-200 leading-relaxed">
           {tx(
             lang,
-            'nayo.PRO connecte en moins de 30 secondes les habitants et entreprises de Kinshasa (Gombe, Bandal, Matonge, Kintambo et 24 communes) et des 26 provinces de la RDC avec des experts vérifiés, fournisseurs de matériaux et engins de chantier.',
-            'nayo.PRO ekangisaka na nse ya segonde 30 bafandi mpe bakompanyi ya Kinshasa (Gombe, Bandal, Matonge, Kintambo mpe bakomini 24) mpe bituka 26 ya RDC na basalisisi bandimami, batɛkisi ya biloko mpe bamasini.',
-            'nayo.PRO connects residents and companies in Kinshasa (Gombe, Bandal, Matonge, Kintambo & all 24 districts) and all 26 DRC provinces with verified experts, material suppliers, and construction equipment in under 30 seconds.',
-            'nayo.PRO inaunganisha wakazi na makampuni ya Kinshasa (Gombe, Bandal, Matonge, Kintambo na wilaya 24) na mikoa 26 ya DRC na wataalamu waliothibitishwa, wauzaji wa vifaa na mitambo chini ya sekunde 30.'
+            'NAYOPRO connecte en moins de 30 secondes les habitants et entreprises de Kinshasa (Gombe, Bandal, Matonge, Kintambo et 24 communes) et des 26 provinces de la RDC avec des experts vérifiés, fournisseurs de matériaux et engins de chantier.',
+            'NAYOPRO ekangisaka na nse ya segonde 30 bafandi mpe bakompanyi ya Kinshasa (Gombe, Bandal, Matonge, Kintambo mpe bakomini 24) mpe bituka 26 ya RDC na basalisisi bandimami, batɛkisi ya biloko mpe bamasini.',
+            'NAYOPRO connects residents and companies in Kinshasa (Gombe, Bandal, Matonge, Kintambo & all 24 districts) and all 26 DRC provinces with verified experts, material suppliers, and construction equipment in under 30 seconds.',
+            'NAYOPRO inaunganisha wakazi na makampuni ya Kinshasa (Gombe, Bandal, Matonge, Kintambo na wilaya 24) na mikoa 26 ya DRC na wataalamu waliothibitishwa, wauzaji wa vifaa na mitambo chini ya sekunde 30.'
           )}
         </p>
       </div>
@@ -452,10 +452,10 @@ export const PrivacyDrawerView: React.FC<{
             <strong>{tx(lang, 'Vérification WhatsApp & SOS :', 'Botali WhatsApp & SOS :', 'WhatsApp Verification & SOS:', 'Uthibitishaji wa WhatsApp & SOS:')}</strong>{' '}
             {tx(
               lang,
-              'chaque compte est protégé par code secret personnel et contrôle anti-fraude NAYOpro.',
-              'kɔnti nyonso ebatelami na kode ya sekele mpe botali ya bokɛngi NAYOpro.',
-              'every account is protected by a personal secret PIN and NAYOpro anti-fraud checks.',
-              'kila akaunti inalindwa kwa namba ya siri binafsi na ukaguzi wa kuzuia ulaghai wa NAYOpro.'
+              'chaque compte est protégé par code secret personnel et contrôle anti-fraude NAYOPRO.',
+              'kɔnti nyonso ebatelami na kode ya sekele mpe botali ya bokɛngi NAYOPRO.',
+              'every account is protected by a personal secret PIN and NAYOPRO anti-fraud checks.',
+              'kila akaunti inalindwa kwa namba ya siri binafsi na ukaguzi wa kuzuia ulaghai wa NAYOPRO.'
             )}
           </span>
         </p>
@@ -476,7 +476,7 @@ export const EspaceProLandingView: React.FC<{
     <div className="max-w-4xl mx-auto px-4 py-6 space-y-5">
       <div className="bg-[#071A3E] text-white rounded-3xl p-6 sm:p-8 space-y-3">
         <p className="text-xs font-extrabold uppercase tracking-wider text-[#FFC107]">
-          {tx(lang, 'Espace Professionnel NAYOpro', 'Esika ya Basalisisi NAYOpro', 'NAYOpro Professional Space', 'Eneo la Wataalamu NAYOpro')}
+          {tx(lang, 'Espace Professionnel NAYOPRO', 'Esika ya Basalisisi NAYOPRO', 'NAYOPRO Professional Space', 'Eneo la Wataalamu NAYOPRO')}
         </p>
         <h1 className="font-display font-extrabold text-2xl sm:text-3xl">{t.drawerEspace}</h1>
         <p className="text-sm text-slate-200 max-w-2xl">

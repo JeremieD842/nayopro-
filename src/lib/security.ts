@@ -1,4 +1,4 @@
-// Security utilities for NAYOpro: Sanitization, WAF payload detection, phishing prevention, visitor ID.
+// Security utilities for NAYOPRO: Sanitization, WAF payload detection, phishing prevention, visitor ID.
 
 export const MAX_SEARCH_LENGTH = 150;
 export const MAX_MESSAGE_LENGTH = 1000;
@@ -121,3 +121,49 @@ export function getVisitorDateKey(): string {
   const day = String(d.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 }
+
+export function sanitizeSafeHttpUrl(
+  rawUrl: unknown,
+  options?: { defaultHttps?: boolean; allowRelativeMedia?: boolean }
+): string {
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.replace(/[\u0000-\u001F\u007F]/g, '').trim();
+  if (!trimmed || trimmed.length > 2048 || /[\s<>"'`\\]/.test(trimmed)) return '';
+  if (options?.allowRelativeMedia && /^\/media\/panneau_publicitaire\/[a-zA-Z0-9._-]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  const hasExplicitScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed);
+  let candidate = trimmed;
+  if (hasExplicitScheme) {
+    if (!/^https?:\/\//i.test(trimmed)) return '';
+  } else {
+    if (!options?.defaultHttps || trimmed.startsWith('//')) return '';
+    candidate = `https://${trimmed}`;
+  }
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+    if (parsed.username || parsed.password || !parsed.hostname) return '';
+    return parsed.toString();
+  } catch {
+    return '';
+  }
+}
+
+export function sanitizeSafeImageSrc(rawSrc: unknown): string {
+  if (typeof rawSrc !== 'string') return '';
+  const trimmed = rawSrc.replace(/[\u0000-\u001F\u007F]/g, '').trim();
+  if (!trimmed || trimmed.length > 2_800_000) return '';
+  if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^\/media\/panneau_publicitaire\/[a-zA-Z0-9._-]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  const safeUrl = sanitizeSafeHttpUrl(trimmed);
+  if (safeUrl && safeUrl.startsWith('https://')) {
+    return safeUrl;
+  }
+  return '';
+}
+

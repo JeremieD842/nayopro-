@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { ExpertAvatar } from './BrandVisuals.tsx';
+import { NetflixVideoPlayer } from './NetflixVideoPlayer.tsx';
 import { formatSpaced, resolveSubscriptionConfig } from '../lib/currency.tsx';
 import {
   getCategoryPriceForProfile,
@@ -26,20 +27,18 @@ import {
   sanitizePaymentNumbers,
 } from '../lib/currencyMath.ts';
 import { api } from '../lib/api.ts';
-import { recordPubActionOnline, recordPubViewOnline } from '../lib/firestoreSync.ts';
-import { formatViewsCountFr, shouldShowBillboardAdForZone } from '../lib/geoZone.ts';
+import { recordPubActionOnline } from '../lib/firestoreSync.ts';
+import { formatViewsCountFr } from '../lib/geoZone.ts';
 import { tx, useLanguage } from '../lib/i18n.tsx';
 import {
   clearActiveVideoIfMatches,
   DEFAULT_NAYO_AD_IMAGE,
-  isBillboardAdExpired,
   normalizeClientLink,
   notifyAudioWillPlay,
-  notifyVideoWillPlay,
   setStandbyActive,
   stopActiveAdAudio,
 } from '../lib/mediaUpload.ts';
-import { getOrCreateVisitorClientId, getVisitorDateKey } from '../lib/security.ts';
+import { getAdExactViews, hasViewedAdToday, tryRecordAdViewAfter3s } from '../lib/pubViews.ts';
 import type {
   AdMediaItem,
   AppSettingsConfig,
@@ -63,6 +62,7 @@ interface StandbyScreensaverProps {
   paymentNumbers?: PaymentNumberEntry[];
   visitorZone?: VisitorGeoZone;
   onAdViewed?: (adId: string, vuesTotales: number) => void;
+  globalMessage?: { title: string; subtitle: string; enabled: boolean };
 }
 
 function getUsableMediaSrc(val?: string): string {
@@ -169,6 +169,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
   paymentNumbers,
   visitorZone,
   onAdViewed,
+  globalMessage,
 }) => {
   const { lang } = useLanguage();
   const [slideIndex, setSlideIndex] = useState(0);
@@ -176,11 +177,12 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
   const [sonTVActive, setSonTVActive] = useState(false);
   const [playingAudioSrc, setPlayingAudioSrc] = useState<string | null>(null);
   const [brokenVideoUrls, setBrokenVideoUrls] = useState<Record<string, true>>({});
-  const [localViewOffsets, setLocalViewOffsets] = useState<Record<string, number>>({});
+  const [isTvVideoPaused, setIsTvVideoPaused] = useState(false);
+  const [isTvVideoScrubbing, setIsTvVideoScrubbing] = useState(false);
   const openedAtRef = useRef<number>(0);
   const standbyVideoRef = useRef<HTMLVideoElement | null>(null);
   const standbyAudioRef = useRef<HTMLAudioElement | null>(null);
-  const viewedTodayRef = useRef<Set<string>>(new Set());
+  const tvSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const stopStandbyVideo = useCallback(() => {
     const vid = standbyVideoRef.current;
@@ -275,7 +277,6 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
   }, [experts]);
 
   const activeBillboardAds = useMemo(() => {
-    const nowMs = Date.now();
     return (Array.isArray(billboardAds) ? billboardAds : [])
       .filter((ad) => {
         if (!ad) return false;
@@ -293,10 +294,6 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
         ) {
           return false;
         }
-        if (isBillboardAdExpired(ad, nowMs)) return false;
-        if (visitorZone && !shouldShowBillboardAdForZone(ad, visitorZone)) {
-          return false;
-        }
         return true;
       })
       .sort((a, b) => {
@@ -306,7 +303,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
         const aTime = Date.parse(a.dateCreation || a.createdAt || a.startAt || '') || 0;
         return bTime - aTime;
       });
-  }, [billboardAds, visitorZone]);
+  }, [billboardAds]);
 
   const activePartners = useMemo(() => {
     const todayIso = new Date().toISOString().slice(0, 10);
@@ -398,8 +395,18 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (Date.now() - openedAtRef.current < 180) return;
-      e.preventDefault();
-      exitStandby();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        exitStandby();
+      } else if (e.key === 'ArrowRight' && slides.length > 1) {
+        e.preventDefault();
+        stopAllStandbyMedia();
+        setSlideIndex((prev) => (prev + 1) % Math.max(1, slides.length));
+      } else if (e.key === 'ArrowLeft' && slides.length > 1) {
+        e.preventDefault();
+        stopAllStandbyMedia();
+        setSlideIndex((prev) => Math.max(0, (prev % Math.max(1, slides.length)) - 1));
+      }
     };
     window.addEventListener('keydown', onKeyDown);
 
@@ -408,24 +415,46 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
       stopAllStandbyMedia();
       setStandbyActive(false);
     };
-  }, [isOpen, exitStandby, stopAllStandbyMedia]);
+  }, [isOpen, exitStandby, slides.length, stopAllStandbyMedia]);
 
-  const currentSlide = slides.length > 0 ? slides[slideIndex % slides.length] : undefined;
+  const safeSlideIndex = slides.length > 0 ? slideIndex % slides.length : 0;
+  const currentSlide = slides.length > 0 ? slides[safeSlideIndex] : undefined;
   const activeSlideVideoUrl =
     currentSlide?.kind === 'AD' && currentSlide.videoUrl && !brokenVideoUrls[currentSlide.videoUrl]
       ? currentSlide.videoUrl
       : '';
 
-  // Défilement TV : 10 secondes par photo/écran, jusqu'à 2 minutes max pour une vidéo (ou avance dès onEnded)
+  const goTvNext = useCallback(() => {
+    if (slides.length <= 1) return;
+    stopAllStandbyMedia();
+    setIsTvVideoPaused(false);
+    setIsTvVideoScrubbing(false);
+    setSlideIndex((prev) => (prev + 1) % Math.max(1, slides.length));
+  }, [slides.length, stopAllStandbyMedia]);
+
+  const goTvPrev = useCallback(() => {
+    if (slides.length <= 1) return;
+    const cur = slideIndex % slides.length;
+    if (cur <= 0) {
+      setSlideIndex(0);
+      return;
+    }
+    stopAllStandbyMedia();
+    setIsTvVideoPaused(false);
+    setIsTvVideoScrubbing(false);
+    setSlideIndex(cur - 1);
+  }, [slideIndex, slides.length, stopAllStandbyMedia]);
+
+  // Défilement TV : 10 secondes par photo/écran ; pour une vidéo, laisse jouer en entièreté (avance sur onEnded) et jamais pendant pause/scrub
   useEffect(() => {
     if (!isOpen || slides.length <= 1) return;
-    const delayMs = activeSlideVideoUrl ? 120_000 : SLIDE_DURATION_MS;
+    if (activeSlideVideoUrl || isTvVideoPaused || isTvVideoScrubbing) return;
     const timer = window.setTimeout(() => {
       stopAllStandbyMedia();
       setSlideIndex((prev) => (prev + 1) % Math.max(1, slides.length));
-    }, delayMs);
+    }, SLIDE_DURATION_MS);
     return () => window.clearTimeout(timer);
-  }, [isOpen, slideIndex, slides.length, activeSlideVideoUrl, stopAllStandbyMedia]);
+  }, [isOpen, slideIndex, slides.length, activeSlideVideoUrl, isTvVideoPaused, isTvVideoScrubbing, stopAllStandbyMedia]);
 
   const activeSlideAudioUrl = currentSlide?.kind === 'AD' ? currentSlide.audioUrl || '' : '';
 
@@ -439,18 +468,6 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
     }
 
     if (activeSlideVideoUrl) {
-      const vid = standbyVideoRef.current;
-      if (vid) {
-        vid.muted = !sonTVActive;
-        notifyVideoWillPlay(vid);
-        const p = vid.play();
-        if (p && typeof p.catch === 'function') {
-          p.catch(() => {
-            vid.muted = true;
-            vid.play().catch(() => {});
-          });
-        }
-      }
       return;
     }
 
@@ -472,54 +489,47 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
 
   useEffect(() => {
     if (!isOpen || !currentSlide || currentSlide.kind !== 'AD' || !currentSlide.ad) return;
-    const adId = currentSlide.ad.id;
-    const dateKey = getVisitorDateKey();
-    const dedupeKey = `${adId}_${dateKey}`;
-    if (viewedTodayRef.current.has(dedupeKey)) return;
+    const targetAd = currentSlide.ad;
+    const adId = targetAd.id;
+    if (hasViewedAdToday(adId)) return;
+    const baseViews = getAdExactViews(targetAd);
 
     const timer = window.setTimeout(() => {
-      if (viewedTodayRef.current.has(dedupeKey)) return;
-      viewedTodayRef.current.add(dedupeKey);
-      const visitorId = getOrCreateVisitorClientId();
-      const ville = visitorZone?.ville || 'Kinshasa';
-      const province = visitorZone?.province || 'Kinshasa';
-      const pays = visitorZone?.pays || 'RDC';
-
-      api
-        .recordPublicAdView(adId, {
-          dureeVueMs: 2100,
-          visitorId,
-          ville,
-          province,
-          pays,
-        })
-        .then((res) => {
-          const totalViews = res.vues_totales;
-          if (typeof totalViews === 'number') {
-            setLocalViewOffsets((prev) => ({ ...prev, [adId]: totalViews }));
-            onAdViewed?.(adId, totalViews);
-          }
-        })
-        .catch(() => {});
-
-      recordPubViewOnline({
-        pubId: adId,
-        visitorId,
-        ville,
-        province,
-        pays,
-        dureeVueMs: 2100,
-      }).catch(() => {});
-    }, 2100);
+      if (hasViewedAdToday(adId)) return;
+      void tryRecordAdViewAfter3s(adId).then((recorded) => {
+        if (recorded) {
+          onAdViewed?.(adId, baseViews + 1);
+        }
+      });
+    }, 3100);
 
     return () => window.clearTimeout(timer);
-  }, [isOpen, currentSlide?.id, visitorZone?.pays, visitorZone?.province, visitorZone?.ville, onAdViewed]);
+  }, [isOpen, currentSlide?.id, onAdViewed]);
 
   if (!isOpen || !currentSlide) return null;
 
-  const handleScreenTap = () => {
-    if (Date.now() - openedAtRef.current < 220) return;
-    exitStandby();
+  const handleTvTouchStart = (e: React.TouchEvent) => {
+    const t = e.touches[0];
+    if (t) {
+      tvSwipeStartRef.current = { x: t.clientX, y: t.clientY };
+    }
+  };
+
+  const handleTvTouchEnd = (e: React.TouchEvent) => {
+    const start = tvSwipeStartRef.current;
+    tvSwipeStartRef.current = null;
+    if (!start || slides.length <= 1) return;
+    const t = e.changedTouches[0];
+    if (!t) return;
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      if (dx < 0) {
+        goTvNext();
+      } else {
+        goTvPrev();
+      }
+    }
   };
 
   const priceExpA = getCategoryPriceForProfile(cfg, 'EXPERT', 'A', appSettings);
@@ -542,9 +552,10 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Mode Veille NAYOpro"
-      onClick={handleScreenTap}
-      className="fixed inset-0 z-[150] bg-[#041026] text-white flex flex-col justify-between overflow-hidden select-none cursor-pointer"
+      aria-label="Mode Veille NAYOPRO"
+      onTouchStart={handleTvTouchStart}
+      onTouchEnd={handleTvTouchEnd}
+      className="fixed inset-0 z-[150] bg-[#041026] text-white flex flex-col justify-between overflow-hidden select-none"
     >
       {/* Top TV Status Bar */}
       <div className="relative z-20 flex flex-wrap items-center justify-between gap-2 px-4 sm:px-8 pt-4 pb-2 bg-gradient-to-b from-black/75 to-transparent">
@@ -554,7 +565,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
           </div>
           <div>
             <p className="font-display font-black text-sm sm:text-base tracking-tight text-white">
-              <span className="text-[#00C2A8]">nayo</span>.PRO · TV
+              <span className="text-[#00C2A8]">NAYO</span><span className="text-[#FFC107]">PRO</span> · TV
             </p>
             <p className="text-[10px] font-bold uppercase tracking-widest text-[#FFC107] flex items-center gap-1">
               <Moon className="w-3 h-3" />
@@ -587,8 +598,11 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
         </div>
       </div>
 
-      {/* Main Active Slide Content (Only 1 slide rendered at a time) */}
-      <div className="relative flex-1 flex items-center justify-center px-4 sm:px-10 py-4 overflow-hidden">
+      {/* Main Active Slide Content (Only 1 slide rendered at a time — toucher interagit avec les contrôles sans quitter) */}
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative flex-1 flex items-center justify-center px-4 sm:px-10 py-4 overflow-hidden"
+      >
         {currentSlide.kind === 'EXPERT' && (() => {
           const exp = currentSlide.expert;
           const photoSrc = getUsableMediaSrc(exp.avatarDataUrl) || getUsableMediaSrc(exp.photoUrl);
@@ -618,7 +632,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
               <div className="space-y-4 text-center md:text-left">
                 <div className="inline-flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-[#FFC107]">
                   <Sparkles className="w-4 h-4" />
-                  <span>EXPERT PRINCIPAL · NAYOpro</span>
+                  <span>EXPERT PRINCIPAL · NAYOPRO</span>
                 </div>
 
                 <h2 className="font-display font-black text-2xl sm:text-4xl text-white leading-tight">
@@ -681,57 +695,33 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
               return (
                 <>
                   {activeSlideVideoUrl ? (
-                    <>
-                      <video
-                        ref={standbyVideoRef}
-                        key={currentSlide.ad.id}
-                        src={activeSlideVideoUrl}
-                        poster={posterUrl}
-                        autoPlay
-                        muted={!sonTVActive}
-                        loop={slides.length <= 1}
-                        playsInline
-                        preload="auto"
-                        onEnded={() => {
-                          if (slides.length > 1) {
-                            stopAllStandbyMedia();
-                            setSlideIndex((prev) => (prev + 1) % Math.max(1, slides.length));
-                          }
-                        }}
-                        onPlay={(e) => notifyVideoWillPlay(e.currentTarget)}
-                        onPause={(e) => clearActiveVideoIfMatches(e.currentTarget)}
-                        onError={() => {
-                          setBrokenVideoUrls((prev) =>
-                            prev[activeSlideVideoUrl] ? prev : { ...prev, [activeSlideVideoUrl]: true }
-                          );
-                        }}
-                        className="w-full h-full object-contain bg-black"
-                      />
-                      <button
-                        type="button"
-                        aria-label={sonTVActive ? 'Son activé' : 'Son coupé'}
-                        onTouchStart={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          const vid = standbyVideoRef.current;
-                          if (sonTVActive) {
-                            setSonTVActive(false);
-                            if (vid) vid.muted = true;
-                          } else {
-                            setSonTVActive(true);
-                            if (vid) {
-                              vid.muted = false;
-                              notifyVideoWillPlay(vid);
-                              vid.play().catch(() => {});
-                            }
-                          }
-                        }}
-                        className="w-[34px] h-[34px] rounded-full bg-black/45 hover:bg-black/65 absolute bottom-2 right-2 z-30 text-[16px] leading-none flex items-center justify-center border-0 p-0 cursor-pointer"
-                      >
-                        {sonTVActive ? '🔊' : '🔇'}
-                      </button>
-                    </>
+                    <NetflixVideoPlayer
+                      src={activeSlideVideoUrl}
+                      poster={posterUrl}
+                      muted={!sonTVActive}
+                      onToggleMute={() => setSonTVActive((prev) => !prev)}
+                      canSwitchMedia={slides.length > 1}
+                      isFirstMedia={safeSlideIndex === 0}
+                      loopVideo={slides.length <= 1}
+                      onPlayingChange={(playing) => setIsTvVideoPaused(!playing)}
+                      onScrubbingChange={(seeking) => setIsTvVideoScrubbing(seeking)}
+                      onPrev={goTvPrev}
+                      onNext={goTvNext}
+                      onEnded={() => {
+                        if (slides.length > 1) {
+                          goTvNext();
+                        }
+                      }}
+                      onError={() => {
+                        setBrokenVideoUrls((prev) =>
+                          prev[activeSlideVideoUrl] ? prev : { ...prev, [activeSlideVideoUrl]: true }
+                        );
+                      }}
+                      externalVideoRef={standbyVideoRef}
+                      initialShowControls={true}
+                      className="relative w-full h-full bg-black flex items-center justify-center overflow-hidden select-none"
+                      videoClassName="w-full h-full object-contain bg-black"
+                    />
                   ) : activePhotoSrc && activePhotoSrc !== DEFAULT_NAYO_AD_IMAGE ? (
                     <>
                       <img
@@ -785,12 +775,12 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
                   )}
 
                   <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-transparent pointer-events-none" />
-                  <div className="absolute bottom-5 left-5 right-14 z-20 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                  <div className="absolute bottom-14 sm:bottom-16 left-5 right-5 z-20 flex flex-col sm:flex-row sm:items-end justify-between gap-3 pointer-events-none">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[#FFC107] text-[#071A3E] text-[11px] font-black uppercase">
                           <Megaphone className="w-3.5 h-3.5" />
-                          {currentSlide.ad.nomSociete || currentSlide.ad.providerName || 'PANNEAU PUBLICITAIRE NAYOpro'}
+                          {currentSlide.ad.nomSociete || currentSlide.ad.providerName || 'PANNEAU PUBLICITAIRE NAYOPRO'}
                         </span>
                         {currentSlide.ad.priceLabel && (
                           <span className="px-2.5 py-1 rounded-xl bg-[#00C2A8] text-[#071A3E] text-[11px] font-black">
@@ -798,7 +788,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
                           </span>
                         )}
                         <span className="px-2.5 py-1 rounded-xl bg-black/50 text-white text-[11px] font-bold tabular-nums">
-                          👁️ {formatViewsCountFr(Math.max(currentSlide.ad.vues_totales || 0, localViewOffsets[currentSlide.ad.id] || 0))} vues
+                          👁️ {formatViewsCountFr(getAdExactViews(currentSlide.ad))} vues
                         </span>
                       </div>
                       <h2 className="font-display font-black text-xl sm:text-3xl text-white mt-2">
@@ -811,7 +801,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
                       )}
                     </div>
 
-                    <div className="shrink-0 flex flex-wrap items-center gap-2">
+                    <div className="shrink-0 flex flex-wrap items-center gap-2 pointer-events-auto">
                       {!activeSlideVideoUrl && hasAudio && currentSlide.audioUrl && (!sonTVActive || isPlayingThisAudio) && (
                         <button
                           type="button"
@@ -875,7 +865,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
                   Aucune publicité pour le moment
                 </h3>
                 <p className="text-sm text-slate-300 max-w-md">
-                  Publiez vos annonces photos ou vidéos sur le Panneau Publicitaire NAYOpro · {numbersText}
+                  Publiez vos annonces photos ou vidéos sur le Panneau Publicitaire NAYOPRO · {numbersText}
                 </p>
               </div>
             )}
@@ -888,7 +878,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
               <div className="flex items-center gap-2.5">
                 <ShieldCheck className="w-6 h-6 text-[#00C2A8]" />
                 <h2 className="font-display font-black text-xl sm:text-3xl text-white">
-                  PARTENAIRES NAYOpro
+                  PARTENAIRES NAYOPRO
                 </h2>
               </div>
               <span className="text-xs font-black text-[#FFC107] bg-white/10 px-3 py-1 rounded-xl">
@@ -935,7 +925,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
               <div className="rounded-2xl bg-white/10 border border-white/15 p-6 text-center space-y-2">
                 <Building2 className="w-10 h-10 text-[#FFC107] mx-auto" />
                 <p className="font-display font-black text-lg text-white">
-                  Réseau Officiel des Partenaires NAYOpro RDC
+                  Réseau Officiel des Partenaires NAYOPRO RDC
                 </p>
                 <p className="text-xs text-slate-300">
                   Entreprises, fournisseurs de matériaux et institutions partenaires sur les 26 provinces.
@@ -952,9 +942,11 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
                 <Sparkles className="w-4 h-4" />
                 ABONNEMENTS OFFICIELS EN FRANCS CONGOLAIS (CDF)
               </span>
-              <span className="text-xs font-bold text-[#00C2A8]">
-                Inscription gratuite - Abonnement payant à partir de Janvier
-              </span>
+              {globalMessage?.enabled !== false && (
+                <span className="text-xs font-bold text-[#00C2A8]">
+                  {globalMessage?.subtitle || 'Inscription gratuite - Abonnement payant à partir de Janvier'}
+                </span>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
@@ -1002,16 +994,25 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
       <div className="relative z-20 px-4 sm:px-8 pb-5 pt-2 flex flex-col items-center gap-2 bg-gradient-to-t from-black/80 to-transparent">
         <div className="flex items-center gap-2">
           {slides.map((s, idx) => (
-            <span
+            <button
               key={s.id}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                stopAllStandbyMedia();
+                setIsTvVideoPaused(false);
+                setIsTvVideoScrubbing(false);
+                setSlideIndex(idx);
+              }}
+              aria-label={`Diapositive ${idx + 1}`}
               className={`h-2 rounded-full transition-all ${
-                idx === slideIndex % slides.length ? 'w-8 bg-[#FFC107]' : 'w-2 bg-white/35'
+                idx === safeSlideIndex ? 'w-8 bg-[#FFC107]' : 'w-2 bg-white/35 hover:bg-white/60'
               }`}
             />
           ))}
         </div>
         <p className="text-[11px] font-bold text-slate-300 text-center">
-          VEILLE NAYOpro · 10 secondes par écran · Touchez n&apos;importe où pour reprendre
+          VEILLE NAYOPRO · Touchez la vidéo pour les contrôles · Glissez gauche/droite pour changer de pub
         </p>
       </div>
     </div>

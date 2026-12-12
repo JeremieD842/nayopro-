@@ -99,7 +99,7 @@ export const AdminSecurityBansPanel: React.FC<AdminSecurityBansPanelProps> = ({ 
     try {
       const res = await api.adminCreateBackup(backupLabel.trim() || undefined);
       setBackupLabel('');
-      setFeedback(`Sauvegarde créée (${res.backup.label}).`);
+      setFeedback(`Sauvegarde créée (${res.backup?.label || 'Export JSON'}).`);
       await loadSecurity();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Erreur création sauvegarde.');
@@ -114,7 +114,7 @@ export const AdminSecurityBansPanel: React.FC<AdminSecurityBansPanelProps> = ({ 
     setFeedback(null);
     try {
       const res = await api.adminRestoreBackup(id);
-      setFeedback(`Sauvegarde restaurée (${res.restoredLabel}).`);
+      setFeedback(`Sauvegarde restaurée (${res.restoredLabel || 'OK'}).`);
       await loadSecurity();
       onDataChanged?.();
     } catch (err) {

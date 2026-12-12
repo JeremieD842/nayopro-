@@ -214,7 +214,7 @@ export function formatDurationLabel(minutes: number): string {
   return m > 0 ? `${h}h ${m} min` : `${h}h`;
 }
 
-// Itinéraire interne dans la carte Leaflet (sans jamais quitter NAYOpro)
+// Itinéraire interne dans la carte Leaflet (sans jamais quitter NAYOPRO)
 export async function fetchInAppRoute(from: GeoPoint, to: GeoPoint): Promise<RouteResult> {
   const fallbackKm = Math.max(0.15, haversineDistanceKm(from, to));
   const fallback: RouteResult = {

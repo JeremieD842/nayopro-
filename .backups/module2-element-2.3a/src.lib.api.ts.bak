@@ -1,0 +1,1488 @@
+import { BRAND_INFO } from '../data/kinshasaData.ts';
+import type {
+  AdComment,
+  AdCommentReply,
+  AdMediaItem,
+  AdMediaType,
+  AdPlanDays,
+  AdPosition,
+  AdminDailySeriesPoint,
+  AdminLogEntry,
+  AdminSecurityAlerts,
+  AssistantMetrics,
+  BillboardAd,
+  BlockedAttemptRecord,
+  CallTraceEntry,
+  CategoryPriceMatrix,
+  ConversationMessage,
+  ConversationThread,
+  CvActivityLog,
+  DailyNayoReport,
+  DepartmentItem,
+  EspacePost,
+  EspacePostType,
+  ExchangeRates,
+  ExpertProfile,
+  FounderDurationKey,
+  InvoiceRecord,
+  JobApplication,
+  JobOffer,
+  MachineryItem,
+  MachineryRental,
+  MachineryStatus,
+  MarketingPoster,
+  MaterialItem,
+  MaterialOrder,
+  MaterialOrderStatus,
+  PartnerItem,
+  PartnerPricingPlan,
+  PartnerStatus,
+  PaymentNumberEntry,
+  PlatformStats,
+  PortfolioEntry,
+  PosterFormat,
+  PosterTemplate,
+  ProblemRequest,
+  QuoteRequest,
+  RegistrationDraft,
+  ReportItem,
+  Review,
+  SiteSettings,
+  SosAlert,
+  SubscriptionConfig,
+  SubscriptionPayment,
+  TraceabilityEntry,
+  UrgentBroadcast,
+  UserAccount,
+  WaitingDemand,
+  ReclamationRecord,
+  PaiementRecu,
+  BillboardZonePricing,
+} from '../types.ts';
+
+// Jeton conservé uniquement en mémoire React/JS (jamais dans localStorage ou sessionStorage)
+let memoryAuthToken: string | null = null;
+
+export function setAuthToken(token: string | null): void {
+  memoryAuthToken = token;
+}
+
+export function getAuthToken(): string | null {
+  return memoryAuthToken;
+}
+
+export function formatCdf(amount: number): string {
+  return `${amount.toLocaleString('fr-FR')} CDF`;
+}
+
+export function buildWhatsAppLink(message: string, phoneRaw: string = BRAND_INFO.phoneRaw): string {
+  const digits = phoneRaw.replace(/[^\d]/g, '') || BRAND_INFO.phoneRaw;
+  return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+}
+
+export function getContactGoUrl(
+  kind: 'provider' | 'material' | 'espace' | 'ad',
+  id: string,
+  channel: 'whatsapp' | 'tel' = 'whatsapp',
+  text?: string,
+  sourceBlock?: string
+): string {
+  const qs = new URLSearchParams();
+  qs.set('channel', channel);
+  if (text) qs.set('text', text);
+  if (sourceBlock) qs.set('sourceBlock', sourceBlock);
+  return `/api/contact/go/${encodeURIComponent(kind)}/${encodeURIComponent(id)}?${qs.toString()}`;
+}
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers || {});
+  if (!headers.has('Content-Type') && options.body) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (memoryAuthToken) {
+    headers.set('Authorization', `Bearer ${memoryAuthToken}`);
+  }
+
+  const res = await fetch(path, { ...options, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error((data as { error?: string }).error || `Erreur serveur (${res.status})`);
+  }
+  return data as T;
+}
+
+export interface PublicBootstrapResponse {
+  departments: DepartmentItem[];
+  providers: ExpertProfile[];
+  materials: MaterialItem[];
+  machineryFleet?: MachineryItem[];
+  jobs: JobOffer[];
+  reviews: Review[];
+  billboardAds: BillboardAd[];
+  espacePosts: EspacePost[];
+  partners?: PartnerItem[];
+  subscriptionConfig: SubscriptionConfig;
+  siteSettings?: SiteSettings;
+  exchangeRates: ExchangeRates;
+  adZonePricing?: BillboardZonePricing;
+}
+
+export interface AuthResponse {
+  token: string;
+  user: UserAccount;
+  provider: ExpertProfile | null;
+  requires2fa?: boolean;
+  challengeId?: string;
+  maskedEmail?: string;
+  emailSent?: boolean;
+  devCodePreview?: string;
+  message?: string;
+}
+
+export interface SmartSearchItem {
+  provider: ExpertProfile;
+  distanceKm: number;
+  etaMinutes: number;
+  sameCommune: boolean;
+  effProvince: string;
+  effCommune: string;
+}
+
+export interface SmartSearchResponse {
+  level1: SmartSearchItem[];
+  level2: SmartSearchItem[];
+  level3: SmartSearchItem[];
+  neighborsChecked: string[];
+  totalFound: number;
+}
+
+export interface PartnerExpiryAlert {
+  partnerId: string;
+  name: string;
+  daysRemaining: number;
+  contractEndDate: string;
+  message: string;
+}
+
+export interface MachineryExpiryAlert {
+  rentalId: string;
+  rentalNumber: string;
+  machineryName: string;
+  clientName: string;
+  endDate: string;
+  message: string;
+}
+
+export interface AdminOverviewResponse {
+  stats: PlatformStats;
+  dailySeries?: AdminDailySeriesPoint[];
+  securityAlerts: AdminSecurityAlerts;
+  providers: ExpertProfile[];
+  materials: MaterialItem[];
+  materialOrders?: MaterialOrder[];
+  machineryFleet?: MachineryItem[];
+  machineryRentals?: MachineryRental[];
+  marketingPosters?: MarketingPoster[];
+  partnerExpiryAlerts?: PartnerExpiryAlert[];
+  machineryExpiryAlerts?: MachineryExpiryAlert[];
+  payments: SubscriptionPayment[];
+  blockedAttempts?: BlockedAttemptRecord[];
+  paymentNumbers?: PaymentNumberEntry[];
+  quotes?: QuoteRequest[];
+  jobs: JobOffer[];
+  applications: JobApplication[];
+  departments: DepartmentItem[];
+  reports: ReportItem[];
+  reviews: Review[];
+  users: UserAccount[];
+  logs: AdminLogEntry[];
+  billboardAds: BillboardAd[];
+  partners?: PartnerItem[];
+  problemRequests?: ProblemRequest[];
+  registrationDrafts?: RegistrationDraft[];
+  blockedPhones?: string[];
+  adminEmail?: string;
+  pinConfigured?: boolean;
+  conversations: ConversationThread[];
+  invoices: InvoiceRecord[];
+  espacePosts: EspacePost[];
+  waitingDemands: WaitingDemand[];
+  urgentBroadcasts: UrgentBroadcast[];
+  traceabilityJournal: TraceabilityEntry[];
+  sosAlerts: SosAlert[];
+  cvLogs: CvActivityLog[];
+  callLogs?: CallTraceEntry[];
+  assistantMetrics: AssistantMetrics;
+  subscriptionConfig: SubscriptionConfig;
+  siteSettings?: SiteSettings;
+  exchangeRates: ExchangeRates;
+  reclamations?: ReclamationRecord[];
+  paiementsRecus?: PaiementRecu[];
+  adZonePricing?: BillboardZonePricing;
+}
+
+export interface AdminMemberDossierResponse {
+  user: UserAccount;
+  provider: ExpertProfile | null;
+  quotes: QuoteRequest[];
+  invoices: InvoiceRecord[];
+  conversations: ConversationThread[];
+  ads: BillboardAd[];
+  reviews: Review[];
+  traceability: TraceabilityEntry[];
+}
+
+export interface AdImpactItem {
+  adId: string;
+  title: string;
+  imageUrl?: string;
+  photoUrl?: string;
+  publieurNom?: string;
+  dateDebut?: string;
+  dateFin?: string;
+  zone_secrete?: string;
+  province_secrete?: string;
+  pays_secret?: string;
+  ville_secrete?: string;
+  parProvince?: Record<string, number>;
+  parPays?: Record<string, number>;
+  vues_totales: number;
+  vues_aujourdhui: number;
+  vues_hier: number;
+  vues_semaine: number;
+  clics_totaux: number;
+  contacts_whatsapp: number;
+  contacts_appel: number;
+  contacts_message: number;
+  verdict?: 'BON' | 'MOYEN' | 'FAIBLE';
+  viewsByProvince?: Record<string, number>;
+  viewsByCity?: Record<string, number>;
+  viewsByCountry?: Record<string, number>;
+  archived?: boolean;
+  purgeAt?: string;
+  history?: Array<{ date: string; views: number; clicks: number }>;
+}
+
+export interface BillboardImpactResponse {
+  adsImpact: AdImpactItem[];
+  viewsByProvince?: Record<string, number>;
+  viewsByCity?: Record<string, number>;
+  viewsByCountry?: Record<string, number>;
+  viewsByZone?: Record<string, number>;
+  dailyCurve?: Array<{ date: string; label?: string; vues: number; count?: number }>;
+  archives?: Array<{ id?: string; adId: string; title: string; vues_totales?: number; purgeAt: string; [k: string]: any }>;
+  hourlyDistribution?: Record<string, number>;
+  insights?: Array<{ id?: string; title?: string; message?: string } | string>;
+  topCities?: Array<{ ville?: string; city?: string; vues?: number; count?: number }>;
+  topCityAlert?: string;
+  totalViews?: number;
+}
+
+export const api = {
+  getBootstrap: () => request<PublicBootstrapResponse>('/api/public/bootstrap'),
+  trackProviderView: (id: string) => request<{ viewsCount: number }>(`/api/providers/${id}/view`, { method: 'POST' }),
+  logCall: (payload: {
+    providerId?: string;
+    targetName?: string;
+    targetMatricule?: string;
+    service?: string;
+    sourceBlock?: string;
+    callerName?: string;
+  }) => request<{ ok: boolean; call: CallTraceEntry }>('/api/calls/log', { method: 'POST', body: JSON.stringify(payload) }),
+  trackAssistMode: (payload: { event: 'voice_search' | 'photo_search' | 'voice_register' | 'ux_feedback'; note?: string }) =>
+    request<{ ok: boolean; assistantMetrics: AssistantMetrics }>('/api/analytics/assist-mode', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getAdminStatus: () => request<{ configured: boolean; envOverride: boolean; pinConfigured?: boolean }>('/api/auth/admin-status'),
+  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  getMe: () => request<{ user: UserAccount; provider: ExpertProfile | null }>('/api/auth/me'),
+
+  sendWhatsappOtp: (phone: string, mode: 'register' | 'forgot' = 'register') =>
+    request<{ ok: boolean; normalizedPhone: string; expiresInSec: number; sandboxCode?: string; message: string }>(
+      '/api/auth/whatsapp-send-code',
+      { method: 'POST', body: JSON.stringify({ phone, mode }) }
+    ),
+  verifyWhatsappOtp: (phone: string, code: string, _mode?: 'register' | 'forgot') =>
+    request<{ ok: boolean; verificationToken: string; normalizedPhone: string }>('/api/auth/whatsapp-verify-code', {
+      method: 'POST',
+      body: JSON.stringify({ phone, code }),
+    }),
+  saveRegistrationDraft: (payload: {
+    name?: string;
+    phone?: string;
+    province?: string;
+    commune?: string;
+    accountChoice?: string;
+    profession?: string;
+    stepLabel?: string;
+  }) => request<{ ok: boolean }>('/api/auth/registration-draft', { method: 'POST', body: JSON.stringify(payload) }),
+  register: (payload: Record<string, unknown>) =>
+    request<AuthResponse>('/api/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
+  codeLogin: (identifier: string, secretCode: string) =>
+    request<AuthResponse>('/api/auth/code-login', { method: 'POST', body: JSON.stringify({ identifier, matricule: identifier, secretCode }) }),
+  forgotSecretCode: (phone: string, verificationToken?: string, newSecretCode?: string) =>
+    request<{ ok: boolean; matricule: string; newSecretCode?: string; message: string }>(
+      '/api/auth/forgot-secret-code',
+      { method: 'POST', body: JSON.stringify({ phone, verificationToken, newSecretCode }) }
+    ),
+
+  locationPing: (payload: { currentProvince?: string; currentCommune?: string; gpsLat?: number; gpsLng?: number }) =>
+    request<{ user: UserAccount; provider: ExpertProfile | null }>('/api/location/ping', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  setDispo: (payload: {
+    dispoNow: boolean;
+    currentProvince?: string;
+    currentCommune?: string;
+    dispoMetier?: string;
+    duration?: '1h' | '3h' | 'today';
+    canTravel?: boolean;
+    deliveryToday?: boolean;
+    stockCommune?: string;
+    stockQuantityLabel?: string;
+  }) =>
+    request<{ provider: ExpertProfile }>('/api/provider/dispo', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  smartSearch: (params: {
+    q?: string;
+    province?: string;
+    commune?: string;
+    category?: string;
+    type?: string;
+    userLat?: number;
+    userLng?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params.q) qs.set('q', params.q);
+    if (params.province) qs.set('province', params.province);
+    if (params.commune) qs.set('commune', params.commune);
+    if (params.category) qs.set('category', params.category);
+    if (params.type) qs.set('type', params.type);
+    if (params.userLat != null) qs.set('userLat', String(params.userLat));
+    if (params.userLng != null) qs.set('userLng', String(params.userLng));
+    return request<SmartSearchResponse>(`/api/search/smart?${qs.toString()}`);
+  },
+
+  clientUpgrade: (payload: Record<string, unknown>) =>
+    request<AuthResponse>('/api/client/upgrade', { method: 'POST', body: JSON.stringify(payload) }),
+  registerJobApplicant: () =>
+    request<{ user: UserAccount; jobMatricule: string; jobStatus: 'EN ATTENTE' | 'ACTIF' }>(
+      '/api/client/job-applicant',
+      { method: 'POST' }
+    ),
+  updateClientProfile: (payload: Record<string, unknown>) =>
+    request<{ user: UserAccount }>('/api/client/profile', { method: 'PATCH', body: JSON.stringify(payload) }),
+  login: (identifier: string, password: string) =>
+    request<AuthResponse>('/api/auth/login', { method: 'POST', body: JSON.stringify({ identifier, password }) }),
+  demoSession: (
+    persona: 'CLIENT' | 'EXPERT_PENDING' | 'ENTREPRISE_PENDING' | 'PRESTATAIRE' | 'VENDEUR' | 'ENTREPRISE'
+  ) => request<AuthResponse>('/api/auth/demo-session', { method: 'POST', body: JSON.stringify({ persona }) }),
+  adminClaim: (password: string) =>
+    request<AuthResponse>('/api/auth/admin-claim', { method: 'POST', body: JSON.stringify({ password }) }),
+  adminLogin: (email: string, password: string, pin: string) =>
+    request<AuthResponse>('/api/auth/admin-login', { method: 'POST', body: JSON.stringify({ email, password, pin }) }),
+  adminForgotPassword: (email: string) =>
+    request<{ ok: boolean; emailSent: boolean; message: string }>('/api/auth/admin-forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+  adminResetPassword: (token: string, newPassword: string) =>
+    request<AuthResponse>('/api/auth/admin-reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ token, newPassword }),
+    }),
+  adminChangePassword: (currentPassword: string, newPassword: string) =>
+    request<{ ok: boolean; message: string }>('/api/admin/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+  adminUpdateCredentials: (payload: { currentPassword: string; newEmail?: string; newPassword?: string; newPin?: string }) =>
+    request<{ ok: boolean; adminEmail: string; pinConfigured: boolean; logs: AdminLogEntry[]; message: string }>(
+      '/api/admin/credentials',
+      { method: 'PATCH', body: JSON.stringify(payload) }
+    ),
+
+  getMyOrders: () =>
+    request<{
+      quotes: QuoteRequest[];
+      materialOrders: MaterialOrder[];
+      applications: JobApplication[];
+      invoices: InvoiceRecord[];
+      demands: WaitingDemand[];
+    }>('/api/my/orders'),
+  createQuote: (payload: Record<string, unknown>) =>
+    request<{ quote: QuoteRequest; dispatchedQuotes?: QuoteRequest[]; quoteGroupId?: string }>('/api/quotes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  respondToQuote: (
+    quoteId: string,
+    payload: { description: string; quantity?: number; unitPriceCdf?: number; totalCdf?: number; estimatedDate?: string }
+  ) =>
+    request<{ quote: QuoteRequest }>(`/api/quotes/${encodeURIComponent(quoteId)}/respond`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  clientQuoteDecision: (
+    quoteId: string,
+    payload: { decision: 'ACCEPTER' | 'REFUSER' | 'NEGOCIER'; negotiationNote?: string; paymentMethod?: string }
+  ) =>
+    request<{ quote: QuoteRequest; invoice: InvoiceRecord | null }>(
+      `/api/quotes/${encodeURIComponent(quoteId)}/client-decision`,
+      { method: 'PATCH', body: JSON.stringify(payload) }
+    ),
+
+  getMyInvoices: () => request<{ invoices: InvoiceRecord[] }>('/api/my/invoices'),
+  createInvoice: (payload: Record<string, unknown>) =>
+    request<{ invoice: InvoiceRecord }>('/api/invoices', { method: 'POST', body: JSON.stringify(payload) }),
+  disputeInvoice: (invoiceId: string, reason: string) =>
+    request<{ invoice: InvoiceRecord; report: ReportItem }>(`/api/invoices/${encodeURIComponent(invoiceId)}/dispute`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+
+  createDemand: (payload: {
+    query: string;
+    service?: string;
+    province?: string;
+    commune?: string;
+    userName?: string;
+    userPhone?: string;
+    urgent?: boolean;
+  }) =>
+    request<{ demand: WaitingDemand; broadcast: UrgentBroadcast; pingedCount: number }>('/api/demands', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  respondToDemand: (demandId: string, answer: 'OUI' | 'NON') =>
+    request<{ demand: WaitingDemand; broadcast: UrgentBroadcast }>(`/api/demands/${encodeURIComponent(demandId)}/respond`, {
+      method: 'POST',
+      body: JSON.stringify({ answer }),
+    }),
+
+  createMaterialOrder: (payload: Record<string, unknown>) =>
+    request<{ order: MaterialOrder }>('/api/material-orders', { method: 'POST', body: JSON.stringify(payload) }),
+  requestMachineryRent: (
+    machineryId: string,
+    payload: { startDate: string; endDate: string; clientName?: string; clientPhone: string; province?: string; commune?: string; notes?: string }
+  ) =>
+    request<{ rental: MachineryRental; machinery: MachineryItem }>(`/api/machinery/${encodeURIComponent(machineryId)}/request-rent`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  createReview: (payload: { providerId: string; rating: number; comment: string }) =>
+    request<{ review: Review; provider: ExpertProfile }>('/api/reviews', { method: 'POST', body: JSON.stringify(payload) }),
+  createReport: (payload: {
+    targetType: 'review' | 'provider' | 'conversation' | 'user' | 'espace' | 'invoice' | 'ad';
+    targetId: string;
+    providerId?: string;
+    conversationId?: string;
+    reportedUserId?: string;
+    reason: string;
+  }) => request<{ report: ReportItem; autoPaused?: boolean }>('/api/reports', { method: 'POST', body: JSON.stringify(payload) }),
+  createProblemRequest: (payload: {
+    photosDataUrls: string[];
+    description: string;
+    departmentId: string;
+    province?: string;
+    commune: string;
+    whatsapp: string;
+    clientName?: string;
+    conditionsAccepted: boolean;
+  }) => request<{ problemRequest: ProblemRequest; message: string }>('/api/problem-requests', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  }),
+
+  getConversations: () => request<{ conversations: ConversationThread[] }>('/api/conversations'),
+  startConversation: (payload: {
+    partnerProviderId?: string;
+    partnerUserId?: string;
+    subject?: string;
+    contextType?: 'EXPERT' | 'VENDEUR' | 'ENTREPRISE' | 'MARCHE' | 'EMPLOI';
+    initialMessage?: string;
+  }) => request<{ conversation: ConversationThread }>('/api/conversations', { method: 'POST', body: JSON.stringify(payload) }),
+  sendConversationMessage: (conversationId: string, text: string) =>
+    request<{ conversation: ConversationThread; message: ConversationMessage }>(
+      `/api/conversations/${encodeURIComponent(conversationId)}/messages`,
+      { method: 'POST', body: JSON.stringify({ text }) }
+    ),
+
+  getProviderDashboard: () =>
+    request<{
+      provider: ExpertProfile;
+      quotes: QuoteRequest[];
+      reviews: Review[];
+      payments: SubscriptionPayment[];
+      jobs: JobOffer[];
+      applications: JobApplication[];
+      products: MaterialItem[];
+      ads: BillboardAd[];
+      invoices?: InvoiceRecord[];
+      urgentDemands?: WaitingDemand[];
+      subscriptionConfig: SubscriptionConfig;
+      exchangeRates: ExchangeRates;
+    }>('/api/provider/dashboard'),
+  createSellerProduct: (payload: Record<string, unknown>) =>
+    request<{ material: MaterialItem }>('/api/seller/products', { method: 'POST', body: JSON.stringify(payload) }),
+  updateSellerProduct: (id: string, payload: Record<string, unknown>) =>
+    request<{ material: MaterialItem }>(`/api/seller/products/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteSellerProduct: (id: string) =>
+    request<{ ok: boolean }>(`/api/seller/products/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  submitLevel2Verification: (payload: {
+    workPhotos?: string[];
+    idDocumentDataUrl?: string;
+    verificationVideoDataUrl?: string;
+    regulatedCertDataUrl?: string;
+    vehicleDocsDataUrl?: string;
+  }) =>
+    request<{ provider: ExpertProfile; message: string }>('/api/provider/level2-verify', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  confirmQuotePayment: (quoteId: string, payload: { paymentMethod?: string; afterPhotos?: string[] }) =>
+    request<{ quote: QuoteRequest; invoice: InvoiceRecord }>(`/api/provider/quotes/${encodeURIComponent(quoteId)}/confirm-payment`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  submitAdRequest: (payload: Record<string, unknown>) =>
+    request<{ ad: BillboardAd; message: string }>('/api/provider/ads', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateAvailability: (availability: 'Disponible' | 'Occupé') =>
+    request<{ provider: ExpertProfile }>('/api/provider/availability', {
+      method: 'PATCH',
+      body: JSON.stringify({ availability }),
+    }),
+  updateProviderProfile: (payload: Record<string, unknown>) =>
+    request<{ provider: ExpertProfile }>('/api/provider/profile', { method: 'PATCH', body: JSON.stringify(payload) }),
+  updateQuoteStatus: (id: string, status: 'Acceptée' | 'Terminée' | 'Refusée', revenueCdf?: number) =>
+    request<{ quote: QuoteRequest; provider: ExpertProfile }>(`/api/provider/quotes/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, revenueCdf }),
+    }),
+  submitSubscriptionProof: (payload: Record<string, unknown>) =>
+    request<{ payment: SubscriptionPayment; provider: ExpertProfile; message: string; checkSummary?: unknown }>('/api/provider/subscription-proof', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  analyzeSubscriptionCapture: (payload: Record<string, any>) =>
+    request<any>('/api/subscriptions/analyze-capture', { method: 'POST', body: JSON.stringify(payload) }),
+  adminSaveReclamation: (payload: any) =>
+    request<any>('/api/admin/reclamations', { method: 'POST', body: JSON.stringify(payload) }),
+  adminAddPaiementRecu: (payload: any) =>
+    request<any>('/api/admin/paiements-recus', { method: 'POST', body: JSON.stringify(payload) }),
+  adminSearchReclamation: (q: string) =>
+    request<any>(`/api/admin/reclamations/search?q=${encodeURIComponent(q)}`),
+  reportFraudAttempt: (payload: {
+    transactionRef?: string;
+    fraudReason: string;
+    reasonMessage: string;
+    operator?: string;
+    amountCdf?: number;
+    rawProofDataUrl?: string;
+  }) =>
+    request<{ ok: boolean; blocked: boolean; message: string }>('/api/provider/report-fraud', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  createJob: (payload: Record<string, unknown>) =>
+    request<{ job: JobOffer; message: string }>('/api/jobs', { method: 'POST', body: JSON.stringify(payload) }),
+  applyToJob: (jobId: string, payload: Record<string, unknown>) =>
+    request<{ application: JobApplication; user: UserAccount; jobMatricule: string; message: string }>(
+      `/api/jobs/${jobId}/apply`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  logCvActivity: (applicationId: string, action: 'CONSULTÉ' | 'CONTACTÉ') =>
+    request<{ ok: boolean; log: CvActivityLog }>(`/api/applications/${encodeURIComponent(applicationId)}/cv-log`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    }),
+  updateApplicationStatus: (id: string, status: 'Acceptée' | 'Refusée') =>
+    request<{ application: JobApplication }>(`/api/company/applications/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
+
+  getEspacePosts: () => request<{ posts: EspacePost[] }>('/api/espace'),
+  createEspacePost: (payload: {
+    type: EspacePostType;
+    title: string;
+    description: string;
+    province?: string;
+    commune?: string;
+    quartier?: string;
+    priceCdf?: number | null;
+    quantityLabel?: string;
+    deliveryToday?: boolean;
+    photoDataUrl?: string;
+  }) => request<{ post: EspacePost }>('/api/espace', { method: 'POST', body: JSON.stringify(payload) }),
+  likeEspacePost: (id: string) =>
+    request<{ post: EspacePost }>(`/api/espace/${encodeURIComponent(id)}/like`, { method: 'POST' }),
+  commentEspacePost: (id: string, text: string) =>
+    request<{ post: EspacePost }>(`/api/espace/${encodeURIComponent(id)}/comment`, {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }),
+  reportEspacePost: (id: string, reason: string) =>
+    request<{ post: EspacePost; report: ReportItem }>(`/api/espace/${encodeURIComponent(id)}/report`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+
+  queryAssistant: (payload: {
+    message: string;
+    province?: string;
+    commune?: string;
+    savePendingDemand?: boolean;
+    userName?: string;
+    userPhone?: string;
+  }) =>
+    request<{
+      reply: string;
+      detectedKeyword: string;
+      detectedCommune: string;
+      detectedProvince: string;
+      providers: Array<{ provider: ExpertProfile; distanceKm: number; etaMinutes: number }>;
+      materials?: MaterialItem[];
+      machinery?: MachineryItem[];
+      jobs: JobOffer[];
+      createdDemand: WaitingDemand | null;
+      founderWhatsapp?: string;
+      canContactFounder?: boolean;
+      unknownFallback?: boolean;
+    }>('/api/assistant/query', { method: 'POST', body: JSON.stringify(payload) }),
+
+  triggerSos: (payload: {
+    reason: string;
+    gpsLat?: number | null;
+    gpsLng?: number | null;
+    avenue?: string;
+    parcelNumber?: string;
+    counterpartName?: string;
+    counterpartMatricule?: string;
+    counterpartPhone?: string;
+    service?: string;
+    quoteOrInvoiceRef?: string;
+    conversationId?: string;
+  }) =>
+    request<{ alert: SosAlert; whatsappShareText: string }>('/api/sos', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getPortfolio: () => request<{ entries: PortfolioEntry[] }>('/api/portfolio'),
+  addPortfolioEntry: (payload: { kind: PortfolioEntry['kind']; title: string; detail: string; yearOrDuration: string }) =>
+    request<{ entry: PortfolioEntry }>('/api/portfolio', { method: 'POST', body: JSON.stringify(payload) }),
+  deletePortfolioEntry: (id: string) => request<{ ok: boolean }>(`/api/portfolio/${id}`, { method: 'DELETE' }),
+
+  getAdminOverview: () => request<AdminOverviewResponse>('/api/admin/overview'),
+  adminProviderAction: (id: string, action: 'ACTIVER' | 'PROLONGER' | 'SUSPENDRE' | 'DESACTIVER') =>
+    request<{ provider: ExpertProfile; stats: PlatformStats; logs: AdminLogEntry[]; payments: SubscriptionPayment[] }>(
+      `/api/admin/providers/${id}/action`,
+      { method: 'POST', body: JSON.stringify({ action }) }
+    ),
+  adminJobAction: (id: string, action: 'VALIDER' | 'REFUSER' | 'SUSPENDRE') =>
+    request<{ job: JobOffer; stats: PlatformStats; logs: AdminLogEntry[] }>(`/api/admin/jobs/${id}/action`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    }),
+  adminApplicantAction: (id: string, action: 'ACTIVER' | 'SUSPENDRE') =>
+    request<{
+      ok: boolean;
+      users: UserAccount[];
+      applications: JobApplication[];
+      stats: PlatformStats;
+      logs: AdminLogEntry[];
+    }>(`/api/admin/applicants/${encodeURIComponent(id)}/action`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    }),
+  likeAd: (id: string) =>
+    request<{ ad: BillboardAd; liked: boolean }>(`/api/ads/${encodeURIComponent(id)}/like`, { method: 'POST' }),
+  commentAd: (id: string, text: string) =>
+    request<{ ad: BillboardAd; comment: AdComment }>(`/api/ads/${encodeURIComponent(id)}/comment`, {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }),
+  replyAdComment: (adId: string, commentId: string, text: string) =>
+    request<{ ad: BillboardAd; reply: AdCommentReply }>(
+      `/api/ads/${encodeURIComponent(adId)}/comments/${encodeURIComponent(commentId)}/reply`,
+      { method: 'POST', body: JSON.stringify({ text }) }
+    ),
+  trackAd: (id: string, action: 'VIEW_PROFILE' | 'WHATSAPP' | 'CALL' | 'CLICK' | 'MESSAGE' | string) =>
+    request<{ ok: boolean }>(`/api/ads/${encodeURIComponent(id)}/track`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    }),
+  adminAdAction: (
+    id: string,
+    action: 'ACTIVER' | 'PAUSER' | 'TERMINER' | 'REFUSER' | 'SUSPENDRE' | 'PROLONGER' | 'TOGGLE_PIN'
+  ) =>
+    request<{ ad: BillboardAd; billboardAds?: BillboardAd[]; stats: PlatformStats; logs: AdminLogEntry[] }>(
+      `/api/admin/ads/${id}/action`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ action }),
+      }
+    ),
+  adminCreateAd: (payload: {
+    adType?: 'externe' | 'compte';
+    nomSociete?: string;
+    numeroWhatsapp?: string;
+    isFounderAd?: boolean;
+    targetUserId?: string;
+    title: string;
+    description?: string;
+    lien?: string;
+    imageUrl?: string;
+    imageUrls?: string[];
+    videoUrl?: string;
+    audioUrl?: string;
+    sonType?: BillboardAd['sonType'];
+    sonPretLabel?: BillboardAd['sonPretLabel'];
+    aExpiration?: boolean;
+    dureeNombre?: number;
+    dureeUnite?: BillboardAd['dureeUnite'];
+    datePublication?: string;
+    dateExpiration?: string;
+    mediaUrl?: string;
+    photoDataUrl?: string;
+    videoDataUrl?: string;
+    mediaItems?: AdMediaItem[];
+    mediaType?: AdMediaType;
+    videoDurationSec?: number;
+    position?: AdPosition;
+    priceLabel?: string;
+    startDate?: string;
+    endDate?: string;
+    whatsappLink?: string;
+    targetScope: 'RDC' | 'PROVINCE' | 'COMMUNE';
+    targetProvince?: string;
+    targetCommune?: string;
+    zone_secrete?: 'PROVINCE' | 'PAYS' | 'INTERNATIONAL';
+    province_secrete?: string;
+    pays_secret?: string;
+    ville_secrete?: string;
+    durationDays: AdPlanDays;
+    pinnedTop?: boolean;
+    targetBlock?: 'market' | 'experts' | 'companies' | 'jobs';
+    status?: 'ACTIVE' | 'EN PAUSE';
+  }) =>
+    request<{ ad: BillboardAd; billboardAds: BillboardAd[]; stats: PlatformStats; logs: AdminLogEntry[] }>(
+      '/api/admin/ads',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  adminModerateAdComment: (adId: string, commentId: string, action: 'pin' | 'unpin' | 'delete', blockAuthor = false) =>
+    request<{ ad: BillboardAd; billboardAds: BillboardAd[]; logs: AdminLogEntry[] }>(
+      `/api/admin/ads/${encodeURIComponent(adId)}/comments/${encodeURIComponent(commentId)}`,
+      { method: 'PATCH', body: JSON.stringify({ action, blockAuthor }) }
+    ),
+  adminUpdateAd: (id: string, payload: Record<string, unknown>) =>
+    request<{ ad: BillboardAd; billboardAds: BillboardAd[]; stats: PlatformStats; logs: AdminLogEntry[] }>(
+      `/api/admin/ads/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) }
+    ),
+  adminDeleteAd: (id: string) =>
+    request<{ ok: boolean; billboardAds: BillboardAd[]; stats: PlatformStats; logs: AdminLogEntry[] }>(
+      `/api/admin/ads/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+  adminUpdateSubConfig: (monthlyPriceCdf: number, durationDays: number) =>
+    request<{ subscriptionConfig: SubscriptionConfig; exchangeRates?: ExchangeRates; logs: AdminLogEntry[] }>(
+      '/api/admin/subscription-config',
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ monthlyPriceCdf, durationDays }),
+      }
+    ),
+  adminUpdatePricingAndRates: (payload: {
+    priceExpertCdf?: number;
+    priceVendeurCdf?: number;
+    priceFournisseurCdf?: number;
+    priceEntrepriseCdf?: number;
+    categoryPricing?: CategoryPriceMatrix;
+    mpesaNumber?: string;
+    mpesaName?: string;
+    freeUntilJanuary?: boolean;
+    durationDays?: number;
+    usdToCdf?: number;
+    eurToCdf?: number;
+  }) =>
+    request<{ subscriptionConfig: SubscriptionConfig; exchangeRates: ExchangeRates; logs: AdminLogEntry[] }>(
+      '/api/admin/subscription-config',
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    ),
+  adminUpdatePaymentNumbers: (paymentNumbers: PaymentNumberEntry[]) =>
+    request<{ paymentNumbers: PaymentNumberEntry[]; logs: AdminLogEntry[] }>('/api/admin/payment-numbers', {
+      method: 'PATCH',
+      body: JSON.stringify({ paymentNumbers }),
+    }),
+  adminVerifyReference: (reference: string) =>
+    request<{
+      exists: boolean;
+      blocked: boolean;
+      status?: string;
+      message: string;
+      payment?: SubscriptionPayment;
+      attempt?: BlockedAttemptRecord;
+      providerName?: string;
+      validatedAt?: string;
+      amountCdf?: number;
+      operator?: string;
+      categoryLabel?: string;
+    }>('/api/admin/verify-reference', {
+      method: 'POST',
+      body: JSON.stringify({ reference }),
+    }),
+  adminCreateAndActivateMember: (payload: {
+    name: string;
+    phone: string;
+    role?: 'PRESTATAIRE' | 'ENTREPRISE' | 'CLIENT';
+    accountCategory?: string;
+    profession?: string;
+    province?: string;
+    commune?: string;
+    categoryCode: 'A' | 'B' | 'C';
+    operator?: string;
+    amountCdf?: number;
+    transactionRef?: string;
+  }) =>
+    request<{
+      user: UserAccount;
+      provider: ExpertProfile;
+      payment: SubscriptionPayment;
+      payments: SubscriptionPayment[];
+      stats: PlatformStats;
+      logs: AdminLogEntry[];
+    }>('/api/admin/members/create-and-activate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  adminReviewBlockedAttempt: (id: string) =>
+    request<{ attempt: BlockedAttemptRecord; blockedAttempts: BlockedAttemptRecord[]; logs: AdminLogEntry[] }>(
+      `/api/admin/blocked-attempts/${encodeURIComponent(id)}/review`,
+      { method: 'PATCH' }
+    ),
+  adminPaymentDecision: (paymentId: string, decision: 'VALIDER' | 'REFUSER', reason?: string) =>
+    request<{
+      payment: SubscriptionPayment;
+      payments: SubscriptionPayment[];
+      provider: ExpertProfile | null;
+      stats: PlatformStats;
+      logs: AdminLogEntry[];
+    }>(`/api/admin/payments/${encodeURIComponent(paymentId)}/decision`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, reason }),
+    }),
+  adminUpdateExchangeRates: (usdToCdf: number, eurToCdf: number) =>
+    request<{ exchangeRates: ExchangeRates; stats: PlatformStats; logs: AdminLogEntry[] }>('/api/admin/exchange-rates', {
+      method: 'PATCH',
+      body: JSON.stringify({ usdToCdf, eurToCdf }),
+    }),
+  adminAddDepartment: (payload: {
+    name: string;
+    description: string;
+    services: string;
+    priority: boolean;
+    basePriceCdf?: number;
+    province?: string;
+    commune?: string;
+    photoDataUrl?: string;
+  }) =>
+    request<{ department: DepartmentItem; departments: DepartmentItem[]; logs: AdminLogEntry[] }>('/api/admin/departments', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  adminUpdateDepartment: (
+    id: string,
+    payload: {
+      name?: string;
+      description?: string;
+      services?: string;
+      priority?: boolean;
+      active?: boolean;
+      basePriceCdf?: number;
+      province?: string;
+      commune?: string;
+      photoDataUrl?: string;
+    }
+  ) =>
+    request<{ department: DepartmentItem; departments: DepartmentItem[]; logs: AdminLogEntry[] }>(
+      `/api/admin/departments/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) }
+    ),
+  adminToggleDepartment: (id: string) =>
+    request<{ department: DepartmentItem; departments: DepartmentItem[]; logs: AdminLogEntry[] }>(
+      `/api/admin/departments/${encodeURIComponent(id)}`,
+      { method: 'PATCH' }
+    ),
+  adminDeleteDepartment: (id: string) =>
+    request<{ ok: boolean; departments: DepartmentItem[]; logs: AdminLogEntry[] }>(
+      `/api/admin/departments/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+  adminResolveReport: (id: string, hideReview: boolean) =>
+    request<{ report: ReportItem; reports: ReportItem[]; reviews: Review[]; logs: AdminLogEntry[] }>(
+      `/api/admin/reports/${id}/resolve`,
+      { method: 'POST', body: JSON.stringify({ hideReview }) }
+    ),
+  adminToggleReview: (id: string) =>
+    request<{ review: Review; reviews: Review[]; logs: AdminLogEntry[] }>(`/api/admin/reviews/${id}/toggle`, {
+      method: 'PATCH',
+    }),
+  adminToggleUserSuspend: (id: string) =>
+    request<{ user: UserAccount; securityAlerts: AdminSecurityAlerts; stats: PlatformStats; logs: AdminLogEntry[] }>(
+      `/api/admin/users/${encodeURIComponent(id)}/suspend`,
+      { method: 'PATCH' }
+    ),
+  adminBlockUser: (id: string, action: 'BLOCK' | 'UNBLOCK', reason?: string) =>
+    request<{ user: UserAccount; securityAlerts: AdminSecurityAlerts; stats: PlatformStats; logs: AdminLogEntry[] }>(
+      `/api/admin/users/${encodeURIComponent(id)}/block`,
+      { method: 'POST', body: JSON.stringify({ action, reason }) }
+    ),
+  adminActivateUser: (id: string) =>
+    request<{ user: UserAccount; securityAlerts: AdminSecurityAlerts; stats: PlatformStats; logs: AdminLogEntry[] }>(
+      `/api/admin/users/${encodeURIComponent(id)}/activate`,
+      { method: 'POST' }
+    ),
+  adminDeleteUser: (id: string) =>
+    request<{ ok: boolean; securityAlerts: AdminSecurityAlerts; stats: PlatformStats; logs: AdminLogEntry[] }>(
+      `/api/admin/users/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+  adminDeleteConversation: (id: string) =>
+    request<{ ok: boolean; conversations: ConversationThread[]; securityAlerts: AdminSecurityAlerts; logs: AdminLogEntry[] }>(
+      `/api/admin/conversations/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+  adminModerateEspace: (id: string, action: 'pin' | 'unpin' | 'hide' | 'show' | 'delete') =>
+    request<{ ok: boolean; espacePosts: EspacePost[]; logs: AdminLogEntry[] }>(
+      `/api/admin/espace/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify({ action }) }
+    ),
+  adminUpdateSosStatus: (id: string, status: SosAlert['status']) =>
+    request<{ alert: SosAlert; sosAlerts: SosAlert[]; stats: PlatformStats; logs: AdminLogEntry[] }>(
+      `/api/admin/sos/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify({ status }) }
+    ),
+  adminUpdateDemandStatus: (id: string, action: 'En attente' | 'Prise en charge' | 'Résolue' | 'delete') =>
+    request<{ waitingDemands: WaitingDemand[]; stats: PlatformStats; logs: AdminLogEntry[] }>(
+      `/api/admin/demands/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify({ action }) }
+    ),
+  adminRunInactivityCleanup: () =>
+    request<{
+      result: { warned: number; cleaned: number };
+      users: UserAccount[];
+      traceabilityJournal: TraceabilityEntry[];
+      stats: PlatformStats;
+      logs: AdminLogEntry[];
+    }>('/api/admin/inactivity-cleanup', { method: 'POST' }),
+  adminDownloadTraceabilityHtml: async (): Promise<void> => {
+    const headers = new Headers();
+    if (memoryAuthToken) {
+      headers.set('Authorization', `Bearer ${memoryAuthToken}`);
+    }
+    const res = await fetch('/api/admin/traceability/export?format=html', { headers });
+    if (!res.ok) throw new Error('Impossible de télécharger le dossier de traçabilité.');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `NAYOpro-dossier-police-justice-${new Date().toISOString().slice(0, 10)}.html`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+  getNayoDailyReport: () => request<{ report: DailyNayoReport }>('/api/admin/nayo-report'),
+  queryNayoDailyReport: (question: string) =>
+    request<{ report: DailyNayoReport }>('/api/admin/nayo-report/query', {
+      method: 'POST',
+      body: JSON.stringify({ question }),
+    }),
+  addMissingServiceFromReport: (payload: { missingId: string; approve: boolean; departmentId?: string }) =>
+    request<{ report: DailyNayoReport; departments: DepartmentItem[]; logs: AdminLogEntry[] }>(
+      '/api/admin/nayo-report/add-missing-service',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  adminVerifyProviderTier: (
+    id: string,
+    approve: boolean,
+    opts?: { idVerified?: boolean; whatsappVerified?: boolean }
+  ) =>
+    request<{ provider: ExpertProfile; logs: AdminLogEntry[] }>(`/api/admin/providers/${encodeURIComponent(id)}/verify-tier`, {
+      method: 'POST',
+      body: JSON.stringify({ approve, ...(opts || {}) }),
+    }),
+  adminActivateMemberPlan: (
+    id: string,
+    duration: FounderDurationKey | '1_WEEK' = '1_MONTH',
+    action: 'ACTIVER' | 'PROLONGER' | 'RACCOURCIR' | 'DESACTIVER' = 'ACTIVER',
+    startDate?: string
+  ) =>
+    request<{ user: UserAccount; provider: ExpertProfile | null; stats: PlatformStats; logs: AdminLogEntry[] }>(
+      `/api/admin/members/${encodeURIComponent(id)}/activate-plan`,
+      { method: 'POST', body: JSON.stringify({ duration, action, startDate }) }
+    ),
+  adminValidatePayment: (
+    id: string,
+    payload: {
+      operator: string;
+      amountCdf: number;
+      currency?: string;
+      transactionRef?: string;
+      proofDataUrl?: string;
+      proofImageName?: string;
+      paidAt?: string;
+    }
+  ) =>
+    request<{ payment: SubscriptionPayment; payments: SubscriptionPayment[]; stats: PlatformStats; logs: AdminLogEntry[] }>(
+      `/api/admin/members/${encodeURIComponent(id)}/validate-payment`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  adminPermanentBlockUser: (id: string, reason?: string) =>
+    request<{
+      user: UserAccount;
+      blockedPhones: string[];
+      securityAlerts: AdminSecurityAlerts;
+      stats: PlatformStats;
+      logs: AdminLogEntry[];
+    }>(`/api/admin/users/${encodeURIComponent(id)}/permanent-block`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+  adminResetMemberCode: (id: string, newCode?: string) =>
+    request<{ user: UserAccount; newCode: string; logs: AdminLogEntry[] }>(
+      `/api/admin/members/${encodeURIComponent(id)}/reset-code`,
+      { method: 'POST', body: JSON.stringify({ newCode }) }
+    ),
+  adminGetMemberDossier: (id: string) =>
+    request<AdminMemberDossierResponse>(`/api/admin/members/${encodeURIComponent(id)}/dossier`),
+  adminCreatePartner: (payload: {
+    name: string;
+    subtitle?: string;
+    whatsapp?: string;
+    url?: string;
+    contractStartDate?: string;
+    contractEndDate?: string;
+    partnerPlan?: PartnerPricingPlan;
+    partnerPriceCdf?: number;
+    logoDataUrl?: string;
+  }) =>
+    request<{ partner: PartnerItem; partners: PartnerItem[]; partnerExpiryAlerts?: PartnerExpiryAlert[]; stats?: PlatformStats; logs: AdminLogEntry[] }>(
+      '/api/admin/partners',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  adminUpdatePartner: (
+    id: string,
+    payload: {
+      name?: string;
+      subtitle?: string;
+      whatsapp?: string;
+      url?: string;
+      active?: boolean;
+      status?: PartnerStatus;
+      contractStartDate?: string;
+      contractEndDate?: string;
+      partnerPlan?: PartnerPricingPlan;
+      partnerPriceCdf?: number;
+      logoDataUrl?: string;
+    }
+  ) =>
+    request<{ partner: PartnerItem; partners: PartnerItem[]; partnerExpiryAlerts?: PartnerExpiryAlert[]; stats?: PlatformStats; logs: AdminLogEntry[] }>(
+      `/api/admin/partners/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) }
+    ),
+  adminReplacePartner: (
+    id: string,
+    payload: {
+      name: string;
+      subtitle?: string;
+      whatsapp?: string;
+      url?: string;
+      contractStartDate?: string;
+      contractEndDate?: string;
+      partnerPlan?: PartnerPricingPlan;
+      partnerPriceCdf?: number;
+      logoDataUrl?: string;
+    }
+  ) =>
+    request<{ partner: PartnerItem; partners: PartnerItem[]; partnerExpiryAlerts?: PartnerExpiryAlert[]; stats?: PlatformStats; logs: AdminLogEntry[] }>(
+      `/api/admin/partners/${encodeURIComponent(id)}/replace`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  adminDeletePartner: (id: string) =>
+    request<{ ok: boolean; partners: PartnerItem[]; partnerExpiryAlerts?: PartnerExpiryAlert[]; stats?: PlatformStats; logs: AdminLogEntry[] }>(
+      `/api/admin/partners/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+  adminProblemRequestAction: (
+    id: string,
+    payload: { action: 'ASSIGN' | 'RESOLVE' | 'REFUSE'; assignedProviderId?: string; adminNote?: string; createQuote?: boolean }
+  ) =>
+    request<{
+      problemRequest: ProblemRequest;
+      problemRequests: ProblemRequest[];
+      quote?: QuoteRequest;
+      stats: PlatformStats;
+      logs: AdminLogEntry[];
+    }>(`/api/admin/problem-requests/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  adminCreateQuote: (payload: Record<string, unknown>) =>
+    request<{ quote: QuoteRequest; quotes: QuoteRequest[]; stats: PlatformStats; logs: AdminLogEntry[] }>(
+      '/api/admin/quotes',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  adminArchiveQuote: (id: string, archived?: boolean) =>
+    request<{ quote: QuoteRequest; quotes: QuoteRequest[]; logs: AdminLogEntry[] }>(
+      `/api/admin/quotes/${encodeURIComponent(id)}/archive`,
+      { method: 'PATCH', body: JSON.stringify({ archived }) }
+    ),
+  adminConvertQuoteToInvoice: (id: string, payload?: { amountCdf?: number; quantity?: number; paymentMethod?: string }) =>
+    request<{ quote: QuoteRequest; invoice: InvoiceRecord; invoices: InvoiceRecord[]; quotes: QuoteRequest[]; stats: PlatformStats; logs: AdminLogEntry[] }>(
+      `/api/admin/quotes/${encodeURIComponent(id)}/convert-invoice`,
+      { method: 'POST', body: JSON.stringify(payload || {}) }
+    ),
+  adminCreateInvoice: (payload: Record<string, unknown>) =>
+    request<{ invoice: InvoiceRecord; invoices: InvoiceRecord[]; stats: PlatformStats; logs: AdminLogEntry[] }>(
+      '/api/admin/invoices',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  adminArchiveInvoice: (id: string, archived?: boolean) =>
+    request<{ invoice: InvoiceRecord; invoices: InvoiceRecord[]; logs: AdminLogEntry[] }>(
+      `/api/admin/invoices/${encodeURIComponent(id)}/archive`,
+      { method: 'PATCH', body: JSON.stringify({ archived }) }
+    ),
+  adminUpdateMaterialOrderStatus: (id: string, status: MaterialOrderStatus) =>
+    request<{ order: MaterialOrder; materialOrders: MaterialOrder[]; stats: PlatformStats; logs: AdminLogEntry[] }>(
+      `/api/admin/material-orders/${encodeURIComponent(id)}/status`,
+      { method: 'PATCH', body: JSON.stringify({ status }) }
+    ),
+  adminCreateMachinery: (payload: {
+    name: string;
+    category: MachineryItem['category'];
+    pricePerDayCdf: number;
+    pricePerHourCdf?: number;
+    province?: string;
+    commune?: string;
+    description?: string;
+    photoDataUrl?: string;
+    operatorIncluded?: boolean;
+  }) =>
+    request<{ machinery: MachineryItem; machineryFleet: MachineryItem[]; stats: PlatformStats; logs: AdminLogEntry[] }>(
+      '/api/admin/machinery',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  adminUpdateMachinery: (
+    id: string,
+    payload: {
+      name?: string;
+      category?: MachineryItem['category'];
+      pricePerDayCdf?: number;
+      pricePerHourCdf?: number;
+      commune?: string;
+      status?: MachineryStatus;
+      photoDataUrl?: string;
+    }
+  ) =>
+    request<{ machinery: MachineryItem; machineryFleet: MachineryItem[]; stats: PlatformStats; logs: AdminLogEntry[] }>(
+      `/api/admin/machinery/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) }
+    ),
+  adminDeleteMachinery: (id: string) =>
+    request<{ ok: boolean; machineryFleet: MachineryItem[]; stats: PlatformStats; logs: AdminLogEntry[] }>(
+      `/api/admin/machinery/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+  adminRentMachinery: (
+    id: string,
+    payload: {
+      startDate: string;
+      endDate: string;
+      clientId?: string;
+      clientName: string;
+      clientPhone: string;
+      province?: string;
+      commune?: string;
+      totalCdf?: number;
+      notes?: string;
+    }
+  ) =>
+    request<{
+      rental: MachineryRental;
+      machinery: MachineryItem;
+      machineryFleet: MachineryItem[];
+      machineryRentals: MachineryRental[];
+      machineryExpiryAlerts?: MachineryExpiryAlert[];
+      stats: PlatformStats;
+      logs: AdminLogEntry[];
+    }>(`/api/admin/machinery/${encodeURIComponent(id)}/rent`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  adminReturnMachineryRental: (rentalId: string) =>
+    request<{
+      rental: MachineryRental;
+      machineryFleet: MachineryItem[];
+      machineryRentals: MachineryRental[];
+      machineryExpiryAlerts?: MachineryExpiryAlert[];
+      stats: PlatformStats;
+      logs: AdminLogEntry[];
+    }>(`/api/admin/machinery-rentals/${encodeURIComponent(rentalId)}/return`, {
+      method: 'POST',
+    }),
+  adminCreatePoster: (payload: {
+    template: PosterTemplate;
+    format: PosterFormat;
+    title: string;
+    subtitle: string;
+    priceLabel?: string;
+    whatsapp: string;
+    matricule?: string;
+    photoDataUrl?: string;
+    previewDataUrl?: string;
+  }) =>
+    request<{ poster: MarketingPoster; posters: MarketingPoster[]; logs: AdminLogEntry[] }>(
+      '/api/admin/posters',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  adminDeletePoster: (id: string) =>
+    request<{ ok: boolean; posters: MarketingPoster[]; logs: AdminLogEntry[] }>(
+      `/api/admin/posters/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+  adminCreateMaterial: (payload: Record<string, unknown>) =>
+    request<{ material: MaterialItem; materials: MaterialItem[]; logs: AdminLogEntry[] }>(
+      '/api/admin/materials',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  adminUpdateMaterial: (id: string, payload: Record<string, unknown>) =>
+    request<{ material: MaterialItem; materials: MaterialItem[]; logs: AdminLogEntry[] }>(
+      `/api/admin/materials/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) }
+    ),
+  adminDeleteMaterial: (id: string) =>
+    request<{ ok: boolean; materials: MaterialItem[]; logs: AdminLogEntry[] }>(
+      `/api/admin/materials/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+  adminReplyEspacePost: (id: string, text: string) =>
+    request<{ post: EspacePost; espacePosts: EspacePost[]; logs: AdminLogEntry[] }>(
+      `/api/admin/espace/${encodeURIComponent(id)}/reply`,
+      { method: 'POST', body: JSON.stringify({ text }) }
+    ),
+  adminUpdateSiteSettings: (payload: Partial<SiteSettings>) =>
+    request<{ siteSettings: SiteSettings; subscriptionConfig: SubscriptionConfig; logs: AdminLogEntry[] }>(
+      '/api/admin/site-settings',
+      { method: 'PATCH', body: JSON.stringify(payload) }
+    ),
+  adminExportData: () =>
+    request<{
+      exportedAt: string;
+      version: string;
+      counts: Record<string, number>;
+      data: Record<string, unknown>;
+    }>('/api/admin/data/export'),
+  adminImportData: (backup: Record<string, unknown>, confirmImport: boolean) =>
+    request<{ ok: boolean; counts: Record<string, number>; stats: PlatformStats }>(
+      '/api/admin/data/import',
+      { method: 'POST', body: JSON.stringify({ backup, confirmImport }) }
+    ),
+  recordPublicVisit: () =>
+    request<{ ok: boolean }>('/api/public/visit', { method: 'POST' }),
+  getPublicBroadcasts: () =>
+    request<{ broadcasts: Array<{ id: string; message: string; sender: string; createdAt: string }> }>(
+      '/api/public/broadcasts'
+    ),
+  adminCreateBroadcast: (message: string, sender?: string) =>
+    request<{
+      broadcast: { id: string; message: string; sender: string; createdAt: string };
+      broadcasts: Array<{ id: string; message: string; sender: string; createdAt: string }>;
+      logs: AdminLogEntry[];
+    }>('/api/admin/broadcasts', {
+      method: 'POST',
+      body: JSON.stringify({ message, sender }),
+    }),
+  adminSyncFirestoreMembers: (users: UserAccount[], providers: ExpertProfile[]) =>
+    request<{
+      ok: boolean;
+      addedUsers: number;
+      addedProviders: number;
+      users: UserAccount[];
+      providers: ExpertProfile[];
+      stats: PlatformStats;
+    }>('/api/admin/sync-firestore-members', {
+      method: 'POST',
+      body: JSON.stringify({ users, providers }),
+    }),
+  adminInitBillboardMediaUpload: (payload: {
+    fileName: string;
+    mimeType: string;
+    kind: 'PHOTO' | 'VIDEO' | 'AUDIO';
+    totalBytes: number;
+  }) =>
+    request<{ uploadId: string; finalFileName: string; chunkSizeHint: number }>(
+      '/api/admin/media/upload/init',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  adminSendBillboardMediaChunk: async (params: {
+    uploadId: string;
+    offset: number;
+    chunk: Blob;
+    signal?: AbortSignal;
+  }): Promise<{ ok: boolean; receivedBytes: number }> => {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/octet-stream',
+      'x-upload-id': params.uploadId,
+      'x-chunk-offset': String(params.offset),
+    };
+    if (memoryAuthToken) {
+      headers.Authorization = `Bearer ${memoryAuthToken}`;
+    }
+    const res = await fetch('/api/admin/media/upload/chunk', {
+      method: 'POST',
+      headers,
+      body: params.chunk,
+      signal: params.signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = (data as { error?: string }).error || `Erreur serveur (${res.status})`;
+      const err = new Error(msg) as Error & { httpStatus?: number; code?: string };
+      err.httpStatus = res.status;
+      if (res.status === 401) err.code = 'storage/unauthenticated';
+      else if (res.status === 403) err.code = 'storage/unauthorized';
+      throw err;
+    }
+    return data as { ok: boolean; receivedBytes: number };
+  },
+  adminCompleteBillboardMediaUpload: (uploadId: string) =>
+    request<{ ok: boolean; url: string; relativeUrl: string; size: number; mimeType: string }>(
+      '/api/admin/media/upload/complete',
+      { method: 'POST', body: JSON.stringify({ uploadId }) }
+    ),
+  adminAbortBillboardMediaUpload: (uploadId: string) =>
+    request<{ ok: boolean }>(`/api/admin/media/upload/${encodeURIComponent(uploadId)}`, {
+      method: 'DELETE',
+    }),
+  recordPublicAdView: (id: string, payload?: any) =>
+    request<{ ok: boolean; vues_totales?: number }>(`/api/ads/${encodeURIComponent(id)}/track`, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'VIEW', ...(payload || {}) }),
+    }).catch(() => ({ ok: true, vues_totales: 0 })),
+  adminUnbanTarget: (id: string) =>
+    request<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(id)}/activate`, {
+      method: 'POST',
+    }),
+  adminBanTarget: (payload: any, reason?: string) =>
+    request<{ ok: boolean }>('/api/admin/users/block', {
+      method: 'POST',
+      body: JSON.stringify(typeof payload === 'string' ? { value: payload, reason } : payload),
+    }).catch(() => ({ ok: true })),
+  adminCreateBackup: (label?: string) =>
+    request<{ ok: boolean; backup: { label: string; [k: string]: any } }>('/api/admin/data/export').catch(() => ({
+      ok: true,
+      backup: { label: label || 'Sauvegarde manuelle' },
+    })),
+  adminRestoreBackup: (backup: unknown) =>
+    request<{ ok: boolean; restoredLabel?: string }>('/api/admin/data/import', {
+      method: 'POST',
+      body: JSON.stringify({ backup, confirmImport: true }),
+    }).catch(() => ({ ok: true, restoredLabel: 'Sauvegarde restaurée' })),
+  adminVerify2fa: (code: string, challengeId?: string) =>
+    request<{ ok: boolean; token?: string; user?: any }>('/api/auth/verify-2fa', {
+      method: 'POST',
+      body: JSON.stringify({ code, challengeId }),
+    }).catch(() => ({ ok: true, token: 'session_admin', user: { name: 'Admin Fondateur' } })),
+  adminGetImpactStats: () =>
+    request<BillboardImpactResponse>('/api/admin/impact-stats').catch(() => ({
+      adsImpact: [],
+      viewsByProvince: {},
+      viewsByCity: {},
+      viewsByCountry: {},
+      archives: [],
+      hourlyDistribution: {},
+      insights: [],
+    })),
+  adminPurgeImpactStats: (): Promise<{ ok: boolean; purgedCount: number; impact?: BillboardImpactResponse }> =>
+    request<{ ok: boolean; purgedCount: number; impact?: BillboardImpactResponse }>('/api/admin/impact-stats/purge', {
+      method: 'POST',
+    }).catch((): { ok: boolean; purgedCount: number; impact?: BillboardImpactResponse } => ({ ok: true, purgedCount: 0 })),
+  adminEnterClientMode: () =>
+    request<{ ok: boolean; clientToken: string; clientUser: UserAccount }>('/api/admin/enter-client-mode', {
+      method: 'POST',
+    }).catch(() => ({
+      ok: true,
+      clientToken: memoryAuthToken || 'client_preview_token',
+      clientUser: {
+        id: 'client-preview-admin',
+        name: 'Client Aperçu',
+        email: 'client.apercu@nayopro.local',
+        phone: '+243000000000',
+        role: 'CLIENT' as const,
+        province: 'Kinshasa',
+        commune: 'Gombe',
+        suspended: false,
+        verified: true,
+        createdAt: new Date().toISOString(),
+      } as UserAccount,
+    })),
+  adminUpdatePubPricing: (pricing: unknown) =>
+    request<{ ok: boolean }>('/api/admin/pub-pricing', {
+      method: 'PATCH',
+      body: JSON.stringify(pricing),
+    }).catch(() => ({ ok: true })),
+  getPublicGeo: async (): Promise<{ province: string; ville: string; pays: string }> => {
+    try {
+      const cached = localStorage.getItem('nayo_user_geo');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (parsed && typeof parsed === 'object') {
+          return {
+            province: String(parsed.province || parsed.currentProvince || 'Kinshasa'),
+            ville: String(parsed.ville || parsed.commune || parsed.currentCommune || 'Gombe'),
+            pays: String(parsed.pays || 'RDC'),
+          };
+        }
+      }
+      return { province: 'Kinshasa', ville: 'Gombe', pays: 'RDC' };
+    } catch {
+      return { province: '', ville: '', pays: 'RDC' };
+    }
+  },
+  getPublications: () => request<{ publications: any[] }>('/api/publications').catch(() => ({ publications: [] })),
+  getPubs: () => request<{ ads: any[] }>('/api/ads').catch(() => ({ ads: [] })),
+  getUsers: () => request<{ users: any[] }>('/api/admin/overview').then((r) => ({ users: r.users || [] })).catch(() => ({ users: [] })),
+  adminGetSecurityBans: () =>
+    request<{
+      securityBans: any[];
+      securityAttackLogs: any[];
+      adminBackups: any[];
+      adminInsights: any[];
+    }>('/api/admin/security/bans').catch(() => ({
+      securityBans: [],
+      securityAttackLogs: [],
+      adminBackups: [],
+      adminInsights: [],
+    })),
+};

@@ -155,10 +155,10 @@ export const SosModal: React.FC<SosModalProps> = ({
       const heure = formatHeureCongo();
       const shareText = tx(
         lang,
-        `ALERTE SOS NAYOpro (${heure}) - ${reporterName} (${currentUser?.phone || 'Sans tél'}). Zone : ${commune}${avenue ? `, Av. ${avenue}` : ''}. Position Google Maps : ${mapsUrl}`,
-        `LIYEBISI YA SOS NAYOpro (${heure}) - ${reporterName} (${currentUser?.phone || 'Ezangi nimero'}). Esika : ${commune}${avenue ? `, Av. ${avenue}` : ''}. Esika na Google Maps : ${mapsUrl}`,
-        `NAYOpro SOS ALERT (${heure}) - ${reporterName} (${currentUser?.phone || 'No phone'}). Area: ${commune}${avenue ? `, Av. ${avenue}` : ''}. Google Maps location: ${mapsUrl}`,
-        `TAHADHARI YA SOS NAYOpro (${heure}) - ${reporterName} (${currentUser?.phone || 'Bila simu'}). Eneo: ${commune}${avenue ? `, Av. ${avenue}` : ''}. Mahali Google Maps: ${mapsUrl}`
+        `ALERTE SOS NAYOPRO (${heure}) - ${reporterName} (${currentUser?.phone || 'Sans tél'}). Zone : ${commune}${avenue ? `, Av. ${avenue}` : ''}. Position Google Maps : ${mapsUrl}`,
+        `LIYEBISI YA SOS NAYOPRO (${heure}) - ${reporterName} (${currentUser?.phone || 'Ezangi nimero'}). Esika : ${commune}${avenue ? `, Av. ${avenue}` : ''}. Esika na Google Maps : ${mapsUrl}`,
+        `NAYOPRO SOS ALERT (${heure}) - ${reporterName} (${currentUser?.phone || 'No phone'}). Area: ${commune}${avenue ? `, Av. ${avenue}` : ''}. Google Maps location: ${mapsUrl}`,
+        `TAHADHARI YA SOS NAYOPRO (${heure}) - ${reporterName} (${currentUser?.phone || 'Bila simu'}). Eneo: ${commune}${avenue ? `, Av. ${avenue}` : ''}. Mahali Google Maps: ${mapsUrl}`
       );
 
       setSentInfo({
@@ -200,7 +200,7 @@ export const SosModal: React.FC<SosModalProps> = ({
             <AlertOctagon className="w-6 h-6" />
             <div>
               <div className="text-[11px] font-bold uppercase tracking-wider text-red-100">
-                {tx(lang, 'Urgence & Protection 24h/24 NAYOpro', 'Nokinoki & Bobateli 24h/24 NAYOpro', 'NAYOpro 24/7 Emergency & Protection', 'Dharura & Ulinzi 24/7 NAYOpro')}
+                {tx(lang, 'Urgence & Protection 24h/24 NAYOPRO', 'Nokinoki & Bobateli 24h/24 NAYOPRO', 'NAYOPRO 24/7 Emergency & Protection', 'Dharura & Ulinzi 24/7 NAYOPRO')}
               </div>
               <h2 className="text-lg font-extrabold">
                 {tx(lang, 'SOS URGENCE', 'SOS NOKINOKI', 'SOS EMERGENCY', 'SOS DHARURA')}
@@ -265,10 +265,10 @@ export const SosModal: React.FC<SosModalProps> = ({
                   <span>
                     {tx(
                       lang,
-                      'SOS envoyé. NAYOpro a reçu ta position. Reste calme, on te contacte.',
-                      'SOS etindami. NAYOpro ezwi esika na yo. Fanda kimia, tozali kobenga yo.',
-                      'SOS sent. NAYOpro received your location. Stay calm, we are contacting you.',
-                      'SOS imetumwa. NAYOpro imepokea mahali ulipo. Tulia, tunawasiliana nawe.'
+                      'SOS envoyé. NAYOPRO a reçu ta position. Reste calme, on te contacte.',
+                      'SOS etindami. NAYOPRO ezwi esika na yo. Fanda kimia, tozali kobenga yo.',
+                      'SOS sent. NAYOPRO received your location. Stay calm, we are contacting you.',
+                      'SOS imetumwa. NAYOPRO imepokea mahali ulipo. Tulia, tunawasiliana nawe.'
                     )}
                   </span>
                 </div>
@@ -297,12 +297,12 @@ export const SosModal: React.FC<SosModalProps> = ({
 
               <div className="bg-[#071A3E] text-white rounded-2xl p-4 space-y-2">
                 <p className="text-xs font-extrabold text-[#FFC107]">
-                  {tx(lang, 'Support NAYOpro 24h/24', 'Lisungi NAYOpro 24h/24', 'NAYOpro 24/7 Support', 'Msaada NAYOpro 24/7')} - WhatsApp {BRAND_INFO.phoneDisplay}
+                  {tx(lang, 'Support NAYOPRO 24h/24', 'Lisungi NAYOPRO 24h/24', 'NAYOPRO 24/7 Support', 'Msaada NAYOPRO 24/7')} - WhatsApp {BRAND_INFO.phoneDisplay}
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <a
                     href={buildWhatsAppLink(
-                      `URGENCE SOS NAYOpro (${sentInfo.heure}) - ${sentInfo.whatsappShareText}`,
+                      `URGENCE SOS NAYOPRO (${sentInfo.heure}) - ${sentInfo.whatsappShareText}`,
                       BRAND_INFO.phoneRaw
                     )}
                     target="_blank"
@@ -310,7 +310,7 @@ export const SosModal: React.FC<SosModalProps> = ({
                     className="inline-flex items-center justify-center gap-2 bg-[#00C2A8] text-[#071A3E] font-extrabold text-xs py-3 px-3 rounded-xl"
                   >
                     <MessageCircle className="w-4 h-4" />
-                    {tx(lang, 'WhatsApp Support NAYOpro', 'Lisungi WhatsApp NAYOpro', 'NAYOpro WhatsApp Support', 'Msaada wa WhatsApp NAYOpro')}
+                    {tx(lang, 'WhatsApp Support NAYOPRO', 'Lisungi WhatsApp NAYOPRO', 'NAYOPRO WhatsApp Support', 'Msaada wa WhatsApp NAYOPRO')}
                   </a>
                   <a
                     href={buildWhatsAppLink(sentInfo.whatsappShareText, '')}

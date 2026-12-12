@@ -59,7 +59,7 @@ export function TestUploadPage() {
             href="/"
             className="inline-block px-6 py-3 rounded-xl bg-[#00C2A8] text-[#071A3E] font-black text-xs sm:text-sm hover:bg-emerald-400 transition-colors"
           >
-            ← Retourner sur NAYOpro
+            ← Retourner sur NAYOPRO
           </a>
         </div>
       </div>

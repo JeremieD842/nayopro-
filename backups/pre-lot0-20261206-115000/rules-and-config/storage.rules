@@ -1,0 +1,96 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdminUser() {
+      return isSignedIn()
+        && (
+          request.auth.uid == 'CBa2erbfivNE3Sdji5Zgc9ruerT2'
+          || (
+            request.auth.token.email_verified == true
+            && request.auth.token.email == 'dimbelejeremie50@gmail.com'
+          )
+        );
+    }
+
+    function isAllowedImageUpload() {
+      return request.resource != null
+        && request.resource.size <= 30 * 1024 * 1024
+        && (
+          request.resource.contentType == 'image/jpeg'
+          || request.resource.contentType == 'image/jpg'
+          || request.resource.contentType == 'image/png'
+          || request.resource.contentType == 'image/webp'
+        );
+    }
+
+    function isAllowedVideoUpload() {
+      return request.resource != null
+        && request.resource.size <= 150 * 1024 * 1024
+        && (
+          request.resource.contentType == 'video/mp4'
+          || request.resource.contentType == 'video/quicktime'
+          || request.resource.contentType == 'video/webm'
+        );
+    }
+
+    function isAllowedAudioUpload() {
+      return request.resource != null
+        && request.resource.size <= 20 * 1024 * 1024
+        && (
+          request.resource.contentType == 'audio/mpeg'
+          || request.resource.contentType == 'audio/mp3'
+          || request.resource.contentType == 'audio/wav'
+          || request.resource.contentType == 'audio/x-wav'
+          || request.resource.contentType == 'audio/ogg'
+          || request.resource.contentType == 'audio/mp4'
+          || request.resource.contentType == 'audio/aac'
+          || request.resource.contentType == 'audio/webm'
+        );
+    }
+
+    match /panneau_publicitaire/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if isSignedIn() && (isAllowedImageUpload() || isAllowedVideoUpload() || isAllowedAudioUpload());
+      allow delete: if isAdminUser();
+    }
+
+    match /publications/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if isSignedIn() && (isAllowedImageUpload() || isAllowedVideoUpload() || isAllowedAudioUpload());
+      allow delete: if isAdminUser();
+    }
+
+    match /pubs/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if isSignedIn() && (isAllowedImageUpload() || isAllowedVideoUpload() || isAllowedAudioUpload());
+      allow delete: if isAdminUser();
+    }
+
+    match /images/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if isSignedIn() && isAllowedImageUpload();
+      allow delete: if isAdminUser();
+    }
+
+    match /videos/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if isSignedIn() && isAllowedVideoUpload();
+      allow delete: if isAdminUser();
+    }
+
+    match /audios/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if isSignedIn() && isAllowedAudioUpload();
+      allow delete: if isAdminUser();
+    }
+
+    match /{allPaths=**} {
+      allow read: if true;
+      allow write: if false;
+    }
+  }
+}

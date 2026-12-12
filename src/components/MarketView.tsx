@@ -7,19 +7,24 @@ import {
   MessageCircle,
   MessageSquareText,
   Phone,
+  Plus,
   Search,
   Send,
   ShoppingBag,
   Store,
   Truck,
+  Upload,
   X,
 } from 'lucide-react';
 import { BRAND_INFO } from '../data/kinshasaData.ts';
 import { api, buildWhatsAppLink, getContactGoUrl } from '../lib/api.ts';
+import { publishProductDirectOnline, saveDemandeOnline } from '../lib/firestoreSync.ts';
+import { buildCardWhatsappUrl, formatPubDate, formatWhatsappDisplay } from '../lib/cardFormat.ts';
 import { MultiPrice, useCurrency } from '../lib/currency.tsx';
 import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/formValidation.ts';
 import { formatTranslation, tx, useLanguage } from '../lib/i18n.tsx';
 import { BusyLabel, useActionLock } from '../lib/useActionLock.ts';
+import { compressImageFile } from '../lib/v5Assets.ts';
 import type { MachineryItem, MaterialItem, PaymentOperator, UserAccount } from '../types.ts';
 import { MaterialVisual } from './BrandVisuals.tsx';
 import { DrcLocationFields } from './DrcLocationFields.tsx';
@@ -34,6 +39,8 @@ interface MarketViewProps {
   initialQuery?: string;
   initialCatTab?: MarketTabFilter;
   initialReserveItem?: MaterialItem | null;
+  hasMoreMaterials?: boolean;
+  onLoadMoreMaterials?: () => void;
   onClearInitialReserve?: () => void;
   onOrderMaterial: (material: MaterialItem) => void;
   onContactSeller?: (material: MaterialItem) => void;
@@ -51,6 +58,8 @@ export const MarketView: React.FC<MarketViewProps> = ({
   initialQuery = '',
   initialCatTab = 'Tout',
   initialReserveItem = null,
+  hasMoreMaterials = false,
+  onLoadMoreMaterials,
   onClearInitialReserve,
   onOrderMaterial,
   onContactSeller,
@@ -62,6 +71,20 @@ export const MarketView: React.FC<MarketViewProps> = ({
   const [activeCatTab, setActiveCatTab] = useState<MarketTabFilter>(initialCatTab);
   const [keyword, setKeyword] = useState(initialQuery);
   const [marketMainTab, setMarketMainTab] = useState<'acheter' | 'vendre'>('acheter');
+
+  // Publication directe "Vendre un produit" (collection 'produits_marche')
+  const [showSellModal, setShowSellModal] = useState(false);
+  const [sellNom, setSellNom] = useState('');
+  const [sellPrix, setSellPrix] = useState('');
+  const [sellDescription, setSellDescription] = useState('');
+  const [sellVendeur, setSellVendeur] = useState(currentUser?.name || '');
+  const [sellWhatsapp, setSellWhatsapp] = useState(currentUser?.phone || '');
+  const [sellVille, setSellVille] = useState(currentUser?.commune || currentUser?.province || 'Kinshasa');
+  const [sellPhotoUrl, setSellPhotoUrl] = useState('');
+  const [sellSaving, setSellSaving] = useState(false);
+  const [sellError, setSellError] = useState<string | null>(null);
+  const [sellSuccess, setSellSuccess] = useState<string | null>(null);
+  const [failedProductPhotos, setFailedProductPhotos] = useState<Record<string, true>>({});
 
   React.useEffect(() => {
     setActiveCatTab(initialCatTab);
@@ -220,15 +243,29 @@ export const MarketView: React.FC<MarketViewProps> = ({
     await runLocked('market-reserve', async () => {
       setReserveBusy(true);
       try {
-        await api.createMaterialOrder({
-          materialId: reserveItem.id,
-          quantity: reserveQty,
-          province: filterProvince !== 'all' ? filterProvince : currentUser?.province || reserveItem.province || 'Kinshasa',
-          commune: reserveCommune.trim() || reserveItem.commune,
-        });
-        onOrderMaterial(reserveItem);
+        const deliveryProvince = filterProvince !== 'all' ? filterProvince : currentUser?.province || reserveItem.province || 'Kinshasa';
+        const deliveryCommune = reserveCommune.trim() || reserveItem.commune;
         const unitCdf = reserveItem.isRental && reserveItem.pricePerDayCdf ? reserveItem.pricePerDayCdf : reserveItem.priceCdf;
         const totalCdf = unitCdf * reserveQty;
+        const orderRes = await api.createMaterialOrder({
+          materialId: reserveItem.id,
+          quantity: reserveQty,
+          province: deliveryProvince,
+          commune: deliveryCommune,
+          clientName: currentUser?.name || undefined,
+          clientPhone: reservePhone.trim() || currentUser?.phone || undefined,
+        });
+        void saveDemandeOnline({
+          id: orderRes.order.id,
+          requestType: 'MATERIAUX',
+          clientName: orderRes.order.clientName || currentUser?.name || 'Client NAYOPRO',
+          clientPhone: reservePhone.trim() || currentUser?.phone || undefined,
+          providerName: reserveItem.supplier,
+          serviceLabel: `${reserveItem.name} (x${reserveQty})`,
+          commune: deliveryCommune,
+          estimatedPriceCdf: totalCdf,
+          details: `Commande ${orderRes.order.orderNumber} · ${reserveQty} × ${reserveItem.name} via ${reserveOperator}`,
+        }).catch(() => {});
         setReserveSuccess(
           tx(
             lang,
@@ -263,22 +300,34 @@ export const MarketView: React.FC<MarketViewProps> = ({
     await runLocked('market-demand', async () => {
       setSending(true);
       try {
-        await api.createDemand({
+        const demProvince = filterProvince !== 'all' ? filterProvince : 'Kinshasa';
+        const demCommune = commune !== 'all' ? commune : 'Gombe';
+        const demPhone = demandPhone.trim() || currentUser?.phone;
+        const demRes = await api.createDemand({
           query: demandNeed.trim() || `Matériaux : ${keyword || 'Commande chantier'}`,
           service: 'Vendeur Matériaux',
-          province: filterProvince !== 'all' ? filterProvince : 'Kinshasa',
-          commune: commune !== 'all' ? commune : 'Gombe',
-          userPhone: demandPhone.trim() || currentUser?.phone,
+          province: demProvince,
+          commune: demCommune,
+          userPhone: demPhone,
           userName: currentUser?.name,
           urgent: true,
         });
+        void saveDemandeOnline({
+          id: demRes.demand.id,
+          requestType: 'MATERIAUX',
+          clientName: currentUser?.name || 'Client NAYOPRO',
+          clientPhone: demPhone || undefined,
+          serviceLabel: 'Vendeur Matériaux',
+          commune: demCommune,
+          details: demandNeed.trim(),
+        }).catch(() => {});
         setDemandSent(
           tx(
             lang,
-            'Votre demande matériaux a été transmise à NAYOpro et aux vendeurs proches !',
-            'Senga na yo ya bisaleli etindami na NAYOpro mpe na bateki ya pene!',
-            'Your materials request has been sent to NAYOpro and nearby sellers!',
-            'Ombi lako la vifaa limetumwa kwa NAYOpro na wauzaji wa karibu!'
+            'Votre demande matériaux a été transmise à NAYOPRO et aux vendeurs proches !',
+            'Senga na yo ya bisaleli etindami na NAYOPRO mpe na bateki ya pene!',
+            'Your materials request has been sent to NAYOPRO and nearby sellers!',
+            'Ombi lako la vifaa limetumwa kwa NAYOPRO na wauzaji wa karibu!'
           )
         );
         setDemandNeed('');
@@ -331,12 +380,22 @@ export const MarketView: React.FC<MarketViewProps> = ({
         const res = await api.requestMachineryRent(bookingMachine.id, {
           startDate: rentStartDate,
           endDate: rentEndDate,
-          clientName: rentClientName.trim() || currentUser?.name || 'Client NAYOpro',
+          clientName: rentClientName.trim() || currentUser?.name || 'Client NAYOPRO',
           clientPhone: rentClientPhone.trim(),
           province: filterProvince !== 'all' ? filterProvince : 'Kinshasa',
           commune: rentCommune.trim() || bookingMachine.commune,
           notes: rentNotes.trim() || undefined,
         });
+        void saveDemandeOnline({
+          id: res.rental.id,
+          requestType: 'SERVICE',
+          clientName: rentClientName.trim() || currentUser?.name || 'Client NAYOPRO',
+          clientPhone: rentClientPhone.trim(),
+          serviceLabel: `Location Engin : ${bookingMachine.name}`,
+          commune: rentCommune.trim() || bookingMachine.commune,
+          estimatedPriceCdf: res.rental.totalCdf,
+          details: `${res.rental.rentalNumber} · Du ${rentStartDate} au ${rentEndDate}${rentNotes.trim() ? ` · ${rentNotes.trim()}` : ''}`,
+        }).catch(() => {});
         setRentSuccess(
           tx(
             lang,
@@ -361,6 +420,65 @@ export const MarketView: React.FC<MarketViewProps> = ({
     });
   };
 
+  const handleSellPhotoUpload = async (file: File | null) => {
+    if (!file) return;
+    try {
+      const compressed = await compressImageFile(file, 800, 0.8);
+      setSellPhotoUrl(compressed);
+    } catch {
+      setSellError(tx(lang, 'Impossible de lire la photo du produit.', 'Ekoki te kotanga photo.', 'Unable to read product photo.', 'Imeshindwa kusoma picha.'));
+    }
+  };
+
+  const handleDirectSellSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSellError(null);
+    const priceNum = Number(String(sellPrix).replace(/[^\d.]/g, ''));
+    if (!sellNom.trim() || !sellVendeur.trim() || !sellWhatsapp.trim() || !Number.isFinite(priceNum) || priceNum <= 0) {
+      setSellError(
+        tx(
+          lang,
+          'Remplissez le nom du produit, le prix (CDF), votre nom de vendeur et votre WhatsApp.',
+          'Koma kombo ya eloko, ntalo (CDF), kombo ya moteki mpe WhatsApp.',
+          'Fill in product name, price (CDF), seller name and WhatsApp.',
+          'Jaza jina la bidhaa, bei (CDF), jina la muuzaji na WhatsApp.'
+        )
+      );
+      return;
+    }
+    setSellSaving(true);
+    try {
+      await publishProductDirectOnline({
+        nom: sellNom.trim(),
+        prixCdf: priceNum,
+        description: sellDescription.trim() || `${sellNom.trim()} disponible chez ${sellVendeur.trim()}`,
+        vendeur: sellVendeur.trim(),
+        whatsapp: sellWhatsapp.trim(),
+        photoUrl: sellPhotoUrl || undefined,
+        ville: sellVille.trim() || 'Kinshasa',
+      });
+      setSellSuccess(
+        tx(
+          lang,
+          'Produit publié en direct sur le Marché NAYOPRO !',
+          'Eloko ebimi na direct na Zando NAYOPRO !',
+          'Product published live on NAYOPRO Market!',
+          'Bidhaa imechapishwa moja kwa moja kwenye Soko la NAYOPRO!'
+        )
+      );
+      setSellNom('');
+      setSellPrix('');
+      setSellDescription('');
+      setSellPhotoUrl('');
+      setShowSellModal(false);
+      setMarketMainTab('acheter');
+    } catch (err) {
+      setSellError(err instanceof Error ? err.message : 'Erreur lors de la publication du produit.');
+    } finally {
+      setSellSaving(false);
+    }
+  };
+
   return (
     <div id="marche" className="max-w-7xl mx-auto px-4 lg:px-8 py-6 space-y-6 scroll-mt-24">
       {/* En-tête Marché */}
@@ -369,43 +487,68 @@ export const MarketView: React.FC<MarketViewProps> = ({
           <p className="text-xs font-semibold text-[#00C2A8]">
             {tx(
               lang,
-              'Marché NAYOpro · Stocks, Matériaux & Location Engins BTP · 26 Provinces RDC',
-              'Zando NAYOpro · Stocks, Bisaleli & Kofutela Ba Engins BTP · Ba Provinces 26 RDC',
-              'NAYOpro Market · Stock, Materials & Construction Equipment Rental · 26 DRC Provinces',
-              'Soko NAYOpro · Akiba, Vifaa & Ukodishaji Mitambo ya Ujenzi · Mikoa 26 DRC'
+              'Marché NAYOPRO · Stocks, Matériaux & Produits en direct · 26 Provinces RDC',
+              'Zando NAYOPRO · Stocks, Bisaleli & Biloko na direct · Ba Provinces 26 RDC',
+              'NAYOPRO Market · Live Stock, Materials & Products · 26 DRC Provinces',
+              'Soko NAYOPRO · Bidhaa & Vifaa Moja kwa Moja · Mikoa 26 DRC'
             )}
           </p>
           <h1 className="font-display font-extrabold text-2xl sm:text-3xl mt-1">
             {tx(
               lang,
-              'Marché NAYOpro — Matériaux & Engins',
-              'Zando NAYOpro — Bisaleli & Ba Engins',
-              'NAYOpro Market — Materials & Machinery',
-              'Soko NAYOpro — Vifaa & Mitambo'
+              'Marché NAYOPRO — Produits & Matériaux',
+              'Zando NAYOPRO — Biloko & Bisaleli',
+              'NAYOPRO Market — Products & Materials',
+              'Soko NAYOPRO — Bidhaa & Vifaa'
             )}
           </h1>
           <p className="text-sm text-slate-200 mt-1.5 max-w-2xl">
             {tx(
               lang,
-              'Achetez directement en CDF, $ ou € auprès de vendeurs actifs ou réservez un engin BTP avec livraison rapide en RDC.',
-              'Somba mbala moko na CDF, $ to € epai ya bateki to bomba engin moko na livraison mbangu na RDC.',
-              'Buy directly in CDF, USD or EUR from active sellers or reserve construction equipment with fast DRC delivery.',
-              'Nunua moja kwa moja kwa CDF, $ au € kutoka kwa wauzaji au kodi mitambo ya ujenzi kwa uwasilishaji wa haraka DRC.'
+              'Achetez directement auprès des vendeurs actifs ou publiez votre produit en 30 secondes pour toucher des milliers d’acheteurs.',
+              'Somba mbala moko epai ya bateki to tia eloko na yo na Zando na mbangu.',
+              'Buy directly from active sellers or list your product in 30 seconds.',
+              'Nunua moja kwa moja au chapisha bidhaa yako kwa sekunde 30.'
             )}
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onBecomeSeller}
-          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-extrabold whitespace-nowrap shrink-0 hover:bg-[#00d4b7]"
-        >
-          <Store className="w-4 h-4" />
-          {tx(lang, 'Devenir Vendeur (NAYO-VD)', 'Koma Moteki (NAYO-VD)', 'Become a Seller (NAYO-VD)', 'Kuwa Muuzaji (NAYO-VD)')}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setSellError(null);
+              setShowSellModal(true);
+            }}
+            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#FFC107] hover:bg-amber-300 text-[#071A3E] text-xs sm:text-sm font-black whitespace-nowrap shrink-0 min-h-[44px] shadow-md"
+          >
+            <Plus className="w-4 h-4" />
+            {tx(lang, 'Vendre un produit', 'Teka eloko moko', 'Sell a product', 'Uza bidhaa')}
+          </button>
+          <button
+            type="button"
+            onClick={onBecomeSeller}
+            className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-extrabold whitespace-nowrap shrink-0 min-h-[44px]"
+          >
+            <Store className="w-4 h-4 text-[#00C2A8]" />
+            {tx(lang, 'Boutique Pro (NAYO-VD)', 'Boutique Pro (NAYO-VD)', 'Pro Shop (NAYO-VD)', 'Duka Pro (NAYO-VD)')}
+          </button>
+        </div>
       </div>
 
-      {/* 2 ONGLET EN HAUT : ACHETER / VENDRE */}
+      {sellSuccess && (
+        <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-700 text-xs sm:text-sm font-bold text-emerald-900 dark:text-emerald-200 flex items-center justify-between gap-3">
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+            {sellSuccess}
+          </span>
+          <button type="button" onClick={() => setSellSuccess(null)} className="text-xs underline">
+            OK
+          </button>
+        </div>
+      )}
+
+      {/* 2 ONGLETS EN HAUT : ACHETER / VENDRE */}
       <div className="flex bg-slate-100 dark:bg-slate-800 p-1.5 rounded-2xl max-w-sm mx-auto sm:mx-0">
         <button
           type="button"
@@ -432,18 +575,41 @@ export const MarketView: React.FC<MarketViewProps> = ({
       </div>
 
       {marketMainTab === 'vendre' ? (
-        <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-8 text-center space-y-4">
-          <h2 className="font-display font-black text-xl text-[#071A3E] dark:text-white">{tr.market_publish_title}</h2>
-          <p className="text-sm text-slate-600 dark:text-slate-300 max-w-md mx-auto">
-            {tr.market_publish_desc}
-          </p>
-          <button
-            type="button"
-            onClick={onBecomeSeller}
-            className="px-6 py-3 rounded-xl bg-[#00C2A8] text-[#071A3E] font-extrabold text-sm shadow-md"
-          >
-            {tr.market_publish_cta}
-          </button>
+        <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-5 max-w-2xl">
+          <div className="space-y-1">
+            <h2 className="font-display font-black text-xl text-[#071A3E] dark:text-white">
+              {tx(lang, 'Vendre un produit sur NAYOPRO', 'Teka eloko na NAYOPRO', 'Sell a product on NAYOPRO', 'Uza bidhaa kwenye NAYOPRO')}
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+              {tx(
+                lang,
+                'Publiez immédiatement votre produit (photo, prix, description, WhatsApp) pour apparaître en direct chez tous les acheteurs.',
+                'Bimisa eloko na yo mbala moko mpo basombi nyonso bamona yango.',
+                'Publish your product immediately so all buyers see it live.',
+                'Chapisha bidhaa yako mara moja ionekane moja kwa moja kwa wanunuzi wote.'
+              )}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setSellError(null);
+                setShowSellModal(true);
+              }}
+              className="min-h-[44px] px-6 py-3 rounded-xl bg-[#FFC107] hover:bg-amber-300 text-[#071A3E] font-black text-sm shadow-md inline-flex items-center gap-2"
+            >
+              <Plus className="w-4 h-4" />
+              {tx(lang, 'Vendre un produit maintenant', 'Teka eloko sikoyo', 'Sell a product now', 'Uza bidhaa sasa')}
+            </button>
+            <button
+              type="button"
+              onClick={onBecomeSeller}
+              className="min-h-[44px] px-5 py-3 rounded-xl bg-[#071A3E] text-white font-bold text-xs sm:text-sm"
+            >
+              {tr.market_publish_cta}
+            </button>
+          </div>
         </div>
       ) : (
         <>
@@ -563,19 +729,19 @@ export const MarketView: React.FC<MarketViewProps> = ({
               <h2 className="font-display font-extrabold text-lg text-[#071A3E] dark:text-white">
                 {tx(
                   lang,
-                  'Aucun produit direct trouvé — Laisser ma demande à NAYOpro',
-                  'Eloko emonani te — Tika likambo na yo na NAYOpro',
-                  'No direct product found — Send my request to NAYOpro',
-                  'Hakuna bidhaa iliyopatikana — Tuma ombi kwa NAYOpro'
+                  'Aucun produit direct trouvé — Laisser ma demande à NAYOPRO',
+                  'Eloko emonani te — Tika likambo na yo na NAYOPRO',
+                  'No direct product found — Send my request to NAYOPRO',
+                  'Hakuna bidhaa iliyopatikana — Tuma ombi kwa NAYOPRO'
                 )}
               </h2>
               <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
                 {tx(
                   lang,
-                  'Indiquez les matériaux et le tonnage recherchés, un vendeur NAYOpro disponible vous contactera vite.',
-                  'Koma bisaleli mpe bozito oyo oluki, moteki ya NAYOpro akobenga yo mbangu.',
-                  'Specify the materials and quantity needed; an available NAYOpro seller will contact you fast.',
-                  'Taja vifaa na kiasi unachohitaji; muuzaji wa NAYOpro atawasiliana nawe haraka.'
+                  'Indiquez les matériaux et le tonnage recherchés, un vendeur NAYOPRO disponible vous contactera vite.',
+                  'Koma bisaleli mpe bozito oyo oluki, moteki ya NAYOPRO akobenga yo mbangu.',
+                  'Specify the materials and quantity needed; an available NAYOPRO seller will contact you fast.',
+                  'Taja vifaa na kiasi unachohitaji; muuzaji wa NAYOPRO atawasiliana nawe haraka.'
                 )}
               </p>
             </div>
@@ -628,147 +794,147 @@ export const MarketView: React.FC<MarketViewProps> = ({
           >
             <BusyLabel
               busy={sending || isLocked('market-demand')}
-              label={tx(lang, 'Laisser ma demande à NAYOpro', 'Tinda likambo na NAYOpro', 'Send my request to NAYOpro', 'Tuma ombi kwa NAYOpro')}
+              label={tx(lang, 'Laisser ma demande à NAYOPRO', 'Tinda likambo na NAYOPRO', 'Send my request to NAYOPRO', 'Tuma ombi kwa NAYOPRO')}
               loadingText={tx(lang, 'Chargement...', 'Ezali kotinda...', 'Loading...', 'Inapakia...')}
               icon={<Send className="w-3.5 h-3.5 text-[#00C2A8]" />}
             />
           </button>
         </form>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-          {filtered.map((mat) => (
-            <div
-              key={mat.id}
-              className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-3.5 hover:border-[#00C2A8] transition-colors"
-            >
-              <div>
-                {!lightMode &&
-                  (mat.photoDataUrl ? (
-                    <img
-                      src={mat.photoDataUrl}
-                      alt={mat.name}
-                      className="w-full h-36 object-cover rounded-xl border border-slate-100 dark:border-slate-800"
-                    />
-                  ) : (
-                    <MaterialVisual visualKey={mat.visualKey} name={mat.name} />
-                  ))}
-                <div className="mt-3 flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-                  <span className="inline-flex items-center gap-1 truncate">
-                    <MapPin className="w-3.5 h-3.5 text-[#00C2A8] shrink-0" />
-                    {mat.province ? `${mat.province} · ` : ''}
-                    {mat.stockCommune || mat.commune}
-                  </span>
-                  <span className="shrink-0">{mat.unit}</span>
-                </div>
-                <h2 className="font-display font-bold text-base text-slate-900 dark:text-white mt-1 leading-snug">{mat.name}</h2>
-                <p className="text-xs font-semibold text-[#071A3E] dark:text-[#00C2A8] mt-1 truncate">
-                  {tx(lang, 'Vendeur', 'Moteki', 'Seller', 'Muuzaji')} : {mat.supplier}
-                  {mat.stockQuantityLabel ? ` · ${tx(lang, 'Stock', 'Stock', 'Stock', 'Akiba')} : ${mat.stockQuantityLabel}` : ''}
-                </p>
-                {mat.isRental && (
-                  <div className="mt-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 px-2.5 py-1.5 text-[11px] font-bold text-amber-950 dark:text-amber-200 space-y-0.5">
-                    <div>{tx(lang, 'Location matériel disponible', 'Kofutela bisaleli ezali', 'Equipment rental available', 'Ukodishaji vifaa unapatikana')}</div>
-                    <div className="font-mono-num">
-                      {mat.pricePerHourCdf ? `${tx(lang, 'Heure', 'Ngonga', 'Hour', 'Saa')} : ${mat.pricePerHourCdf.toLocaleString('fr-FR')} CDF` : ''}
-                      {mat.pricePerHourCdf && mat.pricePerDayCdf ? ' · ' : ''}
-                      {mat.pricePerDayCdf ? `${tx(lang, 'Jour', 'Mokolo', 'Day', 'Siku')} : ${mat.pricePerDayCdf.toLocaleString('fr-FR')} CDF` : ''}
-                      {mat.cautionCdf ? ` · ${tx(lang, 'Caution', 'Garantie', 'Deposit', 'Amana')} : ${mat.cautionCdf.toLocaleString('fr-FR')} CDF` : ''}
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            {filtered.map((mat) => {
+              const photoSrc = mat.photoDataUrl || mat.photoUrl;
+              const rawPhone = mat.whatsapp || mat.sellerPhone;
+              const contactHref = buildCardWhatsappUrl(
+                rawPhone,
+                `Bonjour ${mat.supplier}, je veux commander "${mat.name}" (${mat.priceCdf.toLocaleString('fr-FR')} CDF) vu sur NAYOPRO.`
+              );
+              return (
+                <div
+                  key={mat.id}
+                  className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-3.5 hover:border-[#00C2A8] transition-colors shadow-xs"
+                >
+                  <div>
+                    {!lightMode &&
+                      (photoSrc && !failedProductPhotos[mat.id] ? (
+                        <img
+                          src={photoSrc}
+                          alt={mat.name}
+                          referrerPolicy="no-referrer"
+                          onError={() => setFailedProductPhotos((p) => ({ ...p, [mat.id]: true }))}
+                          className="w-full h-40 object-cover rounded-xl border border-slate-100 dark:border-slate-800"
+                        />
+                      ) : (
+                        <MaterialVisual visualKey={mat.visualKey} name={mat.name} />
+                      ))}
+                    <div className="mt-3 flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                      <span className="inline-flex items-center gap-1 truncate">
+                        <MapPin className="w-3.5 h-3.5 text-[#00C2A8] shrink-0" />
+                        {mat.province ? `${mat.province} · ` : ''}
+                        {mat.stockCommune || mat.commune}
+                      </span>
+                      <span className="shrink-0 font-semibold">{formatPubDate(mat.createdAt)}</span>
                     </div>
-                  </div>
-                )}
-                {mat.deliveryToday && (
-                  <p className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 mt-1 inline-flex items-center gap-1">
-                    <Truck className="w-3.5 h-3.5" />
-                    {tx(lang, 'Livraison possible aujourd’hui', 'Livraison ekoki lelo', 'Same-day delivery available', 'Uwasilishaji leo unapatikana')}
-                  </p>
-                )}
-                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5 line-clamp-2">{mat.description}</p>
-                <MultiPrice amountCdf={mat.priceCdf} size="md" className="mt-2.5" />
-              </div>
-
-              <div className="space-y-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setReserveItem(mat);
-                    setReserveQty(1);
-                    setReserveSuccess(null);
-                    setReserveError(null);
-                  }}
-                  className="w-full min-h-[40px] rounded-xl bg-[#FFC107] hover:bg-amber-300 text-[#071A3E] text-xs font-black flex items-center justify-center gap-1.5 shadow-xs transition-colors"
-                >
-                  <ShoppingBag className="w-4 h-4" />
-                  {t.addReserveBtn}
-                </button>
-                {onRequestSellerQuote && (
-                  <button
-                    type="button"
-                    onClick={() => onRequestSellerQuote(mat)}
-                    className="w-full min-h-[38px] rounded-xl border border-[#071A3E] dark:border-slate-600 text-[#071A3E] dark:text-slate-100 text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800"
-                  >
-                    <ClipboardList className="w-3.5 h-3.5 text-[#00C2A8]" />
-                    {tx(lang, 'Demander un Devis Matériaux', 'Senga Devis ya Bisaleli', 'Request Materials Quote', 'Omba Bei ya Vifaa')}
-                  </button>
-                )}
-                {onContactSeller && (
-                  <button
-                    type="button"
-                    onClick={() => onContactSeller(mat)}
-                    className="w-full min-h-[38px] rounded-xl bg-[#071A3E] text-white text-xs font-bold flex items-center justify-center gap-2 hover:bg-[#0A2A5E] transition-colors"
-                  >
-                    <MessageSquareText className="w-4 h-4 text-[#00C2A8]" />
-                    {tx(lang, 'Message au Vendeur', 'Tinda Message na Moteki', 'Message Seller', 'Tuma Ujumbe kwa Muuzaji')}
-                  </button>
-                )}
-                <a
-                  href={buildWhatsAppLink(
-                    formatTranslation(tr.market_whatsapp_buy_prefill, {
-                      name: mat.name,
-                      price: `${mat.priceCdf.toLocaleString()} CDF`,
-                    }),
-                    mat.sellerPhone || BRAND_INFO.phoneRaw
-                  )}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full min-h-[38px] rounded-xl bg-[#25D366] text-white text-xs font-black flex items-center justify-center gap-2 hover:opacity-90 transition-opacity shadow-sm"
-                >
-                  <MessageCircle className="w-4 h-4" />
-                  {tr.market_whatsapp_seller}
-                </a>
-                <div className="grid grid-cols-2 gap-2">
-                  <a
-                    href={getContactGoUrl('material', mat.id, 'tel', undefined, 'market')}
-                    className="min-h-[42px] rounded-xl bg-slate-900 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 hover:bg-slate-800 transition-colors"
-                  >
-                    <Phone className="w-4 h-4 text-[#00C2A8]" />
-                    {t.callNormalBtn}
-                  </a>
-                  <a
-                    href={getContactGoUrl(
-                      'material',
-                      mat.id,
-                      'whatsapp',
-                      tx(
-                        lang,
-                        `Bonjour NAYOpro, je commande dans le Marché : ${mat.name} (${formatTriple(mat.priceCdf)} / ${mat.unit}) — Vendeur : ${mat.supplier} (${mat.province ? `${mat.province}, ` : ''}${mat.stockCommune || mat.commune}).`,
-                        `Mbote NAYOpro, nasombi na Zando : ${mat.name} (${formatTriple(mat.priceCdf)} / ${mat.unit}) — Moteki : ${mat.supplier}.`,
-                        `Hello NAYOpro, ordering from Market: ${mat.name} (${formatTriple(mat.priceCdf)} / ${mat.unit}) — Seller: ${mat.supplier}.`,
-                        `Habari NAYOpro, naagiza Sokoni: ${mat.name} (${formatTriple(mat.priceCdf)} / ${mat.unit}) — Muuzaji: ${mat.supplier}.`
-                      ),
-                      'market'
+                    <h2 className="font-display font-black text-base text-slate-900 dark:text-white mt-1 leading-snug">{mat.name}</h2>
+                    <p className="text-xs font-semibold text-[#071A3E] dark:text-[#00C2A8] mt-1 truncate">
+                      {tx(lang, 'Vendeur', 'Moteki', 'Seller', 'Muuzaji')} : {mat.supplier}
+                      {mat.stockQuantityLabel ? ` · ${tx(lang, 'Stock', 'Stock', 'Stock', 'Akiba')} : ${mat.stockQuantityLabel}` : ''}
+                    </p>
+                    <p className="text-xs font-mono-num font-bold text-slate-600 dark:text-emerald-300 mt-0.5 truncate">
+                      WhatsApp : {formatWhatsappDisplay(rawPhone)}
+                    </p>
+                    {mat.isRental && (
+                      <div className="mt-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 px-2.5 py-1.5 text-[11px] font-bold text-amber-950 dark:text-amber-200 space-y-0.5">
+                        <div>{tx(lang, 'Location matériel disponible', 'Kofutela bisaleli ezali', 'Equipment rental available', 'Ukodishaji vifaa unapatikana')}</div>
+                        <div className="font-mono-num">
+                          {mat.pricePerHourCdf ? `${tx(lang, 'Heure', 'Ngonga', 'Hour', 'Saa')} : ${mat.pricePerHourCdf.toLocaleString('fr-FR')} CDF` : ''}
+                          {mat.pricePerHourCdf && mat.pricePerDayCdf ? ' · ' : ''}
+                          {mat.pricePerDayCdf ? `${tx(lang, 'Jour', 'Mokolo', 'Day', 'Siku')} : ${mat.pricePerDayCdf.toLocaleString('fr-FR')} CDF` : ''}
+                          {mat.cautionCdf ? ` · ${tx(lang, 'Caution', 'Garantie', 'Deposit', 'Amana')} : ${mat.cautionCdf.toLocaleString('fr-FR')} CDF` : ''}
+                        </div>
+                      </div>
                     )}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => onOrderMaterial(mat)}
-                    className="min-h-[42px] rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-extrabold flex items-center justify-center gap-1.5 hover:bg-[#00d4b7] transition-colors"
-                  >
-                    <MessageCircle className="w-4 h-4" />
-                    {t.whatsappBtn}
-                  </a>
+                    {mat.deliveryToday && (
+                      <p className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 mt-1 inline-flex items-center gap-1">
+                        <Truck className="w-3.5 h-3.5" />
+                        {tx(lang, 'Livraison possible aujourd’hui', 'Livraison ekoki lelo', 'Same-day delivery available', 'Uwasilishaji leo unapatikana')}
+                      </p>
+                    )}
+                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5 line-clamp-2">{mat.description}</p>
+                    <MultiPrice amountCdf={mat.priceCdf} size="md" className="mt-2.5" />
+                  </div>
+
+                  <div className="space-y-2">
+                    <a
+                      href={contactHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => onOrderMaterial(mat)}
+                      className="w-full min-h-[44px] rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-sm font-black flex items-center justify-center gap-2 shadow-xs transition-colors"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      {tx(lang, 'Contacter', 'Benga', 'Contact', 'Wasiliana')}
+                    </a>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReserveItem(mat);
+                          setReserveQty(1);
+                          setReserveSuccess(null);
+                          setReserveError(null);
+                        }}
+                        className="min-h-[40px] rounded-xl bg-[#FFC107] hover:bg-amber-300 text-[#071A3E] text-xs font-black flex items-center justify-center gap-1.5 transition-colors"
+                      >
+                        <ShoppingBag className="w-3.5 h-3.5" />
+                        {tx(lang, 'Réserver', 'Bomba', 'Reserve', 'Hifadhi')}
+                      </button>
+                      <a
+                        href={getContactGoUrl('material', mat.id, 'tel', undefined, 'market')}
+                        className="min-h-[40px] rounded-xl bg-slate-900 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 hover:bg-slate-800 transition-colors"
+                      >
+                        <Phone className="w-3.5 h-3.5 text-[#00C2A8]" />
+                        {t.callNormalBtn}
+                      </a>
+                    </div>
+                    {onRequestSellerQuote && (
+                      <button
+                        type="button"
+                        onClick={() => onRequestSellerQuote(mat)}
+                        className="w-full min-h-[38px] rounded-xl border border-[#071A3E] dark:border-slate-600 text-[#071A3E] dark:text-slate-100 text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800"
+                      >
+                        <ClipboardList className="w-3.5 h-3.5 text-[#00C2A8]" />
+                        {tx(lang, 'Demander un Devis', 'Senga Devis', 'Request Quote', 'Omba Bei')}
+                      </button>
+                    )}
+                    {onContactSeller && (
+                      <button
+                        type="button"
+                        onClick={() => onContactSeller(mat)}
+                        className="w-full min-h-[38px] rounded-xl bg-[#071A3E] text-white text-xs font-bold flex items-center justify-center gap-2 hover:bg-[#0A2A5E] transition-colors"
+                      >
+                        <MessageSquareText className="w-4 h-4 text-[#00C2A8]" />
+                        {tx(lang, 'Message interne', 'Tinda Message', 'In-App Message', 'Ujumbe')}
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
+              );
+            })}
+          </div>
+
+          {hasMoreMaterials && onLoadMoreMaterials && (
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                onClick={onLoadMoreMaterials}
+                className="min-h-[44px] px-6 py-2.5 rounded-xl bg-[#071A3E] hover:bg-[#0A2A5E] text-white font-black text-xs sm:text-sm shadow-sm transition-colors"
+              >
+                {tx(lang, 'Charger 20 produits suivants', 'Tala biloko 20 mosusu', 'Load 20 more products', 'Pakia bidhaa 20 zaidi')}
+              </button>
             </div>
-          ))}
+          )}
         </div>
       )}
 
@@ -779,7 +945,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="text-xs font-extrabold text-[#00C2A8] uppercase tracking-wider">
-                  {tx(lang, 'Parc Officiel NAYOpro RDC', 'Parc ya Solo NAYOpro RDC', 'Official NAYOpro DRC Fleet', 'Kikosi Rasmi NAYOpro DRC')}
+                  {tx(lang, 'Parc Officiel NAYOPRO RDC', 'Parc ya Solo NAYOPRO RDC', 'Official NAYOPRO DRC Fleet', 'Kikosi Rasmi NAYOPRO DRC')}
                 </p>
                 <h2 className="font-display font-extrabold text-xl sm:text-2xl text-[#071A3E] dark:text-white">
                   {tx(
@@ -878,10 +1044,10 @@ export const MarketView: React.FC<MarketViewProps> = ({
                         href={buildWhatsAppLink(
                           tx(
                             lang,
-                            `Bonjour NAYOpro, je veux louer l'engin : ${eng.name} (${eng.pricePerDayCdf.toLocaleString('fr-FR')} CDF/jour à ${eng.commune}).`,
-                            `Mbote NAYOpro, nalingi kofutela engin : ${eng.name} (${eng.pricePerDayCdf.toLocaleString('fr-FR')} CDF/mokolo na ${eng.commune}).`,
-                            `Hello NAYOpro, I want to rent: ${eng.name} (${eng.pricePerDayCdf.toLocaleString('fr-FR')} CDF/day in ${eng.commune}).`,
-                            `Habari NAYOpro, nataka kukodi: ${eng.name} (${eng.pricePerDayCdf.toLocaleString('fr-FR')} CDF/siku huko ${eng.commune}).`
+                            `Bonjour NAYOPRO, je veux louer l'engin : ${eng.name} (${eng.pricePerDayCdf.toLocaleString('fr-FR')} CDF/jour à ${eng.commune}).`,
+                            `Mbote NAYOPRO, nalingi kofutela engin : ${eng.name} (${eng.pricePerDayCdf.toLocaleString('fr-FR')} CDF/mokolo na ${eng.commune}).`,
+                            `Hello NAYOPRO, I want to rent: ${eng.name} (${eng.pricePerDayCdf.toLocaleString('fr-FR')} CDF/day in ${eng.commune}).`,
+                            `Habari NAYOPRO, nataka kukodi: ${eng.name} (${eng.pricePerDayCdf.toLocaleString('fr-FR')} CDF/siku huko ${eng.commune}).`
                           )
                         )}
                         target="_blank"
@@ -1217,6 +1383,162 @@ export const MarketView: React.FC<MarketViewProps> = ({
         </div>
       )}
       </>
+      )}
+
+      {/* Modal Vendre un produit (Direct Firestore collection 'produits_marche') */}
+      {showSellModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 overflow-y-auto">
+          <form
+            onSubmit={(e) => void handleDirectSellSubmit(e)}
+            className="bg-white dark:bg-slate-900 w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-700 my-auto text-xs"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-[11px] font-black text-[#00C2A8] uppercase">NAYOPRO Marché · Temps réel</p>
+                <h3 className="font-display font-black text-lg text-[#071A3E] dark:text-white">
+                  {tx(lang, 'Vendre un produit', 'Teka eloko moko', 'Sell a product', 'Uza bidhaa')}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSellModal(false)}
+                className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500"
+                aria-label="Fermer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {sellError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 font-bold">
+                {sellError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  {tx(lang, 'Nom du produit *', 'Kombo ya eloko *', 'Product name *', 'Jina la bidhaa *')}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={sellNom}
+                  onChange={(e) => setSellNom(e.target.value)}
+                  placeholder="Ex: Ciment PPC 50kg, Perceuse..."
+                  className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  {tx(lang, 'Prix (CDF) *', 'Ntalo (CDF) *', 'Price (CDF) *', 'Bei (CDF) *')}
+                </label>
+                <input
+                  type="number"
+                  min={100}
+                  required
+                  value={sellPrix}
+                  onChange={(e) => setSellPrix(e.target.value)}
+                  placeholder="Ex: 28500"
+                  className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white px-3 text-sm font-mono-num"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  {tx(lang, 'Nom du vendeur *', 'Kombo ya moteki *', 'Seller name *', 'Jina la muuzaji *')}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={sellVendeur}
+                  onChange={(e) => setSellVendeur(e.target.value)}
+                  placeholder="Ex: Quincaillerie Limete"
+                  className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  {tx(lang, 'WhatsApp *', 'WhatsApp *', 'WhatsApp *', 'WhatsApp *')}
+                </label>
+                <input
+                  type="tel"
+                  required
+                  value={sellWhatsapp}
+                  onChange={(e) => setSellWhatsapp(e.target.value)}
+                  placeholder="+243 8XX XXX XXX"
+                  className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white px-3 text-sm font-mono-num"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  {tx(lang, 'Ville / Commune', 'Engumba / Commune', 'City / Area', 'Mji / Eneo')}
+                </label>
+                <input
+                  type="text"
+                  value={sellVille}
+                  onChange={(e) => setSellVille(e.target.value)}
+                  placeholder="Kinshasa · Limete"
+                  className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  {tx(lang, 'Photo du produit', 'Photo ya eloko', 'Product photo', 'Picha ya bidhaa')}
+                </label>
+                <label className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 flex items-center gap-2 cursor-pointer font-bold text-[#071A3E] dark:text-white">
+                  <Upload className="w-4 h-4 text-[#00C2A8] shrink-0" />
+                  <span className="truncate">
+                    {sellPhotoUrl
+                      ? tx(lang, 'Photo prête ✓', 'Photo ezali ✓', 'Photo ready ✓', 'Picha tayari ✓')
+                      : tx(lang, 'Choisir une photo', 'Pona photo', 'Choose photo', 'Chagua picha')}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => void handleSellPhotoUpload(e.target.files?.[0] || null)}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {sellPhotoUrl && (
+              <div className="flex items-center gap-3">
+                <img src={sellPhotoUrl} alt="Aperçu produit" className="w-16 h-16 rounded-xl object-cover border border-slate-200" />
+                <button
+                  type="button"
+                  onClick={() => setSellPhotoUrl('')}
+                  className="text-xs font-bold text-red-600 underline"
+                >
+                  {tx(lang, 'Retirer la photo', 'Longola photo', 'Remove photo', 'Ondoa picha')}
+                </button>
+              </div>
+            )}
+
+            <div>
+              <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                {tx(lang, 'Description du produit', 'Ndimbola ya eloko', 'Product description', 'Maelezo ya bidhaa')}
+              </label>
+              <textarea
+                rows={2}
+                value={sellDescription}
+                onChange={(e) => setSellDescription(e.target.value)}
+                placeholder={tx(lang, 'Ex: Neuf en carton, livraison possible à Kinshasa...', 'Ndakisa: Ya sika, livraison ekoki...', 'E.g. Brand new, delivery available...', 'Mfano: Mpya, uwasilishaji upo...')}
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white px-3 py-2 text-sm"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={sellSaving}
+              className="w-full min-h-[46px] rounded-xl bg-[#FFC107] hover:bg-amber-300 disabled:opacity-60 text-[#071A3E] font-black text-sm shadow-md"
+            >
+              {sellSaving
+                ? tx(lang, 'Publication en cours...', 'Ezali kobimisa...', 'Publishing...', 'Inachapisha...')
+                : tx(lang, 'Publier ce produit maintenant', 'Bimisa eloko sikoyo', 'Publish this product now', 'Chapisha bidhaa hii sasa')}
+            </button>
+          </form>
+        </div>
       )}
 
       {/* Bandeau Moyens de paiement acceptés en bas du Marché */}

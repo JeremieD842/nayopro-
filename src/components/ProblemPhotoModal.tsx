@@ -6,6 +6,7 @@ import {
   PROBLEM_PHOTO_DEPARTMENTS,
 } from '../data/kinshasaData.ts';
 import { api } from '../lib/api.ts';
+import { saveDemandeOnline } from '../lib/firestoreSync.ts';
 import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/formValidation.ts';
 import { tx, useLanguage } from '../lib/i18n.tsx';
 import { getLocalizedProblemDeptLabel } from '../lib/translations/departments.ts';
@@ -109,6 +110,15 @@ export const ProblemPhotoModal: React.FC<ProblemPhotoModalProps> = ({
           clientName: clientName.trim() || undefined,
           conditionsAccepted: true,
         });
+        void saveDemandeOnline({
+          id: res.problemRequest.id,
+          requestType: 'SERVICE',
+          clientName: res.problemRequest.clientName || clientName.trim() || currentUser?.name || 'Client NAYOPRO',
+          clientPhone: whatsapp.trim(),
+          serviceLabel: `Photo Problème : ${res.problemRequest.departmentLabel}`,
+          commune,
+          details: `${res.problemRequest.requestNumber} · ${description.trim()}`,
+        }).catch(() => {});
         setSubmittedReq(res.problemRequest);
         onSubmitted?.(res.problemRequest);
       } catch (err) {

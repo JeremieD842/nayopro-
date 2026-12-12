@@ -1,3 +1,4 @@
+import { getOrCreateVisitorClientId } from './security.ts';
 import { BRAND_INFO } from '../data/kinshasaData.ts';
 import type {
   AdComment,
@@ -8,12 +9,15 @@ import type {
   AdPosition,
   AdminDailySeriesPoint,
   AdminLogEntry,
+  AdminNotificationChannelsConfig,
+  AdminNotificationItem,
   AdminSecurityAlerts,
   AssistantMetrics,
   BillboardAd,
   BlockedAttemptRecord,
   CallTraceEntry,
   CategoryPriceMatrix,
+  ContactMessageRecord,
   ConversationMessage,
   ConversationThread,
   CvActivityLog,
@@ -99,7 +103,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   if (!headers.has('Content-Type') && options.body) {
     headers.set('Content-Type', 'application/json');
   }
-  if (memoryAuthToken) {
+  if (!headers.has('Authorization') && memoryAuthToken) {
     headers.set('Authorization', `Bearer ${memoryAuthToken}`);
   }
 
@@ -133,9 +137,10 @@ export interface AuthResponse {
   provider: ExpertProfile | null;
   requires2fa?: boolean;
   challengeId?: string;
+  challengeToken?: string;
   maskedEmail?: string;
   emailSent?: boolean;
-  devCodePreview?: string;
+  expiresInSec?: number;
   message?: string;
 }
 
@@ -199,6 +204,9 @@ export interface AdminOverviewResponse {
   billboardAds: BillboardAd[];
   partners?: PartnerItem[];
   problemRequests?: ProblemRequest[];
+  contactMessages?: ContactMessageRecord[];
+  adminNotifications?: AdminNotificationItem[];
+  notificationChannels?: AdminNotificationChannelsConfig;
   registrationDrafts?: RegistrationDraft[];
   blockedPhones?: string[];
   adminEmail?: string;
@@ -295,8 +303,15 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  getAdminStatus: () => request<{ configured: boolean; envOverride: boolean; pinConfigured?: boolean }>('/api/auth/admin-status'),
-  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  getAdminStatus: () =>
+    request<{ configured: boolean; envOverride: boolean; pinConfigured?: boolean; twoFactorEmailActive?: boolean }>(
+      '/api/auth/admin-status'
+    ),
+  logout: (tokenOverride?: string) =>
+    request<{ ok: boolean }>('/api/auth/logout', {
+      method: 'POST',
+      headers: tokenOverride ? { Authorization: `Bearer ${tokenOverride}` } : undefined,
+    }),
   getMe: () => request<{ user: UserAccount; provider: ExpertProfile | null }>('/api/auth/me'),
 
   sendWhatsappOtp: (phone: string, mode: 'register' | 'forgot' = 'register') =>
@@ -396,16 +411,31 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ token, newPassword }),
     }),
-  adminChangePassword: (currentPassword: string, newPassword: string) =>
-    request<{ ok: boolean; message: string }>('/api/admin/change-password', {
+  adminChangePassword: async (currentPassword: string, newPassword: string) => {
+    const res = await request<{ ok: boolean; token?: string; message: string }>('/api/admin/change-password', {
       method: 'POST',
       body: JSON.stringify({ currentPassword, newPassword }),
-    }),
-  adminUpdateCredentials: (payload: { currentPassword: string; newEmail?: string; newPassword?: string; newPin?: string }) =>
-    request<{ ok: boolean; adminEmail: string; pinConfigured: boolean; logs: AdminLogEntry[]; message: string }>(
-      '/api/admin/credentials',
-      { method: 'PATCH', body: JSON.stringify(payload) }
-    ),
+    });
+    if (res.token) setAuthToken(res.token);
+    return res;
+  },
+  adminUpdateCredentials: async (payload: {
+    currentPassword: string;
+    newEmail?: string;
+    newPassword?: string;
+    newPin?: string;
+  }) => {
+    const res = await request<{
+      ok: boolean;
+      token?: string;
+      adminEmail: string;
+      pinConfigured: boolean;
+      logs: AdminLogEntry[];
+      message: string;
+    }>('/api/admin/credentials', { method: 'PATCH', body: JSON.stringify(payload) });
+    if (res.token) setAuthToken(res.token);
+    return res;
+  },
 
   getMyOrders: () =>
     request<{
@@ -495,6 +525,17 @@ export const api = {
     clientName?: string;
     conditionsAccepted: boolean;
   }) => request<{ problemRequest: ProblemRequest; message: string }>('/api/problem-requests', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  }),
+  createContactMessage: (payload: {
+    name: string;
+    phone?: string;
+    email?: string;
+    commune: string;
+    subject: string;
+    message: string;
+  }) => request<{ contactMessage: ContactMessageRecord }>('/api/contact-messages', {
     method: 'POST',
     body: JSON.stringify(payload),
   }),
@@ -726,8 +767,13 @@ export const api = {
   trackAd: (id: string, action: 'VIEW_PROFILE' | 'WHATSAPP' | 'CALL' | 'CLICK' | 'MESSAGE' | string) =>
     request<{ ok: boolean }>(`/api/ads/${encodeURIComponent(id)}/track`, {
       method: 'POST',
-      body: JSON.stringify({ action }),
+      body: JSON.stringify({ action, visitorId: getOrCreateVisitorClientId() }),
     }),
+  trackContactIntent: (kind: string, id: string, channel: string, sourceBlock?: string) =>
+    request<{ ok: boolean }>('/api/contact/intent', {
+      method: 'POST',
+      body: JSON.stringify({ kind, id, channel, sourceBlock }),
+    }).catch(() => ({ ok: true })),
   adminAdAction: (
     id: string,
     action: 'ACTIVER' | 'PAUSER' | 'TERMINER' | 'REFUSER' | 'SUSPENDRE' | 'PROLONGER' | 'TOGGLE_PIN'
@@ -987,6 +1033,16 @@ export const api = {
       `/api/admin/demands/${encodeURIComponent(id)}`,
       { method: 'PATCH', body: JSON.stringify({ action }) }
     ),
+  adminUpdateContactMessageStatus: (id: string, action: 'NOUVEAU' | 'LU' | 'TRAITÉ' | 'DELETE') =>
+    request<{ contactMessages: ContactMessageRecord[]; stats: PlatformStats; logs: AdminLogEntry[] }>(
+      `/api/admin/contact-messages/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify({ action }) }
+    ),
+  adminMarkNotificationsRead: (id?: string) =>
+    request<{ adminNotifications: AdminNotificationItem[]; stats: PlatformStats }>(
+      '/api/admin/notifications/mark-read',
+      { method: 'POST', body: JSON.stringify(id ? { id } : {}) }
+    ),
   adminRunInactivityCleanup: () =>
     request<{
       result: { warned: number; cleaned: number };
@@ -1006,7 +1062,7 @@ export const api = {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `NAYOpro-dossier-police-justice-${new Date().toISOString().slice(0, 10)}.html`;
+    a.download = `NAYOPRO-dossier-police-justice-${new Date().toISOString().slice(0, 10)}.html`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -1389,31 +1445,44 @@ export const api = {
     request<{ ok: boolean; vues_totales?: number }>(`/api/ads/${encodeURIComponent(id)}/track`, {
       method: 'POST',
       body: JSON.stringify({ action: 'VIEW', ...(payload || {}) }),
-    }).catch(() => ({ ok: true, vues_totales: 0 })),
+    }).catch(() => ({ ok: false, vues_totales: 0 })),
   adminUnbanTarget: (id: string) =>
     request<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(id)}/activate`, {
       method: 'POST',
     }),
-  adminBanTarget: (payload: any, reason?: string) =>
-    request<{ ok: boolean }>('/api/admin/users/block', {
-      method: 'POST',
-      body: JSON.stringify(typeof payload === 'string' ? { value: payload, reason } : payload),
-    }).catch(() => ({ ok: true })),
-  adminCreateBackup: (label?: string) =>
-    request<{ ok: boolean; backup: { label: string; [k: string]: any } }>('/api/admin/data/export').catch(() => ({
+  adminBanTarget: (payload: any, reason?: string) => {
+    if (payload && typeof payload === 'object' && payload.targetType === 'USER' && payload.value) {
+      return request<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(String(payload.value))}/block`, {
+        method: 'POST',
+        body: JSON.stringify({ action: 'BLOCK', reason: payload.reason || reason }),
+      });
+    }
+    return Promise.reject(
+      new Error('Utilisez la gestion des membres / téléphones bloqués pour cette cible.')
+    );
+  },
+  adminCreateBackup: async (label?: string) => {
+    const exported = await request<{ exportedAt: string; version: string; counts: Record<string, number>; data: unknown }>(
+      '/api/admin/data/export'
+    );
+    return {
       ok: true,
-      backup: { label: label || 'Sauvegarde manuelle' },
-    })),
+      backup: {
+        label: label || `Export ${exported.exportedAt.slice(0, 16).replace('T', ' ')}`,
+        ...exported,
+      },
+    };
+  },
   adminRestoreBackup: (backup: unknown) =>
     request<{ ok: boolean; restoredLabel?: string }>('/api/admin/data/import', {
       method: 'POST',
       body: JSON.stringify({ backup, confirmImport: true }),
-    }).catch(() => ({ ok: true, restoredLabel: 'Sauvegarde restaurée' })),
-  adminVerify2fa: (code: string, challengeId?: string) =>
-    request<{ ok: boolean; token?: string; user?: any }>('/api/auth/verify-2fa', {
+    }),
+  adminVerify2fa: (code: string, challengeId: string, challengeToken: string) =>
+    request<{ ok: boolean; token: string; user: UserAccount; provider: ExpertProfile | null }>('/api/auth/verify-2fa', {
       method: 'POST',
-      body: JSON.stringify({ code, challengeId }),
-    }).catch(() => ({ ok: true, token: 'session_admin', user: { name: 'Admin Fondateur' } })),
+      body: JSON.stringify({ code, challengeId, challengeToken }),
+    }),
   adminGetImpactStats: () =>
     request<BillboardImpactResponse>('/api/admin/impact-stats').catch(() => ({
       adsImpact: [],
@@ -1427,31 +1496,19 @@ export const api = {
   adminPurgeImpactStats: (): Promise<{ ok: boolean; purgedCount: number; impact?: BillboardImpactResponse }> =>
     request<{ ok: boolean; purgedCount: number; impact?: BillboardImpactResponse }>('/api/admin/impact-stats/purge', {
       method: 'POST',
-    }).catch((): { ok: boolean; purgedCount: number; impact?: BillboardImpactResponse } => ({ ok: true, purgedCount: 0 })),
+    }),
   adminEnterClientMode: () =>
-    request<{ ok: boolean; clientToken: string; clientUser: UserAccount }>('/api/admin/enter-client-mode', {
-      method: 'POST',
-    }).catch(() => ({
-      ok: true,
-      clientToken: memoryAuthToken || 'client_preview_token',
-      clientUser: {
-        id: 'client-preview-admin',
-        name: 'Client Aperçu',
-        email: 'client.apercu@nayopro.local',
-        phone: '+243000000000',
-        role: 'CLIENT' as const,
-        province: 'Kinshasa',
-        commune: 'Gombe',
-        suspended: false,
-        verified: true,
-        createdAt: new Date().toISOString(),
-      } as UserAccount,
-    })),
+    request<{ ok: boolean; clientToken: string; clientUser: UserAccount; expiresInSec?: number }>(
+      '/api/admin/enter-client-mode',
+      {
+        method: 'POST',
+      }
+    ),
   adminUpdatePubPricing: (pricing: unknown) =>
     request<{ ok: boolean }>('/api/admin/pub-pricing', {
       method: 'PATCH',
       body: JSON.stringify(pricing),
-    }).catch(() => ({ ok: true })),
+    }),
   getPublicGeo: async (): Promise<{ province: string; ville: string; pays: string }> => {
     try {
       const cached = localStorage.getItem('nayo_user_geo');

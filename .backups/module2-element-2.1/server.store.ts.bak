@@ -1,0 +1,1807 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  BRAND_INFO,
+  INITIAL_ADMIN_LOGS,
+  INITIAL_APPLICATIONS,
+  INITIAL_BILLBOARD_ADS,
+  INITIAL_CONVERSATIONS,
+  INITIAL_DEPARTMENTS,
+  INITIAL_ESPACE_POSTS,
+  INITIAL_FEATURED_MARKET_ITEMS,
+  INITIAL_INVOICES,
+  INITIAL_JOBS,
+  INITIAL_MATERIALS,
+  INITIAL_PARTNERS,
+  INITIAL_PAYMENTS,
+  INITIAL_PORTFOLIO,
+  INITIAL_PROVIDERS,
+  INITIAL_QUOTES,
+  INITIAL_REPORTS,
+  INITIAL_REVIEWS,
+  INITIAL_SITE_SETTINGS,
+  INITIAL_SUBSCRIPTION_CONFIG,
+  INITIAL_TRACEABILITY_JOURNAL,
+  INITIAL_USERS,
+  INITIAL_WAITING_DEMANDS,
+  SUSPECT_KEYWORDS,
+  isExpertVerifiedStrict,
+} from '../src/data/kinshasaData.ts';
+import { DEFAULT_EXCHANGE_RATES, convertFromCdf } from '../src/lib/currencyMath.ts';
+import type {
+  AdminDailySeriesPoint,
+  AdminLogEntry,
+  AdminSecurityAlerts,
+  AssistantMetrics,
+  BillboardAd,
+  BlockedAttemptRecord,
+  CallTraceEntry,
+  ConversationThread,
+  CvActivityLog,
+  DepartmentItem,
+  EspacePost,
+  ExchangeRates,
+  ExpertProfile,
+  InvoiceRecord,
+  JobApplication,
+  JobOffer,
+  MachineryItem,
+  MachineryRental,
+  MarketingPoster,
+  MaterialItem,
+  MaterialOrder,
+  PartnerItem,
+  PartnerStatus,
+  PaymentNumberEntry,
+  PlatformStats,
+  PortfolioEntry,
+  ProblemRequest,
+  QuoteRequest,
+  RegistrationDraft,
+  ReportItem,
+  Review,
+  SiteSettings,
+  SosAlert,
+  SubscriptionConfig,
+  SubscriptionPayment,
+  TraceabilityEntry,
+  UrgentBroadcast,
+  UserAccount,
+  WaitingDemand,
+} from '../src/types.ts';
+
+export interface StoredUser extends UserAccount {
+  passwordHash: string;
+  secretCodeHash?: string;
+  secretCodeEnc?: string;
+}
+
+export interface MatriculeCounters {
+  CL: number;
+  EX: number;
+  VD: number;
+  FO: number;
+  EN: number;
+  JB: number;
+  CV: number;
+  DEV: number;
+  FAC: number;
+  SOS: number;
+  TRC: number;
+  DEM: number;
+  CMD: number;
+  LOC: number;
+}
+
+export type MatriculePrefix = keyof MatriculeCounters;
+
+export interface DatabaseState {
+  adminCredentialHash: string | null;
+  adminPinHash: string | null;
+  adminEmailOverride: string | null;
+  blockedPhones: string[];
+  blockedAttempts: BlockedAttemptRecord[];
+  paymentNumbers?: PaymentNumberEntry[];
+  matriculeCounters: MatriculeCounters;
+  users: StoredUser[];
+  departments: DepartmentItem[];
+  providers: ExpertProfile[];
+  materials: MaterialItem[];
+  materialOrders: MaterialOrder[];
+  machineryFleet: MachineryItem[];
+  machineryRentals: MachineryRental[];
+  marketingPosters: MarketingPoster[];
+  quotes: QuoteRequest[];
+  invoices: InvoiceRecord[];
+  reviews: Review[];
+  reports: ReportItem[];
+  payments: SubscriptionPayment[];
+  jobs: JobOffer[];
+  applications: JobApplication[];
+  portfolio: PortfolioEntry[];
+  adminLogs: AdminLogEntry[];
+  billboardAds: BillboardAd[];
+  partners: PartnerItem[];
+  problemRequests: ProblemRequest[];
+  registrationDrafts: RegistrationDraft[];
+  conversations: ConversationThread[];
+  espacePosts: EspacePost[];
+  waitingDemands: WaitingDemand[];
+  urgentBroadcasts: UrgentBroadcast[];
+  traceabilityJournal: TraceabilityEntry[];
+  callLogs: CallTraceEntry[];
+  sosAlerts: SosAlert[];
+  cvLogs: CvActivityLog[];
+  assistantMetrics: AssistantMetrics;
+  subscriptionConfig: SubscriptionConfig;
+  siteSettings: SiteSettings;
+  exchangeRates: ExchangeRates;
+  visitorStats: { total: number; dailyLog: Record<string, number> };
+  broadcasts: Array<{ id: string; message: string; sender: string; createdAt: string }>;
+}
+
+const INITIAL_MACHINERY_FLEET: MachineryItem[] = [
+  {
+    id: 'eng-grue-01',
+    name: 'Grue Mobile 25 Tonnes',
+    category: 'Grue',
+    pricePerDayCdf: 850000,
+    pricePerHourCdf: 120000,
+    province: 'Kinshasa',
+    commune: 'Limete',
+    status: 'DISPO',
+    description: 'Grue mobile de chantier avec grutier certifié pour levage lourd.',
+    operatorIncluded: true,
+    createdAt: '2026-02-01T08:00:00.000Z',
+  },
+  {
+    id: 'eng-beton-01',
+    name: 'Bétonnière Professionnelle 350L',
+    category: 'Bétonnière',
+    pricePerDayCdf: 95000,
+    pricePerHourCdf: 18000,
+    province: 'Kinshasa',
+    commune: 'Gombe',
+    status: 'DISPO',
+    description: 'Bétonnière thermique haute capacité pour dalles, fondations et chantiers BTP.',
+    operatorIncluded: false,
+    createdAt: '2026-02-01T08:00:00.000Z',
+  },
+  {
+    id: 'eng-benne-01',
+    name: 'Camion Benne 20 Tonnes',
+    category: 'Camion Benne',
+    pricePerDayCdf: 420000,
+    pricePerHourCdf: 65000,
+    province: 'Kinshasa',
+    commune: 'Ngaliema',
+    status: 'DISPO',
+    description: 'Transport de sable, caillasse, gravier et évacuation de chantier avec chauffeur.',
+    operatorIncluded: true,
+    createdAt: '2026-02-01T08:00:00.000Z',
+  },
+  {
+    id: 'eng-tract-01',
+    name: 'Tracteur & Chargeuse de Chantier',
+    category: 'Tracteur',
+    pricePerDayCdf: 520000,
+    pricePerHourCdf: 80000,
+    province: 'Kinshasa',
+    commune: 'Mont Ngafula',
+    status: 'DISPO',
+    description: 'Terrassement, nivellement et déblaiement de terrain avec opérateur.',
+    operatorIncluded: true,
+    createdAt: '2026-02-01T08:00:00.000Z',
+  },
+  {
+    id: 'eng-grp-01',
+    name: 'Groupe Électrogène Insonorisé 60 kVA',
+    category: 'Groupe Électrogène',
+    pricePerDayCdf: 260000,
+    pricePerHourCdf: 40000,
+    province: 'Kinshasa',
+    commune: 'Kintambo',
+    status: 'DISPO',
+    description: 'Alimentation continue chantier, événementiel ou entreprise.',
+    operatorIncluded: false,
+    createdAt: '2026-02-01T08:00:00.000Z',
+  },
+];
+
+export const ADMIN_SUPPORT_PHONE = process.env.ADMIN_PHONE?.trim() || BRAND_INFO.phoneDisplay;
+
+const ADMIN_VAULT_KEY = crypto
+  .createHash('sha256')
+  .update(process.env.ADMIN_CODE_KEY?.trim() || process.env.SESSION_SECRET?.trim() || 'nayopro-admin-vault-2026')
+  .digest();
+
+export function encryptSecretCode(code: string): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', ADMIN_VAULT_KEY, iv);
+  const encrypted = Buffer.concat([cipher.update(code, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+}
+
+export function decryptSecretCode(enc?: string): string | undefined {
+  if (!enc) return undefined;
+  try {
+    const parts = enc.split(':');
+    if (parts.length !== 3) return undefined;
+    const [ivHex, tagHex, dataHex] = parts;
+    const iv = Buffer.from(ivHex, 'hex');
+    const tag = Buffer.from(tagHex, 'hex');
+    const data = Buffer.from(dataHex, 'hex');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', ADMIN_VAULT_KEY, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+export function detectSuspectWords(text: string): string[] {
+  const normalized = text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  const matched: string[] = [];
+  for (const kw of SUSPECT_KEYWORDS) {
+    const cleanKw = kw
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    if (normalized.includes(cleanKw) && !matched.includes(kw)) {
+      matched.push(kw);
+    }
+  }
+  return matched;
+}
+
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DB_PATH = path.join(DATA_DIR, 'nayopro-db.json');
+
+export function formatMatricule(prefix: MatriculePrefix, seq: number): string {
+  return `NAYO-${prefix}-${String(seq).padStart(4, '0')}`;
+}
+
+export function generateNextMatricule(prefix: MatriculePrefix, targetDb?: DatabaseState): string {
+  const store = targetDb || db;
+  if (!store.matriculeCounters) {
+    store.matriculeCounters = {
+      CL: 0, EX: 0, VD: 0, FO: 0, EN: 0, JB: 0, CV: 0,
+      DEV: 0, FAC: 0, SOS: 0, TRC: 0, DEM: 0, CMD: 0, LOC: 0,
+    };
+  }
+  store.matriculeCounters[prefix] = (store.matriculeCounters[prefix] || 0) + 1;
+  return formatMatricule(prefix, store.matriculeCounters[prefix]);
+}
+
+function parseMatriculeNumber(code: string | undefined, prefix: MatriculePrefix): number {
+  if (!code) return 0;
+  const match = new RegExp(`^NAYO-${prefix}-(\\d+)$`).exec(code.trim().toUpperCase());
+  return match ? Number(match[1]) || 0 : 0;
+}
+
+const LEGACY_DEPT_MAP: Record<string, string> = {
+  batiment: 'dept-01',
+  'location-engins': 'dept-03',
+  immobilier: 'dept-04',
+  professionnels: 'dept-19',
+  transport: 'dept-15',
+  appareils: 'dept-06',
+  automobile: 'dept-07',
+  beaute: 'dept-12',
+  animaux: 'dept-16',
+  nettoyage: 'dept-10',
+  energie: 'dept-08',
+  numerique: 'dept-13',
+  cours: 'dept-19',
+  restauration: 'dept-20',
+  personne: 'dept-11',
+  audiovisuel: 'dept-14',
+  sante: 'dept-12',
+  agriculture: 'dept-16',
+  securite: 'dept-10',
+  'autres-services': 'dept-06',
+};
+
+function syncMatriculesAndProvinces(state: DatabaseState): boolean {
+  let changed = false;
+  if (!state.matriculeCounters) {
+    state.matriculeCounters = {
+      CL: 0, EX: 0, VD: 0, FO: 0, EN: 0, JB: 0, CV: 0,
+      DEV: 0, FAC: 0, SOS: 0, TRC: 0, DEM: 0, CMD: 0, LOC: 0,
+    };
+    changed = true;
+  }
+  const counters = state.matriculeCounters;
+  for (const key of ['CL', 'EX', 'VD', 'FO', 'EN', 'JB', 'CV', 'DEV', 'FAC', 'SOS', 'TRC', 'DEM', 'CMD', 'LOC'] as const) {
+    if (typeof counters[key] !== 'number') {
+      counters[key] = 0;
+      changed = true;
+    }
+  }
+
+  // Migration automatique vers les 20 Départements Officiels 2026 tout en préservant les ajouts custom du Fondateur
+  const hasLegacyDepts =
+    !Array.isArray(state.departments) ||
+    state.departments.some((d) => d.id === 'batiment' || d.id === 'location-engins') ||
+    !state.departments.some((d) => d.id === 'dept-17');
+
+  if (hasLegacyDepts) {
+    const officialIds = new Set(INITIAL_DEPARTMENTS.map((d) => d.id));
+    const customDepts = (state.departments || []).filter(
+      (d) => !officialIds.has(d.id) && !(d.id in LEGACY_DEPT_MAP)
+    );
+    state.departments = [
+      ...structuredClone(INITIAL_DEPARTMENTS),
+      ...customDepts.map((d, idx) => ({ ...d, order: 21 + idx })),
+    ];
+    changed = true;
+  } else {
+    // Assurer de façon non-destructive que tous les métiers officiels sont présents dans dept-01..dept-20
+    for (const initDept of INITIAL_DEPARTMENTS) {
+      const existingDept = state.departments.find((d) => d.id === initDept.id);
+      if (existingDept) {
+        const missingServices = initDept.services.filter((s) => !existingDept.services.includes(s));
+        if (missingServices.length > 0) {
+          existingDept.services = [...missingServices, ...existingDept.services];
+          changed = true;
+        }
+      } else {
+        state.departments.push(structuredClone(initDept));
+        changed = true;
+      }
+    }
+  }
+
+  // Assurer de façon non-destructive que les 4 articles Vedettes du Marché existent
+  if (!Array.isArray(state.materials)) {
+    state.materials = structuredClone(INITIAL_MATERIALS);
+    changed = true;
+  } else {
+    for (const feat of INITIAL_FEATURED_MARKET_ITEMS) {
+      if (!state.materials.some((m) => m.id === feat.id)) {
+        state.materials.unshift(structuredClone(feat));
+        changed = true;
+      }
+    }
+  }
+
+  // Assurer de façon non-destructive qu'il y ait au moins 1 expert actif dans chaque département 01..20
+  const demoSecretHash = hashPassword('1234');
+  const demoSecretEnc = encryptSecretCode('1234');
+  for (const dept of INITIAL_DEPARTMENTS) {
+    const hasActiveProv = state.providers.some(
+      (p) => p.departmentId === dept.id && p.subscriptionStatus === 'ACTIF'
+    );
+    if (!hasActiveProv) {
+      const seedProv = INITIAL_PROVIDERS.find(
+        (ip) => ip.departmentId === dept.id && ip.subscriptionStatus === 'ACTIF'
+      );
+      if (seedProv && !state.providers.some((p) => p.id === seedProv.id)) {
+        state.providers.push(structuredClone(seedProv));
+        if (!state.users.some((u) => u.id === seedProv.userId)) {
+          state.users.push({
+            id: seedProv.userId,
+            role: seedProv.accountType,
+            name: seedProv.name,
+            email: seedProv.email,
+            phone: seedProv.phone,
+            whatsappVerified: true,
+            hasSecretCode: true,
+            province: seedProv.province || 'Kinshasa',
+            commune: seedProv.commune,
+            quartier: seedProv.quartier,
+            currentProvince: seedProv.currentProvince || seedProv.province || 'Kinshasa',
+            currentCommune: seedProv.currentCommune || seedProv.commune,
+            canTravel: seedProv.canTravel,
+            suspended: false,
+            conditionsAccepted: true,
+            conditionsAcceptedAt: seedProv.createdAt,
+            lastActiveAt: seedProv.createdAt,
+            createdAt: seedProv.createdAt,
+            providerId: seedProv.id,
+            companyId: seedProv.accountType === 'ENTREPRISE' ? seedProv.id : undefined,
+            passwordHash: hashPassword(crypto.randomBytes(24).toString('hex')),
+            secretCodeHash: demoSecretHash,
+            secretCodeEnc: demoSecretEnc,
+          });
+        }
+        changed = true;
+      }
+    }
+  }
+
+  // Backfill photoUrl, idVerified, whatsappVerified sur les comptes démo vérifiés sans écraser les modifs admin
+  for (const p of state.providers) {
+    const seed = INITIAL_PROVIDERS.find((ip) => ip.id === p.id);
+    if (seed) {
+      if (!p.photoUrl && seed.photoUrl) {
+        p.photoUrl = seed.photoUrl;
+        changed = true;
+      }
+      if (p.idVerified === undefined && seed.idVerified !== undefined) {
+        p.idVerified = seed.idVerified;
+        changed = true;
+      }
+      if (p.whatsappVerified === undefined && seed.whatsappVerified !== undefined) {
+        p.whatsappVerified = seed.whatsappVerified;
+        changed = true;
+      }
+    }
+    const owner = state.users.find((u) => u.id === p.userId);
+    if (p.whatsappVerified === undefined && owner?.whatsappVerified !== undefined) {
+      p.whatsappVerified = owner.whatsappVerified;
+      changed = true;
+    }
+    const strictVerified = isExpertVerifiedStrict(p, owner);
+    if (p.verified !== strictVerified) {
+      p.verified = strictVerified;
+      changed = true;
+    }
+  }
+
+  if (!Array.isArray(state.callLogs)) {
+    state.callLogs = [];
+    changed = true;
+  }
+  if (!Array.isArray(state.blockedPhones)) {
+    state.blockedPhones = [];
+    changed = true;
+  }
+  if (!Array.isArray(state.partners) || state.partners.length === 0) {
+    state.partners = structuredClone(INITIAL_PARTNERS);
+    changed = true;
+  }
+  if (!Array.isArray(state.problemRequests)) {
+    state.problemRequests = [];
+    changed = true;
+  }
+  if (!Array.isArray(state.registrationDrafts)) {
+    state.registrationDrafts = [];
+    changed = true;
+  }
+  if (!Array.isArray(state.machineryFleet)) {
+    state.machineryFleet = structuredClone(INITIAL_MACHINERY_FLEET);
+    changed = true;
+  }
+  if (!Array.isArray(state.machineryRentals)) {
+    state.machineryRentals = [];
+    changed = true;
+  }
+  if (!Array.isArray(state.marketingPosters)) {
+    state.marketingPosters = [];
+    changed = true;
+  }
+  for (const ptn of state.partners) {
+    if (!ptn.status) {
+      ptn.status = ptn.active ? 'ACTIF' : 'EN_PAUSE';
+      changed = true;
+    }
+  }
+  for (const ord of state.materialOrders || []) {
+    if (!ord.orderNumber) {
+      ord.orderNumber = generateNextMatricule('CMD', state);
+      changed = true;
+    }
+    counters.CMD = Math.max(counters.CMD || 0, parseMatriculeNumber(ord.orderNumber, 'CMD'));
+  }
+  for (const rent of state.machineryRentals || []) {
+    counters.LOC = Math.max(counters.LOC || 0, parseMatriculeNumber(rent.rentalNumber, 'LOC'));
+  }
+  if (state.siteSettings) {
+    const subLower = (state.siteSettings.heroSubtitle || '').trim().toLowerCase();
+    if (subLower === 'oza na posa ya moto ya musala ?' || subLower === 'oza na posa ya moto ya musala?') {
+      state.siteSettings.heroSubtitle = 'Trouvez un expert vérifié, matériaux ou emploi près de chez vous.';
+      changed = true;
+    }
+    if (!state.siteSettings.invoiceCompanyName) {
+      state.siteSettings.invoiceCompanyName = 'NAYOpro RDC';
+      changed = true;
+    }
+    if (!state.siteSettings.invoiceAddress) {
+      state.siteSettings.invoiceAddress = 'Kinshasa, République Démocratique du Congo';
+      changed = true;
+    }
+    if (!state.siteSettings.invoiceWhatsapp) {
+      state.siteSettings.invoiceWhatsapp = state.siteSettings.supportWhatsapp || ADMIN_SUPPORT_PHONE;
+      changed = true;
+    }
+    if (!state.siteSettings.invoiceSignatureLabel) {
+      state.siteSettings.invoiceSignatureLabel = 'Direction Générale NAYOpro';
+      changed = true;
+    }
+  }
+
+  for (const u of state.users) {
+    if (u.matricule) {
+      for (const pfx of ['CL', 'EX', 'VD', 'FO', 'EN', 'JB', 'CV'] as const) {
+        counters[pfx] = Math.max(counters[pfx] || 0, parseMatriculeNumber(u.matricule, pfx));
+      }
+    }
+    if (u.jobMatricule) {
+      counters.JB = Math.max(counters.JB || 0, parseMatriculeNumber(u.jobMatricule, 'JB'));
+      counters.CV = Math.max(counters.CV || 0, parseMatriculeNumber(u.jobMatricule, 'CV'));
+    }
+    if (!u.lastActiveAt) {
+      u.lastActiveAt = u.createdAt || new Date().toISOString();
+      changed = true;
+    }
+    if (typeof u.conditionsAccepted !== 'boolean') {
+      u.conditionsAccepted = true;
+      u.conditionsAcceptedAt = u.conditionsAcceptedAt || u.createdAt || new Date().toISOString();
+      changed = true;
+    }
+  }
+  for (const p of state.providers) {
+    if (p.departmentId in LEGACY_DEPT_MAP) {
+      const profLower = (p.profession || '').toLowerCase();
+      if (p.accountCategory === 'VENDEUR' || p.accountCategory === 'FOURNISSEUR') {
+        p.departmentId = 'dept-02';
+      } else if (profLower.includes('plomb')) {
+        p.departmentId = 'dept-09';
+      } else if (profLower.includes('architect')) {
+        p.departmentId = 'dept-05';
+      } else {
+        p.departmentId = LEGACY_DEPT_MAP[p.departmentId] || 'dept-01';
+      }
+      changed = true;
+    }
+    if (!p.verificationTier) {
+      p.verificationTier = p.verified ? 'VERIFIE' : 'NIVEAU_1';
+      changed = true;
+    }
+    if (p.matricule) {
+      const pfx: MatriculePrefix =
+        p.accountCategory === 'ENTREPRISE'
+          ? 'EN'
+          : p.accountCategory === 'VENDEUR'
+            ? 'VD'
+            : p.accountCategory === 'FOURNISSEUR'
+              ? 'FO'
+              : 'EX';
+      counters[pfx] = Math.max(counters[pfx] || 0, parseMatriculeNumber(p.matricule, pfx));
+    }
+    if (!p.currentProvince) {
+      p.currentProvince = p.province || 'Kinshasa';
+      changed = true;
+    }
+    if (!p.currentCommune) {
+      p.currentCommune = p.commune;
+      changed = true;
+    }
+  }
+  for (const app of state.applications) {
+    if (app.matricule) {
+      counters.JB = Math.max(counters.JB || 0, parseMatriculeNumber(app.matricule, 'JB'));
+      counters.CV = Math.max(counters.CV || 0, parseMatriculeNumber(app.matricule, 'CV'));
+    }
+  }
+  for (const inv of state.invoices || []) {
+    counters.FAC = Math.max(counters.FAC || 0, parseMatriculeNumber(inv.invoiceNumber, 'FAC'));
+  }
+  for (const trc of state.traceabilityJournal || []) {
+    counters.TRC = Math.max(counters.TRC || 0, parseMatriculeNumber(trc.traceNumber, 'TRC'));
+  }
+  for (const sos of state.sosAlerts || []) {
+    counters.SOS = Math.max(counters.SOS || 0, parseMatriculeNumber(sos.sosNumber, 'SOS'));
+  }
+  for (const reqItem of state.problemRequests || []) {
+    counters.DEM = Math.max(counters.DEM || 0, parseMatriculeNumber(reqItem.requestNumber, 'DEM'));
+  }
+
+  for (const p of state.providers) {
+    if (!p.province) {
+      p.province = 'Kinshasa';
+      changed = true;
+    }
+    if (!p.matricule) {
+      const pfx: MatriculePrefix =
+        p.accountCategory === 'ENTREPRISE'
+          ? 'EN'
+          : p.accountCategory === 'VENDEUR'
+            ? 'VD'
+            : p.accountCategory === 'FOURNISSEUR'
+              ? 'FO'
+              : 'EX';
+      p.matricule = generateNextMatricule(pfx, state);
+      changed = true;
+    }
+    const owner = state.users.find((u) => u.id === p.userId);
+    if (owner) {
+      if (!owner.province) {
+        owner.province = p.province;
+        changed = true;
+      }
+      if (!owner.matricule) {
+        owner.matricule = p.matricule;
+        changed = true;
+      }
+      if (!owner.quartier && p.quartier) {
+        owner.quartier = p.quartier;
+        changed = true;
+      }
+      if (typeof owner.gpsLat !== 'number' && typeof p.gpsLat === 'number') {
+        owner.gpsLat = p.gpsLat;
+        owner.gpsLng = p.gpsLng;
+        changed = true;
+      }
+    }
+  }
+
+  for (const u of state.users) {
+    if (!u.province) {
+      u.province = 'Kinshasa';
+      changed = true;
+    }
+    if (u.role !== 'ADMIN' && !u.matricule) {
+      u.matricule = generateNextMatricule('CL', state);
+      changed = true;
+    }
+  }
+
+  for (const m of state.materials) {
+    if (!m.province) {
+      m.province = 'Kinshasa';
+      changed = true;
+    }
+  }
+  for (const j of state.jobs) {
+    if (!j.province) {
+      j.province = 'Kinshasa';
+      changed = true;
+    }
+  }
+  for (const a of state.applications) {
+    if (!a.province) {
+      a.province = 'Kinshasa';
+      changed = true;
+    }
+    if (!a.matricule) {
+      a.matricule = generateNextMatricule('CV', state);
+      changed = true;
+    }
+    if (!a.paymentStatus) {
+      a.paymentStatus = 'EN ATTENTE';
+      changed = true;
+    }
+  }
+  for (const ad of state.billboardAds) {
+    if (!ad.providerProvince) {
+      ad.providerProvince = 'Kinshasa';
+      changed = true;
+    }
+    if (!ad.mediaType) {
+      ad.mediaType = ad.videoDataUrl ? 'VIDEO' : 'PHOTO';
+      changed = true;
+    }
+    if (!ad.position) {
+      ad.position = 'HAUT';
+      changed = true;
+    }
+    if (typeof ad.isFounderAd !== 'boolean') {
+      ad.isFounderAd = ad.providerId === 'admin-founder';
+      changed = true;
+    }
+    if (!Array.isArray(ad.likedBy)) {
+      ad.likedBy = [];
+      changed = true;
+    }
+    if (!Array.isArray(ad.comments)) {
+      ad.comments = [];
+      changed = true;
+    }
+    ad.likesCount = ad.likedBy.length;
+    if (!ad.isFounderAd && !ad.linkedClientMatricule && ad.providerId) {
+      const prov = state.providers.find((p) => p.id === ad.providerId);
+      if (prov?.matricule) {
+        ad.linkedClientMatricule = prov.matricule;
+        ad.linkedUserId = prov.userId;
+        ad.linkedProfession = prov.profession;
+        changed = true;
+      }
+    }
+  }
+  return changed;
+}
+
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+export function verifyPassword(password: string, storedHash: string): boolean {
+  const parts = storedHash.split(':');
+  if (parts.length !== 2) return false;
+  const [salt, keyHex] = parts;
+  if (!salt || !keyHex) return false;
+  const expected = Buffer.from(keyHex, 'hex');
+  const actual = crypto.scryptSync(password, salt, 64);
+  if (expected.length !== actual.length) return false;
+  return crypto.timingSafeEqual(expected, actual);
+}
+
+export function timingSafeEqualSecret(input: string, secret: string): boolean {
+  const digestA = crypto.createHash('sha256').update(input).digest();
+  const digestB = crypto.createHash('sha256').update(secret).digest();
+  return crypto.timingSafeEqual(digestA, digestB);
+}
+
+const DEMO_TEST_PASSWORDS: Record<string, string> = {
+  'expert@test.com': '123456',
+  'entreprise@test.com': '123456',
+};
+
+export const FOUNDER_ADMIN_EMAIL = (
+  process.env.ADMIN_EMAIL?.trim().toLowerCase() || 'dimbelejeremie50@gmail.com'
+);
+export const ADMIN_EMAILS = [FOUNDER_ADMIN_EMAIL] as const;
+
+export function getEffectiveFounderEmail(targetDb?: Partial<DatabaseState>): string {
+  const override = targetDb?.adminEmailOverride?.trim().toLowerCase();
+  if (override && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(override)) {
+    return override;
+  }
+  return FOUNDER_ADMIN_EMAIL;
+}
+
+const ENV_ADMIN_PASS = process.env.ADMIN_PASSCODE?.trim();
+const DEFAULT_ADMIN_PASS = ENV_ADMIN_PASS || 'NAYOpro2026';
+
+function buildAdminUsers(adminHash: string, founderEmail = FOUNDER_ADMIN_EMAIL): StoredUser[] {
+  const now = new Date().toISOString();
+  return [
+    {
+      id: 'usr-admin-owner',
+      role: 'ADMIN',
+      name: BRAND_INFO.founder,
+      email: founderEmail,
+      phone: ADMIN_SUPPORT_PHONE,
+      province: 'Kinshasa',
+      commune: 'Gombe',
+      suspended: false,
+      conditionsAccepted: true,
+      conditionsAcceptedAt: now,
+      lastActiveAt: now,
+      createdAt: now,
+      passwordHash: adminHash,
+    },
+  ];
+}
+
+function buildInitialUsers(adminHash: string): StoredUser[] {
+  const demoSecretHash = hashPassword('1234');
+  const demoSecretEnc = encryptSecretCode('1234');
+  const baseUsers: StoredUser[] = [
+    ...buildAdminUsers(adminHash),
+    ...INITIAL_USERS.map((u) => {
+      const demoPass = DEMO_TEST_PASSWORDS[u.email.toLowerCase()];
+      return {
+        ...u,
+        province: u.province || 'Kinshasa',
+        whatsappVerified: true,
+        hasSecretCode: true,
+        lastActiveAt: u.createdAt,
+        passwordHash: hashPassword(demoPass || crypto.randomBytes(24).toString('hex')),
+        secretCodeHash: demoSecretHash,
+        secretCodeEnc: demoSecretEnc,
+      };
+    }),
+  ];
+
+  for (const p of INITIAL_PROVIDERS) {
+    if (!baseUsers.some((u) => u.id === p.userId)) {
+      const demoPass = DEMO_TEST_PASSWORDS[p.email.toLowerCase()];
+      baseUsers.push({
+        id: p.userId,
+        role: p.accountType,
+        name: p.name,
+        email: p.email,
+        phone: p.phone,
+        whatsappVerified: true,
+        hasSecretCode: true,
+        province: p.province || 'Kinshasa',
+        commune: p.commune,
+        quartier: p.quartier,
+        currentProvince: p.currentProvince || p.province || 'Kinshasa',
+        currentCommune: p.currentCommune || p.commune,
+        canTravel: p.canTravel,
+        suspended: false,
+        lastActiveAt: p.createdAt,
+        createdAt: p.createdAt,
+        providerId: p.id,
+        companyId: p.accountType === 'ENTREPRISE' ? p.id : undefined,
+        passwordHash: hashPassword(demoPass || crypto.randomBytes(24).toString('hex')),
+        secretCodeHash: demoSecretHash,
+        secretCodeEnc: demoSecretEnc,
+      });
+    }
+  }
+  return baseUsers;
+}
+
+function createInitialState(): DatabaseState {
+  const adminHash = hashPassword(DEFAULT_ADMIN_PASS);
+  const envPin = process.env.ADMIN_PIN?.trim();
+  const initialPinHash = envPin && /^\d{4}$/.test(envPin) ? hashPassword(envPin) : null;
+  const state: DatabaseState = {
+    adminCredentialHash: adminHash,
+    adminPinHash: initialPinHash,
+    adminEmailOverride: null,
+    blockedPhones: [],
+    blockedAttempts: [],
+    paymentNumbers: structuredClone(INITIAL_SUBSCRIPTION_CONFIG.paymentNumbers),
+    matriculeCounters: { CL: 0, EX: 0, VD: 0, FO: 0, EN: 0, JB: 0, CV: 0, DEV: 0, FAC: 1, SOS: 0, TRC: 1, DEM: 0, CMD: 0, LOC: 0 },
+    users: buildInitialUsers(adminHash),
+    departments: structuredClone(INITIAL_DEPARTMENTS),
+    providers: structuredClone(INITIAL_PROVIDERS),
+    materials: structuredClone(INITIAL_MATERIALS),
+    materialOrders: [],
+    machineryFleet: structuredClone(INITIAL_MACHINERY_FLEET),
+    machineryRentals: [],
+    marketingPosters: [],
+    quotes: structuredClone(INITIAL_QUOTES),
+    invoices: structuredClone(INITIAL_INVOICES),
+    reviews: structuredClone(INITIAL_REVIEWS),
+    reports: structuredClone(INITIAL_REPORTS),
+    payments: structuredClone(INITIAL_PAYMENTS),
+    jobs: structuredClone(INITIAL_JOBS),
+    applications: structuredClone(INITIAL_APPLICATIONS),
+    portfolio: structuredClone(INITIAL_PORTFOLIO),
+    adminLogs: structuredClone(INITIAL_ADMIN_LOGS),
+    billboardAds: structuredClone(INITIAL_BILLBOARD_ADS),
+    partners: structuredClone(INITIAL_PARTNERS),
+    problemRequests: [],
+    registrationDrafts: [],
+    conversations: structuredClone(INITIAL_CONVERSATIONS),
+    espacePosts: structuredClone(INITIAL_ESPACE_POSTS),
+    waitingDemands: structuredClone(INITIAL_WAITING_DEMANDS),
+    urgentBroadcasts: [],
+    traceabilityJournal: structuredClone(INITIAL_TRACEABILITY_JOURNAL),
+    callLogs: [],
+    sosAlerts: [],
+    cvLogs: [],
+    assistantMetrics: {
+      totalConversations: 14,
+      helpedCount: 11,
+      pendingDemandsCreated: 1,
+      voiceSearchCount: 3,
+      photoSearchCount: 1,
+      voiceRegisterCount: 2,
+      missingServiceRequests: [
+        {
+          id: 'ms-seed-1',
+          label: 'Frigoriste Split',
+          count: 2,
+          lastCommune: 'Lemba',
+          lastRequestedAt: new Date().toISOString(),
+          addedToCatalog: true,
+        },
+      ],
+      uxFeedbackNotes: [],
+      lastUsedAt: new Date().toISOString(),
+    },
+    subscriptionConfig: structuredClone(INITIAL_SUBSCRIPTION_CONFIG),
+    siteSettings: {
+      ...structuredClone(INITIAL_SITE_SETTINGS),
+      heroSubtitle: 'Trouvez un expert vérifié, matériaux ou emploi près de chez vous.',
+      invoiceCompanyName: 'NAYOpro RDC',
+      invoiceAddress: 'Kinshasa, République Démocratique du Congo',
+      invoiceWhatsapp: ADMIN_SUPPORT_PHONE,
+      invoiceSignatureLabel: 'Direction Générale NAYOpro',
+    },
+    exchangeRates: structuredClone(DEFAULT_EXCHANGE_RATES),
+    visitorStats: { total: 0, dailyLog: {} },
+    broadcasts: [],
+  };
+  syncMatriculesAndProvinces(state);
+  return state;
+}
+
+const DB_BACKUP_PATH = path.join(DATA_DIR, 'nayopro-db.backup.json');
+
+function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
+  const initial = createInitialState();
+  const effectiveFounderEmail = getEffectiveFounderEmail(parsed);
+  const envPassOverride = process.env.ADMIN_PASSCODE?.trim();
+  const needsAdminSync =
+    !parsed.adminCredentialHash ||
+    (Boolean(envPassOverride) && !verifyPassword(envPassOverride!, parsed.adminCredentialHash));
+  const syncedAdminHash = needsAdminSync ? hashPassword(envPassOverride || DEFAULT_ADMIN_PASS) : parsed.adminCredentialHash!;
+  const envPinOverride = process.env.ADMIN_PIN?.trim();
+  const syncedAdminPinHash =
+    envPinOverride && /^\d{4}$/.test(envPinOverride)
+      ? hashPassword(envPinOverride)
+      : parsed.adminPinHash ?? null;
+
+  const rawLoadedUsers = Array.isArray(parsed.users) ? [...parsed.users] : [...initial.users];
+  const isFakeDemoClient = (u: Partial<UserAccount>) =>
+    u.id === 'usr-client-demo' ||
+    (u.email || '').trim().toLowerCase() === 'client@test.com' ||
+    /client\s*d[eé]mo/i.test(u.name || '');
+  const loadedUsers = rawLoadedUsers.filter(
+    (u) => !isFakeDemoClient(u) && (u.role !== 'ADMIN' || u.email.trim().toLowerCase() === effectiveFounderEmail)
+  );
+  let missingAdmin = loadedUsers.length !== rawLoadedUsers.length;
+
+  for (const template of buildAdminUsers(syncedAdminHash, effectiveFounderEmail)) {
+    const idx = loadedUsers.findIndex(
+      (u) => u.email.toLowerCase() === template.email.toLowerCase() || u.id === template.id
+    );
+    if (idx === -1) {
+      loadedUsers.unshift(template);
+      missingAdmin = true;
+    } else if (needsAdminSync || loadedUsers[idx].role !== 'ADMIN' || loadedUsers[idx].suspended || loadedUsers[idx].email.toLowerCase() !== template.email) {
+      loadedUsers[idx] = {
+        ...loadedUsers[idx],
+        role: 'ADMIN',
+        email: template.email,
+        suspended: false,
+        passwordHash: syncedAdminHash,
+      };
+      missingAdmin = true;
+    }
+  }
+
+  let syncedProvidersGeo = false;
+  const sourceProviders = Array.isArray(parsed.providers) ? parsed.providers : initial.providers;
+  const mergedProviders = sourceProviders.map((p) => {
+    const tpl = initial.providers.find((ip) => ip.id === p.id);
+    if (p.quartier && typeof p.gpsLat === 'number' && typeof p.gpsLng === 'number') {
+      if (tpl && p.dispoNow === undefined && tpl.dispoNow) {
+        syncedProvidersGeo = true;
+        return { ...p, dispoNow: tpl.dispoNow, dispoMetier: tpl.dispoMetier, dispoUntil: tpl.dispoUntil, canTravel: tpl.canTravel };
+      }
+      return p;
+    }
+    if (!tpl) return p;
+    syncedProvidersGeo = true;
+    return {
+      ...p,
+      quartier: p.quartier || tpl.quartier,
+      gpsLat: typeof p.gpsLat === 'number' ? p.gpsLat : tpl.gpsLat,
+      gpsLng: typeof p.gpsLng === 'number' ? p.gpsLng : tpl.gpsLng,
+      dispoNow: p.dispoNow ?? tpl.dispoNow,
+      dispoMetier: p.dispoMetier ?? tpl.dispoMetier,
+      dispoUntil: p.dispoUntil ?? tpl.dispoUntil,
+      canTravel: p.canTravel ?? tpl.canTravel,
+    };
+  });
+
+  const needsToutEn1Collections =
+    !Array.isArray(parsed.invoices) ||
+    !Array.isArray(parsed.espacePosts) ||
+    !Array.isArray(parsed.waitingDemands) ||
+    !Array.isArray(parsed.traceabilityJournal) ||
+    !Array.isArray(parsed.sosAlerts) ||
+    !Array.isArray(parsed.partners) ||
+    !Array.isArray(parsed.problemRequests) ||
+    !Array.isArray(parsed.registrationDrafts) ||
+    !Array.isArray(parsed.blockedPhones) ||
+    !Array.isArray(parsed.machineryFleet) ||
+    !Array.isArray(parsed.machineryRentals) ||
+    !Array.isArray(parsed.marketingPosters);
+
+  const nextState: DatabaseState = {
+    ...initial,
+    ...parsed,
+    adminCredentialHash: syncedAdminHash,
+    adminPinHash: syncedAdminPinHash,
+    adminEmailOverride: parsed.adminEmailOverride ?? null,
+    blockedPhones: Array.isArray(parsed.blockedPhones) ? parsed.blockedPhones : [],
+    blockedAttempts: Array.isArray(parsed.blockedAttempts) ? parsed.blockedAttempts : [],
+    paymentNumbers: Array.isArray(parsed.paymentNumbers) && parsed.paymentNumbers.length > 0
+      ? parsed.paymentNumbers
+      : initial.paymentNumbers,
+    matriculeCounters: { ...initial.matriculeCounters, ...(parsed.matriculeCounters || {}) },
+    users: loadedUsers,
+    departments: Array.isArray(parsed.departments) && parsed.departments.length > 0 ? parsed.departments : initial.departments,
+    providers: mergedProviders,
+    materials: Array.isArray(parsed.materials) ? parsed.materials : initial.materials,
+    materialOrders: Array.isArray(parsed.materialOrders) ? parsed.materialOrders : [],
+    machineryFleet: Array.isArray(parsed.machineryFleet) ? parsed.machineryFleet : initial.machineryFleet,
+    machineryRentals: Array.isArray(parsed.machineryRentals) ? parsed.machineryRentals : [],
+    marketingPosters: Array.isArray(parsed.marketingPosters) ? parsed.marketingPosters : [],
+    quotes: Array.isArray(parsed.quotes) ? parsed.quotes : initial.quotes,
+    invoices: Array.isArray(parsed.invoices) ? parsed.invoices : initial.invoices,
+    reviews: Array.isArray(parsed.reviews) ? parsed.reviews : initial.reviews,
+    reports: Array.isArray(parsed.reports) ? parsed.reports : initial.reports,
+    payments: Array.isArray(parsed.payments) ? parsed.payments : initial.payments,
+    jobs: Array.isArray(parsed.jobs) ? parsed.jobs : initial.jobs,
+    applications: Array.isArray(parsed.applications) ? parsed.applications : initial.applications,
+    portfolio: Array.isArray(parsed.portfolio) ? parsed.portfolio : initial.portfolio,
+    adminLogs: Array.isArray(parsed.adminLogs) ? parsed.adminLogs : initial.adminLogs,
+    billboardAds: Array.isArray(parsed.billboardAds) ? parsed.billboardAds : initial.billboardAds,
+    partners: Array.isArray(parsed.partners) ? parsed.partners : initial.partners,
+    problemRequests: Array.isArray(parsed.problemRequests) ? parsed.problemRequests : [],
+    registrationDrafts: Array.isArray(parsed.registrationDrafts) ? parsed.registrationDrafts : [],
+    conversations: Array.isArray(parsed.conversations) ? parsed.conversations : initial.conversations,
+    espacePosts: Array.isArray(parsed.espacePosts) ? parsed.espacePosts : initial.espacePosts,
+    waitingDemands: Array.isArray(parsed.waitingDemands) ? parsed.waitingDemands : initial.waitingDemands,
+    urgentBroadcasts: Array.isArray(parsed.urgentBroadcasts) ? parsed.urgentBroadcasts : [],
+    traceabilityJournal: Array.isArray(parsed.traceabilityJournal)
+      ? parsed.traceabilityJournal
+      : initial.traceabilityJournal,
+    callLogs: Array.isArray(parsed.callLogs) ? parsed.callLogs : [],
+    sosAlerts: Array.isArray(parsed.sosAlerts) ? parsed.sosAlerts : [],
+    cvLogs: Array.isArray(parsed.cvLogs) ? parsed.cvLogs : [],
+    assistantMetrics: { ...initial.assistantMetrics, ...(parsed.assistantMetrics || {}) },
+    subscriptionConfig: { ...initial.subscriptionConfig, ...(parsed.subscriptionConfig || {}) },
+    siteSettings: { ...initial.siteSettings, ...(parsed.siteSettings || {}) },
+    exchangeRates: parsed.exchangeRates || initial.exchangeRates,
+    visitorStats:
+      parsed.visitorStats && typeof parsed.visitorStats === 'object'
+        ? {
+            total: Math.max(0, Number(parsed.visitorStats.total) || 0),
+            dailyLog:
+              parsed.visitorStats.dailyLog && typeof parsed.visitorStats.dailyLog === 'object'
+                ? parsed.visitorStats.dailyLog
+                : {},
+          }
+        : { total: 0, dailyLog: {} },
+    broadcasts: Array.isArray(parsed.broadcasts) ? parsed.broadcasts : [],
+  };
+
+  for (const u of nextState.users) {
+    if (!u.secretCodeEnc && u.secretCodeHash && (u.email === 'expert@test.com' || u.email === 'entreprise@test.com' || u.id.startsWith('usr-exp-') || u.id.startsWith('usr-ven-') || u.id.startsWith('usr-comp-'))) {
+      u.secretCodeEnc = encryptSecretCode('1234');
+    }
+  }
+  const syncedMatricules = syncMatriculesAndProvinces(nextState);
+  if (needsAdminSync || missingAdmin || syncedProvidersGeo || syncedMatricules || needsToutEn1Collections || !parsed.siteSettings || !parsed.visitorStats || !Array.isArray(parsed.broadcasts) || !fs.existsSync(DB_BACKUP_PATH)) {
+    saveDatabase(nextState);
+  }
+  return nextState;
+}
+
+function loadDatabase(): DatabaseState {
+  for (const candidate of [DB_PATH, DB_BACKUP_PATH]) {
+    try {
+      if (fs.existsSync(candidate)) {
+        const raw = fs.readFileSync(candidate, 'utf8');
+        const parsed = JSON.parse(raw) as Partial<DatabaseState>;
+        if (parsed && typeof parsed === 'object') {
+          return hydrateStateFromParsed(parsed);
+        }
+      }
+    } catch (err) {
+      console.error(`Erreur lecture ${candidate}, tentative fichier suivant:`, err);
+    }
+  }
+  const initial = createInitialState();
+  saveDatabase(initial);
+  return initial;
+}
+
+let db: DatabaseState = loadDatabase();
+
+export function restoreDatabaseFromBackup(backupData: Partial<DatabaseState>): DatabaseState {
+  const mergedInput: Partial<DatabaseState> = {
+    ...backupData,
+    adminCredentialHash: db.adminCredentialHash,
+    adminPinHash: db.adminPinHash,
+    adminEmailOverride: backupData.adminEmailOverride ?? db.adminEmailOverride,
+  };
+  const restored = hydrateStateFromParsed(mergedInput);
+  db = restored;
+  saveDatabase(db);
+  return db;
+}
+
+export function saveDatabase(state: DatabaseState = db): void {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const serialized = JSON.stringify(state, null, 2);
+    const tmpPath = `${DB_PATH}.tmp`;
+    fs.writeFileSync(tmpPath, serialized, 'utf8');
+    fs.renameSync(tmpPath, DB_PATH);
+    const tmpBackupPath = `${DB_BACKUP_PATH}.tmp`;
+    fs.writeFileSync(tmpBackupPath, serialized, 'utf8');
+    fs.renameSync(tmpBackupPath, DB_BACKUP_PATH);
+  } catch (err) {
+    console.error('Erreur sauvegarde base locale:', err);
+  }
+}
+
+export function getDb(): DatabaseState {
+  expireOutdatedSubscriptions();
+  return db;
+}
+
+export function sanitizeUser(user: StoredUser): UserAccount {
+  const { passwordHash: _removed, secretCodeHash, secretCodeEnc: _enc, ...safe } = user;
+  return {
+    ...safe,
+    hasSecretCode: Boolean(secretCodeHash || safe.hasSecretCode),
+  };
+}
+
+export function sanitizeUserForAdmin(user: StoredUser): UserAccount {
+  const safe = sanitizeUser(user);
+  const decrypted = decryptSecretCode(user.secretCodeEnc);
+  return {
+    ...safe,
+    adminVisibleCode: decrypted || undefined,
+  };
+}
+
+export function sanitizePublicProvider(provider: ExpertProfile): ExpertProfile {
+  // Sécurité : on ne divulgue jamais l'email, l'avenue, la parcelle ou le vrai numéro WhatsApp publiquement
+  return {
+    ...provider,
+    verified: isExpertVerifiedStrict(provider),
+    phone: '',
+    email: '',
+    hasContact: true,
+  };
+}
+
+export function sanitizePublicMaterial(material: MaterialItem): MaterialItem {
+  return {
+    ...material,
+    sellerPhone: '',
+  };
+}
+
+export function sanitizePublicEspacePost(post: EspacePost): EspacePost {
+  return {
+    ...post,
+    authorPhone: '',
+  };
+}
+
+function normalizeAdMediaItems(ad: BillboardAd): BillboardAd['mediaItems'] {
+  if (Array.isArray(ad.mediaItems) && ad.mediaItems.length > 0) {
+    return ad.mediaItems.map((m) => ({
+      ...m,
+      mediaUrl: m.mediaUrl || (m.dataUrl?.startsWith('https://') ? m.dataUrl : undefined),
+    }));
+  }
+  const out: NonNullable<BillboardAd['mediaItems']> = [];
+  if (ad.photoDataUrl) {
+    out.push({
+      id: `${ad.id}-m-photo`,
+      type: 'PHOTO',
+      dataUrl: ad.photoDataUrl,
+      ...(ad.photoDataUrl.startsWith('https://') ? { mediaUrl: ad.photoDataUrl } : {}),
+    });
+  }
+  if (ad.videoDataUrl) {
+    out.push({
+      id: `${ad.id}-m-video`,
+      type: 'VIDEO',
+      dataUrl: ad.videoDataUrl,
+      ...(ad.videoDataUrl.startsWith('https://') ? { mediaUrl: ad.videoDataUrl } : {}),
+      durationSec: ad.videoDurationSec,
+    });
+  }
+  if (out.length === 0) {
+    const fallbackUrl =
+      (ad.mediaUrl && ad.mediaUrl.trim()) ||
+      'https://images.unsplash.com/photo-1541888946425-d0fbb18f86f7?auto=format&fit=crop&w=1200&q=80';
+    const isVid = ad.mediaType === 'VIDEO' || /\.(mp4|webm|mov)(\?|$)/i.test(fallbackUrl);
+    out.push({
+      id: `${ad.id}-m-fallback`,
+      type: isVid ? 'VIDEO' : 'PHOTO',
+      dataUrl: fallbackUrl,
+      mediaUrl: fallbackUrl.startsWith('https://') ? fallbackUrl : undefined,
+      durationSec: ad.videoDurationSec,
+    });
+  }
+  return out;
+}
+
+export function resolveBillboardAds(state: DatabaseState, publicOnly: boolean): BillboardAd[] {
+  const supportPhone = state.siteSettings?.supportWhatsapp || ADMIN_SUPPORT_PHONE;
+  const resolved = (state.billboardAds || []).map((ad) => {
+    const isExternal = ad.adType === 'externe' || ad.type === 'externe';
+    const isFounder = !isExternal && Boolean(ad.isFounderAd || ad.providerId === 'admin-founder');
+    const likedBy = Array.isArray(ad.likedBy) ? ad.likedBy : [];
+    const comments = Array.isArray(ad.comments) ? ad.comments : [];
+    const mediaItems = normalizeAdMediaItems(ad);
+    const primaryMedia = mediaItems && mediaItems.length > 0 ? mediaItems[0] : undefined;
+    const primaryUrl = ad.mediaUrl || primaryMedia?.mediaUrl || primaryMedia?.dataUrl || ad.videoDataUrl || ad.photoDataUrl;
+    const effectiveStatut: 'actif' | 'inactif' = ad.status === 'ACTIVE' ? 'actif' : 'inactif';
+
+    if (isExternal) {
+      const contact = (ad.numeroWhatsapp || ad.whatsappLink || '').trim();
+      const companyName = (ad.nomSociete || ad.providerName || 'Partenaire').trim();
+      return {
+        ...ad,
+        adType: 'externe' as const,
+        type: 'externe' as const,
+        nomSociete: companyName,
+        numeroWhatsapp: contact,
+        dateCreation: ad.dateCreation || ad.createdAt,
+        statut: effectiveStatut,
+        isFounderAd: false,
+        providerName: companyName,
+        whatsappLink: contact || undefined,
+        hasContact: Boolean(contact),
+        proofDataUrl: publicOnly ? undefined : ad.proofDataUrl,
+        mediaItems,
+        mediaUrl: primaryUrl,
+        mediaType: primaryMedia?.type || ad.mediaType || (ad.videoDataUrl ? 'VIDEO' : 'PHOTO'),
+        photoDataUrl: ad.photoDataUrl || mediaItems?.find((m) => m.type === 'PHOTO')?.mediaUrl || mediaItems?.find((m) => m.type === 'PHOTO')?.dataUrl,
+        videoDataUrl: ad.videoDataUrl || mediaItems?.find((m) => m.type === 'VIDEO')?.mediaUrl || mediaItems?.find((m) => m.type === 'VIDEO')?.dataUrl,
+        position: ad.position || 'HAUT',
+        likedBy,
+        likesCount: likedBy.length,
+        comments,
+      };
+    }
+
+    if (isFounder) {
+      const founderContact = (ad.numeroWhatsapp || ad.whatsappLink || supportPhone || '').trim();
+      return {
+        ...ad,
+        adType: 'compte' as const,
+        type: 'compte' as const,
+        compteId: ad.compteId || 'admin-founder',
+        nomCompte: ad.nomCompte || state.siteSettings?.siteName || 'NAYOpro',
+        numeroWhatsapp: founderContact,
+        dateCreation: ad.dateCreation || ad.createdAt,
+        statut: effectiveStatut,
+        isFounderAd: true,
+        providerName: state.siteSettings?.siteName || 'NAYOpro',
+        whatsappLink: founderContact || undefined,
+        hasContact: Boolean(founderContact),
+        mediaItems,
+        mediaUrl: primaryUrl,
+        mediaType: primaryMedia?.type || ad.mediaType || (ad.videoDataUrl ? 'VIDEO' : 'PHOTO'),
+        photoDataUrl: ad.photoDataUrl || mediaItems?.find((m) => m.type === 'PHOTO')?.mediaUrl || mediaItems?.find((m) => m.type === 'PHOTO')?.dataUrl,
+        videoDataUrl: ad.videoDataUrl || mediaItems?.find((m) => m.type === 'VIDEO')?.mediaUrl || mediaItems?.find((m) => m.type === 'VIDEO')?.dataUrl,
+        position: ad.position || 'HAUT',
+        likedBy,
+        likesCount: likedBy.length,
+        comments,
+      };
+    }
+
+    const linkedUser = state.users.find(
+      (u) => (ad.linkedUserId && u.id === ad.linkedUserId) || (ad.providerId && u.providerId === ad.providerId)
+    );
+    const linkedProvider = state.providers.find(
+      (p) => (ad.providerId && p.id === ad.providerId) || (linkedUser?.providerId && p.id === linkedUser.providerId)
+    );
+
+    const ownerSuspended = Boolean(linkedUser?.suspended);
+    const provBlockedOrExpired = Boolean(
+      linkedProvider && (linkedProvider.subscriptionStatus === 'SUSPENDU' || linkedProvider.subscriptionStatus === 'EXPIRÉ')
+    );
+    let effectiveStatus = ad.status;
+    if (ad.status === 'ACTIVE' && (ownerSuspended || provBlockedOrExpired)) {
+      effectiveStatus = 'EN PAUSE';
+    }
+    const accountName = linkedProvider?.name || linkedUser?.name || ad.nomCompte || ad.providerName;
+    const explicitContact = (ad.numeroWhatsapp || ad.whatsappLink || '').trim();
+    const resolvedContact = explicitContact || (!publicOnly ? (linkedProvider?.phone || linkedUser?.phone || '') : '');
+
+    return {
+      ...ad,
+      adType: 'compte' as const,
+      type: 'compte' as const,
+      compteId: ad.compteId || linkedProvider?.id || linkedUser?.id || ad.providerId,
+      nomCompte: accountName,
+      numeroWhatsapp: explicitContact,
+      dateCreation: ad.dateCreation || ad.createdAt,
+      statut: effectiveStatus === 'ACTIVE' ? ('actif' as const) : ('inactif' as const),
+      isFounderAd: false,
+      status: effectiveStatus,
+      providerName: accountName,
+      providerCommune: linkedProvider?.currentCommune || linkedProvider?.commune || linkedUser?.commune || ad.providerCommune,
+      providerProvince: linkedProvider?.currentProvince || linkedProvider?.province || linkedUser?.province || ad.providerProvince,
+      providerRating: linkedProvider?.rating ?? ad.providerRating,
+      linkedUserId: linkedUser?.id || ad.linkedUserId,
+      linkedClientMatricule: linkedProvider?.matricule || linkedUser?.matricule || ad.linkedClientMatricule,
+      linkedProfession: linkedProvider?.profession || ad.linkedProfession,
+      linkedAvatarDataUrl: linkedProvider?.avatarDataUrl || linkedUser?.avatarDataUrl || ad.linkedAvatarDataUrl,
+      linkedDispoNow: linkedProvider?.dispoNow ?? false,
+      priceLabel: ad.priceLabel || linkedProvider?.priceLabel,
+      whatsappLink: resolvedContact || undefined,
+      hasContact: Boolean(explicitContact || !publicOnly),
+      proofDataUrl: publicOnly ? undefined : ad.proofDataUrl,
+      mediaItems,
+      mediaUrl: primaryUrl,
+      mediaType: primaryMedia?.type || ad.mediaType || (ad.videoDataUrl ? 'VIDEO' : 'PHOTO'),
+      photoDataUrl: ad.photoDataUrl || mediaItems?.find((m) => m.type === 'PHOTO')?.mediaUrl || mediaItems?.find((m) => m.type === 'PHOTO')?.dataUrl,
+      videoDataUrl: ad.videoDataUrl || mediaItems?.find((m) => m.type === 'VIDEO')?.mediaUrl || mediaItems?.find((m) => m.type === 'VIDEO')?.dataUrl,
+      position: ad.position || 'HAUT',
+      likedBy,
+      likesCount: likedBy.length,
+      comments,
+    };
+  });
+
+  if (!publicOnly) return resolved;
+
+  const nowMs = Date.now();
+  return (resolved || [])
+    .filter((ad) => {
+      const st = String(ad.status || '').toUpperCase();
+      if (st === 'REFUSÉE' || st === 'REJETÉE' || st === 'ARCHIVÉE' || st === 'INACTIVE') return false;
+      if (ad.aExpiration && ad.dateExpiration) {
+        const expMs = Date.parse(ad.dateExpiration);
+        if (Number.isFinite(expMs) && expMs <= nowMs) return false;
+      }
+      if (ad.isFounderAd) return true;
+      const linkedUser = state.users.find((u) => u.id === ad.linkedUserId || (ad.providerId && u.providerId === ad.providerId));
+      if (linkedUser?.suspended) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      const pinDiff = (b.pinnedTop ? 1 : 0) - (a.pinnedTop ? 1 : 0);
+      if (pinDiff !== 0) return pinDiff;
+      const bTime = Date.parse(b.dateCreation || b.createdAt || b.startAt || '') || 0;
+      const aTime = Date.parse(a.dateCreation || a.createdAt || a.startAt || '') || 0;
+      return bTime - aTime;
+    });
+}
+
+export function expireOutdatedSubscriptions(): void {
+  const now = Date.now();
+  const todayIso = new Date(now).toISOString().slice(0, 10);
+  let changed = false;
+  for (const p of db.providers) {
+    if (p.subscriptionStatus === 'ACTIF' && p.subscriptionEndAt) {
+      const endMs = Date.parse(p.subscriptionEndAt);
+      if (Number.isFinite(endMs) && endMs <= now) {
+        p.subscriptionStatus = 'EXPIRÉ';
+        p.dispoNow = false;
+        changed = true;
+      }
+    }
+    if (p.dispoNow && p.dispoUntil) {
+      const dispoEnd = Date.parse(p.dispoUntil);
+      if (Number.isFinite(dispoEnd) && dispoEnd <= now) {
+        p.dispoNow = false;
+        p.dispoUntil = null;
+        changed = true;
+      }
+    }
+  }
+  for (const pay of db.payments) {
+    if (pay.status === 'Validé' && pay.expiresAt) {
+      const expMs = Date.parse(pay.expiresAt);
+      if (Number.isFinite(expMs) && expMs <= now) {
+        pay.status = 'Expiré';
+        changed = true;
+      }
+    }
+  }
+  for (const ad of db.billboardAds) {
+    if (ad.status === 'ACTIVE' && ad.endAt) {
+      const endMs = Date.parse(ad.endAt);
+      if (Number.isFinite(endMs) && endMs <= now) {
+        ad.status = 'EXPIRÉE';
+        changed = true;
+      }
+    }
+  }
+  for (const ptn of db.partners || []) {
+    const curStatus: PartnerStatus = ptn.status || (ptn.active ? 'ACTIF' : 'EN_PAUSE');
+    if (ptn.contractEndDate && curStatus === 'ACTIF') {
+      if (ptn.contractEndDate < todayIso) {
+        ptn.status = 'TERMINÉ';
+        ptn.active = false;
+        changed = true;
+      }
+    }
+  }
+  if (changed) {
+    saveDatabase();
+  }
+}
+
+export function getPartnerExpiryAlerts(state: DatabaseState = db): Array<{ partnerId: string; name: string; daysRemaining: number; contractEndDate: string; message: string }> {
+  const now = new Date();
+  const todayMidnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const out: Array<{ partnerId: string; name: string; daysRemaining: number; contractEndDate: string; message: string }> = [];
+  for (const ptn of state.partners || []) {
+    const status = ptn.status || (ptn.active ? 'ACTIF' : 'EN_PAUSE');
+    if (status !== 'ACTIF' || !ptn.contractEndDate) continue;
+    const endMs = Date.parse(`${ptn.contractEndDate}T00:00:00Z`);
+    if (!Number.isFinite(endMs)) continue;
+    const daysRemaining = Math.ceil((endMs - todayMidnight) / 86400000);
+    if (daysRemaining >= 0 && daysRemaining <= 3) {
+      out.push({
+        partnerId: ptn.id,
+        name: ptn.name,
+        daysRemaining,
+        contractEndDate: ptn.contractEndDate,
+        message:
+          daysRemaining === 0
+            ? `Le contrat ${ptn.name} se termine aujourd'hui. Renouveler ou remplacer ?`
+            : `Le contrat ${ptn.name} se termine dans ${daysRemaining} jour(s). Renouveler ou remplacer ?`,
+      });
+    }
+  }
+  return out;
+}
+
+export function getMachineryExpiryAlerts(state: DatabaseState = db): Array<{ rentalId: string; rentalNumber: string; machineryName: string; clientName: string; endDate: string; message: string }> {
+  const now = new Date();
+  const todayMidnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const out: Array<{ rentalId: string; rentalNumber: string; machineryName: string; clientName: string; endDate: string; message: string }> = [];
+  for (const r of state.machineryRentals || []) {
+    if (r.status !== 'EN COURS') continue;
+    const endMs = Date.parse(`${r.endDate}T00:00:00Z`);
+    if (!Number.isFinite(endMs)) continue;
+    const daysRemaining = Math.ceil((endMs - todayMidnight) / 86400000);
+    if (daysRemaining <= 1 && daysRemaining >= -7) {
+      out.push({
+        rentalId: r.id,
+        rentalNumber: r.rentalNumber,
+        machineryName: r.machineryName,
+        clientName: r.clientName,
+        endDate: r.endDate,
+        message:
+          daysRemaining === 1
+            ? `Location se termine demain (${r.rentalNumber} · ${r.machineryName} — ${r.clientName})`
+            : daysRemaining === 0
+              ? `Location se termine aujourd'hui (${r.rentalNumber} · ${r.machineryName} — ${r.clientName})`
+              : `Location en retard de retour depuis ${Math.abs(daysRemaining)} jour(s) (${r.rentalNumber} · ${r.machineryName})`,
+      });
+    }
+  }
+  return out;
+}
+
+export function addAdminLog(action: string, targetLabel: string, adminName = `${BRAND_INFO.founder} (Admin)`): void {
+  db.adminLogs.unshift({
+    id: `log-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    adminName,
+    action,
+    targetLabel,
+    createdAt: new Date().toISOString(),
+  });
+  if (db.adminLogs.length > 250) {
+    db.adminLogs = db.adminLogs.slice(0, 250);
+  }
+}
+
+export function recordTraceability(
+  entry: Omit<TraceabilityEntry, 'id' | 'traceNumber' | 'createdAt'>
+): TraceabilityEntry {
+  const item: TraceabilityEntry = {
+    id: `trc-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    traceNumber: generateNextMatricule('TRC'),
+    createdAt: new Date().toISOString(),
+    ...entry,
+  };
+  db.traceabilityJournal.unshift(item);
+  if (db.traceabilityJournal.length > 1000) {
+    db.traceabilityJournal = db.traceabilityJournal.slice(0, 1000);
+  }
+  return item;
+}
+
+export function runInactivityCleanup(): { warnedCount: number; cleanedCount: number } {
+  const now = Date.now();
+  const DAY_MS = 86400000;
+  const maxDays = Math.max(15, Number(db.siteSettings?.inactivityDays) || 60);
+  const warnDays = Math.max(7, maxDays - 5);
+  let warnedCount = 0;
+  let cleanedCount = 0;
+  let changed = false;
+
+  for (const u of db.users) {
+    if (u.role === 'ADMIN' || u.inactiveCleanedAt) continue;
+    const lastMs = Date.parse(u.lastActiveAt || u.createdAt || '');
+    if (!Number.isFinite(lastMs)) continue;
+    const daysInactive = (now - lastMs) / DAY_MS;
+
+    // Ne jamais supprimer automatiquement un prestataire/entreprise actif ou ayant une facture/devis actif
+    const prov = u.providerId ? db.providers.find((p) => p.id === u.providerId) : undefined;
+    const isActivePro = prov && prov.subscriptionStatus === 'ACTIF';
+    const hasActiveQuote = db.quotes.some(
+      (q) =>
+        (q.clientId === u.id || (prov && q.providerId === prov.id)) &&
+        (q.status === 'En attente' || q.status === 'Proposé' || q.status === 'Acceptée' || q.status === 'Négociation')
+    );
+    const hasInvoice = (db.invoices || []).some(
+      (inv) => inv.clientId === u.id || (prov && inv.providerId === prov.id)
+    );
+
+    if (daysInactive >= maxDays && u.role === 'CLIENT' && !isActivePro && !hasActiveQuote && !hasInvoice) {
+      const oldMatricule = u.matricule || u.id;
+      recordTraceability({
+        category: 'NETTOYAGE_60J',
+        actorUserId: u.id,
+        actorName: `Compte anonymisé (${oldMatricule})`,
+        actorMatricule: oldMatricule,
+        province: u.province,
+        commune: u.commune,
+        summary: `Nettoyage automatique 60 jours d'inactivité appliqué au compte ${oldMatricule} (journal de sécurité conservé).`,
+      });
+      u.name = `Compte Inactif (${oldMatricule})`;
+      u.phone = `INACTIF-${oldMatricule}`;
+      u.avenue = undefined;
+      u.parcelNumber = undefined;
+      u.avatarDataUrl = undefined;
+      u.gpsLat = null;
+      u.gpsLng = null;
+      u.suspended = true;
+      u.inactiveCleanedAt = new Date().toISOString();
+      cleanedCount += 1;
+      changed = true;
+    } else if (daysInactive >= warnDays && !u.warned55At) {
+      u.warned55At = new Date().toISOString();
+      warnedCount += 1;
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    saveDatabase();
+  }
+  return { warnedCount, cleanedCount };
+}
+
+export function computePlatformStats(): PlatformStats {
+  expireOutdatedSubscriptions();
+  const rates = db.exchangeRates || DEFAULT_EXCHANGE_RATES;
+  const totalClients = db.users.filter((u) => u.role === 'CLIENT' && !u.inactiveCleanedAt).length;
+  const activeExperts = db.providers.filter(
+    (p) => p.accountCategory === 'EXPERT' && p.subscriptionStatus === 'ACTIF'
+  ).length;
+  const activeSellers = db.providers.filter(
+    (p) =>
+      (p.accountCategory === 'VENDEUR' || p.accountCategory === 'FOURNISSEUR' || p.accountCategory === 'ENTREPRISE') &&
+      p.subscriptionStatus === 'ACTIF'
+  ).length;
+  const activeCompanies = db.providers.filter(
+    (p) => p.accountCategory === 'ENTREPRISE' && p.subscriptionStatus === 'ACTIF'
+  ).length;
+  const pendingAccounts = db.providers.filter((p) => p.subscriptionStatus === 'EN ATTENTE').length;
+  const totalRequests = db.quotes.length + db.materialOrders.length;
+  const activeSubscriptions = db.providers.filter((p) => p.subscriptionStatus === 'ACTIF').length;
+
+  const validatedPayments = db.payments.filter((pay) => pay.status === 'Validé');
+  const paidAds = db.billboardAds.filter((ad) => ad.status === 'ACTIVE' || ad.status === 'EXPIRÉE');
+
+  const toCdfByRates = (item: { currency?: string; paidAmount?: number; amountCdf: number }) => {
+    const cur = item.currency || 'CDF';
+    if (cur === 'USD') {
+      const amt = item.paidAmount ?? convertFromCdf(item.amountCdf, 'USD', rates);
+      return Math.round(amt * rates.usdToCdf);
+    }
+    if (cur === 'EUR') {
+      const amt = item.paidAmount ?? convertFromCdf(item.amountCdf, 'EUR', rates);
+      return Math.round(amt * rates.eurToCdf);
+    }
+    return Math.round(item.paidAmount ?? item.amountCdf);
+  };
+
+  const totalSubscriptionRevenueCdf = validatedPayments.reduce((sum, pay) => sum + toCdfByRates(pay), 0);
+
+  const resolvedPublicAds = resolveBillboardAds(db, true);
+  const activeAdsCount = resolvedPublicAds.length;
+  const totalAdRevenueCdf = paidAds.reduce((sum, ad) => sum + toCdfByRates(ad), 0);
+
+  let totalRevenueCdfOnly = 0;
+  let totalRevenueUsd = 0;
+  let totalRevenueEur = 0;
+
+  for (const item of [...validatedPayments, ...paidAds]) {
+    const cur = item.currency || 'CDF';
+    if (cur === 'USD') {
+      totalRevenueUsd += item.paidAmount ?? convertFromCdf(item.amountCdf, 'USD', rates);
+    } else if (cur === 'EUR') {
+      totalRevenueEur += item.paidAmount ?? convertFromCdf(item.amountCdf, 'EUR', rates);
+    } else {
+      totalRevenueCdfOnly += item.paidAmount ?? item.amountCdf;
+    }
+  }
+
+  const grandTotalConvertedCdf =
+    totalRevenueCdfOnly +
+    Math.round(totalRevenueUsd * rates.usdToCdf) +
+    Math.round(totalRevenueEur * rates.eurToCdf);
+  const totalRevenueCdf = grandTotalConvertedCdf;
+
+  const validatedJobs = db.jobs.filter((j) => j.status === 'VALIDÉE').length;
+  const pendingJobs = db.jobs.filter((j) => j.status === 'EN ATTENTE').length;
+  const totalApplications = db.applications.length;
+  const openReports = db.reports.filter((r) => r.status === 'Ouvert').length;
+  const waitingDemandsCount = (db.waitingDemands || []).filter((d) => d.status === 'En attente').length;
+  const openSosCount = (db.sosAlerts || []).filter((s) => s.status !== 'RÉSOLU').length;
+  const totalInvoicesCount = (db.invoices || []).length;
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const totalQuotesToday = db.quotes.filter((q) => (q.createdAt || '').startsWith(todayIso)).length;
+  const totalInvoicesToday = (db.invoices || []).filter((inv) => (inv.createdAt || '').startsWith(todayIso)).length;
+  const invoicesRevenueCdf = (db.invoices || []).reduce((sum, inv) => sum + (Number(inv.amountCdf) || 0), 0);
+  const newTodayCount = db.users.filter((u) => u.role !== 'ADMIN' && (u.createdAt || '').startsWith(todayIso)).length;
+  const activeCvsCount = db.users.filter((u) => Boolean(u.jobMatricule) && !u.inactiveCleanedAt).length;
+  const assistantHelpedCount = db.assistantMetrics?.helpedCount || 0;
+  const inactiveWarnedCount = db.users.filter((u) => Boolean(u.warned55At) && !u.inactiveCleanedAt).length;
+  const dispoProvidersCount = db.providers.filter((p) => p.subscriptionStatus === 'ACTIF' && p.dispoNow).length;
+  const voiceSearchCount = db.assistantMetrics?.voiceSearchCount || 0;
+  const photoSearchCount = db.assistantMetrics?.photoSearchCount || 0;
+  const totalCallsLogged = (db.callLogs || []).length;
+  const partnersCount = (db.partners || []).filter((p) => p.active && (p.status || 'ACTIF') === 'ACTIF').length;
+  const problemRequestsCount = (db.problemRequests || []).length;
+  const openProblemRequestsCount = (db.problemRequests || []).filter((p) => p.status === 'NOUVEAU' || p.status === "ENVOYÉ À L'EXPERT").length;
+  const nowMs = Date.now();
+  const threeDaysMs = 3 * 86400000;
+  const expiringSoonCount = db.providers.filter((p) => {
+    if (p.subscriptionStatus !== 'ACTIF' || !p.subscriptionEndAt) return false;
+    const end = Date.parse(p.subscriptionEndAt);
+    return Number.isFinite(end) && end > nowMs && end - nowMs <= threeDaysMs;
+  }).length;
+  const incompleteDraftsCount = (db.registrationDrafts || []).length;
+  const totalMembersCount = db.users.filter((u) => u.role !== 'ADMIN' && !u.inactiveCleanedAt).length;
+  const materialOrdersCount = (db.materialOrders || []).length;
+  const pendingMaterialOrdersCount = (db.materialOrders || []).filter(
+    (o) => o.status !== 'LIVRÉE' && o.status !== 'ANNULÉE'
+  ).length;
+  const machineryTotalCount = (db.machineryFleet || []).length;
+  const machineryRentedCount = (db.machineryFleet || []).filter((m) => m.status === 'LOUÉ').length;
+
+  return {
+    totalClients,
+    activeExperts,
+    activeSellers,
+    activeCompanies,
+    pendingAccounts,
+    totalRequests,
+    activeSubscriptions,
+    totalSubscriptionRevenueCdf,
+    activeAdsCount,
+    totalAdRevenueCdf,
+    totalRevenueCdf,
+    totalRevenueCdfOnly,
+    totalRevenueUsd,
+    totalRevenueEur,
+    grandTotalConvertedCdf,
+    validatedJobs,
+    pendingJobs,
+    totalApplications,
+    openReports,
+    waitingDemandsCount,
+    openSosCount,
+    totalInvoicesCount,
+    totalQuotesToday,
+    totalInvoicesToday,
+    invoicesRevenueCdf,
+    newTodayCount,
+    activeCvsCount,
+    assistantHelpedCount,
+    inactiveWarnedCount,
+    dispoProvidersCount,
+    voiceSearchCount,
+    photoSearchCount,
+    totalCallsLogged,
+    partnersCount,
+    problemRequestsCount,
+    openProblemRequestsCount,
+    expiringSoonCount,
+    incompleteDraftsCount,
+    totalMembersCount,
+    materialOrdersCount,
+    pendingMaterialOrdersCount,
+    machineryTotalCount,
+    machineryRentedCount,
+  };
+}
+
+export function computeAdminDailySeries(days = 7): AdminDailySeriesPoint[] {
+  const out: AdminDailySeriesPoint[] = [];
+  const now = new Date();
+  for (let i = days - 1; i >= 0; i -= 1) {
+    const d = new Date(now.getTime() - i * 86400000);
+    const iso = d.toISOString().slice(0, 10);
+    const label = d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
+    const inscriptions = db.users.filter((u) => u.role !== 'ADMIN' && (u.createdAt || '').startsWith(iso)).length;
+    const quotes = db.quotes.filter((q) => (q.createdAt || '').startsWith(iso)).length;
+    out.push({ date: iso, label, inscriptions, quotes });
+  }
+  return out;
+}
+
+export function computeSecurityAlerts(): AdminSecurityAlerts {
+  const newReports = db.reports.filter((r) => r.status === 'Ouvert');
+
+  const countByUserId = new Map<
+    string,
+    { userId: string; name: string; matricule: string; phone: string; role: StoredUser['role']; count: number; suspended: boolean; lastReason: string }
+  >();
+
+  for (const r of db.reports) {
+    let targetUser: StoredUser | undefined;
+    if (r.reportedUserId) {
+      targetUser = db.users.find((u) => u.id === r.reportedUserId);
+    }
+    if (!targetUser && r.providerId) {
+      const prov = db.providers.find((p) => p.id === r.providerId);
+      if (prov) targetUser = db.users.find((u) => u.id === prov.userId);
+    }
+    if (!targetUser || targetUser.role === 'ADMIN') continue;
+    const prev = countByUserId.get(targetUser.id);
+    if (prev) {
+      prev.count += 1;
+    } else {
+      countByUserId.set(targetUser.id, {
+        userId: targetUser.id,
+        name: targetUser.name,
+        matricule: targetUser.matricule || '-',
+        phone: targetUser.phone,
+        role: targetUser.role,
+        count: 1,
+        suspended: targetUser.suspended,
+        lastReason: r.reason,
+      });
+    }
+  }
+
+  const repeatReportedAccounts = Array.from(countByUserId.values())
+    .filter((item) => item.count >= 2)
+    .sort((a, b) => b.count - a.count)
+    .map((item) => ({
+      userId: item.userId,
+      name: item.name,
+      matricule: item.matricule,
+      phone: item.phone,
+      role: item.role,
+      reportCount: item.count,
+      suspended: item.suspended,
+      lastReason: item.lastReason,
+    }));
+
+  const suspectConversations = db.conversations.filter((c) => c.hasSuspectWords || c.reported);
+
+  return {
+    newReports,
+    repeatReportedAccounts,
+    suspectConversations,
+  };
+}
+
+export function ensureAdminAccount(): StoredUser {
+  const effectiveEmail = getEffectiveFounderEmail(db);
+  let admin = db.users.find((u) => u.role === 'ADMIN' && u.email.trim().toLowerCase() === effectiveEmail);
+  if (!admin) {
+    admin = db.users.find((u) => u.role === 'ADMIN');
+    if (admin) {
+      admin.email = effectiveEmail;
+      admin.suspended = false;
+      saveDatabase();
+      return admin;
+    }
+    admin = {
+      id: 'usr-admin-owner',
+      role: 'ADMIN',
+      name: BRAND_INFO.founder,
+      email: effectiveEmail,
+      phone: ADMIN_SUPPORT_PHONE,
+      province: 'Kinshasa',
+      commune: 'Gombe',
+      suspended: false,
+      conditionsAccepted: true,
+      conditionsAcceptedAt: new Date().toISOString(),
+      lastActiveAt: new Date().toISOString(),
+      createdAt: new Date().toISOString(),
+      passwordHash: db.adminCredentialHash || hashPassword(DEFAULT_ADMIN_PASS),
+    };
+    db.users.unshift(admin);
+    saveDatabase();
+  } else {
+    let dirty = false;
+    if (admin.suspended) {
+      admin.suspended = false;
+      dirty = true;
+    }
+    if (admin.phone !== ADMIN_SUPPORT_PHONE) {
+      admin.phone = ADMIN_SUPPORT_PHONE;
+      dirty = true;
+    }
+    if (dirty) saveDatabase();
+  }
+  return admin;
+}

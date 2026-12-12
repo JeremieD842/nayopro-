@@ -194,7 +194,7 @@ export const NayoAssistantWidget: React.FC<NayoAssistantWidgetProps> = ({
         commune: currentUser?.currentCommune || currentUser?.commune || userCommune || 'Gombe',
         userName:
           currentUser?.name ||
-          tx(lang, 'Visiteur NAYOpro', 'Mobembi NAYOpro', 'NAYOpro Visitor', 'Mgeni wa NAYOpro'),
+          tx(lang, 'Visiteur NAYOPRO', 'Mobembi NAYOPRO', 'NAYOPRO Visitor', 'Mgeni wa NAYOPRO'),
         userPhone: phone,
         urgent: true,
       });
@@ -330,7 +330,7 @@ export const NayoAssistantWidget: React.FC<NayoAssistantWidgetProps> = ({
                               'provider',
                               provider.id,
                               'whatsapp',
-                              `Mbote ${provider.name}, NAYOpro (www.nayopro.com).`,
+                              `Mbote ${provider.name}, NAYOPRO (www.nayopro.pro).`,
                               'assistant-widget'
                             )}
                             target="_blank"
@@ -423,7 +423,7 @@ export const NayoAssistantWidget: React.FC<NayoAssistantWidgetProps> = ({
                   <div className="w-full mt-2">
                     <a
                       href={buildWhatsAppLink(
-                        `NAYOpro: "${m.originalQuery || 'NAYOpro'}".`,
+                        `NAYOPRO: "${m.originalQuery || 'NAYOPRO'}".`,
                         m.founderWhatsapp || BRAND_INFO.phoneRaw
                       )}
                       target="_blank"
@@ -434,10 +434,10 @@ export const NayoAssistantWidget: React.FC<NayoAssistantWidgetProps> = ({
                       <span>
                         {tx(
                           lang,
-                          'Contacter NAYOpro sur WhatsApp',
-                          'Solola na NAYOpro na WhatsApp',
-                          'Contact NAYOpro on WhatsApp',
-                          'Wasiliana na NAYOpro WhatsApp'
+                          'Contacter NAYOPRO sur WhatsApp',
+                          'Solola na NAYOPRO na WhatsApp',
+                          'Contact NAYOPRO on WhatsApp',
+                          'Wasiliana na NAYOPRO WhatsApp'
                         )}
                       </span>
                     </a>
@@ -449,10 +449,10 @@ export const NayoAssistantWidget: React.FC<NayoAssistantWidgetProps> = ({
                     <div className="font-bold text-amber-950">
                       {tx(
                         lang,
-                        'Laisser ma demande à NAYOpro (alerte aux experts DISPO) :',
-                        'Tika senga na ngai na NAYOpro (eyebisi ba experts DISPO) :',
-                        'Leave my request to NAYOpro (alerts AVAILABLE experts):',
-                        'Acha ombi langu kwa NAYOpro (taarifa kwa wataalamu):'
+                        'Laisser ma demande à NAYOPRO (alerte aux experts DISPO) :',
+                        'Tika senga na ngai na NAYOPRO (eyebisi ba experts DISPO) :',
+                        'Leave my request to NAYOPRO (alerts AVAILABLE experts):',
+                        'Acha ombi langu kwa NAYOPRO (taarifa kwa wataalamu):'
                       )}
                     </div>
                     {!currentUser?.phone && (
@@ -469,7 +469,7 @@ export const NayoAssistantWidget: React.FC<NayoAssistantWidgetProps> = ({
                       onClick={() => void handleLeaveDemand(m.originalQuery!)}
                       className="w-full bg-[#071A3E] text-white font-extrabold py-2 rounded-xl"
                     >
-                      {tx(lang, 'Laisser ma demande à NAYOpro', 'Tika senga na ngai na NAYOpro', 'Send request to NAYOpro', 'Tuma ombi kwa NAYOpro')}
+                      {tx(lang, 'Laisser ma demande à NAYOPRO', 'Tika senga na ngai na NAYOPRO', 'Send request to NAYOPRO', 'Tuma ombi kwa NAYOPRO')}
                     </button>
                     {demandSavedMsg && (
                       <div className="flex items-center gap-1 text-emerald-700 font-bold">

@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Mail, MapPin, MessageCircle, Phone, ShieldCheck, UserCheck } from 'lucide-react';
 import { BRAND_INFO, KINSHASA_COMMUNES } from '../data/kinshasaData.ts';
-import { buildWhatsAppLink } from '../lib/api.ts';
+import { api, buildWhatsAppLink } from '../lib/api.ts';
+import { saveDemandeOnline } from '../lib/firestoreSync.ts';
 import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/formValidation.ts';
 import { tx, useLanguage } from '../lib/i18n.tsx';
 import { BusyLabel, useActionLock } from '../lib/useActionLock.ts';
@@ -9,17 +10,19 @@ import { BusyLabel, useActionLock } from '../lib/useActionLock.ts';
 export const ContactView: React.FC = () => {
   const { lang } = useLanguage();
   const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
   const [commune, setCommune] = useState('Gombe');
   const [subjectKey, setSubjectKey] = useState<'info' | 'sub' | 'mat' | 'job'>('info');
   const [message, setMessage] = useState('');
   const [sent, setSent] = useState(false);
+  const [savedRef, setSavedRef] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const { isLocked, runLocked } = useActionLock();
 
   const subjectLabels: Record<'info' | 'sub' | 'mat' | 'job', string> = {
     info: tx(lang, 'Demande de renseignements', 'Bosɛngi ya bansango', 'General inquiry', 'Ombi la taarifa'),
     sub: tx(lang, 'Validation abonnement 1 mois', 'Bondimi ya abonnement sanza 1', '1-month subscription approval', 'Uthibitishaji wa usajili wa mwezi 1'),
-    mat: tx(lang, 'Commande matériaux NAYOpro', 'Komande ya biloko NAYOpro', 'NAYOpro material order', 'Oda ya vifaa NAYOpro'),
+    mat: tx(lang, 'Commande matériaux NAYOPRO', 'Komande ya biloko NAYOPRO', 'NAYOPRO material order', 'Oda ya vifaa NAYOPRO'),
     job: tx(lang, "Recrutement / Offre d'emploi", 'Boluki mosala / Libaku ya mosala', 'Recruitment / Job offer', 'Ajira / Nafasi ya kazi'),
   };
 
@@ -42,14 +45,46 @@ export const ContactView: React.FC = () => {
     setFieldErrors({});
     void runLocked(
       'contact-send',
-      () => {
+      async () => {
+        const cleanName = name.trim() || 'Visiteur';
+        const cleanPhone = phone.trim();
+        const cleanMessage = message.trim();
+        try {
+          const res = await api.createContactMessage({
+            name: cleanName,
+            phone: cleanPhone || undefined,
+            commune,
+            subject,
+            message: cleanMessage,
+          });
+          setSavedRef(res.contactMessage.messageNumber);
+          void saveDemandeOnline({
+            id: res.contactMessage.id,
+            requestType: 'SERVICE',
+            clientName: cleanName,
+            clientPhone: cleanPhone || undefined,
+            serviceLabel: `Contact : ${subject}`.slice(0, 180),
+            commune,
+            details: `${res.contactMessage.messageNumber} · ${cleanMessage}`.slice(0, 1200),
+          }).catch(() => {});
+        } catch {
+          void saveDemandeOnline({
+            id: `dem_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            requestType: 'SERVICE',
+            clientName: cleanName,
+            clientPhone: cleanPhone || undefined,
+            serviceLabel: `Contact : ${subject}`.slice(0, 180),
+            commune,
+            details: cleanMessage.slice(0, 1200),
+          }).catch(() => {});
+        }
         setSent(true);
         const fullText = tx(
           lang,
-          `Bonjour NAYOpro (${subject})\nNom : ${name.trim() || 'Visiteur'}\nCommune : ${commune}\nMessage : ${message.trim()}`,
-          `Mbote NAYOpro (${subject})\nNkombo : ${name.trim() || 'Mobembi'}\nKomini : ${commune}\nNsango : ${message.trim()}`,
-          `Hello NAYOpro (${subject})\nName: ${name.trim() || 'Visitor'}\nDistrict: ${commune}\nMessage: ${message.trim()}`,
-          `Habari NAYOpro (${subject})\nJina: ${name.trim() || 'Mgeni'}\nWilaya: ${commune}\nUjumbe: ${message.trim()}`
+          `Bonjour NAYOPRO (${subject})\nNom : ${cleanName}${cleanPhone ? `\nTél/WhatsApp : ${cleanPhone}` : ''}\nCommune : ${commune}\nMessage : ${cleanMessage}`,
+          `Mbote NAYOPRO (${subject})\nNkombo : ${cleanName}${cleanPhone ? `\nWhatsApp : ${cleanPhone}` : ''}\nKomini : ${commune}\nNsango : ${cleanMessage}`,
+          `Hello NAYOPRO (${subject})\nName: ${cleanName}${cleanPhone ? `\nWhatsApp: ${cleanPhone}` : ''}\nDistrict: ${commune}\nMessage: ${cleanMessage}`,
+          `Habari NAYOPRO (${subject})\nJina: ${cleanName}${cleanPhone ? `\nWhatsApp: ${cleanPhone}` : ''}\nWilaya: ${commune}\nUjumbe: ${cleanMessage}`
         );
         const a = document.createElement('a');
         a.href = buildWhatsAppLink(fullText);
@@ -70,7 +105,7 @@ export const ContactView: React.FC = () => {
           {tx(lang, 'Support & Accompagnement', 'Lisungi & Bolandi', 'Support & Assistance', 'Msaada & Usaidizi')}
         </p>
         <h1 className="font-display font-bold text-2xl sm:text-3xl mt-1">
-          {tx(lang, 'Contacter NAYOpro Kinshasa', 'Solola na NAYOpro Kinshasa', 'Contact NAYOpro Kinshasa', 'Wasiliana na NAYOpro Kinshasa')}
+          {tx(lang, 'Contacter NAYOPRO Kinshasa', 'Solola na NAYOPRO Kinshasa', 'Contact NAYOPRO Kinshasa', 'Wasiliana na NAYOPRO Kinshasa')}
         </h1>
         <p className="text-sm text-slate-200 mt-2 max-w-2xl">
           {tx(
@@ -146,7 +181,7 @@ export const ContactView: React.FC = () => {
 
             <a
               href={buildWhatsAppLink(
-                tx(lang, "Bonjour NAYOpro, j'aimerais discuter avec le support.", 'Mbote NAYOpro, nalingi kosolola na lisungi.', 'Hello NAYOpro, I would like to chat with support.', 'Habari NAYOpro, ningependa kuzungumza na msaada.')
+                tx(lang, "Bonjour NAYOPRO, j'aimerais discuter avec le support.", 'Mbote NAYOPRO, nalingi kosolola na lisungi.', 'Hello NAYOPRO, I would like to chat with support.', 'Habari NAYOPRO, ningependa kuzungumza na msaada.')
               )}
               target="_blank"
               rel="noopener noreferrer"
@@ -157,16 +192,32 @@ export const ContactView: React.FC = () => {
             </a>
           </div>
 
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-5 space-y-3 text-center">
+            <h3 className="font-display font-bold text-base text-[#0A2A5E] dark:text-white">
+              Scannez pour ouvrir NAYOPRO
+            </h3>
+            <div className="flex justify-center">
+              <img
+                src="/assets/aistudio/t_l_chargement_65007543.png"
+                alt="QR Code officiel NAYOPRO"
+                className="w-40 h-40 object-contain rounded-xl border border-slate-100 p-2 bg-white shadow-sm"
+              />
+            </div>
+            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              Scannez avec l'appareil photo - www.nayopro.pro
+            </p>
+          </div>
+
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-5 flex items-start gap-3">
             <ShieldCheck className="w-5 h-5 text-[#00C2A8] shrink-0 mt-0.5" />
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
               <strong>{tx(lang, 'Zéro commission sur prestations :', 'Kɔmisiɔ ezali te na misala :', 'Zero commission on services:', 'Hakuna kamisheni kwenye huduma:')}</strong>{' '}
               {tx(
                 lang,
-                'NAYOpro met en relation directe clients et experts à Kinshasa. Seul l’abonnement mensuel des prestataires et entreprises finance la plateforme.',
-                'NAYOpro ekangisaka mbala moko bakiliya mpe basalisisi na Kinshasa. Kaka abonnement ya sanza ya basalisisi mpe bakompanyi nde efutaka site.',
-                'NAYOpro directly connects clients and experts in Kinshasa. Only the monthly subscription for providers and companies funds the platform.',
-                'NAYOpro inaunganisha wateja na wataalamu moja kwa moja Kinshasa. Usajili wa kila mwezi wa watoa huduma na makampuni pekee ndio unaofadhili jukwaa.'
+                'NAYOPRO met en relation directe clients et experts à Kinshasa. Seul l’abonnement mensuel des prestataires et entreprises finance la plateforme.',
+                'NAYOPRO ekangisaka mbala moko bakiliya mpe basalisisi na Kinshasa. Kaka abonnement ya sanza ya basalisisi mpe bakompanyi nde efutaka site.',
+                'NAYOPRO directly connects clients and experts in Kinshasa. Only the monthly subscription for providers and companies funds the platform.',
+                'NAYOPRO inaunganisha wateja na wataalamu moja kwa moja Kinshasa. Usajili wa kila mwezi wa watoa huduma na makampuni pekee ndio unaofadhili jukwaa.'
               )}
             </p>
           </div>
@@ -212,20 +263,34 @@ export const ContactView: React.FC = () => {
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              {tx(lang, 'Sujet', 'Motó ya likambo', 'Subject', 'Mada')}
-            </label>
-            <select
-              value={subjectKey}
-              onChange={(e) => setSubjectKey(e.target.value as 'info' | 'sub' | 'mat' | 'job')}
-              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm bg-white focus:border-[#00C2A8] focus:outline-none"
-            >
-              <option value="info">{subjectLabels.info}</option>
-              <option value="sub">{subjectLabels.sub}</option>
-              <option value="mat">{subjectLabels.mat}</option>
-              <option value="job">{subjectLabels.job}</option>
-            </select>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                {tx(lang, 'Téléphone / WhatsApp', 'Telefone / WhatsApp', 'Phone / WhatsApp', 'Simu / WhatsApp')}
+              </label>
+              <input
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="+243 812 345 678"
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-[#00C2A8] focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                {tx(lang, 'Sujet', 'Motó ya likambo', 'Subject', 'Mada')}
+              </label>
+              <select
+                value={subjectKey}
+                onChange={(e) => setSubjectKey(e.target.value as 'info' | 'sub' | 'mat' | 'job')}
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm bg-white focus:border-[#00C2A8] focus:outline-none"
+              >
+                <option value="info">{subjectLabels.info}</option>
+                <option value="sub">{subjectLabels.sub}</option>
+                <option value="mat">{subjectLabels.mat}</option>
+                <option value="job">{subjectLabels.job}</option>
+              </select>
+            </div>
           </div>
 
           <div>
@@ -248,12 +313,13 @@ export const ContactView: React.FC = () => {
 
           {sent && (
             <div className="p-3 rounded-xl bg-[#00C2A8]/15 text-[#0A2A5E] text-xs font-medium">
+              {savedRef ? <strong>[{savedRef}] </strong> : null}
               {tx(
                 lang,
-                `Message prêt pour WhatsApp (${BRAND_INFO.phoneDisplay}) · Vous pouvez aussi écrire à ${BRAND_INFO.email}.`,
-                `Nsango ezali pene mpo na WhatsApp (${BRAND_INFO.phoneDisplay}) · Okoki mpe kokoma na ${BRAND_INFO.email}.`,
-                `Message ready for WhatsApp (${BRAND_INFO.phoneDisplay}) · You can also email ${BRAND_INFO.email}.`,
-                `Ujumbe uko tayari kwa WhatsApp (${BRAND_INFO.phoneDisplay}) · Unaweza pia kuandika kwa ${BRAND_INFO.email}.`
+                `Message enregistré automatiquement pour l’équipe NAYOPRO et prêt pour WhatsApp (${BRAND_INFO.phoneDisplay}).`,
+                `Nsango ekomami na NAYOPRO mpe ezali pene mpo na WhatsApp (${BRAND_INFO.phoneDisplay}).`,
+                `Message automatically recorded for NAYOPRO and ready for WhatsApp (${BRAND_INFO.phoneDisplay}).`,
+                `Ujumbe umehifadhiwa kiotomatiki kwa NAYOPRO na uko tayari kwa WhatsApp (${BRAND_INFO.phoneDisplay}).`
               )}
             </div>
           )}
@@ -272,7 +338,7 @@ export const ContactView: React.FC = () => {
               />
             </button>
             <a
-              href={`mailto:${BRAND_INFO.email}?subject=${encodeURIComponent(`NAYOpro - ${subject}`)}&body=${encodeURIComponent(message)}`}
+              href={`mailto:${BRAND_INFO.email}?subject=${encodeURIComponent(`NAYOPRO - ${subject}`)}&body=${encodeURIComponent(message)}`}
               className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl border border-slate-300 text-slate-800 font-semibold text-sm hover:bg-slate-50 transition-colors"
             >
               <Mail className="w-4 h-4" />

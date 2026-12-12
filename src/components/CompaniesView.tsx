@@ -14,6 +14,7 @@ import {
 import { getContactGoUrl } from '../lib/api.ts';
 import { MultiPrice } from '../lib/currency.tsx';
 import { tx, useLanguage } from '../lib/i18n.tsx';
+import { sanitizeSafeHttpUrl } from '../lib/security.ts';
 import type { ExpertProfile } from '../types.ts';
 import { ExpertAvatar } from './BrandVisuals.tsx';
 
@@ -372,7 +373,7 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
                     </p>
                     <p className="text-slate-600">
                       {(comp.productsSummary && comp.productsSummary.join(' · ')) ||
-                        tx(lang, 'Catalogue Marché NAYOpro', 'Catalogue Zando NAYOpro', 'NAYOpro Market Catalog', 'Katalogi ya Soko la NAYOpro')}
+                        tx(lang, 'Catalogue Marché NAYOPRO', 'Catalogue Zando NAYOPRO', 'NAYOPRO Market Catalog', 'Katalogi ya Soko la NAYOPRO')}
                     </p>
                   </div>
                 </div>
@@ -415,17 +416,21 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
                     {tx(lang, 'Matricule :', 'Matricule :', 'ID Code:', 'Namba ya Usajili:')}{' '}
                     <strong className="font-mono-num text-[#0A2A5E]">{comp.matricule || 'NAYO-ENT'}</strong>
                   </span>
-                  {comp.websiteUrl && (
-                    <a
-                      href={comp.websiteUrl.startsWith('http') ? comp.websiteUrl : `https://${comp.websiteUrl}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-xs font-bold text-[#00C2A8] hover:underline"
-                    >
-                      <Globe className="w-3.5 h-3.5" />
-                      {tx(lang, 'Site web', 'Site web', 'Website', 'Tovuti')}
-                    </a>
-                  )}
+                  {(() => {
+                    const safeSite = sanitizeSafeHttpUrl(comp.websiteUrl, { defaultHttps: true });
+                    if (!safeSite) return null;
+                    return (
+                      <a
+                        href={safeSite}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-bold text-[#00C2A8] hover:underline"
+                      >
+                        <Globe className="w-3.5 h-3.5" />
+                        {tx(lang, 'Site web', 'Site web', 'Website', 'Tovuti')}
+                      </a>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -452,10 +457,10 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
                     'whatsapp',
                     tx(
                       lang,
-                      `Bonjour ${comp.name} (${comp.matricule || ''}) - NAYOpro.`,
-                      `Mbote ${comp.name} (${comp.matricule || ''}) - NAYOpro.`,
-                      `Hello ${comp.name} (${comp.matricule || ''}) - NAYOpro.`,
-                      `Habari ${comp.name} (${comp.matricule || ''}) - NAYOpro.`
+                      `Bonjour ${comp.name} (${comp.matricule || ''}) - NAYOPRO.`,
+                      `Mbote ${comp.name} (${comp.matricule || ''}) - NAYOPRO.`,
+                      `Hello ${comp.name} (${comp.matricule || ''}) - NAYOPRO.`,
+                      `Habari ${comp.name} (${comp.matricule || ''}) - NAYOPRO.`
                     ),
                     'companies'
                   )}

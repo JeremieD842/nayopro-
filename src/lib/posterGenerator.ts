@@ -32,13 +32,13 @@ export const POSTER_TEMPLATES: Record<
     badge: 'OFFRE EMPLOI / STAGE',
     label: 'Recrutement / Emploi',
     accent: '#10B981',
-    defaultSubtitle: 'Postulez dès maintenant avec votre matricule NAYOpro.',
+    defaultSubtitle: 'Postulez dès maintenant avec votre matricule NAYOPRO.',
   },
   NOUVEAU_PARTENAIRE: {
     badge: 'PARTENAIRE OFFICIEL',
     label: 'Nouveau Partenaire',
     accent: '#00C2A8',
-    defaultSubtitle: 'Alliance officielle de confiance NAYOpro RDC.',
+    defaultSubtitle: 'Alliance officielle de confiance NAYOPRO RDC.',
   },
 };
 
@@ -122,7 +122,7 @@ export async function renderMarketingPosterCanvas(
   const tpl = POSTER_TEMPLATES[opts.template] || POSTER_TEMPLATES.RECHERCHE_EXPERT;
   const pad = Math.round(W * 0.065);
 
-  // Fond Bleu Profond NAYOpro
+  // Fond Bleu Profond NAYOPRO
   const bgGrad = ctx.createLinearGradient(0, 0, W, H);
   bgGrad.addColorStop(0, '#05122B');
   bgGrad.addColorStop(0.55, '#071A3E');
@@ -142,7 +142,7 @@ export async function renderMarketingPosterCanvas(
   ctx.fill();
   ctx.restore();
 
-  // En-tête Logo NAYOpro + Slogan
+  // En-tête Logo NAYOPRO + Slogan
   const headerY = pad;
   const logoImg = opts.siteLogoDataUrl ? await loadImg(opts.siteLogoDataUrl) : null;
   if (logoImg) {
@@ -166,7 +166,7 @@ export async function renderMarketingPosterCanvas(
   ctx.textBaseline = 'top';
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '900 40px Inter, system-ui, sans-serif';
-  ctx.fillText(opts.siteName || 'NAYOpro', pad + 104, headerY + 6);
+  ctx.fillText(opts.siteName || 'NAYOPRO', pad + 104, headerY + 6);
   ctx.fillStyle = '#00C2A8';
   ctx.font = '800 20px Inter, system-ui, sans-serif';
   ctx.fillText("L'EXPERTISE SANS FRONTIÈRES", pad + 104, headerY + 54);
@@ -216,7 +216,7 @@ export async function renderMarketingPosterCanvas(
     ctx.fillText(tpl.label.toUpperCase(), W / 2, photoTop + photoH / 2 - 20);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
     ctx.font = '700 24px Inter, system-ui, sans-serif';
-    ctx.fillText('Réseau Officiel NAYOpro RDC', W / 2, photoTop + photoH / 2 + 34);
+    ctx.fillText('Réseau Officiel NAYOPRO RDC', W / 2, photoTop + photoH / 2 + 34);
   }
 
   // Pastille Prix Réel si renseigné
@@ -257,7 +257,7 @@ export async function renderMarketingPosterCanvas(
     textY += Math.round(subFontSize * 1.32);
   }
 
-  // Pied de page officiel : Badge WhatsApp + Matricule + URL www.nayopro.com
+  // Pied de page officiel : Badge WhatsApp + Matricule + URL www.nayopro.pro
   const footerH = 148;
   const footerY = H - pad - footerH;
   drawRoundedRect(ctx, pad, footerY, photoW, footerH, 28);
@@ -282,10 +282,10 @@ export async function renderMarketingPosterCanvas(
   const rightX = pad + waBoxW + 44;
   ctx.fillStyle = '#00C2A8';
   ctx.font = '800 22px Inter, system-ui, sans-serif';
-  ctx.fillText(opts.matricule ? `MATRICULE : ${opts.matricule}` : 'PLATEFORME NAYOpro', rightX, footerY + 38);
+  ctx.fillText(opts.matricule ? `MATRICULE : ${opts.matricule}` : 'PLATEFORME NAYOPRO', rightX, footerY + 38);
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '800 26px Inter, system-ui, sans-serif';
-  ctx.fillText('www.nayopro.com', rightX, footerY + 78);
+  ctx.fillText('www.nayopro.pro', rightX, footerY + 78);
 
   return canvas.toDataURL('image/png', 0.95);
 }

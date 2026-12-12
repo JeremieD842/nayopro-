@@ -172,6 +172,9 @@ export interface UserAccount {
   jobStatus?: 'EN ATTENTE' | 'ACTIF';
   cvSummary?: string;
   suspended: boolean;
+  suspendu?: boolean;
+  countryCode?: string;
+  country?: string;
   conditionsAccepted?: boolean;
   conditionsAcceptedAt?: string;
   hasContact?: boolean;
@@ -243,10 +246,12 @@ export interface ExpertProfile {
   stockCommune?: string;
   stockQuantityLabel?: string;
   phone: string;
+  whatsapp?: string;
   email: string;
   priceCdf: number | null;
   priceLabel: string;
   description: string;
+  avis?: string;
   verified: boolean;
   idVerified?: boolean;
   whatsappVerified?: boolean;
@@ -295,6 +300,7 @@ export interface MaterialItem {
   priceCdf: number;
   supplier: string;
   sellerPhone: string;
+  whatsapp?: string;
   province?: string;
   commune: string;
   stockCommune?: string;
@@ -305,11 +311,13 @@ export interface MaterialItem {
   pricePerDayCdf?: number;
   cautionCdf?: number;
   photoDataUrl?: string;
+  photoUrl?: string;
   visualKey: MaterialVisualKey;
   description: string;
   inStock: boolean;
   featuredHome?: boolean;
   marketCategory?: 'Matériaux' | 'Location Grue' | 'Boutique';
+  createdAt?: string;
 }
 
 export interface QuoteProposal {
@@ -679,6 +687,18 @@ export interface JobApplication {
   createdAt: string;
 }
 
+export interface CvItem {
+  id: string;
+  nom: string;
+  photoUrl?: string;
+  metier: string;
+  experience: string;
+  whatsapp: string;
+  ville: string;
+  description?: string;
+  createdAt: string;
+}
+
 export interface PortfolioEntry {
   id: string;
   userId: string;
@@ -888,7 +908,12 @@ export interface BillboardAd {
   likesCount?: number;
   comments?: AdComment[];
   publishedAt?: string;
+  vues?: number;
   vues_totales?: number;
+  actions_click?: number;
+  actions_whatsapp?: number;
+  clics_voir?: number;
+  clics_whatsapp?: number;
   zone_secrete?: 'PROVINCE' | 'PAYS' | 'INTERNATIONAL';
   province_secrete?: string;
   ville_secrete?: string;
@@ -1204,6 +1229,84 @@ export interface PlatformStats {
   pendingMaterialOrdersCount?: number;
   machineryTotalCount?: number;
   machineryRentedCount?: number;
+  contactMessagesCount?: number;
+  newContactMessagesCount?: number;
+  unreadAdminNotificationsCount?: number;
+}
+
+export interface ContactMessageRecord {
+  id: string;
+  messageNumber: string;
+  clientUserId?: string;
+  name: string;
+  phone?: string;
+  email?: string;
+  commune: string;
+  subject: string;
+  message: string;
+  status: 'NOUVEAU' | 'LU' | 'TRAITÉ';
+  createdAt: string;
+}
+
+export type AdminNotificationType =
+  | 'INSCRIPTION'
+  | 'COMMANDE'
+  | 'DEVIS'
+  | 'RESERVATION'
+  | 'CONTACT'
+  | 'DEMANDE';
+
+export type AdminNotificationChannelStatus = 'sent' | 'not_configured' | 'failed';
+
+export type AdminNotificationTargetMenu =
+  | 'members'
+  | 'orders-market'
+  | 'quotes'
+  | 'machinery'
+  | 'demandes-photo'
+  | 'assistant';
+
+export interface AdminNotificationItem {
+  id: string;
+  type: AdminNotificationType;
+  title: string;
+  summary: string;
+  clientName: string;
+  clientPhone?: string;
+  commune?: string;
+  refCode?: string;
+  targetMenu: AdminNotificationTargetMenu;
+  read: boolean;
+  channels: {
+    inApp: true;
+    email: AdminNotificationChannelStatus;
+    whatsapp: AdminNotificationChannelStatus;
+  };
+  createdAt: string;
+}
+
+export interface AdminNotificationChannelsConfig {
+  emailConfigured: boolean;
+  whatsappConfigured: boolean;
+  founderEmailMasked?: string;
+  whatsappTargetConfigured: boolean;
+}
+
+export interface FirestoreDemandeRecord {
+  id: string;
+  requestType: 'DEVIS' | 'COURSE' | 'SERVICE' | 'MATERIAUX';
+  clientName: string;
+  clientPhone?: string;
+  providerId?: string;
+  providerName?: string;
+  serviceLabel?: string;
+  commune: string;
+  destinationText?: string;
+  estimatedPriceCdf?: number;
+  etaMinutes?: number;
+  details?: string;
+  status: 'EN_ATTENTE' | 'ACCEPTEE' | 'TERMINEE' | 'ANNULEE';
+  createdAt: string;
 }
 
 export type TriageColor = 'VERT' | 'ORANGE' | 'ROUGE';
@@ -1262,4 +1365,66 @@ export interface ReclamationRecord {
   searchQuery?: string;
   notes?: string;
 }
+
+export type CmsContentType = 'PRODUCT' | 'AD' | 'VIDEO' | 'ANNOUNCEMENT' | 'COMMERCIAL_SHEET';
+export type CmsPublicStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
+export type CmsMediaType = 'NONE' | 'PHOTO' | 'VIDEO' | 'MIXED';
+
+export interface CmsPublicContent {
+  id: string;
+  contentType: CmsContentType;
+  title: string;
+  summary?: string;
+  body?: string;
+  category?: string;
+  priceLabel?: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+  whatsappLink?: string;
+  mediaType?: CmsMediaType;
+  mediaUrls: string[];
+  thumbnailUrl?: string;
+  storagePaths?: string[];
+  tags?: string[];
+  status: CmsPublicStatus;
+  visibility: 'PUBLIC';
+  pinnedTop?: boolean;
+  order?: number;
+  publishedAt?: string | null;
+  archivedAt?: string | null;
+  authorUid: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type VaultItemCategory =
+  | 'CONFIDENTIAL_DOC'
+  | 'ADMIN_SHEET'
+  | 'CONTRACT'
+  | 'FINANCE'
+  | 'ARCHIVE'
+  | 'MEDIA_PRIVATE';
+
+export type VaultItemStatus = 'PRIVATE' | 'ARCHIVED';
+
+export interface AdminPrivateVaultItem {
+  id: string;
+  title: string;
+  category: VaultItemCategory;
+  notes?: string;
+  referenceCode?: string;
+  storagePath?: string;
+  fileName?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  sha256?: string;
+  tags?: string[];
+  status: VaultItemStatus;
+  visibility: 'ADMIN_ONLY';
+  ownerUid: string;
+  archivedAt?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 

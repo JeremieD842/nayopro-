@@ -1,0 +1,6 @@
+{
+  "name": "NAYOpro - L'expertise sans frontières",
+  "description": "Plateforme Tout-en-1 de mise en relation experts disponibles, matériaux de construction, Espace NAYO, entreprises et emploi & stages dans les 26 provinces de la RDC (www.nayopro.com).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

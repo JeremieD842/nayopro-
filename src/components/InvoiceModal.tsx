@@ -38,7 +38,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   const formattedTotal = formatPriceInCurrency(invoice.amountCdf, currency, exchangeRates);
   const qty = Math.max(1, invoice.quantity || 1);
   const unitPrice = invoice.unitPriceCdf || Math.round(invoice.amountCdf / qty);
-  const companyName = siteSettings?.invoiceCompanyName || siteSettings?.siteName || 'NAYOpro RDC';
+  const companyName = siteSettings?.invoiceCompanyName || siteSettings?.siteName || 'NAYOPRO RDC';
   const companyAddress =
     siteSettings?.invoiceAddress ||
     tx(
@@ -52,10 +52,10 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
     siteSettings?.invoiceSignatureLabel ||
     tx(
       lang,
-      'Direction Générale NAYOpro',
-      'Bokambi ya NAYOpro',
-      'NAYOpro General Management',
-      'Uongozi Mkuu wa NAYOpro'
+      'Direction Générale NAYOPRO',
+      'Bokambi ya NAYOPRO',
+      'NAYOPRO General Management',
+      'Uongozi Mkuu wa NAYOPRO'
     );
 
   const handlePrint = () => {
@@ -98,10 +98,10 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
         setFeedback(
           tx(
             lang,
-            'Litige enregistré et transmis immédiatement au Fondateur NAYOpro.',
-            'Likambo ekomami mpe etindami mbala moko epai ya Mokeli ya NAYOpro.',
-            'Dispute recorded and sent immediately to the NAYOpro Founder.',
-            'Mgogoro umesajiliwa na kutumwa mara moja kwa Mwanzilishi wa NAYOpro.'
+            'Litige enregistré et transmis immédiatement au Fondateur NAYOPRO.',
+            'Likambo ekomami mpe etindami mbala moko epai ya Mokeli ya NAYOPRO.',
+            'Dispute recorded and sent immediately to the NAYOPRO Founder.',
+            'Mgogoro umesajiliwa na kutumwa mara moja kwa Mwanzilishi wa NAYOPRO.'
           )
         );
       } catch (err) {
@@ -124,10 +124,10 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
 
   const shareText = tx(
     lang,
-    `Facture Officielle ${companyName} ${invoice.invoiceNumber} — Prestataire : ${invoice.providerName} (${invoice.providerMatricule}) · Client : ${invoice.clientName} (${invoice.clientMatricule}) · Service : ${invoice.service} (Qté : ${qty}) · Montant Total : ${formattedTotal} — TVA non applicable · Paiement : ${invoice.paymentMethod} · www.nayopro.com`,
-    `Faktire ya Leta ${companyName} ${invoice.invoiceNumber} — Mosali : ${invoice.providerName} (${invoice.providerMatricule}) · Mosombi : ${invoice.clientName} (${invoice.clientMatricule}) · Mosala : ${invoice.service} (Motango : ${qty}) · Motuya Mobimba : ${formattedTotal} — TVA ezali te · Kofuta : ${invoice.paymentMethod} · www.nayopro.com`,
-    `Official Invoice ${companyName} ${invoice.invoiceNumber} — Provider: ${invoice.providerName} (${invoice.providerMatricule}) · Client: ${invoice.clientName} (${invoice.clientMatricule}) · Service: ${invoice.service} (Qty: ${qty}) · Total Amount: ${formattedTotal} — VAT not applicable · Payment: ${invoice.paymentMethod} · www.nayopro.com`,
-    `Ankara Rasmi ${companyName} ${invoice.invoiceNumber} — Mtoa huduma: ${invoice.providerName} (${invoice.providerMatricule}) · Mteja: ${invoice.clientName} (${invoice.clientMatricule}) · Huduma: ${invoice.service} (Idadi: ${qty}) · Jumla: ${formattedTotal} — Bila VAT · Malipo: ${invoice.paymentMethod} · www.nayopro.com`
+    `Facture Officielle ${companyName} ${invoice.invoiceNumber} — Prestataire : ${invoice.providerName} (${invoice.providerMatricule}) · Client : ${invoice.clientName} (${invoice.clientMatricule}) · Service : ${invoice.service} (Qté : ${qty}) · Montant Total : ${formattedTotal} — TVA non applicable · Paiement : ${invoice.paymentMethod} · www.nayopro.pro`,
+    `Faktire ya Leta ${companyName} ${invoice.invoiceNumber} — Mosali : ${invoice.providerName} (${invoice.providerMatricule}) · Mosombi : ${invoice.clientName} (${invoice.clientMatricule}) · Mosala : ${invoice.service} (Motango : ${qty}) · Motuya Mobimba : ${formattedTotal} — TVA ezali te · Kofuta : ${invoice.paymentMethod} · www.nayopro.pro`,
+    `Official Invoice ${companyName} ${invoice.invoiceNumber} — Provider: ${invoice.providerName} (${invoice.providerMatricule}) · Client: ${invoice.clientName} (${invoice.clientMatricule}) · Service: ${invoice.service} (Qty: ${qty}) · Total Amount: ${formattedTotal} — VAT not applicable · Payment: ${invoice.paymentMethod} · www.nayopro.pro`,
+    `Ankara Rasmi ${companyName} ${invoice.invoiceNumber} — Mtoa huduma: ${invoice.providerName} (${invoice.providerMatricule}) · Mteja: ${invoice.clientName} (${invoice.clientMatricule}) · Huduma: ${invoice.service} (Idadi: ${qty}) · Jumla: ${formattedTotal} — Bila VAT · Malipo: ${invoice.paymentMethod} · www.nayopro.pro`
   );
 
   return (

@@ -121,10 +121,10 @@ export const QuoteFlowModal: React.FC<QuoteFlowModalProps> = ({
         : `Kinshasa (${commune})`;
     return tx(
       lang,
-      `Trajet NAYOpro en temps réel : Départ ${commune}${avenue ? ` (${avenue})` : ''}${destinationText ? ` -> Destination : ${destinationText}` : ''}. Expert : ${provider.name} (${provider.rating.toFixed(1)}★). Position GPS : ${gpsLink}`,
-      `Nzela ya NAYOpro sikoyo : Kobanda ${commune}${avenue ? ` (${avenue})` : ''}${destinationText ? ` -> Esika ya kokoma : ${destinationText}` : ''}. Moyebi : ${provider.name} (${provider.rating.toFixed(1)}★). Esika ya GPS : ${gpsLink}`,
-      `NAYOpro Live Trip: From ${commune}${avenue ? ` (${avenue})` : ''}${destinationText ? ` -> Destination: ${destinationText}` : ''}. Expert: ${provider.name} (${provider.rating.toFixed(1)}★). GPS location: ${gpsLink}`,
-      `Safari ya NAYOpro Moja kwa Moja: Kuanzia ${commune}${avenue ? ` (${avenue})` : ''}${destinationText ? ` -> Unakoenda: ${destinationText}` : ''}. Mtaalamu: ${provider.name} (${provider.rating.toFixed(1)}★). Mahali pa GPS: ${gpsLink}`
+      `Trajet NAYOPRO en temps réel : Départ ${commune}${avenue ? ` (${avenue})` : ''}${destinationText ? ` -> Destination : ${destinationText}` : ''}. Expert : ${provider.name} (${provider.rating.toFixed(1)}★). Position GPS : ${gpsLink}`,
+      `Nzela ya NAYOPRO sikoyo : Kobanda ${commune}${avenue ? ` (${avenue})` : ''}${destinationText ? ` -> Esika ya kokoma : ${destinationText}` : ''}. Moyebi : ${provider.name} (${provider.rating.toFixed(1)}★). Esika ya GPS : ${gpsLink}`,
+      `NAYOPRO Live Trip: From ${commune}${avenue ? ` (${avenue})` : ''}${destinationText ? ` -> Destination: ${destinationText}` : ''}. Expert: ${provider.name} (${provider.rating.toFixed(1)}★). GPS location: ${gpsLink}`,
+      `Safari ya NAYOPRO Moja kwa Moja: Kuanzia ${commune}${avenue ? ` (${avenue})` : ''}${destinationText ? ` -> Unakoenda: ${destinationText}` : ''}. Mtaalamu: ${provider.name} (${provider.rating.toFixed(1)}★). Mahali pa GPS: ${gpsLink}`
     );
   }, [gpsLat, gpsLng, commune, avenue, destinationText, provider.name, provider.rating, lang]);
 
@@ -304,10 +304,10 @@ export const QuoteFlowModal: React.FC<QuoteFlowModalProps> = ({
     if (!termsAccepted) {
       const msg = tx(
         lang,
-        'Veuillez cocher obligatoirement la case « J’accepte les Conditions NAYOpro » avant d’envoyer.',
-        'Tia elembo na « Nandimi Mibeko ya NAYOpro » liboso ya kotinda.',
-        'You must check "I accept the NAYOpro Terms" before sending.',
-        'Lazima uchague "Ninakubali Masharti ya NAYOpro" kabla ya kutuma.'
+        'Veuillez cocher obligatoirement la case « J’accepte les Conditions NAYOPRO » avant d’envoyer.',
+        'Tia elembo na « Nandimi Mibeko ya NAYOPRO » liboso ya kotinda.',
+        'You must check "I accept the NAYOPRO Terms" before sending.',
+        'Lazima uchague "Ninakubali Masharti ya NAYOPRO" kabla ya kutuma.'
       );
       setError(msg);
       setFieldErrors({ 'quote-terms': msg });
@@ -960,7 +960,7 @@ export const QuoteFlowModal: React.FC<QuoteFlowModalProps> = ({
                       rel="noopener noreferrer"
                       className="underline font-extrabold text-[#071A3E] dark:text-[#FFC107]"
                     >
-                      {tx(lang, 'Conditions NAYOpro', 'Mibeko ya NAYOpro', 'NAYOpro Terms', 'Masharti ya NAYOpro')}
+                      {tx(lang, 'Conditions NAYOPRO', 'Mibeko ya NAYOPRO', 'NAYOPRO Terms', 'Masharti ya NAYOPRO')}
                     </a>{' '}
                     {tx(lang, '(obligatoire).', '(esengeli).', '(required).', '(lazima).')}
                   </span>

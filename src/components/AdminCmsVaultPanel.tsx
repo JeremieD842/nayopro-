@@ -1,0 +1,1515 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Archive,
+  CheckCircle2,
+  Download,
+  Edit3,
+  ExternalLink,
+  Eye,
+  FileText,
+  FolderLock,
+  Globe,
+  Image as ImageIcon,
+  Lock,
+  Megaphone,
+  Package,
+  Pin,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Upload,
+  Video,
+  X,
+} from 'lucide-react';
+import {
+  ADMIN_FOUNDER_EMAIL,
+  ensureAdminFirebaseSession,
+  isFirebaseAdminSignedIn,
+  subscribeFirebaseAdminAuth,
+} from '../lib/firebase.ts';
+import { NetflixVideoPlayer } from './NetflixVideoPlayer.tsx';
+import {
+  buildSafeCmsId,
+  deleteAdminPrivateVaultItem,
+  deleteCmsPublicContent,
+  fetchAdminCmsContents,
+  fetchAdminPrivateFileBlob,
+  fetchAdminPrivateVault,
+  saveAdminPrivateVaultItem,
+  saveCmsPublicContent,
+  subscribeAdminCmsContents,
+  subscribeAdminPrivateVault,
+  updateCmsContentStatus,
+  updateVaultItemStatus,
+  uploadAdminPrivateFile,
+  uploadCmsPublicFile,
+} from '../lib/cmsService.ts';
+import type {
+  AdminPrivateVaultItem,
+  CmsContentType,
+  CmsMediaType,
+  CmsPublicContent,
+  CmsPublicStatus,
+  VaultItemCategory,
+  VaultItemStatus,
+} from '../types.ts';
+
+interface AdminCmsVaultPanelProps {
+  initialTab: 'cms' | 'vault';
+}
+
+const CONTENT_TYPE_LABELS: Record<CmsContentType, string> = {
+  PRODUCT: 'Produit',
+  AD: 'Publicité',
+  VIDEO: 'Vidéo',
+  ANNOUNCEMENT: 'Annonce',
+  COMMERCIAL_SHEET: 'Fiche commerciale',
+};
+
+const VAULT_CATEGORY_LABELS: Record<VaultItemCategory, string> = {
+  CONFIDENTIAL_DOC: 'Document confidentiel',
+  ADMIN_SHEET: 'Fiche administrative',
+  CONTRACT: 'Contrat',
+  FINANCE: 'Finance & Comptabilité',
+  ARCHIVE: 'Archive privée',
+  MEDIA_PRIVATE: 'Média privé',
+};
+
+function formatBytes(bytes?: number): string {
+  if (!bytes || bytes <= 0) return '-';
+  if (bytes < 1024) return `${bytes} o`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} Ko`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} Mo`;
+}
+
+function formatIsoDate(iso?: string | null): string {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '-';
+  return d.toLocaleString('fr-CD', { dateStyle: 'short', timeStyle: 'short' });
+}
+
+export const AdminCmsVaultPanel: React.FC<AdminCmsVaultPanelProps> = ({ initialTab }) => {
+  const [subTab, setSubTab] = useState<'cms' | 'vault'>(initialTab);
+  const [firebaseAdminReady, setFirebaseAdminReady] = useState<boolean>(() => isFirebaseAdminSignedIn());
+  const [vaultVideoMuted, setVaultVideoMuted] = useState<boolean>(true);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+
+  // CMS Public State
+  const [cmsItems, setCmsItems] = useState<CmsPublicContent[]>([]);
+  const [cmsFilter, setCmsFilter] = useState<'ALL' | CmsPublicStatus>('ALL');
+  const [cmsLoading, setCmsLoading] = useState(false);
+  const [cmsSaving, setCmsSaving] = useState(false);
+  const [cmsUploadPct, setCmsUploadPct] = useState<number | null>(null);
+  const [editingCmsId, setEditingCmsId] = useState<string | null>(null);
+  const [cmsDraftId, setCmsDraftId] = useState<string>(() => buildSafeCmsId('cms'));
+  const [cmsType, setCmsType] = useState<CmsContentType>('PRODUCT');
+  const [cmsTitle, setCmsTitle] = useState('');
+  const [cmsSummary, setCmsSummary] = useState('');
+  const [cmsBody, setCmsBody] = useState('');
+  const [cmsCategory, setCmsCategory] = useState('');
+  const [cmsPriceLabel, setCmsPriceLabel] = useState('');
+  const [cmsCtaLabel, setCmsCtaLabel] = useState('');
+  const [cmsCtaUrl, setCmsCtaUrl] = useState('');
+  const [cmsWhatsapp, setCmsWhatsapp] = useState('');
+  const [cmsMediaType, setCmsMediaType] = useState<CmsMediaType>('PHOTO');
+  const [cmsMediaUrls, setCmsMediaUrls] = useState<string[]>([]);
+  const [cmsStoragePaths, setCmsStoragePaths] = useState<string[]>([]);
+  const [cmsManualUrl, setCmsManualUrl] = useState('');
+  const [cmsTagsText, setCmsTagsText] = useState('');
+  const [cmsStatus, setCmsStatus] = useState<CmsPublicStatus>('PUBLISHED');
+  const [cmsPinnedTop, setCmsPinnedTop] = useState(false);
+  const [cmsOrder, setCmsOrder] = useState('0');
+
+  // Private Vault State
+  const [vaultItems, setVaultItems] = useState<AdminPrivateVaultItem[]>([]);
+  const [vaultFilter, setVaultFilter] = useState<'ALL' | VaultItemStatus>('ALL');
+  const [vaultLoading, setVaultLoading] = useState(false);
+  const [vaultSaving, setVaultSaving] = useState(false);
+  const [vaultUploadPct, setVaultUploadPct] = useState<number | null>(null);
+  const [editingVaultId, setEditingVaultId] = useState<string | null>(null);
+  const [vaultDraftId, setVaultDraftId] = useState<string>(() => buildSafeCmsId('vault'));
+  const [vaultTitle, setVaultTitle] = useState('');
+  const [vaultCategory, setVaultCategory] = useState<VaultItemCategory>('CONFIDENTIAL_DOC');
+  const [vaultRefCode, setVaultRefCode] = useState('');
+  const [vaultNotes, setVaultNotes] = useState('');
+  const [vaultTagsText, setVaultTagsText] = useState('');
+  const [vaultStatus, setVaultStatus] = useState<VaultItemStatus>('PRIVATE');
+  const [vaultFileMeta, setVaultFileMeta] = useState<{
+    storagePath: string;
+    fileName: string;
+    mimeType: string;
+    sizeBytes: number;
+    sha256?: string;
+  } | null>(null);
+  const [openingVaultId, setOpeningVaultId] = useState<string | null>(null);
+  const [previewBlobModal, setPreviewBlobModal] = useState<{
+    title: string;
+    fileName: string;
+    mimeType: string;
+    objectUrl: string;
+  } | null>(null);
+
+  const cmsFileInputRef = useRef<HTMLInputElement | null>(null);
+  const vaultFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setSubTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    const unsubAuth = subscribeFirebaseAdminAuth((_user, isAdmin) => {
+      setFirebaseAdminReady(isAdmin);
+    });
+    return unsubAuth;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (previewBlobModal?.objectUrl) {
+        URL.revokeObjectURL(previewBlobModal.objectUrl);
+      }
+    };
+  }, [previewBlobModal]);
+
+  useEffect(() => {
+    if (!firebaseAdminReady) return;
+    setCmsLoading(true);
+    setVaultLoading(true);
+
+    const unsubCms = subscribeAdminCmsContents(
+      (items) => {
+        setCmsItems(items);
+        setCmsLoading(false);
+      },
+      (err) => {
+        setCmsLoading(false);
+        setStatusError(
+          `Lecture CMS Firestore impossible pour l'instant : ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    );
+
+    const unsubVault = subscribeAdminPrivateVault(
+      (items) => {
+        setVaultItems(items);
+        setVaultLoading(false);
+      },
+      (err) => {
+        setVaultLoading(false);
+        setStatusError(
+          `Lecture Coffre Privé impossible pour l'instant : ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    );
+
+    return () => {
+      unsubCms();
+      unsubVault();
+    };
+  }, [firebaseAdminReady]);
+
+  const handleConnectFirebaseAdmin = async () => {
+    setStatusError(null);
+    setStatusNotice(null);
+    setAuthBusy(true);
+    try {
+      await ensureAdminFirebaseSession();
+      setFirebaseAdminReady(true);
+      const [cms, vault] = await Promise.all([
+        fetchAdminCmsContents().catch(() => []),
+        fetchAdminPrivateVault().catch(() => []),
+      ]);
+      setCmsItems(cms);
+      setVaultItems(vault);
+      setStatusNotice(`Session Firebase Admin vérifiée (${ADMIN_FOUNDER_EMAIL}).`);
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : 'Connexion Google Firebase Admin annulée ou refusée.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleRefreshLists = async () => {
+    setStatusError(null);
+    setStatusNotice(null);
+    setCmsLoading(true);
+    setVaultLoading(true);
+    try {
+      const [cms, vault] = await Promise.all([fetchAdminCmsContents(), fetchAdminPrivateVault()]);
+      setCmsItems(cms);
+      setVaultItems(vault);
+      setStatusNotice('Données CMS Public & Coffre Privé actualisées depuis Firestore.');
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCmsLoading(false);
+      setVaultLoading(false);
+    }
+  };
+
+  const resetCmsForm = () => {
+    setEditingCmsId(null);
+    setCmsDraftId(buildSafeCmsId('cms'));
+    setCmsType('PRODUCT');
+    setCmsTitle('');
+    setCmsSummary('');
+    setCmsBody('');
+    setCmsCategory('');
+    setCmsPriceLabel('');
+    setCmsCtaLabel('');
+    setCmsCtaUrl('');
+    setCmsWhatsapp('');
+    setCmsMediaType('PHOTO');
+    setCmsMediaUrls([]);
+    setCmsStoragePaths([]);
+    setCmsManualUrl('');
+    setCmsTagsText('');
+    setCmsStatus('PUBLISHED');
+    setCmsPinnedTop(false);
+    setCmsOrder('0');
+    setCmsUploadPct(null);
+  };
+
+  const startEditCms = (item: CmsPublicContent) => {
+    setEditingCmsId(item.id);
+    setCmsDraftId(item.id);
+    setCmsType(item.contentType);
+    setCmsTitle(item.title);
+    setCmsSummary(item.summary || '');
+    setCmsBody(item.body || '');
+    setCmsCategory(item.category || '');
+    setCmsPriceLabel(item.priceLabel || '');
+    setCmsCtaLabel(item.ctaLabel || '');
+    setCmsCtaUrl(item.ctaUrl || '');
+    setCmsWhatsapp(item.whatsappLink || '');
+    setCmsMediaType(item.mediaType || 'PHOTO');
+    setCmsMediaUrls(item.mediaUrls || []);
+    setCmsStoragePaths(item.storagePaths || []);
+    setCmsTagsText((item.tags || []).join(', '));
+    setCmsStatus(item.status);
+    setCmsPinnedTop(Boolean(item.pinnedTop));
+    setCmsOrder(String(item.order ?? 0));
+    setStatusError(null);
+    setStatusNotice(`Édition du contenu "${item.title}"`);
+  };
+
+  const handleCmsFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    setStatusError(null);
+    setStatusNotice(null);
+    if (cmsStatus !== 'PUBLISHED') {
+      setStatusError(
+        'Un contenu DRAFT ou ARCHIVED ne peut jamais téléverser de fichier dans /cms_public/. Passez le statut sur PUBLISHED ou déposez le document dans le Coffre Privé (/admin_private/).'
+      );
+      if (cmsFileInputRef.current) cmsFileInputRef.current.value = '';
+      return;
+    }
+    const targetId = editingCmsId || cmsDraftId;
+
+    try {
+      const addedUrls: string[] = [];
+      const addedPaths: string[] = [];
+      let detectedVideo = false;
+      let detectedPhoto = false;
+
+      for (const file of Array.from(files).slice(0, Math.max(1, 10 - cmsMediaUrls.length))) {
+        setCmsUploadPct(0);
+        const uploaded = await uploadCmsPublicFile(targetId, file, (pct) => setCmsUploadPct(pct), cmsStatus);
+        addedUrls.push(uploaded.downloadUrl);
+        addedPaths.push(uploaded.storagePath);
+        if (uploaded.mediaKind === 'VIDEO') detectedVideo = true;
+        if (uploaded.mediaKind === 'PHOTO') detectedPhoto = true;
+      }
+
+      setCmsMediaUrls((prev) => [...prev, ...addedUrls].slice(0, 10));
+      setCmsStoragePaths((prev) => [...prev, ...addedPaths].slice(0, 10));
+      if (detectedVideo && detectedPhoto) setCmsMediaType('MIXED');
+      else if (detectedVideo) setCmsMediaType('VIDEO');
+      else if (detectedPhoto && cmsMediaType === 'NONE') setCmsMediaType('PHOTO');
+
+      setStatusNotice(`${addedUrls.length} fichier(s) téléversé(s) dans /cms_public/.`);
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCmsUploadPct(null);
+      if (cmsFileInputRef.current) cmsFileInputRef.current.value = '';
+    }
+  };
+
+  const handleAddManualCmsUrl = () => {
+    const trimmed = cmsManualUrl.trim();
+    if (!trimmed) return;
+    if (!/^https?:\/\//i.test(trimmed)) {
+      setStatusError("L'URL média doit commencer par https:// ou http://.");
+      return;
+    }
+    setCmsMediaUrls((prev) => [...prev, trimmed].slice(0, 10));
+    setCmsManualUrl('');
+    setStatusError(null);
+  };
+
+  const handleSaveCms = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setStatusError(null);
+    setStatusNotice(null);
+    setCmsSaving(true);
+    try {
+      const targetId = editingCmsId || cmsDraftId;
+      const tags = cmsTagsText
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+        .slice(0, 15);
+
+      const saved = await saveCmsPublicContent(
+        {
+          id: targetId,
+          contentType: cmsType,
+          title: cmsTitle,
+          summary: cmsSummary,
+          body: cmsBody,
+          category: cmsCategory,
+          priceLabel: cmsPriceLabel,
+          ctaLabel: cmsCtaLabel,
+          ctaUrl: cmsCtaUrl,
+          whatsappLink: cmsWhatsapp,
+          mediaType: cmsMediaType,
+          mediaUrls: cmsMediaUrls,
+          thumbnailUrl: cmsMediaUrls[0] || undefined,
+          storagePaths: cmsStoragePaths,
+          tags,
+          status: cmsStatus,
+          pinnedTop: cmsPinnedTop,
+          order: Number(cmsOrder) || 0,
+        },
+        Boolean(editingCmsId)
+      );
+
+      setCmsItems((prev) => {
+        const exists = prev.some((x) => x.id === saved.id);
+        return exists ? prev.map((x) => (x.id === saved.id ? saved : x)) : [saved, ...prev];
+      });
+      setStatusNotice(
+        saved.status === 'PUBLISHED'
+          ? `Contenu "${saved.title}" publié en direct sur NAYOPRO.`
+          : `Contenu "${saved.title}" enregistré (${saved.status}).`
+      );
+      resetCmsForm();
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCmsSaving(false);
+    }
+  };
+
+  const handleQuickCmsStatus = async (item: CmsPublicContent, next: CmsPublicStatus) => {
+    setStatusError(null);
+    try {
+      await updateCmsContentStatus(item, next);
+      setCmsItems((prev) => prev.map((x) => (x.id === item.id ? { ...x, status: next } : x)));
+      setStatusNotice(`Statut mis à jour : "${item.title}" → ${next}`);
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleDeleteCms = async (item: CmsPublicContent) => {
+    setStatusError(null);
+    try {
+      await deleteCmsPublicContent(item);
+      setCmsItems((prev) => prev.filter((x) => x.id !== item.id));
+      if (editingCmsId === item.id) resetCmsForm();
+      setStatusNotice(`Contenu "${item.title}" supprimé.`);
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  // --- COFFRE PRIVÉ ---
+  const resetVaultForm = () => {
+    setEditingVaultId(null);
+    setVaultDraftId(buildSafeCmsId('vault'));
+    setVaultTitle('');
+    setVaultCategory('CONFIDENTIAL_DOC');
+    setVaultRefCode('');
+    setVaultNotes('');
+    setVaultTagsText('');
+    setVaultStatus('PRIVATE');
+    setVaultFileMeta(null);
+    setVaultUploadPct(null);
+  };
+
+  const startEditVault = (item: AdminPrivateVaultItem) => {
+    setEditingVaultId(item.id);
+    setVaultDraftId(item.id);
+    setVaultTitle(item.title);
+    setVaultCategory(item.category);
+    setVaultRefCode(item.referenceCode || '');
+    setVaultNotes(item.notes || '');
+    setVaultTagsText((item.tags || []).join(', '));
+    setVaultStatus(item.status);
+    setVaultFileMeta(
+      item.storagePath
+        ? {
+            storagePath: item.storagePath,
+            fileName: item.fileName || 'fichier-prive',
+            mimeType: item.mimeType || 'application/octet-stream',
+            sizeBytes: item.sizeBytes || 0,
+            sha256: item.sha256,
+          }
+        : null
+    );
+    setStatusError(null);
+    setStatusNotice(`Édition du document confidentiel "${item.title}"`);
+  };
+
+  const handleVaultFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setStatusError(null);
+    setStatusNotice(null);
+    const targetId = editingVaultId || vaultDraftId;
+    try {
+      setVaultUploadPct(0);
+      const uploaded = await uploadAdminPrivateFile(targetId, file, (pct) => setVaultUploadPct(pct));
+      setVaultFileMeta(uploaded);
+      if (!vaultTitle.trim()) {
+        setVaultTitle(file.name.replace(/\.[^.]+$/, '').slice(0, 180));
+      }
+      setStatusNotice(
+        `Fichier "${uploaded.fileName}" chiffré/stocké dans /admin_private/ sans lien public permanent.`
+      );
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setVaultUploadPct(null);
+      if (vaultFileInputRef.current) vaultFileInputRef.current.value = '';
+    }
+  };
+
+  const handleSaveVault = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setStatusError(null);
+    setStatusNotice(null);
+    setVaultSaving(true);
+    try {
+      const targetId = editingVaultId || vaultDraftId;
+      const tags = vaultTagsText
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+        .slice(0, 15);
+
+      const saved = await saveAdminPrivateVaultItem(
+        {
+          id: targetId,
+          title: vaultTitle,
+          category: vaultCategory,
+          referenceCode: vaultRefCode,
+          notes: vaultNotes,
+          storagePath: vaultFileMeta?.storagePath,
+          fileName: vaultFileMeta?.fileName,
+          mimeType: vaultFileMeta?.mimeType,
+          sizeBytes: vaultFileMeta?.sizeBytes,
+          sha256: vaultFileMeta?.sha256,
+          tags,
+          status: vaultStatus,
+        },
+        Boolean(editingVaultId)
+      );
+
+      setVaultItems((prev) => {
+        const exists = prev.some((x) => x.id === saved.id);
+        return exists ? prev.map((x) => (x.id === saved.id ? saved : x)) : [saved, ...prev];
+      });
+      setStatusNotice(`Document privé "${saved.title}" enregistré en sécurité dans le Coffre Administrateur.`);
+      resetVaultForm();
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setVaultSaving(false);
+    }
+  };
+
+  const handleOpenOrDownloadPrivateFile = async (item: AdminPrivateVaultItem, downloadOnly: boolean) => {
+    if (!item.storagePath) return;
+    setStatusError(null);
+    setOpeningVaultId(item.id);
+    try {
+      const blob = await fetchAdminPrivateFileBlob(item.storagePath);
+      const objectUrl = URL.createObjectURL(blob);
+      if (downloadOnly) {
+        const a = document.createElement('a');
+        a.href = objectUrl;
+        a.download = item.fileName || `${item.id}.bin`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+      } else {
+        setPreviewBlobModal((prev) => {
+          if (prev?.objectUrl) URL.revokeObjectURL(prev.objectUrl);
+          return {
+            title: item.title,
+            fileName: item.fileName || item.id,
+            mimeType: item.mimeType || blob.type || 'application/octet-stream',
+            objectUrl,
+          };
+        });
+      }
+    } catch (err) {
+      setStatusError(
+        `Lecture sécurisée refusée ou impossible : ${err instanceof Error ? err.message : String(err)}`
+      );
+    } finally {
+      setOpeningVaultId(null);
+    }
+  };
+
+  const handleToggleVaultStatus = async (item: AdminPrivateVaultItem) => {
+    const next: VaultItemStatus = item.status === 'PRIVATE' ? 'ARCHIVED' : 'PRIVATE';
+    setStatusError(null);
+    try {
+      await updateVaultItemStatus(item, next);
+      setVaultItems((prev) => prev.map((x) => (x.id === item.id ? { ...x, status: next } : x)));
+      setStatusNotice(`Statut coffre mis à jour : "${item.title}" → ${next}`);
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleDeleteVault = async (item: AdminPrivateVaultItem) => {
+    setStatusError(null);
+    try {
+      await deleteAdminPrivateVaultItem(item);
+      setVaultItems((prev) => prev.filter((x) => x.id !== item.id));
+      if (editingVaultId === item.id) resetVaultForm();
+      setStatusNotice(`Document privé "${item.title}" supprimé.`);
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const filteredCms = useMemo(
+    () => (cmsFilter === 'ALL' ? cmsItems : cmsItems.filter((c) => c.status === cmsFilter)),
+    [cmsItems, cmsFilter]
+  );
+
+  const filteredVault = useMemo(
+    () => (vaultFilter === 'ALL' ? vaultItems : vaultItems.filter((v) => v.status === vaultFilter)),
+    [vaultItems, vaultFilter]
+  );
+
+  return (
+    <div className="space-y-5">
+      {/* EN-TÊTE SESSION FIREBASE ADMIN */}
+      <div className="bg-white rounded-2xl border-2 border-[#071A3E] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#071A3E] text-[#00C2A8] text-[11px] font-black uppercase">
+              <Sparkles className="w-3.5 h-3.5" />
+              CMS NAYOPRO · Firebase Temps Réel
+            </span>
+            <span
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black ${
+                firebaseAdminReady ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              {firebaseAdminReady
+                ? `Session Google Admin vérifiée (${ADMIN_FOUNDER_EMAIL})`
+                : 'Session Google Admin requise pour lire/écrire dans Firebase'}
+            </span>
+          </div>
+          <p className="text-xs text-slate-600">
+            Espace Public (<code>cms_public_contents</code> + <code>/cms_public/</code>) séparé du Coffre Privé (
+            <code>admin_private_vault</code> + <code>/admin_private/</code>).
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {!firebaseAdminReady ? (
+            <button
+              type="button"
+              disabled={authBusy}
+              onClick={handleConnectFirebaseAdmin}
+              className="px-4 py-2.5 rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-xs font-black flex items-center gap-1.5 disabled:opacity-60"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              {authBusy ? 'Connexion...' : 'Connecter Firebase Admin'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleRefreshLists}
+              disabled={cmsLoading || vaultLoading}
+              className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#071A3E] text-xs font-extrabold flex items-center gap-1.5"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${(cmsLoading || vaultLoading) ? 'animate-spin' : ''}`} />
+              Synchroniser
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* BASCULE ESPACE PUBLIC / COFFRE PRIVÉ */}
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => setSubTab('cms')}
+          className={`min-h-[48px] px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-black flex items-center justify-center gap-2 border-2 transition-colors ${
+            subTab === 'cms'
+              ? 'bg-[#071A3E] text-white border-[#071A3E]'
+              : 'bg-white text-[#071A3E] border-slate-200 hover:border-[#00C2A8]'
+          }`}
+        >
+          <Globe className="w-4 h-4 text-[#00C2A8]" />
+          <span>1. Espace Public (CMS Site)</span>
+          <span className="px-2 py-0.5 rounded-md bg-white/15 text-[11px] font-mono-num">
+            {cmsItems.filter((c) => c.status === 'PUBLISHED').length}/{cmsItems.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSubTab('vault')}
+          className={`min-h-[48px] px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-black flex items-center justify-center gap-2 border-2 transition-colors ${
+            subTab === 'vault'
+              ? 'bg-[#071A3E] text-white border-[#FFC107]'
+              : 'bg-white text-[#071A3E] border-slate-200 hover:border-[#FFC107]'
+          }`}
+        >
+          <FolderLock className="w-4 h-4 text-[#FFC107]" />
+          <span>2. Coffre Privé Admin</span>
+          <span className="px-2 py-0.5 rounded-md bg-white/15 text-[11px] font-mono-num">
+            {vaultItems.length}
+          </span>
+        </button>
+      </div>
+
+      {statusError && (
+        <div className="p-3.5 rounded-2xl bg-red-50 border border-red-400 text-xs font-bold text-red-800 flex items-center justify-between gap-2">
+          <span>{statusError}</span>
+          <button type="button" onClick={() => setStatusError(null)}>
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {statusNotice && (
+        <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-400 text-xs font-bold text-emerald-900 flex items-center justify-between gap-2">
+          <span>{statusNotice}</span>
+          <button type="button" onClick={() => setStatusNotice(null)}>
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* ================================================================ */}
+      {/* SOUS-ONGLET 1 : CMS PUBLIC                                       */}
+      {/* ================================================================ */}
+      {subTab === 'cms' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Formulaire CMS */}
+          <form
+            onSubmit={handleSaveCms}
+            className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3.5 shadow-sm h-fit"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display font-black text-base text-[#071A3E] flex items-center gap-2">
+                <Megaphone className="w-4 h-4 text-[#00C2A8]" />
+                {editingCmsId ? 'Modifier la publication CMS' : 'Nouvelle publication CMS'}
+              </h2>
+              {editingCmsId && (
+                <button
+                  type="button"
+                  onClick={resetCmsForm}
+                  className="text-xs font-bold text-slate-600 hover:text-red-600 underline"
+                >
+                  Annuler l'édition
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Type de contenu</label>
+                <select
+                  value={cmsType}
+                  onChange={(e) => setCmsType(e.target.value as CmsContentType)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold bg-white"
+                >
+                  {(Object.keys(CONTENT_TYPE_LABELS) as CmsContentType[]).map((k) => (
+                    <option key={k} value={k}>
+                      {CONTENT_TYPE_LABELS[k]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Statut</label>
+                <select
+                  value={cmsStatus}
+                  onChange={(e) => setCmsStatus(e.target.value as CmsPublicStatus)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold bg-white"
+                >
+                  <option value="PUBLISHED">PUBLISHED (En ligne)</option>
+                  <option value="DRAFT">DRAFT (Brouillon)</option>
+                  <option value="ARCHIVED">ARCHIVED (Archivé)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="text-xs">
+              <label className="block font-bold text-slate-700 mb-1">Titre *</label>
+              <input
+                type="text"
+                required
+                maxLength={180}
+                value={cmsTitle}
+                onChange={(e) => setCmsTitle(e.target.value)}
+                placeholder="Ex: Promo Ciment 42.5 + Livraison Kinshasa"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 font-semibold"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Catégorie</label>
+                <input
+                  type="text"
+                  maxLength={100}
+                  value={cmsCategory}
+                  onChange={(e) => setCmsCategory(e.target.value)}
+                  placeholder="Matériaux / BTP / Pub..."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Prix / Offre affiché</label>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={cmsPriceLabel}
+                  onChange={(e) => setCmsPriceLabel(e.target.value)}
+                  placeholder="Ex: 28 000 CDF / sac"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                />
+              </div>
+            </div>
+
+            <div className="text-xs">
+              <label className="block font-bold text-slate-700 mb-1">Résumé court</label>
+              <input
+                type="text"
+                maxLength={500}
+                value={cmsSummary}
+                onChange={(e) => setCmsSummary(e.target.value)}
+                placeholder="Accroche affichée sur la carte publique..."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2"
+              />
+            </div>
+
+            <div className="text-xs">
+              <label className="block font-bold text-slate-700 mb-1">Description détaillée / Fiche</label>
+              <textarea
+                rows={3}
+                maxLength={5000}
+                value={cmsBody}
+                onChange={(e) => setCmsBody(e.target.value)}
+                placeholder="Détails techniques, conditions de l'offre, zones couvertes..."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2"
+              />
+            </div>
+
+            {/* Médias Publics */}
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-black text-[#071A3E] flex items-center gap-1.5">
+                  <ImageIcon className="w-3.5 h-3.5 text-[#00C2A8]" />
+                  Photos, Vidéos ou PDF (/cms_public/)
+                </span>
+                <select
+                  value={cmsMediaType}
+                  onChange={(e) => setCmsMediaType(e.target.value as CmsMediaType)}
+                  className="rounded-lg border border-slate-300 px-2 py-1 text-[11px] font-bold bg-white"
+                >
+                  <option value="PHOTO">PHOTO</option>
+                  <option value="VIDEO">VIDÉO</option>
+                  <option value="MIXED">MIXTE</option>
+                  <option value="NONE">AUCUN</option>
+                </select>
+              </div>
+
+              <input
+                ref={cmsFileInputRef}
+                type="file"
+                multiple
+                accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm,audio/*,application/pdf"
+                onChange={handleCmsFilesSelected}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={cmsStatus !== 'PUBLISHED'}
+                onClick={() => cmsFileInputRef.current?.click()}
+                className={`w-full py-2.5 px-3 rounded-xl border-2 border-dashed font-extrabold flex items-center justify-center gap-2 ${
+                  cmsStatus === 'PUBLISHED'
+                    ? 'border-[#00C2A8] bg-white hover:bg-emerald-50 text-[#071A3E]'
+                    : 'border-amber-300 bg-amber-50 text-amber-800 cursor-not-allowed'
+                }`}
+              >
+                <Upload className="w-4 h-4 text-[#00C2A8]" />
+                {cmsStatus === 'PUBLISHED'
+                  ? 'Téléverser photo / vidéo / PDF (max 10)'
+                  : 'Passez le statut sur PUBLISHED pour téléverser dans /cms_public/'}
+              </button>
+
+              {cmsUploadPct !== null && (
+                <div className="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
+                  <div className="bg-[#00C2A8] h-full transition-all" style={{ width: `${cmsUploadPct}%` }} />
+                </div>
+              )}
+
+              <div className="flex gap-1.5">
+                <input
+                  type="url"
+                  value={cmsManualUrl}
+                  onChange={(e) => setCmsManualUrl(e.target.value)}
+                  placeholder="Ou coller une URL https://..."
+                  className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddManualCmsUrl}
+                  className="px-3 py-1.5 rounded-lg bg-[#071A3E] text-white font-bold"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {cmsMediaUrls.length > 0 && (
+                <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                  {cmsMediaUrls.map((url, idx) => (
+                    <div key={`${url}-${idx}`} className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-slate-200">
+                      <span className="truncate text-[11px] font-mono text-slate-700">{url}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCmsMediaUrls((p) => p.filter((_, i) => i !== idx));
+                          setCmsStoragePaths((p) => p.filter((_, i) => i !== idx));
+                        }}
+                        className="text-red-600 shrink-0"
+                        title="Retirer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Bouton action (CTA)</label>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={cmsCtaLabel}
+                  onChange={(e) => setCmsCtaLabel(e.target.value)}
+                  placeholder="Ex: Commander / Voir l'offre"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Lien CTA (https://)</label>
+                <input
+                  type="url"
+                  maxLength={2048}
+                  value={cmsCtaUrl}
+                  onChange={(e) => setCmsCtaUrl(e.target.value)}
+                  placeholder="https://..."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Lien WhatsApp direct</label>
+                <input
+                  type="url"
+                  maxLength={300}
+                  value={cmsWhatsapp}
+                  onChange={(e) => setCmsWhatsapp(e.target.value)}
+                  placeholder="https://wa.me/243..."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Tags (séparés par virgule)</label>
+                <input
+                  type="text"
+                  value={cmsTagsText}
+                  onChange={(e) => setCmsTagsText(e.target.value)}
+                  placeholder="promo, kinshasa, btp"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 text-xs pt-1">
+              <label className="inline-flex items-center gap-2 font-bold text-[#071A3E] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={cmsPinnedTop}
+                  onChange={(e) => setCmsPinnedTop(e.target.checked)}
+                  className="rounded border-slate-300"
+                />
+                <Pin className="w-3.5 h-3.5 text-[#FFC107]" />
+                Épingler en priorité
+              </label>
+
+              <div className="flex items-center gap-1.5">
+                <span className="font-bold text-slate-600">Ordre :</span>
+                <input
+                  type="number"
+                  value={cmsOrder}
+                  onChange={(e) => setCmsOrder(e.target.value)}
+                  className="w-16 rounded-lg border border-slate-300 px-2 py-1 text-center font-mono-num"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={cmsSaving}
+              className="w-full py-3 rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] font-display font-black text-sm disabled:opacity-60"
+            >
+              {cmsSaving
+                ? 'Enregistrement Firebase...'
+                : editingCmsId
+                  ? 'Mettre à jour la publication'
+                  : cmsStatus === 'PUBLISHED'
+                    ? 'Publier automatiquement sur le site'
+                    : 'Enregistrer le contenu'}
+            </button>
+          </form>
+
+          {/* Liste des publications CMS */}
+          <div className="lg:col-span-7 space-y-3">
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-display font-black text-sm text-[#071A3E]">
+                Contenus CMS Publics ({filteredCms.length})
+              </h3>
+              <div className="flex flex-wrap gap-1.5">
+                {(['ALL', 'PUBLISHED', 'DRAFT', 'ARCHIVED'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setCmsFilter(st)}
+                    className={`px-3 py-1 rounded-lg text-[11px] font-black border ${
+                      cmsFilter === st
+                        ? 'bg-[#071A3E] text-white border-[#071A3E]'
+                        : 'bg-slate-50 text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    {st === 'ALL' ? 'TOUS' : st}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredCms.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center text-xs text-slate-500">
+                {firebaseAdminReady
+                  ? 'Aucun contenu CMS dans cette vue pour le moment.'
+                  : 'Connectez votre session Google Admin ci-dessus pour charger vos contenus CMS Firestore.'}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {filteredCms.map((item) => (
+                  <div
+                    key={item.id}
+                    className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5 shadow-xs"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="space-y-1 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="px-2 py-0.5 rounded-md bg-slate-100 text-[#071A3E] text-[10px] font-black uppercase">
+                            {CONTENT_TYPE_LABELS[item.contentType]}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase ${
+                              item.status === 'PUBLISHED'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : item.status === 'DRAFT'
+                                  ? 'bg-amber-100 text-amber-900'
+                                  : 'bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            {item.status}
+                          </span>
+                          {item.pinnedTop && (
+                            <span className="px-2 py-0.5 rounded-md bg-[#FFC107]/25 text-[#071A3E] text-[10px] font-black">
+                              ÉPINGLÉ
+                            </span>
+                          )}
+                          {item.priceLabel && (
+                            <span className="px-2 py-0.5 rounded-md bg-[#00C2A8]/15 text-[#071A3E] text-[10px] font-black">
+                              {item.priceLabel}
+                            </span>
+                          )}
+                        </div>
+                        <h4 className="font-display font-black text-sm text-[#071A3E]">{item.title}</h4>
+                        {item.summary && <p className="text-xs text-slate-600">{item.summary}</p>}
+                        <p className="text-[11px] text-slate-400">
+                          ID: {item.id} · Médias: {item.mediaUrls.length} · Maj: {formatIsoDate(item.updatedAt)}
+                        </p>
+                      </div>
+
+                      {item.mediaUrls[0] && (
+                        <div className="w-16 h-16 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 shrink-0 flex items-center justify-center">
+                          {item.mediaType === 'VIDEO' ? (
+                            <Video className="w-6 h-6 text-[#071A3E]" />
+                          ) : (
+                            <img src={item.mediaUrls[0]} alt={item.title} className="w-full h-full object-cover" />
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 text-xs">
+                      {item.status !== 'PUBLISHED' && (
+                        <button
+                          type="button"
+                          onClick={() => handleQuickCmsStatus(item, 'PUBLISHED')}
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center gap-1"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Publier
+                        </button>
+                      )}
+                      {item.status === 'PUBLISHED' && (
+                        <button
+                          type="button"
+                          onClick={() => handleQuickCmsStatus(item, 'DRAFT')}
+                          className="px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold"
+                        >
+                          Repasser en Brouillon
+                        </button>
+                      )}
+                      {item.status !== 'ARCHIVED' && (
+                        <button
+                          type="button"
+                          onClick={() => handleQuickCmsStatus(item, 'ARCHIVED')}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold inline-flex items-center gap-1"
+                        >
+                          <Archive className="w-3.5 h-3.5" />
+                          Archiver
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => startEditCms(item)}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#071A3E] font-bold inline-flex items-center gap-1"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        Modifier
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteCms(item)}
+                        className="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 font-bold inline-flex items-center gap-1 ml-auto"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Supprimer
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================ */}
+      {/* SOUS-ONGLET 2 : COFFRE PRIVÉ ADMINISTRATEUR                      */}
+      {/* ================================================================ */}
+      {subTab === 'vault' && (
+        <div className="space-y-4">
+          <div className="p-3.5 rounded-2xl bg-[#071A3E] text-white border border-[#FFC107]/60 text-xs flex items-start gap-2.5">
+            <Lock className="w-4 h-4 text-[#FFC107] shrink-0 mt-0.5" />
+            <div>
+              <p className="font-black text-[#FFC107]">
+                Zone strictement confidentielle — Accès exclusif Administrateur Fondateur
+              </p>
+              <p className="text-slate-200 mt-0.5">
+                Les fichiers déposés dans <code>/admin_private/</code> ne possèdent aucun lien public permanent : ils sont lus uniquement à la demande via votre session Google authentifiée (<code>getBlob</code>).
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Formulaire Coffre Privé */}
+            <form
+              onSubmit={handleSaveVault}
+              className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3.5 shadow-sm h-fit"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display font-black text-base text-[#071A3E] flex items-center gap-2">
+                  <FolderLock className="w-4 h-4 text-[#FFC107]" />
+                  {editingVaultId ? 'Modifier le document privé' : 'Déposer dans le Coffre Privé'}
+                </h2>
+                {editingVaultId && (
+                  <button
+                    type="button"
+                    onClick={resetVaultForm}
+                    className="text-xs font-bold text-slate-600 hover:text-red-600 underline"
+                  >
+                    Annuler
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Catégorie</label>
+                  <select
+                    value={vaultCategory}
+                    onChange={(e) => setVaultCategory(e.target.value as VaultItemCategory)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold bg-white"
+                  >
+                    {(Object.keys(VAULT_CATEGORY_LABELS) as VaultItemCategory[]).map((k) => (
+                      <option key={k} value={k}>
+                        {VAULT_CATEGORY_LABELS[k]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Statut</label>
+                  <select
+                    value={vaultStatus}
+                    onChange={(e) => setVaultStatus(e.target.value as VaultItemStatus)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold bg-white"
+                  >
+                    <option value="PRIVATE">PRIVATE (Confidentiel)</option>
+                    <option value="ARCHIVED">ARCHIVED (Archive)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="text-xs">
+                <label className="block font-bold text-slate-700 mb-1">Titre du document *</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={200}
+                  value={vaultTitle}
+                  onChange={(e) => setVaultTitle(e.target.value)}
+                  placeholder="Ex: Statuts RCCM / Contrat partenaire confidentiel"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-semibold"
+                />
+              </div>
+
+              <div className="text-xs">
+                <label className="block font-bold text-slate-700 mb-1">Référence interne</label>
+                <input
+                  type="text"
+                  maxLength={100}
+                  value={vaultRefCode}
+                  onChange={(e) => setVaultRefCode(e.target.value)}
+                  placeholder="Ex: DOC-ADMIN-2026-01"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono"
+                />
+              </div>
+
+              <div className="text-xs">
+                <label className="block font-bold text-slate-700 mb-1">Notes confidentielles</label>
+                <textarea
+                  rows={4}
+                  maxLength={10000}
+                  value={vaultNotes}
+                  onChange={(e) => setVaultNotes(e.target.value)}
+                  placeholder="Informations administratives ou financières privées..."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2"
+                />
+              </div>
+
+              {/* Fichier Coffre Privé */}
+              <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2 text-xs">
+                <span className="font-black text-[#071A3E] flex items-center gap-1.5">
+                  <FileText className="w-3.5 h-3.5 text-[#071A3E]" />
+                  Pièce jointe confidentielle (PDF, Office, ZIP, Média — max 100 Mo)
+                </span>
+                <input
+                  ref={vaultFileInputRef}
+                  type="file"
+                  accept=".pdf,.txt,.csv,.json,.zip,.doc,.docx,.xls,.xlsx,image/*,video/*,audio/*"
+                  onChange={handleVaultFileSelected}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => vaultFileInputRef.current?.click()}
+                  className="w-full py-2.5 px-3 rounded-xl border-2 border-dashed border-[#071A3E]/40 bg-white hover:bg-amber-50 text-[#071A3E] font-extrabold flex items-center justify-center gap-2"
+                >
+                  <Upload className="w-4 h-4" />
+                  {vaultFileMeta ? 'Remplacer le fichier privé' : 'Déposer un fichier dans /admin_private/'}
+                </button>
+
+                {vaultUploadPct !== null && (
+                  <div className="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
+                    <div className="bg-[#071A3E] h-full transition-all" style={{ width: `${vaultUploadPct}%` }} />
+                  </div>
+                )}
+
+                {vaultFileMeta && (
+                  <div className="bg-white rounded-lg p-2.5 border border-slate-200 space-y-0.5 text-[11px]">
+                    <p className="font-bold text-[#071A3E] truncate">{vaultFileMeta.fileName}</p>
+                    <p className="text-slate-500">
+                      {vaultFileMeta.mimeType} · {formatBytes(vaultFileMeta.sizeBytes)}
+                    </p>
+                    <p className="font-mono text-[10px] text-slate-400 truncate">{vaultFileMeta.storagePath}</p>
+                  </div>
+                )}
+              </div>
+
+              <div className="text-xs">
+                <label className="block font-bold text-slate-700 mb-1">Tags privés (virgule)</label>
+                <input
+                  type="text"
+                  value={vaultTagsText}
+                  onChange={(e) => setVaultTagsText(e.target.value)}
+                  placeholder="juridique, fiscal, contrat"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={vaultSaving}
+                className="w-full py-3 rounded-xl bg-[#071A3E] hover:bg-[#0A2A5E] text-[#FFC107] font-display font-black text-sm disabled:opacity-60"
+              >
+                {vaultSaving
+                  ? 'Chiffrement & Enregistrement...'
+                  : editingVaultId
+                    ? 'Mettre à jour dans le Coffre Privé'
+                    : 'Enregistrer dans le Coffre Privé'}
+              </button>
+            </form>
+
+            {/* Liste Coffre Privé */}
+            <div className="lg:col-span-7 space-y-3">
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-display font-black text-sm text-[#071A3E]">
+                  Documents confidentiels ({filteredVault.length})
+                </h3>
+                <div className="flex flex-wrap gap-1.5">
+                  {(['ALL', 'PRIVATE', 'ARCHIVED'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setVaultFilter(st)}
+                      className={`px-3 py-1 rounded-lg text-[11px] font-black border ${
+                        vaultFilter === st
+                          ? 'bg-[#071A3E] text-white border-[#071A3E]'
+                          : 'bg-slate-50 text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      {st === 'ALL' ? 'TOUS' : st}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {filteredVault.length === 0 ? (
+                <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center text-xs text-slate-500">
+                  {firebaseAdminReady
+                    ? 'Aucun document dans le Coffre Privé pour cette vue.'
+                    : 'Connectez votre session Google Admin ci-dessus pour accéder au Coffre Privé.'}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {filteredVault.map((item) => (
+                    <div
+                      key={item.id}
+                      className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5 shadow-xs"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="space-y-1 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="px-2 py-0.5 rounded-md bg-[#071A3E] text-[#FFC107] text-[10px] font-black uppercase">
+                              {VAULT_CATEGORY_LABELS[item.category]}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase ${
+                                item.status === 'PRIVATE'
+                                  ? 'bg-red-100 text-red-800'
+                                  : 'bg-slate-200 text-slate-700'
+                              }`}
+                            >
+                              {item.status}
+                            </span>
+                            {item.referenceCode && (
+                              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-mono">
+                                {item.referenceCode}
+                              </span>
+                            )}
+                          </div>
+                          <h4 className="font-display font-black text-sm text-[#071A3E]">{item.title}</h4>
+                          {item.notes && <p className="text-xs text-slate-600 whitespace-pre-line">{item.notes}</p>}
+                          {item.fileName && (
+                            <p className="text-[11px] font-semibold text-slate-600">
+                              Fichier : {item.fileName} ({formatBytes(item.sizeBytes)})
+                            </p>
+                          )}
+                          <p className="text-[10px] text-slate-400">
+                            Maj : {formatIsoDate(item.updatedAt)} · ID : {item.id}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 text-xs">
+                        {item.storagePath && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={openingVaultId === item.id}
+                              onClick={() => handleOpenOrDownloadPrivateFile(item, false)}
+                              className="px-2.5 py-1.5 rounded-lg bg-[#071A3E] text-white font-bold inline-flex items-center gap-1 disabled:opacity-60"
+                            >
+                              <Eye className="w-3.5 h-3.5 text-[#00C2A8]" />
+                              {openingVaultId === item.id ? 'Déchiffrement...' : 'Ouvrir (Session Admin)'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={openingVaultId === item.id}
+                              onClick={() => handleOpenOrDownloadPrivateFile(item, true)}
+                              className="px-2.5 py-1.5 rounded-lg bg-[#00C2A8] text-[#071A3E] font-bold inline-flex items-center gap-1 disabled:opacity-60"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              Télécharger
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleToggleVaultStatus(item)}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold inline-flex items-center gap-1"
+                        >
+                          <Archive className="w-3.5 h-3.5" />
+                          {item.status === 'PRIVATE' ? 'Archiver' : 'Restaurer Privé'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => startEditVault(item)}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#071A3E] font-bold inline-flex items-center gap-1"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          Modifier
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteVault(item)}
+                          className="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 font-bold inline-flex items-center gap-1 ml-auto"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Supprimer
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL APERÇU ÉPHÉMÈRE COFFRE PRIVÉ (BLOB EN MÉMOIRE UNIQUEMENT) */}
+      {previewBlobModal && (
+        <div className="fixed inset-0 z-[130] bg-black/75 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-5 py-3.5 bg-[#071A3E] text-white flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-display font-black text-sm truncate">{previewBlobModal.title}</p>
+                <p className="text-[11px] text-[#FFC107] truncate">
+                  Aperçu sécurisé en mémoire ({previewBlobModal.fileName}) — Aucune URL publique générée
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={previewBlobModal.objectUrl}
+                  download={previewBlobModal.fileName}
+                  className="px-3 py-1.5 rounded-lg bg-[#00C2A8] text-[#071A3E] text-xs font-black inline-flex items-center gap-1"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Télécharger
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPreviewBlobModal(null)}
+                  className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div className="p-4 flex-1 overflow-auto bg-slate-100 flex items-center justify-center">
+              {previewBlobModal.mimeType.startsWith('image/') ? (
+                <img
+                  src={previewBlobModal.objectUrl}
+                  alt={previewBlobModal.title}
+                  className="max-h-[72vh] rounded-xl object-contain"
+                />
+              ) : previewBlobModal.mimeType.startsWith('video/') ? (
+                <NetflixVideoPlayer
+                  src={previewBlobModal.objectUrl}
+                  muted={vaultVideoMuted}
+                  onToggleMute={() => setVaultVideoMuted((prev) => !prev)}
+                  canSwitchMedia={false}
+                  isFirstMedia={true}
+                  loopVideo={true}
+                  initialShowControls={true}
+                  className="relative w-full h-[65vh] max-h-[72vh] rounded-xl bg-black flex items-center justify-center overflow-hidden select-none"
+                  videoClassName="w-full h-full max-h-full object-contain bg-black"
+                />
+              ) : previewBlobModal.mimeType === 'application/pdf' ? (
+                <iframe
+                  src={previewBlobModal.objectUrl}
+                  title={previewBlobModal.title}
+                  className="w-full h-[72vh] rounded-xl border border-slate-300 bg-white"
+                />
+              ) : (
+                <div className="text-center space-y-3 p-8 bg-white rounded-2xl border border-slate-200">
+                  <Package className="w-10 h-10 text-[#071A3E] mx-auto" />
+                  <p className="text-sm font-bold text-[#071A3E]">
+                    Fichier prêt ({previewBlobModal.mimeType})
+                  </p>
+                  <a
+                    href={previewBlobModal.objectUrl}
+                    download={previewBlobModal.fileName}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#071A3E] text-white text-xs font-black"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Enregistrer sur votre appareil
+                  </a>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

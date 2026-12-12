@@ -285,7 +285,7 @@ export const EspaceNayoView: React.FC<EspaceNayoViewProps> = ({
         onPostUpdated(res.post);
         setReportingPostId(null);
         setReportReason('');
-        setFeedback({ type: 'ok', text: tx(lang, 'Signalement envoyé au Fondateur NAYOpro.', 'Liyebisi etindami epai ya Mobandisi ya NAYOpro.', 'Report sent to NAYOpro Founder.', 'Ripoti imetumwa kwa Mwanzilishi wa NAYOpro.') });
+        setFeedback({ type: 'ok', text: tx(lang, 'Signalement envoyé au Fondateur NAYOPRO.', 'Liyebisi etindami epai ya Mobandisi ya NAYOPRO.', 'Report sent to NAYOPRO Founder.', 'Ripoti imetumwa kwa Mwanzilishi wa NAYOPRO.') });
       } catch (err) {
         setFeedback({
           type: 'err',
@@ -728,10 +728,10 @@ export const EspaceNayoView: React.FC<EspaceNayoViewProps> = ({
                         'whatsapp',
                         tx(
                           lang,
-                          `Bonjour ${post.authorName} (${post.authorMatricule}), je vous contacte suite à votre publication "${post.title}" sur Espace NAYO (NAYOpro).`,
-                          `Mbote ${post.authorName} (${post.authorMatricule}), nazali kobenga yo mpo na lisakoli na yo "${post.title}" na Espace NAYO (NAYOpro).`,
-                          `Hello ${post.authorName} (${post.authorMatricule}), I am contacting you regarding your post "${post.title}" on Espace NAYO (NAYOpro).`,
-                          `Habari ${post.authorName} (${post.authorMatricule}), ninawasiliana nawe kuhusu chapisho lako "${post.title}" kwenye Espace NAYO (NAYOpro).`
+                          `Bonjour ${post.authorName} (${post.authorMatricule}), je vous contacte suite à votre publication "${post.title}" sur Espace NAYO (NAYOPRO).`,
+                          `Mbote ${post.authorName} (${post.authorMatricule}), nazali kobenga yo mpo na lisakoli na yo "${post.title}" na Espace NAYO (NAYOPRO).`,
+                          `Hello ${post.authorName} (${post.authorMatricule}), I am contacting you regarding your post "${post.title}" on Espace NAYO (NAYOPRO).`,
+                          `Habari ${post.authorName} (${post.authorMatricule}), ninawasiliana nawe kuhusu chapisho lako "${post.title}" kwenye Espace NAYO (NAYOPRO).`
                         ),
                         'espace'
                       )}
@@ -767,7 +767,7 @@ export const EspaceNayoView: React.FC<EspaceNayoViewProps> = ({
                       >
                         <BusyLabel
                           busy={isLocked(`espace-report-${post.id}`)}
-                          label={tx(lang, "Envoyer à l'Administrateur NAYOpro", 'Tinda epai ya Mokambi NAYOpro', 'Send to NAYOpro Admin', 'Tuma kwa Msimamizi wa NAYOpro')}
+                          label={tx(lang, "Envoyer à l'Administrateur NAYOPRO", 'Tinda epai ya Mokambi NAYOPRO', 'Send to NAYOPRO Admin', 'Tuma kwa Msimamizi wa NAYOPRO')}
                           loadingText={tx(lang, 'Chargement...', 'Ezali kotinda...', 'Loading...', 'Inapakia...')}
                         />
                       </button>
@@ -799,7 +799,7 @@ export const EspaceNayoView: React.FC<EspaceNayoViewProps> = ({
                           </span>
                           {c.isAdmin && (
                             <span className="px-1.5 py-0.5 rounded bg-[#00C2A8] text-[#071A3E] text-[10px] font-extrabold">
-                              {tx(lang, 'Administrateur NAYOpro', 'Mokambi NAYOpro', 'NAYOpro Admin', 'Msimamizi wa NAYOpro')}
+                              {tx(lang, 'Administrateur NAYOPRO', 'Mokambi NAYOPRO', 'NAYOPRO Admin', 'Msimamizi wa NAYOPRO')}
                             </span>
                           )}
                           {!c.isAdmin && c.isAssistant && (

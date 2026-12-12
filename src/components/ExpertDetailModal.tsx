@@ -191,10 +191,10 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
     'whatsapp',
     tx(
       lang,
-      `Bonjour ${expert.name} (via NAYOpro), je demande un devis gratuit pour ${expert.profession} à ${commune}. Service : ${service}.`,
-      `Mbote ${expert.name} (na nzela ya NAYOpro), nazali kosenga ntalo ofele mpo na ${expert.profession} na ${commune}. Mosala : ${service}.`,
-      `Hello ${expert.name} (via NAYOpro), I am requesting a free quote for ${expert.profession} in ${commune}. Service: ${service}.`,
-      `Habari ${expert.name} (kupitia NAYOpro), ninaomba makadirio ya bure kwa ${expert.profession} katika ${commune}. Huduma: ${service}.`
+      `Bonjour ${expert.name} (via NAYOPRO), je demande un devis gratuit pour ${expert.profession} à ${commune}. Service : ${service}.`,
+      `Mbote ${expert.name} (na nzela ya NAYOPRO), nazali kosenga ntalo ofele mpo na ${expert.profession} na ${commune}. Mosala : ${service}.`,
+      `Hello ${expert.name} (via NAYOPRO), I am requesting a free quote for ${expert.profession} in ${commune}. Service: ${service}.`,
+      `Habari ${expert.name} (kupitia NAYOPRO), ninaomba makadirio ya bure kwa ${expert.profession} katika ${commune}. Huduma: ${service}.`
     ),
     'expert_detail'
   );
@@ -207,8 +207,8 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
           <div className="min-w-0">
             <p className="text-xs text-[#00C2A8] font-semibold">
               {expert.accountType === 'ENTREPRISE'
-                ? tx(lang, 'Entreprise NAYOpro', 'Kompani NAYOpro', 'NAYOpro Company', 'Kampuni ya NAYOpro')
-                : tx(lang, 'Expert NAYOpro', 'Moyebi NAYOpro', 'NAYOpro Expert', 'Mtaalamu wa NAYOpro')}{' '}
+                ? tx(lang, 'Entreprise NAYOPRO', 'Kompani NAYOPRO', 'NAYOPRO Company', 'Kampuni ya NAYOPRO')
+                : tx(lang, 'Expert NAYOPRO', 'Moyebi NAYOPRO', 'NAYOPRO Expert', 'Mtaalamu wa NAYOPRO')}{' '}
               · {expert.province ? `${expert.province} · ` : ''}
               {expert.commune}
             </p>
@@ -309,7 +309,7 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-slate-50 hover:border-[#00C2A8] text-xs font-bold text-[#0A2A5E]"
                 >
                   <MapIcon className="w-3.5 h-3.5 text-[#00C2A8]" />
-                  {tx(lang, 'Voir sur Map (NAYOpro)', 'Tala na Karte (NAYOpro)', 'View on Map (NAYOpro)', 'Ona kwenye Ramani (NAYOpro)')}
+                  {tx(lang, 'Voir sur Map (NAYOPRO)', 'Tala na Karte (NAYOPRO)', 'View on Map (NAYOPRO)', 'Ona kwenye Ramani (NAYOPRO)')}
                 </button>
                 <button
                   type="button"
@@ -715,10 +715,10 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
                 <div className="p-3.5 rounded-xl bg-emerald-50 text-emerald-800 text-xs font-semibold">
                   {tx(
                     lang,
-                    'Signalement transmis à l’administrateur NAYOpro. Merci de votre vigilance.',
-                    'Liyebisi etindami epai ya mokambi ya NAYOpro. Matondi mpo na bokebi na yo.',
-                    'Report sent to the NAYOpro administrator. Thank you for your vigilance.',
-                    'Ripoti imetumwa kwa msimamizi wa NAYOpro. Asante kwa umakini wako.'
+                    'Signalement transmis à l’administrateur NAYOPRO. Merci de votre vigilance.',
+                    'Liyebisi etindami epai ya mokambi ya NAYOPRO. Matondi mpo na bokebi na yo.',
+                    'Report sent to the NAYOPRO administrator. Thank you for your vigilance.',
+                    'Ripoti imetumwa kwa msimamizi wa NAYOPRO. Asante kwa umakini wako.'
                   )}
                 </div>
               ) : (

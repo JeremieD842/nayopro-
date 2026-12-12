@@ -1,4 +1,5 @@
 import { tx } from './i18n.tsx';
+import { sanitizeSafeImageSrc } from './security.ts';
 import type { AppLanguage, InvoiceRecord, QuoteRequest, SiteSettings } from '../types.ts';
 
 function esc(raw: unknown): string {
@@ -15,10 +16,10 @@ export function buildOfficialInvoiceHtml(
   lang: AppLanguage = 'fr',
   isQuote = false
 ): string {
-  const companyName = settings?.invoiceCompanyName || settings?.siteName || 'NAYOpro RDC';
+  const companyName = settings?.invoiceCompanyName || settings?.siteName || 'NAYOPRO RDC';
   const companyAddress = settings?.invoiceAddress || 'Kinshasa, RDC';
   const companyWhatsapp = settings?.invoiceWhatsapp || settings?.supportWhatsapp || '+243 821 338 794';
-  const signatureLabel = settings?.invoiceSignatureLabel || 'Direction NAYOpro';
+  const signatureLabel = settings?.invoiceSignatureLabel || 'Direction NAYOPRO';
   const qty = Math.max(1, invoice.quantity || 1);
   const unitPrice = invoice.unitPriceCdf || Math.round(invoice.amountCdf / qty);
   const locale = lang === 'en' ? 'en-US' : lang === 'sw' ? 'sw-KE' : 'fr-FR';
@@ -29,18 +30,20 @@ export function buildOfficialInvoiceHtml(
   });
 
   const docTypeLabel = isQuote
-    ? tx(lang, 'Devis Officiel NAYOpro', 'Devis ya Solosolo NAYOpro', 'Official NAYOpro Quote', 'Nukuu Rasmi ya NAYOpro')
+    ? tx(lang, 'Devis Officiel NAYOPRO', 'Devis ya Solosolo NAYOPRO', 'Official NAYOPRO Quote', 'Nukuu Rasmi ya NAYOPRO')
     : tx(lang, 'Facture Officielle', 'Fakitire ya Solosolo', 'Official Invoice', 'Ankara Rasmi');
 
-  const logoBlock = settings?.logoDataUrl
-    ? `<img src="${settings.logoDataUrl}" alt="Logo ${esc(companyName)}" style="height:64px;width:64px;object-fit:contain;border-radius:14px;border:1px solid #cbd5e1;padding:4px;background:#fff;" />`
+  const safeLogoSrc = sanitizeSafeImageSrc(settings?.logoDataUrl);
+  const logoBlock = safeLogoSrc
+    ? `<img src="${esc(safeLogoSrc)}" alt="Logo ${esc(companyName)}" style="height:64px;width:64px;object-fit:contain;border-radius:14px;border:1px solid #cbd5e1;padding:4px;background:#fff;" />`
     : `<div style="height:64px;width:64px;border-radius:14px;background:#071A3E;color:#00C2A8;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:28px;">N</div>`;
 
   const stampTitle = tx(lang, 'CACHET OFFICIEL', 'KASHɛ YA LETA', 'OFFICIAL STAMP', 'MUHURI RASMI');
   const stampCertified = tx(lang, 'CERTIFIÉ PAYÉ / VALIDÉ', 'ENDIMAMI / EFUTAMI', 'CERTIFIED PAID / APPROVED', 'IMETHIBITISHWA / IMELIPWA');
 
-  const stampBlock = settings?.invoiceStampDataUrl
-    ? `<img src="${settings.invoiceStampDataUrl}" alt="${esc(stampTitle)}" style="max-height:96px;max-width:140px;object-fit:contain;" />`
+  const safeStampSrc = sanitizeSafeImageSrc(settings?.invoiceStampDataUrl);
+  const stampBlock = safeStampSrc
+    ? `<img src="${esc(safeStampSrc)}" alt="${esc(stampTitle)}" style="max-height:96px;max-width:140px;object-fit:contain;" />`
     : `<div style="display:inline-block;border:3px solid #071A3E;border-radius:14px;padding:8px 16px;color:#071A3E;font-weight:900;font-size:11px;letter-spacing:1.5px;text-transform:uppercase;transform:rotate(-4deg);">${esc(stampTitle)}<br/>${esc(companyName)}<br/><span style="color:#00A38C;">${esc(stampCertified)}</span></div>`;
 
   return `<!DOCTYPE html>
@@ -138,8 +141,8 @@ export function buildOfficialInvoiceHtml(
       </div>
       <div class="footer-sign">
         <div class="note">
-          <strong>${esc(tx(lang, 'Document officiel certifié NAYOpro.', 'Mokanda ya solosolo endimami na NAYOpro.', 'Official NAYOpro certified document.', 'Hati rasmi iliyothibitishwa na NAYOpro.'))}</strong><br/>
-          ${esc(tx(lang, 'Archivé de façon sécurisée et non falsifiable sur la plateforme NAYOpro RDC.', 'Ebombami na bokɛngi na NAYOpro RDC.', 'Securely archived on the NAYOpro DRC platform.', 'Imehifadhiwa kwa usalama kwenye jukwaa la NAYOpro DRC.'))}<br/>
+          <strong>${esc(tx(lang, 'Document officiel certifié NAYOPRO.', 'Mokanda ya solosolo endimami na NAYOPRO.', 'Official NAYOPRO certified document.', 'Hati rasmi iliyothibitishwa na NAYOPRO.'))}</strong><br/>
+          ${esc(tx(lang, 'Archivé de façon sécurisée et non falsifiable sur la plateforme NAYOPRO RDC.', 'Ebombami na bokɛngi na NAYOPRO RDC.', 'Securely archived on the NAYOPRO DRC platform.', 'Imehifadhiwa kwa usalama kwenye jukwaa la NAYOPRO DRC.'))}<br/>
           ${esc(tx(lang, 'Contact Direction :', 'Bakambi :', 'Management contact:', 'Mawasiliano ya Usimamizi:'))} ${esc(companyWhatsapp)}
         </div>
         <div style="text-align:center;">

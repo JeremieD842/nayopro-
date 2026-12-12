@@ -1,0 +1,1712 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertTriangle, ShieldAlert, X } from 'lucide-react';
+import { CompaniesView } from './components/CompaniesView.tsx';
+import { ConditionsPage } from './components/ConditionsPage.tsx';
+import { ContactView } from './components/ContactView.tsx';
+import { ConversationModal } from './components/ConversationModal.tsx';
+import { DepartmentsServicesBrowser } from './components/DepartmentsServicesBrowser.tsx';
+import {
+  AboutDrawerView,
+  EspaceProLandingView,
+  HelpDrawerView,
+  PrivacyDrawerView,
+  SettingsDrawerView,
+} from './components/DrawerViews.tsx';
+import { EspaceNayoView } from './components/EspaceNayoView.tsx';
+import { ExpertDetailModal } from './components/ExpertDetailModal.tsx';
+import { ExpertsView, type ExpertMarketProduct } from './components/ExpertsView.tsx';
+import { HomeView } from './components/HomeView.tsx';
+import { JobsView } from './components/JobsView.tsx';
+import { MarketView } from './components/MarketView.tsx';
+import { NayoAssistantWidget } from './components/NayoAssistantWidget.tsx';
+import { BottomNav, Footer, TopBar, type MainTab } from './components/NavigationShell.tsx';
+import { OrdersView } from './components/OrdersView.tsx';
+import { ProblemPhotoModal } from './components/ProblemPhotoModal.tsx';
+import { ProfileAuthView, type UpgradeMode } from './components/ProfileAuthView.tsx';
+import { ProviderCompanyDashboard } from './components/ProviderCompanyDashboard.tsx';
+import { QuoteFlowModal } from './components/QuoteFlowModal.tsx';
+import { SosModal } from './components/SosModal.tsx';
+import { StandbyScreensaver } from './components/StandbyScreensaver.tsx';
+import { SubscriptionPage } from './components/SubscriptionPage.tsx';
+import { SubscriptionTickerBanner } from './components/SubscriptionTickerBanner.tsx';
+import { TestUploadPage } from './components/TestUploadPage.tsx';
+import {
+  INITIAL_BILLBOARD_ADS,
+  INITIAL_DEPARTMENTS,
+  INITIAL_ESPACE_POSTS,
+  INITIAL_JOBS,
+  INITIAL_MATERIALS,
+  INITIAL_PARTNERS,
+  INITIAL_PROVIDERS,
+  INITIAL_REVIEWS,
+  INITIAL_SITE_SETTINGS,
+  INITIAL_SUBSCRIPTION_CONFIG,
+} from './data/kinshasaData.ts';
+import { api, getAuthToken, setAuthToken } from './lib/api.ts';
+import {
+  CurrencyProvider,
+  DEFAULT_EXCHANGE_RATES,
+  DEFAULT_MAX_PRICE_FILTER,
+  resolveSubscriptionConfig,
+  useCurrency,
+} from './lib/currency.tsx';
+import {
+  APP_SITE_VERSION,
+  DEFAULT_PUB_ZONE_PRICING,
+  DEFAULT_VEILLE_SECONDS,
+  fetchAppSettingsDocOnline,
+  fetchDepartmentsOnline,
+  fetchExchangeRatesOnline,
+  fetchOnlineEntreprises,
+  fetchOnlinePublicCatalogFromServer,
+  fetchPaymentNumbersOnline,
+  fetchPricingRatesOnline,
+  fetchPubZonePricingOnline,
+  fetchRuntimeConfigOnline,
+  fetchSiteSettingsOnline,
+  recordVisitorVisit,
+  subscribeAppSettingsDocOnline,
+  subscribeDepartmentsOnline,
+  subscribeExchangeRatesOnline,
+  subscribeOnlinePublicCatalog,
+  subscribePaymentNumbersOnline,
+  subscribePricingRatesOnline,
+  subscribePubZonePricingOnline,
+  subscribeRuntimeConfigOnline,
+  subscribeSiteSettingsOnline,
+  type SystemCatalogMeta,
+} from './lib/firestoreSync.ts';
+import type { GeoPoint } from './lib/geo.ts';
+import { detectVisitorZoneSilent } from './lib/geoZone.ts';
+import { tx, useLanguage } from './lib/i18n.tsx';
+import { scrollToTargetId } from './lib/scrollFocus.ts';
+import { playQuoteChime } from './lib/v5Assets.ts';
+import type {
+  AppSettingsConfig,
+  BillboardAd,
+  BillboardZonePricing,
+  ConversationThread,
+  DepartmentItem,
+  EspacePost,
+  ExchangeRates,
+  ExpertProfile,
+  JobOffer,
+  MachineryItem,
+  MaterialItem,
+  PartnerItem,
+  Review,
+  RuntimeVersionConfig,
+  SiteSettings,
+  SubscriptionConfig,
+  UserAccount,
+  VisitorGeoZone,
+} from './types.ts';
+
+function getAdminResetTokenFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  return new URLSearchParams(window.location.search).get('resetToken');
+}
+
+function isHiddenAdminUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname.toLowerCase();
+  const hash = window.location.hash.toLowerCase();
+  const params = new URLSearchParams(window.location.search);
+  return (
+    path.endsWith('/admin-nayopro') ||
+    path.endsWith('/admin') ||
+    hash === '#admin-nayopro' ||
+    hash === '#admin' ||
+    params.get('admin') === '1' ||
+    Boolean(params.get('resetToken'))
+  );
+}
+
+function isConditionsUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.location.pathname.toLowerCase().endsWith('/conditions-nayopro');
+}
+
+function isTestUploadUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.location.pathname.toLowerCase().includes('/test-upload');
+}
+
+interface SosContext {
+  counterpartName?: string;
+  counterpartMatricule?: string;
+  counterpartPhone?: string;
+  service?: string;
+  quoteOrInvoiceRef?: string;
+  conversationId?: string;
+}
+
+const INITIAL_EXPERT_PRODUCTS: ExpertMarketProduct[] = [
+  {
+    id: 'exp-prod-1',
+    name: 'Perceuse Visseuse Bosch Pro',
+    priceUsd: 25,
+    description: 'Perceuse sans fil robuste pour chantiers et dépannages rapides.',
+    photoUrl: 'https://images.unsplash.com/photo-1504148455328-c376907d081c?auto=format&fit=crop&w=700&q=80',
+  },
+  {
+    id: 'exp-prod-2',
+    name: 'Kit Outillage Électricien',
+    priceUsd: 18,
+    description: 'Multimètre, pinces isolées et testeur de phase certifiés.',
+    photoUrl: 'https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&w=700&q=80',
+  },
+  {
+    id: 'exp-prod-3',
+    name: 'Panneau Solaire 300W',
+    priceUsd: 85,
+    description: 'Panneau monocristallin haute performance prêt pour installation.',
+    photoUrl: 'https://images.unsplash.com/photo-1509391366360-2e959784a276?auto=format&fit=crop&w=700&q=80',
+  },
+  {
+    id: 'exp-prod-4',
+    name: 'Kit Clés & Plomberie Pro',
+    priceUsd: 30,
+    description: 'Coffret complet clés à molette, raccords et ruban PTFE.',
+    photoUrl: 'https://images.unsplash.com/photo-1530124566582-a618bc2615dc?auto=format&fit=crop&w=700&q=80',
+  },
+];
+
+interface AppContentProps {
+  exchangeRates: ExchangeRates;
+  onRatesUpdated: (rates: ExchangeRates) => void;
+}
+
+function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
+  const { lang, tr, syncAdminLanguageConfig } = useLanguage();
+  const { currency } = useCurrency();
+  const onlineFlagsRef = useRef<SystemCatalogMeta>({
+    adsSynced: false,
+    partnersSynced: false,
+    providersSynced: false,
+    materialsSynced: false,
+    subscribersSynced: false,
+  });
+  const visitRecordedRef = useRef(false);
+  const [activeTab, setActiveTab] = useState<MainTab>(() => (isConditionsUrl() ? 'conditions' : 'home'));
+  const [departments, setDepartments] = useState<DepartmentItem[]>(INITIAL_DEPARTMENTS);
+  const [providers, setProviders] = useState<ExpertProfile[]>(() =>
+    INITIAL_PROVIDERS.filter((p) => p.subscriptionStatus === 'ACTIF')
+  );
+  const [materials, setMaterials] = useState<MaterialItem[]>(() =>
+    INITIAL_MATERIALS.filter((m) => m.inStock)
+  );
+  const [machineryFleet, setMachineryFleet] = useState<MachineryItem[]>([]);
+  const [jobs, setJobs] = useState<JobOffer[]>(() =>
+    INITIAL_JOBS.filter((j) => j.status === 'VALIDÉE')
+  );
+  const [reviews, setReviews] = useState<Review[]>(INITIAL_REVIEWS);
+  const [espacePosts, setEspacePosts] = useState<EspacePost[]>(INITIAL_ESPACE_POSTS);
+  const [partners, setPartners] = useState<PartnerItem[]>(INITIAL_PARTNERS);
+  const [billboardAds, setBillboardAds] = useState<BillboardAd[]>(() =>
+    INITIAL_BILLBOARD_ADS.filter((a) => a.status === 'ACTIVE')
+  );
+  const [adZonePricing, setAdZonePricing] = useState<BillboardZonePricing>(DEFAULT_PUB_ZONE_PRICING);
+  const [ipGeoHint, setIpGeoHint] = useState<VisitorGeoZone | null>(null);
+  const [cityManuallySelected, setCityManuallySelected] = useState(false);
+  const [securityBlockedMsg, setSecurityBlockedMsg] = useState<string | null>(null);
+  const [savedAdminSession, setSavedAdminSession] = useState<{ token: string; user: UserAccount } | null>(null);
+  const [inAdminClientMode, setInAdminClientMode] = useState(false);
+  const [subscriptionConfig, setSubscriptionConfig] = useState<SubscriptionConfig>(INITIAL_SUBSCRIPTION_CONFIG);
+  const [appSettingsState, setAppSettingsState] = useState<AppSettingsConfig | null>(null);
+  const [siteSettings, setSiteSettings] = useState<SiteSettings>(INITIAL_SITE_SETTINGS);
+  const [runtimeConfig, setRuntimeConfig] = useState<RuntimeVersionConfig>({
+    id: 'config',
+    version_site: APP_SITE_VERSION,
+    temps_veille_secondes: DEFAULT_VEILLE_SECONDS,
+  });
+  const [showStandby, setShowStandby] = useState(false);
+  const lastActivityAtRef = useRef<number>(Date.now());
+  const [maxPriceFilter, setMaxPriceFilter] = useState<number>(DEFAULT_MAX_PRICE_FILTER);
+  const hasAppSettingsRef = useRef(false);
+  const [showSplash, setShowSplash] = useState<boolean>(() => !isHiddenAdminUrl());
+  const [prioritySplash, setPrioritySplash] = useState<{
+    photoUrl?: string;
+    title?: string;
+    link?: string;
+  }>(() => {
+    try {
+      const raw = typeof window !== 'undefined' ? window.localStorage.getItem('nayopro_priority_splash_v1') : null;
+      if (raw) return JSON.parse(raw) as { photoUrl?: string; title?: string; link?: string };
+    } catch {
+      // ignore storage error
+    }
+    return {};
+  });
+
+  const applyPrioritySplashConfig = useCallback((cfg: AppSettingsConfig) => {
+    const next = {
+      photoUrl: cfg.priorityPhotoUrl,
+      title: cfg.priorityTitle,
+      link: cfg.priorityLink,
+    };
+    setPrioritySplash(next);
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('nayopro_priority_splash_v1', JSON.stringify(next));
+      }
+    } catch {
+      // ignore storage error
+    }
+  }, []);
+
+  const syncAppSettingsLive = useCallback(
+    (cfg: AppSettingsConfig) => {
+      hasAppSettingsRef.current = true;
+      setAppSettingsState(cfg);
+      setMaxPriceFilter(cfg.maxPriceFilter);
+      applyPrioritySplashConfig(cfg);
+      syncAdminLanguageConfig(cfg.defaultLanguage, cfg.enabledLanguages);
+      setSubscriptionConfig((prev) => resolveSubscriptionConfig(prev, cfg));
+      onRatesUpdated({
+        usdToCdf: cfg.tauxUSD,
+        eurToCdf: cfg.tauxEUR,
+        updatedAt: cfg.updatedAt,
+      });
+    },
+    [applyPrioritySplashConfig, onRatesUpdated, syncAdminLanguageConfig]
+  );
+
+  useEffect(() => {
+    if (!showSplash) return;
+    const timer = window.setTimeout(() => {
+      setShowSplash(false);
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [showSplash]);
+
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  const [currentProvider, setCurrentProvider] = useState<ExpertProfile | null>(null);
+  const [authInitialMode, setAuthInitialMode] = useState<'client' | 'login' | 'admin' | 'devenir' | 'entreprise'>(() =>
+    isHiddenAdminUrl() ? 'admin' : 'client'
+  );
+  const [detectedCityLabel, setDetectedCityLabel] = useState('Kinshasa - RDC');
+  const [adminResetToken, setAdminResetToken] = useState<string | null>(() => getAdminResetTokenFromUrl());
+  const [forceAdminGate, setForceAdminGate] = useState<boolean>(() => isHiddenAdminUrl());
+  const [upgradeMode, setUpgradeMode] = useState<UpgradeMode>(null);
+  const [dismissedInactivityBanner, setDismissedInactivityBanner] = useState(false);
+
+  const [marketQuery, setMarketQuery] = useState('');
+  const [marketInitialTab, setMarketInitialTab] = useState<'Tout' | 'Matériaux' | 'Location Grue' | 'Boutique'>('Tout');
+  const [pendingReserveItem, setPendingReserveItem] = useState<MaterialItem | null>(null);
+  const [deptsBrowserModeLabel, setDeptsBrowserModeLabel] = useState<string | undefined>(undefined);
+  const [expertQuery, setExpertQuery] = useState('');
+  const [expertDeptId, setExpertDeptId] = useState('all');
+  const [searchProvince, setSearchProvince] = useState('Kinshasa');
+  const [searchCommune, setSearchCommune] = useState('');
+  const [selectedExpert, setSelectedExpert] = useState<ExpertProfile | null>(null);
+  const [selectedJob, setSelectedJob] = useState<JobOffer | null>(null);
+
+  const [showConversations, setShowConversations] = useState(false);
+  const [activeConversation, setActiveConversation] = useState<ConversationThread | null>(null);
+  const [quoteFlowProvider, setQuoteFlowProvider] = useState<ExpertProfile | null>(null);
+  const [sosContext, setSosContext] = useState<SosContext | null>(null);
+  const [showProblemModal, setShowProblemModal] = useState(false);
+  const [expertProducts, setExpertProducts] = useState<ExpertMarketProduct[]>(INITIAL_EXPERT_PRODUCTS);
+
+  const [userGps, setUserGps] = useState<GeoPoint | null>(null);
+  const [referenceProvince, setReferenceProvince] = useState('Kinshasa');
+  const [referenceCommune, setReferenceCommune] = useState('Gombe');
+  const [gpsStatus, setGpsStatus] = useState<'idle' | 'loading' | 'ok' | 'error'>('idle');
+  const [mapFocusExpertId, setMapFocusExpertId] = useState<string | null>(null);
+  const [mapRouteExpertId, setMapRouteExpertId] = useState<string | null>(null);
+  const [mapActionNonce, setMapActionNonce] = useState(0);
+
+  const requestUserGps = useCallback(() => {
+    if (!('geolocation' in navigator)) {
+      setGpsStatus('error');
+      return;
+    }
+    setGpsStatus('loading');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setUserGps({
+          lat: Number(pos.coords.latitude.toFixed(5)),
+          lng: Number(pos.coords.longitude.toFixed(5)),
+        });
+        setGpsStatus('ok');
+      },
+      () => {
+        setGpsStatus('error');
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  }, []);
+
+  useEffect(() => {
+    if ('permissions' in navigator && 'geolocation' in navigator) {
+      navigator.permissions
+        .query({ name: 'geolocation' })
+        .then((perm) => {
+          if (perm.state === 'granted') {
+            requestUserGps();
+          }
+        })
+        .catch(() => {});
+    }
+  }, [requestUserGps]);
+
+  useEffect(() => {
+    if (userGps && currentUser && currentUser.role !== 'ADMIN') {
+      api
+        .locationPing({
+          currentProvince: referenceProvince,
+          currentCommune: referenceCommune,
+          gpsLat: userGps.lat,
+          gpsLng: userGps.lng,
+        })
+        .then((res) => {
+          setCurrentUser(res.user);
+          if (res.provider) setCurrentProvider(res.provider);
+        })
+        .catch(() => {});
+    }
+  }, [userGps, currentUser?.id]);
+
+  const fetchBootstrap = useCallback(async () => {
+    try {
+      if (!visitRecordedRef.current) {
+        visitRecordedRef.current = true;
+        recordVisitorVisit().catch(() => {});
+        api.recordPublicVisit().catch(() => {});
+      }
+      const [
+        serverRes,
+        onlineRes,
+        onlineEntRes,
+        onlineAppSettingsRes,
+        onlineRatesRes,
+        onlineSettingsRes,
+        onlineDeptsRes,
+        onlinePricingRatesRes,
+        onlinePaymentNumbersRes,
+        onlineRuntimeConfigRes,
+        onlinePubZonePricingRes,
+      ] = await Promise.allSettled([
+        api.getBootstrap(),
+        fetchOnlinePublicCatalogFromServer(),
+        fetchOnlineEntreprises(false),
+        fetchAppSettingsDocOnline(),
+        fetchExchangeRatesOnline(),
+        fetchSiteSettingsOnline(),
+        fetchDepartmentsOnline(),
+        fetchPricingRatesOnline(),
+        fetchPaymentNumbersOnline(),
+        fetchRuntimeConfigOnline(),
+        fetchPubZonePricingOnline(),
+      ]);
+
+      const data = serverRes.status === 'fulfilled' ? serverRes.value : null;
+      const online = onlineRes.status === 'fulfilled' ? onlineRes.value : null;
+      const onlineAppSettings = onlineAppSettingsRes.status === 'fulfilled' ? onlineAppSettingsRes.value : null;
+      const onlineRates = onlineRatesRes.status === 'fulfilled' ? onlineRatesRes.value : null;
+      const onlineSettings = onlineSettingsRes.status === 'fulfilled' ? onlineSettingsRes.value : null;
+      const onlineDepts = onlineDeptsRes.status === 'fulfilled' ? onlineDeptsRes.value : null;
+      const onlinePricingRates = onlinePricingRatesRes.status === 'fulfilled' ? onlinePricingRatesRes.value : null;
+      const onlinePaymentNumbers = onlinePaymentNumbersRes.status === 'fulfilled' ? onlinePaymentNumbersRes.value : null;
+      const onlineRuntimeConfig = onlineRuntimeConfigRes.status === 'fulfilled' ? onlineRuntimeConfigRes.value : null;
+      const onlinePubZonePricing = onlinePubZonePricingRes.status === 'fulfilled' ? onlinePubZonePricingRes.value : null;
+      if (onlineRuntimeConfig) {
+        setRuntimeConfig(onlineRuntimeConfig);
+      }
+      if (onlinePubZonePricing) {
+        setAdZonePricing(onlinePubZonePricing);
+      } else if (data?.adZonePricing) {
+        setAdZonePricing(data.adZonePricing);
+      }
+
+      if (online) {
+        onlineFlagsRef.current = online.meta;
+      }
+
+      if (onlineAppSettings) {
+        syncAppSettingsLive(onlineAppSettings);
+      }
+
+      const mergedAppSettings: AppSettingsConfig | null = onlineAppSettings || onlinePricingRates || onlinePaymentNumbers
+        ? {
+            maxPriceFilter: onlineAppSettings?.maxPriceFilter ?? DEFAULT_MAX_PRICE_FILTER,
+            tauxUSD: onlinePricingRates?.usdToCdf ?? onlineAppSettings?.tauxUSD ?? DEFAULT_EXCHANGE_RATES.usdToCdf,
+            tauxEUR: onlinePricingRates?.eurToCdf ?? onlineAppSettings?.tauxEUR ?? DEFAULT_EXCHANGE_RATES.eurToCdf,
+            ...(onlineAppSettings || {}),
+            ...(onlinePricingRates
+              ? {
+                  categoryPricing: onlinePricingRates.categoryPricing,
+                  priceExpertCdf: onlinePricingRates.categoryPricing.EXPERT.C,
+                  priceVendeurCdf: onlinePricingRates.categoryPricing.VENDEUR.C,
+                  priceFournisseurCdf: onlinePricingRates.categoryPricing.FOURNISSEUR.C,
+                  priceEntrepriseCdf: onlinePricingRates.categoryPricing.ENTREPRISE.C,
+                  freeUntilJanuary: onlinePricingRates.freeUntilJanuary,
+                  tauxUSD: onlinePricingRates.usdToCdf,
+                  tauxEUR: onlinePricingRates.eurToCdf,
+                }
+              : {}),
+            ...(onlinePaymentNumbers && onlinePaymentNumbers.length > 0
+              ? { paymentNumbers: onlinePaymentNumbers }
+              : {}),
+          }
+        : null;
+
+      if (mergedAppSettings) {
+        setAppSettingsState(mergedAppSettings);
+      }
+      if (onlinePricingRates?.usdToCdf && onlinePricingRates?.eurToCdf) {
+        onRatesUpdated({
+          usdToCdf: onlinePricingRates.usdToCdf,
+          eurToCdf: onlinePricingRates.eurToCdf,
+          updatedAt: onlinePricingRates.updatedAt,
+        });
+      }
+
+      if (data) {
+        setDepartments(onlineDepts && onlineDepts.length > 0 ? onlineDepts : data.departments);
+        setMachineryFleet(data.machineryFleet || []);
+        setJobs(data.jobs);
+        setReviews(data.reviews);
+        setEspacePosts(data.espacePosts || []);
+        setSubscriptionConfig(resolveSubscriptionConfig(data.subscriptionConfig, mergedAppSettings));
+        if (data.siteSettings || onlineSettings) {
+          setSiteSettings((prev) => {
+            const next = {
+              ...prev,
+              ...(data.siteSettings || {}),
+              ...(onlineSettings || {}),
+            };
+            if (typeof document !== 'undefined' && next.siteName) {
+              document.title = `${next.siteName} — ${next.heroTitle}`;
+            }
+            return next;
+          });
+        }
+        if (!onlineAppSettings && !onlinePricingRates) {
+          if (onlineRates) {
+            onRatesUpdated(onlineRates);
+          } else if (data.exchangeRates) {
+            onRatesUpdated(data.exchangeRates);
+          }
+        }
+      } else {
+        setSubscriptionConfig((prev) => resolveSubscriptionConfig(prev, mergedAppSettings));
+        if (onlineDepts && onlineDepts.length > 0) setDepartments(onlineDepts);
+        if (onlineSettings) {
+          setSiteSettings((prev) => ({ ...prev, ...onlineSettings }));
+        }
+        if (!onlineAppSettings && !onlinePricingRates && onlineRates) onRatesUpdated(onlineRates);
+      }
+
+      // Priorité absolue à la base en ligne partagée Firebase Firestore dès qu'elle est synchronisée ou contient des données
+      if (online && (online.meta.adsSynced || online.billboardAds.length > 0)) {
+        setBillboardAds(online.billboardAds);
+      } else if (data?.billboardAds) {
+        setBillboardAds(data.billboardAds);
+      }
+
+      if (online && (online.meta.partnersSynced || online.partners.length > 0)) {
+        setPartners(online.partners);
+      } else if (data?.partners) {
+        setPartners(data.partners);
+      }
+
+      const baseProviders =
+        online && (online.meta.providersSynced || online.providers.length > 0)
+          ? online.providers
+          : data?.providers || [];
+      const onlineEnts = onlineEntRes.status === 'fulfilled' ? onlineEntRes.value : [];
+      if (onlineEnts.length > 0) {
+        const seen = new Set(baseProviders.map((p) => p.id));
+        setProviders([...baseProviders, ...onlineEnts.filter((ent) => !seen.has(ent.id))]);
+      } else if (baseProviders.length > 0 || (online && online.meta.providersSynced)) {
+        setProviders(baseProviders);
+      }
+
+      if (online && (online.meta.materialsSynced || online.materials.length > 0)) {
+        setMaterials(online.materials);
+      } else if (data?.materials) {
+        setMaterials(data.materials);
+      }
+    } catch (err) {
+      console.error('Erreur chargement NAYOpro:', err);
+    }
+  }, [onRatesUpdated]);
+
+  useEffect(() => {
+    void fetchBootstrap();
+    const unsubscribeCatalog = subscribeOnlinePublicCatalog({
+      onAds: (ads) => {
+        if (onlineFlagsRef.current.adsSynced || ads.length > 0) {
+          onlineFlagsRef.current.adsSynced = true;
+          setBillboardAds(ads);
+        }
+      },
+      onPartners: (pts) => {
+        if (onlineFlagsRef.current.partnersSynced || pts.length > 0) {
+          onlineFlagsRef.current.partnersSynced = true;
+          setPartners(pts);
+        }
+      },
+      onProviders: (provs) => {
+        if (onlineFlagsRef.current.providersSynced || provs.length > 0) {
+          onlineFlagsRef.current.providersSynced = true;
+          setProviders(provs);
+        }
+      },
+      onMaterials: (mats) => {
+        if (onlineFlagsRef.current.materialsSynced || mats.length > 0) {
+          onlineFlagsRef.current.materialsSynced = true;
+          setMaterials(mats);
+        }
+      },
+    });
+    const unsubscribeAppSettings = subscribeAppSettingsDocOnline((cfg: AppSettingsConfig) => {
+      syncAppSettingsLive(cfg);
+    });
+    const unsubscribeRates = subscribeExchangeRatesOnline((rates) => {
+      if (!hasAppSettingsRef.current) {
+        onRatesUpdated(rates);
+      }
+    });
+    const unsubscribeSettings = subscribeSiteSettingsOnline((patch) => {
+      setSiteSettings((prev) => ({ ...prev, ...patch }));
+    });
+    const unsubscribeDepts = subscribeDepartmentsOnline((depts) => {
+      setDepartments(depts);
+    });
+    const unsubscribePricingRates = subscribePricingRatesOnline((data) => {
+      setSubscriptionConfig((prev) => ({
+        ...prev,
+        categoryPricing: data.categoryPricing || prev.categoryPricing,
+        priceExpertCdf: data.categoryPricing?.EXPERT?.C ?? prev.priceExpertCdf,
+        priceVendeurCdf: data.categoryPricing?.VENDEUR?.C ?? prev.priceVendeurCdf,
+        priceFournisseurCdf: data.categoryPricing?.FOURNISSEUR?.C ?? prev.priceFournisseurCdf,
+        priceEntrepriseCdf: data.categoryPricing?.ENTREPRISE?.C ?? prev.priceEntrepriseCdf,
+        freeUntilJanuary: typeof data.freeUntilJanuary === 'boolean' ? data.freeUntilJanuary : prev.freeUntilJanuary,
+      }));
+      if (data.usdToCdf && data.eurToCdf) {
+        onRatesUpdated({
+          usdToCdf: data.usdToCdf,
+          eurToCdf: data.eurToCdf,
+          updatedAt: data.updatedAt || new Date().toISOString(),
+        });
+      }
+    });
+    const unsubscribePaymentNumbers = subscribePaymentNumbersOnline((nums) => {
+      setSubscriptionConfig((prev) => ({ ...prev, paymentNumbers: nums }));
+      setAppSettingsState((prev) => (prev ? { ...prev, paymentNumbers: nums } : prev));
+    });
+    const unsubscribeRuntimeConfig = subscribeRuntimeConfigOnline((cfg) => {
+      setRuntimeConfig(cfg);
+    });
+    const unsubscribePubZonePricing = subscribePubZonePricingOnline((pricing) => {
+      setAdZonePricing(pricing);
+    });
+    api
+      .getPublicGeo()
+      .then((geo) => {
+        if (geo && (geo.province || geo.pays || geo.ville)) {
+          setIpGeoHint(geo);
+        }
+      })
+      .catch(() => {});
+
+    const onSecurityBlocked = (ev: Event) => {
+      const detail = (ev as CustomEvent<string>).detail;
+      setSecurityBlockedMsg(detail || 'Accès refusé. Compte bloqué.');
+    };
+    window.addEventListener('nayopro-security-blocked', onSecurityBlocked);
+
+    return () => {
+      unsubscribeCatalog();
+      unsubscribeAppSettings();
+      unsubscribeRates();
+      unsubscribeSettings();
+      unsubscribeDepts();
+      unsubscribePricingRates();
+      unsubscribePaymentNumbers();
+      unsubscribeRuntimeConfig();
+      unsubscribePubZonePricing();
+      window.removeEventListener('nayopro-security-blocked', onSecurityBlocked);
+    };
+  }, [fetchBootstrap, onRatesUpdated, syncAppSettingsLive]);
+
+  // Signal sonore doux pour un Expert/Entreprise lorsqu'un nouveau devis ou demande urgente arrive
+  const lastAlertCountsRef = useRef<{ quotes: number; urgent: number } | null>(null);
+  useEffect(() => {
+    if (!currentUser || (currentUser.role !== 'PRESTATAIRE' && currentUser.role !== 'ENTREPRISE')) {
+      lastAlertCountsRef.current = null;
+      return;
+    }
+    let cancelled = false;
+    const checkIncoming = async () => {
+      try {
+        const dash = await api.getProviderDashboard();
+        if (cancelled) return;
+        const qCount = dash.quotes.length;
+        const uCount = (dash.urgentDemands || []).length;
+        if (lastAlertCountsRef.current) {
+          if (qCount > lastAlertCountsRef.current.quotes || uCount > lastAlertCountsRef.current.urgent) {
+            playQuoteChime();
+          }
+        }
+        lastAlertCountsRef.current = { quotes: qCount, urgent: uCount };
+      } catch {
+        // ignore polling error
+      }
+    };
+    void checkIncoming();
+    const timer = window.setInterval(checkIncoming, 30000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [currentUser?.id, currentUser?.role]);
+
+  useEffect(() => {
+    const syncAdminUrl = () => {
+      if (isHiddenAdminUrl() && currentUser?.role !== 'ADMIN') {
+        setAuthInitialMode('admin');
+        setForceAdminGate(true);
+      } else if (isConditionsUrl()) {
+        setActiveTab('conditions');
+      } else if (!isHiddenAdminUrl() && activeTab === 'conditions') {
+        setActiveTab('home');
+      }
+    };
+    window.addEventListener('hashchange', syncAdminUrl);
+    window.addEventListener('popstate', syncAdminUrl);
+    return () => {
+      window.removeEventListener('hashchange', syncAdminUrl);
+      window.removeEventListener('popstate', syncAdminUrl);
+    };
+  }, [currentUser?.role, activeTab]);
+
+  // Inject/remove <meta name="robots" content="noindex, nofollow"> on /admin-nayopro
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const isAdminSurface = forceAdminGate || currentUser?.role === 'ADMIN' || isHiddenAdminUrl();
+    const existing = document.querySelector('meta[name="robots"][data-nayopro-admin="1"]');
+    if (isAdminSurface && !existing) {
+      const m = document.createElement('meta');
+      m.name = 'robots';
+      m.content = 'noindex, nofollow';
+      m.setAttribute('data-nayopro-admin', '1');
+      document.head.appendChild(m);
+    } else if (!isAdminSurface && existing) {
+      existing.remove();
+    }
+  }, [forceAdminGate, currentUser?.role]);
+
+  const DEFAULT_TAB_ANCHOR: Partial<Record<MainTab, string>> = {
+    home: 'accueil',
+    experts: 'experts',
+    'depts-services': 'depts',
+    market: 'marche',
+    jobs: 'emploi',
+    companies: 'entreprises',
+    profile: 'profil',
+  };
+
+  const navigateTo = useCallback((tab: MainTab, focusId?: string) => {
+    setActiveTab(tab);
+    if (typeof window !== 'undefined' && currentUser?.role !== 'ADMIN' && !forceAdminGate) {
+      if (tab === 'conditions' && !window.location.pathname.endsWith('/conditions-nayopro')) {
+        window.history.pushState(null, '', '/conditions-nayopro');
+      } else if (tab !== 'conditions' && window.location.pathname.endsWith('/conditions-nayopro')) {
+        window.history.pushState(null, '', '/');
+      }
+    }
+    const resolvedId = focusId || DEFAULT_TAB_ANCHOR[tab];
+    if (resolvedId) {
+      scrollToTargetId(resolvedId);
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [currentUser?.role, forceAdminGate]);
+
+  const handleScrollHomeSection = (sectionId: string) => {
+    if (activeTab !== 'home') {
+      setActiveTab('home');
+    }
+    scrollToTargetId(sectionId);
+  };
+
+  const handleOpenUpgrade = (mode: 'expert' | 'seller' | 'company', focusId?: string) => {
+    setUpgradeMode(mode);
+    const defaultFocus =
+      mode === 'seller' ? 'vendeur' : mode === 'company' ? 'entreprise-form' : 'profil';
+    navigateTo('profile', focusId || defaultFocus);
+  };
+
+  const handleSelectExpert = (expert: ExpertProfile) => {
+    setSelectedExpert(expert);
+    api
+      .trackProviderView(expert.id)
+      .then((res) => {
+        setProviders((prev) => prev.map((p) => (p.id === expert.id ? { ...p, viewsCount: res.viewsCount } : p)));
+      })
+      .catch(() => {});
+  };
+
+  const handleModalViewOnMap = (expert: ExpertProfile) => {
+    setSelectedExpert(null);
+    setMapFocusExpertId(expert.id);
+    setMapRouteExpertId(null);
+    setMapActionNonce((n) => n + 1);
+    if (activeTab !== 'home' && activeTab !== 'experts') {
+      setActiveTab('experts');
+    }
+  };
+
+  const handleModalShowRoute = (expert: ExpertProfile) => {
+    setSelectedExpert(null);
+    setMapFocusExpertId(expert.id);
+    setMapRouteExpertId(expert.id);
+    setMapActionNonce((n) => n + 1);
+    if (activeTab !== 'home' && activeTab !== 'experts') {
+      setActiveTab('experts');
+    }
+  };
+
+  const handleOrderMaterial = (material: MaterialItem) => {
+    api
+      .createMaterialOrder({
+        materialId: material.id,
+        quantity: 1,
+        province: currentUser?.province || material.province || 'Kinshasa',
+        commune: currentUser?.commune || material.commune,
+      })
+      .catch(() => {});
+  };
+
+  const handleStartConversation = async (params: {
+    partnerProviderId?: string;
+    partnerUserId?: string;
+    subject: string;
+    contextType: 'EXPERT' | 'VENDEUR' | 'ENTREPRISE' | 'MARCHE' | 'EMPLOI';
+    initialMessage?: string;
+  }) => {
+    if (!currentUser) {
+      setAuthInitialMode('client');
+      navigateTo('profile');
+      return;
+    }
+    try {
+      const res = await api.startConversation(params);
+      setSelectedExpert(null);
+      setActiveConversation(res.conversation);
+      setShowConversations(true);
+    } catch {
+      setSelectedExpert(null);
+      setActiveConversation(null);
+      setShowConversations(true);
+    }
+  };
+
+  const handleOpenSos = (ctx: SosContext = {}) => {
+    if (!siteSettings.sosEnabled) return;
+    setSelectedExpert(null);
+    setSosContext(ctx);
+  };
+
+  const handleAuthenticated = (
+    token: string,
+    user: UserAccount,
+    provider: ExpertProfile | null,
+    goSubscription = false
+  ) => {
+    setAuthToken(token);
+    setCurrentUser(user);
+    setCurrentProvider(provider);
+    setUpgradeMode(null);
+    setForceAdminGate(false);
+    setAdminResetToken(null);
+    if (typeof window !== 'undefined' && window.location.search.includes('resetToken')) {
+      window.history.replaceState(null, '', '/');
+    }
+    if (user.province) {
+      setReferenceProvince(user.province);
+      setSearchProvince(user.province);
+    }
+    if (user.commune) {
+      setReferenceCommune(user.commune);
+    }
+    if (goSubscription && (user.role === 'PRESTATAIRE' || user.role === 'ENTREPRISE')) {
+      navigateTo('subscription');
+    } else if (user.role === 'CLIENT') {
+      navigateTo('home');
+    } else {
+      navigateTo('profile');
+    }
+    void fetchBootstrap();
+  };
+
+  const handleLogout = useCallback(() => {
+    if (currentUser?.role === 'ADMIN' || savedAdminSession) {
+      api.logout().catch(() => {});
+    }
+    setAuthToken(null);
+    setCurrentUser(null);
+    setCurrentProvider(null);
+    setSavedAdminSession(null);
+    setInAdminClientMode(false);
+    setSelectedExpert(null);
+    setShowConversations(false);
+    setActiveConversation(null);
+    setQuoteFlowProvider(null);
+    setSosContext(null);
+    setUpgradeMode(null);
+    setForceAdminGate(false);
+    setAdminResetToken(null);
+    setAuthInitialMode('client');
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(null, '', '/');
+    }
+    navigateTo('home');
+  }, [currentUser?.role, savedAdminSession, navigateTo]);
+
+  const handleEnterAdminClientMode = useCallback(async () => {
+    if (!currentUser || currentUser.role !== 'ADMIN') return;
+    const currentAdminToken = getAuthToken();
+    if (!currentAdminToken) return;
+    const res = await api.adminEnterClientMode();
+    setSavedAdminSession({ token: currentAdminToken, user: currentUser });
+    setAuthToken(res.clientToken);
+    setCurrentUser(res.clientUser);
+    setCurrentProvider(null);
+    setInAdminClientMode(true);
+    navigateTo('home');
+  }, [currentUser, navigateTo]);
+
+  const handleReturnToAdminMode = useCallback(() => {
+    if (!savedAdminSession) return;
+    setAuthToken(savedAdminSession.token);
+    setCurrentUser(savedAdminSession.user);
+    setCurrentProvider(null);
+    setSavedAdminSession(null);
+    setInAdminClientMode(false);
+    navigateTo('profile');
+  }, [savedAdminSession, navigateTo]);
+
+  const handleAdViewedCountUpdated = useCallback((adId: string, vuesTotales: number) => {
+    setBillboardAds((prev) =>
+      prev.map((a) => (a.id === adId ? { ...a, vues_totales: Math.max(a.vues_totales || 0, vuesTotales) } : a))
+    );
+  }, []);
+
+  const visitorZone: VisitorGeoZone = detectVisitorZoneSilent({
+    currentUser: currentUser && currentUser.role !== 'ADMIN' ? currentUser : null,
+    gpsCoords: userGps,
+    ipGeo: ipGeoHint,
+    referenceProvince: cityManuallySelected ? referenceProvince : undefined,
+    referenceCommune: cityManuallySelected ? referenceCommune : undefined,
+  });
+
+  // Déconnexion automatique après 15 minutes d'inactivité dans le Bureau Admin
+  useEffect(() => {
+    if (currentUser?.role !== 'ADMIN') return;
+    let idleTimer: number | null = null;
+    const resetIdle = () => {
+      if (idleTimer) window.clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(() => {
+        handleLogout();
+      }, 15 * 60 * 1000);
+    };
+    resetIdle();
+    const events: Array<keyof WindowEventMap> = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll'];
+    events.forEach((ev) => window.addEventListener(ev, resetIdle, { passive: true }));
+    return () => {
+      if (idleTimer) window.clearTimeout(idleTimer);
+      events.forEach((ev) => window.removeEventListener(ev, resetIdle));
+    };
+  }, [currentUser?.role, handleLogout]);
+
+  // RÈGLE VERROUILLÉE : Un profil Expert / Vendeur / Fournisseur / Entreprise reste CACHÉ tant qu'il n'est pas ACTIF
+  const activeExperts = providers.filter((p) => p.accountCategory === 'EXPERT' && p.subscriptionStatus === 'ACTIF');
+  const activeCompanies = providers.filter((p) => p.accountCategory === 'ENTREPRISE' && p.subscriptionStatus === 'ACTIF');
+  const isLocked = forceAdminGate && currentUser?.role !== 'ADMIN';
+
+  // Veille Automatique après 30 secondes d'inactivité (touche l'écran pour sortir)
+  const configuredVeilleSec =
+    runtimeConfig.temps_veille_secondes === 60 || runtimeConfig.temps_veille_secondes === 90
+      ? DEFAULT_VEILLE_SECONDS
+      : runtimeConfig.temps_veille_secondes || DEFAULT_VEILLE_SECONDS;
+  const veilleDurationMs = Math.max(10_000, configuredVeilleSec * 1000);
+  useEffect(() => {
+    if (isLocked) return;
+
+    const recordActivity = () => {
+      lastActivityAtRef.current = Date.now();
+    };
+    const onMouseMove = (e: MouseEvent) => {
+      if (Math.abs(e.movementX) > 0 || Math.abs(e.movementY) > 0) {
+        recordActivity();
+      }
+    };
+
+    const passiveEvents: Array<keyof WindowEventMap> = [
+      'pointerdown',
+      'mousedown',
+      'touchstart',
+      'touchmove',
+      'keydown',
+      'wheel',
+      'scroll',
+    ];
+    passiveEvents.forEach((ev) => window.addEventListener(ev, recordActivity, { passive: true }));
+    window.addEventListener('mousemove', onMouseMove, { passive: true });
+    document.addEventListener('scroll', recordActivity, { passive: true, capture: true });
+
+    const interval = window.setInterval(() => {
+      if (showStandby) return;
+      const activeEl = document.activeElement as HTMLElement | null;
+      const activeTag = activeEl?.tagName;
+      const isEditingInput =
+        activeTag === 'INPUT' ||
+        activeTag === 'TEXTAREA' ||
+        activeTag === 'SELECT' ||
+        activeEl?.isContentEditable === true;
+      const isBusyDom = Boolean(document.querySelector('[data-nayopro-busy="true"]'));
+      const isBusyModal = Boolean(quoteFlowProvider || showProblemModal || showConversations || sosContext);
+      if (isEditingInput || isBusyDom || isBusyModal) {
+        lastActivityAtRef.current = Date.now();
+        return;
+      }
+
+      if (Date.now() - lastActivityAtRef.current >= veilleDurationMs) {
+        setShowSplash(false);
+        setShowStandby(true);
+      }
+    }, 500);
+
+    return () => {
+      window.clearInterval(interval);
+      passiveEvents.forEach((ev) => window.removeEventListener(ev, recordActivity));
+      window.removeEventListener('mousemove', onMouseMove);
+      document.removeEventListener('scroll', recordActivity, { capture: true });
+    };
+  }, [isLocked, quoteFlowProvider, showConversations, showProblemModal, showStandby, sosContext, veilleDurationMs]);
+
+  const splashPhotoSrc =
+    prioritySplash.photoUrl ||
+    'https://images.unsplash.com/photo-1621905251189-08b45d6a269e?auto=format&fit=crop&w=1400&q=85';
+  const splashSafeLink =
+    prioritySplash.link && /^(https?:\/\/|tel:|mailto:)/i.test(prioritySplash.link.trim())
+      ? prioritySplash.link.trim()
+      : undefined;
+
+  if (isTestUploadUrl()) {
+    return <TestUploadPage />;
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#F5F7FB] dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
+      {showSplash && !isLocked && (
+        <div
+          role="dialog"
+          aria-label={tr.splash_title}
+          className="fixed inset-0 z-[120] bg-[#071A3E] flex flex-col justify-between overflow-hidden"
+        >
+          <img
+            src={splashPhotoSrc}
+            alt={prioritySplash.title || tr.splash_title}
+            className="absolute inset-0 w-full h-full object-cover object-center"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#071A3E]/95 via-[#071A3E]/55 to-[#071A3E]/40" />
+
+          <div className="relative z-10 flex items-center justify-between px-4 sm:px-8 pt-5">
+            <div className="inline-flex items-center gap-2.5 bg-[#071A3E]/80 backdrop-blur-md px-3.5 py-2 rounded-2xl border border-white/20 shadow-lg">
+              {siteSettings.logoDataUrl ? (
+                <img
+                  src={siteSettings.logoDataUrl}
+                  alt="NAYOpro"
+                  className="w-9 h-9 rounded-xl object-contain bg-white p-0.5"
+                />
+              ) : (
+                <div className="w-9 h-9 rounded-xl bg-[#FFC107] text-[#071A3E] font-display font-black text-base flex items-center justify-center">
+                  NP
+                </div>
+              )}
+              <div className="leading-tight">
+                <p className="font-display font-black text-sm sm:text-base text-white tracking-tight">
+                  NAYOpro
+                </p>
+                <p className="text-[11px] font-bold text-[#FFC107]">
+                  {tr.splash_tagline}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowSplash(false)}
+              className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-md text-white text-xs font-extrabold border border-white/25 transition-colors"
+            >
+              {tr.splash_skip}
+            </button>
+          </div>
+
+          <div className="relative z-10 px-6 pb-10 sm:pb-14 max-w-2xl mx-auto w-full text-center space-y-4">
+            <div className="space-y-2">
+              <p className="font-display font-black text-2xl sm:text-4xl text-white drop-shadow-md">
+                {tr.splash_title}
+              </p>
+              {prioritySplash.title && (
+                <p className="text-sm sm:text-lg font-bold text-[#FFC107] drop-shadow">
+                  {prioritySplash.title}
+                </p>
+              )}
+            </div>
+
+            {splashSafeLink && (
+              <div>
+                <a
+                  href={splashSafeLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setShowSplash(false)}
+                  className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] font-display font-black text-sm shadow-lg transition-colors"
+                >
+                  {tr.splash_discover}
+                </a>
+              </div>
+            )}
+
+            <div className="w-48 h-1 bg-white/25 rounded-full mx-auto overflow-hidden">
+              <div
+                className="h-full bg-[#FFC107] rounded-full transition-all duration-[3900ms] ease-linear w-full"
+                style={{ animation: 'none' }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+      {!isLocked && (
+        <TopBar
+          activeTab={activeTab}
+          onNavigate={navigateTo}
+          onOpenAuth={(mode) => {
+            setAuthInitialMode(mode);
+            setUpgradeMode(null);
+            navigateTo('profile');
+          }}
+          onScrollHomeSection={handleScrollHomeSection}
+          onOpenConversations={() => {
+            if (!currentUser) {
+              setAuthInitialMode('client');
+              navigateTo('profile');
+              return;
+            }
+            setActiveConversation(null);
+            setShowConversations(true);
+          }}
+          currentUser={currentUser}
+          siteSettings={siteSettings}
+          partners={partners}
+          detectedCityLabel={detectedCityLabel}
+          onChangeCityLabel={(next) => {
+            setDetectedCityLabel(next);
+            setCityManuallySelected(true);
+            if (next.toLowerCase().includes('lubumbashi')) {
+              setReferenceProvince('Haut-Katanga');
+              setReferenceCommune('Lubumbashi');
+            } else if (next.toLowerCase().includes('goma')) {
+              setReferenceProvince('Nord-Kivu');
+              setReferenceCommune('Goma');
+            } else {
+              setReferenceProvince('Kinshasa');
+              setReferenceCommune('Gombe');
+            }
+          }}
+          onEnterStandby={() => {
+            setShowSplash(false);
+            setShowStandby(true);
+          }}
+          locked={false}
+        />
+      )}
+
+      {securityBlockedMsg && (
+        <div className="fixed inset-0 z-[100] bg-[#071A3E]/95 text-white flex items-center justify-center p-6">
+          <div className="max-w-md w-full rounded-3xl bg-red-600/95 border-2 border-white/30 p-7 text-center space-y-4 shadow-2xl">
+            <ShieldAlert className="w-12 h-12 mx-auto text-white" />
+            <h2 className="font-display font-black text-2xl">Accès refusé. Compte bloqué.</h2>
+            <p className="text-sm text-red-50 font-semibold">{securityBlockedMsg}</p>
+            <p className="text-xs text-red-100">
+              Votre tentative a été bloquée par la sécurité automatique de NAYOpro. Contactez le Fondateur Admin pour réexamen.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {inAdminClientMode && savedAdminSession && (
+        <div className="sticky top-0 z-40 bg-[#FFC107] text-[#071A3E] border-b-2 border-[#071A3E] px-4 py-2.5 shadow-lg">
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs sm:text-sm font-black">
+              Mode Client actif — Vous naviguez et commandez comme un client normal
+            </span>
+            <button
+              type="button"
+              onClick={handleReturnToAdminMode}
+              className="px-4 py-1.5 rounded-xl bg-[#071A3E] hover:bg-[#0D3678] text-white text-xs font-black shadow-md transition-colors"
+            >
+              RETOUR MODE ADMIN
+            </button>
+          </div>
+        </div>
+      )}
+
+      {currentUser?.suspended && currentUser.role !== 'ADMIN' && (
+        <div className="bg-red-600 text-white px-4 py-3 text-center text-xs sm:text-sm font-black flex items-center justify-center gap-2 shadow-md">
+          <ShieldAlert className="w-5 h-5 shrink-0" />
+          <span>Compte Bloqué - Tentative de fraude</span>
+        </div>
+      )}
+
+      {!isLocked && currentUser?.role !== 'ADMIN' && (
+        <SubscriptionTickerBanner
+          subscriptionConfig={subscriptionConfig}
+          appSettings={appSettingsState}
+          paymentNumbers={subscriptionConfig.paymentNumbers || appSettingsState?.paymentNumbers}
+          onOpenSubscription={() => navigateTo('subscription')}
+        />
+      )}
+
+      {!isLocked && currentUser?.warned55At && !dismissedInactivityBanner && (
+        <div className="bg-amber-50 border-b border-amber-200 px-4 py-2.5">
+          <div className="max-w-7xl mx-auto flex items-center justify-between gap-3 text-xs text-amber-950 font-semibold">
+            <span className="inline-flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              {tx(
+                lang,
+                "Rappel NAYOpro : votre compte était inactif depuis plus de 55 jours. Votre connexion d'aujourd'hui le maintient actif pour les 60 prochains jours.",
+                'Likebisi ya NAYOpro : compte na yo esalaki mikolo 55 te. Kokota lelo ebateli yango mikolo 60 mosusu.',
+                'NAYOpro Reminder: your account was inactive for over 55 days. Logging in today keeps it active for the next 60 days.',
+                'Ukumbusho wa NAYOpro: akaunti yako haikutumika kwa siku 55+. Kuingia leo kunaiweka hai kwa siku 60 zijazo.'
+              )}
+            </span>
+            <button
+              type="button"
+              onClick={() => setDismissedInactivityBanner(true)}
+              className="p-1 text-amber-700 hover:text-amber-950"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      <main className="flex-1">
+        {isLocked ? (
+          <ProfileAuthView
+            departments={departments}
+            currentUser={null}
+            initialAuthMode={authInitialMode}
+            initialAdminResetToken={adminResetToken}
+            onAuthenticated={handleAuthenticated}
+            onLogout={handleLogout}
+            onOpenSubscription={() => {}}
+            onViewPublicProfile={() => {}}
+            onOpenJobs={() => {}}
+            onOpenJobsPublish={() => {}}
+            onOpenOrders={() => {}}
+            onExitAdminGate={() => {
+              setForceAdminGate(false);
+              setAdminResetToken(null);
+              if (typeof window !== 'undefined') {
+                window.history.replaceState(null, '', '/');
+              }
+            }}
+            onAdminDataChanged={() => void fetchBootstrap()}
+          />
+        ) : (
+          <>
+            {activeTab === 'home' && (
+              <HomeView
+                currentUser={currentUser}
+                departments={departments}
+                experts={activeExperts}
+                materials={materials}
+                partners={partners}
+                billboardAds={billboardAds}
+                visitorZone={visitorZone}
+                onAdViewed={handleAdViewedCountUpdated}
+                siteSettings={siteSettings}
+                maxPriceFilter={maxPriceFilter}
+                referenceProvince={referenceProvince}
+                referenceCommune={referenceCommune}
+                onSearchSubmit={(q, target, deptId, prov, comm) => {
+                  if (prov) {
+                    setSearchProvince(prov);
+                    setReferenceProvince(prov);
+                  }
+                  if (comm) {
+                    setSearchCommune(comm);
+                    setReferenceCommune(comm);
+                  }
+                  if (target === 'market') {
+                    setMarketInitialTab('Tout');
+                    setMarketQuery(q);
+                    navigateTo('market', 'marche');
+                  } else if (target === 'jobs') {
+                    setSelectedJob(null);
+                    navigateTo('jobs', 'emploi');
+                  } else {
+                    setExpertQuery(q);
+                    setExpertDeptId(deptId || 'all');
+                    navigateTo('experts', 'experts');
+                  }
+                }}
+                onNavigateBlock={(block, focusId) => {
+                  if (block === 'market') {
+                    setMarketQuery('');
+                    setMarketInitialTab(focusId === 'louer' ? 'Location Grue' : 'Tout');
+                  }
+                  if (block === 'experts') {
+                    setExpertQuery('');
+                    setExpertDeptId('all');
+                  }
+                  if (block === 'jobs') setSelectedJob(null);
+                  if (block === 'depts-services') setDeptsBrowserModeLabel(undefined);
+                  navigateTo(block, focusId);
+                }}
+                onOpenDeptsServices={(label) => {
+                  setDeptsBrowserModeLabel(label);
+                  navigateTo('depts-services', 'depts');
+                }}
+                onOpenProblemPhoto={() => setShowProblemModal(true)}
+                onSelectExpert={handleSelectExpert}
+                onReserveMarketItem={(mat) => {
+                  setPendingReserveItem(mat);
+                  setMarketInitialTab('Tout');
+                  navigateTo('market', 'marche');
+                }}
+                onOpenAuthMode={(mode, focusId) => {
+                  setAuthInitialMode(mode);
+                  setUpgradeMode(null);
+                  navigateTo('profile', focusId);
+                }}
+              />
+            )}
+
+            {activeTab === 'depts-services' && (
+              <div className="max-w-4xl mx-auto px-4 lg:px-8 py-6">
+                <DepartmentsServicesBrowser
+                  departments={departments}
+                  providers={providers.filter((p) => p.subscriptionStatus === 'ACTIF')}
+                  modeLabel={deptsBrowserModeLabel}
+                  onClose={() => navigateTo('home')}
+                  onSelectProvider={handleSelectExpert}
+                />
+              </div>
+            )}
+
+            {activeTab === 'espace-pro' &&
+              (currentUser && (currentUser.role === 'PRESTATAIRE' || currentUser.role === 'ENTREPRISE') ? (
+                <ProviderCompanyDashboard
+                  currentUser={currentUser}
+                  adZonePricing={adZonePricing}
+                  onOpenSubscription={() => navigateTo('subscription')}
+                  onViewPublicProfile={handleSelectExpert}
+                  onOpenJobsPublish={() => navigateTo('jobs')}
+                  onOpenConversations={() => {
+                    setActiveConversation(null);
+                    setShowConversations(true);
+                  }}
+                  onOpenSos={() => handleOpenSos({ service: 'Espace NAYOpro' })}
+                  onDataChanged={() => void fetchBootstrap()}
+                  onLogout={handleLogout}
+                />
+              ) : (
+                <EspaceProLandingView
+                  currentUser={currentUser}
+                  onLogin={() => {
+                    setAuthInitialMode('login');
+                    navigateTo('profile');
+                  }}
+                  onRegister={() => {
+                    setAuthInitialMode('client');
+                    navigateTo('profile');
+                  }}
+                  onOpenUpgrade={(mode) => handleOpenUpgrade(mode)}
+                  onOpenEspaceNayo={() => navigateTo('espace')}
+                />
+              ))}
+
+            {activeTab === 'espace' && (
+              <EspaceNayoView
+                posts={espacePosts}
+                currentUser={currentUser}
+                currency={currency}
+                exchangeRates={exchangeRates}
+                onPostUpdated={(updated) =>
+                  setEspacePosts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
+                }
+                onPostCreated={(created) => setEspacePosts((prev) => [created, ...prev])}
+                onRequireAuth={() => {
+                  setAuthInitialMode('client');
+                  navigateTo('profile');
+                }}
+              />
+            )}
+
+            {activeTab === 'market' && (
+              <MarketView
+                materials={materials}
+                machineryFleet={machineryFleet}
+                currentUser={currentUser}
+                initialQuery={marketQuery}
+                initialCatTab={marketInitialTab}
+                initialReserveItem={pendingReserveItem}
+                onClearInitialReserve={() => setPendingReserveItem(null)}
+                onOrderMaterial={handleOrderMaterial}
+                onContactSeller={(mat) =>
+                  void handleStartConversation({
+                    partnerProviderId: mat.sellerId,
+                    subject: `${tx(lang, 'Marché', 'Zando', 'Market', 'Soko')} : ${mat.name}`,
+                    contextType: 'MARCHE',
+                  })
+                }
+                onRequestSellerQuote={(mat) => {
+                  const seller = providers.find((p) => p.id === mat.sellerId);
+                  if (seller) {
+                    setQuoteFlowProvider(seller);
+                  } else {
+                    void handleStartConversation({
+                      partnerProviderId: mat.sellerId,
+                      subject: `${tx(lang, 'Devis Matériaux', 'Devis ya Bisaleli', 'Materials Quote', 'Bei ya Vifaa')} : ${mat.name}`,
+                      contextType: 'MARCHE',
+                    });
+                  }
+                }}
+                onBecomeSeller={() => handleOpenUpgrade('seller', 'vendeur')}
+                onMachineryBooked={() => void fetchBootstrap()}
+              />
+            )}
+
+            {activeTab === 'experts' && (
+              <ExpertsView
+                departments={departments}
+                experts={activeExperts}
+                currentUser={currentUser}
+                initialQuery={expertQuery}
+                initialDepartmentId={expertDeptId}
+                initialProvince={searchProvince}
+                initialCommune={searchCommune}
+                userGps={userGps}
+                referenceProvince={referenceProvince}
+                referenceCommune={referenceCommune}
+                gpsStatus={gpsStatus}
+                onRequestGps={requestUserGps}
+                onChangeReferenceProvince={setReferenceProvince}
+                onChangeReferenceCommune={setReferenceCommune}
+                externalFocusExpertId={mapFocusExpertId}
+                externalRouteExpertId={mapRouteExpertId}
+                externalActionNonce={mapActionNonce}
+                onSelectExpert={handleSelectExpert}
+                onBecomeExpert={() => handleOpenUpgrade('expert')}
+                expertProducts={expertProducts}
+                onAddExpertProduct={(product) => setExpertProducts((prev) => [product, ...prev])}
+                materials={materials}
+                partners={partners}
+              />
+            )}
+
+            {activeTab === 'companies' && (
+              <CompaniesView
+                companies={activeCompanies}
+                onSelectCompany={handleSelectExpert}
+                onContactCompany={(comp) =>
+                  void handleStartConversation({
+                    partnerProviderId: comp.id,
+                    subject: `${tr.nav_companies} : ${comp.name}`,
+                    contextType: 'ENTREPRISE',
+                  })
+                }
+                onOpenMarket={() => navigateTo('market')}
+                onOpenJobs={() => {
+                  setSelectedJob(null);
+                  navigateTo('jobs');
+                }}
+                onBecomeCompany={() => handleOpenUpgrade('company')}
+              />
+            )}
+
+            {activeTab === 'jobs' && (
+              <JobsView
+                jobs={jobs}
+                initialSelectedJob={selectedJob}
+                currentUser={currentUser}
+                currentProvider={currentProvider}
+                onUserUpdated={setCurrentUser}
+                onGoToSubscription={() => navigateTo('subscription')}
+                onGoToProfile={() => handleOpenUpgrade('company')}
+                onJobSubmitted={() => void fetchBootstrap()}
+              />
+            )}
+
+            {activeTab === 'orders' && (
+              <OrdersView
+                currentUser={currentUser}
+                siteSettings={siteSettings}
+                onRequireAuth={() => {
+                  setAuthInitialMode('client');
+                  navigateTo('profile');
+                }}
+                onOpenSearch={() => navigateTo('experts')}
+                onOpenConversations={() => {
+                  setActiveConversation(null);
+                  setShowConversations(true);
+                }}
+                onOpenSos={() => handleOpenSos({ service: tr.app_orders_quotes_invoices })}
+              />
+            )}
+
+            {activeTab === 'profile' && (
+              <ProfileAuthView
+                departments={departments}
+                currentUser={currentUser}
+                initialAuthMode={authInitialMode}
+                initialUpgradeMode={upgradeMode}
+                onAuthenticated={handleAuthenticated}
+                onUserUpdated={setCurrentUser}
+                onLogout={handleLogout}
+                onOpenSubscription={() => navigateTo('subscription')}
+                onViewPublicProfile={handleSelectExpert}
+                onOpenJobs={() => {
+                  setSelectedJob(null);
+                  navigateTo('jobs');
+                }}
+                onOpenJobsPublish={() => navigateTo('jobs')}
+                onOpenOrders={() => navigateTo('orders')}
+                onOpenEspace={() => navigateTo('espace')}
+                onOpenConversations={() => {
+                  setActiveConversation(null);
+                  setShowConversations(true);
+                }}
+                onOpenSos={() => handleOpenSos({ service: tr.app_profile_intervention })}
+                onOpenConditions={() => navigateTo('conditions')}
+                onOpenSettings={() => navigateTo('settings')}
+                onAdminDataChanged={() => void fetchBootstrap()}
+                onAppSettingsUpdated={(cfg) => {
+                  syncAppSettingsLive(cfg);
+                }}
+                onEnterClientMode={handleEnterAdminClientMode}
+              />
+            )}
+
+            {activeTab === 'settings' && (
+              <SettingsDrawerView
+                onBackHome={() => navigateTo('home')}
+                onOpenConditions={() => navigateTo('conditions')}
+                onOpenPrivacy={() => navigateTo('privacy')}
+              />
+            )}
+
+            {activeTab === 'help' && (
+              <HelpDrawerView
+                siteSettings={siteSettings}
+                onBackHome={() => navigateTo('home')}
+              />
+            )}
+
+            {activeTab === 'about' && (
+              <AboutDrawerView
+                onBackHome={() => navigateTo('home')}
+                onOpenDeptsServices={() => {
+                  setDeptsBrowserModeLabel(undefined);
+                  navigateTo('depts-services');
+                }}
+              />
+            )}
+
+            {activeTab === 'privacy' && (
+              <PrivacyDrawerView onBackHome={() => navigateTo('home')} />
+            )}
+
+            {activeTab === 'conditions' && (
+              <ConditionsPage
+                siteSettings={siteSettings}
+                onBackHome={() => navigateTo('home')}
+              />
+            )}
+
+            {activeTab === 'subscription' && (
+              <SubscriptionPage
+                currentUser={currentUser}
+                currentProvider={currentProvider}
+                subscriptionConfig={subscriptionConfig}
+                appSettings={appSettingsState}
+                paymentNumbers={subscriptionConfig.paymentNumbers || appSettingsState?.paymentNumbers}
+                onProofSubmitted={(updated) => {
+                  setCurrentProvider(updated);
+                  void fetchBootstrap();
+                }}
+                onGoToProfile={() => navigateTo('profile')}
+              />
+            )}
+
+            {activeTab === 'contact' && <ContactView />}
+          </>
+        )}
+      </main>
+
+      {!isLocked && (
+        <Footer
+          onNavigate={navigateTo}
+          siteSettings={siteSettings}
+          siteVersion={runtimeConfig.version_site}
+          locked={false}
+        />
+      )}
+      {!isLocked && <BottomNav activeTab={activeTab} onNavigate={navigateTo} />}
+
+      {!isLocked && currentUser?.role !== 'ADMIN' && !isHiddenAdminUrl() && (
+        <NayoAssistantWidget
+          currentUser={currentUser}
+          userProvince={referenceProvince}
+          userCommune={referenceCommune}
+          onSelectProvider={handleSelectExpert}
+          onNavigateJobs={() => navigateTo('jobs')}
+        />
+      )}
+
+      {selectedExpert && !isLocked && (
+        <ExpertDetailModal
+          expert={selectedExpert}
+          reviews={reviews}
+          currentUser={currentUser}
+          userGps={userGps}
+          referenceCommune={referenceCommune}
+          onClose={() => setSelectedExpert(null)}
+          onRequireAuth={() => {
+            setSelectedExpert(null);
+            setAuthInitialMode('client');
+            navigateTo('profile');
+          }}
+          onViewOnMap={handleModalViewOnMap}
+          onShowRoute={handleModalShowRoute}
+          onStartConversation={(exp) =>
+            void handleStartConversation({
+              partnerProviderId: exp.id,
+              subject: `${exp.profession} — ${exp.name}`,
+              contextType: exp.accountCategory === 'ENTREPRISE' ? 'ENTREPRISE' : 'EXPERT',
+            })
+          }
+          onOpenQuoteFlow={(exp) => {
+            setSelectedExpert(null);
+            setQuoteFlowProvider(exp);
+          }}
+          onOpenSos={(exp) =>
+            handleOpenSos({
+              counterpartName: exp.name,
+              counterpartMatricule: exp.matricule,
+              counterpartPhone: exp.phone,
+              service: exp.profession,
+            })
+          }
+          onQuoteCreated={() => void fetchBootstrap()}
+          onReviewCreated={(newReview, updatedProvider) => {
+            setReviews((prev) => [newReview, ...prev]);
+            setProviders((prev) => prev.map((p) => (p.id === updatedProvider.id ? updatedProvider : p)));
+            setSelectedExpert(updatedProvider);
+          }}
+        />
+      )}
+
+      {quoteFlowProvider && !isLocked && (
+        <QuoteFlowModal
+          provider={quoteFlowProvider}
+          currentUser={currentUser}
+          onClose={() => setQuoteFlowProvider(null)}
+          onRequireAuth={() => {
+            setQuoteFlowProvider(null);
+            setAuthInitialMode('client');
+            navigateTo('profile');
+          }}
+          onSubmitted={() => {
+            setQuoteFlowProvider(null);
+            void fetchBootstrap();
+            navigateTo('orders');
+          }}
+        />
+      )}
+
+      {showConversations && currentUser && !isLocked && (
+        <ConversationModal
+          currentUser={currentUser}
+          initialConversation={activeConversation}
+          onOpenSos={(ctx) => {
+            setShowConversations(false);
+            handleOpenSos(ctx);
+          }}
+          onClose={() => {
+            setShowConversations(false);
+            setActiveConversation(null);
+          }}
+        />
+      )}
+
+      {sosContext && !isLocked && (
+        <SosModal
+          currentUser={currentUser}
+          counterpartName={sosContext.counterpartName}
+          counterpartMatricule={sosContext.counterpartMatricule}
+          counterpartPhone={sosContext.counterpartPhone}
+          service={sosContext.service}
+          quoteOrInvoiceRef={sosContext.quoteOrInvoiceRef}
+          conversationId={sosContext.conversationId}
+          autoSendOnOpen
+          onClose={() => setSosContext(null)}
+        />
+      )}
+      {showProblemModal && !isLocked && (
+        <ProblemPhotoModal
+          currentUser={currentUser}
+          defaultProvince={referenceProvince}
+          defaultCommune={referenceCommune}
+          onClose={() => setShowProblemModal(false)}
+          onOpenConditions={() => {
+            setShowProblemModal(false);
+            navigateTo('conditions');
+          }}
+        />
+      )}
+      {!isLocked && (
+        <StandbyScreensaver
+          isOpen={showStandby}
+          onExit={() => {
+            lastActivityAtRef.current = Date.now();
+            setShowStandby(false);
+          }}
+          onSelectExpert={(exp) => {
+            lastActivityAtRef.current = Date.now();
+            setShowStandby(false);
+            handleSelectExpert(exp);
+          }}
+          experts={activeExperts}
+          billboardAds={billboardAds}
+          partners={partners}
+          subscriptionConfig={subscriptionConfig}
+          appSettings={appSettingsState}
+          paymentNumbers={subscriptionConfig.paymentNumbers || appSettingsState?.paymentNumbers}
+          visitorZone={visitorZone}
+          onAdViewed={handleAdViewedCountUpdated}
+        />
+      )}
+    </div>
+  );
+}
+
+export default function App() {
+  const [exchangeRates, setExchangeRates] = useState<ExchangeRates>(DEFAULT_EXCHANGE_RATES);
+
+  return (
+    <CurrencyProvider rates={exchangeRates}>
+      <AppContent exchangeRates={exchangeRates} onRatesUpdated={setExchangeRates} />
+    </CurrencyProvider>
+  );
+}

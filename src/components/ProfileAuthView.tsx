@@ -31,8 +31,18 @@ import {
   Zap,
 } from 'lucide-react';
 import { BRAND_INFO, isExpertVerifiedStrict } from '../data/kinshasaData.ts';
+import {
+  DEFAULT_COUNTRY_CODE,
+  findCountryByCode,
+  WORLD_COUNTRIES,
+} from '../data/worldCountries.ts';
 import { api, buildWhatsAppLink } from '../lib/api.ts';
 import {
+  loginUserWithWhatsappAndSecretCode,
+  registerUserWithWhatsappThenFirestore,
+} from '../lib/authRegistration.ts';
+import {
+  fetchBlockedCountriesOnline,
   fetchBroadcastsOnline,
   formatHeureCongo,
   publishProviderAndSubscriberOnline,
@@ -40,6 +50,7 @@ import {
   saveFournisseurOnline,
   saveUtilisateurOnline,
   saveVendeurOnline,
+  subscribeBlockedCountriesOnline,
   type BroadcastMessageRecord,
 } from '../lib/firestoreSync.ts';
 import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/formValidation.ts';
@@ -84,6 +95,7 @@ interface ProfileAuthViewProps {
   onAdminDataChanged: () => void;
   onAppSettingsUpdated?: (cfg: AppSettingsConfig) => void;
   onEnterClientMode?: () => Promise<void> | void;
+  globalMessage?: { title: string; subtitle: string; enabled: boolean };
 }
 
 export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
@@ -109,6 +121,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
   onAdminDataChanged,
   onAppSettingsUpdated,
   onEnterClientMode,
+  globalMessage,
 }) => {
   const { lang, setLang, enabledLanguages, lightMode, setLightMode, darkMode, setDarkMode, t } = useLanguage();
   const [mode, setMode] = useState<'client' | 'login' | 'admin' | 'devenir'>(() => {
@@ -121,16 +134,13 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
   const [adminFormUnlocked, setAdminFormUnlocked] = useState(Boolean(initialAdminResetToken));
   const [conditionsAccepted, setConditionsAccepted] = useState(false);
 
-  // Inscription Utilisateur NAYOpro
+  // Inscription Utilisateur NAYOPRO
   const [name, setName] = useState('');
   const [avatarDataUrl, setAvatarDataUrl] = useState('');
+  const [selectedCountryCode, setSelectedCountryCode] = useState(DEFAULT_COUNTRY_CODE);
+  const [blockedCountryCodes, setBlockedCountryCodes] = useState<string[]>([]);
   const [phone, setPhone] = useState('');
-  const [otpSent, setOtpSent] = useState(false);
-  const [otpVerified, setOtpVerified] = useState(false);
-  const [otpVerificationToken, setOtpVerificationToken] = useState<string | undefined>(undefined);
-  const [otpInput, setOtpInput] = useState('');
-  const [otpSandboxHint, setOtpSandboxHint] = useState<string | null>(null);
-  const [otpLoading, setOtpLoading] = useState(false);
+  const [regEmail, setRegEmail] = useState('');
 
   const [province, setProvince] = useState('Kinshasa');
   const [commune, setCommune] = useState('Gombe');
@@ -178,13 +188,16 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
   const [forgotNewSecret, setForgotNewSecret] = useState('');
   const [forgotStatusMsg, setForgotStatusMsg] = useState<string | null>(null);
 
-  // Champs COMPTE ADMINISTRATEUR NAYOpro (/admin-nayopro — Email + Mot de passe + PIN 4 chiffres)
+  // Champs COMPTE ADMINISTRATEUR NAYOPRO (/admin-nayopro — Email + Mot de passe + PIN 4 chiffres)
   const [adminEmail, setAdminEmail] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
   const [adminPin, setAdminPin] = useState('');
   const [showAdminPin, setShowAdminPin] = useState(false);
   const [showAdminPassword, setShowAdminPassword] = useState(false);
   const [admin2faChallengeId, setAdmin2faChallengeId] = useState<string | null>(null);
+  const [admin2faChallengeToken, setAdmin2faChallengeToken] = useState<string | null>(null);
+  const [admin2faExpiresAt, setAdmin2faExpiresAt] = useState<number | null>(null);
+  const [admin2faEmailActive, setAdmin2faEmailActive] = useState<boolean>(false);
   const [admin2faMaskedEmail, setAdmin2faMaskedEmail] = useState<string>('');
   const [admin2faCode, setAdmin2faCode] = useState('');
   const [admin2faHint, setAdmin2faHint] = useState<string | null>(null);
@@ -251,6 +264,25 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
   }, [currentUser?.id, currentUser?.role]);
 
   useEffect(() => {
+    let active = true;
+    fetchBlockedCountriesOnline()
+      .then((codes) => {
+        if (active) setBlockedCountryCodes(codes);
+      })
+      .catch(() => {});
+    const unsub = subscribeBlockedCountriesOnline((codes) => {
+      if (active) setBlockedCountryCodes(codes);
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+
+  const selectedCountry = findCountryByCode(selectedCountryCode);
+  const isSelectedCountryBlocked = blockedCountryCodes.includes(selectedCountry.code);
+
+  useEffect(() => {
     if (initialAdminResetToken) {
       setMode('admin');
       setAdminFormUnlocked(true);
@@ -268,25 +300,62 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
     setMode(initialAuthMode);
   }, [initialAuthMode, initialAdminResetToken]);
 
+  useEffect(() => {
+    if (mode !== 'admin') {
+      setAdmin2faChallengeId(null);
+      setAdmin2faChallengeToken(null);
+      setAdmin2faExpiresAt(null);
+      setAdmin2faCode('');
+      setAdmin2faHint(null);
+      return;
+    }
+    let active = true;
+    api
+      .getAdminStatus()
+      .then((status) => {
+        if (active) setAdmin2faEmailActive(Boolean(status.twoFactorEmailActive));
+      })
+      .catch(() => {
+        if (active) setAdmin2faEmailActive(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [mode]);
+
+  useEffect(() => {
+    if (!admin2faChallengeId || !admin2faExpiresAt) return;
+    const remainingMs = Math.max(0, admin2faExpiresAt - Date.now());
+    const timer = window.setTimeout(() => {
+      setAdmin2faChallengeId(null);
+      setAdmin2faChallengeToken(null);
+      setAdmin2faExpiresAt(null);
+      setAdmin2faCode('');
+      setAdmin2faHint(null);
+      setErrorMsg('Le délai de vérification 2FA (5 min) a expiré. Veuillez recommencer.');
+    }, remainingMs);
+    return () => window.clearTimeout(timer);
+  }, [admin2faChallengeId, admin2faExpiresAt]);
+
   // Enregistrement silencieux du brouillon si inscription incomplète (PARTIE 7)
   useEffect(() => {
     if (mode !== 'client' || currentUser || registrationKeysBanner) return;
-    if (name.trim().length < 2 && phone.trim().length < 5) return;
+    if (name.trim().length < 2 && phone.trim().length < 5 && regEmail.trim().length < 5) return;
     const timer = window.setTimeout(() => {
       api
         .saveRegistrationDraft({
           name: name.trim(),
-          phone: phone.trim(),
+          phone: phone.trim() || regEmail.trim(),
           province,
           commune,
           accountChoice: accountType,
           profession: regProfession.trim() || undefined,
-          stepLabel: otpVerified ? 'OTP vérifié' : 'Formulaire en cours',
+          stepLabel: 'Formulaire en cours',
         })
         .catch(() => {});
     }, 1200);
     return () => window.clearTimeout(timer);
-  }, [mode, currentUser, registrationKeysBanner, name, phone, province, commune, accountType, regProfession, otpVerified]);
+  }, [mode, currentUser, registrationKeysBanner, name, phone, regEmail, province, commune, accountType, regProfession]);
 
   useEffect(() => {
     setUpgradeMode(initialUpgradeMode);
@@ -445,84 +514,28 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
         onOpenSos={onOpenSos}
         onDataChanged={onAdminDataChanged}
         onLogout={onLogout}
+        globalMessage={globalMessage}
       />
     );
   }
 
-  const handleSendRegisterOtp = async () => {
-    setErrorMsg(null);
-    if (!phone.trim() || phone.replace(/\D/g, '').length < 8) {
-      const msg = tx(
-        lang,
-        'Entrez votre numéro WhatsApp valide avant d’envoyer le code.',
-        'Koma nimero ya WhatsApp ya solo liboso ya kotinda code.',
-        'Enter a valid WhatsApp number before sending the code.',
-        'Weka namba sahihi ya WhatsApp kabla ya kutuma msimbo.'
-      );
-      setFieldErrors((prev) => ({ ...prev, regPhone: msg }));
-      setErrorMsg(msg);
-      focusAndShakeField('reg-phone');
-      return;
+  const buildInternationalWhatsappPhone = (dialCode: string, rawInput: string): string => {
+    const trimmed = rawInput.trim();
+    if (!trimmed) return '';
+    if (trimmed.startsWith('+')) {
+      return `+${trimmed.replace(/\D/g, '')}`;
     }
-    setFieldErrors((prev) => ({ ...prev, regPhone: '' }));
-    await runLocked('auth-otp-send', async () => {
-      setOtpLoading(true);
-      try {
-        const res = await api.sendWhatsappOtp(phone.trim(), 'register');
-        setOtpSent(true);
-        setOtpVerified(false);
-        setOtpSandboxHint(
-          res.sandboxCode
-            ? `${tx(lang, 'Code OTP WhatsApp de vérification', 'Code OTP WhatsApp ya botali', 'WhatsApp Verification OTP Code', 'Msimbo wa OTP wa WhatsApp')} : ${res.sandboxCode}`
-            : res.message
-        );
-      } catch (err) {
-        setErrorMsg(
-          err instanceof Error
-            ? err.message
-            : tx(lang, 'Erreur envoi OTP WhatsApp.', 'Libunga na kotinda OTP WhatsApp.', 'Error sending WhatsApp OTP.', 'Hitilafu ya kutuma OTP ya WhatsApp.')
-        );
-      } finally {
-        setOtpLoading(false);
-      }
-    });
-  };
-
-  const handleVerifyRegisterOtp = async () => {
-    setErrorMsg(null);
-    if (!/^\d{6}$/.test(otpInput.trim())) {
-      const msg = tx(
-        lang,
-        'Entrez les 6 chiffres du code WhatsApp.',
-        'Koma ba chiffres 6 ya code WhatsApp.',
-        'Enter the 6-digit WhatsApp code.',
-        'Weka tarakimu 6 za msimbo wa WhatsApp.'
-      );
-      setFieldErrors((prev) => ({ ...prev, regOtp: msg }));
-      setErrorMsg(msg);
-      focusAndShakeField('reg-otp-input');
-      return;
+    if (trimmed.startsWith('00')) {
+      return `+${trimmed.slice(2).replace(/\D/g, '')}`;
     }
-    setFieldErrors((prev) => ({ ...prev, regOtp: '' }));
-    await runLocked('auth-otp-verify', async () => {
-      setOtpLoading(true);
-      try {
-        const v = await api.verifyWhatsappOtp(phone.trim(), otpInput.trim(), 'register');
-        setOtpVerificationToken(v.verificationToken);
-        setOtpVerified(true);
-        setOtpSandboxHint(null);
-      } catch (err) {
-        const msg =
-          err instanceof Error
-            ? err.message
-            : tx(lang, 'Code WhatsApp incorrect.', 'Code WhatsApp ezali malamu te.', 'Incorrect WhatsApp code.', 'Msimbo wa WhatsApp si sahihi.');
-        setFieldErrors((prev) => ({ ...prev, regOtp: msg }));
-        setErrorMsg(msg);
-        focusAndShakeField('reg-otp-input');
-      } finally {
-        setOtpLoading(false);
-      }
-    });
+    const digits = trimmed.replace(/\D/g, '');
+    const dialDigits = dialCode.replace(/\D/g, '');
+    if (!digits) return '';
+    const localDigits = digits.startsWith('0') ? digits.slice(1) : digits;
+    if (localDigits.startsWith(dialDigits) && localDigits.length >= dialDigits.length + 6) {
+      return `+${localDigits}`;
+    }
+    return `+${dialDigits}${localDigits}`;
   };
 
   const handleUpgradeSubmit = async (e: React.FormEvent) => {
@@ -695,7 +708,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="text-xs font-bold text-[#00C2A8] uppercase tracking-wide">
-                    {tx(lang, 'Compte Utilisateur NAYOpro · Actif', 'Compte Mosaleli NAYOpro · Ezali kotambola', 'NAYOpro User Account · Active', 'Akaunti ya Mtumiaji NAYOpro · Hai')}
+                    {tx(lang, 'Compte Utilisateur NAYOPRO · Actif', 'Compte Mosaleli NAYOPRO · Ezali kotambola', 'NAYOPRO User Account · Active', 'Akaunti ya Mtumiaji NAYOPRO · Hai')}
                   </p>
                   {isClientStrictlyVerified ? (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 text-[11px] font-extrabold">
@@ -704,7 +717,15 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-bold">
-                      {tx(lang, 'Non vérifié', 'Etalami nanu te', 'Unverified', 'Haijathibitishwa')}
+                      {currentUser.whatsappVerified || !currentUser.phone
+                        ? tx(lang, 'Non vérifié', 'Etalami nanu te', 'Unverified', 'Haijathibitishwa')
+                        : tx(
+                            lang,
+                            'Numéro WhatsApp non vérifié',
+                            'Nimero ya WhatsApp etalami te',
+                            'WhatsApp number not verified',
+                            'Namba ya WhatsApp haijathibitishwa'
+                          )}
                     </span>
                   )}
                 </div>
@@ -712,7 +733,10 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                   {currentUser.name}
                 </h1>
                 <p className="text-sm text-slate-600 dark:text-slate-300 mt-0.5 font-mono-num">
-                  {t.profilePhone} : {currentUser.phone} · {t.profileQuartier} :{' '}
+                  {currentUser.phone
+                    ? `${t.profilePhone} : ${currentUser.phone}`
+                    : `E-mail : ${currentUser.email || '-'}`}
+                  {currentUser.phone && currentUser.email ? ` · ${currentUser.email}` : ''} · {t.profileQuartier} :{' '}
                   {currentUser.quartier || currentUser.commune} ({currentUser.province || 'Kinshasa'})
                 </p>
               </div>
@@ -761,7 +785,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <p className="text-xs font-extrabold text-[#071A3E] dark:text-[#FFC107] flex items-center gap-1.5 uppercase tracking-wide">
                   <Megaphone className="w-4 h-4 text-amber-600 dark:text-[#FFC107] shrink-0" />
-                  {tx(lang, 'Annonces Officielles NAYOpro', 'Bansango ya Leta ya NAYOpro', 'NAYOpro Official Announcements', 'Matangazo Rasmi ya NAYOpro')}
+                  {tx(lang, 'Annonces Officielles NAYOPRO', 'Bansango ya Leta ya NAYOPRO', 'NAYOPRO Official Announcements', 'Matangazo Rasmi ya NAYOPRO')}
                 </p>
                 {onOpenConversations && (
                   <button
@@ -780,7 +804,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                     className="rounded-xl bg-white dark:bg-slate-900 border border-amber-200 dark:border-slate-700 px-3 py-2 text-xs space-y-0.5"
                   >
                     <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                      <span className="font-bold text-[#071A3E] dark:text-white">{b.sender || 'Direction NAYOpro'}</span>
+                      <span className="font-bold text-[#071A3E] dark:text-white">{b.sender || 'Direction NAYOPRO'}</span>
                       <span className="font-mono-num">
                         {b.createdAt ? new Date(b.createdAt).toLocaleDateString() : ''}
                       </span>
@@ -1277,10 +1301,10 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950">
               {tx(
                 lang,
-                `Votre Code Matricule sera généré automatiquement. Le profil reste EN ATTENTE jusqu’à vérification du paiement par l'Administrateur NAYOpro sur WhatsApp (${BRAND_INFO.phoneDisplay}).`,
-                `Code Matricule na yo ekobima kaka boye. Profil ekotikala KOZELA kino Mokambi ya NAYOpro akondima lifuti na WhatsApp (${BRAND_INFO.phoneDisplay}).`,
-                `Your Member ID will be generated automatically. Profile stays PENDING until payment verification by NAYOpro Admin on WhatsApp (${BRAND_INFO.phoneDisplay}).`,
-                `Nambari yako ya Kitambulisho itaundwa kiotomatiki. Wasifu unabaki UNASUBIRI hadi uthibitisho wa malipo na Msimamizi wa NAYOpro kwenye WhatsApp (${BRAND_INFO.phoneDisplay}).`
+                `Votre Code Matricule sera généré automatiquement. Le profil reste EN ATTENTE jusqu’à vérification du paiement par l'Administrateur NAYOPRO sur WhatsApp (${BRAND_INFO.phoneDisplay}).`,
+                `Code Matricule na yo ekobima kaka boye. Profil ekotikala KOZELA kino Mokambi ya NAYOPRO akondima lifuti na WhatsApp (${BRAND_INFO.phoneDisplay}).`,
+                `Your Member ID will be generated automatically. Profile stays PENDING until payment verification by NAYOPRO Admin on WhatsApp (${BRAND_INFO.phoneDisplay}).`,
+                `Nambari yako ya Kitambulisho itaundwa kiotomatiki. Wasifu unabaki UNASUBIRI hadi uthibitisho wa malipo na Msimamizi wa NAYOPRO kwenye WhatsApp (${BRAND_INFO.phoneDisplay}).`
               )}
             </div>
 
@@ -1309,16 +1333,50 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
     if (mode === 'client') {
       const nextErrs: Record<string, string> = {};
       let firstId = '';
+      if (isSelectedCountryBlocked) {
+        const blockedMsg = tx(
+          lang,
+          'Inscription non disponible pour ce pays',
+          'Bokomi ezali te mpo na ekolo oyo',
+          'Registration is not available for this country',
+          'Usajili haupatikani kwa nchi hii'
+        );
+        nextErrs.regPhone = blockedMsg;
+        setFieldErrors(nextErrs);
+        setErrorMsg(blockedMsg);
+        focusAndShakeField('reg-country');
+        return;
+      }
       if (!name.trim() || name.trim().length < 2) {
         nextErrs.regName = tx(lang, 'Veuillez saisir votre nom complet (min. 2 caractères).', 'Koma nkombo na yo mobimba (ba lettres min. 2).', 'Please enter your full name (min. 2 characters).', 'Tafadhali weka jina lako kamili (angalau herufi 2).');
         if (!firstId) firstId = 'reg-name';
       }
-      if (!phone.trim() || phone.replace(/\D/g, '').length < 8) {
-        nextErrs.regPhone = tx(lang, 'Veuillez saisir un numéro WhatsApp valide.', 'Koma nimero ya WhatsApp ya solo.', 'Please enter a valid WhatsApp number.', 'Tafadhali weka namba sahihi ya WhatsApp.');
+      const rawPhone = phone.trim();
+      const rawEmail = regEmail.trim().toLowerCase();
+      const hasPhoneInput = rawPhone.length > 0;
+      const hasEmailInput = rawEmail.length > 0;
+      const formattedPhone = hasPhoneInput ? buildInternationalWhatsappPhone(selectedCountry.dialCode, rawPhone) : '';
+
+      if (!hasPhoneInput && !hasEmailInput) {
+        const missingContactMsg = tx(
+          lang,
+          'Veuillez entrer votre téléphone ou votre e-mail',
+          'Koma nimero ya telefone to e-mail na yo',
+          'Please enter your phone number or email address',
+          'Tafadhali weka namba yako ya simu au barua pepe'
+        );
+        nextErrs.regPhone = missingContactMsg;
+        nextErrs.regEmail = missingContactMsg;
         if (!firstId) firstId = 'reg-phone';
-      } else if (!otpVerified) {
-        nextErrs.regOtp = tx(lang, 'Veuillez d’abord vérifier votre numéro WhatsApp avec le code à 6 chiffres.', 'Tala liboso nimero na yo ya WhatsApp na code ya ba chiffres 6.', 'Please verify your WhatsApp number first with the 6-digit code.', 'Tafadhali thibitisha kwanza namba yako ya WhatsApp kwa msimbo wa tarakimu 6.');
-        if (!firstId) firstId = otpSent ? 'reg-otp-input' : 'reg-phone';
+      } else {
+        if (hasPhoneInput && formattedPhone.replace(/\D/g, '').length < 8) {
+          nextErrs.regPhone = tx(lang, 'Veuillez saisir un numéro WhatsApp valide.', 'Koma nimero ya WhatsApp ya solo.', 'Please enter a valid WhatsApp number.', 'Tafadhali weka namba sahihi ya WhatsApp.');
+          if (!firstId) firstId = 'reg-phone';
+        }
+        if (hasEmailInput && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+          nextErrs.regEmail = tx(lang, 'Veuillez saisir une adresse e-mail valide.', 'Koma adresse e-mail ya solo.', 'Please enter a valid email address.', 'Tafadhali weka barua pepe sahihi.');
+          if (!firstId) firstId = 'reg-email';
+        }
       }
       if (
         (accountType === 'EXPERT' || accountType === 'VENDEUR' || accountType === 'FOURNISSEUR' || accountType === 'ENTREPRISE') &&
@@ -1349,11 +1407,12 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
       await runLocked('auth-submit', async () => {
         setLoading(true);
         try {
-          const res = await api.register({
-            accountChoice: accountType,
+          const res = await registerUserWithWhatsappThenFirestore({
             accountType,
             name: name.trim(),
-            phone: phone.trim(),
+            phone: formattedPhone || undefined,
+            email: rawEmail || undefined,
+            countryCode: hasPhoneInput ? selectedCountry.code : undefined,
             province,
             commune,
             quartier: quartier.trim() || undefined,
@@ -1361,8 +1420,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             parcelNumber: parcelNumber.trim() || undefined,
             avatarDataUrl: avatarDataUrl || undefined,
             secretCode: secretCode.trim(),
-            verificationToken: otpVerificationToken,
-            otpVerified: true,
+            otpVerified: false,
             conditionsAccepted: true,
             profession: regProfession.trim() || undefined,
             cvSummary: regCvSummary.trim() || undefined,
@@ -1384,7 +1442,9 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             id: res.user.id,
             matricule: res.user.matricule,
             name: res.user.name,
-            phone: res.user.phone,
+            phone: res.user.phone || undefined,
+            email: res.user.email || undefined,
+            countryCode: hasPhoneInput ? selectedCountry.code : undefined,
             role: res.user.role === 'ADMIN' ? 'ENTREPRISE' : res.user.role,
             accountCategory: res.provider?.accountCategory,
             province,
@@ -1393,8 +1453,8 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             avenue: avenue.trim() || undefined,
             parcelNumber: parcelNumber.trim() || undefined,
             profession: regProfession.trim() || regCvSummary.trim() || undefined,
-            whatsappVerified: otpVerified,
-          });
+            whatsappVerified: false,
+          }).catch(() => {});
 
           if (res.provider) {
             await publishProviderAndSubscriberOnline(
@@ -1413,7 +1473,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                 description: regCompanyDesc.trim() || res.provider.description,
               },
               { requireGoogleAuth: false, isPublicSignup: true }
-            );
+            ).catch(() => {});
           }
 
           if (accountType === 'VENDEUR') {
@@ -1422,25 +1482,25 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
               userId: res.user.id,
               matricule: res.user.matricule,
               name: name.trim(),
-              phone: phone.trim(),
+              phone: formattedPhone || undefined,
               shopName: name.trim(),
               specialty: regProfession.trim() || t.navMarket,
               commune,
               quartier: quartier.trim() || undefined,
               deliveryToday: true,
-            });
+            }).catch(() => {});
           } else if (accountType === 'FOURNISSEUR') {
             await saveFournisseurOnline({
               id: res.provider?.id || `fourn_${res.user.id}`,
               userId: res.user.id,
               matricule: res.user.matricule,
               name: name.trim(),
-              phone: phone.trim(),
+              phone: formattedPhone || undefined,
               companyName: name.trim(),
               supplyDomain: regProfession.trim() || 'Wholesale',
               commune,
               deliveryToday: true,
-            });
+            }).catch(() => {});
           } else if (accountType === 'ENTREPRISE') {
             const entMatricule = res.user.matricule?.startsWith('NAYO-ENT')
               ? res.user.matricule
@@ -1469,7 +1529,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                     : tx(lang, 'Prix à débattre', 'Ntalo ya kosolola', 'Price negotiable', 'Bei ya mazungumzo'),
               websiteUrl: regCompanyWebsite.trim() || undefined,
               logoDataUrl: avatarDataUrl || undefined,
-            });
+            }).catch(() => {});
           }
 
           const firestoreNotice = `${tx(lang, 'Enregistré dans Firestore', 'Ebombami na Firestore', 'Saved to Firestore', 'Imehifadhiwa Firestore')} - ${formatHeureCongo()}`;
@@ -1484,7 +1544,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
         } catch (err) {
           setErrorMsg(
             err instanceof Error
-              ? `Firestore: ${err.message}`
+              ? err.message
               : tx(lang, 'Erreur lors de l’inscription Firestore.', 'Libunga na bokomi na Firestore.', 'Error saving registration.', 'Hitilafu ya kusajili.')
           );
         } finally {
@@ -1497,23 +1557,16 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
     if (mode === 'login') {
       const nextErrs: Record<string, string> = {};
       let firstId = '';
-      if (loginMethod === 'code') {
-        if (!loginMatricule.trim()) {
-          nextErrs.loginMatricule = tx(lang, 'Entrez votre numéro WhatsApp ou Matricule NAYOpro.', 'Koma nimero ya WhatsApp to Matricule NAYOpro.', 'Enter your WhatsApp number or NAYOpro ID.', 'Weka namba yako ya WhatsApp au Kitambulisho cha NAYOpro.');
-          if (!firstId) firstId = 'login-matricule';
+      if (loginMethod === 'code' || loginMethod === 'password') {
+        const idVal = loginMethod === 'code' ? loginMatricule.trim() : loginPhone.trim();
+        const codeVal = loginMethod === 'code' ? loginSecretCode.trim() : (loginPassword.trim() || loginSecretCode.trim());
+        if (!idVal) {
+          nextErrs.loginMatricule = tx(lang, 'Entrez votre numéro WhatsApp, e-mail ou Matricule NAYOPRO.', 'Koma nimero ya WhatsApp, e-mail to Matricule NAYOPRO.', 'Enter your WhatsApp number, email or NAYOPRO ID.', 'Weka namba yako ya WhatsApp, barua pepe au Kitambulisho cha NAYOPRO.');
+          if (!firstId) firstId = loginMethod === 'code' ? 'login-matricule' : 'login-phone';
         }
-        if (!/^\d{4}$/.test(loginSecretCode.trim())) {
-          nextErrs.loginSecretCode = tx(lang, 'Votre Code Secret contient exactement 4 chiffres.', 'Code Secret na yo ezalaka na ba chiffres 4.', 'Your Secret Code contains exactly 4 digits.', 'Nambari yako ya Siri ina tarakimu 4 kamili.');
-          if (!firstId) firstId = 'login-secret-code';
-        }
-      } else {
-        if (!loginPhone.trim()) {
-          nextErrs.loginPhone = tx(lang, 'Entrez votre numéro Téléphone / WhatsApp.', 'Koma nimero ya Telefone / WhatsApp.', 'Enter your Phone / WhatsApp number.', 'Weka namba yako ya Simu / WhatsApp.');
-          if (!firstId) firstId = 'login-phone';
-        }
-        if (!loginPassword) {
-          nextErrs.loginPassword = tx(lang, 'Entrez votre mot de passe.', 'Koma mot de passe na yo.', 'Enter your password.', 'Weka nenosiri lako.');
-          if (!firstId) firstId = 'login-password';
+        if (!/^\d{4}$/.test(codeVal)) {
+          nextErrs.loginSecretCode = tx(lang, 'Votre Code Secret doit contenir exactement 4 chiffres.', 'Code Secret na yo ezalaka na ba chiffres 4.', 'Your Secret Code must contain exactly 4 digits.', 'Nambari yako ya Siri ina tarakimu 4 kamili.');
+          if (!firstId) firstId = loginMethod === 'code' ? 'login-secret-code' : 'login-password';
         }
       }
       if (firstId) {
@@ -1526,13 +1579,10 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
       await runLocked('auth-submit', async () => {
         setLoading(true);
         try {
-          if (loginMethod === 'code') {
-            const res = await api.codeLogin(loginMatricule.trim(), loginSecretCode.trim());
-            onAuthenticated(res.token, res.user, res.provider, false);
-          } else {
-            const res = await api.login(loginPhone.trim(), loginPassword);
-            onAuthenticated(res.token, res.user, res.provider, false);
-          }
+          const idVal = loginMethod === 'code' ? loginMatricule.trim() : loginPhone.trim();
+          const codeVal = loginMethod === 'code' ? loginSecretCode.trim() : (loginPassword.trim() || loginSecretCode.trim());
+          const res = await loginUserWithWhatsappAndSecretCode(idVal, codeVal);
+          onAuthenticated(res.token, res.user, res.provider, false);
         } catch (err) {
           setErrorMsg(
             err instanceof Error
@@ -1558,7 +1608,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
           nextErrs.adminResetConfirm = tx(lang, 'Les deux mots de passe ne correspondent pas.', 'Ba mots de passe mibale ekokani te.', 'Passwords do not match.', 'Nenosiri hazilingani.');
           if (!firstId) firstId = 'admin-reset-confirm';
         }
-      } else {
+      } else if (!admin2faChallengeId) {
         if (!adminEmail.trim()) {
           nextErrs.adminEmail = tx(lang, 'Entrez votre Email Admin du Fondateur.', 'Koma Email Admin ya Fondateur.', 'Enter your Founder Admin Email.', 'Weka Barua pepe ya Msimamizi Mwanzilishi.');
           if (!firstId) firstId = 'admin-email';
@@ -1595,23 +1645,52 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
               focusAndShakeField('admin-2fa-code');
               return;
             }
-            const res = await api.adminVerify2fa(cleanCode, admin2faChallengeId || undefined);
-            setAdmin2faChallengeId(null);
-            setAdmin2faCode('');
-            setAdmin2faHint(null);
-            if (res.token && res.user) {
-              onAuthenticated(res.token, res.user, null, false);
+            if (!admin2faChallengeToken || (admin2faExpiresAt && Date.now() > admin2faExpiresAt)) {
+              setAdmin2faChallengeId(null);
+              setAdmin2faChallengeToken(null);
+              setAdmin2faExpiresAt(null);
+              setAdmin2faCode('');
+              setAdmin2faHint(null);
+              setErrorMsg('Session de vérification 2FA expirée. Veuillez recommencer.');
+              return;
+            }
+            const currentChallengeId = admin2faChallengeId;
+            const currentChallengeToken = admin2faChallengeToken;
+            try {
+              const res = await api.adminVerify2fa(cleanCode, currentChallengeId, currentChallengeToken);
+              setAdmin2faChallengeId(null);
+              setAdmin2faChallengeToken(null);
+              setAdmin2faExpiresAt(null);
+              setAdmin2faCode('');
+              setAdmin2faHint(null);
+              if (res.token && res.user) {
+                onAuthenticated(res.token, res.user, null, false);
+              }
+            } catch (verifyErr) {
+              const msg = verifyErr instanceof Error ? verifyErr.message : 'Vérification 2FA refusée.';
+              if (/expir|annul|recommencer|inactif|active/i.test(msg)) {
+                setAdmin2faChallengeId(null);
+                setAdmin2faChallengeToken(null);
+                setAdmin2faExpiresAt(null);
+                setAdmin2faCode('');
+                setAdmin2faHint(null);
+              }
+              throw verifyErr;
             }
           } else {
             const res = await api.adminLogin(adminEmail, adminPassword, adminPin);
-            if (res.requires2fa && res.challengeId) {
+            if (res.requires2fa) {
+              if (!res.challengeId || !res.challengeToken) {
+                setErrorMsg(tx(lang, 'Réponse 2FA invalide.', 'Eyano ya 2FA ezali malamu te.', 'Invalid 2FA response.', 'Jibu la 2FA si sahihi.'));
+                return;
+              }
               setAdmin2faChallengeId(res.challengeId);
+              setAdmin2faChallengeToken(res.challengeToken);
+              setAdmin2faExpiresAt(Date.now() + Math.max(60, res.expiresInSec || 300) * 1000);
               setAdmin2faMaskedEmail(res.maskedEmail || adminEmail);
               setAdmin2faCode('');
               setAdmin2faHint(
-                !res.emailSent && res.devCodePreview
-                  ? `Aperçu (SMTP non configuré) — Code 2FA : ${res.devCodePreview}`
-                  : res.message || `Code 2FA à 6 chiffres envoyé à ${res.maskedEmail || 'votre email Fondateur'}.`
+                res.message || `Code 2FA à 6 chiffres envoyé à ${res.maskedEmail || 'votre email Fondateur'}.`
               );
               setErrorMsg(null);
             } else if (res.token && res.user) {
@@ -1742,12 +1821,12 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
   if (registrationKeysBanner) {
     const welcomeText =
       lang === 'ln'
-        ? `Mbote ${registrationKeysBanner.user.name} ! Kombo na yo na NAYOpro (${registrationKeysBanner.matricule}) ekomami malamu na RDC mobimba. Code secret na yo : ${registrationKeysBanner.secretCode}.`
+        ? `Mbote ${registrationKeysBanner.user.name} ! Kombo na yo na NAYOPRO (${registrationKeysBanner.matricule}) ekomami malamu na RDC mobimba. Code secret na yo : ${registrationKeysBanner.secretCode}.`
         : lang === 'sw'
-          ? `Habari ${registrationKeysBanner.user.name} ! Akaunti yako ya NAYOpro (${registrationKeysBanner.matricule}) iko tayari kote DRC. Namba yako ya siri : ${registrationKeysBanner.secretCode}.`
+          ? `Habari ${registrationKeysBanner.user.name} ! Akaunti yako ya NAYOPRO (${registrationKeysBanner.matricule}) iko tayari kote DRC. Namba yako ya siri : ${registrationKeysBanner.secretCode}.`
           : lang === 'en'
-            ? `Welcome ${registrationKeysBanner.user.name}! Your NAYOpro account (${registrationKeysBanner.matricule}) is ready across DRC. Secret code: ${registrationKeysBanner.secretCode}.`
-            : `Mbote ${registrationKeysBanner.user.name} ! Ton compte NAYOpro (${registrationKeysBanner.matricule}) est prêt dans toute la RDC. Code secret : ${registrationKeysBanner.secretCode}.`;
+            ? `Welcome ${registrationKeysBanner.user.name}! Your NAYOPRO account (${registrationKeysBanner.matricule}) is ready across DRC. Secret code: ${registrationKeysBanner.secretCode}.`
+            : `Mbote ${registrationKeysBanner.user.name} ! Ton compte NAYOPRO (${registrationKeysBanner.matricule}) est prêt dans toute la RDC. Code secret : ${registrationKeysBanner.secretCode}.`;
     return (
       <div className="min-h-[80vh] flex items-center justify-center px-4 py-8 bg-[#F5F7FB]">
         <div className="w-full max-w-md bg-[#071A3E] text-white rounded-3xl p-6 sm:p-8 space-y-5 shadow-2xl border border-[#00C2A8]">
@@ -1756,23 +1835,38 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
           </div>
           <div className="space-y-2">
             <h1 className="font-display font-extrabold text-xl">
-              {tx(lang, 'Inscription réussie sur NAYOpro !', 'Bozali na compte na NAYOpro !', 'Registration successful on NAYOpro!', 'Usajili umefanikiwa kwenye NAYOpro!')}
+              {tx(lang, 'Inscription réussie sur NAYOPRO !', 'Bozali na compte na NAYOPRO !', 'Registration successful on NAYOPRO!', 'Usajili umefanikiwa kwenye NAYOPRO!')}
             </h1>
             {registrationKeysBanner.firestoreNotice && (
               <p className="inline-block px-3 py-1 rounded-xl bg-emerald-500/20 text-[#00C2A8] text-xs font-extrabold">
                 {registrationKeysBanner.firestoreNotice}
               </p>
             )}
-            <p className="inline-block px-3 py-1 rounded-xl bg-[#FFC107] text-[#071A3E] text-[11px] font-extrabold">
-              {tx(
-                lang,
-                'Inscription gratuite - Abonnement payant à partir de Janvier · Statut : Compte Gratuit - En attente Janvier',
-                'Bokomi ofele - Abonnement ya kofuta ekobanda na Janvier · Compte Ofele - Kozela Janvier',
-                'Free registration - Paid subscription starts in January · Status: Free Account - Pending January'
-              )}
-            </p>
+            {globalMessage?.enabled !== false && (
+              <p className="inline-block px-3 py-1 rounded-xl bg-[#FFC107] text-[#071A3E] text-[11px] font-extrabold">
+                {globalMessage?.subtitle
+                  ? `${globalMessage.subtitle} · ${globalMessage.title || 'Statut : Compte Gratuit'}`
+                  : tx(
+                      lang,
+                      'Inscription gratuite - Abonnement payant à partir de Janvier · Statut : Compte Gratuit - En attente Janvier',
+                      'Bokomi ofele - Abonnement ya kofuta ekobanda na Janvier · Compte Ofele - Kozela Janvier',
+                      'Free registration - Paid subscription starts in January · Status: Free Account - Pending January'
+                    )}
+              </p>
+            )}
+            {registrationKeysBanner.user.phone && registrationKeysBanner.user.whatsappVerified === false && (
+              <p className="inline-block px-3 py-1 rounded-xl bg-white/10 text-amber-200 text-[11px] font-bold">
+                {tx(
+                  lang,
+                  'Numéro WhatsApp non vérifié',
+                  'Nimero ya WhatsApp etalami te',
+                  'WhatsApp number not verified',
+                  'Namba ya WhatsApp haijathibitishwa'
+                )}
+              </p>
+            )}
             <p className="text-xs text-slate-300 leading-relaxed">
-              {tx(lang, 'Conservez précieusement ces 2 clés pour entrer rapidement sur NAYOpro à tout moment :', 'Bomba malonga bafungola 2 oyo mpo na kokota noki na NAYOpro ntango nyonso :', 'Keep these 2 keys safe to sign in quickly to NAYOpro anytime:', 'Hifadhi funguo hizi 2 kwa usalama ili kuingia NAYOpro haraka muda wowote:')}
+              {tx(lang, 'Conservez précieusement ces 2 clés pour entrer rapidement sur NAYOPRO à tout moment :', 'Bomba malonga bafungola 2 oyo mpo na kokota noki na NAYOPRO ntango nyonso :', 'Keep these 2 keys safe to sign in quickly to NAYOPRO anytime:', 'Hifadhi funguo hizi 2 kwa usalama ili kuingia NAYOPRO haraka muda wowote:')}
             </p>
           </div>
           <div className="rounded-2xl bg-white/10 border border-white/15 p-4 space-y-3">
@@ -1792,21 +1886,31 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
               {tx(lang, 'Garde-les, ce sont tes 2 clés.', 'Bomba yango, ezali bafungola na yo 2.', 'Save them, these are your 2 keys.', 'Zihifadhi, hizi ndizo funguo zako 2.')}
             </p>
           </div>
-          <div className="rounded-2xl bg-[#04112B] border border-[#00C2A8]/30 p-3.5 text-xs text-slate-200 space-y-2.5">
-            <p className="font-extrabold text-[#00C2A8]">
-              {tx(lang, 'Message de bienvenue WhatsApp :', 'Nsango ya boyei malamu na WhatsApp :', 'WhatsApp Welcome Message:', 'Ujumbe wa Karibu wa WhatsApp:')}
-            </p>
-            <p>{welcomeText}</p>
-            <a
-              href={buildWhatsAppLink(welcomeText, registrationKeysBanner.user.phone)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="w-full min-h-[42px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#071A3E] text-xs font-extrabold inline-flex items-center justify-center gap-2"
-            >
-              <MessageCircle className="w-4 h-4" />
-              <span>{tx(lang, 'Recevoir mon message de bienvenue sur WhatsApp', 'Zwa nsango na ngai na WhatsApp', 'Receive my welcome message on WhatsApp', 'Pokea ujumbe wangu wa karibu kwenye WhatsApp')}</span>
-            </a>
-          </div>
+          {registrationKeysBanner.user.phone ? (
+            <div className="rounded-2xl bg-[#04112B] border border-[#00C2A8]/30 p-3.5 text-xs text-slate-200 space-y-2.5">
+              <p className="font-extrabold text-[#00C2A8]">
+                {tx(lang, 'Message de bienvenue WhatsApp :', 'Nsango ya boyei malamu na WhatsApp :', 'WhatsApp Welcome Message:', 'Ujumbe wa Karibu wa WhatsApp:')}
+              </p>
+              <p>{welcomeText}</p>
+              <a
+                href={buildWhatsAppLink(welcomeText, registrationKeysBanner.user.phone)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full min-h-[42px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#071A3E] text-xs font-extrabold inline-flex items-center justify-center gap-2"
+              >
+                <MessageCircle className="w-4 h-4" />
+                <span>{tx(lang, 'Recevoir mon message de bienvenue sur WhatsApp', 'Zwa nsango na ngai na WhatsApp', 'Receive my welcome message on WhatsApp', 'Pokea ujumbe wangu wa karibu kwenye WhatsApp')}</span>
+              </a>
+            </div>
+          ) : registrationKeysBanner.user.email ? (
+            <div className="rounded-2xl bg-[#04112B] border border-[#00C2A8]/30 p-3.5 text-xs text-slate-200 space-y-1.5">
+              <p className="font-extrabold text-[#00C2A8]">
+                {tx(lang, 'E-mail enregistré :', 'E-mail ekomami :', 'Registered email:', 'Barua pepe iliyosajiliwa:')}
+              </p>
+              <p className="font-mono-num text-white">{registrationKeysBanner.user.email}</p>
+              <p>{welcomeText}</p>
+            </div>
+          ) : null}
           <button
             type="button"
             onClick={() => {
@@ -1816,7 +1920,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             }}
             className="w-full min-h-[48px] rounded-xl bg-[#00C2A8] text-[#071A3E] text-sm font-extrabold hover:bg-[#00d4b7]"
           >
-            {tx(lang, 'Entrer dans NAYOpro maintenant', 'Kota na NAYOpro sikoyo', 'Enter NAYOpro now', 'Ingia NAYOpro sasa')}
+            {tx(lang, 'Entrer dans NAYOPRO maintenant', 'Kota na NAYOPRO sikoyo', 'Enter NAYOPRO now', 'Ingia NAYOPRO sasa')}
           </button>
         </div>
       </div>
@@ -1832,12 +1936,12 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
           onDoubleClick={() => setAdminFormUnlocked(true)}
           onClick={() => handleSecretLogoTap()}
           className="w-14 h-14 rounded-2xl border border-white/15 flex items-center justify-center text-white/60 hover:text-white focus:outline-none"
-          aria-label={tx(lang, 'Sécurité NAYOpro', 'Bokengi NAYOpro', 'NAYOpro Security', 'Usalama wa NAYOpro')}
+          aria-label={tx(lang, 'Sécurité NAYOPRO', 'Bokengi NAYOPRO', 'NAYOPRO Security', 'Usalama wa NAYOPRO')}
         >
           <ShieldCheck className="w-7 h-7" />
         </button>
         <h1 className="font-display font-extrabold text-2xl sm:text-3xl tracking-wider uppercase text-white">
-          {tx(lang, 'ACCÈS INTERDIT - NAYOpro', 'KOKOTA EPEKISAMI - NAYOpro', 'ACCESS FORBIDDEN - NAYOpro', 'UFIKIAJI UMEZUIWA - NAYOpro')}
+          {tx(lang, 'ACCÈS INTERDIT - NAYOPRO', 'KOKOTA EPEKISAMI - NAYOPRO', 'ACCESS FORBIDDEN - NAYOPRO', 'UFIKIAJI UMEZUIWA - NAYOPRO')}
         </h1>
         <button
           type="button"
@@ -1868,12 +1972,12 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             type="button"
             onClick={handleSecretLogoTap}
             className="inline-flex justify-center focus:outline-none select-none"
-            aria-label="Logo NAYOpro"
+            aria-label="Logo NAYOPRO"
           >
             <NayoLogo />
           </button>
           <p className="font-display font-bold text-base text-[#0A2A5E]">
-            {tx(lang, 'Bienvenue sur NAYOpro · Toute la RDC', 'Boyei malamu na NAYOpro · RDC mobimba', 'Welcome to NAYOpro · All DRC', 'Karibu NAYOpro · DRC nzima')}
+            {tx(lang, 'Bienvenue sur NAYOPRO · Toute la RDC', 'Boyei malamu na NAYOPRO · RDC mobimba', 'Welcome to NAYOPRO · All DRC', 'Karibu NAYOPRO · DRC nzima')}
           </p>
         </div>
 
@@ -1882,7 +1986,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             <div className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h1 className="font-display font-extrabold text-lg sm:text-xl text-[#0A2A5E]">
-                  {tx(lang, 'DEVENIR PARTENAIRE SUR NAYOpro', 'KOMA PARTENAIRE NA NAYOpro', 'BECOME A PARTNER ON NAYOpro', 'KUWA MSHIRIKA KWENYE NAYOpro')}
+                  {tx(lang, 'DEVENIR PARTENAIRE SUR NAYOPRO', 'KOMA PARTENAIRE NA NAYOPRO', 'BECOME A PARTNER ON NAYOPRO', 'KUWA MSHIRIKA KWENYE NAYOPRO')}
                 </h1>
                 <button
                   type="button"
@@ -1909,7 +2013,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                     {tx(lang, 'Devenir Vendeur', 'Koma Motekisi', 'Become a Seller', 'Kuwa Muuzaji')}
                   </div>
                   <p className="text-xs text-slate-600">
-                    {tx(lang, 'Vendez vos produits, matériaux et équipements directement dans le Marché NAYOpro.', 'Teka biloko mpe bisaleli na yo mbala moko na Zando ya NAYOpro.', 'Sell your products, materials and equipment directly on NAYOpro Market.', 'Uza bidhaa na vifaa vyako moja kwa moja kwenye Soko la NAYOpro.')}
+                    {tx(lang, 'Vendez vos produits, matériaux et équipements directement dans le Marché NAYOPRO.', 'Teka biloko mpe bisaleli na yo mbala moko na Zando ya NAYOPRO.', 'Sell your products, materials and equipment directly on NAYOPRO Market.', 'Uza bidhaa na vifaa vyako moja kwa moja kwenye Soko la NAYOPRO.')}
                   </p>
                 </button>
                 <button
@@ -1937,7 +2041,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
               <h1 className="font-display font-extrabold text-lg sm:text-xl text-[#0A2A5E]">
                 {accountType === 'ENTREPRISE'
                   ? tx(lang, 'INSCRIRE MON ENTREPRISE (NAYO-ENT)', 'KOMISA ENTREPRISE NA NGAI (NAYO-ENT)', 'REGISTER MY COMPANY (NAYO-ENT)', 'SAJILI KAMPUNI YANGU (NAYO-ENT)')
-                  : tx(lang, 'INSCRIPTION UTILISATEUR NAYOpro', 'BOKOMI YA MOSALELI NAYOpro', 'NAYOpro USER SIGN UP', 'USAJILI WA MTUMIAJI NAYOpro')}
+                  : tx(lang, 'INSCRIPTION UTILISATEUR NAYOPRO', 'BOKOMI YA MOSALELI NAYOPRO', 'NAYOPRO USER SIGN UP', 'USAJILI WA MTUMIAJI NAYOPRO')}
               </h1>
               <button
                 type="button"
@@ -1947,7 +2051,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                 }}
                 className="text-xs font-extrabold text-[#00C2A8] hover:underline whitespace-nowrap"
               >
-                {tx(lang, 'ENTRER AVEC MON CODE NAYOpro', 'KOTA NA CODE NA NGAI YA NAYOpro', 'SIGN IN WITH MY NAYOpro CODE', 'INGIA NA MSIMBO WANGU WA NAYOpro')}
+                {tx(lang, 'ENTRER AVEC MON CODE NAYOPRO', 'KOTA NA CODE NA NGAI YA NAYOPRO', 'SIGN IN WITH MY NAYOPRO CODE', 'INGIA NA MSIMBO WANGU WA NAYOPRO')}
               </button>
             </div>
           )}
@@ -1956,7 +2060,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h1 className="font-display font-extrabold text-lg text-[#0A2A5E] flex items-center gap-2">
                 <KeyRound className="w-5 h-5 text-[#00C2A8]" />
-                {tx(lang, 'ENTRER AVEC MON CODE NAYOpro', 'KOTA NA CODE NA NGAI YA NAYOpro', 'SIGN IN WITH MY NAYOpro CODE', 'INGIA NA MSIMBO WANGU WA NAYOpro')}
+                {tx(lang, 'ENTRER AVEC MON CODE NAYOPRO', 'KOTA NA CODE NA NGAI YA NAYOPRO', 'SIGN IN WITH MY NAYOPRO CODE', 'INGIA NA MSIMBO WANGU WA NAYOPRO')}
               </h1>
               <button
                 type="button"
@@ -1976,8 +2080,8 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
               <h1 className="font-display font-extrabold text-lg text-[#0A2A5E] flex items-center gap-2">
                 <ShieldCheck className="w-5 h-5 text-[#00C2A8]" />
                 {initialAdminResetToken
-                  ? tx(lang, 'Nouveau Mot de Passe Administrateur NAYOpro', 'Mot de Passe ya Sika ya Mokambi NAYOpro', 'New NAYOpro Admin Password', 'Nenosiri Jipya la Msimamizi wa NAYOpro')
-                  : tx(lang, 'COMPTE ADMINISTRATEUR NAYOpro', 'COMPTE YA MOKAMBI NAYOpro', 'NAYOpro ADMINISTRATOR ACCOUNT', 'AKAUNTI YA MSIMAMIZI NAYOpro')}
+                  ? tx(lang, 'Nouveau Mot de Passe Administrateur NAYOPRO', 'Mot de Passe ya Sika ya Mokambi NAYOPRO', 'New NAYOPRO Admin Password', 'Nenosiri Jipya la Msimamizi wa NAYOPRO')
+                  : tx(lang, 'COMPTE ADMINISTRATEUR NAYOPRO', 'COMPTE YA MOKAMBI NAYOPRO', 'NAYOPRO ADMINISTRATOR ACCOUNT', 'AKAUNTI YA MSIMAMIZI NAYOPRO')}
               </h1>
               <button
                 type="button"
@@ -2007,19 +2111,21 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
           <form noValidate onSubmit={handleAuthSubmit} className="space-y-4">
             {mode === 'client' && (
               <>
-                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs font-extrabold text-amber-950 flex flex-wrap items-center justify-between gap-2">
-                  <span>
-                    {tx(
-                      lang,
-                      'Inscription gratuite - Abonnement payant à partir de Janvier',
-                      'Bokomi ofele - Abonnement ya kofuta ekobanda na Janvier',
-                      'Free registration - Paid subscription starts in January'
-                    )}
-                  </span>
-                  <span className="text-[11px] font-bold text-[#071A3E]">
-                    {tx(lang, 'Paiement en Francs Congolais uniquement.', 'Lifuti na Franc Congolais kaka.', 'Congolese Francs only.')}
-                  </span>
-                </div>
+                {globalMessage?.enabled !== false && (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs font-extrabold text-amber-950 flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      {globalMessage?.subtitle || tx(
+                        lang,
+                        'Inscription gratuite - Abonnement payant à partir de Janvier',
+                        'Bokomi ofele - Abonnement ya kofuta ekobanda na Janvier',
+                        'Free registration - Paid subscription starts in January'
+                      )}
+                    </span>
+                    <span className="text-[11px] font-bold text-[#071A3E]">
+                      {tx(lang, 'Paiement en Francs Congolais uniquement.', 'Lifuti na Franc Congolais kaka.', 'Congolese Francs only.')}
+                    </span>
+                  </div>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -2065,87 +2171,113 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                   </div>
                 </div>
 
-                {/* WhatsApp + Vérification OTP 6 chiffres (1 WhatsApp = 1 compte) */}
-                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
-                  <label className="block text-xs font-semibold text-slate-700">
-                    {tx(lang, 'Numéro WhatsApp * (1 WhatsApp = 1 compte)', 'Nimero ya WhatsApp * (1 WhatsApp = 1 compte)', 'WhatsApp Number * (1 WhatsApp = 1 account)', 'Namba ya WhatsApp * (WhatsApp 1 = akaunti 1)')}
-                  </label>
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <input
-                      id="reg-phone"
-                      type="tel"
-                      required
-                      value={phone}
-                      onChange={(e) => {
-                        setPhone(e.target.value);
-                        setOtpVerified(false);
-                        if (fieldErrors.regPhone) setFieldErrors((prev) => ({ ...prev, regPhone: '' }));
-                      }}
-                      placeholder="+243 812 345 678"
-                      className={fieldErrorClass(Boolean(fieldErrors.regPhone), 'flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-mono-num')}
-                    />
-                    <button
-                      type="button"
-                      disabled={otpLoading || isLocked('auth-otp-send')}
-                      onClick={() => void handleSendRegisterOtp()}
-                      className={`px-3.5 py-2.5 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 disabled:opacity-60 ${
-                        otpVerified
-                          ? 'bg-[#00C2A8] text-[#071A3E]'
-                          : 'bg-[#071A3E] text-white hover:bg-[#0A2A5E]'
-                      }`}
-                    >
-                      <BusyLabel
-                        busy={otpLoading || isLocked('auth-otp-send')}
-                        label={
-                          otpVerified
-                            ? tx(lang, 'WhatsApp vérifié ✓', 'WhatsApp etalami ✓', 'WhatsApp verified ✓', 'WhatsApp imethibitishwa ✓')
-                            : otpSent
-                              ? tx(lang, 'Renvoyer code', 'Tinda code lisusu', 'Resend code', 'Tuma msimbo tena')
-                              : tx(lang, 'Vérifier WhatsApp', 'Tala WhatsApp', 'Verify WhatsApp', 'Thibitisha WhatsApp')
-                        }
-                        loadingText={tx(lang, 'Envoi...', 'Ezali kotinda...', 'Sending...', 'Inatuma...')}
-                      />
-                    </button>
-                  </div>
-                  <FieldErrorText message={fieldErrors.regPhone} />
 
-                  {otpSent && !otpVerified && (
-                    <div className="space-y-2 pt-1">
-                      {otpSandboxHint && (
-                        <p className="text-[11px] font-bold text-[#0A2A5E] bg-[#00C2A8]/15 px-3 py-2 rounded-xl font-mono-num">
-                          {otpSandboxHint}
-                        </p>
-                      )}
-                      <div className="flex gap-2">
-                        <input
-                          id="reg-otp-input"
-                          type="text"
-                          inputMode="numeric"
-                          maxLength={6}
-                          value={otpInput}
-                          onChange={(e) => {
-                            setOtpInput(e.target.value.replace(/\D/g, ''));
-                            if (fieldErrors.regOtp) setFieldErrors((prev) => ({ ...prev, regOtp: '' }));
-                          }}
-                          placeholder={tx(lang, 'Code à 6 chiffres', 'Code ya ba chiffres 6', '6-digit code', 'Msimbo wa tarakimu 6')}
-                          className={fieldErrorClass(Boolean(fieldErrors.regOtp), 'flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-mono-num tracking-widest')}
-                        />
-                        <button
-                          type="button"
-                          disabled={otpLoading || isLocked('auth-otp-verify')}
-                          onClick={() => void handleVerifyRegisterOtp()}
-                          className="px-4 py-2 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-extrabold disabled:opacity-60"
-                        >
-                          <BusyLabel
-                            busy={otpLoading || isLocked('auth-otp-verify')}
-                            label={tx(lang, 'Valider Code', 'Ndima Code', 'Verify Code', 'Thibitisha Msimbo')}
-                            loadingText={tx(lang, 'Vérification...', 'Ezali kotala...', 'Verifying...', 'Inathibitisha...')}
-                          />
-                        </button>
-                      </div>
+
+                {/* WhatsApp / Téléphone (facultatif si e-mail rempli) + Pays du Monde */}
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+                  <label htmlFor="reg-phone" className="block text-xs font-semibold text-slate-700">
+                    {tx(
+                      lang,
+                      'Numéro WhatsApp / Téléphone (facultatif si e-mail rempli)',
+                      'Nimero ya WhatsApp / Telefone (soki okomi e-mail esengeli te)',
+                      'WhatsApp / Phone Number (optional if email is filled)',
+                      'Namba ya WhatsApp / Simu (si lazima kama barua pepe imejazwa)'
+                    )}
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                    <div className="sm:col-span-5">
+                      <select
+                        id="reg-country"
+                        aria-label="Pays et indicatif téléphonique"
+                        value={selectedCountryCode}
+                        onChange={(e) => {
+                          setSelectedCountryCode(e.target.value);
+                          if (fieldErrors.regPhone) setFieldErrors((prev) => ({ ...prev, regPhone: '' }));
+                          setErrorMsg(null);
+                        }}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-semibold text-[#071A3E]"
+                      >
+                        {WORLD_COUNTRIES.map((country) => {
+                          const isBlocked = blockedCountryCodes.includes(country.code);
+                          return (
+                            <option key={country.code} value={country.code}>
+                              {country.flag} {country.name} ({country.dialCode}){isBlocked ? ' — Indisponible' : ''}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+                    <div className="sm:col-span-7 flex items-center gap-2">
+                      <span className="px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-100 text-xs font-mono-num font-extrabold text-[#071A3E] shrink-0">
+                        {selectedCountry.dialCode}
+                      </span>
+                      <input
+                        id="reg-phone"
+                        type="tel"
+                        disabled={isSelectedCountryBlocked}
+                        value={phone}
+                        onChange={(e) => {
+                          setPhone(e.target.value);
+                          if (fieldErrors.regPhone || fieldErrors.regEmail) {
+                            setFieldErrors((prev) => ({ ...prev, regPhone: '', regEmail: '' }));
+                          }
+                        }}
+                        placeholder="812 345 678"
+                        className={fieldErrorClass(Boolean(fieldErrors.regPhone), 'flex-1 min-w-0 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-mono-num disabled:bg-slate-100 disabled:text-slate-400')}
+                      />
+                    </div>
+                  </div>
+                  {isSelectedCountryBlocked && (
+                    <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs font-extrabold text-red-700 flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                      <span>
+                        {tx(
+                          lang,
+                          'Inscription non disponible pour ce pays',
+                          'Bokomi ezali te mpo na ekolo oyo',
+                          'Registration is not available for this country',
+                          'Usajili haupatikani kwa nchi hii'
+                        )}
+                      </span>
                     </div>
                   )}
-                  <FieldErrorText message={fieldErrors.regOtp} />
+                  <FieldErrorText message={fieldErrors.regPhone} />
+                </div>
+
+                {/* Adresse e-mail (facultatif si téléphone rempli) */}
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                  <label htmlFor="reg-email" className="block text-xs font-semibold text-slate-700">
+                    {tx(
+                      lang,
+                      'Adresse e-mail (facultatif si téléphone rempli)',
+                      'Adresse e-mail (soki okomi telefone esengeli te)',
+                      'Email address (optional if phone is filled)',
+                      'Barua pepe (si lazima kama simu imejazwa)'
+                    )}
+                  </label>
+                  <input
+                    id="reg-email"
+                    type="email"
+                    value={regEmail}
+                    onChange={(e) => {
+                      setRegEmail(e.target.value);
+                      if (fieldErrors.regEmail || fieldErrors.regPhone) {
+                        setFieldErrors((prev) => ({ ...prev, regEmail: '', regPhone: '' }));
+                      }
+                    }}
+                    placeholder="exemple@email.com"
+                    className={fieldErrorClass(Boolean(fieldErrors.regEmail), 'w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm')}
+                  />
+                  <p className="text-[11px] text-slate-500">
+                    {tx(
+                      lang,
+                      'Remplissez au moins un des deux : Téléphone OU E-mail (1 compte par contact).',
+                      'Koma ata moko na kati ya mibale : Telefone TO E-mail.',
+                      'Fill in at least one: Phone OR Email (1 account per contact).',
+                      'Jaza angalau moja kati ya hizi mbili: Simu AU Barua pepe.'
+                    )}
+                  </p>
+                  <FieldErrorText message={fieldErrors.regEmail} />
                 </div>
 
                 <DrcLocationFields
@@ -2449,12 +2581,12 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
 
                 <button
                   type="submit"
-                  disabled={loading || isLocked('auth-submit')}
+                  disabled={loading || isLocked('auth-submit') || isSelectedCountryBlocked}
                   className="w-full min-h-[48px] rounded-xl bg-[#00C2A8] text-[#071A3E] text-sm font-extrabold hover:bg-[#00d4b7] transition-colors disabled:opacity-60"
                 >
                   <BusyLabel
                     busy={loading || isLocked('auth-submit')}
-                    label={tx(lang, 'INSCRIPTION UTILISATEUR NAYOpro', 'BOKOMI YA MOSALELI NAYOpro', 'CREATE MY NAYOpro ACCOUNT', 'UNDA AKAUNTI YA NAYOpro')}
+                    label={tx(lang, 'INSCRIPTION UTILISATEUR NAYOPRO', 'BOKOMI YA MOSALELI NAYOPRO', 'CREATE MY NAYOPRO ACCOUNT', 'UNDA AKAUNTI YA NAYOPRO')}
                     loadingText={tx(lang, 'Création du compte...', 'Ezali kosala compte...', 'Creating account...', 'Inaunda akaunti...')}
                   />
                 </button>
@@ -2480,7 +2612,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                       loginMethod === 'password' ? 'bg-white text-[#071A3E] shadow-sm' : 'text-slate-600'
                     }`}
                   >
-                    {tx(lang, 'Téléphone + Mot de passe', 'Telefone + Mot de passe', 'Phone + Password', 'Simu + Neno la siri')}
+                    {tx(lang, 'Téléphone + Code Secret (4 chiffres)', 'Telefone + Code Secret (ba chiffres 4)', 'Phone + 4-digit Secret Code', 'Simu + Nambari ya Siri (tarakimu 4)')}
                   </button>
                 </div>
 
@@ -2488,7 +2620,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                   <>
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        {tx(lang, 'Numéro WhatsApp ou Matricule NAYOpro *', 'Nimero ya WhatsApp to Matricule NAYOpro *', 'WhatsApp Number or NAYOpro ID *', 'Nambari ya WhatsApp au Kitambulisho NAYOpro *')}
+                        {tx(lang, 'Numéro WhatsApp, E-mail ou Matricule NAYOPRO *', 'Nimero ya WhatsApp, E-mail to Matricule NAYOPRO *', 'WhatsApp Number, Email or NAYOPRO ID *', 'Nambari ya WhatsApp, Barua pepe au Kitambulisho NAYOPRO *')}
                       </label>
                       <input
                         id="login-matricule"
@@ -2499,7 +2631,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                           setLoginMatricule(e.target.value);
                           if (fieldErrors.loginMatricule) setFieldErrors((prev) => ({ ...prev, loginMatricule: '' }));
                         }}
-                        placeholder={tx(lang, '+243 812 345 678 ou NAYO-CL-0001', '+243 812 345 678 to NAYO-CL-0001', '+243 812 345 678 or NAYO-CL-0001', '+243 812 345 678 au NAYO-CL-0001')}
+                        placeholder={tx(lang, '+243 812 345 678, exemple@email.com ou NAYO-CL-0001', '+243 812 345 678, exemple@email.com to NAYO-CL-0001', '+243 812 345 678, example@email.com or NAYO-CL-0001', '+243 812 345 678, mfano@email.com au NAYO-CL-0001')}
                         className={fieldErrorClass(Boolean(fieldErrors.loginMatricule), 'w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono-num')}
                       />
                       <FieldErrorText message={fieldErrors.loginMatricule} />
@@ -2557,20 +2689,22 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        {tx(lang, 'Mot de passe *', 'Mot de passe *', 'Password *', 'Neno la siri *')}
+                        {tx(lang, 'Code Secret (4 chiffres) *', 'Code ya sekele (4 chiffres) *', 'Secret Code (4 digits) *', 'Neno la siri (tarakimu 4) *')}
                       </label>
                       <div className="relative">
                         <input
                           id="login-password"
                           type={showLoginPassword ? 'text' : 'password'}
+                          inputMode="numeric"
                           required
+                          maxLength={4}
                           value={loginPassword}
                           onChange={(e) => {
-                            setLoginPassword(e.target.value);
+                            setLoginPassword(e.target.value.replace(/\D/g, '').slice(0, 4));
                             if (fieldErrors.loginPassword) setFieldErrors((prev) => ({ ...prev, loginPassword: '' }));
                           }}
-                          placeholder={tx(lang, 'Votre mot de passe', 'Mot de passe na yo', 'Your password', 'Neno lako la siri')}
-                          className={fieldErrorClass(Boolean(fieldErrors.loginPassword), 'w-full rounded-xl border border-slate-300 pl-3.5 pr-11 py-2.5 text-sm')}
+                          placeholder="4 chiffres"
+                          className={fieldErrorClass(Boolean(fieldErrors.loginPassword), 'w-full rounded-xl border border-slate-300 pl-3.5 pr-11 py-2.5 text-sm font-mono-num tracking-widest')}
                         />
                         <button
                           type="button"
@@ -2593,7 +2727,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                 >
                   <BusyLabel
                     busy={loading || isLocked('auth-submit')}
-                    label={tx(lang, 'ENTRER DANS NAYOpro', 'KOTA NA NAYOpro', 'SIGN IN TO NAYOpro', 'INGIA NAYOpro')}
+                    label={tx(lang, 'ENTRER DANS NAYOPRO', 'KOTA NA NAYOPRO', 'SIGN IN TO NAYOPRO', 'INGIA NAYOPRO')}
                     loadingText={tx(lang, 'Connexion...', 'Ezali kokota...', 'Signing in...', 'Inaingia...')}
                   />
                 </button>
@@ -2706,13 +2840,21 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             {mode === 'admin' && !initialAdminResetToken && (
               <>
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 font-semibold">
-                  {tx(
-                    lang,
-                    'Accès strictement réservé au Fondateur unique de NAYOpro (3 clés + 2FA Email).',
-                    'Esika oyo ezali kaka pona Mokeli moko ya NAYOpro.',
-                    'Access strictly reserved for the sole Founder of NAYOpro (3 keys + Email 2FA).',
-                    'Ufikiaji maalum kwa Mwanzilishi pekee wa NAYOpro.'
-                  )}
+                  {admin2faEmailActive
+                    ? tx(
+                        lang,
+                        'Accès strictement réservé au Fondateur unique de NAYOPRO (3 clés + 2FA Email).',
+                        'Esika oyo ezali kaka pona Mokeli moko ya NAYOPRO.',
+                        'Access strictly reserved for the sole Founder of NAYOPRO (3 keys + Email 2FA).',
+                        'Ufikiaji maalum kwa Mwanzilishi pekee wa NAYOPRO.'
+                      )
+                    : tx(
+                        lang,
+                        'Accès strictement réservé au Fondateur unique de NAYOPRO (3 clés obligatoires : Email + Mot de passe + PIN).',
+                        'Esika oyo ezali kaka pona Mokeli moko ya NAYOPRO (bafungola 3).',
+                        'Access strictly reserved for the sole Founder of NAYOPRO (3 required keys: Email + Password + PIN).',
+                        'Ufikiaji maalum kwa Mwanzilishi pekee wa NAYOPRO (funguo 3).'
+                      )}
                 </div>
 
                 {admin2faChallengeId ? (
@@ -2766,6 +2908,8 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                         type="button"
                         onClick={() => {
                           setAdmin2faChallengeId(null);
+                          setAdmin2faChallengeToken(null);
+                          setAdmin2faExpiresAt(null);
                           setAdmin2faCode('');
                           setAdmin2faHint(null);
                           setErrorMsg(null);

@@ -7,15 +7,18 @@ import {
   getDocs,
   getDocsFromServer,
   increment,
+  limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
   Timestamp,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
-import { getDownloadURL, ref, uploadBytesResumable } from 'firebase/storage';
+import { deleteObject, getDownloadURL, ref, uploadBytesResumable } from 'firebase/storage';
 import type {
   AdDurationUnit,
   AdMediaItem,
@@ -26,9 +29,11 @@ import type {
   BillboardAd,
   BlockedAttemptRecord,
   CategoryPriceMatrix,
+  CvItem,
   DepartmentItem,
   ExchangeRates,
   ExpertProfile,
+  FirestoreDemandeRecord,
   JobApplication,
   MaterialItem,
   PartnerItem,
@@ -59,6 +64,7 @@ import { api, getAuthToken } from './api.ts';
 import {
   ADMIN_FOUNDER_EMAIL,
   ensureAdminFirebaseSession,
+  firebaseAuth,
   firebaseStorage,
   firestoreDb,
   handleFirestoreError,
@@ -68,6 +74,7 @@ import {
 import {
   ClassifiedUploadError,
   classifyStorageUploadError,
+  appendCacheBuster,
   compressPhotoForBillboard,
   computeAdExpirationIso,
   DEFAULT_NAYO_AD_IMAGE,
@@ -85,8 +92,9 @@ import {
 
 // Noms officiels V8 / V8.2 / V9 Abonnement Capture des collections Firestore
 export const COLLECTIONS = {
-  panneau: 'panneau_publicitaire',
-  campagnes: 'campagnes_publicitaires',
+  publicites: 'publicites',
+  panneau: 'publicites',
+  campagnes: 'publicites',
   banners: 'banners',
   chunks: 'ad_media_chunks',
   partenaires: 'partenaires',
@@ -98,6 +106,7 @@ export const COLLECTIONS = {
   vendeurs: 'vendeurs',
   fournisseurs: 'fournisseurs',
   candidats: 'candidats_emploi',
+  cvs: 'cvs',
   entreprises: 'entreprises',
   utilisateurs: 'utilisateurs',
   alertesSos: 'alertes_sos',
@@ -279,8 +288,10 @@ async function upsertDocWithServerTimestamps(
     const existingSnap = await getDocFromServer(docRef).catch(() => getDoc(docRef));
     if (existingSnap.exists()) {
       const { id: _ignoreId, createdAt: _ignoreCreated, ...updatePatch } = payload;
+      const existingData = existingSnap.data() || {};
       await updateDoc(docRef, {
         ...stripUndefined(updatePatch),
+        ...(existingData.createdAt ? {} : { createdAt: serverTimestamp() }),
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -394,18 +405,25 @@ export function isUsableMediaUrl(val: unknown): string {
   if (!trimmed) return '';
   // Rejeter explicitement les liens locaux blob:, javascript: et les simples noms de fichiers
   if (/^blob:/i.test(trimmed) || /^javascript:/i.test(trimmed)) return '';
+  let resolved = '';
   const aisDevMatch = trimmed.match(/^https:\/\/(ais-dev-[^/\s<>"']+)(\/media\/panneau_publicitaire\/[a-zA-Z0-9._-]+)$/i);
   if (aisDevMatch) {
     if (typeof window !== 'undefined' && window.location?.host && window.location.host !== aisDevMatch[1]) {
-      return aisDevMatch[2];
+      resolved = aisDevMatch[2];
+    } else {
+      resolved = trimmed;
     }
-    return trimmed;
+  } else if (/^https?:\/\/[^\s<>"']+$/i.test(trimmed)) {
+    resolved = trimmed;
+  } else if (/^\/media\/panneau_publicitaire\/[a-zA-Z0-9._-]+$/i.test(trimmed)) {
+    resolved = trimmed;
+  } else if (/^\/(icon(-[0-9]+)?\.(png|svg)|assets\/[a-zA-Z0-9._/-]+|src\/assets\/[a-zA-Z0-9._/-]+)$/i.test(trimmed)) {
+    resolved = trimmed;
+  } else if (/^data:(image|video|audio)\/[a-z0-9.+-]+;base64,/i.test(trimmed)) {
+    resolved = trimmed;
   }
-  if (/^https?:\/\/[^\s<>"']+$/i.test(trimmed)) return trimmed;
-  if (/^\/media\/panneau_publicitaire\/[a-zA-Z0-9._-]+$/i.test(trimmed)) return trimmed;
-  if (/^\/(icon(-[0-9]+)?\.(png|svg)|assets\/[a-zA-Z0-9._/-]+|src\/assets\/[a-zA-Z0-9._/-]+)$/i.test(trimmed)) return trimmed;
-  if (/^data:(image|video|audio)\/[a-z0-9.+-]+;base64,/i.test(trimmed)) return trimmed;
-  return '';
+  if (!resolved) return '';
+  return appendCacheBuster(resolved, '3');
 }
 
 function toBoundedUrlField(val: string, fallback = ''): string {
@@ -457,7 +475,7 @@ async function uploadViaStarterServerFallback(
   contentType: string,
   opts: UploadBillboardMediaOptions
 ): Promise<string> {
-  opts.onStatusNotice?.(`Mode Starter AI Studio actif · Upload sécurisé (${fileToUpload.name})...`);
+  opts.onStatusNotice?.(`Upload sécurisé en cours (${fileToUpload.name})...`);
   return runResumableChunkedHttpUpload({
     file: fileToUpload,
     fileName: fileToUpload.name,
@@ -756,9 +774,9 @@ export async function publishBillboardAdOnline(
   const resolvedAudioUrl = isUsableMediaUrl(ad.audioUrl) || '';
   const resolvedSonType: AdSoundType = ad.sonType || (resolvedAudioUrl ? 'musique' : 'vide');
   const resolvedLien = normalizeClientLink(ad.lien);
-  const resolvedHasExpiration = Boolean(ad.aExpiration);
+  const resolvedHasExpiration = false;
   const resolvedDatePub = (ad.datePublication || publishedAtIso).slice(0, 60);
-  const resolvedDateExp = resolvedHasExpiration && ad.dateExpiration ? ad.dateExpiration.slice(0, 60) : '';
+  const resolvedDateExp = '';
 
   if (storedMediaItems.length === 0) {
     storedMediaItems.push({
@@ -786,9 +804,9 @@ export async function publishBillboardAdOnline(
   const effectiveStatus = ad.status || 'ACTIVE';
   const canonicalStatut: 'actif' | 'inactif' = effectiveStatus === 'ACTIVE' ? 'actif' : 'inactif';
   const canonicalWhatsapp = (ad.numeroWhatsapp ?? ad.whatsappLink ?? '').trim().slice(0, 80);
-  const canonicalTitle = (ad.title || ad.nomSociete || 'Campagne NAYOpro').slice(0, 160);
+  const canonicalTitle = (ad.title || ad.nomSociete || 'Campagne NAYOPRO').slice(0, 160);
   const canonicalCompanyOrAccount = (
-    ad.nomSociete || ad.providerName || ad.nomCompte || 'NAYOpro'
+    ad.nomSociete || ad.providerName || ad.nomCompte || 'NAYOPRO'
   ).slice(0, 160);
   const canonicalDate = (ad.dateCreation || ad.createdAt || publishedAtIso).slice(0, 60);
 
@@ -841,6 +859,10 @@ export async function publishBillboardAdOnline(
     targetScope: ad.targetScope || 'RDC',
     targetProvince: ad.targetProvince ? ad.targetProvince.slice(0, 80) : undefined,
     targetCommune: ad.targetCommune ? ad.targetCommune.slice(0, 80) : undefined,
+    zone_secrete: ad.zone_secrete || undefined,
+    province_secrete: ad.province_secrete ? ad.province_secrete.slice(0, 100) : undefined,
+    pays_secret: ad.pays_secret ? ad.pays_secret.slice(0, 100) : undefined,
+    ville_secrete: ad.ville_secrete ? ad.ville_secrete.slice(0, 100) : undefined,
     pinnedTop: Boolean(ad.pinnedTop),
     visualKey: (ad.visualKey || 'batiment').slice(0, 60),
     durationDays: typeof ad.durationDays === 'number' ? ad.durationDays : 30,
@@ -852,6 +874,18 @@ export async function publishBillboardAdOnline(
     targetBlock: ad.targetBlock || 'experts',
     publishedAtIso,
   };
+
+  const panneauRef = doc(firestoreDb, COLLECTIONS.panneau, safeAdId);
+  const existingSnap = await getDoc(panneauRef).catch(() => null);
+  const isNewDoc = !existingSnap || !existingSnap.exists();
+  if (isNewDoc) {
+    panneauPayload.vues = typeof ad.vues === 'number' ? ad.vues : (ad.vues_totales || 0);
+    panneauPayload.vues_totales = typeof ad.vues_totales === 'number' ? ad.vues_totales : (ad.vues || 0);
+    panneauPayload.actions_click = typeof ad.actions_click === 'number' ? ad.actions_click : (ad.clics_voir || 0);
+    panneauPayload.clics_voir = typeof ad.clics_voir === 'number' ? ad.clics_voir : (ad.actions_click || 0);
+    panneauPayload.actions_whatsapp = typeof ad.actions_whatsapp === 'number' ? ad.actions_whatsapp : (ad.clics_whatsapp || 0);
+    panneauPayload.clics_whatsapp = typeof ad.clics_whatsapp === 'number' ? ad.clics_whatsapp : (ad.actions_whatsapp || 0);
+  }
 
   if (canUseAdminUpdate || options.requireGoogleAuth !== false) {
     if (canUseAdminUpdate) {
@@ -1106,7 +1140,7 @@ export async function updateBillboardAdOnline(
       : String(raw.dateExpiration || '')
     : '';
 
-  const canonicalTitle = (patch.title || String(raw.titre || raw.title || 'Annonce NAYOpro')).trim().slice(0, 160);
+  const canonicalTitle = (patch.title || String(raw.titre || raw.title || 'Annonce NAYOPRO')).trim().slice(0, 160);
   const canonicalDesc = (patch.description || '').trim().slice(0, 600);
   const canonicalPrice = (patch.priceLabel || '').trim().slice(0, 100);
   const canonicalWhatsapp = (patch.whatsappLink || '').trim().slice(0, 120);
@@ -1329,18 +1363,88 @@ export async function updateBillboardAdStatusOnline(ad: BillboardAd): Promise<{ 
   }
 }
 
+function collectStorageUrlsFromAdDoc(raw: Record<string, unknown> | undefined): string[] {
+  if (!raw) return [];
+  const urls = new Set<string>();
+  const maybeAdd = (val: unknown) => {
+    if (typeof val !== 'string') return;
+    const trimmed = val.trim();
+    if (
+      trimmed.startsWith('https://firebasestorage.googleapis.com/') ||
+      trimmed.startsWith('https://storage.googleapis.com/') ||
+      trimmed.startsWith('gs://')
+    ) {
+      urls.add(trimmed);
+    }
+  };
+  maybeAdd(raw.mediaUrl);
+  maybeAdd(raw.media_url);
+  maybeAdd(raw.imageUrl);
+  maybeAdd(raw.videoUrl);
+  maybeAdd(raw.audioUrl);
+  if (Array.isArray(raw.imageUrls)) {
+    raw.imageUrls.forEach(maybeAdd);
+  }
+  if (Array.isArray(raw.mediaItems)) {
+    raw.mediaItems.forEach((m) => {
+      if (m && typeof m === 'object') {
+        maybeAdd((m as { mediaUrl?: unknown }).mediaUrl);
+        maybeAdd((m as { dataUrl?: unknown }).dataUrl);
+      }
+    });
+  }
+  return Array.from(urls);
+}
+
 export async function deleteBillboardAdOnline(adId: string): Promise<void> {
-  if (!isFirebaseAdminSignedIn()) return;
+  const currentUser = firebaseAuth.currentUser;
+  if (!currentUser) {
+    const authErr = new Error(
+      `Session Firebase non connectée (auth.currentUser == null). Veuillez vous reconnecter avec ${ADMIN_FOUNDER_EMAIL}.`
+    ) as Error & { code?: string };
+    authErr.code = 'auth/no-current-user';
+    console.log(authErr.code, authErr.message);
+    throw authErr;
+  }
+
   const exactId = (adId || '').trim();
   const safeAdId = exactId && !exactId.includes('/') ? exactId : toValidId(adId, 'ad');
-  await deleteAdChunksForCampaign(safeAdId).catch(() => {});
+  const pubRef = doc(firestoreDb, COLLECTIONS.publicites, safeAdId);
+
+  let storageUrlsToCleanup: string[] = [];
   try {
-    await deleteDoc(doc(firestoreDb, COLLECTIONS.panneau, safeAdId));
-    await deleteDoc(doc(firestoreDb, COLLECTIONS.campagnes, safeAdId)).catch(() => {});
-    await markCatalogSynced({ adsSynced: true }).catch(() => {});
-  } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, `${COLLECTIONS.panneau}/${safeAdId}`);
+    const snap = await getDoc(pubRef).catch(() => null);
+    if (snap && snap.exists()) {
+      storageUrlsToCleanup = collectStorageUrlsFromAdDoc(snap.data() as Record<string, unknown>);
+    }
+  } catch {
+    // Ignorer la lecture préalable si indisponible
   }
+
+  try {
+    await deleteDoc(pubRef);
+  } catch (err) {
+    const errCode = (err as { code?: string })?.code || 'firestore/delete-error';
+    const errMessage = err instanceof Error ? err.message : String(err);
+    console.log(errCode, errMessage, err);
+    throw err;
+  }
+
+  // Supprimer les fichiers Storage et anciens documents associés sans jamais bloquer la suppression Firestore
+  if (storageUrlsToCleanup.length > 0) {
+    await Promise.all(
+      storageUrlsToCleanup.map(async (fileUrl) => {
+        try {
+          await deleteObject(ref(firebaseStorage, fileUrl));
+        } catch (storageErr) {
+          console.warn('Suppression Storage ignorée (document Firestore déjà supprimé):', storageErr);
+        }
+      })
+    );
+  }
+  await deleteAdChunksForCampaign(safeAdId).catch(() => {});
+  await deleteDoc(doc(firestoreDb, COLLECTIONS.banners, safeAdId)).catch(() => {});
+  await markCatalogSynced({ adsSynced: true }).catch(() => {});
 }
 
 async function hydrateBillboardAdFromDoc(raw: Record<string, unknown>, id: string): Promise<BillboardAd> {
@@ -1464,7 +1568,7 @@ async function hydrateBillboardAdFromDoc(raw: Record<string, unknown>, id: strin
       : 'compte';
   const rawContact = String(raw.téléphone || raw.telephone || raw.numero_whatsapp || raw.whatsappLink || '').trim();
   const docNomSociete = raw.nom_societe ? String(raw.nom_societe) : docType === 'externe' ? String(raw.providerName || '') : undefined;
-  const docNomCompte = raw.nom_compte ? String(raw.nom_compte) : docType === 'compte' ? String(raw.providerName || 'NAYOpro') : undefined;
+  const docNomCompte = raw.nom_compte ? String(raw.nom_compte) : docType === 'compte' ? String(raw.providerName || 'NAYOPRO') : undefined;
 
   const rawStatus = String(raw.status || '').toUpperCase();
   const effectiveStatus = (
@@ -1504,11 +1608,15 @@ async function hydrateBillboardAdFromDoc(raw: Record<string, unknown>, id: strin
   const resolvedSonType = (String(raw.sonType || '') as AdSoundType) || (resolvedAudioUrl ? 'musique' : 'vide');
   const resolvedSonPretLabel = String(raw.sonPretLabel || '') as AdPresetSoundName | '';
   const resolvedLien = normalizeClientLink(raw.lien);
-  const resolvedHasExpiration = Boolean(raw.aExpiration);
+  const resolvedHasExpiration = false;
   const resolvedDureeNombre = typeof raw.dureeNombre === 'number' && raw.dureeNombre > 0 ? raw.dureeNombre : 7;
   const resolvedDureeUnite = (String(raw.dureeUnite || 'Jours') as AdDurationUnit) || 'Jours';
   const resolvedDatePublication = raw.datePublication ? String(raw.datePublication) : resolvedDate;
-  const resolvedDateExpiration = resolvedHasExpiration && raw.dateExpiration ? String(raw.dateExpiration) : '';
+  const resolvedDateExpiration = '';
+
+  const resolvedViews = Math.max(Number(raw.vues || 0), Number(raw.vues_totales || 0)) || 0;
+  const resolvedClickClicks = Math.max(Number(raw.actions_click || 0), Number(raw.clics_voir || 0)) || 0;
+  const resolvedWhatsappClicks = Math.max(Number(raw.actions_whatsapp || 0), Number(raw.clics_whatsapp || 0)) || 0;
 
   return {
     id,
@@ -1521,12 +1629,12 @@ async function hydrateBillboardAdFromDoc(raw: Record<string, unknown>, id: strin
     dateCreation: resolvedDate,
     statut: effectiveStatut,
     providerId: String(raw.providerId || (docType === 'externe' ? 'externe-direct' : 'admin-founder')),
-    providerName: docNomSociete || docNomCompte || String(raw.providerName || 'NAYOpro'),
+    providerName: docNomSociete || docNomCompte || String(raw.providerName || 'NAYOPRO'),
     accountCategory: (raw.accountCategory as BillboardAd['accountCategory']) || 'EXPERT',
     providerProvince: raw.providerProvince ? String(raw.providerProvince) : undefined,
     providerCommune: String(raw.providerCommune || 'Gombe'),
     providerRating: typeof raw.providerRating === 'number' ? raw.providerRating : 5,
-    title: String(raw.titre || raw.title || 'Campagne NAYOpro'),
+    title: String(raw.titre || raw.title || 'Campagne NAYOPRO'),
     description: String(raw.description || ''),
     lien: resolvedLien || undefined,
     imageUrl: firstPhoto || fallbackDefaultMedia,
@@ -1568,6 +1676,12 @@ async function hydrateBillboardAdFromDoc(raw: Record<string, unknown>, id: strin
     endAt: raw.endAt ? String(raw.endAt) : null,
     targetBlock: (raw.targetBlock as BillboardAd['targetBlock']) || 'experts',
     publishedAt: raw.publishedAtIso ? String(raw.publishedAtIso) : timestampToIso(raw.updatedAt),
+    vues: resolvedViews,
+    vues_totales: resolvedViews,
+    actions_click: resolvedClickClicks,
+    clics_voir: resolvedClickClicks,
+    actions_whatsapp: resolvedWhatsappClicks,
+    clics_whatsapp: resolvedWhatsappClicks,
     createdAt: timestampToIso(raw.createdAt),
   };
 }
@@ -1590,31 +1704,20 @@ function mergeDualAdLists(panneauAds: BillboardAd[] = [], campagnesAds: Billboar
 
 export async function fetchOnlineBillboardAds(adminMode = false): Promise<BillboardAd[]> {
   try {
-    const panneauQuery = query(collection(firestoreDb, COLLECTIONS.panneau));
-    const campagnesQuery = query(collection(firestoreDb, COLLECTIONS.campagnes));
-
-    const [panneauSnap, campagnesSnap, bannersDocs] = await Promise.all([
-      getDocsFromServer(panneauQuery).catch(() => getDocs(panneauQuery)).catch(() => null),
-      getDocsFromServer(campagnesQuery).catch(() => getDocs(campagnesQuery)).catch(() => null),
+    const q = query(collection(firestoreDb, COLLECTIONS.publicites));
+    const [snap, bannersDocs] = await Promise.all([
+      getDocsFromServer(q).catch(() => getDocs(q)).catch(() => null),
       fetchBannersOnline(adminMode).catch(() => [] as BannerDocItem[]),
     ]);
 
-    const pDocs = panneauSnap?.docs || [];
-    const cDocs = campagnesSnap?.docs || [];
-
-    const [panneauList, campagnesList] = await Promise.all([
-      pDocs.length > 0
-        ? Promise.all(pDocs.map((d) => hydrateBillboardAdFromDoc((d.data() || {}) as Record<string, unknown>, d.id)))
-        : Promise.resolve([]),
-      cDocs.length > 0
-        ? Promise.all(cDocs.map((d) => hydrateBillboardAdFromDoc((d.data() || {}) as Record<string, unknown>, d.id)))
-        : Promise.resolve([]),
-    ]);
+    const docs = snap?.docs || [];
+    const adList = await Promise.all(
+      docs.map((d) => hydrateBillboardAdFromDoc((d.data() || {}) as Record<string, unknown>, d.id))
+    );
 
     const bannerAds = (Array.isArray(bannersDocs) ? bannersDocs : []).map(bannerDocToBillboardAd);
-    const mergedLegacy = mergeDualAdLists(panneauList, campagnesList);
     const byId = new Map<string, BillboardAd>();
-    for (const ad of mergedLegacy) byId.set(ad.id, ad);
+    for (const ad of adList) byId.set(ad.id, ad);
     for (const b of bannerAds) {
       if (!byId.has(b.id)) byId.set(b.id, b);
     }
@@ -1624,23 +1727,23 @@ export async function fetchOnlineBillboardAds(adminMode = false): Promise<Billbo
       return bTime - aTime;
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, COLLECTIONS.panneau);
+    handleFirestoreError(err, OperationType.LIST, COLLECTIONS.publicites);
     return [];
   }
 }
 
 export function subscribeOnlineBillboardAds(
   onUpdate: (ads: BillboardAd[]) => void,
-  onError?: (err: Error) => void
+  onError?: (err: Error) => void,
+  limitCount = 20
 ): () => void {
   let bannerAds: BillboardAd[] = [];
-  let panneauAds: BillboardAd[] = [];
-  let campagnesAds: BillboardAd[] = [];
+  let pubAds: BillboardAd[] = [];
+  const safeLimit = Math.max(20, Math.min(500, limitCount || 20));
 
   const emitMerged = () => {
-    const mergedLegacy = mergeDualAdLists(panneauAds, campagnesAds);
     const byId = new Map<string, BillboardAd>();
-    for (const ad of (mergedLegacy || [])) {
+    for (const ad of (pubAds || [])) {
       if (ad && ad.id) byId.set(ad.id, ad);
     }
     for (const b of (bannerAds || [])) {
@@ -1660,15 +1763,15 @@ export function subscribeOnlineBillboardAds(
     emitMerged();
   });
 
-  const unsubPanneau = onSnapshot(
-    query(collection(firestoreDb, COLLECTIONS.panneau)),
+  const unsubPubs = onSnapshot(
+    query(collection(firestoreDb, COLLECTIONS.publicites), orderBy('createdAt', 'desc'), limit(safeLimit)),
     (snap) => {
       const docs = snap?.docs || [];
       void Promise.all(
         docs.map((d) => hydrateBillboardAdFromDoc((d.data() || {}) as Record<string, unknown>, d.id))
       )
         .then((ads) => {
-          panneauAds = Array.isArray(ads) ? ads : [];
+          pubAds = Array.isArray(ads) ? ads : [];
           emitMerged();
         })
         .catch((err) => {
@@ -1677,31 +1780,7 @@ export function subscribeOnlineBillboardAds(
     },
     (err) => {
       try {
-        handleFirestoreError(err, OperationType.LIST, COLLECTIONS.panneau);
-      } catch (wrapped) {
-        if (onError) onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
-    }
-  );
-
-  const unsubCampagnes = onSnapshot(
-    query(collection(firestoreDb, COLLECTIONS.campagnes)),
-    (snap) => {
-      const docs = snap?.docs || [];
-      void Promise.all(
-        docs.map((d) => hydrateBillboardAdFromDoc((d.data() || {}) as Record<string, unknown>, d.id))
-      )
-        .then((ads) => {
-          campagnesAds = Array.isArray(ads) ? ads : [];
-          emitMerged();
-        })
-        .catch((err) => {
-          if (onError) onError(err instanceof Error ? err : new Error(String(err)));
-        });
-    },
-    (err) => {
-      try {
-        handleFirestoreError(err, OperationType.LIST, COLLECTIONS.campagnes);
+        handleFirestoreError(err, OperationType.LIST, COLLECTIONS.publicites);
       } catch (wrapped) {
         if (onError) onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
       }
@@ -1710,8 +1789,7 @@ export function subscribeOnlineBillboardAds(
 
   return () => {
     unsubBanners();
-    unsubPanneau();
-    unsubCampagnes();
+    unsubPubs();
   };
 }
 
@@ -1742,7 +1820,7 @@ export function bannerDocToBillboardAd(b: BannerDocItem): BillboardAd {
   return {
     id: b.id,
     providerId: 'nayopro-admin',
-    providerName: 'NAYOpro',
+    providerName: 'NAYOPRO',
     accountCategory: 'ENTREPRISE',
     providerCommune: 'Kinshasa',
     providerRating: 5,
@@ -2081,7 +2159,7 @@ export async function publishProviderAndSubscriberOnline(
     requestsCount: typeof provider.requestsCount === 'number' ? provider.requestsCount : 0,
     avatarKey: (provider.avatarKey || 'batiment').slice(0, 80),
     avatarDataUrl: safeAvatar,
-    hasContact: true,
+    hasContact: Boolean(provider.phone || provider.email),
     subscriptionStatus: effStatus,
     subscriptionStartAt: provider.subscriptionStartAt ? provider.subscriptionStartAt.slice(0, 60) : undefined,
     subscriptionEndAt: provider.subscriptionEndAt ? provider.subscriptionEndAt.slice(0, 60) : undefined,
@@ -2134,13 +2212,16 @@ export async function publishProviderAndSubscriberOnline(
 }
 
 export async function deleteProviderOnline(providerId: string): Promise<void> {
-  await ensureAdminFirebaseSession();
-  const safeId = toValidId(providerId, 'prov');
+  if (!isFirebaseAdminSignedIn()) {
+    await ensureAdminFirebaseSession();
+  }
+  const exactId = (providerId || '').trim();
+  const safeId = exactId && !exactId.includes('/') ? exactId : toValidId(providerId, 'prov');
   try {
-    await deleteDoc(doc(firestoreDb, COLLECTIONS.experts, safeId)).catch(() => {});
+    await deleteDoc(doc(firestoreDb, COLLECTIONS.experts, safeId));
     await deleteDoc(doc(firestoreDb, COLLECTIONS.abonnes, safeId)).catch(() => {});
     await deleteDoc(doc(firestoreDb, COLLECTIONS.entreprises, safeId)).catch(() => {});
-    await markCatalogSynced({ providersSynced: true, subscribersSynced: true });
+    await markCatalogSynced({ providersSynced: true, subscribersSynced: true }).catch(() => {});
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `${COLLECTIONS.experts}/${safeId}`);
   }
@@ -2174,11 +2255,13 @@ function providerFromDoc(raw: Record<string, unknown>, id: string): ExpertProfil
     deliveryToday: typeof raw.deliveryToday === 'boolean' ? raw.deliveryToday : undefined,
     stockCommune: raw.stockCommune ? String(raw.stockCommune) : undefined,
     stockQuantityLabel: raw.stockQuantityLabel ? String(raw.stockQuantityLabel) : undefined,
-    phone: '',
+    phone: String(raw.whatsapp || raw.phone || ''),
+    whatsapp: String(raw.whatsapp || raw.phone || ''),
     email: '',
     priceCdf: typeof raw.priceCdf === 'number' ? raw.priceCdf : null,
     priceLabel: String(raw.priceLabel || 'Sur devis'),
     description: String(raw.description || ''),
+    avis: raw.avis ? String(raw.avis) : undefined,
     verified: Boolean(raw.verified),
     idVerified: Boolean(raw.idVerified),
     whatsappVerified: Boolean(raw.whatsappVerified),
@@ -2190,7 +2273,8 @@ function providerFromDoc(raw: Record<string, unknown>, id: string): ExpertProfil
     requestsCount: typeof raw.requestsCount === 'number' ? raw.requestsCount : 0,
     declaredRevenueCdf: 0,
     avatarKey: String(raw.avatarKey || 'batiment'),
-    avatarDataUrl: raw.avatarDataUrl ? String(raw.avatarDataUrl) : undefined,
+    avatarDataUrl: raw.avatarDataUrl ? String(raw.avatarDataUrl) : (raw.photoUrl ? String(raw.photoUrl) : undefined),
+    photoUrl: raw.photoUrl ? String(raw.photoUrl) : (raw.avatarDataUrl ? String(raw.avatarDataUrl) : undefined),
     realizations: [],
     hasContact: true,
     subscriptionStatus: (raw.subscriptionStatus as ExpertProfile['subscriptionStatus']) || 'ACTIF',
@@ -2198,6 +2282,97 @@ function providerFromDoc(raw: Record<string, unknown>, id: string): ExpertProfil
     subscriptionEndAt: raw.subscriptionEndAt ? String(raw.subscriptionEndAt) : null,
     createdAt: timestampToIso(raw.createdAt),
   };
+}
+
+export async function publishExpertDirectOnline(input: {
+  nom: string;
+  domaine: string;
+  photoUrl?: string;
+  prix?: number | null;
+  priceLabel?: string;
+  avis?: string;
+  whatsapp: string;
+  ville?: string;
+  departmentId?: string;
+  description?: string;
+}): Promise<ExpertProfile> {
+  const safeId = toValidId(`exp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, 'exp');
+  const safePhoto = await shrinkImageDataUrlIfNeeded(input.photoUrl, 400_000);
+  const cleanWhatsapp = (input.whatsapp || '').replace(/\s+/g, '').slice(0, 60);
+  const numericPrice = typeof input.prix === 'number' && Number.isFinite(input.prix) && input.prix >= 0 ? input.prix : null;
+  const computedPriceLabel =
+    (input.priceLabel || '').trim() ||
+    (numericPrice !== null && numericPrice > 0 ? `${numericPrice.toLocaleString('fr-FR')} CDF` : 'Sur devis');
+  const cleanVille = (input.ville || 'Kinshasa').trim().slice(0, 80) || 'Kinshasa';
+  const cleanDomaine = (input.domaine || 'Expert').trim().slice(0, 160);
+  const cleanAvis = (input.avis || '5/5 · Recommandé sur NAYOPRO').trim().slice(0, 400);
+  const payload: Record<string, unknown> = {
+    id: safeId,
+    accountType: 'PRESTATAIRE',
+    accountCategory: 'EXPERT',
+    name: input.nom.trim().slice(0, 160),
+    profession: cleanDomaine,
+    departmentId: (input.departmentId || 'dept-01').slice(0, 80),
+    province: cleanVille,
+    commune: cleanVille,
+    phone: cleanWhatsapp,
+    whatsapp: cleanWhatsapp,
+    priceCdf: numericPrice ?? undefined,
+    priceLabel: computedPriceLabel.slice(0, 100),
+    description: (input.description || cleanAvis).trim().slice(0, 1000),
+    avis: cleanAvis,
+    verified: false,
+    whatsappVerified: Boolean(cleanWhatsapp),
+    verificationTier: 'NIVEAU_1',
+    availability: 'Disponible',
+    rating: 5,
+    reviewCount: 1,
+    avatarKey: 'batiment',
+    avatarDataUrl: safePhoto,
+    photoUrl: safePhoto,
+    hasContact: Boolean(cleanWhatsapp),
+    subscriptionStatus: 'ACTIF',
+  };
+  await createPublicDocWithServerTimestamps(COLLECTIONS.experts, safeId, payload);
+  return providerFromDoc(payload, safeId);
+}
+
+export function subscribeExpertsPaginated(
+  limitCount = 20,
+  onUpdate: (providers: ExpertProfile[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const safeLimit = Math.max(20, Math.min(500, limitCount || 20));
+  return onSnapshot(
+    query(collection(firestoreDb, COLLECTIONS.experts), orderBy('createdAt', 'desc'), limit(safeLimit)),
+    (snap) => {
+      onUpdate(
+        snap.docs
+          .map((d) => providerFromDoc(d.data() as Record<string, unknown>, d.id))
+          .filter((p) => p.subscriptionStatus === 'ACTIF')
+      );
+    },
+    (err) => {
+      console.warn('Firestore experts listener notice:', err);
+      if (onError) onError(err instanceof Error ? err : new Error(String(err)));
+    }
+  );
+}
+
+export function subscribeAllExpertsOnline(
+  onUpdate: (providers: ExpertProfile[]) => void,
+  limitCount = 500
+): () => void {
+  const safeLimit = Math.max(20, Math.min(500, limitCount || 500));
+  return onSnapshot(
+    query(collection(firestoreDb, COLLECTIONS.experts), orderBy('createdAt', 'desc'), limit(safeLimit)),
+    (snap) => {
+      onUpdate(snap.docs.map((d) => providerFromDoc(d.data() as Record<string, unknown>, d.id)));
+    },
+    (err) => {
+      console.warn('Firestore admin experts listener notice:', err);
+    }
+  );
 }
 
 export async function fetchOnlineProviders(adminMode = false): Promise<ExpertProfile[]> {
@@ -2265,7 +2440,8 @@ export async function publishMaterialOnline(
     await ensureAdminFirebaseSession();
   }
   const safeId = toValidId(material.id, 'mat');
-  const safePhoto = await shrinkImageDataUrlIfNeeded(material.photoDataUrl, 440_000);
+  const safePhoto = await shrinkImageDataUrlIfNeeded(material.photoDataUrl || material.photoUrl, 440_000);
+  const cleanPhone = (material.whatsapp || material.sellerPhone || '').replace(/\s+/g, '').slice(0, 60);
   const payload: Record<string, unknown> = {
     id: safeId,
     sellerId: (material.sellerId || 'admin-market').slice(0, 128),
@@ -2273,7 +2449,10 @@ export async function publishMaterialOnline(
     category: (material.category || 'Matériaux').slice(0, 100),
     unit: (material.unit || 'Unité').slice(0, 60),
     priceCdf: typeof material.priceCdf === 'number' && material.priceCdf >= 0 ? material.priceCdf : 0,
-    supplier: (material.supplier || 'NAYOpro Marché').slice(0, 160),
+    supplier: (material.supplier || 'NAYOPRO Marché').slice(0, 160),
+    sellerPhone: cleanPhone || undefined,
+    whatsapp: cleanPhone || undefined,
+    photoUrl: safePhoto,
     province: material.province ? material.province.slice(0, 80) : 'Kinshasa',
     commune: (material.commune || 'Gombe').slice(0, 80),
     stockCommune: material.stockCommune ? material.stockCommune.slice(0, 80) : undefined,
@@ -2299,18 +2478,101 @@ export async function publishMaterialOnline(
   }
 }
 
+export async function publishProductDirectOnline(input: {
+  nom: string;
+  prixCdf: number;
+  description: string;
+  vendeur: string;
+  whatsapp: string;
+  photoUrl?: string;
+  category?: string;
+  unit?: string;
+  ville?: string;
+}): Promise<MaterialItem> {
+  const safeId = toValidId(`prod_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, 'prod');
+  const safePhoto = await shrinkImageDataUrlIfNeeded(input.photoUrl, 440_000);
+  const cleanWhatsapp = (input.whatsapp || '').replace(/\s+/g, '').slice(0, 60);
+  const cleanPrice = typeof input.prixCdf === 'number' && Number.isFinite(input.prixCdf) && input.prixCdf >= 0 ? Math.round(input.prixCdf) : 0;
+  const cleanVille = (input.ville || 'Kinshasa').trim().slice(0, 80) || 'Kinshasa';
+  const payload: Record<string, unknown> = {
+    id: safeId,
+    sellerId: `seller_${cleanWhatsapp.replace(/\D/g, '').slice(-8) || 'public'}`,
+    name: input.nom.trim().slice(0, 160),
+    category: (input.category || 'Boutique').slice(0, 100),
+    unit: (input.unit || 'Pièce').slice(0, 60),
+    priceCdf: cleanPrice,
+    supplier: input.vendeur.trim().slice(0, 160),
+    sellerPhone: cleanWhatsapp,
+    whatsapp: cleanWhatsapp,
+    photoUrl: safePhoto,
+    photoDataUrl: safePhoto,
+    province: cleanVille,
+    commune: cleanVille,
+    visualKey: 'ciment',
+    description: (input.description || '').trim().slice(0, 800),
+    inStock: true,
+    featuredHome: false,
+    marketCategory: 'Boutique',
+  };
+  await createPublicDocWithServerTimestamps(COLLECTIONS.produits, safeId, payload);
+  return materialFromDoc(payload, safeId);
+}
+
+export function subscribeProduitsMarchePaginated(
+  limitCount = 20,
+  onUpdate: (materials: MaterialItem[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const safeLimit = Math.max(20, Math.min(500, limitCount || 20));
+  return onSnapshot(
+    query(collection(firestoreDb, COLLECTIONS.produits), orderBy('createdAt', 'desc'), limit(safeLimit)),
+    (snap) => {
+      onUpdate(
+        snap.docs
+          .map((d) => materialFromDoc(d.data() as Record<string, unknown>, d.id))
+          .filter((m) => m.inStock)
+      );
+    },
+    (err) => {
+      console.warn('Firestore produits_marche listener notice:', err);
+      if (onError) onError(err instanceof Error ? err : new Error(String(err)));
+    }
+  );
+}
+
+export function subscribeAllProduitsMarcheOnline(
+  onUpdate: (materials: MaterialItem[]) => void,
+  limitCount = 500
+): () => void {
+  const safeLimit = Math.max(20, Math.min(500, limitCount || 500));
+  return onSnapshot(
+    query(collection(firestoreDb, COLLECTIONS.produits), orderBy('createdAt', 'desc'), limit(safeLimit)),
+    (snap) => {
+      onUpdate(snap.docs.map((d) => materialFromDoc(d.data() as Record<string, unknown>, d.id)));
+    },
+    (err) => {
+      console.warn('Firestore admin produits_marche listener notice:', err);
+    }
+  );
+}
+
 export async function deleteMaterialOnline(materialId: string): Promise<void> {
-  await ensureAdminFirebaseSession();
-  const safeId = toValidId(materialId, 'mat');
+  if (!isFirebaseAdminSignedIn()) {
+    await ensureAdminFirebaseSession();
+  }
+  const exactId = (materialId || '').trim();
+  const safeId = exactId && !exactId.includes('/') ? exactId : toValidId(materialId, 'mat');
   try {
     await deleteDoc(doc(firestoreDb, COLLECTIONS.produits, safeId));
-    await markCatalogSynced({ materialsSynced: true });
+    await markCatalogSynced({ materialsSynced: true }).catch(() => {});
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `${COLLECTIONS.produits}/${safeId}`);
   }
 }
 
 function materialFromDoc(raw: Record<string, unknown>, id: string): MaterialItem {
+  const resolvedPhoto = raw.photoDataUrl ? String(raw.photoDataUrl) : (raw.photoUrl ? String(raw.photoUrl) : undefined);
+  const resolvedPhone = String(raw.whatsapp || raw.sellerPhone || '');
   return {
     id,
     sellerId: String(raw.sellerId || ''),
@@ -2319,7 +2581,8 @@ function materialFromDoc(raw: Record<string, unknown>, id: string): MaterialItem
     unit: String(raw.unit || 'Unité'),
     priceCdf: typeof raw.priceCdf === 'number' ? raw.priceCdf : 0,
     supplier: String(raw.supplier || ''),
-    sellerPhone: '',
+    sellerPhone: resolvedPhone,
+    whatsapp: resolvedPhone,
     province: raw.province ? String(raw.province) : 'Kinshasa',
     commune: String(raw.commune || 'Gombe'),
     stockCommune: raw.stockCommune ? String(raw.stockCommune) : undefined,
@@ -2329,13 +2592,86 @@ function materialFromDoc(raw: Record<string, unknown>, id: string): MaterialItem
     pricePerHourCdf: typeof raw.pricePerHourCdf === 'number' ? raw.pricePerHourCdf : undefined,
     pricePerDayCdf: typeof raw.pricePerDayCdf === 'number' ? raw.pricePerDayCdf : undefined,
     cautionCdf: typeof raw.cautionCdf === 'number' ? raw.cautionCdf : undefined,
-    photoDataUrl: raw.photoDataUrl ? String(raw.photoDataUrl) : undefined,
+    photoDataUrl: resolvedPhoto,
+    photoUrl: resolvedPhoto,
     visualKey: (raw.visualKey as MaterialItem['visualKey']) || 'ciment',
     description: String(raw.description || ''),
     inStock: Boolean(raw.inStock),
     featuredHome: typeof raw.featuredHome === 'boolean' ? raw.featuredHome : undefined,
     marketCategory: (raw.marketCategory as MaterialItem['marketCategory']) || 'Matériaux',
+    createdAt: timestampToIso(raw.createdAt, ''),
   };
+}
+
+function cvFromDoc(raw: Record<string, unknown>, id: string): CvItem {
+  return {
+    id,
+    nom: String(raw.nom || ''),
+    photoUrl: raw.photoUrl ? String(raw.photoUrl) : undefined,
+    metier: String(raw.metier || ''),
+    experience: String(raw.experience || ''),
+    whatsapp: String(raw.whatsapp || ''),
+    ville: String(raw.ville || 'Kinshasa'),
+    description: raw.description ? String(raw.description) : undefined,
+    createdAt: timestampToIso(raw.createdAt),
+  };
+}
+
+export async function publishCvOnline(input: {
+  nom: string;
+  photoUrl?: string;
+  metier: string;
+  experience: string;
+  whatsapp: string;
+  ville: string;
+  description?: string;
+}): Promise<CvItem> {
+  const safeId = toValidId(`cv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, 'cv');
+  const safePhoto = await shrinkImageDataUrlIfNeeded(input.photoUrl, 400_000);
+  const cleanWhatsapp = (input.whatsapp || '').replace(/\s+/g, '').slice(0, 60);
+  const payload: Record<string, unknown> = {
+    id: safeId,
+    nom: input.nom.trim().slice(0, 160),
+    photoUrl: safePhoto,
+    metier: input.metier.trim().slice(0, 160),
+    experience: (input.experience || 'Expérience confirmée').trim().slice(0, 200),
+    whatsapp: cleanWhatsapp,
+    ville: (input.ville || 'Kinshasa').trim().slice(0, 100),
+    description: input.description ? input.description.trim().slice(0, 600) : undefined,
+  };
+  await createPublicDocWithServerTimestamps(COLLECTIONS.cvs, safeId, payload);
+  return cvFromDoc(payload, safeId);
+}
+
+export function subscribeCvsPaginated(
+  limitCount = 20,
+  onUpdate: (cvs: CvItem[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const safeLimit = Math.max(20, Math.min(500, limitCount || 20));
+  return onSnapshot(
+    query(collection(firestoreDb, COLLECTIONS.cvs), orderBy('createdAt', 'desc'), limit(safeLimit)),
+    (snap) => {
+      onUpdate(snap.docs.map((d) => cvFromDoc(d.data() as Record<string, unknown>, d.id)));
+    },
+    (err) => {
+      console.warn('Firestore cvs listener notice:', err);
+      if (onError) onError(err instanceof Error ? err : new Error(String(err)));
+    }
+  );
+}
+
+export async function deleteCvOnline(cvId: string): Promise<void> {
+  if (!isFirebaseAdminSignedIn()) {
+    await ensureAdminFirebaseSession();
+  }
+  const exactId = (cvId || '').trim();
+  const safeId = exactId && !exactId.includes('/') ? exactId : toValidId(cvId, 'cv');
+  try {
+    await deleteDoc(doc(firestoreDb, COLLECTIONS.cvs, safeId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `${COLLECTIONS.cvs}/${safeId}`);
+  }
 }
 
 export async function fetchOnlineMaterials(adminMode = false): Promise<MaterialItem[]> {
@@ -2364,8 +2700,9 @@ export async function saveUtilisateurOnline(user: {
   id: string;
   matricule?: string;
   name: string;
-  phone: string;
+  phone?: string;
   email?: string;
+  countryCode?: string;
   role: 'CLIENT' | 'PRESTATAIRE' | 'ENTREPRISE';
   accountCategory?: 'EXPERT' | 'VENDEUR' | 'FOURNISSEUR' | 'ENTREPRISE';
   profession?: string;
@@ -2378,12 +2715,15 @@ export async function saveUtilisateurOnline(user: {
   status?: 'EN ATTENTE' | 'ACTIF' | 'BLOQUÉ';
 }): Promise<void> {
   const safeId = toValidId(user.id, 'usr');
+  const cleanPhone = user.phone?.trim() ? user.phone.trim().slice(0, 40) : undefined;
+  const cleanEmail = user.email?.trim() ? user.email.trim().toLowerCase().slice(0, 160) : undefined;
   await createPublicDocWithServerTimestamps(COLLECTIONS.utilisateurs, safeId, {
     id: safeId,
     matricule: user.matricule ? user.matricule.slice(0, 60) : undefined,
     name: user.name.slice(0, 160),
-    phone: user.phone.slice(0, 40),
-    email: user.email ? user.email.slice(0, 160) : undefined,
+    phone: cleanPhone,
+    email: cleanEmail,
+    countryCode: user.countryCode ? user.countryCode.slice(0, 12) : undefined,
     role: user.role,
     accountCategory: user.accountCategory,
     profession: user.profession ? user.profession.slice(0, 160) : undefined,
@@ -2624,6 +2964,69 @@ export async function saveDemandeOnline(demande: {
   });
 }
 
+export async function fetchAdminDemandesOnline(): Promise<FirestoreDemandeRecord[]> {
+  await ensureAdminFirebaseSession();
+  const path = COLLECTIONS.demandes;
+  try {
+    const q = query(collection(firestoreDb, path));
+    const snap = await getDocsFromServer(q).catch(() => getDocs(q));
+    return snap.docs
+      .map((docSnap) => {
+        const d = docSnap.data() as Record<string, unknown>;
+        const rt = String(d.requestType || 'SERVICE');
+        const requestType: FirestoreDemandeRecord['requestType'] =
+          rt === 'DEVIS' || rt === 'COURSE' || rt === 'MATERIAUX' ? rt : 'SERVICE';
+        const st = String(d.status || 'EN_ATTENTE');
+        const status: FirestoreDemandeRecord['status'] =
+          st === 'ACCEPTEE' || st === 'TERMINEE' || st === 'ANNULEE' ? st : 'EN_ATTENTE';
+        return {
+          id: docSnap.id,
+          requestType,
+          clientName: String(d.clientName || 'Client NAYOPRO'),
+          clientPhone: d.clientPhone ? String(d.clientPhone) : undefined,
+          providerId: d.providerId ? String(d.providerId) : undefined,
+          providerName: d.providerName ? String(d.providerName) : undefined,
+          serviceLabel: d.serviceLabel ? String(d.serviceLabel) : undefined,
+          commune: String(d.commune || 'Gombe'),
+          destinationText: d.destinationText ? String(d.destinationText) : undefined,
+          estimatedPriceCdf: typeof d.estimatedPriceCdf === 'number' ? d.estimatedPriceCdf : undefined,
+          etaMinutes: typeof d.etaMinutes === 'number' ? d.etaMinutes : undefined,
+          details: d.details ? String(d.details) : undefined,
+          status,
+          createdAt: timestampToIso(d.createdAt),
+        };
+      })
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/permission/i.test(msg) || /insufficient/i.test(msg)) {
+      handleFirestoreError(err, OperationType.LIST, path);
+    }
+    console.warn(`Firestore list ${path} notice:`, err);
+    return [];
+  }
+}
+
+export async function updateDemandeStatusOnline(
+  demandeId: string,
+  status: FirestoreDemandeRecord['status']
+): Promise<void> {
+  await ensureAdminFirebaseSession();
+  const safeId = toValidId(demandeId, 'dem');
+  const docRef = doc(firestoreDb, COLLECTIONS.demandes, safeId);
+  try {
+    const snap = await getDocFromServer(docRef).catch(() => getDoc(docRef));
+    if (snap.exists()) {
+      await updateDoc(docRef, {
+        status,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `${COLLECTIONS.demandes}/${safeId}`);
+  }
+}
+
 export async function saveAlerteSosOnline(alerte: {
   id: string;
   reporterId?: string;
@@ -2733,7 +3136,7 @@ export async function fetchAdminCandidatsOnline(): Promise<JobApplication[]> {
         jobId: String(raw.jobOfferId || 'candidature-spontanee'),
         jobTitle: String(raw.jobTitle || raw.desiredTrade || 'Candidature Emploi'),
         companyId: 'nayopro',
-        companyName: 'NAYOpro Kinshasa',
+        companyName: 'NAYOPRO Kinshasa',
         fullName: String(raw.fullName || ''),
         whatsapp: String(raw.phone || ''),
         email: String(raw.email || ''),
@@ -2817,43 +3220,22 @@ export function subscribeOnlinePublicCatalog(callbacks: {
   onPartners?: (partners: PartnerItem[]) => void;
   onProviders?: (providers: ExpertProfile[]) => void;
   onMaterials?: (materials: MaterialItem[]) => void;
+  adsLimit?: number;
+  providersLimit?: number;
+  materialsLimit?: number;
 }): () => void {
   const unsubs: Array<() => void> = [];
   if (callbacks.onAds) {
-    unsubs.push(subscribeOnlineBillboardAds(callbacks.onAds));
+    unsubs.push(subscribeOnlineBillboardAds(callbacks.onAds, undefined, callbacks.adsLimit ?? 20));
   }
   if (callbacks.onPartners) {
     unsubs.push(subscribePartnersCollectionOnline(callbacks.onPartners));
   }
   if (callbacks.onProviders) {
-    unsubs.push(
-      onSnapshot(
-        query(collection(firestoreDb, COLLECTIONS.experts), where('subscriptionStatus', '==', 'ACTIF')),
-        (snap) => {
-          callbacks.onProviders!(
-            snap.docs.map((d) => providerFromDoc(d.data() as Record<string, unknown>, d.id))
-          );
-        },
-        (err) => {
-          console.error('Firestore experts listener error:', err);
-        }
-      )
-    );
+    unsubs.push(subscribeExpertsPaginated(callbacks.providersLimit ?? 20, callbacks.onProviders));
   }
   if (callbacks.onMaterials) {
-    unsubs.push(
-      onSnapshot(
-        query(collection(firestoreDb, COLLECTIONS.produits), where('inStock', '==', true)),
-        (snap) => {
-          callbacks.onMaterials!(
-            snap.docs.map((d) => materialFromDoc(d.data() as Record<string, unknown>, d.id))
-          );
-        },
-        (err) => {
-          console.error('Firestore produits_marche listener error:', err);
-        }
-      )
-    );
+    unsubs.push(subscribeProduitsMarchePaginated(callbacks.materialsLimit ?? 20, callbacks.onMaterials));
   }
   return () => {
     unsubs.forEach((fn) => fn());
@@ -3082,7 +3464,7 @@ export async function saveAppSettingsDocOnline(
   const priceFournisseurCdf = Math.round(Number(config.priceFournisseurCdf ?? existing?.priceFournisseurCdf ?? 15000));
   const priceEntrepriseCdf = Math.round(Number(config.priceEntrepriseCdf ?? existing?.priceEntrepriseCdf ?? 25000));
   const mpesaNumber = (config.mpesaNumber ?? existing?.mpesaNumber ?? '+243 821 338 794').trim().slice(0, 40);
-  const mpesaName = (config.mpesaName ?? existing?.mpesaName ?? 'NAYOpro / Direction').trim().slice(0, 120);
+  const mpesaName = (config.mpesaName ?? existing?.mpesaName ?? 'NAYOPRO / Direction').trim().slice(0, 120);
   const freeUntilJanuary = config.freeUntilJanuary ?? existing?.freeUntilJanuary ?? true;
 
   if (!Number.isFinite(maxPriceFilter) || maxPriceFilter <= 0) {
@@ -3187,7 +3569,7 @@ function appSettingsFromDoc(d: Record<string, unknown>): AppSettingsConfig | nul
     priceFournisseurCdf: typeof d.priceFournisseurCdf === 'number' && Number.isFinite(d.priceFournisseurCdf) ? d.priceFournisseurCdf : 15000,
     priceEntrepriseCdf: typeof d.priceEntrepriseCdf === 'number' && Number.isFinite(d.priceEntrepriseCdf) ? d.priceEntrepriseCdf : 25000,
     mpesaNumber: typeof d.mpesaNumber === 'string' && d.mpesaNumber.trim() ? d.mpesaNumber.trim() : '+243 821 338 794',
-    mpesaName: typeof d.mpesaName === 'string' && d.mpesaName.trim() ? d.mpesaName.trim() : 'NAYOpro / Direction',
+    mpesaName: typeof d.mpesaName === 'string' && d.mpesaName.trim() ? d.mpesaName.trim() : 'NAYOPRO / Direction',
     freeUntilJanuary: typeof d.freeUntilJanuary === 'boolean' ? d.freeUntilJanuary : true,
     priorityPhotoUrl: typeof d.priorityPhotoUrl === 'string' && d.priorityPhotoUrl.trim() ? d.priorityPhotoUrl.trim() : undefined,
     priorityTitle: typeof d.priorityTitle === 'string' && d.priorityTitle.trim() ? d.priorityTitle.trim() : undefined,
@@ -3240,7 +3622,7 @@ export async function saveSiteSettingsOnline(
     await setDoc(refDoc, stripUndefined({
       id: 'site_settings',
       logoDataUrl: safeLogo,
-      siteName: (settings.siteName || 'NAYOpro').slice(0, 120),
+      siteName: (settings.siteName || 'NAYOPRO').slice(0, 120),
       primaryColor: (settings.primaryColor || '#071A3E').slice(0, 30),
       accentColor: (settings.accentColor || '#00C2A8').slice(0, 30),
       heroTitle: (settings.heroTitle || '').slice(0, 260),
@@ -3584,6 +3966,9 @@ export function computeVisitorAggregates(
 }
 
 export async function recordVisitorVisit(): Promise<void> {
+  if (!firebaseAuth.currentUser) {
+    return;
+  }
   try {
     const now = new Date();
     const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -3622,7 +4007,7 @@ export async function fetchVisitorStats(): Promise<VisitorStats> {
 
 export async function saveBroadcastMessageOnline(
   message: string,
-  senderName = 'Adem NAYOpro (Fondateur)'
+  senderName = 'Adem NAYOPRO (Fondateur)'
 ): Promise<string> {
   await ensureAdminFirebaseSession();
   const broadcastId = `bc_${Date.now()}`;
@@ -3635,6 +4020,7 @@ export async function saveBroadcastMessageOnline(
 }
 
 export async function fetchBroadcastsOnline(): Promise<BroadcastMessageRecord[]> {
+  if (!firebaseAuth.currentUser) return [];
   try {
     const q = query(collection(firestoreDb, COLLECTIONS.broadcasts));
     const snap = await getDocsFromServer(q).catch(() => getDocs(q));
@@ -3823,6 +4209,151 @@ export function subscribePricingRatesOnline(
   );
 }
 
+export interface GlobalMessageRecord {
+  title: string;
+  subtitle: string;
+  enabled: boolean;
+  updatedAt?: string;
+}
+
+export function parseGlobalMessageDoc(d: Record<string, unknown>): GlobalMessageRecord {
+  return {
+    title: typeof d.title === 'string' && d.title.trim() ? d.title.trim() : "Période gratuite jusqu'en Janvier",
+    subtitle: typeof d.subtitle === 'string' && d.subtitle.trim() ? d.subtitle.trim() : "Inscription gratuite - Abonnement payant à partir de Janvier",
+    enabled: typeof d.enabled === 'boolean' ? d.enabled : true,
+    updatedAt: typeof d.updatedAtIso === 'string' ? d.updatedAtIso : timestampToIso(d.updatedAt),
+  };
+}
+
+export async function saveGlobalMessageOnline(
+  payload: GlobalMessageRecord,
+  options: { requireGoogleAuth?: boolean } = {}
+): Promise<GlobalMessageRecord> {
+  if (options.requireGoogleAuth !== false) {
+    await ensureAdminFirebaseSession();
+  }
+  const title = (payload.title || '').trim() || "Période gratuite jusqu'en Janvier";
+  const subtitle = (payload.subtitle || '').trim() || "Inscription gratuite - Abonnement payant à partir de Janvier";
+  const enabled = Boolean(payload.enabled);
+  const updatedAtIso = new Date().toISOString();
+  const refDoc = doc(firestoreDb, COLLECTIONS.parametres, 'global_message');
+  try {
+    await setDoc(refDoc, {
+      id: 'global_message',
+      title,
+      subtitle,
+      enabled,
+      updatedAtIso,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `${COLLECTIONS.parametres}/global_message`);
+  }
+  return {
+    title,
+    subtitle,
+    enabled,
+    updatedAt: updatedAtIso,
+  };
+}
+
+export async function fetchGlobalMessageOnline(): Promise<GlobalMessageRecord | null> {
+  try {
+    const refDoc = doc(firestoreDb, COLLECTIONS.parametres, 'global_message');
+    const snap = await getDocFromServer(refDoc).catch(() => getDoc(refDoc));
+    if (!snap.exists()) return null;
+    return parseGlobalMessageDoc(snap.data() as Record<string, unknown>);
+  } catch {
+    return null;
+  }
+}
+
+export function subscribeGlobalMessageOnline(
+  onUpdate: (data: GlobalMessageRecord) => void
+): () => void {
+  const refDoc = doc(firestoreDb, COLLECTIONS.parametres, 'global_message');
+  return onSnapshot(
+    refDoc,
+    (snap) => {
+      if (!snap.exists()) return;
+      onUpdate(parseGlobalMessageDoc(snap.data() as Record<string, unknown>));
+    },
+    (err) => {
+      console.warn('Firestore global_message listener notice:', err);
+    }
+  );
+}
+
+export function parseBlockedCountriesDoc(d: Record<string, unknown>): string[] {
+  if (!Array.isArray(d.blockedCountryCodes)) return [];
+  return Array.from(
+    new Set(
+      d.blockedCountryCodes
+        .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+        .map((c) => c.trim().toUpperCase())
+    )
+  );
+}
+
+export async function saveBlockedCountriesOnline(
+  blockedCountryCodes: string[],
+  options: { requireGoogleAuth?: boolean } = {}
+): Promise<string[]> {
+  if (options.requireGoogleAuth !== false) {
+    await ensureAdminFirebaseSession();
+  }
+  const cleanCodes = Array.from(
+    new Set(
+      (Array.isArray(blockedCountryCodes) ? blockedCountryCodes : [])
+        .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+        .map((c) => c.trim().toUpperCase().slice(0, 8))
+    )
+  ).slice(0, 300);
+  const updatedAtIso = new Date().toISOString();
+  const refDoc = doc(firestoreDb, COLLECTIONS.parametres, 'pays_bloques');
+  try {
+    await setDoc(refDoc, {
+      id: 'pays_bloques',
+      blockedCountryCodes: cleanCodes,
+      updatedAtIso,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `${COLLECTIONS.parametres}/pays_bloques`);
+  }
+  return cleanCodes;
+}
+
+export async function fetchBlockedCountriesOnline(): Promise<string[]> {
+  try {
+    const refDoc = doc(firestoreDb, COLLECTIONS.parametres, 'pays_bloques');
+    const snap = await getDocFromServer(refDoc).catch(() => getDoc(refDoc));
+    if (!snap.exists()) return [];
+    return parseBlockedCountriesDoc(snap.data() as Record<string, unknown>);
+  } catch {
+    return [];
+  }
+}
+
+export function subscribeBlockedCountriesOnline(
+  onUpdate: (blockedCodes: string[]) => void
+): () => void {
+  const refDoc = doc(firestoreDb, COLLECTIONS.parametres, 'pays_bloques');
+  return onSnapshot(
+    refDoc,
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate([]);
+        return;
+      }
+      onUpdate(parseBlockedCountriesDoc(snap.data() as Record<string, unknown>));
+    },
+    (err) => {
+      console.warn('Firestore pays_bloques listener notice:', err);
+    }
+  );
+}
+
 export const DEFAULT_PUB_ZONE_PRICING: BillboardZonePricing = {
   provinceCdf: 25000,
   paysCdf: 50000,
@@ -3874,14 +4405,19 @@ export async function recordPubViewOnline(
 ): Promise<{ viewsCount: number }> {
   try {
     const rawId = typeof target === 'string' ? target : target.pubId || target.adId || '';
-    const safeId = toValidId(rawId, 'ad');
-    const refDoc = doc(firestoreDb, COLLECTIONS.panneau, safeId);
+    const exactId = (rawId || '').trim();
+    if (!exactId || exactId.includes('/')) {
+      return { viewsCount: 0 };
+    }
+    const safeId = exactId;
+    const refDoc = doc(firestoreDb, COLLECTIONS.publicites, safeId);
     await updateDoc(refDoc, {
+      vues: increment(1),
       vues_totales: increment(1),
-    }).catch(() => {});
+    });
     return { viewsCount: 1 };
   } catch {
-    return { viewsCount: 1 };
+    return { viewsCount: 0 };
   }
 }
 
@@ -3890,14 +4426,24 @@ export async function recordPubActionOnline(
   action: 'CLICK' | 'WHATSAPP' | 'CALL' | 'MESSAGE' | 'VIEW_PROFILE' | string
 ): Promise<{ ok: boolean }> {
   try {
-    const safeId = toValidId(adId, 'ad');
-    const refDoc = doc(firestoreDb, COLLECTIONS.panneau, safeId);
-    await updateDoc(refDoc, {
-      [`actions_${action.toLowerCase()}`]: increment(1),
-    }).catch(() => {});
+    const exactId = (adId || '').trim();
+    if (!exactId || exactId.includes('/')) {
+      return { ok: false };
+    }
+    const refDoc = doc(firestoreDb, COLLECTIONS.publicites, exactId);
+    const upper = String(action || '').toUpperCase();
+    const patch: Record<string, unknown> = {
+      [`actions_${upper.toLowerCase()}`]: increment(1),
+    };
+    if (upper === 'WHATSAPP') {
+      patch.clics_whatsapp = increment(1);
+    } else if (upper === 'CLICK') {
+      patch.clics_voir = increment(1);
+    }
+    await updateDoc(refDoc, patch);
     return { ok: true };
   } catch {
-    return { ok: true };
+    return { ok: false };
   }
 }
 
@@ -4072,7 +4618,10 @@ export async function createAbonnementOnline(
     await ensureAdminFirebaseSession();
   }
   const safeId = toValidId(payment.id, 'abo');
-  const normalizedRef = normalizeRefKey(payment.transactionRef);
+  const normalizedRef = normalizeRefKey(payment.transactionRef).slice(0, 80);
+  if (normalizedRef.length < 3) {
+    throw new Error('Référence de transaction invalide (minimum 3 caractères).');
+  }
   const refKey = toValidId(normalizedRef, 'ref');
   const existingCheck = await checkReferenceUsedOnline(normalizedRef);
   if (existingCheck.used) {
@@ -4086,59 +4635,72 @@ export async function createAbonnementOnline(
   const effStatus: SubscriptionPayment['status'] =
     options.adminDirectValidate && payment.status === 'Validé' ? 'Validé' : 'En attente';
 
-  // 1) Réserver la référence à vie dans references_utilisees
-  try {
-    await setDoc(doc(firestoreDb, COLLECTIONS.referencesUtilisees, refKey), stripUndefined({
+  // Écriture atomique en lot : réservation references_utilisees + création abonnements
+  const batch = writeBatch(firestoreDb);
+  const refDoc = doc(firestoreDb, COLLECTIONS.referencesUtilisees, refKey);
+  const aboDoc = doc(firestoreDb, COLLECTIONS.abonnements, safeId);
+
+  batch.set(
+    refDoc,
+    stripUndefined({
       id: refKey,
       normalizedRef,
       operator: String(payment.operator || 'M-Pesa').slice(0, 40),
       subscriberName: String(payment.providerName || 'Membre').slice(0, 160),
       categoryCode: payment.categoryCode || 'C',
       amountCdf: Math.max(0, Math.round(Number(payment.paidAmountCdf) || Number(payment.amountCdf) || 0)),
-      usedAtIso: createdAtIso,
+      usedAtIso: createdAtIso.slice(0, 64),
       abonnementId: safeId,
       createdAt: serverTimestamp(),
-    }));
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, `${COLLECTIONS.referencesUtilisees}/${refKey}`);
-  }
+    })
+  );
 
-  // 2) Enregistrer l'abonnement dans abonnements
-  await createPublicDocWithServerTimestamps(COLLECTIONS.abonnements, safeId, {
-    id: safeId,
-    providerId: String(payment.providerId || '').slice(0, 128),
-    userId: payment.userId ? String(payment.userId).slice(0, 128) : undefined,
-    providerName: String(payment.providerName || 'Membre').slice(0, 160),
-    accountType: payment.accountType || 'PRESTATAIRE',
-    accountCategory: payment.accountCategory || 'EXPERT',
-    categoryCode: payment.categoryCode || 'C',
-    categoryLabel: payment.categoryLabel ? String(payment.categoryLabel).slice(0, 64) : undefined,
-    durationDays: typeof payment.durationDays === 'number' ? payment.durationDays : undefined,
-    operator: String(payment.operator || 'M-Pesa').slice(0, 40),
-    amountCdf: Math.max(100, Math.round(Number(payment.amountCdf) || 3000)),
-    expectedAmountCdf: typeof payment.expectedAmountCdf === 'number' ? Math.round(payment.expectedAmountCdf) : undefined,
-    paidAmountCdf: Math.max(0, Math.round(Number(payment.paidAmountCdf) || 0)),
-    payerPhone: payment.payerPhone ? String(payment.payerPhone).slice(0, 40) : undefined,
-    recipientPhone: payment.recipientPhone ? String(payment.recipientPhone).slice(0, 40) : undefined,
-    recipientName: payment.recipientName ? String(payment.recipientName).slice(0, 160) : undefined,
-    currency: 'CDF',
-    paidAmount: typeof payment.paidAmount === 'number' ? Math.round(payment.paidAmount) : undefined,
-    transactionRef: normalizedRef.slice(0, 80),
-    proofImageName: payment.proofImageName ? String(payment.proofImageName).slice(0, 140) : undefined,
-    proofDataUrl: safeProofUrl,
-    proofHash: payment.proofHash ? String(payment.proofHash).slice(0, 128) : undefined,
-    proofFileModifiedAt: typeof payment.proofFileModifiedAt === 'number' ? payment.proofFileModifiedAt : undefined,
-    verificationStatus: payment.verificationStatus || 'CORRECT',
-    verificationCheckSummary: payment.verificationCheckSummary
-      ? String(payment.verificationCheckSummary).slice(0, 300)
-      : undefined,
-    rejectionReason: payment.rejectionReason ? String(payment.rejectionReason).slice(0, 300) : undefined,
-    status: effStatus,
-    receiptCode: payment.receiptCode ? String(payment.receiptCode).slice(0, 64) : undefined,
-    validatedAt: effStatus === 'Validé' && payment.validatedAt ? String(payment.validatedAt).slice(0, 64) : undefined,
-    expiresAt: effStatus === 'Validé' && payment.expiresAt ? String(payment.expiresAt).slice(0, 64) : undefined,
-    createdAtIso,
-  });
+  batch.set(
+    aboDoc,
+    stripUndefined({
+      id: safeId,
+      providerId: String(payment.providerId || '').slice(0, 128),
+      userId: payment.userId ? String(payment.userId).slice(0, 128) : undefined,
+      providerName: String(payment.providerName || 'Membre').slice(0, 160),
+      accountType: payment.accountType || 'PRESTATAIRE',
+      accountCategory: payment.accountCategory || 'EXPERT',
+      categoryCode: payment.categoryCode || 'C',
+      categoryLabel: payment.categoryLabel ? String(payment.categoryLabel).slice(0, 64) : undefined,
+      durationDays: typeof payment.durationDays === 'number' ? payment.durationDays : undefined,
+      operator: String(payment.operator || 'M-Pesa').slice(0, 40),
+      amountCdf: Math.max(100, Math.round(Number(payment.amountCdf) || 3000)),
+      expectedAmountCdf: typeof payment.expectedAmountCdf === 'number' ? Math.round(payment.expectedAmountCdf) : undefined,
+      paidAmountCdf: Math.max(0, Math.round(Number(payment.paidAmountCdf) || 0)),
+      payerPhone: payment.payerPhone ? String(payment.payerPhone).slice(0, 40) : undefined,
+      recipientPhone: payment.recipientPhone ? String(payment.recipientPhone).slice(0, 40) : undefined,
+      recipientName: payment.recipientName ? String(payment.recipientName).slice(0, 160) : undefined,
+      currency: 'CDF',
+      paidAmount: typeof payment.paidAmount === 'number' ? Math.round(payment.paidAmount) : undefined,
+      transactionRef: normalizedRef,
+      proofImageName: payment.proofImageName ? String(payment.proofImageName).slice(0, 140) : undefined,
+      proofDataUrl: safeProofUrl,
+      proofHash: payment.proofHash ? String(payment.proofHash).slice(0, 128) : undefined,
+      proofFileModifiedAt: typeof payment.proofFileModifiedAt === 'number' ? payment.proofFileModifiedAt : undefined,
+      verificationStatus: payment.verificationStatus || 'CORRECT',
+      verificationCheckSummary: payment.verificationCheckSummary
+        ? String(payment.verificationCheckSummary).slice(0, 300)
+        : undefined,
+      rejectionReason: payment.rejectionReason ? String(payment.rejectionReason).slice(0, 300) : undefined,
+      status: effStatus,
+      receiptCode: payment.receiptCode ? String(payment.receiptCode).slice(0, 64) : undefined,
+      validatedAt: effStatus === 'Validé' && payment.validatedAt ? String(payment.validatedAt).slice(0, 64) : undefined,
+      expiresAt: effStatus === 'Validé' && payment.expiresAt ? String(payment.expiresAt).slice(0, 64) : undefined,
+      createdAtIso: createdAtIso.slice(0, 64),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `${COLLECTIONS.abonnements}/${safeId}`);
+  }
 }
 
 export async function updateAbonnementDecisionOnline(

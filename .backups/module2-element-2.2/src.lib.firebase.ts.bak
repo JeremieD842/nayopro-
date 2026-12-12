@@ -1,0 +1,161 @@
+import { initializeApp } from 'firebase/app';
+import {
+  GoogleAuthProvider,
+  getAuth,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import {
+  doc,
+  getDoc,
+  getDocFromServer,
+  getFirestore,
+  serverTimestamp,
+  setDoc,
+} from 'firebase/firestore';
+import { getStorage } from 'firebase/storage';
+import firebaseConfig from '../../firebase-applet-config.json';
+
+export const ADMIN_FOUNDER_EMAIL = 'dimbelejeremie50@gmail.com';
+export const ADMIN_FOUNDER_UID = 'CBa2erbfivNE3Sdji5Zgc9ruerT2';
+
+export const firebaseApp = initializeApp(firebaseConfig);
+export const firestoreDb = getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
+export const firebaseAuth = getAuth(firebaseApp);
+export const firebaseStorage = getStorage(firebaseApp);
+firebaseStorage.maxUploadRetryTime = 35_000;
+firebaseStorage.maxOperationRetryTime = 25_000;
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: firebaseAuth.currentUser?.uid,
+      email: firebaseAuth.currentUser?.email,
+      emailVerified: firebaseAuth.currentUser?.emailVerified,
+      isAnonymous: firebaseAuth.currentUser?.isAnonymous,
+      tenantId: firebaseAuth.currentUser?.tenantId,
+      providerInfo:
+        firebaseAuth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error:', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+export async function testConnection(): Promise<boolean> {
+  try {
+    await getDocFromServer(doc(firestoreDb, 'test', 'connection'));
+    return true;
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Connexion Firebase hors ligne. Vérifiez votre configuration Firebase.');
+    }
+    return false;
+  }
+}
+
+void testConnection();
+
+export function isFirebaseAdminSignedIn(user: User | null = firebaseAuth.currentUser): boolean {
+  return Boolean(
+    user &&
+    (
+      user.uid === ADMIN_FOUNDER_UID ||
+      (user.email || '').trim().toLowerCase() === ADMIN_FOUNDER_EMAIL
+    )
+  );
+}
+
+async function ensureAdminRegistryDoc(user: User): Promise<void> {
+  const adminDocRef = doc(firestoreDb, 'admins', user.uid);
+  try {
+    const snap = await getDocFromServer(adminDocRef).catch(() => getDoc(adminDocRef));
+    if (!snap.exists()) {
+      await setDoc(adminDocRef, {
+        uid: user.uid,
+        email: (user.email || ADMIN_FOUNDER_EMAIL).toLowerCase(),
+        name: user.displayName || 'Adem NAYOpro',
+        role: 'ADMIN',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `admins/${user.uid}`);
+  }
+}
+
+export async function ensureAdminFirebaseSession(): Promise<User> {
+  const current = firebaseAuth.currentUser;
+  if (isFirebaseAdminSignedIn(current)) {
+    await ensureAdminRegistryDoc(current!);
+    return current!;
+  }
+
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({
+    login_hint: ADMIN_FOUNDER_EMAIL,
+    prompt: 'select_account',
+  });
+
+  const cred = await signInWithPopup(firebaseAuth, provider);
+  const signedEmail = (cred.user.email || '').trim().toLowerCase();
+  if (!cred.user.emailVerified || signedEmail !== ADMIN_FOUNDER_EMAIL) {
+    await signOut(firebaseAuth).catch(() => {});
+    throw new Error(
+      `Compte Google non autorisé (${cred.user.email || 'inconnu'}). Connectez-vous avec ${ADMIN_FOUNDER_EMAIL} pour publier en ligne.`
+    );
+  }
+  await ensureAdminRegistryDoc(cred.user);
+  return cred.user;
+}
+
+export async function signOutFirebaseAdmin(): Promise<void> {
+  await signOut(firebaseAuth);
+}
+
+export function subscribeFirebaseAdminAuth(
+  callback: (user: User | null, isAdmin: boolean) => void
+): () => void {
+  return onAuthStateChanged(firebaseAuth, (user) => {
+    callback(user, isFirebaseAdminSignedIn(user));
+  });
+}

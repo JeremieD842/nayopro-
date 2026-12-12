@@ -68,7 +68,7 @@ export function PublishSellAdModal({ onClose, onPublish, tauxUSD }: PublishSellA
               <h2 className="text-lg font-black text-zinc-900 dark:text-white">
                 {lang === 'ln' ? 'Teka eloko (Publier une annonce)' : lang === 'en' ? 'Publish Sale Listing' : 'Publier une annonce à Vendre'}
               </h2>
-              <p className="text-xs text-zinc-500">Marché & Boutique NAYOpro</p>
+              <p className="text-xs text-zinc-500">Marché & Boutique NAYOPRO</p>
             </div>
           </div>
           <button onClick={onClose} className="p-2 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500">

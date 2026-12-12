@@ -20,6 +20,7 @@ import {
   Navigation,
   Package,
   Phone,
+  Plus,
   PlusCircle,
   Search,
   Send,
@@ -27,6 +28,7 @@ import {
   ShoppingBag,
   Star,
   Tag,
+  Upload,
   Users,
   Wrench,
   X,
@@ -40,7 +42,9 @@ import {
   isExpertVerifiedStrict,
 } from '../data/kinshasaData.ts';
 import { api, getContactGoUrl } from '../lib/api.ts';
+import { buildCardWhatsappUrl, formatPubDate, formatWhatsappDisplay } from '../lib/cardFormat.ts';
 import { MultiPrice, useCurrency } from '../lib/currency.tsx';
+import { publishExpertDirectOnline } from '../lib/firestoreSync.ts';
 import {
   estimateDrivingMinutes,
   formatDistanceLabel,
@@ -293,6 +297,8 @@ interface ExpertsViewProps {
   onAddExpertProduct?: (product: ExpertMarketProduct) => void;
   materials?: MaterialItem[];
   partners?: PartnerItem[];
+  hasMoreExperts?: boolean;
+  onLoadMoreExperts?: () => void;
 }
 
 export const ExpertsView: React.FC<ExpertsViewProps> = ({
@@ -319,6 +325,8 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
   onAddExpertProduct,
   materials = [],
   partners = [],
+  hasMoreExperts = false,
+  onLoadMoreExperts,
 }) => {
   const { lang, t, lightMode } = useLanguage();
   const { formatPrimary, rates, currency: contextCurrency } = useCurrency();
@@ -422,7 +430,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
     if (!materials || materials.length === 0) return DEFAULT_SUPPLIERS_FALLBACK;
     const grouped = new Map<string, QuickSupplierCard>();
     for (const mat of materials) {
-      const supName = mat.supplier || 'Fournisseur NAYOpro';
+      const supName = mat.supplier || 'Fournisseur NAYOPRO';
       const existing = grouped.get(supName);
       const prodPriceUsd = Number((mat.priceCdf / tauxUSD).toFixed(2));
       const prodPhoto =
@@ -473,7 +481,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
         merged.push({
           id: p.id,
           name: p.name,
-          domain: 'Réseau & Services NAYOpro',
+          domain: 'Réseau & Services NAYOPRO',
           lookingFor: 'Partenaires techniques, fournisseurs et entreprises locales en RDC',
           whatsappUrl: p.whatsappUrl,
         });
@@ -513,6 +521,67 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
   const [demandUrgent, setDemandUrgent] = useState(true);
   const [demandSentMsg, setDemandSentMsg] = useState<string | null>(null);
   const [demandSending, setDemandSending] = useState(false);
+
+  // Modal direct "Devenir Expert" -> collection Firestore 'experts'
+  const [showExpertModal, setShowExpertModal] = useState(false);
+  const [expNom, setExpNom] = useState(currentUser?.name || '');
+  const [expDomaine, setExpDomaine] = useState('');
+  const [expPrix, setExpPrix] = useState('');
+  const [expAvis, setExpAvis] = useState('');
+  const [expWhatsapp, setExpWhatsapp] = useState(currentUser?.phone || '');
+  const [expVille, setExpVille] = useState(referenceCommune || 'Kinshasa');
+  const [expPhotoUrl, setExpPhotoUrl] = useState('');
+  const [expSaving, setExpSaving] = useState(false);
+  const [expError, setExpError] = useState<string | null>(null);
+  const [expSuccess, setExpSuccess] = useState<string | null>(null);
+  const [failedExpertPhotos, setFailedExpertPhotos] = useState<Record<string, boolean>>({});
+  const expPhotoInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleExpPhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressImageFile(file, 720, 0.78);
+      setExpPhotoUrl(compressed);
+    } catch {
+      setExpError('Impossible de traiter cette photo.');
+    }
+  };
+
+  const handleCreateExpertSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setExpError(null);
+    const nomClean = expNom.trim();
+    const domaineClean = expDomaine.trim();
+    const waClean = expWhatsapp.trim();
+    if (!nomClean || !domaineClean || !waClean) {
+      setExpError('Veuillez renseigner votre nom, votre domaine et votre numéro WhatsApp.');
+      return;
+    }
+    const parsedPrice = expPrix.trim() ? Number(expPrix.replace(/[^\d.]/g, '')) : null;
+    setExpSaving(true);
+    try {
+      await publishExpertDirectOnline({
+        nom: nomClean,
+        domaine: domaineClean,
+        photoUrl: expPhotoUrl || undefined,
+        prix: parsedPrice && Number.isFinite(parsedPrice) && parsedPrice > 0 ? parsedPrice : null,
+        avis: expAvis.trim() || undefined,
+        whatsapp: waClean,
+        ville: expVille.trim() || 'Kinshasa',
+      });
+      setExpSuccess('Votre profil Expert est publié en direct sur NAYOPRO !');
+      setExpDomaine('');
+      setExpPrix('');
+      setExpAvis('');
+      setExpPhotoUrl('');
+      setShowExpertModal(false);
+    } catch (err) {
+      setExpError(err instanceof Error ? err.message : 'Erreur lors de la publication.');
+    } finally {
+      setExpSaving(false);
+    }
+  };
 
   useEffect(() => {
     setKeyword(initialQuery);
@@ -801,7 +870,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
         query:
           demandNeed.trim() ||
           keyword.trim() ||
-          tx(lang, 'Besoin d’un expert NAYOpro', 'Posa ya moto ya musala NAYOpro', 'Need a NAYOpro expert', 'Nahitaji mtaalamu wa NAYOpro'),
+          tx(lang, 'Besoin d’un expert NAYOPRO', 'Posa ya moto ya musala NAYOPRO', 'Need a NAYOPRO expert', 'Nahitaji mtaalamu wa NAYOPRO'),
         service: keyword.trim() || undefined,
         province: filterProvince !== 'all' ? filterProvince : referenceProvince,
         commune: commune !== 'all' ? commune : referenceCommune,
@@ -858,15 +927,40 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onBecomeExpert}
-          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-extrabold whitespace-nowrap shrink-0 hover:bg-[#00d4b7]"
-        >
-          <Wrench className="w-4 h-4" />
-          {tx(lang, 'Devenir Expert (NAYO-EX)', 'Kokoma Expert (NAYO-EX)', 'Become an Expert (NAYO-EX)', 'Kuwa Mtaalamu (NAYO-EX)')}
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setExpError(null);
+              setShowExpertModal(true);
+            }}
+            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-extrabold whitespace-nowrap shrink-0 hover:bg-[#00d4b7]"
+          >
+            <Plus className="w-4 h-4" />
+            {tx(lang, 'Devenir Expert', 'Kokoma Expert', 'Become an Expert', 'Kuwa Mtaalamu')}
+          </button>
+          <button
+            type="button"
+            onClick={onBecomeExpert}
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-3 rounded-xl border border-white/25 bg-white/10 text-white text-xs font-bold whitespace-nowrap shrink-0 hover:bg-white/20"
+          >
+            <Wrench className="w-3.5 h-3.5 text-[#FFC107]" />
+            NAYO-EX Pro
+          </button>
+        </div>
       </div>
+
+      {expSuccess && (
+        <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-900 flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            {expSuccess}
+          </span>
+          <button type="button" onClick={() => setExpSuccess(null)} className="text-emerald-700 hover:underline">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Les 20 Départements & Services (Grille 2x2 interactive OU Accordéon complet) */}
       <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
@@ -1339,7 +1433,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                     id: `prod-${Date.now()}`,
                     name: sellName.trim(),
                     priceUsd,
-                    description: sellDescription.trim() || 'Produit publié sur NAYOpro.',
+                    description: sellDescription.trim() || 'Produit publié sur NAYOPRO.',
                     photoUrl:
                       sellPhotoUrl ||
                       'https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&w=700&q=80',
@@ -1750,7 +1844,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                               'provider',
                               selectedQuickExpert.id,
                               'whatsapp',
-                              `Bonjour ${selectedQuickExpert.name}, je vous contacte via NAYOpro pour ${selectedQuickExpert.profession}.`,
+                              `Bonjour ${selectedQuickExpert.name}, je vous contacte via NAYOPRO pour ${selectedQuickExpert.profession}.`,
                               'experts-quick'
                             )}
                             target="_blank"
@@ -2445,7 +2539,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
         </div>
       )}
 
-      {/* CARTE NAYOpro INTERACTIVE */}
+      {/* CARTE NAYOPRO INTERACTIVE */}
       {viewMode !== 'list' && (
         <div ref={mapWrapperRef}>
           <ExpertsInteractiveMap
@@ -2489,12 +2583,25 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                 const estMinutes = estimateDrivingMinutes(distanceKm);
                 const isVerifiedL2 = isExpertVerifiedStrict(expert);
                 const isBusy = expert.availability === 'Occupé';
-                const realPhoto = expert.avatarDataUrl || expert.photoUrl;
+                const realPhoto = !failedExpertPhotos[expert.id] ? expert.avatarDataUrl || expert.photoUrl : undefined;
+                const rawWhatsapp = expert.whatsapp || expert.phone;
+                const waDisplay = formatWhatsappDisplay(rawWhatsapp);
+                const pubDateLabel = formatPubDate(expert.createdAt);
+                const waContactUrl = buildCardWhatsappUrl(
+                  rawWhatsapp,
+                  tx(
+                    lang,
+                    `Bonjour ${expert.name}, je vous contacte via NAYOPRO pour ${expert.profession}.`,
+                    `Mbote ${expert.name}, nabengi yo na nzela ya NAYOPRO mpo na ${expert.profession}.`,
+                    `Hello ${expert.name}, I am contacting you via NAYOPRO for ${expert.profession}.`,
+                    `Habari ${expert.name}, nawasiliana nawe kupitia NAYOPRO kwa ${expert.profession}.`
+                  )
+                );
 
                 return (
                   <div
                     key={expert.id}
-                    className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 flex flex-col justify-between gap-4 hover:border-[#00C2A8] transition-colors"
+                    className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 flex flex-col justify-between gap-3.5 hover:border-[#00C2A8] transition-colors shadow-sm"
                   >
                     <div>
                       <div className="flex items-start gap-3.5">
@@ -2503,7 +2610,9 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                             <img
                               src={realPhoto}
                               alt={expert.name}
-                              className="w-14 h-14 rounded-2xl object-cover shrink-0 border border-slate-200 dark:border-slate-700"
+                              referrerPolicy="no-referrer"
+                              onError={() => setFailedExpertPhotos((prev) => ({ ...prev, [expert.id]: true }))}
+                              className="w-16 h-16 rounded-2xl object-cover shrink-0 border border-slate-200 dark:border-slate-700 bg-slate-100"
                             />
                           ) : (
                             <ExpertAvatar name={expert.name} avatarKey={expert.avatarKey} size="md" />
@@ -2526,17 +2635,24 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                               </span>
                             ) : expert.dispoNow ? (
                               <span className="ml-1.5 text-[11px] font-extrabold text-emerald-700 dark:text-emerald-400">
-                                · {tx(lang, 'DISPO MAINTENANT', 'AZALI SIKOYO', 'AVAILABLE NOW', 'YUKO SASA')}
+                                · {tx(lang, 'DISPO', 'AZALI', 'AVAILABLE', 'YUKO')}
                               </span>
                             ) : null}
                           </p>
-                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                             <span className="inline-flex items-center gap-1">
                               <MapPin className="w-3.5 h-3.5 text-[#00C2A8] shrink-0" />
                               <span>{residenceLine}</span>
                             </span>
-                            <span className="font-mono-num font-bold text-[#071A3E] dark:text-slate-200 text-[11px]">
+                            <span className="font-mono-num font-bold text-[#071A3E] dark:text-slate-200">
                               · {formatDistanceLabel(distanceKm)} (~{formatDurationLabel(estMinutes)})
+                            </span>
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
+                            <span>{pubDateLabel}</span>
+                            <span>·</span>
+                            <span className="font-mono-num font-bold text-[#071A3E] dark:text-slate-200">
+                              WhatsApp: {waDisplay}
                             </span>
                           </div>
                           {levelNote && (
@@ -2545,7 +2661,9 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                         </div>
                       </div>
 
-                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-3 line-clamp-2 leading-relaxed">{expert.description}</p>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-3 line-clamp-2 leading-relaxed">
+                        {expert.avis || expert.description}
+                      </p>
 
                       <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
                         {expert.priceCdf ? (
@@ -2559,67 +2677,45 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                             {t.verifiedBadgeLabel}
                           </span>
                         ) : (
-                          <span className="text-[11px] font-bold text-amber-700 dark:text-amber-400 shrink-0">
-                            {tx(lang, 'Profil en cours', 'Profil ezali na nzela', 'Profile pending', 'Wasifu unaendelea')}
+                          <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 shrink-0">
+                            {tx(lang, 'Profil actif', 'Profil actif', 'Active profile', 'Wasifu hai')}
                           </span>
                         )}
                       </div>
                     </div>
 
                     <div className="space-y-2">
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleCardViewOnMap(expert)}
-                          className="min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:border-[#00C2A8] text-[#071A3E] dark:text-white text-xs font-bold flex items-center justify-center gap-1.5"
-                        >
-                          <MapIcon className="w-3.5 h-3.5 text-[#00C2A8]" />
-                          {tx(lang, 'Voir sur Map', 'Tala na Map', 'View on Map', 'Ona kwenye Ramani')}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleCardShowRoute(expert)}
-                          className="min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:border-[#00C2A8] text-[#071A3E] dark:text-white text-xs font-bold flex items-center justify-center gap-1.5"
-                        >
-                          <Navigation className="w-3.5 h-3.5 text-[#FFC107]" />
-                          {tx(lang, 'Itinéraire', 'Nzela', 'Directions', 'Mwelekeo')}
-                        </button>
-                      </div>
+                      <a
+                        href={waContactUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-sm"
+                      >
+                        <MessageCircle className="w-4 h-4" />
+                        {tx(lang, 'Contacter', 'Benga na WhatsApp', 'Contact', 'Wasiliana')} · {waDisplay}
+                      </a>
 
                       <div className="grid grid-cols-3 gap-1.5">
                         <button
                           type="button"
-                          onClick={() => onSelectExpert(expert)}
-                          className="min-h-[42px] rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-extrabold flex items-center justify-center gap-1 hover:bg-[#00d4b7]"
+                          onClick={() => handleCardViewOnMap(expert)}
+                          className="min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:border-[#00C2A8] text-[#071A3E] dark:text-white text-[11px] font-bold flex items-center justify-center gap-1"
                         >
-                          {tx(lang, 'Devis Gratuit', 'Devis Ofele', 'Free Quote', 'Nukuu Bure')}
+                          <MapIcon className="w-3.5 h-3.5 text-[#00C2A8]" />
+                          {tx(lang, 'Carte', 'Carte', 'Map', 'Ramani')}
                         </button>
-                        <a
-                          href={getContactGoUrl(
-                            'provider',
-                            expert.id,
-                            'whatsapp',
-                            tx(
-                              lang,
-                              `Bonjour ${expert.name}, je vous contacte via NAYOpro pour ${expert.profession}.`,
-                              `Mbote ${expert.name}, nabengi yo na nzela ya NAYOpro mpo na ${expert.profession}.`,
-                              `Hello ${expert.name}, I am contacting you via NAYOpro for ${expert.profession}.`,
-                              `Habari ${expert.name}, nawasiliana nawe kupitia NAYOpro kwa ${expert.profession}.`
-                            ),
-                            'experts-list'
-                          )}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="min-h-[42px] rounded-xl border border-[#00C2A8] bg-[#00C2A8]/10 text-[#071A3E] dark:text-[#00C2A8] text-xs font-bold flex items-center justify-center gap-1 hover:bg-[#00C2A8]/20"
+                        <button
+                          type="button"
+                          onClick={() => onSelectExpert(expert)}
+                          className="min-h-[38px] rounded-xl bg-[#00C2A8] text-[#071A3E] text-[11px] font-extrabold flex items-center justify-center gap-1 hover:bg-[#00d4b7]"
                         >
-                          <MessageCircle className="w-3.5 h-3.5 text-[#00C2A8]" />
-                          {t.whatsappBtn}
-                        </a>
+                          {tx(lang, 'Devis', 'Devis', 'Quote', 'Nukuu')}
+                        </button>
                         {isBusy ? (
                           <button
                             type="button"
                             disabled
-                            className="min-h-[42px] rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-xs font-extrabold flex items-center justify-center gap-1 cursor-not-allowed"
+                            className="min-h-[38px] rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-[11px] font-extrabold flex items-center justify-center gap-1 cursor-not-allowed"
                           >
                             <ShieldAlert className="w-3.5 h-3.5" />
                             {t.busyBadgeLabel}
@@ -2627,7 +2723,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                         ) : (
                           <a
                             href={getContactGoUrl('provider', expert.id, 'tel', undefined, 'experts-list')}
-                            className="min-h-[42px] rounded-xl bg-[#071A3E] text-white text-xs font-extrabold flex items-center justify-center gap-1 hover:bg-[#0A2A5E]"
+                            className="min-h-[38px] rounded-xl bg-[#071A3E] text-white text-[11px] font-extrabold flex items-center justify-center gap-1 hover:bg-[#0A2A5E]"
                           >
                             <Phone className="w-3.5 h-3.5 text-[#FFC107]" />
                             {t.callNormalBtn}
@@ -2641,7 +2737,19 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
             </div>
           )}
 
-          {/* JAMAIS DE PAGE VIDE : "LAISSER MA DEMANDE À NAYOpro" */}
+          {hasMoreExperts && onLoadMoreExperts && (
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                onClick={onLoadMoreExperts}
+                className="px-6 py-3 rounded-xl bg-[#071A3E] text-white text-xs font-extrabold hover:bg-[#0A2A5E] shadow-sm"
+              >
+                {tx(lang, 'Charger 20 experts suivants', 'Lakisa experts 20 mosusu', 'Load next 20 experts', 'Pakia wataalamu 20 wanaofuata')}
+              </button>
+            </div>
+          )}
+
+          {/* JAMAIS DE PAGE VIDE : "LAISSER MA DEMANDE À NAYOPRO" */}
           <form
             onSubmit={handleLeaveDemand}
             className="bg-white rounded-3xl border border-[#00C2A8]/50 p-5 sm:p-6 space-y-4"
@@ -2665,15 +2773,15 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                     )}
               </p>
               <h3 className="font-display font-extrabold text-lg text-[#071A3E]">
-                {tx(lang, 'Laisser ma demande à NAYOpro', 'Tika lisengi na ngai na NAYOpro', 'Send my request to NAYOpro', 'Acha ombi langu kwa NAYOpro')}
+                {tx(lang, 'Laisser ma demande à NAYOPRO', 'Tika lisengi na ngai na NAYOPRO', 'Send my request to NAYOPRO', 'Acha ombi langu kwa NAYOPRO')}
               </h3>
               <p className="text-xs text-slate-600 mt-0.5">
                 {tx(
                   lang,
-                  'Nous prévenons instantanément les experts DISPO les plus proches et l’équipe NAYOpro vous trouve une solution.',
-                  'Tokoyebisa mbala moko bato ya musala pembeni mpe ekipi NAYOpro ekosalisa yo.',
-                  'We immediately notify the closest AVAILABLE experts and the NAYOpro team finds your solution.',
-                  'Tunawajulisha mara moja wataalamu waliopo karibu na timu ya NAYOpro inakutafutia suluhisho.'
+                  'Nous prévenons instantanément les experts DISPO les plus proches et l’équipe NAYOPRO vous trouve une solution.',
+                  'Tokoyebisa mbala moko bato ya musala pembeni mpe ekipi NAYOPRO ekosalisa yo.',
+                  'We immediately notify the closest AVAILABLE experts and the NAYOPRO team finds your solution.',
+                  'Tunawajulisha mara moja wataalamu waliopo karibu na timu ya NAYOPRO inakutafutia suluhisho.'
                 )}
               </p>
             </div>
@@ -2734,11 +2842,192 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                 <Send className="w-3.5 h-3.5 text-[#00C2A8]" />
                 {demandSending
                   ? tx(lang, 'Envoi...', 'Ezali kotindama...', 'Sending...', 'Inatuma...')
-                  : tx(lang, 'Laisser ma demande à NAYOpro', 'Tika lisengi na ngai na NAYOpro', 'Send my request to NAYOpro', 'Acha ombi langu kwa NAYOpro')}
+                  : tx(lang, 'Laisser ma demande à NAYOPRO', 'Tika lisengi na ngai na NAYOPRO', 'Send my request to NAYOPRO', 'Acha ombi langu kwa NAYOPRO')}
               </button>
             </div>
           </form>
         </>
+      )}
+
+      {/* Modal direct "Devenir Expert" -> collection Firestore 'experts' */}
+      {showExpertModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto">
+          <div className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-slate-800 max-w-lg w-full p-5 sm:p-6 space-y-4 my-auto max-h-[92vh] overflow-y-auto shadow-2xl">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                <Wrench className="w-5 h-5 text-[#00C2A8]" />
+                <h2 className="font-display font-extrabold text-lg text-[#071A3E] dark:text-white">
+                  Devenir Expert sur NAYOPRO
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowExpertModal(false)}
+                className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {expError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-700">
+                {expError}
+              </div>
+            )}
+
+            <form onSubmit={handleCreateExpertSubmit} className="space-y-3">
+              <div>
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                  Votre nom complet *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={expNom}
+                  onChange={(e) => setExpNom(e.target.value)}
+                  placeholder="Ex: Patrick Mukendi"
+                  className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                  Domaine / Métier *
+                </label>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {['Plombier', 'Électricien', 'Coiffeur', 'Informaticien', 'Maçon', 'Mécanicien', 'Peintre', 'Menuisier'].map(
+                    (trade) => (
+                      <button
+                        key={trade}
+                        type="button"
+                        onClick={() => setExpDomaine(trade)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
+                          expDomaine.toLowerCase() === trade.toLowerCase()
+                            ? 'bg-[#071A3E] text-[#FFC107] border-[#071A3E]'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                        }`}
+                      >
+                        {trade}
+                      </button>
+                    )
+                  )}
+                </div>
+                <input
+                  type="text"
+                  required
+                  value={expDomaine}
+                  onChange={(e) => setExpDomaine(e.target.value)}
+                  placeholder="Ex: Plombier, Électricien, Coiffeur, Informaticien..."
+                  className="mt-2 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                    Tarif / Prix indicatif (CDF)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={expPrix}
+                    onChange={(e) => setExpPrix(e.target.value)}
+                    placeholder="Ex: 25000"
+                    className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                    Numéro WhatsApp *
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    value={expWhatsapp}
+                    onChange={(e) => setExpWhatsapp(e.target.value)}
+                    placeholder="Ex: +243 812 345 678"
+                    className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm font-mono-num"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                  Ville / Commune
+                </label>
+                <input
+                  type="text"
+                  value={expVille}
+                  onChange={(e) => setExpVille(e.target.value)}
+                  placeholder="Ex: Kinshasa · Limete"
+                  className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                  Avis / Spécialité & Expérience
+                </label>
+                <textarea
+                  rows={2}
+                  value={expAvis}
+                  onChange={(e) => setExpAvis(e.target.value)}
+                  placeholder="Ex: 5/5 · Dépannage rapide 24h/24, installation sanitaire et tuyauterie."
+                  className="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                  Photo de profil
+                </label>
+                <div className="mt-1 flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => expPhotoInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-[#071A3E] dark:text-white"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-[#00C2A8]" />
+                    Choisir une photo
+                  </button>
+                  <input
+                    ref={expPhotoInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleExpPhotoChange}
+                    className="hidden"
+                  />
+                  {expPhotoUrl && (
+                    <img
+                      src={expPhotoUrl}
+                      alt="Aperçu expert"
+                      className="w-12 h-12 rounded-xl object-cover border border-slate-200"
+                    />
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={expSaving}
+                className="w-full py-3 rounded-xl bg-[#00C2A8] text-[#071A3E] font-extrabold text-sm hover:bg-[#00d4b7] disabled:opacity-60"
+              >
+                {expSaving ? 'Publication en cours...' : 'Publier mon profil Expert en direct'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowExpertModal(false);
+                  onBecomeExpert();
+                }}
+                className="w-full py-2 text-xs font-bold text-slate-500 hover:text-[#071A3E] underline"
+              >
+                Ou activer un abonnement VIP NAYO-EX (Matricule)
+              </button>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

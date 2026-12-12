@@ -36,7 +36,8 @@ import type {
   UserAccount,
 } from '../types.ts';
 import { ExpertAvatar, MaterialVisual } from './BrandVisuals.tsx';
-import { clearActiveVideoIfMatches, isBillboardAdExpired, notifyVideoWillPlay } from '../lib/mediaUpload.ts';
+import { NetflixVideoPlayer } from './NetflixVideoPlayer.tsx';
+import { clearActiveVideoIfMatches } from '../lib/mediaUpload.ts';
 
 interface PremiumBillboardProps {
   materials: MaterialItem[];
@@ -116,8 +117,7 @@ export const PremiumBillboard: React.FC<PremiumBillboardProps> = ({
   const { formatTriple } = useCurrency();
 
   const allActiveAds = useMemo(() => {
-    const nowMs = Date.now();
-    const active = billboardAds.filter((ad) => ad.status === 'ACTIVE' && !isBillboardAdExpired(ad, nowMs));
+    const active = billboardAds.filter((ad) => ad.status === 'ACTIVE');
     return [...active].sort((a, b) => {
       if (a.pinnedTop && !b.pinnedTop) return -1;
       if (!a.pinnedTop && b.pinnedTop) return 1;
@@ -356,10 +356,10 @@ export const PremiumBillboard: React.FC<PremiumBillboardProps> = ({
             )
           : tx(
               lang,
-              'Signalement transmis à l’Administrateur NAYOpro pour vérification.',
-              'Bofundi etindami epai ya Mokambi NAYOpro mpo na kotala yango.',
-              'Report sent to the NAYOpro Administrator for review.',
-              'Ripoti imetumwa kwa Msimamizi wa NAYOpro kwa ukaguzi.'
+              'Signalement transmis à l’Administrateur NAYOPRO pour vérification.',
+              'Bofundi etindami epai ya Mokambi NAYOPRO mpo na kotala yango.',
+              'Report sent to the NAYOPRO Administrator for review.',
+              'Ripoti imetumwa kwa Msimamizi wa NAYOPRO kwa ukaguzi.'
             )
       );
       if (res.autoPaused) {
@@ -386,7 +386,7 @@ export const PremiumBillboard: React.FC<PremiumBillboardProps> = ({
     <>
       <section
         ref={sectionRef}
-        aria-label={`${tx(lang, 'Panneau Publicitaire', 'Tableau ya Pub', 'Billboard', 'Ubao wa Matangazo')} ${siteSettings?.siteName || 'NAYOpro'}`}
+        aria-label={`${tx(lang, 'Panneau Publicitaire', 'Tableau ya Pub', 'Billboard', 'Ubao wa Matangazo')} ${siteSettings?.siteName || 'NAYOPRO'}`}
         onMouseEnter={() => setIsPaused(true)}
         onMouseLeave={() => setIsPaused(false)}
         onTouchStart={handleTouchStart}
@@ -486,10 +486,10 @@ export const PremiumBillboard: React.FC<PremiumBillboardProps> = ({
                           'whatsapp',
                           tx(
                             lang,
-                            `Bonjour NAYOpro (Panneau), je commande : ${mat.name} (${formatTriple(mat.priceCdf)}).`,
-                            `Mbote NAYOpro (Pub), nalingi kosomba : ${mat.name} (${formatTriple(mat.priceCdf)}).`,
-                            `Hello NAYOpro (Billboard), I would like to order: ${mat.name} (${formatTriple(mat.priceCdf)}).`,
-                            `Habari NAYOpro (Ubao), naagiza: ${mat.name} (${formatTriple(mat.priceCdf)}).`
+                            `Bonjour NAYOPRO (Panneau), je commande : ${mat.name} (${formatTriple(mat.priceCdf)}).`,
+                            `Mbote NAYOPRO (Pub), nalingi kosomba : ${mat.name} (${formatTriple(mat.priceCdf)}).`,
+                            `Hello NAYOPRO (Billboard), I would like to order: ${mat.name} (${formatTriple(mat.priceCdf)}).`,
+                            `Habari NAYOPRO (Ubao), naagiza: ${mat.name} (${formatTriple(mat.priceCdf)}).`
                           ),
                           'billboard-market'
                         )}
@@ -562,7 +562,7 @@ export const PremiumBillboard: React.FC<PremiumBillboardProps> = ({
                   <div>
                     <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#00C2A8] uppercase">
                       <Building2 className="w-3.5 h-3.5" />
-                      {tx(lang, 'Entreprises à la Une sur NAYOpro', 'Ba Entreprises ya liboso na NAYOpro', 'Featured Companies on NAYOpro', 'Kampuni Maarufu kwenye NAYOpro')}
+                      {tx(lang, 'Entreprises à la Une sur NAYOPRO', 'Ba Entreprises ya liboso na NAYOPRO', 'Featured Companies on NAYOPRO', 'Kampuni Maarufu kwenye NAYOPRO')}
                     </span>
                     <h2 className="font-display font-extrabold text-lg sm:text-xl text-[#0A2A5E]">
                       {tx(lang, 'Sociétés vérifiées & Offres Emploi / Stages (RDC)', 'Bakompanyi endimami & Misala / Stages (RDC)', 'Verified Companies & Jobs / Internships (DRC)', 'Kampuni Zilizothibitishwa & Kazi / Mafunzo (DRC)')}
@@ -618,7 +618,7 @@ export const PremiumBillboard: React.FC<PremiumBillboardProps> = ({
                   <div className="min-w-0 space-y-1">
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#FFC107] text-[#0A2A5E] text-[11px] font-extrabold">
                       <Award className="w-3.5 h-3.5" />
-                      {tx(lang, 'Choix NAYOpro du Jour (5★)', 'Boponi ya NAYOpro ya Lelo (5★)', 'NAYOpro Pick of the Day (5★)', 'Chaguo la NAYOpro la Leo (5★)')}
+                      {tx(lang, 'Choix NAYOPRO du Jour (5★)', 'Boponi ya NAYOPRO ya Lelo (5★)', 'NAYOPRO Pick of the Day (5★)', 'Chaguo la NAYOPRO la Leo (5★)')}
                     </span>
                     <h2 className="font-display font-extrabold text-lg sm:text-xl text-[#0A2A5E] truncate">
                       {currentSlide.expert.name}
@@ -656,17 +656,17 @@ export const PremiumBillboard: React.FC<PremiumBillboardProps> = ({
             isFounder
               ? tx(
                   lang,
-                  `Bonjour ${siteSettings?.siteName || 'NAYOpro'}, je vous contacte depuis le panneau publicitaire.`,
-                  `Mbote ${siteSettings?.siteName || 'NAYOpro'}, nabeti yo na nzela ya tableau ya pub.`,
-                  `Hello ${siteSettings?.siteName || 'NAYOpro'}, I am contacting you from the billboard.`,
-                  `Habari ${siteSettings?.siteName || 'NAYOpro'}, nawasiliana nanyi kupitia ubao wa matangazo.`
+                  `Bonjour ${siteSettings?.siteName || 'NAYOPRO'}, je vous contacte depuis le panneau publicitaire.`,
+                  `Mbote ${siteSettings?.siteName || 'NAYOPRO'}, nabeti yo na nzela ya tableau ya pub.`,
+                  `Hello ${siteSettings?.siteName || 'NAYOPRO'}, I am contacting you from the billboard.`,
+                  `Habari ${siteSettings?.siteName || 'NAYOPRO'}, nawasiliana nanyi kupitia ubao wa matangazo.`
                 )
               : tx(
                   lang,
-                  `Bonjour ${ad.providerName}, je vous contacte suite à votre publicité sur NAYOpro.`,
-                  `Mbote ${ad.providerName}, nabeti yo mpo na pub na yo na NAYOpro.`,
-                  `Hello ${ad.providerName}, I am contacting you regarding your ad on NAYOpro.`,
-                  `Habari ${ad.providerName}, nawasiliana nawe kuhusu tangazo lako kwenye NAYOpro.`
+                  `Bonjour ${ad.providerName}, je vous contacte suite à votre publicité sur NAYOPRO.`,
+                  `Mbote ${ad.providerName}, nabeti yo mpo na pub na yo na NAYOPRO.`,
+                  `Hello ${ad.providerName}, I am contacting you regarding your ad on NAYOPRO.`,
+                  `Habari ${ad.providerName}, nawasiliana nawe kuhusu tangazo lako kwenye NAYOPRO.`
                 ),
             'billboard'
           );
@@ -682,7 +682,7 @@ export const PremiumBillboard: React.FC<PremiumBillboardProps> = ({
           });
           const commentsOpen = openCommentsAdId === ad.id;
           const lowBandwidthMode = (lightMode || weakConnection) && !highQualityIds[ad.id];
-          const allowAutoVideo = !lowBandwidthMode || Boolean(forceVideoPlayIds[ad.id]);
+          const allowAutoVideo = true;
 
           const handleMediaClick = () => {
             if (isFounder) return;
@@ -700,51 +700,32 @@ export const PremiumBillboard: React.FC<PremiumBillboardProps> = ({
               <div className="relative bg-slate-950 flex items-center justify-center overflow-hidden min-h-[220px]">
                 {activeMedia && activeMedia.type === 'VIDEO' ? (
                   allowAutoVideo ? (
-                    <>
-                      <video
-                        ref={videoRef}
+                    <div className="w-full h-[260px] sm:h-[360px] bg-black">
+                      <NetflixVideoPlayer
                         key={activeMedia.id}
                         src={activeMedia.dataUrl}
-                        autoPlay={isInView && !lowBandwidthMode}
                         muted={videoMuted}
-                        loop
-                        playsInline
-                        preload="metadata"
-                        onPlay={(e) => {
-                          notifyVideoWillPlay(e.currentTarget);
-                          setVideoPaused(false);
-                        }}
-                        onPause={(e) => clearActiveVideoIfMatches(e.currentTarget)}
-                        onClick={handleMediaClick}
-                        className={`w-full max-h-[440px] object-contain ${!isFounder ? 'cursor-pointer' : ''}`}
-                      />
-                      <div className="absolute top-3 left-3 flex items-center gap-2 z-10">
-                        <button
-                          type="button"
-                          onClick={() => setVideoMuted((m) => !m)}
-                          aria-label={
-                            videoMuted
-                              ? tx(lang, 'Activer le son', 'Fongola mongongo', 'Unmute', 'Washa sauti')
-                              : tx(lang, 'Couper le son', 'Kanga mongongo', 'Mute', 'Zima sauti')
+                        onToggleMute={() => setVideoMuted((m) => !m)}
+                        canSwitchMedia={slides.length > 1 || mediaList.length > 1}
+                        onPrev={() => {
+                          if (mediaList.length > 1) {
+                            setMediaIndex((prev) => (prev - 1 + mediaList.length) % mediaList.length);
+                          } else {
+                            goPrev();
                           }
-                          className="w-9 h-9 rounded-full bg-slate-950/75 text-white border border-white/25 flex items-center justify-center hover:bg-slate-900"
-                        >
-                          {videoMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4 text-[#00C2A8]" />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={toggleVideoPlay}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950/80 text-white border border-white/25 text-[11px] font-extrabold whitespace-nowrap hover:bg-slate-900"
-                        >
-                          {videoPaused ? <Play className="w-3.5 h-3.5 text-[#00C2A8]" /> : <Pause className="w-3.5 h-3.5 text-[#FFC107]" />}
-                          <span>
-                            {videoPaused
-                              ? tx(lang, 'LIRE LA VIDÉO', 'TALA VIDEO', 'PLAY VIDEO', 'CHEZA VIDEO')
-                              : tx(lang, 'PAUSE', 'TELEMA', 'PAUSE', 'SIMAMISHA')}
-                          </span>
-                        </button>
-                      </div>
-                    </>
+                        }}
+                        onNext={() => {
+                          if (mediaList.length > 1) {
+                            setMediaIndex((prev) => (prev + 1) % mediaList.length);
+                          } else {
+                            goNext();
+                          }
+                        }}
+                        externalVideoRef={videoRef}
+                        pausedByHost={!isInView || openCommentsAdId === ad.id || showAllAdsModal}
+                        initialShowControls
+                      />
+                    </div>
                   ) : (
                     <div className="w-full py-12 px-6 bg-[#071A3E] text-white flex flex-col items-center justify-center text-center gap-3">
                       <span className="w-12 h-12 rounded-2xl bg-[#00C2A8] text-[#071A3E] flex items-center justify-center">
@@ -811,7 +792,7 @@ export const PremiumBillboard: React.FC<PremiumBillboardProps> = ({
                     <div className="flex items-center gap-3">
                       <img
                         src={siteSettings?.logoDataUrl || '/assets/aistudio/IMG-20260816-WA0021_4a51f0b5.jpg'}
-                        alt={isFounder ? siteSettings?.siteName || 'NAYOpro' : ad.providerName}
+                        alt={isFounder ? siteSettings?.siteName || 'NAYOPRO' : ad.providerName}
                         className="w-16 h-16 rounded-2xl object-contain bg-white p-1.5 shadow-lg border-2 border-[#00C2A8]"
                       />
                       {ad.visualKey && ['sable', 'ciment', 'caillasse', 'bois', 'toles', 'fer', 'gravier', 'briques', 'peinture', 'carrelage'].includes(ad.visualKey) && (
@@ -826,8 +807,8 @@ export const PremiumBillboard: React.FC<PremiumBillboardProps> = ({
                     <div className="max-w-2xl space-y-1.5">
                       <span className="inline-block px-3 py-0.5 rounded-full bg-[#00C2A8] text-[#071A3E] text-[10px] font-extrabold uppercase tracking-wider">
                         {isFounder
-                          ? tx(lang, 'Annonce Officielle NAYOpro', 'Nsango ya Leta NAYOpro', 'Official NAYOpro Announcement', 'Tangazo Rasmi la NAYOpro')
-                          : ad.linkedProfession || tx(lang, 'Offre NAYOpro', 'Libaku ya NAYOpro', 'NAYOpro Offer', 'Ofa ya NAYOpro')}
+                          ? tx(lang, 'Annonce Officielle NAYOPRO', 'Nsango ya Leta NAYOPRO', 'Official NAYOPRO Announcement', 'Tangazo Rasmi la NAYOPRO')
+                          : ad.linkedProfession || tx(lang, 'Offre NAYOPRO', 'Libaku ya NAYOPRO', 'NAYOPRO Offer', 'Ofa ya NAYOPRO')}
                       </span>
                       <h2 className="font-display font-extrabold text-xl sm:text-2xl text-white leading-snug">
                         {ad.title}
@@ -885,7 +866,7 @@ export const PremiumBillboard: React.FC<PremiumBillboardProps> = ({
                   <div className="min-w-0 flex-1 space-y-1">
                     {isFounder ? (
                       <p className="font-display font-extrabold text-base sm:text-lg text-[#071A3E]">
-                        {siteSettings?.siteName || 'NAYOpro'}
+                        {siteSettings?.siteName || 'NAYOPRO'}
                       </p>
                     ) : (
                       <button
@@ -1018,7 +999,7 @@ export const PremiumBillboard: React.FC<PremiumBillboardProps> = ({
                     className="min-h-[44px] px-3 rounded-xl bg-[#071A3E] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 hover:bg-[#0A2A5E] transition-colors"
                   >
                     <MessageCircle className="w-4 h-4 text-[#00C2A8]" />
-                    <span>{isFounder ? `${t.whatsappBtn} NAYOpro` : t.whatsappBtn}</span>
+                    <span>{isFounder ? `${t.whatsappBtn} NAYOPRO` : t.whatsappBtn}</span>
                   </a>
 
                   <a
@@ -1030,7 +1011,7 @@ export const PremiumBillboard: React.FC<PremiumBillboardProps> = ({
                     className="min-h-[44px] px-3 rounded-xl text-[#071A3E] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity"
                   >
                     <Phone className="w-4 h-4" />
-                    <span>{isFounder ? `${t.callNormalBtn} NAYOpro` : t.callNormalBtn}</span>
+                    <span>{isFounder ? `${t.callNormalBtn} NAYOPRO` : t.callNormalBtn}</span>
                   </a>
                 </div>
 
@@ -1127,7 +1108,7 @@ export const PremiumBillboard: React.FC<PremiumBillboardProps> = ({
                                       )}
                                       {rep.isAdmin && (
                                         <span className="px-1.5 py-0.5 rounded bg-[#00C2A8] text-[#071A3E] text-[9px] font-extrabold">
-                                          {tx(lang, 'Administrateur NAYOpro', 'Mokambi NAYOpro', 'NAYOpro Administrator', 'Msimamizi wa NAYOpro')}
+                                          {tx(lang, 'Administrateur NAYOPRO', 'Mokambi NAYOPRO', 'NAYOPRO Administrator', 'Msimamizi wa NAYOPRO')}
                                         </span>
                                       )}
                                       {rep.isAdOwner && !rep.isAdmin && (
@@ -1254,10 +1235,10 @@ export const PremiumBillboard: React.FC<PremiumBillboardProps> = ({
                           'whatsapp',
                           tx(
                             lang,
-                            `Bonjour, vu votre pub "${ad.title}" sur NAYOpro.`,
-                            `Mbote, namoni pub na yo "${ad.title}" na NAYOpro.`,
-                            `Hello, I saw your ad "${ad.title}" on NAYOpro.`,
-                            `Habari, nimeona tangazo lako "${ad.title}" kwenye NAYOpro.`
+                            `Bonjour, vu votre pub "${ad.title}" sur NAYOPRO.`,
+                            `Mbote, namoni pub na yo "${ad.title}" na NAYOPRO.`,
+                            `Hello, I saw your ad "${ad.title}" on NAYOPRO.`,
+                            `Habari, nimeona tangazo lako "${ad.title}" kwenye NAYOPRO.`
                           ),
                           'all-ads'
                         )}

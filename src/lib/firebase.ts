@@ -1,8 +1,10 @@
 import { initializeApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
+  browserLocalPersistence,
   getAuth,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
   signOut,
   type User,
@@ -22,8 +24,13 @@ export const ADMIN_FOUNDER_EMAIL = 'dimbelejeremie50@gmail.com';
 export const ADMIN_FOUNDER_UID = 'CBa2erbfivNE3Sdji5Zgc9ruerT2';
 
 export const firebaseApp = initializeApp(firebaseConfig);
-export const firestoreDb = getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
+const configuredDatabaseId = (firebaseConfig.firestoreDatabaseId || '').trim();
+export const firestoreDb =
+  firebaseConfig.projectId === 'nayopro-gratuit' || !configuredDatabaseId || configuredDatabaseId === '(default)'
+    ? getFirestore(firebaseApp)
+    : getFirestore(firebaseApp, configuredDatabaseId);
 export const firebaseAuth = getAuth(firebaseApp);
+setPersistence(firebaseAuth, browserLocalPersistence).catch(() => {});
 export const firebaseStorage = getStorage(firebaseApp);
 firebaseStorage.maxUploadRetryTime = 35_000;
 firebaseStorage.maxOperationRetryTime = 25_000;
@@ -81,6 +88,9 @@ export function handleFirestoreError(
 }
 
 export async function testConnection(): Promise<boolean> {
+  if (!firebaseAuth.currentUser) {
+    return false;
+  }
   try {
     await getDocFromServer(doc(firestoreDb, 'test', 'connection'));
     return true;
@@ -92,14 +102,12 @@ export async function testConnection(): Promise<boolean> {
   }
 }
 
-void testConnection();
-
 export function isFirebaseAdminSignedIn(user: User | null = firebaseAuth.currentUser): boolean {
   return Boolean(
     user &&
     (
       user.uid === ADMIN_FOUNDER_UID ||
-      (user.email || '').trim().toLowerCase() === ADMIN_FOUNDER_EMAIL
+      (user.emailVerified === true && (user.email || '').trim().toLowerCase() === ADMIN_FOUNDER_EMAIL)
     )
   );
 }
@@ -112,7 +120,7 @@ async function ensureAdminRegistryDoc(user: User): Promise<void> {
       await setDoc(adminDocRef, {
         uid: user.uid,
         email: (user.email || ADMIN_FOUNDER_EMAIL).toLowerCase(),
-        name: user.displayName || 'Adem NAYOpro',
+        name: user.displayName || 'Adem NAYOPRO',
         role: 'ADMIN',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -138,7 +146,10 @@ export async function ensureAdminFirebaseSession(): Promise<User> {
 
   const cred = await signInWithPopup(firebaseAuth, provider);
   const signedEmail = (cred.user.email || '').trim().toLowerCase();
-  if (!cred.user.emailVerified || signedEmail !== ADMIN_FOUNDER_EMAIL) {
+  const isFounderAccount =
+    cred.user.uid === ADMIN_FOUNDER_UID ||
+    (cred.user.emailVerified === true && signedEmail === ADMIN_FOUNDER_EMAIL);
+  if (!isFounderAccount) {
     await signOut(firebaseAuth).catch(() => {});
     throw new Error(
       `Compte Google non autorisé (${cred.user.email || 'inconnu'}). Connectez-vous avec ${ADMIN_FOUNDER_EMAIL} pour publier en ligne.`

@@ -23,9 +23,9 @@ import type {
 } from '../types.ts';
 
 export const BRAND_INFO = {
-  name: 'NAYOpro',
+  name: 'NAYOPRO',
   slogan: "L'expertise sans frontières",
-  website: 'http://www.nayopro.com',
+  website: 'https://www.nayopro.pro',
   founder: 'Jérémie DIMBELE LUKAU',
   city: 'Toute la RDC (26 Provinces)',
   email: 'nayopro2@gmail.com',
@@ -235,7 +235,7 @@ export const INITIAL_SUBSCRIPTION_CONFIG: SubscriptionConfig = {
 };
 
 export const INITIAL_SITE_SETTINGS: SiteSettings = {
-  siteName: 'NAYOpro',
+  siteName: 'NAYOPRO',
   primaryColor: '#1490A8',
   accentColor: '#1490A8',
   heroTitle: 'Trouvez un expert à Kinshasa, en 2 minutes.',
@@ -258,7 +258,7 @@ export const AD_PRICING: Record<1 | 7 | 30, number> = {
   30: 30000,
 };
 
-// CATALOGUE OFFICIEL NAYOpro 2026 — LES 20 DÉPARTEMENTS (ORDRE EXACT)
+// CATALOGUE OFFICIEL NAYOPRO 2026 — LES 20 DÉPARTEMENTS (ORDRE EXACT)
 export const TRANSVERSAL_ACTIONS = [
   'Acheter',
   'Vendre',
@@ -1828,7 +1828,7 @@ export const INITIAL_FEATURED_MARKET_ITEMS: MaterialItem[] = [
   },
 ];
 
-// ================= BLOC 1 : PRODUITS DU MARCHÉ NAYOpro =================
+// ================= BLOC 1 : PRODUITS DU MARCHÉ NAYOPRO =================
 export const INITIAL_MATERIALS: MaterialItem[] = [
   ...INITIAL_FEATURED_MARKET_ITEMS,
   {
@@ -2881,7 +2881,7 @@ export const INITIAL_PARTNERS = [
   },
   {
     id: 'part-nayopro',
-    name: 'NAYOpro',
+    name: 'NAYOPRO',
     logoKey: 'nayopro',
     whatsappUrl: 'https://wa.me/243818477556',
     active: true,

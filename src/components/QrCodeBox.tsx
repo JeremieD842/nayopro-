@@ -7,7 +7,7 @@ interface QrCodeBoxProps {
   label?: string;
 }
 
-export const QrCodeBox: React.FC<QrCodeBoxProps> = ({ value, size = 124, label = 'QR NAYOpro' }) => {
+export const QrCodeBox: React.FC<QrCodeBoxProps> = ({ value, size = 124, label = 'QR NAYOPRO' }) => {
   const [svgMarkup, setSvgMarkup] = useState<string>('');
 
   useEffect(() => {

@@ -18,6 +18,7 @@ interface SubscriptionTickerBannerProps {
   appSettings?: AppSettingsConfig | null;
   paymentNumbers?: PaymentNumberEntry[];
   onOpenSubscription?: () => void;
+  globalMessage?: { title: string; subtitle: string; enabled: boolean };
 }
 
 export const SubscriptionTickerBanner: React.FC<SubscriptionTickerBannerProps> = ({
@@ -25,6 +26,7 @@ export const SubscriptionTickerBanner: React.FC<SubscriptionTickerBannerProps> =
   appSettings,
   paymentNumbers,
   onOpenSubscription,
+  globalMessage,
 }) => {
   const { lang } = useLanguage();
   const { rates } = useCurrency();
@@ -92,12 +94,16 @@ export const SubscriptionTickerBanner: React.FC<SubscriptionTickerBannerProps> =
       `FUTA NAYO PRO - ${numbersString || 'Vodacom M-Pesa : +243 82 13 38 794 (GADI EZRA) | Orange Money : +243 85 35 96 856 (Jérémie DIMBELE Lukau)'} - Lifuti na Franc Congolais kaka`,
       `PAY NAYO PRO - ${numbersString || 'Vodacom M-Pesa: +243 82 13 38 794 (GADI EZRA) | Orange Money: +243 85 35 96 856 (Jérémie DIMBELE Lukau)'} - Congolese Francs payment only`
     ),
-    tx(
-      lang,
-      'Inscription gratuite - Abonnement payant à partir de Janvier',
-      'Bokomi ofele - Abonnement ya kofuta ekobanda na Janvier',
-      'Free registration - Paid subscription starts in January'
-    ),
+    ...(globalMessage?.enabled !== false
+      ? [
+          tx(
+            lang,
+            globalMessage?.subtitle || 'Inscription gratuite - Abonnement payant à partir de Janvier',
+            globalMessage?.subtitle || 'Bokomi ofele - Abonnement ya kofuta ekobanda na Janvier',
+            globalMessage?.subtitle || 'Free registration - Paid subscription starts in January'
+          ),
+        ]
+      : []),
     tx(
       lang,
       `TAUX DU JOUR : 1$ = ${formatSpaced(rates.usdToCdf)} CDF | 1€ = ${formatSpaced(rates.eurToCdf)} CDF`,

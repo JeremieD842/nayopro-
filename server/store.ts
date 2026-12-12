@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,11 +33,13 @@ import { DEFAULT_EXCHANGE_RATES, convertFromCdf } from '../src/lib/currencyMath.
 import type {
   AdminDailySeriesPoint,
   AdminLogEntry,
+  AdminNotificationItem,
   AdminSecurityAlerts,
   AssistantMetrics,
   BillboardAd,
   BlockedAttemptRecord,
   CallTraceEntry,
+  ContactMessageRecord,
   ConversationThread,
   CvActivityLog,
   DepartmentItem,
@@ -75,6 +78,7 @@ export interface StoredUser extends UserAccount {
   passwordHash: string;
   secretCodeHash?: string;
   secretCodeEnc?: string;
+  sessionVersion?: number;
 }
 
 export interface MatriculeCounters {
@@ -124,6 +128,8 @@ export interface DatabaseState {
   billboardAds: BillboardAd[];
   partners: PartnerItem[];
   problemRequests: ProblemRequest[];
+  contactMessages: ContactMessageRecord[];
+  adminNotifications: AdminNotificationItem[];
   registrationDrafts: RegistrationDraft[];
   conversations: ConversationThread[];
   espacePosts: EspacePost[];
@@ -210,35 +216,141 @@ const INITIAL_MACHINERY_FLEET: MachineryItem[] = [
 ];
 
 export const ADMIN_SUPPORT_PHONE = process.env.ADMIN_PHONE?.trim() || BRAND_INFO.phoneDisplay;
+export const CLIENT_PREVIEW_USER_ID = 'usr-client-preview-admin';
+const previewStoreContext = new AsyncLocalStorage<DatabaseState>();
 
-const ADMIN_VAULT_KEY = crypto
-  .createHash('sha256')
-  .update(process.env.ADMIN_CODE_KEY?.trim() || process.env.SESSION_SECRET?.trim() || 'nayopro-admin-vault-2026')
-  .digest();
+const DATA_DIR = process.env.NAYOPRO_DATA_DIR?.trim()
+  ? path.resolve(process.env.NAYOPRO_DATA_DIR.trim())
+  : path.resolve(process.cwd(), 'data');
+const DB_PATH = path.join(DATA_DIR, 'nayopro-db.json');
+const VAULT_KEY_PATH = path.join(DATA_DIR, '.admin-vault.key');
+const LEGACY_VAULT_FALLBACK_KEY = crypto.createHash('sha256').update('nayopro-admin-vault-2026').digest();
+
+function readExistingLocalVaultKey(): Buffer | null {
+  try {
+    if (fs.existsSync(VAULT_KEY_PATH)) {
+      const hex = fs.readFileSync(VAULT_KEY_PATH, 'utf8').trim();
+      if (/^[0-9a-f]{64}$/i.test(hex)) {
+        return Buffer.from(hex, 'hex');
+      }
+    }
+  } catch {
+    // ignore read failure and fall back cleanly
+  }
+  return null;
+}
+
+function readOrCreateLocalVaultKey(): Buffer {
+  const existing = readExistingLocalVaultKey();
+  if (existing) return existing;
+  const generated = crypto.randomBytes(32);
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    fs.writeFileSync(VAULT_KEY_PATH, generated.toString('hex'), { encoding: 'utf8', mode: 0o600 });
+  } catch {
+    // ignore write failure in read-only test scenarios
+  }
+  return generated;
+}
+
+let cachedLocalVaultKey: Buffer | null = null;
+
+function getPrimaryVaultKey(): Buffer {
+  const explicitKey = process.env.ADMIN_CODE_KEY?.trim();
+  if (explicitKey) {
+    return crypto.createHash('sha256').update(explicitKey).digest();
+  }
+  const sessionSecret = process.env.SESSION_SECRET?.trim();
+  if (sessionSecret) {
+    return crypto.createHash('sha256').update(sessionSecret).digest();
+  }
+  if (!cachedLocalVaultKey) {
+    cachedLocalVaultKey = readOrCreateLocalVaultKey();
+  }
+  return cachedLocalVaultKey;
+}
+
+function getCandidateDecryptionKeys(): Buffer[] {
+  const candidates: Buffer[] = [getPrimaryVaultKey()];
+  const sessionSecret = process.env.SESSION_SECRET?.trim();
+  if (sessionSecret) {
+    candidates.push(crypto.createHash('sha256').update(sessionSecret).digest());
+  }
+  const localKey = readExistingLocalVaultKey();
+  if (localKey) {
+    candidates.push(localKey);
+  }
+  // Compatibilité en lecture seule pour les secretCodeEnc chiffrés avant le lot 2.1
+  candidates.push(LEGACY_VAULT_FALLBACK_KEY);
+
+  const unique: Buffer[] = [];
+  const seen = new Set<string>();
+  for (const key of candidates) {
+    const hex = key.toString('hex');
+    if (!seen.has(hex)) {
+      seen.add(hex);
+      unique.push(key);
+    }
+  }
+  return unique;
+}
 
 export function encryptSecretCode(code: string): string {
   const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', ADMIN_VAULT_KEY, iv);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getPrimaryVaultKey(), iv);
   const encrypted = Buffer.concat([cipher.update(code, 'utf8'), cipher.final()]);
   const tag = cipher.getAuthTag();
   return `${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
 }
 
-export function decryptSecretCode(enc?: string): string | undefined {
-  if (!enc) return undefined;
+function decryptSecretCodeWithMeta(enc?: string): { plain?: string; usedLegacyKey: boolean } {
+  if (!enc) return { usedLegacyKey: false };
+  const parts = enc.split(':');
+  if (parts.length !== 3) return { usedLegacyKey: false };
+  const [ivHex, tagHex, dataHex] = parts;
+  let iv: Buffer;
+  let tag: Buffer;
+  let data: Buffer;
   try {
-    const parts = enc.split(':');
-    if (parts.length !== 3) return undefined;
-    const [ivHex, tagHex, dataHex] = parts;
-    const iv = Buffer.from(ivHex, 'hex');
-    const tag = Buffer.from(tagHex, 'hex');
-    const data = Buffer.from(dataHex, 'hex');
-    const decipher = crypto.createDecipheriv('aes-256-gcm', ADMIN_VAULT_KEY, iv);
-    decipher.setAuthTag(tag);
-    return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+    iv = Buffer.from(ivHex, 'hex');
+    tag = Buffer.from(tagHex, 'hex');
+    data = Buffer.from(dataHex, 'hex');
   } catch {
-    return undefined;
+    return { usedLegacyKey: false };
   }
+  const legacyHex = LEGACY_VAULT_FALLBACK_KEY.toString('hex');
+  for (const key of getCandidateDecryptionKeys()) {
+    try {
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+      decipher.setAuthTag(tag);
+      const plain = Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+      return { plain, usedLegacyKey: key.toString('hex') === legacyHex };
+    } catch {
+      // Try next compatible key
+    }
+  }
+  return { usedLegacyKey: false };
+}
+
+export function decryptSecretCode(enc?: string): string | undefined {
+  return decryptSecretCodeWithMeta(enc).plain;
+}
+
+export function stripUnsafeKeys<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUnsafeKeys(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      out[k] = stripUnsafeKeys(v);
+    }
+    return out as T;
+  }
+  return value;
 }
 
 export function detectSuspectWords(text: string): string[] {
@@ -259,15 +371,12 @@ export function detectSuspectWords(text: string): string[] {
   return matched;
 }
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-const DB_PATH = path.join(DATA_DIR, 'nayopro-db.json');
-
 export function formatMatricule(prefix: MatriculePrefix, seq: number): string {
   return `NAYO-${prefix}-${String(seq).padStart(4, '0')}`;
 }
 
 export function generateNextMatricule(prefix: MatriculePrefix, targetDb?: DatabaseState): string {
-  const store = targetDb || db;
+  const store = targetDb || activeDb();
   if (!store.matriculeCounters) {
     store.matriculeCounters = {
       CL: 0, EX: 0, VD: 0, FO: 0, EN: 0, JB: 0, CV: 0,
@@ -307,7 +416,7 @@ const LEGACY_DEPT_MAP: Record<string, string> = {
   'autres-services': 'dept-06',
 };
 
-function syncMatriculesAndProvinces(state: DatabaseState): boolean {
+function syncMatriculesAndProvinces(state: DatabaseState, isNewStore: boolean = false): boolean {
   let changed = false;
   if (!state.matriculeCounters) {
     state.matriculeCounters = {
@@ -357,60 +466,62 @@ function syncMatriculesAndProvinces(state: DatabaseState): boolean {
     }
   }
 
-  // Assurer de façon non-destructive que les 4 articles Vedettes du Marché existent
-  if (!Array.isArray(state.materials)) {
-    state.materials = structuredClone(INITIAL_MATERIALS);
-    changed = true;
-  } else {
-    for (const feat of INITIAL_FEATURED_MARKET_ITEMS) {
-      if (!state.materials.some((m) => m.id === feat.id)) {
-        state.materials.unshift(structuredClone(feat));
-        changed = true;
+  // Assurer de façon non-destructive que les 4 articles Vedettes du Marché existent (uniquement sur store vierge)
+  if (isNewStore) {
+    if (!Array.isArray(state.materials)) {
+      state.materials = structuredClone(INITIAL_MATERIALS);
+      changed = true;
+    } else {
+      for (const feat of INITIAL_FEATURED_MARKET_ITEMS) {
+        if (!state.materials.some((m) => m.id === feat.id)) {
+          state.materials.unshift(structuredClone(feat));
+          changed = true;
+        }
       }
     }
-  }
 
-  // Assurer de façon non-destructive qu'il y ait au moins 1 expert actif dans chaque département 01..20
-  const demoSecretHash = hashPassword('1234');
-  const demoSecretEnc = encryptSecretCode('1234');
-  for (const dept of INITIAL_DEPARTMENTS) {
-    const hasActiveProv = state.providers.some(
-      (p) => p.departmentId === dept.id && p.subscriptionStatus === 'ACTIF'
-    );
-    if (!hasActiveProv) {
-      const seedProv = INITIAL_PROVIDERS.find(
-        (ip) => ip.departmentId === dept.id && ip.subscriptionStatus === 'ACTIF'
+    // Assurer de façon non-destructive qu'il y ait au moins 1 expert actif dans chaque département 01..20 (uniquement sur store vierge)
+    const demoSecretHash = hashPassword('1234');
+    const demoSecretEnc = encryptSecretCode('1234');
+    for (const dept of INITIAL_DEPARTMENTS) {
+      const hasActiveProv = state.providers.some(
+        (p) => p.departmentId === dept.id && p.subscriptionStatus === 'ACTIF'
       );
-      if (seedProv && !state.providers.some((p) => p.id === seedProv.id)) {
-        state.providers.push(structuredClone(seedProv));
-        if (!state.users.some((u) => u.id === seedProv.userId)) {
-          state.users.push({
-            id: seedProv.userId,
-            role: seedProv.accountType,
-            name: seedProv.name,
-            email: seedProv.email,
-            phone: seedProv.phone,
-            whatsappVerified: true,
-            hasSecretCode: true,
-            province: seedProv.province || 'Kinshasa',
-            commune: seedProv.commune,
-            quartier: seedProv.quartier,
-            currentProvince: seedProv.currentProvince || seedProv.province || 'Kinshasa',
-            currentCommune: seedProv.currentCommune || seedProv.commune,
-            canTravel: seedProv.canTravel,
-            suspended: false,
-            conditionsAccepted: true,
-            conditionsAcceptedAt: seedProv.createdAt,
-            lastActiveAt: seedProv.createdAt,
-            createdAt: seedProv.createdAt,
-            providerId: seedProv.id,
-            companyId: seedProv.accountType === 'ENTREPRISE' ? seedProv.id : undefined,
-            passwordHash: hashPassword(crypto.randomBytes(24).toString('hex')),
-            secretCodeHash: demoSecretHash,
-            secretCodeEnc: demoSecretEnc,
-          });
+      if (!hasActiveProv) {
+        const seedProv = INITIAL_PROVIDERS.find(
+          (ip) => ip.departmentId === dept.id && ip.subscriptionStatus === 'ACTIF'
+        );
+        if (seedProv && !state.providers.some((p) => p.id === seedProv.id)) {
+          state.providers.push(structuredClone(seedProv));
+          if (!state.users.some((u) => u.id === seedProv.userId)) {
+            state.users.push({
+              id: seedProv.userId,
+              role: seedProv.accountType,
+              name: seedProv.name,
+              email: seedProv.email,
+              phone: seedProv.phone,
+              whatsappVerified: true,
+              hasSecretCode: true,
+              province: seedProv.province || 'Kinshasa',
+              commune: seedProv.commune,
+              quartier: seedProv.quartier,
+              currentProvince: seedProv.currentProvince || seedProv.province || 'Kinshasa',
+              currentCommune: seedProv.currentCommune || seedProv.commune,
+              canTravel: seedProv.canTravel,
+              suspended: false,
+              conditionsAccepted: true,
+              conditionsAcceptedAt: seedProv.createdAt,
+              lastActiveAt: seedProv.createdAt,
+              createdAt: seedProv.createdAt,
+              providerId: seedProv.id,
+              companyId: seedProv.accountType === 'ENTREPRISE' ? seedProv.id : undefined,
+              passwordHash: hashPassword(crypto.randomBytes(24).toString('hex')),
+              secretCodeHash: demoSecretHash,
+              secretCodeEnc: demoSecretEnc,
+            });
+          }
+          changed = true;
         }
-        changed = true;
       }
     }
   }
@@ -458,6 +569,14 @@ function syncMatriculesAndProvinces(state: DatabaseState): boolean {
   }
   if (!Array.isArray(state.problemRequests)) {
     state.problemRequests = [];
+    changed = true;
+  }
+  if (!Array.isArray(state.contactMessages)) {
+    state.contactMessages = [];
+    changed = true;
+  }
+  if (!Array.isArray(state.adminNotifications)) {
+    state.adminNotifications = [];
     changed = true;
   }
   if (!Array.isArray(state.registrationDrafts)) {
@@ -749,8 +868,10 @@ export function getEffectiveFounderEmail(targetDb?: Partial<DatabaseState>): str
   return FOUNDER_ADMIN_EMAIL;
 }
 
-const ENV_ADMIN_PASS = process.env.ADMIN_PASSCODE?.trim();
-const DEFAULT_ADMIN_PASS = ENV_ADMIN_PASS || 'NAYOpro2026';
+function getEnvAdminPass(): string | null {
+  const raw = process.env.ADMIN_PASSCODE?.trim();
+  return raw && raw.length > 0 ? raw : null;
+}
 
 function buildAdminUsers(adminHash: string, founderEmail = FOUNDER_ADMIN_EMAIL): StoredUser[] {
   const now = new Date().toISOString();
@@ -825,7 +946,8 @@ function buildInitialUsers(adminHash: string): StoredUser[] {
 }
 
 function createInitialState(): DatabaseState {
-  const adminHash = hashPassword(DEFAULT_ADMIN_PASS);
+  const envPass = getEnvAdminPass();
+  const adminHash = envPass ? hashPassword(envPass) : null;
   const envPin = process.env.ADMIN_PIN?.trim();
   const initialPinHash = envPin && /^\d{4}$/.test(envPin) ? hashPassword(envPin) : null;
   const state: DatabaseState = {
@@ -836,7 +958,7 @@ function createInitialState(): DatabaseState {
     blockedAttempts: [],
     paymentNumbers: structuredClone(INITIAL_SUBSCRIPTION_CONFIG.paymentNumbers),
     matriculeCounters: { CL: 0, EX: 0, VD: 0, FO: 0, EN: 0, JB: 0, CV: 0, DEV: 0, FAC: 1, SOS: 0, TRC: 1, DEM: 0, CMD: 0, LOC: 0 },
-    users: buildInitialUsers(adminHash),
+    users: buildInitialUsers(adminHash || ''),
     departments: structuredClone(INITIAL_DEPARTMENTS),
     providers: structuredClone(INITIAL_PROVIDERS),
     materials: structuredClone(INITIAL_MATERIALS),
@@ -856,6 +978,8 @@ function createInitialState(): DatabaseState {
     billboardAds: structuredClone(INITIAL_BILLBOARD_ADS),
     partners: structuredClone(INITIAL_PARTNERS),
     problemRequests: [],
+    contactMessages: [],
+    adminNotifications: [],
     registrationDrafts: [],
     conversations: structuredClone(INITIAL_CONVERSATIONS),
     espacePosts: structuredClone(INITIAL_ESPACE_POSTS),
@@ -898,7 +1022,7 @@ function createInitialState(): DatabaseState {
     visitorStats: { total: 0, dailyLog: {} },
     broadcasts: [],
   };
-  syncMatriculesAndProvinces(state);
+  syncMatriculesAndProvinces(state, true);
   return state;
 }
 
@@ -907,11 +1031,15 @@ const DB_BACKUP_PATH = path.join(DATA_DIR, 'nayopro-db.backup.json');
 function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
   const initial = createInitialState();
   const effectiveFounderEmail = getEffectiveFounderEmail(parsed);
-  const envPassOverride = process.env.ADMIN_PASSCODE?.trim();
-  const needsAdminSync =
-    !parsed.adminCredentialHash ||
-    (Boolean(envPassOverride) && !verifyPassword(envPassOverride!, parsed.adminCredentialHash));
-  const syncedAdminHash = needsAdminSync ? hashPassword(envPassOverride || DEFAULT_ADMIN_PASS) : parsed.adminCredentialHash!;
+  const envPassOverride = getEnvAdminPass();
+  const hasExistingAdminHash =
+    typeof parsed.adminCredentialHash === 'string' && parsed.adminCredentialHash.includes(':');
+  const needsAdminSync = Boolean(
+    envPassOverride && (!hasExistingAdminHash || !verifyPassword(envPassOverride, parsed.adminCredentialHash!))
+  );
+  const syncedAdminHash: string | null = envPassOverride
+    ? (needsAdminSync ? hashPassword(envPassOverride) : parsed.adminCredentialHash!)
+    : (hasExistingAdminHash ? parsed.adminCredentialHash! : null);
   const envPinOverride = process.env.ADMIN_PIN?.trim();
   const syncedAdminPinHash =
     envPinOverride && /^\d{4}$/.test(envPinOverride)
@@ -928,20 +1056,25 @@ function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
   );
   let missingAdmin = loadedUsers.length !== rawLoadedUsers.length;
 
-  for (const template of buildAdminUsers(syncedAdminHash, effectiveFounderEmail)) {
+  for (const template of buildAdminUsers(syncedAdminHash || '', effectiveFounderEmail)) {
     const idx = loadedUsers.findIndex(
       (u) => u.email.toLowerCase() === template.email.toLowerCase() || u.id === template.id
     );
     if (idx === -1) {
       loadedUsers.unshift(template);
       missingAdmin = true;
-    } else if (needsAdminSync || loadedUsers[idx].role !== 'ADMIN' || loadedUsers[idx].suspended || loadedUsers[idx].email.toLowerCase() !== template.email) {
+    } else if (
+      needsAdminSync ||
+      loadedUsers[idx].role !== 'ADMIN' ||
+      loadedUsers[idx].suspended ||
+      loadedUsers[idx].email.toLowerCase() !== template.email.toLowerCase()
+    ) {
       loadedUsers[idx] = {
         ...loadedUsers[idx],
         role: 'ADMIN',
         email: template.email,
         suspended: false,
-        passwordHash: syncedAdminHash,
+        passwordHash: syncedAdminHash ?? loadedUsers[idx].passwordHash ?? '',
       };
       missingAdmin = true;
     }
@@ -1018,6 +1151,8 @@ function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
     billboardAds: Array.isArray(parsed.billboardAds) ? parsed.billboardAds : initial.billboardAds,
     partners: Array.isArray(parsed.partners) ? parsed.partners : initial.partners,
     problemRequests: Array.isArray(parsed.problemRequests) ? parsed.problemRequests : [],
+    contactMessages: Array.isArray(parsed.contactMessages) ? parsed.contactMessages : [],
+    adminNotifications: Array.isArray(parsed.adminNotifications) ? parsed.adminNotifications : [],
     registrationDrafts: Array.isArray(parsed.registrationDrafts) ? parsed.registrationDrafts : [],
     conversations: Array.isArray(parsed.conversations) ? parsed.conversations : initial.conversations,
     espacePosts: Array.isArray(parsed.espacePosts) ? parsed.espacePosts : initial.espacePosts,
@@ -1046,13 +1181,28 @@ function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
     broadcasts: Array.isArray(parsed.broadcasts) ? parsed.broadcasts : [],
   };
 
+  let reencryptedLegacy = false;
   for (const u of nextState.users) {
-    if (!u.secretCodeEnc && u.secretCodeHash && (u.email === 'expert@test.com' || u.email === 'entreprise@test.com' || u.id.startsWith('usr-exp-') || u.id.startsWith('usr-ven-') || u.id.startsWith('usr-comp-'))) {
+    if (u.secretCodeEnc) {
+      const dec = decryptSecretCodeWithMeta(u.secretCodeEnc);
+      if (dec.plain && dec.usedLegacyKey) {
+        u.secretCodeEnc = encryptSecretCode(dec.plain);
+        reencryptedLegacy = true;
+      }
+    } else if (
+      u.secretCodeHash &&
+      (u.email === 'expert@test.com' ||
+        u.email === 'entreprise@test.com' ||
+        u.id.startsWith('usr-exp-') ||
+        u.id.startsWith('usr-ven-') ||
+        u.id.startsWith('usr-comp-'))
+    ) {
       u.secretCodeEnc = encryptSecretCode('1234');
+      reencryptedLegacy = true;
     }
   }
-  const syncedMatricules = syncMatriculesAndProvinces(nextState);
-  if (needsAdminSync || missingAdmin || syncedProvidersGeo || syncedMatricules || needsToutEn1Collections || !parsed.siteSettings || !parsed.visitorStats || !Array.isArray(parsed.broadcasts) || !fs.existsSync(DB_BACKUP_PATH)) {
+  const syncedMatricules = syncMatriculesAndProvinces(nextState, false);
+  if (reencryptedLegacy || needsAdminSync || missingAdmin || syncedProvidersGeo || syncedMatricules || needsToutEn1Collections || !parsed.siteSettings || !parsed.visitorStats || !Array.isArray(parsed.broadcasts) || !fs.existsSync(DB_BACKUP_PATH)) {
     saveDatabase(nextState);
   }
   return nextState;
@@ -1080,11 +1230,12 @@ function loadDatabase(): DatabaseState {
 let db: DatabaseState = loadDatabase();
 
 export function restoreDatabaseFromBackup(backupData: Partial<DatabaseState>): DatabaseState {
+  const safeBackup = stripUnsafeKeys(backupData);
   const mergedInput: Partial<DatabaseState> = {
-    ...backupData,
+    ...safeBackup,
     adminCredentialHash: db.adminCredentialHash,
     adminPinHash: db.adminPinHash,
-    adminEmailOverride: backupData.adminEmailOverride ?? db.adminEmailOverride,
+    adminEmailOverride: safeBackup.adminEmailOverride ?? db.adminEmailOverride,
   };
   const restored = hydrateStateFromParsed(mergedInput);
   db = restored;
@@ -1092,16 +1243,56 @@ export function restoreDatabaseFromBackup(backupData: Partial<DatabaseState>): D
   return db;
 }
 
-export function saveDatabase(state: DatabaseState = db): void {
+function activeDb(): DatabaseState {
+  return previewStoreContext.getStore() || db;
+}
+
+export function isInPreviewStore(): boolean {
+  return Boolean(previewStoreContext.getStore());
+}
+
+export function runInPreviewStore<T>(state: DatabaseState, fn: () => T): T {
+  return previewStoreContext.run(state, fn);
+}
+
+export function createIsolatedPreviewState(): DatabaseState {
+  const clone = structuredClone(db);
+  if (!clone.users.some((u) => u.id === CLIENT_PREVIEW_USER_ID)) {
+    const nowIso = new Date().toISOString();
+    clone.users.unshift({
+      id: CLIENT_PREVIEW_USER_ID,
+      role: 'CLIENT',
+      name: 'Client Aperçu (Fondateur)',
+      email: 'client.apercu@nayopro.local',
+      phone: '+243000000000',
+      province: 'Kinshasa',
+      commune: 'Gombe',
+      suspended: false,
+      conditionsAccepted: true,
+      conditionsAcceptedAt: nowIso,
+      lastActiveAt: nowIso,
+      createdAt: nowIso,
+      passwordHash: '',
+      sessionVersion: 1,
+    });
+  }
+  return clone;
+}
+
+export function saveDatabase(state?: DatabaseState): void {
+  if (previewStoreContext.getStore()) {
+    return;
+  }
+  const target = state || db;
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
-    const serialized = JSON.stringify(state, null, 2);
-    const tmpPath = `${DB_PATH}.tmp`;
+    const serialized = JSON.stringify(target, null, 2);
+    const tmpPath = `${DB_PATH}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     fs.writeFileSync(tmpPath, serialized, 'utf8');
     fs.renameSync(tmpPath, DB_PATH);
-    const tmpBackupPath = `${DB_BACKUP_PATH}.tmp`;
+    const tmpBackupPath = `${DB_BACKUP_PATH}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     fs.writeFileSync(tmpBackupPath, serialized, 'utf8');
     fs.renameSync(tmpBackupPath, DB_BACKUP_PATH);
   } catch (err) {
@@ -1111,7 +1302,7 @@ export function saveDatabase(state: DatabaseState = db): void {
 
 export function getDb(): DatabaseState {
   expireOutdatedSubscriptions();
-  return db;
+  return activeDb();
 }
 
 export function sanitizeUser(user: StoredUser): UserAccount {
@@ -1345,10 +1536,11 @@ export function resolveBillboardAds(state: DatabaseState, publicOnly: boolean): 
 }
 
 export function expireOutdatedSubscriptions(): void {
+  const store = activeDb();
   const now = Date.now();
   const todayIso = new Date(now).toISOString().slice(0, 10);
   let changed = false;
-  for (const p of db.providers) {
+  for (const p of store.providers) {
     if (p.subscriptionStatus === 'ACTIF' && p.subscriptionEndAt) {
       const endMs = Date.parse(p.subscriptionEndAt);
       if (Number.isFinite(endMs) && endMs <= now) {
@@ -1366,7 +1558,7 @@ export function expireOutdatedSubscriptions(): void {
       }
     }
   }
-  for (const pay of db.payments) {
+  for (const pay of store.payments) {
     if (pay.status === 'Validé' && pay.expiresAt) {
       const expMs = Date.parse(pay.expiresAt);
       if (Number.isFinite(expMs) && expMs <= now) {
@@ -1375,7 +1567,7 @@ export function expireOutdatedSubscriptions(): void {
       }
     }
   }
-  for (const ad of db.billboardAds) {
+  for (const ad of store.billboardAds) {
     if (ad.status === 'ACTIVE' && ad.endAt) {
       const endMs = Date.parse(ad.endAt);
       if (Number.isFinite(endMs) && endMs <= now) {
@@ -1384,7 +1576,7 @@ export function expireOutdatedSubscriptions(): void {
       }
     }
   }
-  for (const ptn of db.partners || []) {
+  for (const ptn of store.partners || []) {
     const curStatus: PartnerStatus = ptn.status || (ptn.active ? 'ACTIF' : 'EN_PAUSE');
     if (ptn.contractEndDate && curStatus === 'ACTIF') {
       if (ptn.contractEndDate < todayIso) {
@@ -1395,7 +1587,7 @@ export function expireOutdatedSubscriptions(): void {
     }
   }
   if (changed) {
-    saveDatabase();
+    saveDatabase(store);
   }
 }
 
@@ -1454,30 +1646,32 @@ export function getMachineryExpiryAlerts(state: DatabaseState = db): Array<{ ren
 }
 
 export function addAdminLog(action: string, targetLabel: string, adminName = `${BRAND_INFO.founder} (Admin)`): void {
-  db.adminLogs.unshift({
+  const store = activeDb();
+  store.adminLogs.unshift({
     id: `log-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
     adminName,
     action,
     targetLabel,
     createdAt: new Date().toISOString(),
   });
-  if (db.adminLogs.length > 250) {
-    db.adminLogs = db.adminLogs.slice(0, 250);
+  if (store.adminLogs.length > 250) {
+    store.adminLogs = store.adminLogs.slice(0, 250);
   }
 }
 
 export function recordTraceability(
   entry: Omit<TraceabilityEntry, 'id' | 'traceNumber' | 'createdAt'>
 ): TraceabilityEntry {
+  const store = activeDb();
   const item: TraceabilityEntry = {
     id: `trc-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
-    traceNumber: generateNextMatricule('TRC'),
+    traceNumber: generateNextMatricule('TRC', store),
     createdAt: new Date().toISOString(),
     ...entry,
   };
-  db.traceabilityJournal.unshift(item);
-  if (db.traceabilityJournal.length > 1000) {
-    db.traceabilityJournal = db.traceabilityJournal.slice(0, 1000);
+  store.traceabilityJournal.unshift(item);
+  if (store.traceabilityJournal.length > 1000) {
+    store.traceabilityJournal = store.traceabilityJournal.slice(0, 1000);
   }
   return item;
 }
@@ -1643,6 +1837,9 @@ export function computePlatformStats(): PlatformStats {
   ).length;
   const machineryTotalCount = (db.machineryFleet || []).length;
   const machineryRentedCount = (db.machineryFleet || []).filter((m) => m.status === 'LOUÉ').length;
+  const contactMessagesCount = (db.contactMessages || []).length;
+  const newContactMessagesCount = (db.contactMessages || []).filter((c) => c.status === 'NOUVEAU').length;
+  const unreadAdminNotificationsCount = (db.adminNotifications || []).filter((n) => !n.read).length;
 
   return {
     totalClients,
@@ -1688,6 +1885,9 @@ export function computePlatformStats(): PlatformStats {
     pendingMaterialOrdersCount,
     machineryTotalCount,
     machineryRentedCount,
+    contactMessagesCount,
+    newContactMessagesCount,
+    unreadAdminNotificationsCount,
   };
 }
 
@@ -1787,7 +1987,7 @@ export function ensureAdminAccount(): StoredUser {
       conditionsAcceptedAt: new Date().toISOString(),
       lastActiveAt: new Date().toISOString(),
       createdAt: new Date().toISOString(),
-      passwordHash: db.adminCredentialHash || hashPassword(DEFAULT_ADMIN_PASS),
+      passwordHash: db.adminCredentialHash || '',
     };
     db.users.unshift(admin);
     saveDatabase();

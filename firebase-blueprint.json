@@ -39,10 +39,12 @@
         "nom_societe": { "type": "string", "maxLength": 160 },
         "nom_compte": { "type": "string", "maxLength": 160 },
         "compte_id": { "type": "string", "maxLength": 128 },
-        "numero_whatsapp": { "type": "string", "maxLength": 80 },
+        "numero_whatsapp": { "type": "string", "maxLength": 120 },
+        "telephone": { "type": "string", "maxLength": 120 },
         "titre": { "type": "string", "maxLength": 160 },
         "media_url": { "type": "string", "maxLength": 2048 },
         "type_media": { "type": "string", "enum": ["photo", "video"] },
+        "date": { "type": "string", "maxLength": 60 },
         "date_creation": { "type": "string", "maxLength": 60 },
         "statut": { "type": "string", "enum": ["actif", "inactif"] },
         "providerId": { "type": "string", "maxLength": 128 },
@@ -53,6 +55,19 @@
         "providerRating": { "type": "number" },
         "title": { "type": "string", "minLength": 1, "maxLength": 160 },
         "description": { "type": "string", "maxLength": 600 },
+        "lien": { "type": "string", "maxLength": 2048 },
+        "prix": { "type": "string", "maxLength": 100 },
+        "imageUrl": { "type": "string", "maxLength": 2048 },
+        "imageUrls": { "type": "array", "description": "Up to 5 image URLs." },
+        "videoUrl": { "type": "string", "maxLength": 2048 },
+        "audioUrl": { "type": "string", "maxLength": 2048 },
+        "sonType": { "type": "string", "maxLength": 40 },
+        "sonPretLabel": { "type": "string", "maxLength": 60 },
+        "aExpiration": { "type": "boolean" },
+        "dureeNombre": { "type": "number" },
+        "dureeUnite": { "type": "string", "maxLength": 40 },
+        "datePublication": { "type": "string", "maxLength": 60 },
+        "dateExpiration": { "type": "string", "maxLength": 60 },
         "photoDataUrl": { "type": "string", "maxLength": 300000 },
         "videoDataUrl": { "type": "string", "maxLength": 300000 },
         "mediaUrl": { "type": "string", "maxLength": 2048 },
@@ -66,6 +81,10 @@
         "targetScope": { "type": "string", "enum": ["RDC", "PROVINCE", "COMMUNE"] },
         "targetProvince": { "type": "string", "maxLength": 80 },
         "targetCommune": { "type": "string", "maxLength": 80 },
+        "zone_secrete": { "type": "string", "enum": ["PROVINCE", "PAYS", "INTERNATIONAL"] },
+        "province_secrete": { "type": "string", "maxLength": 100 },
+        "pays_secret": { "type": "string", "maxLength": 100 },
+        "ville_secrete": { "type": "string", "maxLength": 100 },
         "pinnedTop": { "type": "boolean" },
         "visualKey": { "type": "string", "maxLength": 60 },
         "durationDays": { "type": "number" },
@@ -76,6 +95,12 @@
         "endAt": { "type": "string", "maxLength": 60 },
         "targetBlock": { "type": "string", "enum": ["market", "experts", "companies", "jobs"] },
         "publishedAtIso": { "type": "string", "maxLength": 60 },
+        "vues_totales": { "type": "number" },
+        "actions_click": { "type": "number" },
+        "actions_whatsapp": { "type": "number" },
+        "actions_call": { "type": "number" },
+        "actions_message": { "type": "number" },
+        "actions_view_profile": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -91,10 +116,12 @@
         "nom_societe": { "type": "string", "maxLength": 160 },
         "nom_compte": { "type": "string", "maxLength": 160 },
         "compte_id": { "type": "string", "maxLength": 128 },
-        "numero_whatsapp": { "type": "string", "maxLength": 80 },
+        "numero_whatsapp": { "type": "string", "maxLength": 120 },
+        "telephone": { "type": "string", "maxLength": 120 },
         "titre": { "type": "string", "maxLength": 160 },
         "media_url": { "type": "string", "maxLength": 2048 },
         "type_media": { "type": "string", "enum": ["photo", "video"] },
+        "date": { "type": "string", "maxLength": 60 },
         "date_creation": { "type": "string", "maxLength": 60 },
         "statut": { "type": "string", "enum": ["actif", "inactif"] },
         "providerId": { "type": "string", "maxLength": 128 },
@@ -105,6 +132,21 @@
         "providerRating": { "type": "number" },
         "title": { "type": "string", "minLength": 1, "maxLength": 160 },
         "description": { "type": "string", "maxLength": 600 },
+        "lien": { "type": "string", "maxLength": 2048 },
+        "prix": { "type": "string", "maxLength": 100 },
+        "imageUrl": { "type": "string", "maxLength": 2048 },
+        "imageUrls": { "type": "array", "description": "Up to 5 image URLs." },
+        "videoUrl": { "type": "string", "maxLength": 2048 },
+        "audioUrl": { "type": "string", "maxLength": 2048 },
+        "sonType": { "type": "string", "maxLength": 40 },
+        "sonPretLabel": { "type": "string", "maxLength": 60 },
+        "aExpiration": { "type": "boolean" },
+        "dureeNombre": { "type": "number" },
+        "dureeUnite": { "type": "string", "maxLength": 40 },
+        "datePublication": { "type": "string", "maxLength": 60 },
+        "dateExpiration": { "type": "string", "maxLength": 60 },
+        "photoDataUrl": { "type": "string", "maxLength": 300000 },
+        "videoDataUrl": { "type": "string", "maxLength": 300000 },
         "mediaUrl": { "type": "string", "minLength": 1, "maxLength": 2048 },
         "mediaType": { "type": "string", "enum": ["PHOTO", "VIDEO"] },
         "mediaItems": { "type": "array", "description": "Up to 10 mixed media items with Firebase Storage mediaUrl." },
@@ -116,6 +158,10 @@
         "targetScope": { "type": "string", "enum": ["RDC", "PROVINCE", "COMMUNE"] },
         "targetProvince": { "type": "string", "maxLength": 80 },
         "targetCommune": { "type": "string", "maxLength": 80 },
+        "zone_secrete": { "type": "string", "enum": ["PROVINCE", "PAYS", "INTERNATIONAL"] },
+        "province_secrete": { "type": "string", "maxLength": 100 },
+        "pays_secret": { "type": "string", "maxLength": 100 },
+        "ville_secrete": { "type": "string", "maxLength": 100 },
         "pinnedTop": { "type": "boolean" },
         "visualKey": { "type": "string", "maxLength": 60 },
         "durationDays": { "type": "number" },
@@ -126,6 +172,12 @@
         "endAt": { "type": "string", "maxLength": 60 },
         "targetBlock": { "type": "string", "enum": ["market", "experts", "companies", "jobs"] },
         "publishedAtIso": { "type": "string", "maxLength": 60 },
+        "vues_totales": { "type": "number" },
+        "actions_click": { "type": "number" },
+        "actions_whatsapp": { "type": "number" },
+        "actions_call": { "type": "number" },
+        "actions_message": { "type": "number" },
+        "actions_view_profile": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -217,6 +269,10 @@
         "reviewCount": { "type": "number" },
         "viewsCount": { "type": "number" },
         "requestsCount": { "type": "number" },
+        "phone": { "type": "string", "maxLength": 60 },
+        "whatsapp": { "type": "string", "maxLength": 60 },
+        "avis": { "type": "string", "maxLength": 400 },
+        "photoUrl": { "type": "string", "maxLength": 550000 },
         "avatarKey": { "type": "string", "maxLength": 80 },
         "avatarDataUrl": { "type": "string", "maxLength": 550000 },
         "hasContact": { "type": "boolean" },
@@ -240,6 +296,9 @@
         "unit": { "type": "string", "maxLength": 60 },
         "priceCdf": { "type": "number" },
         "supplier": { "type": "string", "maxLength": 160 },
+        "sellerPhone": { "type": "string", "maxLength": 60 },
+        "whatsapp": { "type": "string", "maxLength": 60 },
+        "photoUrl": { "type": "string", "maxLength": 600000 },
         "province": { "type": "string", "maxLength": 80 },
         "commune": { "type": "string", "maxLength": 80 },
         "stockCommune": { "type": "string", "maxLength": 80 },
@@ -417,11 +476,12 @@
         "quartier": { "type": "string", "maxLength": 100 },
         "avenue": { "type": "string", "maxLength": 120 },
         "parcelNumber": { "type": "string", "maxLength": 40 },
+        "countryCode": { "type": "string", "maxLength": 12 },
         "status": { "type": "string", "enum": ["EN ATTENTE", "ACTIF", "BLOQUÉ"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "name", "phone", "role", "commune", "status", "createdAt", "updatedAt"]
+      "required": ["id", "name", "role", "commune", "status", "createdAt", "updatedAt"]
     },
     "AlerteSos": {
       "title": "AlerteSos",
@@ -564,6 +624,46 @@
       },
       "required": ["id", "items", "updatedAt"]
     },
+    "ParametrePubZonePricing": {
+      "title": "ParametrePubZonePricing",
+      "description": "Admin-managed billboard zone pricing rates (province, country, international) stored in parametres/pub_zone_pricing.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 32 },
+        "provinceCdf": { "type": "number" },
+        "paysCdf": { "type": "number" },
+        "internationalCdf": { "type": "number" },
+        "updatedAtIso": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["provinceCdf", "paysCdf", "internationalCdf", "updatedAt"]
+    },
+    "ParametreGlobalMessage": {
+      "title": "ParametreGlobalMessage",
+      "description": "Global announcement banner title, subtitle, and visibility flag stored in parametres/global_message.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 32 },
+        "title": { "type": "string", "maxLength": 200 },
+        "subtitle": { "type": "string", "maxLength": 500 },
+        "enabled": { "type": "boolean" },
+        "updatedAtIso": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "subtitle", "enabled", "updatedAt"]
+    },
+    "ParametrePaysBloques": {
+      "title": "ParametrePaysBloques",
+      "description": "List of blocked country ISO codes for registration stored in parametres/pays_bloques.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 32 },
+        "blockedCountryCodes": { "type": "array", "description": "ISO country codes blocked from signup." },
+        "updatedAtIso": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["blockedCountryCodes", "updatedAt"]
+    },
     "AbonnementRecord": {
       "title": "AbonnementRecord",
       "description": "Mobile Money screenshot subscription payment submissions and exact-second Admin validation records.",
@@ -624,10 +724,10 @@
         "categoryCode": { "type": "string", "enum": ["A", "B", "C"] },
         "amountCdf": { "type": "number" },
         "usedAtIso": { "type": "string", "maxLength": 64 },
-        "abonnementId": { "type": "string", "maxLength": 128 },
+        "abonnementId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "normalizedRef", "operator", "subscriberName", "amountCdf", "usedAtIso", "createdAt"]
+      "required": ["id", "normalizedRef", "operator", "subscriberName", "amountCdf", "usedAtIso", "abonnementId", "createdAt"]
     },
     "TentativeBloquee": {
       "title": "TentativeBloquee",
@@ -755,6 +855,81 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "name", "createdAt", "updatedAt"]
+    },
+    "CmsPublicContent": {
+      "title": "CmsPublicContent",
+      "description": "CMS Phase 1 public content item (product, ad, video, announcement, commercial sheet) visible to the public only when status is PUBLISHED.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "contentType": { "type": "string", "enum": ["PRODUCT", "AD", "VIDEO", "ANNOUNCEMENT", "COMMERCIAL_SHEET"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "summary": { "type": "string", "maxLength": 500 },
+        "body": { "type": "string", "maxLength": 5000 },
+        "category": { "type": "string", "maxLength": 100 },
+        "priceLabel": { "type": "string", "maxLength": 80 },
+        "ctaLabel": { "type": "string", "maxLength": 80 },
+        "ctaUrl": { "type": "string", "maxLength": 2048 },
+        "whatsappLink": { "type": "string", "maxLength": 300 },
+        "mediaType": { "type": "string", "enum": ["NONE", "PHOTO", "VIDEO", "MIXED"] },
+        "mediaUrls": { "type": "array", "description": "Up to 10 Firebase Storage public media URLs from /cms_public/." },
+        "thumbnailUrl": { "type": "string", "maxLength": 2048 },
+        "storagePaths": { "type": "array", "description": "Up to 10 relative Storage object paths under cms_public/." },
+        "tags": { "type": "array", "description": "Up to 15 short classification tags." },
+        "status": { "type": "string", "enum": ["DRAFT", "PUBLISHED", "ARCHIVED"] },
+        "visibility": { "type": "string", "enum": ["PUBLIC"] },
+        "pinnedTop": { "type": "boolean" },
+        "order": { "type": "number" },
+        "publishedAt": { "type": "string", "format": "date-time" },
+        "archivedAt": { "type": "string", "format": "date-time" },
+        "authorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "contentType", "title", "status", "visibility", "authorUid", "mediaUrls", "createdAt", "updatedAt"]
+    },
+    "AdminPrivateVaultItem": {
+      "title": "AdminPrivateVaultItem",
+      "description": "CMS Phase 1 strictly confidential Founder/Admin private vault record referencing /admin_private/ objects without permanent download URLs.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "category": { "type": "string", "enum": ["CONFIDENTIAL_DOC", "ADMIN_SHEET", "CONTRACT", "FINANCE", "ARCHIVE", "MEDIA_PRIVATE"] },
+        "notes": { "type": "string", "maxLength": 10000 },
+        "referenceCode": { "type": "string", "maxLength": 100 },
+        "storagePath": { "type": "string", "maxLength": 400, "pattern": "^admin_private/[a-zA-Z0-9_\\-]+/.+$" },
+        "fileName": { "type": "string", "maxLength": 255 },
+        "mimeType": { "type": "string", "maxLength": 120 },
+        "sizeBytes": { "type": "integer" },
+        "sha256": { "type": "string", "maxLength": 128 },
+        "tags": { "type": "array", "description": "Up to 15 short classification tags." },
+        "status": { "type": "string", "enum": ["PRIVATE", "ARCHIVED"] },
+        "visibility": { "type": "string", "enum": ["ADMIN_ONLY"] },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "archivedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "category", "status", "visibility", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "CvPublic": {
+      "title": "CvPublic",
+      "description": "Public candidate CV published on NAYOPRO CV / Emploi feed so companies can browse and contact directly.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nom": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "photoUrl": { "type": "string", "maxLength": 550000 },
+        "metier": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "experience": { "type": "string", "maxLength": 200 },
+        "whatsapp": { "type": "string", "minLength": 4, "maxLength": 60 },
+        "ville": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nom", "metier", "experience", "whatsapp", "ville", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -772,7 +947,7 @@
     },
     "/parametres/{paramId}": {
       "schema": { "$ref": "#/entities/ParametreTaux" },
-      "description": "Global persisted settings (taux, site_settings, departments)."
+      "description": "Global persisted settings (taux, site_settings, departments, pricing_rates, payment_numbers, pub_zone_pricing, config)."
     },
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/AppSettings" },
@@ -834,6 +1009,10 @@
       "schema": { "$ref": "#/entities/CandidatEmploi" },
       "description": "Job seeker applications and CVs."
     },
+    "/cvs/{cvId}": {
+      "schema": { "$ref": "#/entities/CvPublic" },
+      "description": "Public candidate CVs readable by companies and visitors."
+    },
     "/entreprises/{entrepriseId}": {
       "schema": { "$ref": "#/entities/Entreprise" },
       "description": "Registered companies directory."
@@ -885,6 +1064,14 @@
     "/categories/{catId}": {
       "schema": { "$ref": "#/entities/PublicCategory" },
       "description": "Public service categories readable without authentication."
+    },
+    "/cms_public_contents/{contentId}": {
+      "schema": { "$ref": "#/entities/CmsPublicContent" },
+      "description": "CMS Phase 1 public contents (products, ads, videos, announcements, commercial sheets). Public reads restricted strictly to status == PUBLISHED."
+    },
+    "/admin_private_vault/{docId}": {
+      "schema": { "$ref": "#/entities/AdminPrivateVaultItem" },
+      "description": "CMS Phase 1 private Founder/Admin vault documents and confidential metadata. Zero access for visitors, clients, or providers; no permanent download URLs stored."
     }
   }
 }

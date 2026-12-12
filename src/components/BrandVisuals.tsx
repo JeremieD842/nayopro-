@@ -38,7 +38,7 @@ export const NayoLogo: React.FC<{ compact?: boolean; dark?: boolean; showSlogan?
         {!imgFailed ? (
           <img
             src="/assets/aistudio/IMG-20260816-WA0021_4a51f0b5.jpg"
-            alt="Logo NAYOpro"
+            alt="Logo NAYOPRO"
             referrerPolicy="no-referrer"
             onError={() => setImgFailed(true)}
             className={
@@ -53,7 +53,7 @@ export const NayoLogo: React.FC<{ compact?: boolean; dark?: boolean; showSlogan?
               dark ? 'text-white' : 'text-[#0A2A5E]'
             }`}
           >
-            NAYO<span className="text-[#00C2A8]">pro</span>
+            NAYO<span className="text-[#00C2A8]">PRO</span>
           </span>
         )}
       </div>

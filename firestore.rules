@@ -26,7 +26,7 @@ service cloud.firestore {
     function isBootstrappedAdmin() {
       return isSignedIn()
         && (
-          request.auth.token.email == 'dimbelejeremie50@gmail.com'
+          (request.auth.token.email == 'dimbelejeremie50@gmail.com' && request.auth.token.email_verified == true)
           || request.auth.uid == 'CBa2erbfivNE3Sdji5Zgc9ruerT2'
         );
     }
@@ -35,11 +35,7 @@ service cloud.firestore {
       return isBootstrappedAdmin()
         || (
           isSignedIn()
-          && (
-            request.auth.token.email == 'dimbelejeremie50@gmail.com'
-            || request.auth.uid == 'CBa2erbfivNE3Sdji5Zgc9ruerT2'
-            || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-          )
+          && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
         );
     }
 
@@ -131,17 +127,19 @@ service cloud.firestore {
           'aExpiration', 'dureeNombre', 'dureeUnite', 'datePublication', 'dateExpiration',
           'photoDataUrl', 'videoDataUrl', 'mediaUrl', 'mediaItems', 'mediaType', 'position',
           'priceLabel', 'isFounderAd', 'whatsappLink', 'hasContact', 'targetScope',
-          'targetProvince', 'targetCommune', 'pinnedTop', 'visualKey', 'durationDays',
+          'targetProvince', 'targetCommune', 'zone_secrete', 'province_secrete',
+          'pays_secret', 'ville_secrete', 'pinnedTop', 'visualKey', 'durationDays',
           'status', 'startDate', 'endDate', 'startAt', 'endAt', 'targetBlock',
-          'publishedAtIso', 'createdAt', 'updatedAt'
+          'publishedAtIso', 'vues_totales', 'actions_click', 'actions_whatsapp',
+          'actions_call', 'actions_message', 'actions_view_profile', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == adId && isValidId(data.id)
         && (!('type' in data) || data.type in ['externe', 'compte'])
         && isOptStr(data, 'nom_societe', 160)
         && isOptStr(data, 'nom_compte', 160)
         && isOptStr(data, 'compte_id', 128)
-        && isOptStr(data, 'numero_whatsapp', 80)
-        && isOptStr(data, 'telephone', 80)
+        && isOptStr(data, 'numero_whatsapp', 120)
+        && isOptStr(data, 'telephone', 120)
         && isOptStr(data, 'titre', 160)
         && isOptStr(data, 'media_url', 2048)
         && (!('type_media' in data) || data.type_media in ['photo', 'video'])
@@ -187,6 +185,10 @@ service cloud.firestore {
         && (!('targetScope' in data) || data.targetScope in ['RDC', 'PROVINCE', 'COMMUNE'])
         && isOptStr(data, 'targetProvince', 80)
         && isOptStr(data, 'targetCommune', 80)
+        && (!('zone_secrete' in data) || data.zone_secrete in ['PROVINCE', 'PAYS', 'INTERNATIONAL'])
+        && isOptStr(data, 'province_secrete', 100)
+        && isOptStr(data, 'pays_secret', 100)
+        && isOptStr(data, 'ville_secrete', 100)
         && isOptBool(data, 'pinnedTop')
         && isOptStr(data, 'visualKey', 60)
         && isOptNum(data, 'durationDays')
@@ -196,6 +198,12 @@ service cloud.firestore {
         && isOptStr(data, 'endAt', 60)
         && (!('targetBlock' in data) || data.targetBlock in ['market', 'experts', 'companies', 'jobs'])
         && isOptStr(data, 'publishedAtIso', 60)
+        && isOptNum(data, 'vues_totales')
+        && isOptNum(data, 'actions_click')
+        && isOptNum(data, 'actions_whatsapp')
+        && isOptNum(data, 'actions_call')
+        && isOptNum(data, 'actions_message')
+        && isOptNum(data, 'actions_view_profile')
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -251,6 +259,7 @@ service cloud.firestore {
           'stockCommune', 'stockQuantityLabel', 'priceCdf', 'priceLabel', 'pricingMode', 'websiteUrl', 'description',
           'verified', 'idVerified', 'whatsappVerified', 'verificationTier',
           'availability', 'rating', 'reviewCount', 'viewsCount', 'requestsCount',
+          'phone', 'whatsapp', 'avis', 'photoUrl',
           'avatarKey', 'avatarDataUrl', 'hasContact', 'subscriptionStatus',
           'subscriptionStartAt', 'subscriptionEndAt', 'createdAt', 'updatedAt'
         ])
@@ -296,6 +305,10 @@ service cloud.firestore {
         && isOptNum(data, 'reviewCount')
         && isOptNum(data, 'viewsCount')
         && isOptNum(data, 'requestsCount')
+        && isOptStr(data, 'phone', 60)
+        && isOptStr(data, 'whatsapp', 60)
+        && isOptStr(data, 'avis', 400)
+        && isOptStr(data, 'photoUrl', 550000)
         && isOptStr(data, 'avatarKey', 80)
         && isOptStr(data, 'avatarDataUrl', 550000)
         && isOptBool(data, 'hasContact')
@@ -310,6 +323,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'sellerId', 'name', 'category', 'unit', 'priceCdf', 'supplier', 'commune', 'visualKey', 'inStock', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'id', 'sellerId', 'name', 'category', 'unit', 'priceCdf', 'supplier',
+          'sellerPhone', 'whatsapp', 'photoUrl',
           'province', 'commune', 'stockCommune', 'deliveryToday', 'stockQuantityLabel',
           'isRental', 'pricePerHourCdf', 'pricePerDayCdf', 'cautionCdf',
           'photoDataUrl', 'visualKey', 'description', 'inStock', 'featuredHome',
@@ -322,6 +336,9 @@ service cloud.firestore {
         && data.unit is string && data.unit.size() <= 60
         && data.priceCdf is number && data.priceCdf >= 0
         && data.supplier is string && data.supplier.size() <= 160
+        && isOptStr(data, 'sellerPhone', 60)
+        && isOptStr(data, 'whatsapp', 60)
+        && isOptStr(data, 'photoUrl', 600000)
         && isOptStr(data, 'province', 80)
         && data.commune is string && data.commune.size() <= 80
         && isOptStr(data, 'stockCommune', 80)
@@ -337,6 +354,23 @@ service cloud.firestore {
         && data.inStock is bool
         && isOptBool(data, 'featuredHome')
         && (!('marketCategory' in data) || data.marketCategory in ['Matériaux', 'Location Grue', 'Boutique'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCv(data, cvId) {
+      return data.keys().hasAll(['id', 'nom', 'metier', 'experience', 'whatsapp', 'ville', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'nom', 'photoUrl', 'metier', 'experience', 'whatsapp', 'ville', 'description', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == cvId && isValidId(data.id)
+        && data.nom is string && data.nom.size() > 0 && data.nom.size() <= 160
+        && isOptStr(data, 'photoUrl', 550000)
+        && data.metier is string && data.metier.size() > 0 && data.metier.size() <= 160
+        && data.experience is string && data.experience.size() <= 200
+        && data.whatsapp is string && data.whatsapp.size() >= 4 && data.whatsapp.size() <= 60
+        && data.ville is string && data.ville.size() > 0 && data.ville.size() <= 100
+        && isOptStr(data, 'description', 600)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -488,18 +522,23 @@ service cloud.firestore {
     }
 
     function isValidUtilisateur(data, utilisateurId) {
-      return data.keys().hasAll(['id', 'name', 'phone', 'role', 'commune', 'status', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['id', 'name', 'role', 'commune', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'id', 'matricule', 'name', 'phone', 'email', 'role', 'accountCategory',
           'profession', 'whatsappVerified',
-          'province', 'commune', 'quartier', 'avenue', 'parcelNumber', 'status',
+          'province', 'commune', 'quartier', 'avenue', 'parcelNumber', 'countryCode', 'status',
           'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == utilisateurId && isValidId(data.id)
         && isOptStr(data, 'matricule', 60)
         && data.name is string && data.name.size() > 0 && data.name.size() <= 160
-        && data.phone is string && data.phone.size() > 0 && data.phone.size() <= 40
+        && isOptStr(data, 'phone', 40)
         && isOptStr(data, 'email', 160)
+        && isOptStr(data, 'countryCode', 12)
+        && (
+          ('phone' in data && data.phone is string && data.phone.size() > 0)
+          || ('email' in data && data.email is string && data.email.size() >= 3)
+        )
         && data.role in ['CLIENT', 'PRESTATAIRE', 'ENTREPRISE']
         && (!('accountCategory' in data) || data.accountCategory in ['EXPERT', 'VENDEUR', 'FOURNISSEUR', 'ENTREPRISE'])
         && isOptStr(data, 'profession', 160)
@@ -714,6 +753,39 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidParamPubZonePricing(data) {
+      return data.keys().hasAll(['provinceCdf', 'paysCdf', 'internationalCdf', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'provinceCdf', 'paysCdf', 'internationalCdf', 'updatedAtIso', 'updatedAt'])
+        && (!('id' in data) || data.id == 'pub_zone_pricing')
+        && data.provinceCdf is number && data.provinceCdf >= 100 && data.provinceCdf <= 100000000
+        && data.paysCdf is number && data.paysCdf >= 100 && data.paysCdf <= 100000000
+        && data.internationalCdf is number && data.internationalCdf >= 100 && data.internationalCdf <= 100000000
+        && isOptStr(data, 'updatedAtIso', 64)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidParamGlobalMessage(data) {
+      return data.keys().hasAll(['title', 'subtitle', 'enabled', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'subtitle', 'enabled', 'updatedAtIso', 'updatedAt'])
+        && (!('id' in data) || data.id == 'global_message')
+        && data.title is string && data.title.size() <= 200
+        && data.subtitle is string && data.subtitle.size() <= 500
+        && data.enabled is bool
+        && isOptStr(data, 'updatedAtIso', 64)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidParamPaysBloques(data) {
+      return data.keys().hasAll(['blockedCountryCodes', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'blockedCountryCodes', 'updatedAtIso', 'updatedAt'])
+        && (!('id' in data) || data.id == 'pays_bloques')
+        && data.blockedCountryCodes is list
+        && data.blockedCountryCodes.size() <= 300
+        && (data.blockedCountryCodes.size() == 0 || data.blockedCountryCodes[0] is string)
+        && isOptStr(data, 'updatedAtIso', 64)
+        && data.updatedAt is timestamp;
+    }
+
     function isValidAbonnement(data, aboId) {
       return data.keys().hasAll([
           'id', 'providerId', 'providerName', 'accountCategory', 'categoryCode',
@@ -776,7 +848,7 @@ service cloud.firestore {
     }
 
     function isValidReferenceUtilisee(data, refKey) {
-      return data.keys().hasAll(['id', 'normalizedRef', 'operator', 'subscriberName', 'amountCdf', 'usedAtIso', 'createdAt'])
+      return data.keys().hasAll(['id', 'normalizedRef', 'operator', 'subscriberName', 'amountCdf', 'usedAtIso', 'abonnementId', 'createdAt'])
         && data.keys().hasOnly([
           'id', 'normalizedRef', 'operator', 'subscriberName', 'categoryCode',
           'amountCdf', 'usedAtIso', 'abonnementId', 'createdAt'
@@ -788,7 +860,7 @@ service cloud.firestore {
         && (!('categoryCode' in data) || data.categoryCode in ['A', 'B', 'C'])
         && data.amountCdf is number && data.amountCdf >= 0 && data.amountCdf <= 100000000
         && data.usedAtIso is string && data.usedAtIso.size() > 0 && data.usedAtIso.size() <= 64
-        && isOptStr(data, 'abonnementId', 128)
+        && data.abonnementId is string && isValidId(data.abonnementId)
         && data.createdAt is timestamp;
     }
 
@@ -890,6 +962,93 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isAllowedCmsStatus(status) {
+      return status in ['DRAFT', 'PUBLISHED', 'ARCHIVED'];
+    }
+
+    function isValidCmsPublicContent(data, contentId) {
+      return data.keys().hasAll([
+          'id', 'contentType', 'title', 'status', 'visibility',
+          'authorUid', 'mediaUrls', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'contentType', 'title', 'summary', 'body', 'category',
+          'priceLabel', 'ctaLabel', 'ctaUrl', 'whatsappLink',
+          'mediaType', 'mediaUrls', 'thumbnailUrl', 'storagePaths', 'tags',
+          'status', 'visibility', 'pinnedTop', 'order',
+          'publishedAt', 'archivedAt', 'authorUid', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == contentId && isValidId(data.id)
+        && data.contentType in ['PRODUCT', 'AD', 'VIDEO', 'ANNOUNCEMENT', 'COMMERCIAL_SHEET']
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 180
+        && isOptStr(data, 'summary', 500)
+        && isOptStr(data, 'body', 5000)
+        && isOptStr(data, 'category', 100)
+        && isOptStr(data, 'priceLabel', 80)
+        && isOptStr(data, 'ctaLabel', 80)
+        && isOptStr(data, 'ctaUrl', 2048)
+        && isOptStr(data, 'whatsappLink', 300)
+        && (!('mediaType' in data) || data.mediaType in ['NONE', 'PHOTO', 'VIDEO', 'MIXED'])
+        && data.mediaUrls is list && data.mediaUrls.size() <= 10
+        && (data.mediaUrls.size() == 0 || (data.mediaUrls[0] is string && data.mediaUrls[0].size() <= 2048))
+        && isOptStr(data, 'thumbnailUrl', 2048)
+        && (!('storagePaths' in data) || (
+          data.storagePaths is list && data.storagePaths.size() <= 10
+          && (data.storagePaths.size() == 0 || (data.storagePaths[0] is string && data.storagePaths[0].matches('^cms_public/.*') && data.storagePaths[0].size() <= 400))
+        ))
+        && (!('tags' in data) || (
+          data.tags is list && data.tags.size() <= 15
+          && (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 40))
+        ))
+        && isAllowedCmsStatus(data.status)
+        && data.visibility == 'PUBLIC'
+        && isOptBool(data, 'pinnedTop')
+        && isOptNum(data, 'order')
+        && (!('publishedAt' in data) || data.publishedAt == null || data.publishedAt is timestamp)
+        && (!('archivedAt' in data) || data.archivedAt == null || data.archivedAt is timestamp)
+        && data.authorUid is string && data.authorUid == request.auth.uid && isValidId(data.authorUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminPrivateVaultItem(data, docId) {
+      return data.keys().hasAll([
+          'id', 'title', 'category', 'status', 'visibility',
+          'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'category', 'notes', 'referenceCode',
+          'storagePath', 'fileName', 'mimeType', 'sizeBytes', 'sha256',
+          'tags', 'status', 'visibility', 'ownerUid', 'archivedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == docId && isValidId(data.id)
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 200
+        && data.category in ['CONFIDENTIAL_DOC', 'ADMIN_SHEET', 'CONTRACT', 'FINANCE', 'ARCHIVE', 'MEDIA_PRIVATE']
+        && isOptStr(data, 'notes', 10000)
+        && isOptStr(data, 'referenceCode', 100)
+        && (!('storagePath' in data) || (
+          data.storagePath is string
+          && data.storagePath.size() > 0
+          && data.storagePath.size() <= 400
+          && data.storagePath.matches('^admin_private/[a-zA-Z0-9_\\-]+/.+$')
+        ))
+        && isOptStr(data, 'fileName', 255)
+        && isOptStr(data, 'mimeType', 120)
+        && (!('sizeBytes' in data) || (data.sizeBytes is int && data.sizeBytes > 0 && data.sizeBytes <= 104857600))
+        && isOptStr(data, 'sha256', 128)
+        && (!('tags' in data) || (
+          data.tags is list && data.tags.size() <= 15
+          && (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 40))
+        ))
+        && data.status in ['PRIVATE', 'ARCHIVED']
+        && data.visibility == 'ADMIN_ONLY'
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && isValidId(data.ownerUid)
+        && (!('archivedAt' in data) || data.archivedAt == null || data.archivedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Connection check doc
     match /test/{docId} {
       allow get: if docId == 'connection';
@@ -966,6 +1125,9 @@ service cloud.firestore {
           || (paramId == 'departments' && isValidParamDepartments(incoming()))
           || (paramId == 'pricing_rates' && isValidParamPricingRates(incoming()))
           || (paramId == 'payment_numbers' && isValidParamPaymentNumbers(incoming()))
+          || (paramId == 'pub_zone_pricing' && isValidParamPubZonePricing(incoming()))
+          || (paramId == 'global_message' && isValidParamGlobalMessage(incoming()))
+          || (paramId == 'pays_bloques' && isValidParamPaysBloques(incoming()))
           || (paramId == 'config' && isValidParamConfig(incoming()))
         );
       allow update: if isAdmin()
@@ -977,6 +1139,9 @@ service cloud.firestore {
           || (paramId == 'departments' && isValidParamDepartments(incoming()))
           || (paramId == 'pricing_rates' && isValidParamPricingRates(incoming()))
           || (paramId == 'payment_numbers' && isValidParamPaymentNumbers(incoming()))
+          || (paramId == 'pub_zone_pricing' && isValidParamPubZonePricing(incoming()))
+          || (paramId == 'global_message' && isValidParamGlobalMessage(incoming()))
+          || (paramId == 'pays_bloques' && isValidParamPaysBloques(incoming()))
           || (paramId == 'config' && isValidParamConfig(incoming()))
         );
       allow delete: if isAdmin() && isValidId(paramId);
@@ -1111,20 +1276,101 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(catId);
     }
 
-    // 1. Campagnes Publicitaires (public read, Admin & authenticated updates/deletes)
+    // 1. Campagnes Publicitaires (public read, validated EN ATTENTE create or Admin, Admin update/delete)
     match /campagnes_publicitaires/{adId} {
       allow get: if isValidId(adId);
       allow list: if true;
-      allow create: if isValidId(adId);
-      allow update, delete: if isAdmin() && isValidId(adId);
+      allow create: if isValidId(adId)
+        && isValidCampagne(incoming(), adId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            incoming().status == 'EN ATTENTE'
+            && (!('statut' in incoming()) || incoming().statut == 'inactif')
+            && (!('isFounderAd' in incoming()) || incoming().isFounderAd == false)
+            && (!('pinnedTop' in incoming()) || incoming().pinnedTop == false)
+          )
+        );
+      allow update: if isAdmin()
+        && isValidId(adId)
+        && isValidCampagne(incoming(), adId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'type', 'nom_societe', 'nom_compte', 'compte_id', 'numero_whatsapp', 'telephone',
+          'titre', 'media_url', 'type_media', 'date', 'date_creation', 'statut',
+          'providerId', 'providerName', 'accountCategory', 'providerProvince',
+          'providerCommune', 'providerRating', 'title', 'description', 'lien', 'prix',
+          'imageUrl', 'imageUrls', 'videoUrl', 'audioUrl', 'sonType', 'sonPretLabel',
+          'aExpiration', 'dureeNombre', 'dureeUnite', 'datePublication', 'dateExpiration',
+          'photoDataUrl', 'videoDataUrl', 'mediaUrl', 'mediaItems', 'mediaType', 'position',
+          'priceLabel', 'isFounderAd', 'whatsappLink', 'hasContact', 'targetScope',
+          'targetProvince', 'targetCommune', 'zone_secrete', 'province_secrete',
+          'pays_secret', 'ville_secrete', 'pinnedTop', 'visualKey', 'durationDays',
+          'status', 'startDate', 'endDate', 'startAt', 'endAt', 'targetBlock',
+          'publishedAtIso', 'vues_totales', 'actions_click', 'actions_whatsapp',
+          'actions_call', 'actions_message', 'actions_view_profile', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(adId);
     }
 
-    // 1b. Panneau Publicitaire V8.2 (public read, Admin & authenticated updates/deletes)
+    // Collection publicites for real-time advertisements (public read, authenticated create/update/delete, public counter increments)
+    match /publicites/{adId} {
+      allow read: if true;
+      allow create: if request.auth != null;
+      allow update: if request.auth != null || (
+        isValidId(adId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'vues', 'vues_totales', 'actions_click', 'clics_voir',
+          'actions_whatsapp', 'clics_whatsapp', 'actions_call',
+          'actions_message', 'actions_view_profile'
+        ])
+      );
+      allow delete: if request.auth != null;
+    }
+
+    // 1b. Panneau Publicitaire V8.2 (public read, validated EN ATTENTE create or Admin, Admin update/delete)
     match /panneau_publicitaire/{adId} {
       allow get: if isValidId(adId);
       allow list: if true;
-      allow create: if isValidId(adId);
-      allow update, delete: if isAdmin() && isValidId(adId);
+      allow create: if isValidId(adId)
+        && isValidCampagne(incoming(), adId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            incoming().status == 'EN ATTENTE'
+            && (!('statut' in incoming()) || incoming().statut == 'inactif')
+            && (!('isFounderAd' in incoming()) || incoming().isFounderAd == false)
+            && (!('pinnedTop' in incoming()) || incoming().pinnedTop == false)
+          )
+        );
+      allow update: if isAdmin()
+        && isValidId(adId)
+        && isValidCampagne(incoming(), adId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'type', 'nom_societe', 'nom_compte', 'compte_id', 'numero_whatsapp', 'telephone',
+          'titre', 'media_url', 'type_media', 'date', 'date_creation', 'statut',
+          'providerId', 'providerName', 'accountCategory', 'providerProvince',
+          'providerCommune', 'providerRating', 'title', 'description', 'lien', 'prix',
+          'imageUrl', 'imageUrls', 'videoUrl', 'audioUrl', 'sonType', 'sonPretLabel',
+          'aExpiration', 'dureeNombre', 'dureeUnite', 'datePublication', 'dateExpiration',
+          'photoDataUrl', 'videoDataUrl', 'mediaUrl', 'mediaItems', 'mediaType', 'position',
+          'priceLabel', 'isFounderAd', 'whatsappLink', 'hasContact', 'targetScope',
+          'targetProvince', 'targetCommune', 'zone_secrete', 'province_secrete',
+          'pays_secret', 'ville_secrete', 'pinnedTop', 'visualKey', 'durationDays',
+          'status', 'startDate', 'endDate', 'startAt', 'endAt', 'targetBlock',
+          'publishedAtIso', 'vues_totales', 'actions_click', 'actions_whatsapp',
+          'actions_call', 'actions_message', 'actions_view_profile', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(adId);
     }
 
     // Chunked media assets for billboard campaigns (public read, Admin write)
@@ -1213,7 +1459,7 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(partnerId);
     }
 
-    // 3. Experts (sanitized, zero PII, public read, validated EN ATTENTE create or Admin)
+    // 3. Experts (sanitized, public read, validated direct or EN ATTENTE create, Admin update/delete)
     match /experts/{providerId} {
       allow get: if isValidId(providerId);
       allow list: if true;
@@ -1221,7 +1467,7 @@ service cloud.firestore {
         && isValidExpert(incoming(), providerId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && (isAdmin() || (incoming().subscriptionStatus == 'EN ATTENTE' && (!('verified' in incoming()) || incoming().verified == false)));
+        && (isAdmin() || (incoming().subscriptionStatus in ['ACTIF', 'EN ATTENTE'] && (!('verified' in incoming()) || incoming().verified == false)));
       allow update: if isAdmin()
         && isValidId(providerId)
         && isValidExpert(incoming(), providerId)
@@ -1236,6 +1482,7 @@ service cloud.firestore {
           'stockCommune', 'stockQuantityLabel', 'priceCdf', 'priceLabel', 'pricingMode', 'websiteUrl', 'description',
           'verified', 'idVerified', 'whatsappVerified', 'verificationTier',
           'availability', 'rating', 'reviewCount', 'viewsCount', 'requestsCount',
+          'phone', 'whatsapp', 'avis', 'photoUrl',
           'avatarKey', 'avatarDataUrl', 'hasContact', 'subscriptionStatus',
           'subscriptionStartAt', 'subscriptionEndAt', 'updatedAt'
         ]);
@@ -1259,6 +1506,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'sellerId', 'name', 'category', 'unit', 'priceCdf', 'supplier',
+          'sellerPhone', 'whatsapp', 'photoUrl',
           'province', 'commune', 'stockCommune', 'deliveryToday', 'stockQuantityLabel',
           'isRental', 'pricePerHourCdf', 'pricePerDayCdf', 'cautionCdf',
           'photoDataUrl', 'visualKey', 'description', 'inStock', 'featuredHome',
@@ -1373,6 +1621,23 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(candidatId);
     }
 
+    // 9b. CV / Emploi publics (lecture publique paginée, publication directe CV, gestion Admin)
+    match /cvs/{cvId} {
+      allow get: if isValidId(cvId);
+      allow list: if true;
+      allow create: if isValidId(cvId)
+        && isValidCv(incoming(), cvId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(cvId)
+        && isValidCv(incoming(), cvId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(cvId);
+    }
+
     // 10. Entreprises (public read for catalog, Admin update/delete)
     match /entreprises/{entrepriseId} {
       allow get: if isValidId(entrepriseId);
@@ -1396,6 +1661,36 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(entrepriseId);
     }
 
+    // 10.5. Users (WhatsApp or Email + 4-digit secret code accounts)
+    match /users/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 20);
+      allow create: if isValidId(userId)
+        && incoming().keys().hasAll(['nom', 'codeSecret', 'matricule', 'role', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly([
+          'nom', 'telephone', 'email', 'codeSecret', 'matricule', 'role',
+          'province', 'commune', 'countryCode', 'status', 'createdAt', 'updatedAt'
+        ])
+        && incoming().nom is string && incoming().nom.size() >= 1 && incoming().nom.size() <= 120
+        && isOptStr(incoming(), 'telephone', 40)
+        && isOptStr(incoming(), 'email', 160)
+        && isOptStr(incoming(), 'countryCode', 12)
+        && (
+          ('telephone' in incoming() && incoming().telephone is string && incoming().telephone.size() >= 6)
+          || ('email' in incoming() && incoming().email is string && incoming().email.size() >= 3)
+        )
+        && incoming().codeSecret is string && incoming().codeSecret.size() >= 4 && incoming().codeSecret.size() <= 32
+        && incoming().matricule is string && incoming().matricule.size() >= 4 && incoming().matricule.size() <= 40
+        && incoming().role is string && incoming().role.size() >= 2 && incoming().role.size() <= 30
+        && isOptStr(incoming(), 'province', 80)
+        && isOptStr(incoming(), 'commune', 80)
+        && isOptStr(incoming(), 'status', 30)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(userId);
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
     // 11. Utilisateurs (PII strictly Admin read/manage)
     match /utilisateurs/{utilisateurId} {
       allow get: if isValidId(utilisateurId) && isAdmin();
@@ -1414,7 +1709,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'matricule', 'name', 'phone', 'email', 'role', 'accountCategory',
           'profession', 'whatsappVerified',
-          'province', 'commune', 'quartier', 'avenue', 'parcelNumber', 'status', 'updatedAt'
+          'province', 'commune', 'quartier', 'avenue', 'parcelNumber', 'countryCode', 'status', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(utilisateurId);
     }
@@ -1461,14 +1756,23 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(aboId);
     }
 
-    // 14. Références Mobile Money utilisées (1 seule utilisation à vie, immuable)
+    // 14. Références Mobile Money utilisées (1 seule utilisation à vie, verrouillage atomique avec abonnements)
     match /references_utilisees/{refKey} {
       allow get: if isValidId(refKey);
       allow list: if isBootstrappedAdmin();
       allow create: if isValidId(refKey)
         && isValidReferenceUtilisee(incoming(), refKey)
-        && incoming().createdAt == request.time;
-      allow update, delete: if false;
+        && incoming().createdAt == request.time
+        && (
+          isAdmin()
+          || (
+            !exists(/databases/$(database)/documents/abonnements/$(incoming().abonnementId))
+            && existsAfter(/databases/$(database)/documents/abonnements/$(incoming().abonnementId))
+            && getAfter(/databases/$(database)/documents/abonnements/$(incoming().abonnementId)).data.transactionRef == incoming().normalizedRef
+          )
+        );
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(refKey);
     }
 
     // 15. Tentatives bloquées / Anti-piratage (Admin lecture & revue temps réel)
@@ -1525,6 +1829,58 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidId(recId);
+    }
+
+    // 18. CMS Public (Produits, publicités, vidéos, annonces et fiches commerciales)
+    // Lecture publique strictement restreinte au statut PUBLISHED; gestion exclusivement Admin fondateur
+    match /cms_public_contents/{contentId} {
+      allow get: if isValidId(contentId) && (existing().status == 'PUBLISHED' || isBootstrappedAdmin());
+      allow list: if resource.data.status == 'PUBLISHED' || isBootstrappedAdmin();
+      allow create: if isBootstrappedAdmin()
+        && isValidId(contentId)
+        && isValidCmsPublicContent(incoming(), contentId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isBootstrappedAdmin()
+        && isValidId(contentId)
+        && isValidCmsPublicContent(incoming(), contentId)
+        && incoming().id == existing().id
+        && incoming().visibility == existing().visibility
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'contentType', 'title', 'summary', 'body', 'category',
+          'priceLabel', 'ctaLabel', 'ctaUrl', 'whatsappLink',
+          'mediaType', 'mediaUrls', 'thumbnailUrl', 'storagePaths', 'tags',
+          'status', 'pinnedTop', 'order', 'publishedAt', 'archivedAt', 'updatedAt'
+        ]);
+      allow delete: if isBootstrappedAdmin() && isValidId(contentId);
+    }
+
+    // 19. Coffre Privé Administrateur (Documents, fiches et fichiers confidentiels - Zéro accès public/client/prestataire)
+    match /admin_private_vault/{docId} {
+      allow get: if isValidId(docId) && isBootstrappedAdmin();
+      allow list: if isBootstrappedAdmin();
+      allow create: if isBootstrappedAdmin()
+        && isValidId(docId)
+        && isValidAdminPrivateVaultItem(incoming(), docId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isBootstrappedAdmin()
+        && isValidId(docId)
+        && isValidAdminPrivateVaultItem(incoming(), docId)
+        && incoming().id == existing().id
+        && incoming().visibility == existing().visibility
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'category', 'notes', 'referenceCode',
+          'storagePath', 'fileName', 'mimeType', 'sizeBytes', 'sha256',
+          'tags', 'status', 'archivedAt', 'updatedAt'
+        ]);
+      allow delete: if isBootstrappedAdmin() && isValidId(docId);
     }
   }
 }

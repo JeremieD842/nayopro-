@@ -1,4 +1,4 @@
-// Geo-targeting and secret zone filtering for NAYOpro Panneau Publicitaire.
+// Geo-targeting and secret zone filtering for NAYOPRO Panneau Publicitaire.
 // Secret rule: Visitors NEVER see badges or labels such as "Par Province", "Par Pays", "International".
 // In case of any missing info, never block or crash: default to showing ads cleanly.
 

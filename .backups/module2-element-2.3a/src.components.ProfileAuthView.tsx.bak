@@ -1,0 +1,3022 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Award,
+  AlertTriangle,
+  BadgeCheck,
+  Briefcase,
+  Building2,
+  Camera,
+  CheckCircle2,
+  ClipboardList,
+  Eye,
+  EyeOff,
+  FileText,
+  Heart,
+  KeyRound,
+  LogOut,
+  MapPin,
+  Megaphone,
+  MessageCircle,
+  MessageSquareText,
+  Mic,
+  Moon,
+  Navigation,
+  Settings,
+  ShieldCheck,
+  Store,
+  Sun,
+  Users,
+  Wrench,
+  X,
+  Zap,
+} from 'lucide-react';
+import { BRAND_INFO, isExpertVerifiedStrict } from '../data/kinshasaData.ts';
+import { api, buildWhatsAppLink } from '../lib/api.ts';
+import {
+  fetchBroadcastsOnline,
+  formatHeureCongo,
+  publishProviderAndSubscriberOnline,
+  saveEntrepriseOnline,
+  saveFournisseurOnline,
+  saveUtilisateurOnline,
+  saveVendeurOnline,
+  type BroadcastMessageRecord,
+} from '../lib/firestoreSync.ts';
+import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/formValidation.ts';
+import { SITE_LANGUAGES, tx, useLanguage } from '../lib/i18n.tsx';
+import { BusyLabel, useActionLock } from '../lib/useActionLock.ts';
+import { compressImageFile } from '../lib/v5Assets.ts';
+import type {
+  AppSettingsConfig,
+  DepartmentItem,
+  ExpertProfile,
+  RegistrationAccountType,
+  UserAccount,
+} from '../types.ts';
+import { AdminDashboard } from './AdminDashboard.tsx';
+import { NayoLogo } from './BrandVisuals.tsx';
+import { DrcLocationFields } from './DrcLocationFields.tsx';
+import { MatriculeCard } from './MatriculeCard.tsx';
+import { ProviderCompanyDashboard } from './ProviderCompanyDashboard.tsx';
+
+export type UpgradeMode = 'expert' | 'seller' | 'company' | 'supplier' | null;
+
+interface ProfileAuthViewProps {
+  departments: DepartmentItem[];
+  currentUser: UserAccount | null;
+  initialAuthMode?: 'client' | 'login' | 'admin' | 'devenir' | 'entreprise';
+  initialAdminResetToken?: string | null;
+  initialUpgradeMode?: UpgradeMode;
+  onAuthenticated: (token: string, user: UserAccount, provider: ExpertProfile | null, goSubscription?: boolean) => void;
+  onUserUpdated?: (user: UserAccount) => void;
+  onLogout: () => void;
+  onOpenSubscription: () => void;
+  onViewPublicProfile: (provider: ExpertProfile) => void;
+  onOpenJobs: () => void;
+  onOpenJobsPublish: () => void;
+  onOpenOrders: () => void;
+  onOpenEspace?: () => void;
+  onOpenConversations?: () => void;
+  onOpenSos?: () => void;
+  onExitAdminGate?: () => void;
+  onOpenConditions?: () => void;
+  onOpenSettings?: () => void;
+  onAdminDataChanged: () => void;
+  onAppSettingsUpdated?: (cfg: AppSettingsConfig) => void;
+  onEnterClientMode?: () => Promise<void> | void;
+}
+
+export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
+  departments,
+  currentUser,
+  initialAuthMode = 'client',
+  initialAdminResetToken = null,
+  initialUpgradeMode = null,
+  onAuthenticated,
+  onUserUpdated,
+  onLogout,
+  onOpenSubscription,
+  onViewPublicProfile,
+  onOpenJobs,
+  onOpenJobsPublish,
+  onOpenOrders,
+  onOpenEspace,
+  onOpenConversations,
+  onOpenSos,
+  onExitAdminGate,
+  onOpenConditions,
+  onOpenSettings,
+  onAdminDataChanged,
+  onAppSettingsUpdated,
+  onEnterClientMode,
+}) => {
+  const { lang, setLang, enabledLanguages, lightMode, setLightMode, darkMode, setDarkMode, t } = useLanguage();
+  const [mode, setMode] = useState<'client' | 'login' | 'admin' | 'devenir'>(() => {
+    if (initialAdminResetToken) return 'admin';
+    if (initialAuthMode === 'devenir') return 'devenir';
+    if (initialAuthMode === 'entreprise') return 'client';
+    return initialAuthMode;
+  });
+  const [logoTapCount, setLogoTapCount] = useState(0);
+  const [adminFormUnlocked, setAdminFormUnlocked] = useState(Boolean(initialAdminResetToken));
+  const [conditionsAccepted, setConditionsAccepted] = useState(false);
+
+  // Inscription Utilisateur NAYOpro
+  const [name, setName] = useState('');
+  const [avatarDataUrl, setAvatarDataUrl] = useState('');
+  const [phone, setPhone] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpVerified, setOtpVerified] = useState(false);
+  const [otpVerificationToken, setOtpVerificationToken] = useState<string | undefined>(undefined);
+  const [otpInput, setOtpInput] = useState('');
+  const [otpSandboxHint, setOtpSandboxHint] = useState<string | null>(null);
+  const [otpLoading, setOtpLoading] = useState(false);
+
+  const [province, setProvince] = useState('Kinshasa');
+  const [commune, setCommune] = useState('Gombe');
+  const [quartier, setQuartier] = useState('');
+  const [avenue, setAvenue] = useState('');
+  const [parcelNumber, setParcelNumber] = useState('');
+  const [accountType, setAccountType] = useState<RegistrationAccountType>(() =>
+    initialAuthMode === 'entreprise' ? 'ENTREPRISE' : 'CLIENT'
+  );
+  const [regProfession, setRegProfession] = useState('');
+  const [regCvSummary, setRegCvSummary] = useState('');
+  const [regDepartmentId, setRegDepartmentId] = useState('dept-01');
+  const [regCanTravel, setRegCanTravel] = useState(true);
+  const [regCompanyCategory, setRegCompanyCategory] = useState<'VENTE' | 'SERVICE' | 'RECRUTEMENT'>('SERVICE');
+  const [regCompanyDesc, setRegCompanyDesc] = useState('');
+  const [regCompanyOffers, setRegCompanyOffers] = useState('');
+  const [regCompanyPrice, setRegCompanyPrice] = useState('');
+  const [regCompanyWebsite, setRegCompanyWebsite] = useState('');
+  const [secretCode, setSecretCode] = useState('');
+  const [showSecretCode, setShowSecretCode] = useState(false);
+  const [registrationKeysBanner, setRegistrationKeysBanner] = useState<{
+    token: string;
+    user: UserAccount;
+    provider: ExpertProfile | null;
+    matricule: string;
+    secretCode: string;
+    firestoreNotice?: string;
+  } | null>(null);
+
+  // Connexion : Matricule + Code Secret 4 chiffres (ou fallback Téléphone + Mot de passe)
+  const [loginMethod, setLoginMethod] = useState<'code' | 'password'>('code');
+  const [loginMatricule, setLoginMatricule] = useState('');
+  const [loginSecretCode, setLoginSecretCode] = useState('');
+  const [showLoginSecret, setShowLoginSecret] = useState(false);
+  const [loginPhone, setLoginPhone] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+
+  // Mot de passe / Code Secret oublié (WhatsApp OTP)
+  const [showForgotSecret, setShowForgotSecret] = useState(false);
+  const [forgotPhone, setForgotPhone] = useState('');
+  const [forgotOtpSent, setForgotOtpSent] = useState(false);
+  const [forgotOtpCode, setForgotOtpCode] = useState('');
+  const [forgotOtpHint, setForgotOtpHint] = useState<string | null>(null);
+  const [forgotNewSecret, setForgotNewSecret] = useState('');
+  const [forgotStatusMsg, setForgotStatusMsg] = useState<string | null>(null);
+
+  // Champs COMPTE ADMINISTRATEUR NAYOpro (/admin-nayopro — Email + Mot de passe + PIN 4 chiffres)
+  const [adminEmail, setAdminEmail] = useState('');
+  const [adminPassword, setAdminPassword] = useState('');
+  const [adminPin, setAdminPin] = useState('');
+  const [showAdminPin, setShowAdminPin] = useState(false);
+  const [showAdminPassword, setShowAdminPassword] = useState(false);
+  const [admin2faChallengeId, setAdmin2faChallengeId] = useState<string | null>(null);
+  const [admin2faMaskedEmail, setAdmin2faMaskedEmail] = useState<string>('');
+  const [admin2faCode, setAdmin2faCode] = useState('');
+  const [admin2faHint, setAdmin2faHint] = useState<string | null>(null);
+  const [showForgotAdmin, setShowForgotAdmin] = useState(false);
+  const [forgotAdminEmail, setForgotAdminEmail] = useState('');
+  const [forgotAdminFeedback, setForgotAdminFeedback] = useState<string | null>(null);
+  const [forgotAdminLoading, setForgotAdminLoading] = useState(false);
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetConfirmPassword, setResetConfirmPassword] = useState('');
+  const [showResetPassword, setShowResetPassword] = useState(false);
+
+  // Formulaire Upgrade Client -> Expert / Vendeur / Entreprise
+  const [upgradeMode, setUpgradeMode] = useState<UpgradeMode>(initialUpgradeMode);
+  const [upName, setUpName] = useState('');
+  const [upProvince, setUpProvince] = useState(currentUser?.province || 'Kinshasa');
+  const [upCommune, setUpCommune] = useState(currentUser?.commune || 'Gombe');
+  const [upQuartier, setUpQuartier] = useState('');
+  const [upProfession, setUpProfession] = useState('');
+  const [upDepartmentId, setUpDepartmentId] = useState('dept-01');
+  const [upPriceCdf, setUpPriceCdf] = useState('');
+  const [upDescription, setUpDescription] = useState('');
+  const [upActivities, setUpActivities] = useState('');
+  const [upServicesList, setUpServicesList] = useState('');
+  const [upProductsSummary, setUpProductsSummary] = useState('');
+  const [upCommercialOffer, setUpCommercialOffer] = useState('');
+  const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [gpsStatus, setGpsStatus] = useState<'idle' | 'loading' | 'ok' | 'error'>('idle');
+  const [gpsMessage, setGpsMessage] = useState<string | null>(null);
+
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [broadcasts, setBroadcasts] = useState<BroadcastMessageRecord[]>([]);
+  const { isLocked, runLocked } = useActionLock();
+
+  useEffect(() => {
+    if (!currentUser || currentUser.role !== 'CLIENT') return;
+    let active = true;
+    Promise.all([
+      fetchBroadcastsOnline().catch(() => [] as BroadcastMessageRecord[]),
+      api
+        .getPublicBroadcasts()
+        .then((r) => r.broadcasts || [])
+        .catch(() => [] as BroadcastMessageRecord[]),
+    ])
+      .then(([fsBc, apiBc]) => {
+        if (!active) return;
+        const merged = new Map<string, BroadcastMessageRecord>();
+        [...fsBc, ...apiBc].forEach((b) => {
+          if (!b?.message) return;
+          const key = b.id || `${b.sender}:${b.message.slice(0, 40)}`;
+          if (!merged.has(key)) merged.set(key, b);
+        });
+        setBroadcasts(
+          Array.from(merged.values()).sort(
+            (a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0)
+          )
+        );
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [currentUser?.id, currentUser?.role]);
+
+  useEffect(() => {
+    if (initialAdminResetToken) {
+      setMode('admin');
+      setAdminFormUnlocked(true);
+      return;
+    }
+    if (initialAuthMode === 'devenir') {
+      setMode('devenir');
+      return;
+    }
+    if (initialAuthMode === 'entreprise') {
+      setMode('client');
+      setAccountType('ENTREPRISE');
+      return;
+    }
+    setMode(initialAuthMode);
+  }, [initialAuthMode, initialAdminResetToken]);
+
+  // Enregistrement silencieux du brouillon si inscription incomplète (PARTIE 7)
+  useEffect(() => {
+    if (mode !== 'client' || currentUser || registrationKeysBanner) return;
+    if (name.trim().length < 2 && phone.trim().length < 5) return;
+    const timer = window.setTimeout(() => {
+      api
+        .saveRegistrationDraft({
+          name: name.trim(),
+          phone: phone.trim(),
+          province,
+          commune,
+          accountChoice: accountType,
+          profession: regProfession.trim() || undefined,
+          stepLabel: otpVerified ? 'OTP vérifié' : 'Formulaire en cours',
+        })
+        .catch(() => {});
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [mode, currentUser, registrationKeysBanner, name, phone, province, commune, accountType, regProfession, otpVerified]);
+
+  useEffect(() => {
+    setUpgradeMode(initialUpgradeMode);
+    if (currentUser) {
+      setUpName(initialUpgradeMode === 'expert' ? currentUser.name : '');
+      setUpProvince(currentUser.province || 'Kinshasa');
+      setUpCommune(currentUser.commune || 'Gombe');
+    }
+    setErrorMsg(null);
+  }, [initialUpgradeMode, currentUser]);
+
+  useEffect(() => {
+    if (logoTapCount === 0) return;
+    const t = setTimeout(() => setLogoTapCount(0), 3000);
+    return () => clearTimeout(t);
+  }, [logoTapCount]);
+
+  const handleCaptureGps = () => {
+    if (!('geolocation' in navigator)) {
+      setGpsStatus('error');
+      setGpsMessage(
+        tx(
+          lang,
+          "La géolocalisation n'est pas supportée par ce navigateur.",
+          'GPS esalaka na navigateur oyo te.',
+          'Geolocation is not supported by this browser.',
+          'Eneo la GPS halitumiki kwenye kivinjari hiki.'
+        )
+      );
+      return;
+    }
+    setGpsStatus('loading');
+    setGpsMessage(
+      tx(
+        lang,
+        'Recherche de votre position GPS...',
+        'Ezali koluka esika ozali na GPS...',
+        'Finding your GPS location...',
+        'Inatafuta eneo lako la GPS...'
+      )
+    );
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setGpsCoords({
+          lat: Number(pos.coords.latitude.toFixed(5)),
+          lng: Number(pos.coords.longitude.toFixed(5)),
+        });
+        setGpsStatus('ok');
+        setGpsMessage(
+          tx(
+            lang,
+            'Position GPS capturée ! Seul votre quartier sera visible aux clients.',
+            'GPS ezwami ! Kaka quartier na yo nde bato bakomona.',
+            'GPS location captured! Only your neighborhood will be visible to clients.',
+            'Eneo la GPS limehifadhiwa! Mtaa wako pekee ndio utaonekana kwa wateja.'
+          )
+        );
+      },
+      () => {
+        setGpsStatus('error');
+        setGpsMessage(
+          tx(
+            lang,
+            'GPS indisponible. Indiquez simplement votre Province, Ville/Commune et Quartier.',
+            'GPS ezali te. Koma kaka Province, Ville/Komini mpe Quartier na yo.',
+            'GPS unavailable. Simply enter your Province, City/Commune and Neighborhood.',
+            'GPS haipatikani. Weka tu Mkoa, Jiji/Manispaa na Mtaa wako.'
+          )
+        );
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
+
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressImageFile(file, 720, 0.72);
+      setAvatarDataUrl(compressed);
+    } catch {
+      setErrorMsg(
+        tx(
+          lang,
+          'Impossible de lire cette photo.',
+          'Ekokaki kotanga fɔtɔ oyo te.',
+          'Unable to read this photo.',
+          'Imeshindikana kusoma picha hii.'
+        )
+      );
+    }
+  };
+
+  const handleVoiceNameDictation = () => {
+    const SpeechRec =
+      (window as unknown as { SpeechRecognition?: new () => any; webkitSpeechRecognition?: new () => any }).SpeechRecognition ||
+      (window as unknown as { webkitSpeechRecognition?: new () => any }).webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setErrorMsg(
+        tx(
+          lang,
+          'Dictée vocale non supportée sur ce navigateur. Tapez simplement votre nom.',
+          'Mongongo esalaka na navigateur oyo te. Koma kaka nkombo na yo.',
+          'Voice dictation is not supported on this browser. Simply type your name.',
+          'Uandishi wa sauti hautumiki hapa. Andika jina lako tu.'
+        )
+      );
+      return;
+    }
+    try {
+      const rec = new SpeechRec();
+      rec.lang = lang === 'en' ? 'en-US' : lang === 'sw' ? 'sw-CD' : 'fr-FR';
+      rec.onresult = (ev: any) => {
+        const spoken = String(ev?.results?.[0]?.[0]?.transcript || '').trim();
+        if (spoken) {
+          setName(spoken);
+          api.trackAssistMode({ event: 'voice_register' }).catch(() => {});
+        }
+      };
+      rec.start();
+    } catch {
+      setErrorMsg(tx(lang, 'Micro indisponible.', 'Micro ezali te.', 'Microphone unavailable.', 'Maikrofoni haipatikani.'));
+    }
+  };
+
+  const handleSecretLogoTap = () => {
+    const next = logoTapCount + 1;
+    if (next >= 5) {
+      setLogoTapCount(0);
+      setMode('admin');
+      setErrorMsg(null);
+    } else {
+      setLogoTapCount(next);
+    }
+  };
+
+  if (currentUser?.role === 'ADMIN') {
+    return (
+      <AdminDashboard
+        onDataChanged={onAdminDataChanged}
+        onLogout={onLogout}
+        onAppSettingsUpdated={onAppSettingsUpdated}
+        onEnterClientMode={onEnterClientMode}
+      />
+    );
+  }
+
+  if (currentUser?.role === 'PRESTATAIRE' || currentUser?.role === 'ENTREPRISE') {
+    return (
+      <ProviderCompanyDashboard
+        currentUser={currentUser}
+        onOpenSubscription={onOpenSubscription}
+        onViewPublicProfile={onViewPublicProfile}
+        onOpenJobsPublish={onOpenJobsPublish}
+        onOpenConversations={onOpenConversations}
+        onOpenSos={onOpenSos}
+        onDataChanged={onAdminDataChanged}
+        onLogout={onLogout}
+      />
+    );
+  }
+
+  const handleSendRegisterOtp = async () => {
+    setErrorMsg(null);
+    if (!phone.trim() || phone.replace(/\D/g, '').length < 8) {
+      const msg = tx(
+        lang,
+        'Entrez votre numéro WhatsApp valide avant d’envoyer le code.',
+        'Koma nimero ya WhatsApp ya solo liboso ya kotinda code.',
+        'Enter a valid WhatsApp number before sending the code.',
+        'Weka namba sahihi ya WhatsApp kabla ya kutuma msimbo.'
+      );
+      setFieldErrors((prev) => ({ ...prev, regPhone: msg }));
+      setErrorMsg(msg);
+      focusAndShakeField('reg-phone');
+      return;
+    }
+    setFieldErrors((prev) => ({ ...prev, regPhone: '' }));
+    await runLocked('auth-otp-send', async () => {
+      setOtpLoading(true);
+      try {
+        const res = await api.sendWhatsappOtp(phone.trim(), 'register');
+        setOtpSent(true);
+        setOtpVerified(false);
+        setOtpSandboxHint(
+          res.sandboxCode
+            ? `${tx(lang, 'Code OTP WhatsApp de vérification', 'Code OTP WhatsApp ya botali', 'WhatsApp Verification OTP Code', 'Msimbo wa OTP wa WhatsApp')} : ${res.sandboxCode}`
+            : res.message
+        );
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : tx(lang, 'Erreur envoi OTP WhatsApp.', 'Libunga na kotinda OTP WhatsApp.', 'Error sending WhatsApp OTP.', 'Hitilafu ya kutuma OTP ya WhatsApp.')
+        );
+      } finally {
+        setOtpLoading(false);
+      }
+    });
+  };
+
+  const handleVerifyRegisterOtp = async () => {
+    setErrorMsg(null);
+    if (!/^\d{6}$/.test(otpInput.trim())) {
+      const msg = tx(
+        lang,
+        'Entrez les 6 chiffres du code WhatsApp.',
+        'Koma ba chiffres 6 ya code WhatsApp.',
+        'Enter the 6-digit WhatsApp code.',
+        'Weka tarakimu 6 za msimbo wa WhatsApp.'
+      );
+      setFieldErrors((prev) => ({ ...prev, regOtp: msg }));
+      setErrorMsg(msg);
+      focusAndShakeField('reg-otp-input');
+      return;
+    }
+    setFieldErrors((prev) => ({ ...prev, regOtp: '' }));
+    await runLocked('auth-otp-verify', async () => {
+      setOtpLoading(true);
+      try {
+        const v = await api.verifyWhatsappOtp(phone.trim(), otpInput.trim(), 'register');
+        setOtpVerificationToken(v.verificationToken);
+        setOtpVerified(true);
+        setOtpSandboxHint(null);
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : tx(lang, 'Code WhatsApp incorrect.', 'Code WhatsApp ezali malamu te.', 'Incorrect WhatsApp code.', 'Msimbo wa WhatsApp si sahihi.');
+        setFieldErrors((prev) => ({ ...prev, regOtp: msg }));
+        setErrorMsg(msg);
+        focusAndShakeField('reg-otp-input');
+      } finally {
+        setOtpLoading(false);
+      }
+    });
+  };
+
+  const handleUpgradeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!upgradeMode || !currentUser) return;
+    setErrorMsg(null);
+    const nextErrs: Record<string, string> = {};
+    let firstId = '';
+    if (!upName.trim() || upName.trim().length < 2) {
+      nextErrs.upName = tx(lang, 'Veuillez renseigner ce nom.', 'Pesa nkombo oyo.', 'Please enter this name.', 'Tafadhali weka jina hili.');
+      if (!firstId) firstId = 'up-name';
+    }
+    if (!upProfession.trim() || upProfession.trim().length < 2) {
+      nextErrs.upProfession = tx(lang, 'Veuillez préciser votre métier ou activité.', 'Lakisa mosala to makambo osalaka.', 'Please specify your trade or activity.', 'Tafadhali taja kazi au shughuli yako.');
+      if (!firstId) firstId = 'up-profession';
+    }
+    if (!upQuartier.trim()) {
+      nextErrs.upQuartier = tx(lang, 'Veuillez indiquer votre quartier.', 'Lakisa quartier na yo.', 'Please indicate your neighborhood.', 'Tafadhali taja mtaa wako.');
+      if (!firstId) firstId = 'up-quartier';
+    }
+    if (firstId) {
+      setFieldErrors(nextErrs);
+      setErrorMsg(Object.values(nextErrs)[0]);
+      focusAndShakeField(firstId);
+      return;
+    }
+    setFieldErrors({});
+    await runLocked('auth-upgrade-submit', async () => {
+      setLoading(true);
+      try {
+        const targetType =
+          upgradeMode === 'company'
+            ? 'ENTREPRISE'
+            : upgradeMode === 'seller'
+              ? 'VENDEUR'
+              : upgradeMode === 'supplier'
+                ? 'FOURNISSEUR'
+                : 'EXPERT';
+        const parsedCdf = Number(upPriceCdf);
+        const res = await api.clientUpgrade({
+          targetType,
+          name: upName.trim() || currentUser.name,
+          province: upProvince,
+          commune: upCommune,
+          quartier: upQuartier,
+          gpsLat: gpsCoords?.lat,
+          gpsLng: gpsCoords?.lng,
+          profession: upProfession,
+          departmentId: upDepartmentId,
+          priceCdf: Number.isFinite(parsedCdf) && parsedCdf > 0 ? parsedCdf : undefined,
+          priceLabel: Number.isFinite(parsedCdf) && parsedCdf > 0 ? `${parsedCdf} CDF` : tx(lang, 'Prix à débattre', 'Ntalo ya kosolola', 'Price negotiable', 'Bei ya mazungumzo'),
+          description: upDescription,
+          activities: upActivities,
+          servicesList: upServicesList,
+          productsSummary: upProductsSummary,
+          commercialOffer: upCommercialOffer,
+        });
+
+        if (res.provider) {
+          await publishProviderAndSubscriberOnline(res.provider, {
+            requireGoogleAuth: false,
+            isPublicSignup: true,
+          });
+        }
+        if (targetType === 'VENDEUR') {
+          await saveVendeurOnline({
+            id: res.provider?.id || `vend_${res.user.id}`,
+            userId: res.user.id,
+            matricule: res.user.matricule,
+            name: upName.trim() || currentUser.name,
+            phone: currentUser.phone,
+            shopName: upName.trim() || currentUser.name,
+            specialty: upProfession.trim(),
+            commune: upCommune,
+            quartier: upQuartier || undefined,
+            deliveryToday: true,
+          });
+        } else if (targetType === 'FOURNISSEUR') {
+          await saveFournisseurOnline({
+            id: res.provider?.id || `fourn_${res.user.id}`,
+            userId: res.user.id,
+            matricule: res.user.matricule,
+            name: upName.trim() || currentUser.name,
+            phone: currentUser.phone,
+            companyName: upName.trim() || currentUser.name,
+            supplyDomain: upProfession.trim(),
+            commune: upCommune,
+            deliveryToday: true,
+          });
+        } else if (targetType === 'ENTREPRISE') {
+          await saveEntrepriseOnline({
+            id: res.provider?.id || `ent_${res.user.id}`,
+            userId: res.user.id,
+            matricule: res.user.matricule,
+            name: upName.trim() || currentUser.name,
+            domain: upProfession.trim() || 'Services Entreprise',
+            companyCategory: regCompanyCategory,
+            commune: upCommune,
+            description: upDescription.trim() || undefined,
+            offersSummary: upCommercialOffer.trim() || undefined,
+            pricingMode:
+              regCompanyCategory === 'RECRUTEMENT'
+                ? 'NO_PRICE'
+                : Number.isFinite(parsedCdf) && parsedCdf > 0
+                  ? 'FIXED'
+                  : 'NEGOTIABLE',
+            priceLabel:
+              regCompanyCategory === 'RECRUTEMENT'
+                ? undefined
+                : Number.isFinite(parsedCdf) && parsedCdf > 0
+                  ? `${parsedCdf} CDF`
+                  : tx(lang, 'Prix à débattre', 'Ntalo ya kosolola', 'Price negotiable', 'Bei ya mazungumzo'),
+            websiteUrl: regCompanyWebsite.trim() || undefined,
+          });
+        }
+
+        setUpgradeMode(null);
+        onAuthenticated(res.token, res.user, res.provider, false);
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error
+            ? `Firestore: ${err.message}`
+            : tx(lang, 'Erreur lors de la création de votre profil.', 'Libunga na bokeli ya profil na yo.', 'Error creating your profile.', 'Hitilafu ya kuunda wasifu wako.')
+        );
+      } finally {
+        setLoading(false);
+      }
+    });
+  };
+
+  const handleGenerateJobMatricule = async () => {
+    setErrorMsg(null);
+    await runLocked('auth-job-mat', async () => {
+      setLoading(true);
+      try {
+        const res = await api.registerJobApplicant();
+        onUserUpdated?.(res.user);
+        onOpenJobs();
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : tx(lang, 'Erreur lors de la génération du matricule.', 'Libunga na bokeli ya matricule.', 'Error generating ID number.', 'Hitilafu ya kuunda nambari ya kitambulisho.')
+        );
+      } finally {
+        setLoading(false);
+      }
+    });
+  };
+
+  // VUE CLIENT CONNECTÉ
+  if (currentUser?.role === 'CLIENT') {
+    const isClientStrictlyVerified = isExpertVerifiedStrict(null, currentUser);
+    return (
+      <div id="profil" className="max-w-4xl mx-auto px-4 py-6 sm:py-8 space-y-6 scroll-mt-24">
+        <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-700 p-5 sm:p-7 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              {currentUser.avatarDataUrl ? (
+                <img
+                  src={currentUser.avatarDataUrl}
+                  alt={currentUser.name}
+                  className="w-16 h-16 rounded-2xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                />
+              ) : (
+                <div className="w-16 h-16 rounded-2xl bg-[#071A3E] text-[#FFC107] font-display font-black text-xl flex items-center justify-center shrink-0">
+                  {currentUser.name.slice(0, 2).toUpperCase()}
+                </div>
+              )}
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-xs font-bold text-[#00C2A8] uppercase tracking-wide">
+                    {tx(lang, 'Compte Utilisateur NAYOpro · Actif', 'Compte Mosaleli NAYOpro · Ezali kotambola', 'NAYOpro User Account · Active', 'Akaunti ya Mtumiaji NAYOpro · Hai')}
+                  </p>
+                  {isClientStrictlyVerified ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 text-[11px] font-extrabold">
+                      <BadgeCheck className="w-3.5 h-3.5" />
+                      {t.verifiedBadgeLabel}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-bold">
+                      {tx(lang, 'Non vérifié', 'Etalami nanu te', 'Unverified', 'Haijathibitishwa')}
+                    </span>
+                  )}
+                </div>
+                <h1 className="font-display font-extrabold text-2xl text-[#0A2A5E] dark:text-white mt-0.5">
+                  {currentUser.name}
+                </h1>
+                <p className="text-sm text-slate-600 dark:text-slate-300 mt-0.5 font-mono-num">
+                  {t.profilePhone} : {currentUser.phone} · {t.profileQuartier} :{' '}
+                  {currentUser.quartier || currentUser.commune} ({currentUser.province || 'Kinshasa'})
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {onOpenSos && (
+                <button
+                  type="button"
+                  onClick={onOpenSos}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-red-600 text-white text-xs font-extrabold hover:bg-red-700"
+                >
+                  <AlertTriangle className="w-4 h-4" />
+                  {tx(lang, 'SOS Urgence', 'SOS Nokinoki', 'SOS Emergency', 'SOS Dharura')}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onLogout}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                <LogOut className="w-4 h-4" />
+                {tx(lang, 'Déconnexion', 'Kobima', 'Log out', 'Ondoka')}
+              </button>
+            </div>
+          </div>
+
+          <MatriculeCard
+            matricule={currentUser.matricule || 'NAYO-CL-0001'}
+            roleLabel={tx(lang, 'Utilisateur', 'Mosaleli', 'User', 'Mtumiaji')}
+            status="ACTIF"
+            userName={currentUser.name}
+          />
+
+          {currentUser.jobMatricule && (
+            <MatriculeCard
+              matricule={currentUser.jobMatricule}
+              roleLabel={tx(lang, 'Postulant Emploi', 'Moluki Mosala', 'Job Applicant', 'Mwombaji Kazi')}
+              status={currentUser.jobStatus || 'EN ATTENTE'}
+              userName={currentUser.name}
+              compact
+            />
+          )}
+
+          {broadcasts.length > 0 && (
+            <div className="rounded-2xl border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-950/30 p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-extrabold text-[#071A3E] dark:text-[#FFC107] flex items-center gap-1.5 uppercase tracking-wide">
+                  <Megaphone className="w-4 h-4 text-amber-600 dark:text-[#FFC107] shrink-0" />
+                  {tx(lang, 'Annonces Officielles NAYOpro', 'Bansango ya Leta ya NAYOpro', 'NAYOpro Official Announcements', 'Matangazo Rasmi ya NAYOpro')}
+                </p>
+                {onOpenConversations && (
+                  <button
+                    type="button"
+                    onClick={onOpenConversations}
+                    className="text-[11px] font-extrabold text-[#0A2A5E] dark:text-[#00C2A8] hover:underline"
+                  >
+                    {tx(lang, 'Ouvrir mes discussions', 'Fungola masolo na ngai', 'Open my chats', 'Fungua mazungumzo yangu')}
+                  </button>
+                )}
+              </div>
+              <div className="space-y-2">
+                {broadcasts.slice(0, 4).map((b) => (
+                  <div
+                    key={b.id}
+                    className="rounded-xl bg-white dark:bg-slate-900 border border-amber-200 dark:border-slate-700 px-3 py-2 text-xs space-y-0.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                      <span className="font-bold text-[#071A3E] dark:text-white">{b.sender || 'Direction NAYOpro'}</span>
+                      <span className="font-mono-num">
+                        {b.createdAt ? new Date(b.createdAt).toLocaleDateString() : ''}
+                      </span>
+                    </div>
+                    <p className="text-slate-800 dark:text-slate-200 whitespace-pre-line">{b.message}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 4 SECTIONS PROFIL : MES DEMANDES / MES GAINS / MES FAVORIS / MA BOUTIQUE */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <button
+              type="button"
+              onClick={onOpenOrders}
+              className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:border-[#00C2A8] text-left transition-colors"
+            >
+              <ClipboardList className="w-5 h-5 text-[#00C2A8] mb-1.5" />
+              <div className="font-display font-extrabold text-xs text-[#071A3E] dark:text-white">
+                {t.profileRequests}
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                {tx(lang, 'Devis & Commandes', 'Ba Devis & Komande', 'Quotes & Orders', 'Nukuu & Maagizo')}
+              </div>
+            </button>
+
+            <button
+              id="espace-pro-evoluer"
+              type="button"
+              onClick={() => {
+                setUpgradeMode('expert');
+                setUpName(currentUser.name);
+                setErrorMsg(null);
+              }}
+              className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:border-[#00C2A8] text-left transition-colors scroll-mt-24"
+            >
+              <Award className="w-5 h-5 text-emerald-500 mb-1.5" />
+              <div className="font-display font-extrabold text-xs text-[#071A3E] dark:text-white">
+                {tx(lang, 'Espace Professionnel', 'Esika ya Mosala', 'Pro Space', 'Nafasi ya Kazi')}
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                {tx(lang, 'Paiement en CDF uniquement', 'Lifuti na CDF kaka', 'CDF payment only', 'Malipo ya CDF pekee')}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenOrders}
+              className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:border-[#00C2A8] text-left transition-colors"
+            >
+              <Heart className="w-5 h-5 text-rose-500 mb-1.5" />
+              <div className="font-display font-extrabold text-xs text-[#071A3E] dark:text-white">
+                {t.profileFavorites}
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                {tx(lang, 'Experts & Produits', 'Ba Experts & Biloko', 'Experts & Products', 'Wataalamu & Bidhaa')}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setUpgradeMode('seller');
+                setUpName('');
+                setErrorMsg(null);
+              }}
+              className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:border-[#FFC107] text-left transition-colors"
+            >
+              <Store className="w-5 h-5 text-[#FFC107] mb-1.5" />
+              <div className="font-display font-extrabold text-xs text-[#071A3E] dark:text-white">
+                {t.profileMyShop}
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                {tx(lang, 'Ouvrir / Vendre', 'Fungola / Teka', 'Open / Sell', 'Fungua / Uza')}
+              </div>
+            </button>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-[#00C2A8]/10 text-xs text-[#0A2A5E] dark:text-slate-200 flex items-center gap-2.5">
+            <CheckCircle2 className="w-5 h-5 text-[#00C2A8] shrink-0" />
+            <span>
+              {t.profileVerifiedPendingHint} {tx(lang, 'Votre compte Utilisateur reste 100% gratuit dans toute la RDC.', 'Compte na yo ya Mosaleli ezali ofele 100% na RDC mobimba.', 'Your User account remains 100% free across all DRC.', 'Akaunti yako ya Mtumiaji ni bure 100% kote DRC.')}
+            </span>
+          </div>
+
+          {/* 4 BOUTONS ÉVOLUTIFS */}
+          <div className="space-y-2.5">
+            <h2 className="font-display font-bold text-sm text-[#0A2A5E] dark:text-white">
+              {tx(lang, 'Évoluer avec votre compte :', 'Tombola compte na yo :', 'Grow with your account:', 'Kua na akaunti yako:')}
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setUpgradeMode('expert');
+                  setUpName(currentUser.name);
+                  setErrorMsg(null);
+                }}
+                className="min-h-[52px] px-4 py-3 rounded-2xl bg-[#00C2A8] text-[#0A2A5E] text-xs font-extrabold flex items-center justify-center gap-2 hover:bg-[#00d4b7]"
+              >
+                <Wrench className="w-4 h-4 shrink-0" />
+                {tx(lang, 'Devenir Expert', 'Koma Expert', 'Become an Expert', 'Kuwa Mtaalamu')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setUpgradeMode('seller');
+                  setUpName('');
+                  setErrorMsg(null);
+                }}
+                className="min-h-[52px] px-4 py-3 rounded-2xl bg-[#FFC107] text-[#0A2A5E] text-xs font-extrabold flex items-center justify-center gap-2 hover:bg-[#ffca2c]"
+              >
+                <Store className="w-4 h-4 shrink-0" />
+                {tx(lang, 'Devenir Vendeur', 'Koma Motekisi', 'Become a Seller', 'Kuwa Muuzaji')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setUpgradeMode('supplier');
+                  setUpName('');
+                  setErrorMsg(null);
+                }}
+                className="min-h-[52px] px-4 py-3 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold flex items-center justify-center gap-2 hover:bg-emerald-700"
+              >
+                <Store className="w-4 h-4 shrink-0" />
+                {tx(lang, 'Devenir Fournisseur', 'Koma Motindi Biloko', 'Become a Supplier', 'Kuwa Msambazaji')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setUpgradeMode('company');
+                  setUpName('');
+                  setErrorMsg(null);
+                }}
+                className="min-h-[52px] px-4 py-3 rounded-2xl bg-[#0A2A5E] text-white text-xs font-extrabold flex items-center justify-center gap-2 hover:bg-[#0D3678]"
+              >
+                <Building2 className="w-4 h-4 text-[#00C2A8] shrink-0" />
+                {tx(lang, 'Inscrire Entreprise', 'Komisa Entreprise', 'Register Company', 'Sajili Kampuni')}
+              </button>
+              <button
+                type="button"
+                disabled={loading || isLocked('auth-job-mat')}
+                onClick={() => void handleGenerateJobMatricule()}
+                className="min-h-[52px] px-4 py-3 rounded-2xl border-2 border-[#0A2A5E] dark:border-slate-500 bg-white dark:bg-slate-800 text-[#0A2A5E] dark:text-white text-xs font-extrabold flex items-center justify-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-60"
+              >
+                <BusyLabel
+                  busy={loading || isLocked('auth-job-mat')}
+                  label={tx(lang, 'Postuler à un Emploi', 'Senga Mosala', 'Apply for a Job', 'Omba Kazi')}
+                  loadingText={tx(lang, 'Chargement...', 'Ezali kokota...', 'Loading...', 'Inapakia...')}
+                  icon={<Briefcase className="w-4 h-4 text-[#00C2A8] shrink-0" />}
+                />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2.5">
+            {onOpenEspace && (
+              <button
+                type="button"
+                onClick={onOpenEspace}
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#00C2A8]/15 text-[#0A2A5E] dark:text-slate-100 text-xs font-bold hover:bg-[#00C2A8]/25"
+              >
+                <Users className="w-4 h-4 text-[#00C2A8]" />
+                {tx(lang, 'Espace NAYO', 'Espace NAYO', 'NAYO Space', 'Espace NAYO')}
+              </button>
+            )}
+            {onOpenConversations && (
+              <button
+                type="button"
+                onClick={onOpenConversations}
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#0A2A5E] text-white text-xs font-bold hover:bg-[#0D3678]"
+              >
+                <MessageSquareText className="w-4 h-4 text-[#00C2A8]" />
+                {tx(lang, 'Mes Discussions', 'Masolo na Ngai', 'My Chats', 'Mazungumzo Yangu')}
+              </button>
+            )}
+          </div>
+
+          {/* PARAMÈTRES DIRECTS DANS MON PROFIL */}
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-700 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display font-bold text-sm text-[#071A3E] dark:text-white flex items-center gap-2">
+                <Settings className="w-4 h-4 text-[#00C2A8]" />
+                {t.drawerSettings}
+              </h2>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {SITE_LANGUAGES.filter((item) => enabledLanguages.includes(item.code)).map((item) => (
+                <button
+                  key={item.code}
+                  type="button"
+                  onClick={() => setLang(item.code)}
+                  className={`px-3 py-2 rounded-xl text-xs font-black border transition-colors ${
+                    lang === item.code
+                      ? 'bg-[#FFC107] text-[#071A3E] border-[#FFC107]'
+                      : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  {item.flag} {item.short} · {item.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => setLightMode(!lightMode)}
+                className={`px-3 py-2.5 rounded-xl border flex items-center justify-center gap-1.5 ${
+                  lightMode
+                    ? 'bg-[#FFC107] text-[#071A3E] border-[#FFC107]'
+                    : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                <Zap className="w-3.5 h-3.5" />
+                {t.drawerLightMode}: {lightMode ? 'ON' : 'OFF'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDarkMode(!darkMode)}
+                className={`px-3 py-2.5 rounded-xl border flex items-center justify-center gap-1.5 ${
+                  darkMode
+                    ? 'bg-[#071A3E] text-[#FFC107] border-[#00C2A8]'
+                    : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                {t.drawerDarkMode}: {darkMode ? 'ON' : 'OFF'}
+              </button>
+
+              {onOpenSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5"
+                >
+                  <Settings className="w-3.5 h-3.5 text-[#00C2A8]" />
+                  {t.drawerSettings}
+                </button>
+              )}
+
+              {onOpenConditions && (
+                <button
+                  type="button"
+                  onClick={onOpenConditions}
+                  className="px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5"
+                >
+                  <FileText className="w-3.5 h-3.5 text-[#00C2A8]" />
+                  {t.drawerConditions}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* FORMULAIRE UPGRADE CLIENT -> EXPERT / VENDEUR / FOURNISSEUR / ENTREPRISE */}
+        {upgradeMode && (
+          <form
+            noValidate
+            id={upgradeMode === 'seller' ? 'vendeur' : upgradeMode === 'supplier' ? 'fournisseur' : upgradeMode === 'company' ? 'entreprise-form' : undefined}
+            onSubmit={handleUpgradeSubmit}
+            className="bg-white rounded-3xl border-2 border-[#00C2A8]/50 p-5 sm:p-7 space-y-4 shadow-sm scroll-mt-24"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold text-[#00C2A8] uppercase">
+                  {tx(lang, 'Activation avec Code Matricule automatique', 'Bopelisi na Code Matricule ya automatique', 'Activation with automatic Member ID', 'Uanzishaji na Nambari ya Kitambulisho kiotomatiki')}
+                </p>
+                <h2 className="font-display font-extrabold text-xl text-[#0A2A5E]">
+                  {upgradeMode === 'expert'
+                    ? tx(lang, 'Devenir Expert (NAYO-EX)', 'Koma Expert (NAYO-EX)', 'Become an Expert (NAYO-EX)', 'Kuwa Mtaalamu (NAYO-EX)')
+                    : upgradeMode === 'seller'
+                      ? tx(lang, 'Devenir Vendeur (NAYO-VD)', 'Koma Motekisi (NAYO-VD)', 'Become a Seller (NAYO-VD)', 'Kuwa Muuzaji (NAYO-VD)')
+                      : upgradeMode === 'supplier'
+                        ? tx(lang, 'Devenir Fournisseur (NAYO-FO)', 'Koma Motindi (NAYO-FO)', 'Become a Supplier (NAYO-FO)', 'Kuwa Msambazaji (NAYO-FO)')
+                        : tx(lang, 'Inscrire mon Entreprise (NAYO-ENT)', 'Komisa Entreprise na ngai (NAYO-ENT)', 'Register my Company (NAYO-ENT)', 'Sajili Kampuni yangu (NAYO-ENT)')}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setUpgradeMode(null)}
+                aria-label={tx(lang, 'Fermer le formulaire', 'Kanga formilɛrɛ', 'Close form', 'Funga fomu')}
+                className="p-2 rounded-xl bg-slate-100 text-slate-600 hover:text-slate-900"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {errorMsg && <div className="p-3 rounded-xl bg-red-50 text-red-700 text-xs font-semibold">{errorMsg}</div>}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {upgradeMode === 'company'
+                    ? tx(lang, 'Nom de la société *', 'Nkombo ya sosiyete *', 'Company name *', 'Jina la kampuni *')
+                    : upgradeMode === 'seller'
+                      ? tx(lang, 'Nom du dépôt / boutique *', 'Nkombo ya butiki / depo *', 'Shop / depot name *', 'Jina la duka / bohari *')
+                      : tx(lang, 'Votre nom professionnel *', 'Nkombo na yo ya mosala *', 'Your professional name *', 'Jina lako la kikazi *')}
+                </label>
+                <input
+                  id="up-name"
+                  type="text"
+                  required
+                  value={upName}
+                  onChange={(e) => {
+                    setUpName(e.target.value);
+                    if (fieldErrors.upName) setFieldErrors((prev) => ({ ...prev, upName: '' }));
+                  }}
+                  placeholder={
+                    upgradeMode === 'company'
+                      ? tx(lang, 'Ex. Katanga Construction SARL', 'Ndakisa: Katanga Construction SARL', 'e.g. Katanga Construction SARL', 'Mfano: Katanga Construction SARL')
+                      : upgradeMode === 'seller'
+                        ? tx(lang, 'Ex. Dépôt Ciment & Fer Goma', 'Ndakisa: Depo Sima & Ebende', 'e.g. Cement & Iron Depot', 'Mfano: Bohari ya Saruji na Chuma')
+                        : currentUser.name
+                  }
+                  className={fieldErrorClass(Boolean(fieldErrors.upName), 'w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm')}
+                />
+                <FieldErrorText message={fieldErrors.upName} />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {upgradeMode === 'expert'
+                    ? tx(lang, 'Métier *', 'Mosala *', 'Trade / Skill *', 'Kazi / Ujuzi *')
+                    : upgradeMode === 'seller'
+                      ? tx(lang, 'Produits vendus *', 'Biloko otekaka *', 'Products sold *', 'Bidhaa zinazouzwa *')
+                      : tx(lang, 'Activités principales *', 'Misala minene *', 'Main activities *', 'Shughuli kuu *')}
+                </label>
+                <input
+                  id="up-profession"
+                  type="text"
+                  required
+                  value={upProfession}
+                  onChange={(e) => {
+                    setUpProfession(e.target.value);
+                    if (fieldErrors.upProfession) setFieldErrors((prev) => ({ ...prev, upProfession: '' }));
+                  }}
+                  placeholder={
+                    upgradeMode === 'expert'
+                      ? tx(lang, 'Ex. Plombier, Électricien, Maçon, Mécanicien', 'Ndakisa: Plombier, Électricien, Maçon', 'e.g. Plumber, Electrician, Mason', 'Mfano: Fundi Bomba, Umeme, Ujenzi')
+                      : upgradeMode === 'seller'
+                        ? tx(lang, 'Ex. Ciment, Sable, Tôles, Fer', 'Ndakisa: Sima, Zelo, Manzele, Ebende', 'e.g. Cement, Sand, Roofing, Iron', 'Mfano: Saruji, Mchanga, Mabati, Chuma')
+                        : tx(lang, 'Ex. BTP, Génie Civil, Fournitures', 'Ndakisa: Botongi, Génie Civil', 'e.g. Construction, Engineering, Supplies', 'Mfano: Ujenzi, Uhandisi, Vifaa')
+                  }
+                  className={fieldErrorClass(Boolean(fieldErrors.upProfession), 'w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm')}
+                />
+                <FieldErrorText message={fieldErrors.upProfession} />
+              </div>
+            </div>
+
+            <DrcLocationFields
+              province={upProvince}
+              commune={upCommune}
+              onChangeProvince={setUpProvince}
+              onChangeCommune={setUpCommune}
+            />
+
+            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-extrabold text-[#0A2A5E] flex items-center gap-1.5">
+                    <MapPin className="w-4 h-4 text-[#00C2A8]" />
+                    {tx(lang, 'Quartier & Position GPS (Toute la RDC)', 'Quartier & GPS (RDC mobimba)', 'Neighborhood & GPS Location (All DRC)', 'Mtaa na Mahali pa GPS (DRC nzima)')}
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    {tx(lang, 'Pour votre sécurité, seul votre Quartier et la distance apparaissent sur la carte.', 'Mpo na bokengi na yo, kaka Quartier na yo mpe mosika nde ekomonana na karte.', 'For your privacy, only your neighborhood and distance appear on the map.', 'Kwa usalama wako, mtaa wako na umbali pekee ndivyo vitaonekana kwenye ramani.')}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCaptureGps}
+                  disabled={gpsStatus === 'loading'}
+                  className={`inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 transition-colors ${
+                    gpsStatus === 'ok'
+                      ? 'bg-[#00C2A8] text-[#0A2A5E]'
+                      : 'bg-[#0A2A5E] text-white hover:bg-[#0D3678]'
+                  }`}
+                >
+                  <Navigation className="w-3.5 h-3.5 text-[#FFC107]" />
+                  {gpsStatus === 'loading'
+                    ? tx(lang, 'Localisation...', 'Ezali koluka...', 'Locating...', 'Inatafuta...')
+                    : gpsStatus === 'ok'
+                      ? tx(lang, 'Position GPS partagée ✓', 'GPS ekabolami ✓', 'GPS Location Shared ✓', 'GPS Imeshirikiwa ✓')
+                      : tx(lang, 'Partager ma position GPS', 'Kabola esika nazali (GPS)', 'Share my GPS location', 'Shiriki mahali pangu pa GPS')}
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {tx(lang, 'Quartier * (visible aux clients)', 'Quartier * (ekomonana na ba clients)', 'Neighborhood * (visible to clients)', 'Mtaa * (unaonekana kwa wateja)')}
+                </label>
+                <input
+                  id="up-quartier"
+                  type="text"
+                  required
+                  value={upQuartier}
+                  onChange={(e) => {
+                    setUpQuartier(e.target.value);
+                    if (fieldErrors.upQuartier) setFieldErrors((prev) => ({ ...prev, upQuartier: '' }));
+                  }}
+                  placeholder={tx(lang, 'Ex. Himbi, Bel-Air, Makelele, Plateau...', 'Ndakisa: Matonge, Bandal, Limete...', 'e.g. Gombe, Limete, Bandal...', 'Mfano: Gombe, Limete, Bandal...')}
+                  className={fieldErrorClass(Boolean(fieldErrors.upQuartier), 'w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm')}
+                />
+                <FieldErrorText message={fieldErrors.upQuartier} />
+              </div>
+
+              {gpsMessage && (
+                <p className={`text-[11px] font-semibold ${gpsStatus === 'error' ? 'text-amber-800' : 'text-[#0A2A5E]'}`}>
+                  {gpsMessage}
+                </p>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  {t.deptsAndServicesTitle}
+                </label>
+                <select
+                  value={upDepartmentId}
+                  onChange={(e) => setUpDepartmentId(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-600 px-3.5 py-2.5 text-sm bg-white dark:bg-slate-800 dark:text-white"
+                >
+                  {departments.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {tx(lang, 'Tarif indicatif (CDF — facultatif)', 'Talo ya mosala (CDF — soki olingi)', 'Indicative rate (CDF — optional)', 'Bei elekezi (CDF — hiari)')}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={upPriceCdf}
+                  onChange={(e) => setUpPriceCdf(e.target.value)}
+                  placeholder="Ex. 35000"
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono-num"
+                />
+              </div>
+            </div>
+
+            {upgradeMode === 'company' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  value={upActivities}
+                  onChange={(e) => setUpActivities(e.target.value)}
+                  placeholder={tx(lang, 'Activités (séparées par virgules)', 'Misala (kabola na virgule)', 'Activities (comma-separated)', 'Shughuli (tenganisha kwa mkato)')}
+                  className="rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                />
+                <input
+                  type="text"
+                  value={upServicesList}
+                  onChange={(e) => setUpServicesList(e.target.value)}
+                  placeholder={tx(lang, 'Services proposés (virgules)', 'Bamisala (virgule)', 'Offered services (comma-separated)', 'Huduma zinazotolewa')}
+                  className="rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                />
+                <input
+                  type="text"
+                  value={upProductsSummary}
+                  onChange={(e) => setUpProductsSummary(e.target.value)}
+                  placeholder={tx(lang, 'Produits (virgules)', 'Biloko (virgule)', 'Products (comma-separated)', 'Bidhaa')}
+                  className="rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                />
+                <input
+                  type="text"
+                  value={upCommercialOffer}
+                  onChange={(e) => setUpCommercialOffer(e.target.value)}
+                  placeholder={tx(lang, 'Offre commerciale (facultatif)', 'Offre ya mombongo (soki olingi)', 'Commercial offer (optional)', 'Ofa ya kibiashara (hiari)')}
+                  className="rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {tx(lang, 'Présentation rapide', 'Maloba ya mokuse', 'Short bio / description', 'Maelezo mafupi')}
+              </label>
+              <textarea
+                rows={2}
+                value={upDescription}
+                onChange={(e) => setUpDescription(e.target.value)}
+                placeholder={tx(lang, 'Décrivez votre savoir-faire, vos produits ou votre entreprise...', 'Limbola mosala, biloko to entreprise na yo...', 'Describe your skills, products, or company...', 'Eleza ujuzi wako, bidhaa au kampuni yako...')}
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm"
+              />
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950">
+              {tx(
+                lang,
+                `Votre Code Matricule sera généré automatiquement. Le profil reste EN ATTENTE jusqu’à vérification du paiement par l'Administrateur NAYOpro sur WhatsApp (${BRAND_INFO.phoneDisplay}).`,
+                `Code Matricule na yo ekobima kaka boye. Profil ekotikala KOZELA kino Mokambi ya NAYOpro akondima lifuti na WhatsApp (${BRAND_INFO.phoneDisplay}).`,
+                `Your Member ID will be generated automatically. Profile stays PENDING until payment verification by NAYOpro Admin on WhatsApp (${BRAND_INFO.phoneDisplay}).`,
+                `Nambari yako ya Kitambulisho itaundwa kiotomatiki. Wasifu unabaki UNASUBIRI hadi uthibitisho wa malipo na Msimamizi wa NAYOpro kwenye WhatsApp (${BRAND_INFO.phoneDisplay}).`
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading || isLocked('auth-upgrade-submit')}
+              className="w-full sm:w-auto min-h-[48px] px-6 rounded-xl bg-[#00C2A8] text-[#0A2A5E] text-sm font-extrabold hover:bg-[#00d4b7] disabled:opacity-60"
+            >
+              <BusyLabel
+                busy={loading || isLocked('auth-upgrade-submit')}
+                label={tx(lang, 'Valider et Obtenir mon Code Matricule', 'Ndima mpe Zwa Code Matricule na ngai', 'Submit & Get My Member ID', 'Thibitisha na Pata Kitambulisho')}
+                loadingText={tx(lang, 'Création en cours...', 'Ezali kosalema...', 'Creating...', 'Inaunda...')}
+              />
+            </button>
+          </form>
+        )}
+      </div>
+    );
+  }
+
+  // HANDLERS AUTHENTIFICATION
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+
+    if (mode === 'client') {
+      const nextErrs: Record<string, string> = {};
+      let firstId = '';
+      if (!name.trim() || name.trim().length < 2) {
+        nextErrs.regName = tx(lang, 'Veuillez saisir votre nom complet (min. 2 caractères).', 'Koma nkombo na yo mobimba (ba lettres min. 2).', 'Please enter your full name (min. 2 characters).', 'Tafadhali weka jina lako kamili (angalau herufi 2).');
+        if (!firstId) firstId = 'reg-name';
+      }
+      if (!phone.trim() || phone.replace(/\D/g, '').length < 8) {
+        nextErrs.regPhone = tx(lang, 'Veuillez saisir un numéro WhatsApp valide.', 'Koma nimero ya WhatsApp ya solo.', 'Please enter a valid WhatsApp number.', 'Tafadhali weka namba sahihi ya WhatsApp.');
+        if (!firstId) firstId = 'reg-phone';
+      } else if (!otpVerified) {
+        nextErrs.regOtp = tx(lang, 'Veuillez d’abord vérifier votre numéro WhatsApp avec le code à 6 chiffres.', 'Tala liboso nimero na yo ya WhatsApp na code ya ba chiffres 6.', 'Please verify your WhatsApp number first with the 6-digit code.', 'Tafadhali thibitisha kwanza namba yako ya WhatsApp kwa msimbo wa tarakimu 6.');
+        if (!firstId) firstId = otpSent ? 'reg-otp-input' : 'reg-phone';
+      }
+      if (
+        (accountType === 'EXPERT' || accountType === 'VENDEUR' || accountType === 'FOURNISSEUR' || accountType === 'ENTREPRISE') &&
+        !regProfession.trim()
+      ) {
+        nextErrs.regProfession = tx(lang, 'Veuillez renseigner votre métier ou domaine d’activité.', 'Lakisa mosala to makambo osalaka.', 'Please specify your trade or business field.', 'Tafadhali taja kazi au sekta yako.');
+        if (!firstId) firstId = 'reg-profession';
+      }
+      if (accountType === 'ENTREPRISE' && regCompanyCategory === 'VENTE' && !regCompanyPrice.trim()) {
+        nextErrs.regCompanyPrice = tx(lang, 'Pour une entreprise en catégorie Vente (Produits), le prix est obligatoire.', 'Mpo na entreprise ya botekisi biloko, talo esengeli.', 'For a Sales (Products) company, price is required.', 'Kwa kampuni ya Mauzo (Bidhaa), bei inahitajika.');
+        if (!firstId) firstId = 'reg-company-price';
+      }
+      if (!/^\d{4}$/.test(secretCode.trim())) {
+        nextErrs.regSecretCode = tx(lang, 'Votre Code Secret doit contenir exactement 4 chiffres.', 'Code Secret na yo esengeli kozala kaka na ba chiffres 4.', 'Your Secret Code must contain exactly 4 digits.', 'Nambari yako ya Siri lazima iwe na tarakimu 4 kamili.');
+        if (!firstId) firstId = 'reg-secret-code';
+      }
+      if (!conditionsAccepted) {
+        nextErrs.regConditions = t.acceptTermsRequired;
+        if (!firstId) firstId = 'reg-conditions';
+      }
+      if (firstId) {
+        setFieldErrors(nextErrs);
+        setErrorMsg(Object.values(nextErrs)[0]);
+        focusAndShakeField(firstId);
+        return;
+      }
+      setFieldErrors({});
+      await runLocked('auth-submit', async () => {
+        setLoading(true);
+        try {
+          const res = await api.register({
+            accountChoice: accountType,
+            accountType,
+            name: name.trim(),
+            phone: phone.trim(),
+            province,
+            commune,
+            quartier: quartier.trim() || undefined,
+            avenue: avenue.trim() || undefined,
+            parcelNumber: parcelNumber.trim() || undefined,
+            avatarDataUrl: avatarDataUrl || undefined,
+            secretCode: secretCode.trim(),
+            verificationToken: otpVerificationToken,
+            otpVerified: true,
+            conditionsAccepted: true,
+            profession: regProfession.trim() || undefined,
+            cvSummary: regCvSummary.trim() || undefined,
+            departmentId: regDepartmentId,
+            canTravel: regCanTravel,
+            gpsLat: gpsCoords?.lat,
+            gpsLng: gpsCoords?.lng,
+            companyCategory: accountType === 'ENTREPRISE' ? regCompanyCategory : undefined,
+            description: regCompanyDesc.trim() || undefined,
+            commercialOffer: regCompanyOffers.trim() || undefined,
+            priceCdf:
+              accountType === 'ENTREPRISE' && Number(regCompanyPrice) > 0
+                ? Number(regCompanyPrice)
+                : undefined,
+            websiteUrl: regCompanyWebsite.trim() || undefined,
+          });
+
+          await saveUtilisateurOnline({
+            id: res.user.id,
+            matricule: res.user.matricule,
+            name: res.user.name,
+            phone: res.user.phone,
+            role: res.user.role === 'ADMIN' ? 'ENTREPRISE' : res.user.role,
+            accountCategory: res.provider?.accountCategory,
+            province,
+            commune,
+            quartier: quartier.trim() || undefined,
+            avenue: avenue.trim() || undefined,
+            parcelNumber: parcelNumber.trim() || undefined,
+            profession: regProfession.trim() || regCvSummary.trim() || undefined,
+            whatsappVerified: otpVerified,
+          });
+
+          if (res.provider) {
+            await publishProviderAndSubscriberOnline(
+              {
+                ...res.provider,
+                companyCategory: accountType === 'ENTREPRISE' ? regCompanyCategory : res.provider.companyCategory,
+                pricingMode:
+                  accountType === 'ENTREPRISE'
+                    ? regCompanyCategory === 'RECRUTEMENT'
+                      ? 'NO_PRICE'
+                      : regCompanyPrice.trim()
+                        ? 'FIXED'
+                        : 'NEGOTIABLE'
+                    : res.provider.pricingMode,
+                websiteUrl: regCompanyWebsite.trim() || res.provider.websiteUrl,
+                description: regCompanyDesc.trim() || res.provider.description,
+              },
+              { requireGoogleAuth: false, isPublicSignup: true }
+            );
+          }
+
+          if (accountType === 'VENDEUR') {
+            await saveVendeurOnline({
+              id: res.provider?.id || `vend_${res.user.id}`,
+              userId: res.user.id,
+              matricule: res.user.matricule,
+              name: name.trim(),
+              phone: phone.trim(),
+              shopName: name.trim(),
+              specialty: regProfession.trim() || t.navMarket,
+              commune,
+              quartier: quartier.trim() || undefined,
+              deliveryToday: true,
+            });
+          } else if (accountType === 'FOURNISSEUR') {
+            await saveFournisseurOnline({
+              id: res.provider?.id || `fourn_${res.user.id}`,
+              userId: res.user.id,
+              matricule: res.user.matricule,
+              name: name.trim(),
+              phone: phone.trim(),
+              companyName: name.trim(),
+              supplyDomain: regProfession.trim() || 'Wholesale',
+              commune,
+              deliveryToday: true,
+            });
+          } else if (accountType === 'ENTREPRISE') {
+            const entMatricule = res.user.matricule?.startsWith('NAYO-ENT')
+              ? res.user.matricule
+              : (res.user.matricule || 'NAYO-ENT-001').replace('NAYO-EN-', 'NAYO-ENT-');
+            await saveEntrepriseOnline({
+              id: res.provider?.id || `ent_${res.user.id}`,
+              userId: res.user.id,
+              matricule: entMatricule,
+              name: name.trim(),
+              domain: regProfession.trim() || 'Services Entreprise',
+              companyCategory: regCompanyCategory,
+              commune,
+              description: regCompanyDesc.trim() || undefined,
+              offersSummary: regCompanyOffers.trim() || undefined,
+              pricingMode:
+                regCompanyCategory === 'RECRUTEMENT'
+                  ? 'NO_PRICE'
+                  : regCompanyPrice.trim()
+                    ? 'FIXED'
+                    : 'NEGOTIABLE',
+              priceLabel:
+                regCompanyCategory === 'RECRUTEMENT'
+                  ? undefined
+                  : regCompanyPrice.trim()
+                    ? `${Number(regCompanyPrice).toLocaleString()} CDF`
+                    : tx(lang, 'Prix à débattre', 'Ntalo ya kosolola', 'Price negotiable', 'Bei ya mazungumzo'),
+              websiteUrl: regCompanyWebsite.trim() || undefined,
+              logoDataUrl: avatarDataUrl || undefined,
+            });
+          }
+
+          const firestoreNotice = `${tx(lang, 'Enregistré dans Firestore', 'Ebombami na Firestore', 'Saved to Firestore', 'Imehifadhiwa Firestore')} - ${formatHeureCongo()}`;
+          setRegistrationKeysBanner({
+            token: res.token,
+            user: res.user,
+            provider: res.provider,
+            matricule: res.user.matricule || res.user.jobMatricule || 'NAYO-CL',
+            secretCode: secretCode.trim(),
+            firestoreNotice,
+          });
+        } catch (err) {
+          setErrorMsg(
+            err instanceof Error
+              ? `Firestore: ${err.message}`
+              : tx(lang, 'Erreur lors de l’inscription Firestore.', 'Libunga na bokomi na Firestore.', 'Error saving registration.', 'Hitilafu ya kusajili.')
+          );
+        } finally {
+          setLoading(false);
+        }
+      });
+      return;
+    }
+
+    if (mode === 'login') {
+      const nextErrs: Record<string, string> = {};
+      let firstId = '';
+      if (loginMethod === 'code') {
+        if (!loginMatricule.trim()) {
+          nextErrs.loginMatricule = tx(lang, 'Entrez votre numéro WhatsApp ou Matricule NAYOpro.', 'Koma nimero ya WhatsApp to Matricule NAYOpro.', 'Enter your WhatsApp number or NAYOpro ID.', 'Weka namba yako ya WhatsApp au Kitambulisho cha NAYOpro.');
+          if (!firstId) firstId = 'login-matricule';
+        }
+        if (!/^\d{4}$/.test(loginSecretCode.trim())) {
+          nextErrs.loginSecretCode = tx(lang, 'Votre Code Secret contient exactement 4 chiffres.', 'Code Secret na yo ezalaka na ba chiffres 4.', 'Your Secret Code contains exactly 4 digits.', 'Nambari yako ya Siri ina tarakimu 4 kamili.');
+          if (!firstId) firstId = 'login-secret-code';
+        }
+      } else {
+        if (!loginPhone.trim()) {
+          nextErrs.loginPhone = tx(lang, 'Entrez votre numéro Téléphone / WhatsApp.', 'Koma nimero ya Telefone / WhatsApp.', 'Enter your Phone / WhatsApp number.', 'Weka namba yako ya Simu / WhatsApp.');
+          if (!firstId) firstId = 'login-phone';
+        }
+        if (!loginPassword) {
+          nextErrs.loginPassword = tx(lang, 'Entrez votre mot de passe.', 'Koma mot de passe na yo.', 'Enter your password.', 'Weka nenosiri lako.');
+          if (!firstId) firstId = 'login-password';
+        }
+      }
+      if (firstId) {
+        setFieldErrors(nextErrs);
+        setErrorMsg(Object.values(nextErrs)[0]);
+        focusAndShakeField(firstId);
+        return;
+      }
+      setFieldErrors({});
+      await runLocked('auth-submit', async () => {
+        setLoading(true);
+        try {
+          if (loginMethod === 'code') {
+            const res = await api.codeLogin(loginMatricule.trim(), loginSecretCode.trim());
+            onAuthenticated(res.token, res.user, res.provider, false);
+          } else {
+            const res = await api.login(loginPhone.trim(), loginPassword);
+            onAuthenticated(res.token, res.user, res.provider, false);
+          }
+        } catch (err) {
+          setErrorMsg(
+            err instanceof Error
+              ? err.message
+              : tx(lang, 'Identifiants incorrects.', 'Bilembo bizali malamu te.', 'Invalid credentials.', 'Taarifa za kuingia si sahihi.')
+          );
+        } finally {
+          setLoading(false);
+        }
+      });
+      return;
+    }
+
+    if (mode === 'admin') {
+      const nextErrs: Record<string, string> = {};
+      let firstId = '';
+      if (initialAdminResetToken) {
+        if (resetNewPassword.length < 8) {
+          nextErrs.adminResetPw = tx(lang, 'Le nouveau mot de passe doit contenir au moins 8 caractères.', 'Mot de passe ya sika esengeli kozala na ba caractères 8.', 'New password must be at least 8 characters.', 'Nenosiri jipya lazima liwe na angalau herufi 8.');
+          if (!firstId) firstId = 'admin-reset-pw';
+        }
+        if (resetNewPassword !== resetConfirmPassword) {
+          nextErrs.adminResetConfirm = tx(lang, 'Les deux mots de passe ne correspondent pas.', 'Ba mots de passe mibale ekokani te.', 'Passwords do not match.', 'Nenosiri hazilingani.');
+          if (!firstId) firstId = 'admin-reset-confirm';
+        }
+      } else {
+        if (!adminEmail.trim()) {
+          nextErrs.adminEmail = tx(lang, 'Entrez votre Email Admin du Fondateur.', 'Koma Email Admin ya Fondateur.', 'Enter your Founder Admin Email.', 'Weka Barua pepe ya Msimamizi Mwanzilishi.');
+          if (!firstId) firstId = 'admin-email';
+        }
+        if (!adminPassword) {
+          nextErrs.adminPassword = tx(lang, 'Entrez le mot de passe Admin.', 'Koma mot de passe Admin.', 'Enter Admin password.', 'Weka nenosiri la Msimamizi.');
+          if (!firstId) firstId = 'admin-password';
+        }
+        if (!/^\d{4}$/.test(adminPin.trim())) {
+          nextErrs.adminPin = tx(lang, 'Le Code PIN Admin contient 4 chiffres.', 'Code PIN Admin ezalaka na ba chiffres 4.', 'Admin PIN contains 4 digits.', 'PIN ya Msimamizi ina tarakimu 4.');
+          if (!firstId) firstId = 'admin-pin';
+        }
+      }
+      if (firstId) {
+        setFieldErrors(nextErrs);
+        setErrorMsg(Object.values(nextErrs)[0]);
+        focusAndShakeField(firstId);
+        return;
+      }
+      setFieldErrors({});
+      await runLocked('auth-submit', async () => {
+        setLoading(true);
+        try {
+          if (initialAdminResetToken) {
+            const res = await api.adminResetPassword(initialAdminResetToken, resetNewPassword);
+            onAuthenticated(res.token, res.user, null, false);
+          } else if (admin2faChallengeId) {
+            const cleanCode = admin2faCode.replace(/\D/g, '').slice(0, 6);
+            if (!/^\d{6}$/.test(cleanCode)) {
+              setFieldErrors((prev) => ({
+                ...prev,
+                admin2faCode: tx(lang, 'Entrez le code 2FA à 6 chiffres.', 'Koma code 2FA ya ba chiffres 6.', 'Enter the 6-digit 2FA code.', 'Weka msimbo wa 2FA wa tarakimu 6.'),
+              }));
+              focusAndShakeField('admin-2fa-code');
+              return;
+            }
+            const res = await api.adminVerify2fa(cleanCode, admin2faChallengeId || undefined);
+            setAdmin2faChallengeId(null);
+            setAdmin2faCode('');
+            setAdmin2faHint(null);
+            if (res.token && res.user) {
+              onAuthenticated(res.token, res.user, null, false);
+            }
+          } else {
+            const res = await api.adminLogin(adminEmail, adminPassword, adminPin);
+            if (res.requires2fa && res.challengeId) {
+              setAdmin2faChallengeId(res.challengeId);
+              setAdmin2faMaskedEmail(res.maskedEmail || adminEmail);
+              setAdmin2faCode('');
+              setAdmin2faHint(
+                !res.emailSent && res.devCodePreview
+                  ? `Aperçu (SMTP non configuré) — Code 2FA : ${res.devCodePreview}`
+                  : res.message || `Code 2FA à 6 chiffres envoyé à ${res.maskedEmail || 'votre email Fondateur'}.`
+              );
+              setErrorMsg(null);
+            } else if (res.token && res.user) {
+              onAuthenticated(res.token, res.user, null, false);
+            } else {
+              setErrorMsg(res.message || tx(lang, 'Réponse 2FA invalide.', 'Eyano ya 2FA ezali malamu te.', 'Invalid 2FA response.', 'Jibu la 2FA si sahihi.'));
+            }
+          }
+        } catch (err) {
+          setErrorMsg(
+            err instanceof Error
+              ? err.message
+              : tx(lang, 'Accès refusé', 'Bozwi nzela te', 'Access denied', 'Ufikiaji umekataliwa')
+          );
+        } finally {
+          setLoading(false);
+        }
+      });
+    }
+  };
+
+  const handleSendForgotOtp = async () => {
+    setErrorMsg(null);
+    setForgotStatusMsg(null);
+    if (!forgotPhone.trim() || forgotPhone.replace(/\D/g, '').length < 8) {
+      const msg = tx(lang, 'Entrez votre numéro WhatsApp.', 'Koma nimero na yo ya WhatsApp.', 'Enter your WhatsApp number.', 'Weka namba yako ya WhatsApp.');
+      setFieldErrors((prev) => ({ ...prev, forgotPhone: msg }));
+      setErrorMsg(msg);
+      focusAndShakeField('forgot-phone');
+      return;
+    }
+    setFieldErrors((prev) => ({ ...prev, forgotPhone: '' }));
+    await runLocked('auth-forgot-otp', async () => {
+      try {
+        const res = await api.sendWhatsappOtp(forgotPhone.trim(), 'forgot');
+        setForgotOtpSent(true);
+        setForgotOtpHint(
+          res.sandboxCode ? `Code OTP WhatsApp : ${res.sandboxCode}` : res.message
+        );
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : tx(lang, 'Impossible d’envoyer le code WhatsApp.', 'Ekokaki kotinda code WhatsApp te.', 'Unable to send WhatsApp code.', 'Imeshindikana kutuma msimbo wa WhatsApp.')
+        );
+      }
+    });
+  };
+
+  const handleResetSecretCodeSubmit = async () => {
+    setErrorMsg(null);
+    const nextErrs: Record<string, string> = {};
+    let firstId = '';
+    if (!/^\d{6}$/.test(forgotOtpCode.trim())) {
+      nextErrs.forgotOtpCode = tx(lang, 'Entrez le code WhatsApp à 6 chiffres.', 'Koma code WhatsApp ya ba chiffres 6.', 'Enter the 6-digit WhatsApp code.', 'Weka msimbo wa WhatsApp wa tarakimu 6.');
+      if (!firstId) firstId = 'forgot-otp-code';
+    }
+    if (!/^\d{4}$/.test(forgotNewSecret.trim())) {
+      nextErrs.forgotNewSecret = tx(lang, 'Le nouveau Code Secret doit contenir exactement 4 chiffres.', 'Code Secret ya sika esengeli kozala na ba chiffres 4.', 'New Secret Code must contain exactly 4 digits.', 'Nambari mpya ya Siri lazima iwe na tarakimu 4.');
+      if (!firstId) firstId = 'forgot-new-secret';
+    }
+    if (firstId) {
+      setFieldErrors((prev) => ({ ...prev, ...nextErrs }));
+      setErrorMsg(Object.values(nextErrs)[0]);
+      focusAndShakeField(firstId);
+      return;
+    }
+    setFieldErrors((prev) => ({ ...prev, forgotOtpCode: '', forgotNewSecret: '' }));
+    await runLocked('auth-forgot-reset', async () => {
+      setLoading(true);
+      try {
+        const verified = await api.verifyWhatsappOtp(forgotPhone.trim(), forgotOtpCode.trim(), 'forgot');
+        const res = await api.forgotSecretCode(forgotPhone.trim(), verified.verificationToken, forgotNewSecret.trim());
+        setForgotStatusMsg(
+          tx(
+            lang,
+            `Code Secret réinitialisé pour ${res.matricule} ! Vous pouvez entrer maintenant.`,
+            `Code Secret ebongisami mpo na ${res.matricule} ! Okoki kokota sikoyo.`,
+            `Secret Code reset for ${res.matricule}! You can sign in now.`,
+            `Nambari ya Siri imewekwa upya kwa ${res.matricule}! Unaweza kuingia sasa.`
+          )
+        );
+        setLoginMethod('code');
+        setLoginMatricule(res.matricule);
+        setLoginSecretCode(forgotNewSecret.trim());
+        setShowForgotSecret(false);
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : tx(lang, 'Erreur réinitialisation Code Secret.', 'Libunga na kozongisa Code Secret.', 'Error resetting Secret Code.', 'Hitilafu ya kuweka upya Nambari ya Siri.')
+        );
+      } finally {
+        setLoading(false);
+      }
+    });
+  };
+
+  const handleForgotAdminSubmit = async () => {
+    setErrorMsg(null);
+    setForgotAdminFeedback(null);
+    if (!forgotAdminEmail.trim()) {
+      const msg = tx(lang, 'Veuillez entrer votre Email Admin du Fondateur.', 'Koma Email Admin ya Fondateur.', 'Please enter your Founder Admin Email.', 'Tafadhali weka Barua pepe ya Msimamizi Mwanzilishi.');
+      setFieldErrors((prev) => ({ ...prev, forgotAdminEmail: msg }));
+      setErrorMsg(msg);
+      focusAndShakeField('forgot-admin-email');
+      return;
+    }
+    setFieldErrors((prev) => ({ ...prev, forgotAdminEmail: '' }));
+    await runLocked('auth-forgot-admin', async () => {
+      setForgotAdminLoading(true);
+      try {
+        const res = await api.adminForgotPassword(forgotAdminEmail.trim());
+        setForgotAdminFeedback(res.message);
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : tx(lang, 'Erreur lors de la demande.', 'Libunga na bosenga.', 'Error submitting request.', 'Hitilafu wakati wa kuomba.')
+        );
+      } finally {
+        setForgotAdminLoading(false);
+      }
+    });
+  };
+
+  // ÉCRAN DE CONFIRMATION DES 2 CLÉS APRÈS INSCRIPTION
+  if (registrationKeysBanner) {
+    const welcomeText =
+      lang === 'ln'
+        ? `Mbote ${registrationKeysBanner.user.name} ! Kombo na yo na NAYOpro (${registrationKeysBanner.matricule}) ekomami malamu na RDC mobimba. Code secret na yo : ${registrationKeysBanner.secretCode}.`
+        : lang === 'sw'
+          ? `Habari ${registrationKeysBanner.user.name} ! Akaunti yako ya NAYOpro (${registrationKeysBanner.matricule}) iko tayari kote DRC. Namba yako ya siri : ${registrationKeysBanner.secretCode}.`
+          : lang === 'en'
+            ? `Welcome ${registrationKeysBanner.user.name}! Your NAYOpro account (${registrationKeysBanner.matricule}) is ready across DRC. Secret code: ${registrationKeysBanner.secretCode}.`
+            : `Mbote ${registrationKeysBanner.user.name} ! Ton compte NAYOpro (${registrationKeysBanner.matricule}) est prêt dans toute la RDC. Code secret : ${registrationKeysBanner.secretCode}.`;
+    return (
+      <div className="min-h-[80vh] flex items-center justify-center px-4 py-8 bg-[#F5F7FB]">
+        <div className="w-full max-w-md bg-[#071A3E] text-white rounded-3xl p-6 sm:p-8 space-y-5 shadow-2xl border border-[#00C2A8]">
+          <div className="w-12 h-12 rounded-2xl bg-[#00C2A8]/20 text-[#00C2A8] flex items-center justify-center">
+            <CheckCircle2 className="w-7 h-7" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="font-display font-extrabold text-xl">
+              {tx(lang, 'Inscription réussie sur NAYOpro !', 'Bozali na compte na NAYOpro !', 'Registration successful on NAYOpro!', 'Usajili umefanikiwa kwenye NAYOpro!')}
+            </h1>
+            {registrationKeysBanner.firestoreNotice && (
+              <p className="inline-block px-3 py-1 rounded-xl bg-emerald-500/20 text-[#00C2A8] text-xs font-extrabold">
+                {registrationKeysBanner.firestoreNotice}
+              </p>
+            )}
+            <p className="inline-block px-3 py-1 rounded-xl bg-[#FFC107] text-[#071A3E] text-[11px] font-extrabold">
+              {tx(
+                lang,
+                'Inscription gratuite - Abonnement payant à partir de Janvier · Statut : Compte Gratuit - En attente Janvier',
+                'Bokomi ofele - Abonnement ya kofuta ekobanda na Janvier · Compte Ofele - Kozela Janvier',
+                'Free registration - Paid subscription starts in January · Status: Free Account - Pending January'
+              )}
+            </p>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              {tx(lang, 'Conservez précieusement ces 2 clés pour entrer rapidement sur NAYOpro à tout moment :', 'Bomba malonga bafungola 2 oyo mpo na kokota noki na NAYOpro ntango nyonso :', 'Keep these 2 keys safe to sign in quickly to NAYOpro anytime:', 'Hifadhi funguo hizi 2 kwa usalama ili kuingia NAYOpro haraka muda wowote:')}
+            </p>
+          </div>
+          <div className="rounded-2xl bg-white/10 border border-white/15 p-4 space-y-3">
+            <div>
+              <p className="text-[11px] text-slate-300">{tx(lang, 'Ton Matricule :', 'Matricule na yo :', 'Your Member ID:', 'Kitambulisho chako:')}</p>
+              <p className="font-mono-num font-extrabold text-2xl text-[#FFC107] tracking-wider">
+                {registrationKeysBanner.matricule}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] text-slate-300">{tx(lang, 'Ton Code Secret :', 'Code Secret na yo :', 'Your Secret Code:', 'Nambari yako ya Siri:')}</p>
+              <p className="font-mono-num font-extrabold text-2xl text-[#00C2A8] tracking-widest">
+                {registrationKeysBanner.secretCode}
+              </p>
+            </div>
+            <p className="text-xs font-bold text-white">
+              {tx(lang, 'Garde-les, ce sont tes 2 clés.', 'Bomba yango, ezali bafungola na yo 2.', 'Save them, these are your 2 keys.', 'Zihifadhi, hizi ndizo funguo zako 2.')}
+            </p>
+          </div>
+          <div className="rounded-2xl bg-[#04112B] border border-[#00C2A8]/30 p-3.5 text-xs text-slate-200 space-y-2.5">
+            <p className="font-extrabold text-[#00C2A8]">
+              {tx(lang, 'Message de bienvenue WhatsApp :', 'Nsango ya boyei malamu na WhatsApp :', 'WhatsApp Welcome Message:', 'Ujumbe wa Karibu wa WhatsApp:')}
+            </p>
+            <p>{welcomeText}</p>
+            <a
+              href={buildWhatsAppLink(welcomeText, registrationKeysBanner.user.phone)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full min-h-[42px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#071A3E] text-xs font-extrabold inline-flex items-center justify-center gap-2"
+            >
+              <MessageCircle className="w-4 h-4" />
+              <span>{tx(lang, 'Recevoir mon message de bienvenue sur WhatsApp', 'Zwa nsango na ngai na WhatsApp', 'Receive my welcome message on WhatsApp', 'Pokea ujumbe wangu wa karibu kwenye WhatsApp')}</span>
+            </a>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const b = registrationKeysBanner;
+              setRegistrationKeysBanner(null);
+              onAuthenticated(b.token, b.user, b.provider, false);
+            }}
+            className="w-full min-h-[48px] rounded-xl bg-[#00C2A8] text-[#071A3E] text-sm font-extrabold hover:bg-[#00d4b7]"
+          >
+            {tx(lang, 'Entrer dans NAYOpro maintenant', 'Kota na NAYOpro sikoyo', 'Enter NAYOpro now', 'Ingia NAYOpro sasa')}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ÉCRAN NOIR D'ACCÈS INTERDIT SUR /admin-nayopro AVANT OUVERTURE FONDATEUR
+  if (mode === 'admin' && !adminFormUnlocked && !initialAdminResetToken) {
+    return (
+      <div className="min-h-screen bg-black text-white flex flex-col items-center justify-center px-6 py-12 text-center space-y-6">
+        <button
+          type="button"
+          onDoubleClick={() => setAdminFormUnlocked(true)}
+          onClick={() => handleSecretLogoTap()}
+          className="w-14 h-14 rounded-2xl border border-white/15 flex items-center justify-center text-white/60 hover:text-white focus:outline-none"
+          aria-label={tx(lang, 'Sécurité NAYOpro', 'Bokengi NAYOpro', 'NAYOpro Security', 'Usalama wa NAYOpro')}
+        >
+          <ShieldCheck className="w-7 h-7" />
+        </button>
+        <h1 className="font-display font-extrabold text-2xl sm:text-3xl tracking-wider uppercase text-white">
+          {tx(lang, 'ACCÈS INTERDIT - NAYOpro', 'KOKOTA EPEKISAMI - NAYOpro', 'ACCESS FORBIDDEN - NAYOpro', 'UFIKIAJI UMEZUIWA - NAYOpro')}
+        </h1>
+        <button
+          type="button"
+          onClick={() => {
+            setMode('client');
+            onExitAdminGate?.();
+          }}
+          className="min-h-[46px] px-6 py-2.5 rounded-xl bg-white text-black font-extrabold text-xs uppercase tracking-wide hover:bg-slate-200"
+        >
+          {t.backHomeBtn}
+        </button>
+        <button
+          type="button"
+          onClick={() => setAdminFormUnlocked(true)}
+          className="text-[11px] text-neutral-600 hover:text-neutral-400 pt-4"
+        >
+          {tx(lang, 'Connexion Administrateur Fondateur', 'Kokota ya Mokambi Fondateur', 'Founder Admin Sign In', 'Kuingia kwa Msimamizi Mwanzilishi')}
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-[82vh] flex flex-col items-center justify-center px-4 py-8 bg-[#F5F7FB]">
+      <div className={`w-full ${mode === 'client' ? 'max-w-xl' : 'max-w-md'} space-y-5`}>
+        <div className="text-center space-y-2">
+          <button
+            type="button"
+            onClick={handleSecretLogoTap}
+            className="inline-flex justify-center focus:outline-none select-none"
+            aria-label="Logo NAYOpro"
+          >
+            <NayoLogo />
+          </button>
+          <p className="font-display font-bold text-base text-[#0A2A5E]">
+            {tx(lang, 'Bienvenue sur NAYOpro · Toute la RDC', 'Boyei malamu na NAYOpro · RDC mobimba', 'Welcome to NAYOpro · All DRC', 'Karibu NAYOpro · DRC nzima')}
+          </p>
+        </div>
+
+        <div className="bg-white rounded-3xl border border-slate-200 p-6 sm:p-7 shadow-sm space-y-5">
+          {mode === 'devenir' && (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h1 className="font-display font-extrabold text-lg sm:text-xl text-[#0A2A5E]">
+                  {tx(lang, 'DEVENIR PARTENAIRE SUR NAYOpro', 'KOMA PARTENAIRE NA NAYOpro', 'BECOME A PARTNER ON NAYOpro', 'KUWA MSHIRIKA KWENYE NAYOpro')}
+                </h1>
+                <button
+                  type="button"
+                  onClick={() => setMode('client')}
+                  className="text-xs font-extrabold text-[#00C2A8] hover:underline"
+                >
+                  {tx(lang, 'Autres comptes', 'Bakompte misusu', 'Other accounts', 'Akaunti zingine')}
+                </button>
+              </div>
+              <p className="text-xs text-slate-600">
+                {tx(lang, 'Choisissez votre activité commerciale à Kinshasa (aucune liste complexe) :', 'Pona mosala na yo ya mombongo na Kinshasa :', 'Choose your commercial activity in Kinshasa (no complex forms):', 'Chagua shughuli yako ya biashara Kinshasa:')}
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAccountType('VENDEUR');
+                    setMode('client');
+                  }}
+                  className="p-5 rounded-2xl border-2 border-[#FFC107] bg-amber-50 hover:bg-[#FFC107]/20 text-left space-y-1.5 transition-colors"
+                >
+                  <div className="font-display font-extrabold text-base text-[#0A2A5E] flex items-center gap-2">
+                    <Store className="w-5 h-5 text-[#FFC107]" />
+                    {tx(lang, 'Devenir Vendeur', 'Koma Motekisi', 'Become a Seller', 'Kuwa Muuzaji')}
+                  </div>
+                  <p className="text-xs text-slate-600">
+                    {tx(lang, 'Vendez vos produits, matériaux et équipements directement dans le Marché NAYOpro.', 'Teka biloko mpe bisaleli na yo mbala moko na Zando ya NAYOpro.', 'Sell your products, materials and equipment directly on NAYOpro Market.', 'Uza bidhaa na vifaa vyako moja kwa moja kwenye Soko la NAYOpro.')}
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAccountType('FOURNISSEUR');
+                    setMode('client');
+                  }}
+                  className="p-5 rounded-2xl border-2 border-[#00C2A8] bg-emerald-50 hover:bg-[#00C2A8]/20 text-left space-y-1.5 transition-colors"
+                >
+                  <div className="font-display font-extrabold text-base text-[#0A2A5E] flex items-center gap-2">
+                    <Building2 className="w-5 h-5 text-[#00C2A8]" />
+                    {tx(lang, 'Devenir Fournisseur', 'Koma Motindi Biloko', 'Become a Supplier', 'Kuwa Msambazaji')}
+                  </div>
+                  <p className="text-xs text-slate-600">
+                    {tx(lang, 'Fournissez en gros chantiers, dépôts et entreprises à Kinshasa avec livraison rapide.', 'Tinda na gros na ba chantiers, ba dépôts mpe ba entreprises na Kinshasa.', 'Supply construction sites, depots and companies in Kinshasa in bulk with fast delivery.', 'Sambaza kwa jumla kwa maeneo ya ujenzi, bohari na kampuni Kinshasa.')}
+                  </p>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {mode === 'client' && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h1 className="font-display font-extrabold text-lg sm:text-xl text-[#0A2A5E]">
+                {accountType === 'ENTREPRISE'
+                  ? tx(lang, 'INSCRIRE MON ENTREPRISE (NAYO-ENT)', 'KOMISA ENTREPRISE NA NGAI (NAYO-ENT)', 'REGISTER MY COMPANY (NAYO-ENT)', 'SAJILI KAMPUNI YANGU (NAYO-ENT)')
+                  : tx(lang, 'INSCRIPTION UTILISATEUR NAYOpro', 'BOKOMI YA MOSALELI NAYOpro', 'NAYOpro USER SIGN UP', 'USAJILI WA MTUMIAJI NAYOpro')}
+              </h1>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('login');
+                  setErrorMsg(null);
+                }}
+                className="text-xs font-extrabold text-[#00C2A8] hover:underline whitespace-nowrap"
+              >
+                {tx(lang, 'ENTRER AVEC MON CODE NAYOpro', 'KOTA NA CODE NA NGAI YA NAYOpro', 'SIGN IN WITH MY NAYOpro CODE', 'INGIA NA MSIMBO WANGU WA NAYOpro')}
+              </button>
+            </div>
+          )}
+
+          {mode === 'login' && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h1 className="font-display font-extrabold text-lg text-[#0A2A5E] flex items-center gap-2">
+                <KeyRound className="w-5 h-5 text-[#00C2A8]" />
+                {tx(lang, 'ENTRER AVEC MON CODE NAYOpro', 'KOTA NA CODE NA NGAI YA NAYOpro', 'SIGN IN WITH MY NAYOpro CODE', 'INGIA NA MSIMBO WANGU WA NAYOpro')}
+              </h1>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('client');
+                  setErrorMsg(null);
+                }}
+                className="text-xs font-extrabold text-[#00C2A8] hover:underline whitespace-nowrap"
+              >
+                {tx(lang, 'Créer un compte', 'Fungola compte', 'Create an account', 'Fungua akaunti')}
+              </button>
+            </div>
+          )}
+
+          {mode === 'admin' && (
+            <div className="flex items-center justify-between gap-2">
+              <h1 className="font-display font-extrabold text-lg text-[#0A2A5E] flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-[#00C2A8]" />
+                {initialAdminResetToken
+                  ? tx(lang, 'Nouveau Mot de Passe Administrateur NAYOpro', 'Mot de Passe ya Sika ya Mokambi NAYOpro', 'New NAYOpro Admin Password', 'Nenosiri Jipya la Msimamizi wa NAYOpro')
+                  : tx(lang, 'COMPTE ADMINISTRATEUR NAYOpro', 'COMPTE YA MOKAMBI NAYOpro', 'NAYOpro ADMINISTRATOR ACCOUNT', 'AKAUNTI YA MSIMAMIZI NAYOpro')}
+              </h1>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('client');
+                  setErrorMsg(null);
+                  setShowForgotAdmin(false);
+                  setForgotAdminFeedback(null);
+                  onExitAdminGate?.();
+                }}
+                className="text-xs font-bold text-slate-500 hover:text-[#0A2A5E]"
+              >
+                {tx(lang, 'Retour', 'Zonga', 'Back', 'Rudi')}
+              </button>
+            </div>
+          )}
+
+          {errorMsg && (
+            <div className="p-3 rounded-xl bg-red-50 text-red-700 text-xs font-semibold">{errorMsg}</div>
+          )}
+          {forgotStatusMsg && (
+            <div className="p-3 rounded-xl bg-[#00C2A8]/15 text-[#071A3E] text-xs font-bold">
+              {forgotStatusMsg}
+            </div>
+          )}
+
+          <form noValidate onSubmit={handleAuthSubmit} className="space-y-4">
+            {mode === 'client' && (
+              <>
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs font-extrabold text-amber-950 flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    {tx(
+                      lang,
+                      'Inscription gratuite - Abonnement payant à partir de Janvier',
+                      'Bokomi ofele - Abonnement ya kofuta ekobanda na Janvier',
+                      'Free registration - Paid subscription starts in January'
+                    )}
+                  </span>
+                  <span className="text-[11px] font-bold text-[#071A3E]">
+                    {tx(lang, 'Paiement en Francs Congolais uniquement.', 'Lifuti na Franc Congolais kaka.', 'Congolese Francs only.')}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {tx(lang, 'Nom complet *', 'Nkombo mobimba *', 'Full name *', 'Jina kamili *')}
+                    </label>
+                    <div className="flex gap-1.5">
+                      <input
+                        id="reg-name"
+                        type="text"
+                        required
+                        value={name}
+                        onChange={(e) => {
+                          setName(e.target.value);
+                          if (fieldErrors.regName) setFieldErrors((prev) => ({ ...prev, regName: '' }));
+                        }}
+                        placeholder={tx(lang, 'Ex. Jean-Paul Kasereka', 'Ndakisa: Jean-Paul Kasereka', 'e.g. Jean-Paul Kasereka', 'Mfano: Jean-Paul Kasereka')}
+                        className={fieldErrorClass(Boolean(fieldErrors.regName), 'flex-1 min-w-0 rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm')}
+                      />
+                      <button
+                        type="button"
+                        onClick={handleVoiceNameDictation}
+                        title={tx(lang, 'Dicter votre nom au micro', 'Loba nkombo na yo na micro', 'Dictate your name by voice', 'Tamka jina lako kwa sauti')}
+                        className="px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#071A3E] text-xs font-bold inline-flex items-center gap-1 shrink-0"
+                      >
+                        <Mic className="w-4 h-4 text-[#00C2A8]" />
+                      </button>
+                    </div>
+                    <FieldErrorText message={fieldErrors.regName} />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {tx(lang, 'Photo de Profil (facultatif)', 'Fɔtɔ ya Profil (soki olingi)', 'Profile Photo (optional)', 'Picha ya Wasifu (hiari)')}
+                    </label>
+                    <label className="w-full min-h-[42px] rounded-xl border border-dashed border-slate-300 px-3 py-2 text-xs font-semibold text-slate-600 flex items-center gap-2 cursor-pointer hover:border-[#00C2A8]">
+                      <Camera className="w-4 h-4 text-[#00C2A8] shrink-0" />
+                      <span className="truncate">
+                        {avatarDataUrl
+                          ? tx(lang, 'Photo ajoutée ✓', 'Fɔtɔ ebakisami ✓', 'Photo added ✓', 'Picha imeongezwa ✓')
+                          : tx(lang, 'Photo (optionnelle)', 'Fɔtɔ (soki olingi)', 'Photo (optional)', 'Picha (hiari)')}
+                      </span>
+                      <input type="file" accept="image/*" onChange={(e) => void handleAvatarUpload(e)} className="hidden" />
+                    </label>
+                  </div>
+                </div>
+
+                {/* WhatsApp + Vérification OTP 6 chiffres (1 WhatsApp = 1 compte) */}
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    {tx(lang, 'Numéro WhatsApp * (1 WhatsApp = 1 compte)', 'Nimero ya WhatsApp * (1 WhatsApp = 1 compte)', 'WhatsApp Number * (1 WhatsApp = 1 account)', 'Namba ya WhatsApp * (WhatsApp 1 = akaunti 1)')}
+                  </label>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      id="reg-phone"
+                      type="tel"
+                      required
+                      value={phone}
+                      onChange={(e) => {
+                        setPhone(e.target.value);
+                        setOtpVerified(false);
+                        if (fieldErrors.regPhone) setFieldErrors((prev) => ({ ...prev, regPhone: '' }));
+                      }}
+                      placeholder="+243 812 345 678"
+                      className={fieldErrorClass(Boolean(fieldErrors.regPhone), 'flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-mono-num')}
+                    />
+                    <button
+                      type="button"
+                      disabled={otpLoading || isLocked('auth-otp-send')}
+                      onClick={() => void handleSendRegisterOtp()}
+                      className={`px-3.5 py-2.5 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 disabled:opacity-60 ${
+                        otpVerified
+                          ? 'bg-[#00C2A8] text-[#071A3E]'
+                          : 'bg-[#071A3E] text-white hover:bg-[#0A2A5E]'
+                      }`}
+                    >
+                      <BusyLabel
+                        busy={otpLoading || isLocked('auth-otp-send')}
+                        label={
+                          otpVerified
+                            ? tx(lang, 'WhatsApp vérifié ✓', 'WhatsApp etalami ✓', 'WhatsApp verified ✓', 'WhatsApp imethibitishwa ✓')
+                            : otpSent
+                              ? tx(lang, 'Renvoyer code', 'Tinda code lisusu', 'Resend code', 'Tuma msimbo tena')
+                              : tx(lang, 'Vérifier WhatsApp', 'Tala WhatsApp', 'Verify WhatsApp', 'Thibitisha WhatsApp')
+                        }
+                        loadingText={tx(lang, 'Envoi...', 'Ezali kotinda...', 'Sending...', 'Inatuma...')}
+                      />
+                    </button>
+                  </div>
+                  <FieldErrorText message={fieldErrors.regPhone} />
+
+                  {otpSent && !otpVerified && (
+                    <div className="space-y-2 pt-1">
+                      {otpSandboxHint && (
+                        <p className="text-[11px] font-bold text-[#0A2A5E] bg-[#00C2A8]/15 px-3 py-2 rounded-xl font-mono-num">
+                          {otpSandboxHint}
+                        </p>
+                      )}
+                      <div className="flex gap-2">
+                        <input
+                          id="reg-otp-input"
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={6}
+                          value={otpInput}
+                          onChange={(e) => {
+                            setOtpInput(e.target.value.replace(/\D/g, ''));
+                            if (fieldErrors.regOtp) setFieldErrors((prev) => ({ ...prev, regOtp: '' }));
+                          }}
+                          placeholder={tx(lang, 'Code à 6 chiffres', 'Code ya ba chiffres 6', '6-digit code', 'Msimbo wa tarakimu 6')}
+                          className={fieldErrorClass(Boolean(fieldErrors.regOtp), 'flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-mono-num tracking-widest')}
+                        />
+                        <button
+                          type="button"
+                          disabled={otpLoading || isLocked('auth-otp-verify')}
+                          onClick={() => void handleVerifyRegisterOtp()}
+                          className="px-4 py-2 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-extrabold disabled:opacity-60"
+                        >
+                          <BusyLabel
+                            busy={otpLoading || isLocked('auth-otp-verify')}
+                            label={tx(lang, 'Valider Code', 'Ndima Code', 'Verify Code', 'Thibitisha Msimbo')}
+                            loadingText={tx(lang, 'Vérification...', 'Ezali kotala...', 'Verifying...', 'Inathibitisha...')}
+                          />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  <FieldErrorText message={fieldErrors.regOtp} />
+                </div>
+
+                <DrcLocationFields
+                  province={province}
+                  commune={commune}
+                  onChangeProvince={setProvince}
+                  onChangeCommune={setCommune}
+                />
+
+                <details className="rounded-2xl bg-slate-50 border border-slate-200 p-3.5">
+                  <summary className="text-xs font-bold text-[#071A3E] cursor-pointer select-none">
+                    {tx(lang, 'Quartier / Avenue / N° Parcelle (facultatif — recommandé pour SOS)', 'Quartier / Balabala / Nimero ya Lopango (soki olingi — malamu mpo na SOS)', 'Neighborhood / Avenue / Plot No. (optional — recommended for SOS)', 'Mtaa / Barabara / Namba ya Kiwanja (hiari — inapendekezwa kwa SOS)')}
+                  </summary>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {tx(lang, 'Quartier', 'Quartier', 'Neighborhood', 'Mtaa')}
+                      </label>
+                      <input
+                        type="text"
+                        value={quartier}
+                        onChange={(e) => setQuartier(e.target.value)}
+                        placeholder={tx(lang, 'Ex. Golf / Himbi', 'Ndakisa: Matonge / Bandal', 'e.g. Gombe / Limete', 'Mfano: Gombe / Limete')}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {tx(lang, 'Avenue (privé)', 'Balabala (sekele)', 'Avenue (private)', 'Barabara (faragha)')}
+                      </label>
+                      <input
+                        type="text"
+                        value={avenue}
+                        onChange={(e) => setAvenue(e.target.value)}
+                        placeholder={tx(lang, 'Ex. Av. Kasavubu', 'Ndakisa: Av. Kasavubu', 'e.g. Av. Kasavubu', 'Mfano: Av. Kasavubu')}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {tx(lang, 'N° Parcelle (privé)', 'Nimero ya Lopango (sekele)', 'Plot No. (private)', 'Namba ya Kiwanja (faragha)')}
+                      </label>
+                      <input
+                        type="text"
+                        value={parcelNumber}
+                        onChange={(e) => setParcelNumber(e.target.value)}
+                        placeholder="Ex. 42 bis"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                      />
+                    </div>
+                  </div>
+                </details>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {tx(lang, 'Type de Compte *', 'Lolenge ya Compte *', 'Account Type *', 'Aina ya Akaunti *')}
+                  </label>
+                  <select
+                    value={accountType}
+                    onChange={(e) => setAccountType(e.target.value as RegistrationAccountType)}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm bg-white"
+                  >
+                    <option value="CLIENT">{tx(lang, 'Client — Inscription 30s gratuite (NAYO-CL)', 'Client — Bokomi ofele na seconde 30 (NAYO-CL)', 'Client — Free 30s sign up (NAYO-CL)', 'Mteja — Usajili wa bure wa sekunde 30 (NAYO-CL)')}</option>
+                    <option value="EXPERT">{tx(lang, 'Expert / Prestataire Niveau 1 (NAYO-EX)', 'Expert / Mosali Niveau 1 (NAYO-EX)', 'Expert / Provider Level 1 (NAYO-EX)', 'Mtaalamu / Mtoa Huduma Ngazi 1 (NAYO-EX)')}</option>
+                    <option value="VENDEUR">{tx(lang, 'Vendeur Matériaux / Boutique (NAYO-VD)', 'Motekisi Biloko / Butiki (NAYO-VD)', 'Seller / Shop (NAYO-VD)', 'Muuzaji Vifaa / Duka (NAYO-VD)')}</option>
+                    <option value="FOURNISSEUR">{tx(lang, 'Fournisseur Grossiste (NAYO-FO)', 'Motindi ya Gros (NAYO-FO)', 'Wholesale Supplier (NAYO-FO)', 'Msambazaji wa Jumla (NAYO-FO)')}</option>
+                    <option value="ENTREPRISE">{tx(lang, 'Entreprise / Société (NAYO-EN)', 'Entreprise / Sosiyete (NAYO-EN)', 'Company / Business (NAYO-EN)', 'Kampuni / Shirika (NAYO-EN)')}</option>
+                    <option value="CV">{tx(lang, "Chercheur d'Emploi / CV simple (NAYO-CV)", 'Moluki Mosala / CV ya mokuse (NAYO-CV)', 'Job Seeker / Simple CV (NAYO-CV)', 'Mtafuta Kazi / CV Rahisi (NAYO-CV)')}</option>
+                  </select>
+                </div>
+
+                {accountType === 'CV' && (
+                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      {tx(lang, 'Ce que je sais faire (CV rapide sans document)', 'Oyo nayebi kosala (CV ya noki kozanga mokanda)', 'What I can do (quick CV without document)', 'Ninachoweza kufanya (CV ya haraka bila hati)')}
+                    </label>
+                    <input
+                      type="text"
+                      value={regCvSummary}
+                      onChange={(e) => setRegCvSummary(e.target.value)}
+                      placeholder={tx(lang, "Ex. Chauffeur permis B, Caissière, Maçon 5 ans d'expérience...", 'Ndakisa: Shofele, Caissière, Maçon...', 'e.g. Driver License B, Cashier, Mason 5 yrs exp...', 'Mfano: Dereva, Keshia, Mjenzi uzoefu wa miaka 5...')}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                    />
+                  </div>
+                )}
+
+                {(accountType === 'EXPERT' || accountType === 'VENDEUR' || accountType === 'FOURNISSEUR' || accountType === 'ENTREPRISE') && (
+                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                    <p className="text-[11px] font-bold text-[#071A3E]">
+                      {accountType === 'ENTREPRISE'
+                        ? tx(lang, 'Inscription Entreprise simple (NAYO-ENT) · Obligatoire : Nom, Téléphone/WhatsApp, Domaine et Code secret.', 'Bokomi ya Entreprise ya pete (NAYO-ENT) · Esengeli : Nkombo, Telefone/WhatsApp, Mosala mpe Code secret.', 'Simple Company Sign Up (NAYO-ENT) · Required: Name, Phone/WhatsApp, Sector and Secret code.', 'Usajili Rahisi wa Kampuni (NAYO-ENT) · Lazima: Jina, Simu/WhatsApp, Sekta na Nambari ya siri.')
+                        : tx(lang, 'Niveau 1 rapide (NOUVEAU - À VÉRIFIER) · Vous pourrez ajouter vos preuves Niveau 2 après connexion.', 'Niveau 1 ya noki (YA SIKA - KOTALA) · Okoki kobakisa mikanda ya Niveau 2 nsima ya kokota.', 'Quick Level 1 (NEW - TO VERIFY) · You can add Level 2 documents after signing in.', 'Ngazi 1 ya haraka (MPYA - KUTHIBITISHWA) · Unaweza kuongeza hati za Ngazi 2 baada ya kuingia.')}
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          {accountType === 'ENTREPRISE'
+                            ? tx(lang, 'Domaine d’activité *', 'Mosala ya entreprise *', 'Business sector *', 'Sekta ya biashara *')
+                            : tx(lang, 'Métier / Produits / Activité *', 'Mosala / Biloko / Makambo *', 'Trade / Products / Activity *', 'Kazi / Bidhaa / Shughuli *')}
+                        </label>
+                        <input
+                          id="reg-profession"
+                          type="text"
+                          required
+                          value={regProfession}
+                          onChange={(e) => {
+                            setRegProfession(e.target.value);
+                            if (fieldErrors.regProfession) setFieldErrors((prev) => ({ ...prev, regProfession: '' }));
+                          }}
+                          placeholder={
+                            accountType === 'ENTREPRISE'
+                              ? tx(lang, 'Ex. Construction, Commerce, Transport, Tech...', 'Ndakisa: Botongi, Mombongo, Transport...', 'e.g. Construction, Trade, Transport, Tech...', 'Mfano: Ujenzi, Biashara, Usafiri, Teknolojia...')
+                              : tx(lang, 'Ex. Plombier / Dépôt Ciment', 'Ndakisa: Plombier / Depo Sima', 'e.g. Plumber / Cement Depot', 'Mfano: Fundi Bomba / Bohari ya Saruji')
+                          }
+                          className={fieldErrorClass(Boolean(fieldErrors.regProfession), 'w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm')}
+                        />
+                        <FieldErrorText message={fieldErrors.regProfession} />
+                      </div>
+                      {accountType === 'ENTREPRISE' ? (
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            {tx(lang, 'Catégorie principale *', 'Lolenge ya liboso *', 'Main category *', 'Kategoria kuu *')}
+                          </label>
+                          <select
+                            value={regCompanyCategory}
+                            onChange={(e) => setRegCompanyCategory(e.target.value as 'VENTE' | 'SERVICE' | 'RECRUTEMENT')}
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                          >
+                            <option value="VENTE">{tx(lang, 'Vente (Produits — Prix obligatoire)', 'Botekisi (Biloko — Talo esengeli)', 'Sales (Products — Price required)', 'Mauzo (Bidhaa — Bei inahitajika)')}</option>
+                            <option value="SERVICE">{tx(lang, 'Service (Tarif optionnel / À discuter)', 'Mosala (Talo soki olingi / Tokosolola)', 'Service (Rate optional / Negotiable)', 'Huduma (Bei hiari / Mazungumzo)')}</option>
+                            <option value="RECRUTEMENT">{tx(lang, 'Recrutement (Aucun prix)', 'Koluka basali (Talo te)', 'Recruitment (No price)', 'Ajira (Hakuna bei)')}</option>
+                          </select>
+                        </div>
+                      ) : (
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                            {t.deptsAndServicesTitle}
+                          </label>
+                          <select
+                            value={regDepartmentId}
+                            onChange={(e) => setRegDepartmentId(e.target.value)}
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 dark:text-white px-3 py-2 text-sm"
+                          >
+                            {departments.map((d) => (
+                              <option key={d.id} value={d.id}>
+                                {d.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+
+                    {accountType === 'ENTREPRISE' && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                        {regCompanyCategory !== 'RECRUTEMENT' && (
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">
+                              {regCompanyCategory === 'VENTE'
+                                ? tx(lang, 'Prix produit (CDF) — Obligatoire *', 'Talo ya eloko (CDF) — Esengeli *', 'Product price (CDF) — Required *', 'Bei ya bidhaa (CDF) — Lazima *')
+                                : tx(lang, 'Tarif indicatif (CDF — facultatif, sinon Prix à discuter)', 'Talo ya mosala (CDF — soki olingi)', 'Indicative rate (CDF — optional)', 'Bei elekezi (CDF — hiari)')}
+                            </label>
+                            <input
+                              id="reg-company-price"
+                              type="number"
+                              min={0}
+                              required={regCompanyCategory === 'VENTE'}
+                              value={regCompanyPrice}
+                              onChange={(e) => {
+                                setRegCompanyPrice(e.target.value);
+                                if (fieldErrors.regCompanyPrice) setFieldErrors((prev) => ({ ...prev, regCompanyPrice: '' }));
+                              }}
+                              placeholder="Ex. 45000"
+                              className={fieldErrorClass(Boolean(fieldErrors.regCompanyPrice), 'w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-mono-num')}
+                            />
+                            <FieldErrorText message={fieldErrors.regCompanyPrice} />
+                          </div>
+                        )}
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            {tx(lang, 'Site web (optionnel)', 'Site web (soki olingi)', 'Website (optional)', 'Tovuti (hiari)')}
+                          </label>
+                          <input
+                            type="url"
+                            value={regCompanyWebsite}
+                            onChange={(e) => setRegCompanyWebsite(e.target.value)}
+                            placeholder="https://monentreprise.cd"
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                          />
+                        </div>
+                        <input
+                          type="text"
+                          value={regCompanyOffers}
+                          onChange={(e) => setRegCompanyOffers(e.target.value)}
+                          placeholder={tx(lang, 'Offres commerciales (optionnel)', 'Ba offres ya mombongo (soki olingi)', 'Commercial offers (optional)', 'Ofa za kibiashara (hiari)')}
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                        />
+                        <input
+                          type="text"
+                          value={regCompanyDesc}
+                          onChange={(e) => setRegCompanyDesc(e.target.value)}
+                          placeholder={tx(lang, 'Description courte (optionnel)', 'Ndimbola ya mokuse (soki olingi)', 'Short description (optional)', 'Maelezo mafupi (hiari)')}
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                        />
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={regCanTravel}
+                          onChange={(e) => setRegCanTravel(e.target.checked)}
+                          className="accent-[#00C2A8]"
+                        />
+                        {tx(lang, 'Je peux me déplacer dans d’autres communes / provinces', 'Nakoki kokende na ba komini / ba provinces misusu', 'I can travel to other municipalities / provinces', 'Ninaweza kusafiri hadi manispaa / mikoa mingine')}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={handleCaptureGps}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold ${
+                          gpsStatus === 'ok' ? 'bg-[#00C2A8] text-[#071A3E]' : 'bg-[#071A3E] text-white'
+                        }`}
+                      >
+                        <Navigation className="w-3.5 h-3.5" />
+                        {gpsStatus === 'ok'
+                          ? tx(lang, 'GPS capturé ✓', 'GPS ezwami ✓', 'GPS captured ✓', 'GPS imehifadhiwa ✓')
+                          : tx(lang, 'Partager ma position GPS', 'Kabola esika nazali (GPS)', 'Share GPS location', 'Shiriki mahali pa GPS')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {tx(lang, 'Choisis ton Code Secret (4 chiffres) *', 'Pona Code Secret na yo (ba chiffres 4) *', 'Choose your Secret Code (4 digits) *', 'Chagua Nambari yako ya Siri (tarakimu 4) *')}
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="reg-secret-code"
+                      type={showSecretCode ? 'text' : 'password'}
+                      inputMode="numeric"
+                      required
+                      maxLength={4}
+                      minLength={4}
+                      value={secretCode}
+                      onChange={(e) => {
+                        setSecretCode(e.target.value.replace(/\D/g, '').slice(0, 4));
+                        if (fieldErrors.regSecretCode) setFieldErrors((prev) => ({ ...prev, regSecretCode: '' }));
+                      }}
+                      placeholder="Ex. 4582"
+                      className={fieldErrorClass(Boolean(fieldErrors.regSecretCode), 'w-full rounded-xl border border-slate-300 pl-3.5 pr-11 py-2.5 text-sm font-mono-num tracking-widest')}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowSecretCode((v) => !v)}
+                      aria-label={showSecretCode ? tx(lang, 'Masquer le code', 'Bomba code', 'Hide code', 'Ficha msimbo') : tx(lang, 'Voir le code', 'Tala code', 'Show code', 'Onyesha msimbo')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-[#0A2A5E]"
+                    >
+                      {showSecretCode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                  <FieldErrorText message={fieldErrors.regSecretCode} />
+                </div>
+
+                <div>
+                  <label
+                    id="reg-conditions"
+                    className={fieldErrorClass(
+                      Boolean(fieldErrors.regConditions),
+                      'flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer text-xs text-slate-700'
+                    )}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={conditionsAccepted}
+                      onChange={(e) => {
+                        setConditionsAccepted(e.target.checked);
+                        if (fieldErrors.regConditions) setFieldErrors((prev) => ({ ...prev, regConditions: '' }));
+                      }}
+                      className="mt-0.5 w-4 h-4 accent-[#00C2A8] shrink-0"
+                    />
+                    <span>
+                      {t.acceptTermsLabel}{' '}
+                      {onOpenConditions && (
+                        <button
+                          type="button"
+                          onClick={(ev) => {
+                            ev.preventDefault();
+                            onOpenConditions();
+                          }}
+                          className="font-extrabold text-[#071A3E] underline hover:text-[#00C2A8]"
+                        >
+                          ({t.conditionsBtn})
+                        </button>
+                      )}
+                    </span>
+                  </label>
+                  <FieldErrorText message={fieldErrors.regConditions} />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={loading || isLocked('auth-submit')}
+                  className="w-full min-h-[48px] rounded-xl bg-[#00C2A8] text-[#071A3E] text-sm font-extrabold hover:bg-[#00d4b7] transition-colors disabled:opacity-60"
+                >
+                  <BusyLabel
+                    busy={loading || isLocked('auth-submit')}
+                    label={tx(lang, 'INSCRIPTION UTILISATEUR NAYOpro', 'BOKOMI YA MOSALELI NAYOpro', 'CREATE MY NAYOpro ACCOUNT', 'UNDA AKAUNTI YA NAYOpro')}
+                    loadingText={tx(lang, 'Création du compte...', 'Ezali kosala compte...', 'Creating account...', 'Inaunda akaunti...')}
+                  />
+                </button>
+              </>
+            )}
+
+            {mode === 'login' && (
+              <>
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setLoginMethod('code')}
+                    className={`py-2 rounded-lg transition-colors ${
+                      loginMethod === 'code' ? 'bg-white text-[#071A3E] shadow-sm' : 'text-slate-600'
+                    }`}
+                  >
+                    {tx(lang, 'Matricule + Code Secret', 'Matricule + Code ya sekele', 'ID + Secret Code', 'Nambari + Neno la siri')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLoginMethod('password')}
+                    className={`py-2 rounded-lg transition-colors ${
+                      loginMethod === 'password' ? 'bg-white text-[#071A3E] shadow-sm' : 'text-slate-600'
+                    }`}
+                  >
+                    {tx(lang, 'Téléphone + Mot de passe', 'Telefone + Mot de passe', 'Phone + Password', 'Simu + Neno la siri')}
+                  </button>
+                </div>
+
+                {loginMethod === 'code' ? (
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {tx(lang, 'Numéro WhatsApp ou Matricule NAYOpro *', 'Nimero ya WhatsApp to Matricule NAYOpro *', 'WhatsApp Number or NAYOpro ID *', 'Nambari ya WhatsApp au Kitambulisho NAYOpro *')}
+                      </label>
+                      <input
+                        id="login-matricule"
+                        type="text"
+                        required
+                        value={loginMatricule}
+                        onChange={(e) => {
+                          setLoginMatricule(e.target.value);
+                          if (fieldErrors.loginMatricule) setFieldErrors((prev) => ({ ...prev, loginMatricule: '' }));
+                        }}
+                        placeholder={tx(lang, '+243 812 345 678 ou NAYO-CL-0001', '+243 812 345 678 to NAYO-CL-0001', '+243 812 345 678 or NAYO-CL-0001', '+243 812 345 678 au NAYO-CL-0001')}
+                        className={fieldErrorClass(Boolean(fieldErrors.loginMatricule), 'w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono-num')}
+                      />
+                      <FieldErrorText message={fieldErrors.loginMatricule} />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {tx(lang, 'Code Secret (4 chiffres) *', 'Code ya sekele (4 chiffres) *', 'Secret Code (4 digits) *', 'Neno la siri (tarakimu 4) *')}
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="login-secret-code"
+                          type={showLoginSecret ? 'text' : 'password'}
+                          inputMode="numeric"
+                          required
+                          maxLength={4}
+                          value={loginSecretCode}
+                          onChange={(e) => {
+                            setLoginSecretCode(e.target.value.replace(/\D/g, '').slice(0, 4));
+                            if (fieldErrors.loginSecretCode) setFieldErrors((prev) => ({ ...prev, loginSecretCode: '' }));
+                          }}
+                          placeholder={tx(lang, '4 chiffres', '4 chiffres', '4 digits', 'Tarakimu 4')}
+                          className={fieldErrorClass(Boolean(fieldErrors.loginSecretCode), 'w-full rounded-xl border border-slate-300 pl-3.5 pr-11 py-2.5 text-sm font-mono-num tracking-widest')}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowLoginSecret((v) => !v)}
+                          aria-label={showLoginSecret ? tx(lang, 'Masquer', 'Bomba', 'Hide', 'Ficha') : tx(lang, 'Voir', 'Tala', 'Show', 'Onyesha')}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-500"
+                        >
+                          {showLoginSecret ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+                      <FieldErrorText message={fieldErrors.loginSecretCode} />
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {tx(lang, 'Numéro Téléphone / WhatsApp *', 'Nimero ya Telefone / WhatsApp *', 'Phone / WhatsApp Number *', 'Nambari ya Simu / WhatsApp *')}
+                      </label>
+                      <input
+                        id="login-phone"
+                        type="tel"
+                        required
+                        value={loginPhone}
+                        onChange={(e) => {
+                          setLoginPhone(e.target.value);
+                          if (fieldErrors.loginPhone) setFieldErrors((prev) => ({ ...prev, loginPhone: '' }));
+                        }}
+                        placeholder="+243 812 345 678"
+                        className={fieldErrorClass(Boolean(fieldErrors.loginPhone), 'w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono-num')}
+                      />
+                      <FieldErrorText message={fieldErrors.loginPhone} />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {tx(lang, 'Mot de passe *', 'Mot de passe *', 'Password *', 'Neno la siri *')}
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="login-password"
+                          type={showLoginPassword ? 'text' : 'password'}
+                          required
+                          value={loginPassword}
+                          onChange={(e) => {
+                            setLoginPassword(e.target.value);
+                            if (fieldErrors.loginPassword) setFieldErrors((prev) => ({ ...prev, loginPassword: '' }));
+                          }}
+                          placeholder={tx(lang, 'Votre mot de passe', 'Mot de passe na yo', 'Your password', 'Neno lako la siri')}
+                          className={fieldErrorClass(Boolean(fieldErrors.loginPassword), 'w-full rounded-xl border border-slate-300 pl-3.5 pr-11 py-2.5 text-sm')}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowLoginPassword((v) => !v)}
+                          aria-label={showLoginPassword ? tx(lang, 'Masquer', 'Bomba', 'Hide', 'Ficha') : tx(lang, 'Voir', 'Tala', 'Show', 'Onyesha')}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-500"
+                        >
+                          {showLoginPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+                      <FieldErrorText message={fieldErrors.loginPassword} />
+                    </div>
+                  </>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={loading || isLocked('auth-submit')}
+                  className="w-full min-h-[46px] rounded-xl bg-[#071A3E] text-white text-sm font-extrabold hover:bg-[#0A2A5E] disabled:opacity-60"
+                >
+                  <BusyLabel
+                    busy={loading || isLocked('auth-submit')}
+                    label={tx(lang, 'ENTRER DANS NAYOpro', 'KOTA NA NAYOpro', 'SIGN IN TO NAYOpro', 'INGIA NAYOpro')}
+                    loadingText={tx(lang, 'Connexion...', 'Ezali kokota...', 'Signing in...', 'Inaingia...')}
+                  />
+                </button>
+
+                <div className="text-center space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowForgotSecret((v) => !v)}
+                    className="text-xs font-semibold text-[#0A2A5E] underline"
+                  >
+                    {tx(lang, 'J’ai oublié mon Code Secret', 'Nabosani Code na ngai ya sekele', 'I forgot my Secret Code', 'Nimesahau Neno langu la siri')}
+                  </button>
+
+                  {showForgotSecret && (
+                    <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-left space-y-2.5">
+                      <p className="text-xs font-bold text-[#071A3E]">
+                        {tx(
+                          lang,
+                          'Réinitialisation sur votre numéro WhatsApp vérifié',
+                          'Bozongisi ya code na nimero na yo ya WhatsApp oyo endimami',
+                          'Reset via your verified WhatsApp number',
+                          'Weka upya kupitia nambari yako ya WhatsApp iliyothibitishwa'
+                        )}
+                      </p>
+                      <div className="flex gap-2">
+                        <input
+                          id="forgot-phone"
+                          type="tel"
+                          value={forgotPhone}
+                          onChange={(e) => {
+                            setForgotPhone(e.target.value);
+                            if (fieldErrors.forgotPhone) setFieldErrors((prev) => ({ ...prev, forgotPhone: '' }));
+                          }}
+                          placeholder="+243 812 345 678"
+                          className={fieldErrorClass(Boolean(fieldErrors.forgotPhone), 'flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-mono-num')}
+                        />
+                        <button
+                          type="button"
+                          disabled={isLocked('auth-forgot-otp')}
+                          onClick={() => void handleSendForgotOtp()}
+                          className="px-3 py-2 rounded-xl bg-[#071A3E] text-white text-xs font-bold shrink-0 disabled:opacity-60"
+                        >
+                          <BusyLabel
+                            busy={isLocked('auth-forgot-otp')}
+                            label={tx(lang, 'Envoyer OTP', 'Tinda OTP', 'Send OTP', 'Tuma OTP')}
+                            loadingText={tx(lang, 'Envoi...', 'Ezali kotinda...', 'Sending...', 'Inatuma...')}
+                          />
+                        </button>
+                      </div>
+                      <FieldErrorText message={fieldErrors.forgotPhone} />
+                      {forgotOtpHint && (
+                        <p className="text-[11px] font-bold text-[#0A2A5E] bg-[#00C2A8]/15 px-3 py-1.5 rounded-lg font-mono-num">
+                          {forgotOtpHint}
+                        </p>
+                      )}
+                      {forgotOtpSent && (
+                        <>
+                          <div>
+                            <input
+                              id="forgot-otp-code"
+                              type="text"
+                              inputMode="numeric"
+                              maxLength={6}
+                              value={forgotOtpCode}
+                              onChange={(e) => {
+                                setForgotOtpCode(e.target.value.replace(/\D/g, ''));
+                                if (fieldErrors.forgotOtpCode) setFieldErrors((prev) => ({ ...prev, forgotOtpCode: '' }));
+                              }}
+                              placeholder={tx(lang, 'Code WhatsApp 6 chiffres', 'Code WhatsApp ya 6 chiffres', '6-digit WhatsApp Code', 'Msimbo wa WhatsApp tarakimu 6')}
+                              className={fieldErrorClass(Boolean(fieldErrors.forgotOtpCode), 'w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-mono-num')}
+                            />
+                            <FieldErrorText message={fieldErrors.forgotOtpCode} />
+                          </div>
+                          <div>
+                            <input
+                              id="forgot-new-secret"
+                              type="text"
+                              inputMode="numeric"
+                              maxLength={4}
+                              value={forgotNewSecret}
+                              onChange={(e) => {
+                                setForgotNewSecret(e.target.value.replace(/\D/g, '').slice(0, 4));
+                                if (fieldErrors.forgotNewSecret) setFieldErrors((prev) => ({ ...prev, forgotNewSecret: '' }));
+                              }}
+                              placeholder={tx(lang, 'Nouveau Code Secret (4 chiffres)', 'Code ya sekele ya sika (4 chiffres)', 'New Secret Code (4 digits)', 'Neno jipya la siri (tarakimu 4)')}
+                              className={fieldErrorClass(Boolean(fieldErrors.forgotNewSecret), 'w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-mono-num')}
+                            />
+                            <FieldErrorText message={fieldErrors.forgotNewSecret} />
+                          </div>
+                          <button
+                            type="button"
+                            disabled={loading || isLocked('auth-forgot-reset')}
+                            onClick={() => void handleResetSecretCodeSubmit()}
+                            className="w-full py-2.5 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-extrabold disabled:opacity-60"
+                          >
+                            <BusyLabel
+                              busy={loading || isLocked('auth-forgot-reset')}
+                              label={tx(lang, 'Valider nouveau Code Secret', 'Ndima Code ya sekele ya sika', 'Confirm new Secret Code', 'Thibitisha Neno jipya la siri')}
+                              loadingText={tx(lang, 'Validation...', 'Ezali kondima...', 'Confirming...', 'Inathibitisha...')}
+                            />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {mode === 'admin' && !initialAdminResetToken && (
+              <>
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 font-semibold">
+                  {tx(
+                    lang,
+                    'Accès strictement réservé au Fondateur unique de NAYOpro (3 clés + 2FA Email).',
+                    'Esika oyo ezali kaka pona Mokeli moko ya NAYOpro.',
+                    'Access strictly reserved for the sole Founder of NAYOpro (3 keys + Email 2FA).',
+                    'Ufikiaji maalum kwa Mwanzilishi pekee wa NAYOpro.'
+                  )}
+                </div>
+
+                {admin2faChallengeId ? (
+                  <div className="p-4 rounded-2xl bg-[#071A3E] text-white space-y-3 border border-[#00C2A8]">
+                    <div className="space-y-1">
+                      <p className="text-xs font-extrabold text-[#00C2A8] uppercase">
+                        Double Authentification (2FA) requise
+                      </p>
+                      <p className="text-xs text-slate-200">
+                        Entrez le code à 6 chiffres envoyé à <strong>{admin2faMaskedEmail}</strong> (valide 5 min).
+                      </p>
+                      {admin2faHint && (
+                        <p className="text-[11px] font-bold text-[#FFC107] bg-white/10 rounded-lg px-2.5 py-1.5">
+                          {admin2faHint}
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-200 mb-1">
+                        Code 2FA à 6 chiffres *
+                      </label>
+                      <input
+                        id="admin-2fa-code"
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={admin2faCode}
+                        onChange={(e) => {
+                          setAdmin2faCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                          if (fieldErrors.admin2faCode) setFieldErrors((prev) => ({ ...prev, admin2faCode: '' }));
+                        }}
+                        placeholder="000000"
+                        autoComplete="one-time-code"
+                        className="w-full rounded-xl border border-white/25 bg-white text-[#071A3E] px-3.5 py-2.5 text-center text-lg font-mono-num font-black tracking-[0.4em]"
+                      />
+                      <FieldErrorText message={fieldErrors.admin2faCode} />
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <button
+                        type="submit"
+                        disabled={loading || isLocked('auth-submit')}
+                        className="flex-1 min-h-[44px] rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-xs font-black disabled:opacity-60"
+                      >
+                        <BusyLabel
+                          busy={loading || isLocked('auth-submit')}
+                          label="Vérifier et entrer dans mon Bureau"
+                          loadingText="Vérification 2FA..."
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAdmin2faChallengeId(null);
+                          setAdmin2faCode('');
+                          setAdmin2faHint(null);
+                          setErrorMsg(null);
+                        }}
+                        className="px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold"
+                      >
+                        Recommencer
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {tx(lang, 'Email Admin du Fondateur *', 'Email Admin ya Mokeli *', 'Founder Admin Email *', 'Barua pepe ya Admin Mwanzilishi *')}
+                      </label>
+                      <input
+                        id="admin-email"
+                        type="email"
+                        required
+                        value={adminEmail}
+                        onChange={(e) => {
+                          setAdminEmail(e.target.value);
+                          if (fieldErrors.adminEmail) setFieldErrors((prev) => ({ ...prev, adminEmail: '' }));
+                        }}
+                        placeholder={tx(lang, 'Email Fondateur', 'Email ya Mokeli', 'Founder Email', 'Barua pepe ya Mwanzilishi')}
+                        autoComplete="email"
+                        className={fieldErrorClass(Boolean(fieldErrors.adminEmail), 'w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm')}
+                      />
+                      <FieldErrorText message={fieldErrors.adminEmail} />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {tx(lang, 'Mot de passe Admin *', 'Mot de passe Admin *', 'Admin Password *', 'Neno la siri la Admin *')}
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="admin-password"
+                          type={showAdminPassword ? 'text' : 'password'}
+                          required
+                          value={adminPassword}
+                          onChange={(e) => {
+                            setAdminPassword(e.target.value);
+                            if (fieldErrors.adminPassword) setFieldErrors((prev) => ({ ...prev, adminPassword: '' }));
+                          }}
+                          placeholder={tx(lang, 'Mot de passe Admin', 'Mot de passe Admin', 'Admin Password', 'Neno la siri la Admin')}
+                          autoComplete="current-password"
+                          className={fieldErrorClass(Boolean(fieldErrors.adminPassword), 'w-full rounded-xl border border-slate-300 pl-3.5 pr-11 py-2.5 text-sm')}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowAdminPassword((v) => !v)}
+                          aria-label={
+                            showAdminPassword
+                              ? tx(lang, 'Masquer le mot de passe', 'Bomba mot de passe', 'Hide password', 'Ficha neno la siri')
+                              : tx(lang, 'Voir le mot de passe', 'Tala mot de passe', 'Show password', 'Onyesha neno la siri')
+                          }
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-[#0A2A5E]"
+                        >
+                          {showAdminPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+                      <FieldErrorText message={fieldErrors.adminPassword} />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {tx(lang, 'Code PIN (4 chiffres) *', 'Code PIN (4 chiffres) *', 'PIN Code (4 digits) *', 'Nambari ya PIN (tarakimu 4) *')}
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="admin-pin"
+                          type={showAdminPin ? 'text' : 'password'}
+                          inputMode="numeric"
+                          required
+                          maxLength={4}
+                          minLength={4}
+                          value={adminPin}
+                          onChange={(e) => {
+                            setAdminPin(e.target.value.replace(/\D/g, '').slice(0, 4));
+                            if (fieldErrors.adminPin) setFieldErrors((prev) => ({ ...prev, adminPin: '' }));
+                          }}
+                          placeholder={tx(lang, '4 chiffres', '4 chiffres', '4 digits', 'Tarakimu 4')}
+                          autoComplete="one-time-code"
+                          className={fieldErrorClass(Boolean(fieldErrors.adminPin), 'w-full rounded-xl border border-slate-300 pl-3.5 pr-11 py-2.5 text-sm font-mono-num tracking-widest')}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowAdminPin((v) => !v)}
+                          aria-label={
+                            showAdminPin
+                              ? tx(lang, 'Masquer le PIN', 'Bomba PIN', 'Hide PIN', 'Ficha PIN')
+                              : tx(lang, 'Voir le PIN', 'Tala PIN', 'Show PIN', 'Onyesha PIN')
+                          }
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-[#0A2A5E]"
+                        >
+                          {showAdminPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+                      <FieldErrorText message={fieldErrors.adminPin} />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={loading || isLocked('auth-submit')}
+                      className="w-full min-h-[46px] rounded-xl bg-[#0A2A5E] text-white text-sm font-extrabold hover:bg-[#0D3678] transition-colors disabled:opacity-60"
+                    >
+                      <BusyLabel
+                        busy={loading || isLocked('auth-submit')}
+                        label={tx(lang, 'Entrer dans mon Bureau', 'Kota na Bureau na ngai', 'Enter my Office', 'Ingia Ofisini kwangu')}
+                        loadingText={tx(lang, 'Vérification 2FA...', 'Ezali kotala 2FA...', 'Checking 2FA...', 'Inakagua 2FA...')}
+                      />
+                    </button>
+                  </>
+                )}
+                <div className="text-center space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowForgotAdmin((v) => !v);
+                      setForgotAdminEmail(adminEmail);
+                      setForgotAdminFeedback(null);
+                      setErrorMsg(null);
+                    }}
+                    className="text-xs font-semibold text-[#0A2A5E] underline"
+                  >
+                    {tx(lang, 'Mot de passe oublié ?', 'Obosani mot de passe ?', 'Forgot password?', 'Umesahau neno la siri?')}
+                  </button>
+                  {showForgotAdmin && (
+                    <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-left space-y-2.5">
+                      <label className="block text-xs font-bold text-[#0A2A5E]">
+                        {tx(
+                          lang,
+                          'Écrivez votre Email Admin pour recevoir un lien :',
+                          'Koma Email Admin na yo pona kozwa lien :',
+                          'Enter your Admin Email to receive a reset link:',
+                          'Andika Barua pepe yako ya Admin kupokea kiungo:'
+                        )}
+                      </label>
+                      <input
+                        id="forgot-admin-email"
+                        type="email"
+                        value={forgotAdminEmail}
+                        onChange={(e) => {
+                          setForgotAdminEmail(e.target.value);
+                          if (fieldErrors.forgotAdminEmail) setFieldErrors((prev) => ({ ...prev, forgotAdminEmail: '' }));
+                        }}
+                        placeholder={tx(lang, 'Votre Email Admin du Fondateur', 'Email Admin ya Mokeli', 'Your Founder Admin Email', 'Barua pepe yako ya Admin Mwanzilishi')}
+                        className={fieldErrorClass(Boolean(fieldErrors.forgotAdminEmail), 'w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm')}
+                      />
+                      <FieldErrorText message={fieldErrors.forgotAdminEmail} />
+                      <button
+                        type="button"
+                        disabled={forgotAdminLoading || isLocked('auth-forgot-admin')}
+                        onClick={() => void handleForgotAdminSubmit()}
+                        className="w-full min-h-[40px] rounded-xl bg-[#00C2A8] text-[#0A2A5E] text-xs font-extrabold hover:bg-[#00d4b7] disabled:opacity-60"
+                      >
+                        <BusyLabel
+                          busy={forgotAdminLoading || isLocked('auth-forgot-admin')}
+                          label={tx(lang, 'Recevoir le lien par Email', 'Zwa lien na Email', 'Receive link by Email', 'Pokea kiungo kwa Barua pepe')}
+                          loadingText={tx(lang, 'Envoi en cours...', 'Ezali kotinda...', 'Sending...', 'Inatuma...')}
+                        />
+                      </button>
+                      {forgotAdminFeedback && (
+                        <p className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-950">
+                          {forgotAdminFeedback}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {mode === 'admin' && initialAdminResetToken && (
+              <>
+                <div className="p-3 rounded-xl bg-[#00C2A8]/15 border border-[#00C2A8]/30 text-xs text-[#0A2A5E] font-semibold">
+                  {tx(
+                    lang,
+                    'Choisissez votre nouveau mot de passe Admin Fondateur (minimum 8 caractères).',
+                    'Pona mot de passe ya sika ya Admin Mokeli (ata makomi 8).',
+                    'Choose your new Founder Admin password (minimum 8 characters).',
+                    'Chagua neno la siri jipya la Admin Mwanzilishi (angalau herufi 8).'
+                  )}
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {tx(lang, 'Nouveau mot de passe *', 'Mot de passe ya sika *', 'New password *', 'Neno jipya la siri *')}
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="admin-reset-pw"
+                      type={showResetPassword ? 'text' : 'password'}
+                      required
+                      minLength={8}
+                      value={resetNewPassword}
+                      onChange={(e) => {
+                        setResetNewPassword(e.target.value);
+                        if (fieldErrors.adminResetPw) setFieldErrors((prev) => ({ ...prev, adminResetPw: '' }));
+                      }}
+                      placeholder={tx(lang, 'Minimum 8 caractères', 'Ata makomi 8', 'Minimum 8 characters', 'Angalau herufi 8')}
+                      className={fieldErrorClass(Boolean(fieldErrors.adminResetPw), 'w-full rounded-xl border border-slate-300 pl-3.5 pr-11 py-2.5 text-sm')}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowResetPassword((v) => !v)}
+                      aria-label={
+                        showResetPassword
+                          ? tx(lang, 'Masquer le mot de passe', 'Bomba mot de passe', 'Hide password', 'Ficha neno la siri')
+                          : tx(lang, 'Voir le mot de passe', 'Tala mot de passe', 'Show password', 'Onyesha neno la siri')
+                      }
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-[#0A2A5E]"
+                    >
+                      {showResetPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                  <FieldErrorText message={fieldErrors.adminResetPw} />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {tx(lang, 'Confirmer le mot de passe *', 'Ndima mot de passe *', 'Confirm password *', 'Thibitisha neno la siri *')}
+                  </label>
+                  <input
+                    id="admin-reset-confirm"
+                    type={showResetPassword ? 'text' : 'password'}
+                    required
+                    minLength={8}
+                    value={resetConfirmPassword}
+                    onChange={(e) => {
+                      setResetConfirmPassword(e.target.value);
+                      if (fieldErrors.adminResetConfirm) setFieldErrors((prev) => ({ ...prev, adminResetConfirm: '' }));
+                    }}
+                    placeholder={tx(lang, 'Répétez le mot de passe', 'Zongela mot de passe', 'Repeat password', 'Rudia neno la siri')}
+                    className={fieldErrorClass(Boolean(fieldErrors.adminResetConfirm), 'w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm')}
+                  />
+                  <FieldErrorText message={fieldErrors.adminResetConfirm} />
+                </div>
+                <button
+                  type="submit"
+                  disabled={loading || isLocked('auth-submit')}
+                  className="w-full min-h-[46px] rounded-xl bg-[#00C2A8] text-[#0A2A5E] text-sm font-extrabold disabled:opacity-60"
+                >
+                  <BusyLabel
+                    busy={loading || isLocked('auth-submit')}
+                    label={tx(lang, 'Enregistrer et Entrer dans mon Bureau', 'Bomba mpe Kota na Bureau na ngai', 'Save and Enter my Office', 'Hifadhi na Ingia Ofisini')}
+                    loadingText={tx(lang, 'Enregistrement...', 'Ezali kobomba...', 'Saving...', 'Inahifadhi...')}
+                  />
+                </button>
+              </>
+            )}
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+};
