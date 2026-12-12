@@ -110,7 +110,23 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const res = await fetch(path, { ...options, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `Erreur serveur (${res.status})`);
+    const err = new Error((data as { error?: string }).error || `Erreur serveur (${res.status})`) as Error & {
+      status?: number;
+      blockTier?: '30m' | '24h';
+      lockedUntil?: number;
+      bannedUntil?: number;
+    };
+    err.status = res.status;
+    if (typeof (data as { blockTier?: unknown }).blockTier === 'string') {
+      err.blockTier = (data as { blockTier: '30m' | '24h' }).blockTier;
+    }
+    if (typeof (data as { lockedUntil?: unknown }).lockedUntil === 'number') {
+      err.lockedUntil = (data as { lockedUntil: number }).lockedUntil;
+    }
+    if (typeof (data as { bannedUntil?: unknown }).bannedUntil === 'number') {
+      err.bannedUntil = (data as { bannedUntil: number }).bannedUntil;
+    }
+    throw err;
   }
   return data as T;
 }
@@ -209,8 +225,7 @@ export interface AdminOverviewResponse {
   notificationChannels?: AdminNotificationChannelsConfig;
   registrationDrafts?: RegistrationDraft[];
   blockedPhones?: string[];
-  adminEmail?: string;
-  pinConfigured?: boolean;
+  adminPhone?: string;
   conversations: ConversationThread[];
   invoices: InvoiceRecord[];
   espacePosts: EspacePost[];
@@ -304,9 +319,12 @@ export const api = {
     }),
 
   getAdminStatus: () =>
-    request<{ configured: boolean; envOverride: boolean; pinConfigured?: boolean; twoFactorEmailActive?: boolean }>(
-      '/api/auth/admin-status'
-    ),
+    request<{
+      configured: boolean;
+      envOverride: boolean;
+      blockedTier?: '30m' | '24h';
+      retryUntil?: number;
+    }>('/api/auth/admin-status'),
   logout: (tokenOverride?: string) =>
     request<{ ok: boolean }>('/api/auth/logout', {
       method: 'POST',
@@ -397,20 +415,10 @@ export const api = {
   demoSession: (
     persona: 'CLIENT' | 'EXPERT_PENDING' | 'ENTREPRISE_PENDING' | 'PRESTATAIRE' | 'VENDEUR' | 'ENTREPRISE'
   ) => request<AuthResponse>('/api/auth/demo-session', { method: 'POST', body: JSON.stringify({ persona }) }),
-  adminClaim: (password: string) =>
-    request<AuthResponse>('/api/auth/admin-claim', { method: 'POST', body: JSON.stringify({ password }) }),
-  adminLogin: (email: string, password: string, pin: string) =>
-    request<AuthResponse>('/api/auth/admin-login', { method: 'POST', body: JSON.stringify({ email, password, pin }) }),
-  adminForgotPassword: (email: string) =>
-    request<{ ok: boolean; emailSent: boolean; message: string }>('/api/auth/admin-forgot-password', {
-      method: 'POST',
-      body: JSON.stringify({ email }),
-    }),
-  adminResetPassword: (token: string, newPassword: string) =>
-    request<AuthResponse>('/api/auth/admin-reset-password', {
-      method: 'POST',
-      body: JSON.stringify({ token, newPassword }),
-    }),
+  adminClaim: (whatsapp: string, password: string) =>
+    request<AuthResponse>('/api/auth/admin-claim', { method: 'POST', body: JSON.stringify({ whatsapp, password }) }),
+  adminLogin: (whatsapp: string, password: string) =>
+    request<AuthResponse>('/api/auth/admin-login', { method: 'POST', body: JSON.stringify({ whatsapp, password }) }),
   adminChangePassword: async (currentPassword: string, newPassword: string) => {
     const res = await request<{ ok: boolean; token?: string; message: string }>('/api/admin/change-password', {
       method: 'POST',
@@ -421,15 +429,13 @@ export const api = {
   },
   adminUpdateCredentials: async (payload: {
     currentPassword: string;
-    newEmail?: string;
+    newWhatsapp?: string;
     newPassword?: string;
-    newPin?: string;
   }) => {
     const res = await request<{
       ok: boolean;
       token?: string;
-      adminEmail: string;
-      pinConfigured: boolean;
+      adminPhone: string;
       logs: AdminLogEntry[];
       message: string;
     }>('/api/admin/credentials', { method: 'PATCH', body: JSON.stringify(payload) });
@@ -1477,11 +1483,6 @@ export const api = {
     request<{ ok: boolean; restoredLabel?: string }>('/api/admin/data/import', {
       method: 'POST',
       body: JSON.stringify({ backup, confirmImport: true }),
-    }),
-  adminVerify2fa: (code: string, challengeId: string, challengeToken: string) =>
-    request<{ ok: boolean; token: string; user: UserAccount; provider: ExpertProfile | null }>('/api/auth/verify-2fa', {
-      method: 'POST',
-      body: JSON.stringify({ code, challengeId, challengeToken }),
     }),
   adminGetImpactStats: () =>
     request<BillboardImpactResponse>('/api/admin/impact-stats').catch(() => ({

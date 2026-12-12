@@ -36,7 +36,7 @@ import {
   findCountryByCode,
   WORLD_COUNTRIES,
 } from '../data/worldCountries.ts';
-import { api, buildWhatsAppLink } from '../lib/api.ts';
+import { api, buildWhatsAppLink, getAuthToken } from '../lib/api.ts';
 import {
   loginUserWithWhatsappAndSecretCode,
   registerUserWithWhatsappThenFirestore,
@@ -58,13 +58,11 @@ import { SITE_LANGUAGES, tx, useLanguage } from '../lib/i18n.tsx';
 import { BusyLabel, useActionLock } from '../lib/useActionLock.ts';
 import { compressImageFile } from '../lib/v5Assets.ts';
 import type {
-  AppSettingsConfig,
   DepartmentItem,
   ExpertProfile,
   RegistrationAccountType,
   UserAccount,
 } from '../types.ts';
-import { AdminDashboard } from './AdminDashboard.tsx';
 import { NayoLogo } from './BrandVisuals.tsx';
 import { DrcLocationFields } from './DrcLocationFields.tsx';
 import { MatriculeCard } from './MatriculeCard.tsx';
@@ -75,8 +73,7 @@ export type UpgradeMode = 'expert' | 'seller' | 'company' | 'supplier' | null;
 interface ProfileAuthViewProps {
   departments: DepartmentItem[];
   currentUser: UserAccount | null;
-  initialAuthMode?: 'client' | 'login' | 'admin' | 'devenir' | 'entreprise';
-  initialAdminResetToken?: string | null;
+  initialAuthMode?: 'client' | 'login' | 'devenir' | 'entreprise';
   initialUpgradeMode?: UpgradeMode;
   onAuthenticated: (token: string, user: UserAccount, provider: ExpertProfile | null, goSubscription?: boolean) => void;
   onUserUpdated?: (user: UserAccount) => void;
@@ -89,12 +86,9 @@ interface ProfileAuthViewProps {
   onOpenEspace?: () => void;
   onOpenConversations?: () => void;
   onOpenSos?: () => void;
-  onExitAdminGate?: () => void;
   onOpenConditions?: () => void;
   onOpenSettings?: () => void;
-  onAdminDataChanged: () => void;
-  onAppSettingsUpdated?: (cfg: AppSettingsConfig) => void;
-  onEnterClientMode?: () => Promise<void> | void;
+  onDataChanged: () => void;
   globalMessage?: { title: string; subtitle: string; enabled: boolean };
 }
 
@@ -102,7 +96,6 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
   departments,
   currentUser,
   initialAuthMode = 'client',
-  initialAdminResetToken = null,
   initialUpgradeMode = null,
   onAuthenticated,
   onUserUpdated,
@@ -115,23 +108,17 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
   onOpenEspace,
   onOpenConversations,
   onOpenSos,
-  onExitAdminGate,
   onOpenConditions,
   onOpenSettings,
-  onAdminDataChanged,
-  onAppSettingsUpdated,
-  onEnterClientMode,
+  onDataChanged,
   globalMessage,
 }) => {
   const { lang, setLang, enabledLanguages, lightMode, setLightMode, darkMode, setDarkMode, t } = useLanguage();
-  const [mode, setMode] = useState<'client' | 'login' | 'admin' | 'devenir'>(() => {
-    if (initialAdminResetToken) return 'admin';
+  const [mode, setMode] = useState<'client' | 'login' | 'devenir'>(() => {
     if (initialAuthMode === 'devenir') return 'devenir';
     if (initialAuthMode === 'entreprise') return 'client';
     return initialAuthMode;
   });
-  const [logoTapCount, setLogoTapCount] = useState(0);
-  const [adminFormUnlocked, setAdminFormUnlocked] = useState(Boolean(initialAdminResetToken));
   const [conditionsAccepted, setConditionsAccepted] = useState(false);
 
   // Inscription Utilisateur NAYOPRO
@@ -187,27 +174,6 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
   const [forgotOtpHint, setForgotOtpHint] = useState<string | null>(null);
   const [forgotNewSecret, setForgotNewSecret] = useState('');
   const [forgotStatusMsg, setForgotStatusMsg] = useState<string | null>(null);
-
-  // Champs COMPTE ADMINISTRATEUR NAYOPRO (/admin-nayopro — Email + Mot de passe + PIN 4 chiffres)
-  const [adminEmail, setAdminEmail] = useState('');
-  const [adminPassword, setAdminPassword] = useState('');
-  const [adminPin, setAdminPin] = useState('');
-  const [showAdminPin, setShowAdminPin] = useState(false);
-  const [showAdminPassword, setShowAdminPassword] = useState(false);
-  const [admin2faChallengeId, setAdmin2faChallengeId] = useState<string | null>(null);
-  const [admin2faChallengeToken, setAdmin2faChallengeToken] = useState<string | null>(null);
-  const [admin2faExpiresAt, setAdmin2faExpiresAt] = useState<number | null>(null);
-  const [admin2faEmailActive, setAdmin2faEmailActive] = useState<boolean>(false);
-  const [admin2faMaskedEmail, setAdmin2faMaskedEmail] = useState<string>('');
-  const [admin2faCode, setAdmin2faCode] = useState('');
-  const [admin2faHint, setAdmin2faHint] = useState<string | null>(null);
-  const [showForgotAdmin, setShowForgotAdmin] = useState(false);
-  const [forgotAdminEmail, setForgotAdminEmail] = useState('');
-  const [forgotAdminFeedback, setForgotAdminFeedback] = useState<string | null>(null);
-  const [forgotAdminLoading, setForgotAdminLoading] = useState(false);
-  const [resetNewPassword, setResetNewPassword] = useState('');
-  const [resetConfirmPassword, setResetConfirmPassword] = useState('');
-  const [showResetPassword, setShowResetPassword] = useState(false);
 
   // Formulaire Upgrade Client -> Expert / Vendeur / Entreprise
   const [upgradeMode, setUpgradeMode] = useState<UpgradeMode>(initialUpgradeMode);
@@ -283,11 +249,6 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
   const isSelectedCountryBlocked = blockedCountryCodes.includes(selectedCountry.code);
 
   useEffect(() => {
-    if (initialAdminResetToken) {
-      setMode('admin');
-      setAdminFormUnlocked(true);
-      return;
-    }
     if (initialAuthMode === 'devenir') {
       setMode('devenir');
       return;
@@ -298,44 +259,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
       return;
     }
     setMode(initialAuthMode);
-  }, [initialAuthMode, initialAdminResetToken]);
-
-  useEffect(() => {
-    if (mode !== 'admin') {
-      setAdmin2faChallengeId(null);
-      setAdmin2faChallengeToken(null);
-      setAdmin2faExpiresAt(null);
-      setAdmin2faCode('');
-      setAdmin2faHint(null);
-      return;
-    }
-    let active = true;
-    api
-      .getAdminStatus()
-      .then((status) => {
-        if (active) setAdmin2faEmailActive(Boolean(status.twoFactorEmailActive));
-      })
-      .catch(() => {
-        if (active) setAdmin2faEmailActive(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [mode]);
-
-  useEffect(() => {
-    if (!admin2faChallengeId || !admin2faExpiresAt) return;
-    const remainingMs = Math.max(0, admin2faExpiresAt - Date.now());
-    const timer = window.setTimeout(() => {
-      setAdmin2faChallengeId(null);
-      setAdmin2faChallengeToken(null);
-      setAdmin2faExpiresAt(null);
-      setAdmin2faCode('');
-      setAdmin2faHint(null);
-      setErrorMsg('Le délai de vérification 2FA (5 min) a expiré. Veuillez recommencer.');
-    }, remainingMs);
-    return () => window.clearTimeout(timer);
-  }, [admin2faChallengeId, admin2faExpiresAt]);
+  }, [initialAuthMode]);
 
   // Enregistrement silencieux du brouillon si inscription incomplète (PARTIE 7)
   useEffect(() => {
@@ -367,66 +291,28 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
     setErrorMsg(null);
   }, [initialUpgradeMode, currentUser]);
 
-  useEffect(() => {
-    if (logoTapCount === 0) return;
-    const t = setTimeout(() => setLogoTapCount(0), 3000);
-    return () => clearTimeout(t);
-  }, [logoTapCount]);
-
   const handleCaptureGps = () => {
-    if (!('geolocation' in navigator)) {
+    if (!navigator.geolocation) {
       setGpsStatus('error');
-      setGpsMessage(
-        tx(
-          lang,
-          "La géolocalisation n'est pas supportée par ce navigateur.",
-          'GPS esalaka na navigateur oyo te.',
-          'Geolocation is not supported by this browser.',
-          'Eneo la GPS halitumiki kwenye kivinjari hiki.'
-        )
-      );
+      setGpsMessage(tx(lang, 'GPS indisponible sur cet appareil.', 'GPS ezali te na apareyi oyo.', 'GPS unavailable on this device.', 'GPS haipatikani kwenye kifaa hiki.'));
       return;
     }
     setGpsStatus('loading');
-    setGpsMessage(
-      tx(
-        lang,
-        'Recherche de votre position GPS...',
-        'Ezali koluka esika ozali na GPS...',
-        'Finding your GPS location...',
-        'Inatafuta eneo lako la GPS...'
-      )
-    );
+    setGpsMessage(null);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setGpsCoords({
-          lat: Number(pos.coords.latitude.toFixed(5)),
-          lng: Number(pos.coords.longitude.toFixed(5)),
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lng: Number(pos.coords.longitude.toFixed(6)),
         });
         setGpsStatus('ok');
-        setGpsMessage(
-          tx(
-            lang,
-            'Position GPS capturée ! Seul votre quartier sera visible aux clients.',
-            'GPS ezwami ! Kaka quartier na yo nde bato bakomona.',
-            'GPS location captured! Only your neighborhood will be visible to clients.',
-            'Eneo la GPS limehifadhiwa! Mtaa wako pekee ndio utaonekana kwa wateja.'
-          )
-        );
+        setGpsMessage(tx(lang, 'Position GPS capturée (seul votre quartier reste public).', 'GPS ezwami (kaka quartier na yo ekomonana).', 'GPS captured (only your neighborhood is public).', 'GPS imechukuliwa (mtaa wako pekee utaonekana).'));
       },
       () => {
         setGpsStatus('error');
-        setGpsMessage(
-          tx(
-            lang,
-            'GPS indisponible. Indiquez simplement votre Province, Ville/Commune et Quartier.',
-            'GPS ezali te. Koma kaka Province, Ville/Komini mpe Quartier na yo.',
-            'GPS unavailable. Simply enter your Province, City/Commune and Neighborhood.',
-            'GPS haipatikani. Weka tu Mkoa, Jiji/Manispaa na Mtaa wako.'
-          )
-        );
+        setGpsMessage(tx(lang, 'Autorisez la localisation ou saisissez votre quartier manuellement.', 'Pesa nzela ya GPS to koma quartier na yo.', 'Allow location or type your neighborhood manually.', 'Ruhusu mahali au andika mtaa wako.'));
       },
-      { enableHighAccuracy: true, timeout: 10000 }
+      { enableHighAccuracy: false, timeout: 7000, maximumAge: 60000 }
     );
   };
 
@@ -437,15 +323,9 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
       const compressed = await compressImageFile(file, 720, 0.72);
       setAvatarDataUrl(compressed);
     } catch {
-      setErrorMsg(
-        tx(
-          lang,
-          'Impossible de lire cette photo.',
-          'Ekokaki kotanga fɔtɔ oyo te.',
-          'Unable to read this photo.',
-          'Imeshindikana kusoma picha hii.'
-        )
-      );
+      setErrorMsg(tx(lang, 'Impossible de charger la photo de profil.', 'Ekokaki kozwa fɔtɔ te.', 'Unable to load profile photo.', 'Imeshindikana kupakia picha ya wasifu.'));
+    } finally {
+      e.target.value = '';
     }
   };
 
@@ -453,54 +333,27 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
     const SpeechRec =
       (window as unknown as { SpeechRecognition?: new () => any; webkitSpeechRecognition?: new () => any }).SpeechRecognition ||
       (window as unknown as { webkitSpeechRecognition?: new () => any }).webkitSpeechRecognition;
-    if (!SpeechRec) {
-      setErrorMsg(
-        tx(
-          lang,
-          'Dictée vocale non supportée sur ce navigateur. Tapez simplement votre nom.',
-          'Mongongo esalaka na navigateur oyo te. Koma kaka nkombo na yo.',
-          'Voice dictation is not supported on this browser. Simply type your name.',
-          'Uandishi wa sauti hautumiki hapa. Andika jina lako tu.'
-        )
-      );
-      return;
-    }
+    if (!SpeechRec) return;
     try {
       const rec = new SpeechRec();
-      rec.lang = lang === 'en' ? 'en-US' : lang === 'sw' ? 'sw-CD' : 'fr-FR';
-      rec.onresult = (ev: any) => {
-        const spoken = String(ev?.results?.[0]?.[0]?.transcript || '').trim();
-        if (spoken) {
-          setName(spoken);
-          api.trackAssistMode({ event: 'voice_register' }).catch(() => {});
+      rec.lang = lang === 'en' ? 'en-US' : lang === 'sw' ? 'sw-CD' : 'fr-CD';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onresult = (evt: any) => {
+        const transcript = String(evt?.results?.[0]?.[0]?.transcript || '').trim();
+        if (transcript) {
+          setName(transcript);
+          if (fieldErrors.regName) setFieldErrors((prev) => ({ ...prev, regName: '' }));
         }
       };
       rec.start();
     } catch {
-      setErrorMsg(tx(lang, 'Micro indisponible.', 'Micro ezali te.', 'Microphone unavailable.', 'Maikrofoni haipatikani.'));
-    }
-  };
-
-  const handleSecretLogoTap = () => {
-    const next = logoTapCount + 1;
-    if (next >= 5) {
-      setLogoTapCount(0);
-      setMode('admin');
-      setErrorMsg(null);
-    } else {
-      setLogoTapCount(next);
+      // ignore unsupported mic
     }
   };
 
   if (currentUser?.role === 'ADMIN') {
-    return (
-      <AdminDashboard
-        onDataChanged={onAdminDataChanged}
-        onLogout={onLogout}
-        onAppSettingsUpdated={onAppSettingsUpdated}
-        onEnterClientMode={onEnterClientMode}
-      />
-    );
+    return null;
   }
 
   if (currentUser?.role === 'PRESTATAIRE' || currentUser?.role === 'ENTREPRISE') {
@@ -512,7 +365,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
         onOpenJobsPublish={onOpenJobsPublish}
         onOpenConversations={onOpenConversations}
         onOpenSos={onOpenSos}
-        onDataChanged={onAdminDataChanged}
+        onDataChanged={onDataChanged}
         onLogout={onLogout}
         globalMessage={globalMessage}
       />
@@ -1595,121 +1448,6 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
       });
       return;
     }
-
-    if (mode === 'admin') {
-      const nextErrs: Record<string, string> = {};
-      let firstId = '';
-      if (initialAdminResetToken) {
-        if (resetNewPassword.length < 8) {
-          nextErrs.adminResetPw = tx(lang, 'Le nouveau mot de passe doit contenir au moins 8 caractères.', 'Mot de passe ya sika esengeli kozala na ba caractères 8.', 'New password must be at least 8 characters.', 'Nenosiri jipya lazima liwe na angalau herufi 8.');
-          if (!firstId) firstId = 'admin-reset-pw';
-        }
-        if (resetNewPassword !== resetConfirmPassword) {
-          nextErrs.adminResetConfirm = tx(lang, 'Les deux mots de passe ne correspondent pas.', 'Ba mots de passe mibale ekokani te.', 'Passwords do not match.', 'Nenosiri hazilingani.');
-          if (!firstId) firstId = 'admin-reset-confirm';
-        }
-      } else if (!admin2faChallengeId) {
-        if (!adminEmail.trim()) {
-          nextErrs.adminEmail = tx(lang, 'Entrez votre Email Admin du Fondateur.', 'Koma Email Admin ya Fondateur.', 'Enter your Founder Admin Email.', 'Weka Barua pepe ya Msimamizi Mwanzilishi.');
-          if (!firstId) firstId = 'admin-email';
-        }
-        if (!adminPassword) {
-          nextErrs.adminPassword = tx(lang, 'Entrez le mot de passe Admin.', 'Koma mot de passe Admin.', 'Enter Admin password.', 'Weka nenosiri la Msimamizi.');
-          if (!firstId) firstId = 'admin-password';
-        }
-        if (!/^\d{4}$/.test(adminPin.trim())) {
-          nextErrs.adminPin = tx(lang, 'Le Code PIN Admin contient 4 chiffres.', 'Code PIN Admin ezalaka na ba chiffres 4.', 'Admin PIN contains 4 digits.', 'PIN ya Msimamizi ina tarakimu 4.');
-          if (!firstId) firstId = 'admin-pin';
-        }
-      }
-      if (firstId) {
-        setFieldErrors(nextErrs);
-        setErrorMsg(Object.values(nextErrs)[0]);
-        focusAndShakeField(firstId);
-        return;
-      }
-      setFieldErrors({});
-      await runLocked('auth-submit', async () => {
-        setLoading(true);
-        try {
-          if (initialAdminResetToken) {
-            const res = await api.adminResetPassword(initialAdminResetToken, resetNewPassword);
-            onAuthenticated(res.token, res.user, null, false);
-          } else if (admin2faChallengeId) {
-            const cleanCode = admin2faCode.replace(/\D/g, '').slice(0, 6);
-            if (!/^\d{6}$/.test(cleanCode)) {
-              setFieldErrors((prev) => ({
-                ...prev,
-                admin2faCode: tx(lang, 'Entrez le code 2FA à 6 chiffres.', 'Koma code 2FA ya ba chiffres 6.', 'Enter the 6-digit 2FA code.', 'Weka msimbo wa 2FA wa tarakimu 6.'),
-              }));
-              focusAndShakeField('admin-2fa-code');
-              return;
-            }
-            if (!admin2faChallengeToken || (admin2faExpiresAt && Date.now() > admin2faExpiresAt)) {
-              setAdmin2faChallengeId(null);
-              setAdmin2faChallengeToken(null);
-              setAdmin2faExpiresAt(null);
-              setAdmin2faCode('');
-              setAdmin2faHint(null);
-              setErrorMsg('Session de vérification 2FA expirée. Veuillez recommencer.');
-              return;
-            }
-            const currentChallengeId = admin2faChallengeId;
-            const currentChallengeToken = admin2faChallengeToken;
-            try {
-              const res = await api.adminVerify2fa(cleanCode, currentChallengeId, currentChallengeToken);
-              setAdmin2faChallengeId(null);
-              setAdmin2faChallengeToken(null);
-              setAdmin2faExpiresAt(null);
-              setAdmin2faCode('');
-              setAdmin2faHint(null);
-              if (res.token && res.user) {
-                onAuthenticated(res.token, res.user, null, false);
-              }
-            } catch (verifyErr) {
-              const msg = verifyErr instanceof Error ? verifyErr.message : 'Vérification 2FA refusée.';
-              if (/expir|annul|recommencer|inactif|active/i.test(msg)) {
-                setAdmin2faChallengeId(null);
-                setAdmin2faChallengeToken(null);
-                setAdmin2faExpiresAt(null);
-                setAdmin2faCode('');
-                setAdmin2faHint(null);
-              }
-              throw verifyErr;
-            }
-          } else {
-            const res = await api.adminLogin(adminEmail, adminPassword, adminPin);
-            if (res.requires2fa) {
-              if (!res.challengeId || !res.challengeToken) {
-                setErrorMsg(tx(lang, 'Réponse 2FA invalide.', 'Eyano ya 2FA ezali malamu te.', 'Invalid 2FA response.', 'Jibu la 2FA si sahihi.'));
-                return;
-              }
-              setAdmin2faChallengeId(res.challengeId);
-              setAdmin2faChallengeToken(res.challengeToken);
-              setAdmin2faExpiresAt(Date.now() + Math.max(60, res.expiresInSec || 300) * 1000);
-              setAdmin2faMaskedEmail(res.maskedEmail || adminEmail);
-              setAdmin2faCode('');
-              setAdmin2faHint(
-                res.message || `Code 2FA à 6 chiffres envoyé à ${res.maskedEmail || 'votre email Fondateur'}.`
-              );
-              setErrorMsg(null);
-            } else if (res.token && res.user) {
-              onAuthenticated(res.token, res.user, null, false);
-            } else {
-              setErrorMsg(res.message || tx(lang, 'Réponse 2FA invalide.', 'Eyano ya 2FA ezali malamu te.', 'Invalid 2FA response.', 'Jibu la 2FA si sahihi.'));
-            }
-          }
-        } catch (err) {
-          setErrorMsg(
-            err instanceof Error
-              ? err.message
-              : tx(lang, 'Accès refusé', 'Bozwi nzela te', 'Access denied', 'Ufikiaji umekataliwa')
-          );
-        } finally {
-          setLoading(false);
-        }
-      });
-    }
   };
 
   const handleSendForgotOtp = async () => {
@@ -1785,34 +1523,6 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
         );
       } finally {
         setLoading(false);
-      }
-    });
-  };
-
-  const handleForgotAdminSubmit = async () => {
-    setErrorMsg(null);
-    setForgotAdminFeedback(null);
-    if (!forgotAdminEmail.trim()) {
-      const msg = tx(lang, 'Veuillez entrer votre Email Admin du Fondateur.', 'Koma Email Admin ya Fondateur.', 'Please enter your Founder Admin Email.', 'Tafadhali weka Barua pepe ya Msimamizi Mwanzilishi.');
-      setFieldErrors((prev) => ({ ...prev, forgotAdminEmail: msg }));
-      setErrorMsg(msg);
-      focusAndShakeField('forgot-admin-email');
-      return;
-    }
-    setFieldErrors((prev) => ({ ...prev, forgotAdminEmail: '' }));
-    await runLocked('auth-forgot-admin', async () => {
-      setForgotAdminLoading(true);
-      try {
-        const res = await api.adminForgotPassword(forgotAdminEmail.trim());
-        setForgotAdminFeedback(res.message);
-      } catch (err) {
-        setErrorMsg(
-          err instanceof Error
-            ? err.message
-            : tx(lang, 'Erreur lors de la demande.', 'Libunga na bosenga.', 'Error submitting request.', 'Hitilafu wakati wa kuomba.')
-        );
-      } finally {
-        setForgotAdminLoading(false);
       }
     });
   };
@@ -1927,55 +1637,13 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
     );
   }
 
-  // ÉCRAN NOIR D'ACCÈS INTERDIT SUR /admin-nayopro AVANT OUVERTURE FONDATEUR
-  if (mode === 'admin' && !adminFormUnlocked && !initialAdminResetToken) {
-    return (
-      <div className="min-h-screen bg-black text-white flex flex-col items-center justify-center px-6 py-12 text-center space-y-6">
-        <button
-          type="button"
-          onDoubleClick={() => setAdminFormUnlocked(true)}
-          onClick={() => handleSecretLogoTap()}
-          className="w-14 h-14 rounded-2xl border border-white/15 flex items-center justify-center text-white/60 hover:text-white focus:outline-none"
-          aria-label={tx(lang, 'Sécurité NAYOPRO', 'Bokengi NAYOPRO', 'NAYOPRO Security', 'Usalama wa NAYOPRO')}
-        >
-          <ShieldCheck className="w-7 h-7" />
-        </button>
-        <h1 className="font-display font-extrabold text-2xl sm:text-3xl tracking-wider uppercase text-white">
-          {tx(lang, 'ACCÈS INTERDIT - NAYOPRO', 'KOKOTA EPEKISAMI - NAYOPRO', 'ACCESS FORBIDDEN - NAYOPRO', 'UFIKIAJI UMEZUIWA - NAYOPRO')}
-        </h1>
-        <button
-          type="button"
-          onClick={() => {
-            setMode('client');
-            onExitAdminGate?.();
-          }}
-          className="min-h-[46px] px-6 py-2.5 rounded-xl bg-white text-black font-extrabold text-xs uppercase tracking-wide hover:bg-slate-200"
-        >
-          {t.backHomeBtn}
-        </button>
-        <button
-          type="button"
-          onClick={() => setAdminFormUnlocked(true)}
-          className="text-[11px] text-neutral-600 hover:text-neutral-400 pt-4"
-        >
-          {tx(lang, 'Connexion Administrateur Fondateur', 'Kokota ya Mokambi Fondateur', 'Founder Admin Sign In', 'Kuingia kwa Msimamizi Mwanzilishi')}
-        </button>
-      </div>
-    );
-  }
-
   return (
     <div className="min-h-[82vh] flex flex-col items-center justify-center px-4 py-8 bg-[#F5F7FB]">
       <div className={`w-full ${mode === 'client' ? 'max-w-xl' : 'max-w-md'} space-y-5`}>
         <div className="text-center space-y-2">
-          <button
-            type="button"
-            onClick={handleSecretLogoTap}
-            className="inline-flex justify-center focus:outline-none select-none"
-            aria-label="Logo NAYOPRO"
-          >
+          <div className="inline-flex justify-center select-none" aria-label="Logo NAYOPRO">
             <NayoLogo />
-          </button>
+          </div>
           <p className="font-display font-bold text-base text-[#0A2A5E]">
             {tx(lang, 'Bienvenue sur NAYOPRO · Toute la RDC', 'Boyei malamu na NAYOPRO · RDC mobimba', 'Welcome to NAYOPRO · All DRC', 'Karibu NAYOPRO · DRC nzima')}
           </p>
@@ -2071,30 +1739,6 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                 className="text-xs font-extrabold text-[#00C2A8] hover:underline whitespace-nowrap"
               >
                 {tx(lang, 'Créer un compte', 'Fungola compte', 'Create an account', 'Fungua akaunti')}
-              </button>
-            </div>
-          )}
-
-          {mode === 'admin' && (
-            <div className="flex items-center justify-between gap-2">
-              <h1 className="font-display font-extrabold text-lg text-[#0A2A5E] flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-[#00C2A8]" />
-                {initialAdminResetToken
-                  ? tx(lang, 'Nouveau Mot de Passe Administrateur NAYOPRO', 'Mot de Passe ya Sika ya Mokambi NAYOPRO', 'New NAYOPRO Admin Password', 'Nenosiri Jipya la Msimamizi wa NAYOPRO')
-                  : tx(lang, 'COMPTE ADMINISTRATEUR NAYOPRO', 'COMPTE YA MOKAMBI NAYOPRO', 'NAYOPRO ADMINISTRATOR ACCOUNT', 'AKAUNTI YA MSIMAMIZI NAYOPRO')}
-              </h1>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('client');
-                  setErrorMsg(null);
-                  setShowForgotAdmin(false);
-                  setForgotAdminFeedback(null);
-                  onExitAdminGate?.();
-                }}
-                className="text-xs font-bold text-slate-500 hover:text-[#0A2A5E]"
-              >
-                {tx(lang, 'Retour', 'Zonga', 'Back', 'Rudi')}
               </button>
             </div>
           )}
@@ -2834,328 +2478,6 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                     </div>
                   )}
                 </div>
-              </>
-            )}
-
-            {mode === 'admin' && !initialAdminResetToken && (
-              <>
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 font-semibold">
-                  {admin2faEmailActive
-                    ? tx(
-                        lang,
-                        'Accès strictement réservé au Fondateur unique de NAYOPRO (3 clés + 2FA Email).',
-                        'Esika oyo ezali kaka pona Mokeli moko ya NAYOPRO.',
-                        'Access strictly reserved for the sole Founder of NAYOPRO (3 keys + Email 2FA).',
-                        'Ufikiaji maalum kwa Mwanzilishi pekee wa NAYOPRO.'
-                      )
-                    : tx(
-                        lang,
-                        'Accès strictement réservé au Fondateur unique de NAYOPRO (3 clés obligatoires : Email + Mot de passe + PIN).',
-                        'Esika oyo ezali kaka pona Mokeli moko ya NAYOPRO (bafungola 3).',
-                        'Access strictly reserved for the sole Founder of NAYOPRO (3 required keys: Email + Password + PIN).',
-                        'Ufikiaji maalum kwa Mwanzilishi pekee wa NAYOPRO (funguo 3).'
-                      )}
-                </div>
-
-                {admin2faChallengeId ? (
-                  <div className="p-4 rounded-2xl bg-[#071A3E] text-white space-y-3 border border-[#00C2A8]">
-                    <div className="space-y-1">
-                      <p className="text-xs font-extrabold text-[#00C2A8] uppercase">
-                        Double Authentification (2FA) requise
-                      </p>
-                      <p className="text-xs text-slate-200">
-                        Entrez le code à 6 chiffres envoyé à <strong>{admin2faMaskedEmail}</strong> (valide 5 min).
-                      </p>
-                      {admin2faHint && (
-                        <p className="text-[11px] font-bold text-[#FFC107] bg-white/10 rounded-lg px-2.5 py-1.5">
-                          {admin2faHint}
-                        </p>
-                      )}
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-200 mb-1">
-                        Code 2FA à 6 chiffres *
-                      </label>
-                      <input
-                        id="admin-2fa-code"
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={6}
-                        value={admin2faCode}
-                        onChange={(e) => {
-                          setAdmin2faCode(e.target.value.replace(/\D/g, '').slice(0, 6));
-                          if (fieldErrors.admin2faCode) setFieldErrors((prev) => ({ ...prev, admin2faCode: '' }));
-                        }}
-                        placeholder="000000"
-                        autoComplete="one-time-code"
-                        className="w-full rounded-xl border border-white/25 bg-white text-[#071A3E] px-3.5 py-2.5 text-center text-lg font-mono-num font-black tracking-[0.4em]"
-                      />
-                      <FieldErrorText message={fieldErrors.admin2faCode} />
-                    </div>
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <button
-                        type="submit"
-                        disabled={loading || isLocked('auth-submit')}
-                        className="flex-1 min-h-[44px] rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-xs font-black disabled:opacity-60"
-                      >
-                        <BusyLabel
-                          busy={loading || isLocked('auth-submit')}
-                          label="Vérifier et entrer dans mon Bureau"
-                          loadingText="Vérification 2FA..."
-                        />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAdmin2faChallengeId(null);
-                          setAdmin2faChallengeToken(null);
-                          setAdmin2faExpiresAt(null);
-                          setAdmin2faCode('');
-                          setAdmin2faHint(null);
-                          setErrorMsg(null);
-                        }}
-                        className="px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold"
-                      >
-                        Recommencer
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        {tx(lang, 'Email Admin du Fondateur *', 'Email Admin ya Mokeli *', 'Founder Admin Email *', 'Barua pepe ya Admin Mwanzilishi *')}
-                      </label>
-                      <input
-                        id="admin-email"
-                        type="email"
-                        required
-                        value={adminEmail}
-                        onChange={(e) => {
-                          setAdminEmail(e.target.value);
-                          if (fieldErrors.adminEmail) setFieldErrors((prev) => ({ ...prev, adminEmail: '' }));
-                        }}
-                        placeholder={tx(lang, 'Email Fondateur', 'Email ya Mokeli', 'Founder Email', 'Barua pepe ya Mwanzilishi')}
-                        autoComplete="email"
-                        className={fieldErrorClass(Boolean(fieldErrors.adminEmail), 'w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm')}
-                      />
-                      <FieldErrorText message={fieldErrors.adminEmail} />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        {tx(lang, 'Mot de passe Admin *', 'Mot de passe Admin *', 'Admin Password *', 'Neno la siri la Admin *')}
-                      </label>
-                      <div className="relative">
-                        <input
-                          id="admin-password"
-                          type={showAdminPassword ? 'text' : 'password'}
-                          required
-                          value={adminPassword}
-                          onChange={(e) => {
-                            setAdminPassword(e.target.value);
-                            if (fieldErrors.adminPassword) setFieldErrors((prev) => ({ ...prev, adminPassword: '' }));
-                          }}
-                          placeholder={tx(lang, 'Mot de passe Admin', 'Mot de passe Admin', 'Admin Password', 'Neno la siri la Admin')}
-                          autoComplete="current-password"
-                          className={fieldErrorClass(Boolean(fieldErrors.adminPassword), 'w-full rounded-xl border border-slate-300 pl-3.5 pr-11 py-2.5 text-sm')}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowAdminPassword((v) => !v)}
-                          aria-label={
-                            showAdminPassword
-                              ? tx(lang, 'Masquer le mot de passe', 'Bomba mot de passe', 'Hide password', 'Ficha neno la siri')
-                              : tx(lang, 'Voir le mot de passe', 'Tala mot de passe', 'Show password', 'Onyesha neno la siri')
-                          }
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-[#0A2A5E]"
-                        >
-                          {showAdminPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
-                      </div>
-                      <FieldErrorText message={fieldErrors.adminPassword} />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        {tx(lang, 'Code PIN (4 chiffres) *', 'Code PIN (4 chiffres) *', 'PIN Code (4 digits) *', 'Nambari ya PIN (tarakimu 4) *')}
-                      </label>
-                      <div className="relative">
-                        <input
-                          id="admin-pin"
-                          type={showAdminPin ? 'text' : 'password'}
-                          inputMode="numeric"
-                          required
-                          maxLength={4}
-                          minLength={4}
-                          value={adminPin}
-                          onChange={(e) => {
-                            setAdminPin(e.target.value.replace(/\D/g, '').slice(0, 4));
-                            if (fieldErrors.adminPin) setFieldErrors((prev) => ({ ...prev, adminPin: '' }));
-                          }}
-                          placeholder={tx(lang, '4 chiffres', '4 chiffres', '4 digits', 'Tarakimu 4')}
-                          autoComplete="one-time-code"
-                          className={fieldErrorClass(Boolean(fieldErrors.adminPin), 'w-full rounded-xl border border-slate-300 pl-3.5 pr-11 py-2.5 text-sm font-mono-num tracking-widest')}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowAdminPin((v) => !v)}
-                          aria-label={
-                            showAdminPin
-                              ? tx(lang, 'Masquer le PIN', 'Bomba PIN', 'Hide PIN', 'Ficha PIN')
-                              : tx(lang, 'Voir le PIN', 'Tala PIN', 'Show PIN', 'Onyesha PIN')
-                          }
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-[#0A2A5E]"
-                        >
-                          {showAdminPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
-                      </div>
-                      <FieldErrorText message={fieldErrors.adminPin} />
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={loading || isLocked('auth-submit')}
-                      className="w-full min-h-[46px] rounded-xl bg-[#0A2A5E] text-white text-sm font-extrabold hover:bg-[#0D3678] transition-colors disabled:opacity-60"
-                    >
-                      <BusyLabel
-                        busy={loading || isLocked('auth-submit')}
-                        label={tx(lang, 'Entrer dans mon Bureau', 'Kota na Bureau na ngai', 'Enter my Office', 'Ingia Ofisini kwangu')}
-                        loadingText={tx(lang, 'Vérification 2FA...', 'Ezali kotala 2FA...', 'Checking 2FA...', 'Inakagua 2FA...')}
-                      />
-                    </button>
-                  </>
-                )}
-                <div className="text-center space-y-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowForgotAdmin((v) => !v);
-                      setForgotAdminEmail(adminEmail);
-                      setForgotAdminFeedback(null);
-                      setErrorMsg(null);
-                    }}
-                    className="text-xs font-semibold text-[#0A2A5E] underline"
-                  >
-                    {tx(lang, 'Mot de passe oublié ?', 'Obosani mot de passe ?', 'Forgot password?', 'Umesahau neno la siri?')}
-                  </button>
-                  {showForgotAdmin && (
-                    <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-left space-y-2.5">
-                      <label className="block text-xs font-bold text-[#0A2A5E]">
-                        {tx(
-                          lang,
-                          'Écrivez votre Email Admin pour recevoir un lien :',
-                          'Koma Email Admin na yo pona kozwa lien :',
-                          'Enter your Admin Email to receive a reset link:',
-                          'Andika Barua pepe yako ya Admin kupokea kiungo:'
-                        )}
-                      </label>
-                      <input
-                        id="forgot-admin-email"
-                        type="email"
-                        value={forgotAdminEmail}
-                        onChange={(e) => {
-                          setForgotAdminEmail(e.target.value);
-                          if (fieldErrors.forgotAdminEmail) setFieldErrors((prev) => ({ ...prev, forgotAdminEmail: '' }));
-                        }}
-                        placeholder={tx(lang, 'Votre Email Admin du Fondateur', 'Email Admin ya Mokeli', 'Your Founder Admin Email', 'Barua pepe yako ya Admin Mwanzilishi')}
-                        className={fieldErrorClass(Boolean(fieldErrors.forgotAdminEmail), 'w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm')}
-                      />
-                      <FieldErrorText message={fieldErrors.forgotAdminEmail} />
-                      <button
-                        type="button"
-                        disabled={forgotAdminLoading || isLocked('auth-forgot-admin')}
-                        onClick={() => void handleForgotAdminSubmit()}
-                        className="w-full min-h-[40px] rounded-xl bg-[#00C2A8] text-[#0A2A5E] text-xs font-extrabold hover:bg-[#00d4b7] disabled:opacity-60"
-                      >
-                        <BusyLabel
-                          busy={forgotAdminLoading || isLocked('auth-forgot-admin')}
-                          label={tx(lang, 'Recevoir le lien par Email', 'Zwa lien na Email', 'Receive link by Email', 'Pokea kiungo kwa Barua pepe')}
-                          loadingText={tx(lang, 'Envoi en cours...', 'Ezali kotinda...', 'Sending...', 'Inatuma...')}
-                        />
-                      </button>
-                      {forgotAdminFeedback && (
-                        <p className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-950">
-                          {forgotAdminFeedback}
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </>
-            )}
-
-            {mode === 'admin' && initialAdminResetToken && (
-              <>
-                <div className="p-3 rounded-xl bg-[#00C2A8]/15 border border-[#00C2A8]/30 text-xs text-[#0A2A5E] font-semibold">
-                  {tx(
-                    lang,
-                    'Choisissez votre nouveau mot de passe Admin Fondateur (minimum 8 caractères).',
-                    'Pona mot de passe ya sika ya Admin Mokeli (ata makomi 8).',
-                    'Choose your new Founder Admin password (minimum 8 characters).',
-                    'Chagua neno la siri jipya la Admin Mwanzilishi (angalau herufi 8).'
-                  )}
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {tx(lang, 'Nouveau mot de passe *', 'Mot de passe ya sika *', 'New password *', 'Neno jipya la siri *')}
-                  </label>
-                  <div className="relative">
-                    <input
-                      id="admin-reset-pw"
-                      type={showResetPassword ? 'text' : 'password'}
-                      required
-                      minLength={8}
-                      value={resetNewPassword}
-                      onChange={(e) => {
-                        setResetNewPassword(e.target.value);
-                        if (fieldErrors.adminResetPw) setFieldErrors((prev) => ({ ...prev, adminResetPw: '' }));
-                      }}
-                      placeholder={tx(lang, 'Minimum 8 caractères', 'Ata makomi 8', 'Minimum 8 characters', 'Angalau herufi 8')}
-                      className={fieldErrorClass(Boolean(fieldErrors.adminResetPw), 'w-full rounded-xl border border-slate-300 pl-3.5 pr-11 py-2.5 text-sm')}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowResetPassword((v) => !v)}
-                      aria-label={
-                        showResetPassword
-                          ? tx(lang, 'Masquer le mot de passe', 'Bomba mot de passe', 'Hide password', 'Ficha neno la siri')
-                          : tx(lang, 'Voir le mot de passe', 'Tala mot de passe', 'Show password', 'Onyesha neno la siri')
-                      }
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-[#0A2A5E]"
-                    >
-                      {showResetPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                  <FieldErrorText message={fieldErrors.adminResetPw} />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {tx(lang, 'Confirmer le mot de passe *', 'Ndima mot de passe *', 'Confirm password *', 'Thibitisha neno la siri *')}
-                  </label>
-                  <input
-                    id="admin-reset-confirm"
-                    type={showResetPassword ? 'text' : 'password'}
-                    required
-                    minLength={8}
-                    value={resetConfirmPassword}
-                    onChange={(e) => {
-                      setResetConfirmPassword(e.target.value);
-                      if (fieldErrors.adminResetConfirm) setFieldErrors((prev) => ({ ...prev, adminResetConfirm: '' }));
-                    }}
-                    placeholder={tx(lang, 'Répétez le mot de passe', 'Zongela mot de passe', 'Repeat password', 'Rudia neno la siri')}
-                    className={fieldErrorClass(Boolean(fieldErrors.adminResetConfirm), 'w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm')}
-                  />
-                  <FieldErrorText message={fieldErrors.adminResetConfirm} />
-                </div>
-                <button
-                  type="submit"
-                  disabled={loading || isLocked('auth-submit')}
-                  className="w-full min-h-[46px] rounded-xl bg-[#00C2A8] text-[#0A2A5E] text-sm font-extrabold disabled:opacity-60"
-                >
-                  <BusyLabel
-                    busy={loading || isLocked('auth-submit')}
-                    label={tx(lang, 'Enregistrer et Entrer dans mon Bureau', 'Bomba mpe Kota na Bureau na ngai', 'Save and Enter my Office', 'Hifadhi na Ingia Ofisini')}
-                    loadingText={tx(lang, 'Enregistrement...', 'Ezali kobomba...', 'Saving...', 'Inahifadhi...')}
-                  />
-                </button>
               </>
             )}
           </form>

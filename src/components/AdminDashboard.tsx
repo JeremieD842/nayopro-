@@ -537,6 +537,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const tr = ADMIN_I18N[lang] || ADMIN_I18N.fr;
   const { isLocked, runLocked } = useActionLock();
   const [data, setData] = useState<AdminOverviewResponse | null>(null);
+  const [serverVerifiedAdmin, setServerVerifiedAdmin] = useState(false);
   const [menu, setMenu] = useState<AdminMenu>('dashboard');
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -1016,9 +1017,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [secCPartnerWhatsapp, setSecCPartnerWhatsapp] = useState('');
   const [savingSecCPartner, setSavingSecCPartner] = useState(false);
   const [credCurrentPass, setCredCurrentPass] = useState('');
-  const [credNewEmail, setCredNewEmail] = useState('');
+  const [credNewWhatsapp, setCredNewWhatsapp] = useState('');
   const [credNewPass, setCredNewPass] = useState('');
-  const [credNewPin, setCredNewPin] = useState('');
   const [savingCreds, setSavingCreds] = useState(false);
 
   // Sauvegarde & Import/Export Données
@@ -1147,6 +1147,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       silent ? Promise.resolve(null) : fetchBlockedCountriesOnline().catch(() => null),
     ])
       .then(([res, repRes, vStats, [fsBroadcasts, srvBroadcasts], appCfg, fsBanners, fsPartners, fsPricingRates, fsPayNumbers, fsPubZonePricing, fsGlobalMsg, fsBlockedCountries]) => {
+        setServerVerifiedAdmin(true);
+        setErrorMsg(null);
         setData(res);
         if (vStats) setVisitorStats(vStats);
         if (fsBanners) setBannersList(fsBanners);
@@ -1223,8 +1225,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             setEurRateInput(String(res.exchangeRates.eurToCdf));
           }
         }
-        if (res.adminEmail && !credNewEmail) {
-          setCredNewEmail(res.adminEmail);
+        if (res.adminPhone && !credNewWhatsapp) {
+          setCredNewWhatsapp(res.adminPhone);
         }
         if (convModalIdRef.current) {
           setConversationModal(res.conversations.find((c) => c.id === convModalIdRef.current) || null);
@@ -1238,6 +1240,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         void loadFirestoreAdminData(false);
       })
       .catch((err) => {
+        const status = (err as { status?: number })?.status;
+        if (status === 401 || status === 403) {
+          setServerVerifiedAdmin(false);
+          setData(null);
+          onLogout();
+          return;
+        }
         if (!silent) {
           setErrorMsg(err instanceof Error ? err.message : 'Erreur chargement Administrateur.');
         }
@@ -3491,28 +3500,38 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleSaveCredentialsSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!credCurrentPass) {
-      setActionNotice(tx(lang, 'Entrez le mot de passe actuel pour modifier les identifiants Fondateur.', 'Koma mot de passe ya sikoyo mpo na kobongola identifiants ya Fondateur.', 'Enter current password to update Founder credentials.', 'Weka nenosiri la sasa kubadilisha.'));
+      setActionNotice('Entrez le mot de passe actuel pour modifier les identifiants Fondateur.');
       return;
     }
-    if (credNewPin && (!/^\d{4}$/.test(credNewPin) || credNewPin === (credNewPass || credCurrentPass))) {
-      setActionNotice(tx(lang, 'Le Code PIN doit contenir 4 chiffres et être différent du mot de passe.', 'Code PIN esengeli ezala na ba chiffres 4 mpe ekesana na mot de passe.', 'PIN code must be 4 digits and different from the password.', 'PIN lazima iwe tarakimu 4 na tofauti na nenosiri.'));
+    const cleanWhatsapp = credNewWhatsapp.trim();
+    if (cleanWhatsapp && cleanWhatsapp.replace(/\D/g, '').length < 8) {
+      setActionNotice('Numéro WhatsApp du Fondateur invalide (minimum 8 chiffres).');
+      return;
+    }
+    if (
+      credNewPass &&
+      (credNewPass.length < 12 ||
+        !/[a-z]/.test(credNewPass) ||
+        !/[A-Z]/.test(credNewPass) ||
+        !/\d/.test(credNewPass) ||
+        !/[^A-Za-z0-9]/.test(credNewPass))
+    ) {
+      setActionNotice('Le nouveau mot de passe Admin doit contenir au moins 12 caractères (majuscule, minuscule, chiffre et caractère spécial).');
       return;
     }
     setSavingCreds(true);
     try {
       const res = await api.adminUpdateCredentials({
         currentPassword: credCurrentPass,
-        newEmail: credNewEmail.trim() || undefined,
+        newWhatsapp: cleanWhatsapp || undefined,
         newPassword: credNewPass || undefined,
-        newPin: credNewPin || undefined,
       });
       setActionNotice(res.message);
       setCredCurrentPass('');
       setCredNewPass('');
-      setCredNewPin('');
       loadOverview();
     } catch (err) {
-      setActionNotice(err instanceof Error ? err.message : tx(lang, 'Erreur mise à jour identifiants.', 'Libunga na kobongola identifiants.', 'Error updating credentials.', 'Hitilafu ya kusasisha vitambulisho.'));
+      setActionNotice(err instanceof Error ? err.message : 'Erreur mise à jour identifiants.');
     } finally {
       setSavingCreds(false);
     }
@@ -5104,19 +5123,35 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
     });
   }, [data?.billboardAds, firestoreBillboardAds]);
 
-  if (loading && !data) {
+  if (loading && (!serverVerifiedAdmin || !data)) {
     return (
       <div className="max-w-7xl mx-auto px-4 py-10 text-sm text-slate-500">
-        {tx(lang, 'Chargement du COMPTE ADMINISTRATEUR NAYOPRO...', 'Ezali kofungola COMPTE ADMINISTRATEUR NAYOPRO...', 'Loading NAYOPRO ADMIN ACCOUNT...', 'Inapakia Akaunti ya Msimamizi...')}
+        Vérification serveur sécurisée du COMPTE ADMINISTRATEUR NAYOPRO...
       </div>
     );
   }
 
-  if (errorMsg || !data) {
+  if (!serverVerifiedAdmin || errorMsg || !data) {
     return (
-      <div className="max-w-3xl mx-auto px-4 py-10">
-        <div className="p-5 rounded-2xl bg-red-50 text-red-700 text-sm font-semibold">
-          {errorMsg || tx(lang, 'Accès refusé.', 'Nzela epekisami.', 'Access denied.', 'Ufikiaji umekataliwa.')}
+      <div className="max-w-3xl mx-auto px-4 py-10 space-y-4">
+        <div className="p-5 rounded-2xl bg-red-50 border border-red-200 text-red-800 text-sm font-semibold space-y-3">
+          <p>{errorMsg || 'Vérification serveur Administrateur requise.'}</p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => loadOverview(false)}
+              className="px-4 py-2 rounded-xl bg-[#071A3E] text-white text-xs font-extrabold hover:bg-[#0D3678]"
+            >
+              Réessayer
+            </button>
+            <button
+              type="button"
+              onClick={onLogout}
+              className="px-4 py-2 rounded-xl bg-white border border-red-300 text-red-700 text-xs font-extrabold hover:bg-red-100"
+            >
+              Déconnexion
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -13161,25 +13196,14 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
             <div>
               <h3 className="font-display font-bold text-base text-[#071A3E] flex items-center gap-2">
                 <KeyRound className="w-5 h-5 text-[#00C2A8]" />
-                {tx(
-                  lang,
-                  'Identifiants Fondateur (Connexion 3 Étapes : Email + Mot de passe + Code PIN)',
-                  'Bakode ya Mokonzi (Kokota na Bitape 3 : Email + Mot de passe + Code PIN)',
-                  'Founder Credentials (3-Step Login: Email + Password + PIN Code)',
-                  'Nyaraka za Mwanzilishi (Hatua 3: Barua pepe + Nenosiri + PIN)'
-                )}
+                Identifiants Fondateur (Numéro WhatsApp du Fondateur + Mot de passe Admin fort)
               </h3>
               <p className="text-slate-500 mt-0.5">
-                {tx(lang, 'Email actuel :', 'Email ya sikoyo :', 'Current email:', 'Barua pepe ya sasa:')}{' '}
+                Numéro WhatsApp Fondateur actuel :{' '}
                 <strong className="font-mono-num text-[#071A3E]">
-                  {data.adminEmail || tx(lang, 'Configuré', 'Ebongisami', 'Configured', 'Imewekwa')}
+                  {data.adminPhone || 'Configuré'}
                 </strong>{' '}
-                · PIN :{' '}
-                <strong>
-                  {data.pinConfigured
-                    ? tx(lang, 'Configuré ✓', 'Ebongisami ✓', 'Configured ✓', 'Imewekwa ✓')
-                    : tx(lang, 'À configurer', 'Ya kobongisa', 'Not set', 'Haijawekwa')}
-                </strong>
+                · Session sécurisée : expiration après 1h d&apos;inactivité
               </p>
             </div>
             <button
@@ -13187,42 +13211,31 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
               disabled={savingCreds}
               className="px-4 py-2 rounded-xl bg-[#071A3E] text-[#FFC107] font-extrabold whitespace-nowrap"
             >
-              {savingCreds
-                ? tx(lang, 'Mise à jour...', 'Ezali kobongwana...', 'Updating...', 'Inasasisha...')
-                : tx(lang, 'Mettre à jour mes Identifiants', 'Bongola bakode na ngai', 'Update My Credentials', 'Sasisha Nyaraka Zangu')}
+              {savingCreds ? 'Mise à jour...' : 'Mettre à jour mes Identifiants'}
             </button>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <input
               type="password"
               required
               value={credCurrentPass}
               onChange={(e) => setCredCurrentPass(e.target.value)}
-              placeholder={tx(lang, 'Mot de passe actuel *', 'Mot de passe ya sikoyo *', 'Current password *', 'Nenosiri la sasa *')}
+              placeholder="Mot de passe actuel *"
               className="rounded-xl border border-slate-300 px-3 py-2"
             />
             <input
-              type="email"
-              value={credNewEmail}
-              onChange={(e) => setCredNewEmail(e.target.value)}
-              placeholder={tx(lang, 'Nouvel Email Admin', 'Email ya Admin ya sika', 'New Admin Email', 'Barua pepe mpya')}
-              className="rounded-xl border border-slate-300 px-3 py-2"
+              type="tel"
+              value={credNewWhatsapp}
+              onChange={(e) => setCredNewWhatsapp(e.target.value)}
+              placeholder="Nouveau Numéro WhatsApp Fondateur"
+              className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
             />
             <input
               type="password"
               value={credNewPass}
               onChange={(e) => setCredNewPass(e.target.value)}
-              placeholder={tx(lang, 'Nouveau Mot de passe (optionnel)', 'Mot de passe ya sika (soki olingi)', 'New Password (optional)', 'Nenosiri jipya (hiari)')}
+              placeholder="Nouveau Mot de passe fort (12+ car., maj, min, chiffre, symbole)"
               className="rounded-xl border border-slate-300 px-3 py-2"
-            />
-            <input
-              type="password"
-              inputMode="numeric"
-              maxLength={4}
-              value={credNewPin}
-              onChange={(e) => setCredNewPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-              placeholder={tx(lang, 'Nouveau PIN 4 chiffres', 'PIN ya sika 4 chiffres', 'New 4-digit PIN', 'PIN mpya tarakimu 4')}
-              className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num tracking-widest"
             />
           </div>
         </form>

@@ -100,10 +100,19 @@ export interface MatriculeCounters {
 
 export type MatriculePrefix = keyof MatriculeCounters;
 
+export interface AdminIpSecurityRecord {
+  failures: number;
+  lockedUntil: number;
+  bannedUntil: number;
+  updatedAt: number;
+}
+
 export interface DatabaseState {
   adminCredentialHash: string | null;
   adminPinHash: string | null;
   adminEmailOverride: string | null;
+  adminPhoneOverride?: string | null;
+  adminIpSecurity?: Record<string, AdminIpSecurityRecord>;
   blockedPhones: string[];
   blockedAttempts: BlockedAttemptRecord[];
   paymentNumbers?: PaymentNumberEntry[];
@@ -868,12 +877,28 @@ export function getEffectiveFounderEmail(targetDb?: Partial<DatabaseState>): str
   return FOUNDER_ADMIN_EMAIL;
 }
 
+export function getEffectiveFounderPhone(targetDb?: Partial<DatabaseState>): string {
+  const envPhone = process.env.ADMIN_PHONE?.trim();
+  if (envPhone && envPhone.replace(/[^\d]/g, '').length >= 8) {
+    return envPhone;
+  }
+  const override = targetDb?.adminPhoneOverride?.trim();
+  if (override && override.replace(/[^\d]/g, '').length >= 8) {
+    return override;
+  }
+  return ADMIN_SUPPORT_PHONE;
+}
+
 function getEnvAdminPass(): string | null {
   const raw = process.env.ADMIN_PASSCODE?.trim();
   return raw && raw.length > 0 ? raw : null;
 }
 
-function buildAdminUsers(adminHash: string, founderEmail = FOUNDER_ADMIN_EMAIL): StoredUser[] {
+function buildAdminUsers(
+  adminHash: string,
+  founderEmail = FOUNDER_ADMIN_EMAIL,
+  founderPhone = ADMIN_SUPPORT_PHONE
+): StoredUser[] {
   const now = new Date().toISOString();
   return [
     {
@@ -881,7 +906,7 @@ function buildAdminUsers(adminHash: string, founderEmail = FOUNDER_ADMIN_EMAIL):
       role: 'ADMIN',
       name: BRAND_INFO.founder,
       email: founderEmail,
-      phone: ADMIN_SUPPORT_PHONE,
+      phone: founderPhone,
       province: 'Kinshasa',
       commune: 'Gombe',
       suspended: false,
@@ -954,6 +979,8 @@ function createInitialState(): DatabaseState {
     adminCredentialHash: adminHash,
     adminPinHash: initialPinHash,
     adminEmailOverride: null,
+    adminPhoneOverride: null,
+    adminIpSecurity: {},
     blockedPhones: [],
     blockedAttempts: [],
     paymentNumbers: structuredClone(INITIAL_SUBSCRIPTION_CONFIG.paymentNumbers),
@@ -1031,6 +1058,7 @@ const DB_BACKUP_PATH = path.join(DATA_DIR, 'nayopro-db.backup.json');
 function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
   const initial = createInitialState();
   const effectiveFounderEmail = getEffectiveFounderEmail(parsed);
+  const effectiveFounderPhone = getEffectiveFounderPhone(parsed);
   const envPassOverride = getEnvAdminPass();
   const hasExistingAdminHash =
     typeof parsed.adminCredentialHash === 'string' && parsed.adminCredentialHash.includes(':');
@@ -1056,7 +1084,7 @@ function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
   );
   let missingAdmin = loadedUsers.length !== rawLoadedUsers.length;
 
-  for (const template of buildAdminUsers(syncedAdminHash || '', effectiveFounderEmail)) {
+  for (const template of buildAdminUsers(syncedAdminHash || '', effectiveFounderEmail, effectiveFounderPhone)) {
     const idx = loadedUsers.findIndex(
       (u) => u.email.toLowerCase() === template.email.toLowerCase() || u.id === template.id
     );
@@ -1067,12 +1095,14 @@ function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
       needsAdminSync ||
       loadedUsers[idx].role !== 'ADMIN' ||
       loadedUsers[idx].suspended ||
-      loadedUsers[idx].email.toLowerCase() !== template.email.toLowerCase()
+      loadedUsers[idx].email.toLowerCase() !== template.email.toLowerCase() ||
+      loadedUsers[idx].phone !== effectiveFounderPhone
     ) {
       loadedUsers[idx] = {
         ...loadedUsers[idx],
         role: 'ADMIN',
         email: template.email,
+        phone: effectiveFounderPhone,
         suspended: false,
         passwordHash: syncedAdminHash ?? loadedUsers[idx].passwordHash ?? '',
       };
@@ -1125,6 +1155,9 @@ function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
     adminCredentialHash: syncedAdminHash,
     adminPinHash: syncedAdminPinHash,
     adminEmailOverride: parsed.adminEmailOverride ?? null,
+    adminPhoneOverride: parsed.adminPhoneOverride ?? null,
+    adminIpSecurity:
+      parsed.adminIpSecurity && typeof parsed.adminIpSecurity === 'object' ? parsed.adminIpSecurity : {},
     blockedPhones: Array.isArray(parsed.blockedPhones) ? parsed.blockedPhones : [],
     blockedAttempts: Array.isArray(parsed.blockedAttempts) ? parsed.blockedAttempts : [],
     paymentNumbers: Array.isArray(parsed.paymentNumbers) && parsed.paymentNumbers.length > 0
@@ -1965,11 +1998,13 @@ export function computeSecurityAlerts(): AdminSecurityAlerts {
 
 export function ensureAdminAccount(): StoredUser {
   const effectiveEmail = getEffectiveFounderEmail(db);
+  const effectivePhone = getEffectiveFounderPhone(db);
   let admin = db.users.find((u) => u.role === 'ADMIN' && u.email.trim().toLowerCase() === effectiveEmail);
   if (!admin) {
     admin = db.users.find((u) => u.role === 'ADMIN');
     if (admin) {
       admin.email = effectiveEmail;
+      admin.phone = effectivePhone;
       admin.suspended = false;
       saveDatabase();
       return admin;
@@ -1979,7 +2014,7 @@ export function ensureAdminAccount(): StoredUser {
       role: 'ADMIN',
       name: BRAND_INFO.founder,
       email: effectiveEmail,
-      phone: ADMIN_SUPPORT_PHONE,
+      phone: effectivePhone,
       province: 'Kinshasa',
       commune: 'Gombe',
       suspended: false,
@@ -1997,8 +2032,8 @@ export function ensureAdminAccount(): StoredUser {
       admin.suspended = false;
       dirty = true;
     }
-    if (admin.phone !== ADMIN_SUPPORT_PHONE) {
-      admin.phone = ADMIN_SUPPORT_PHONE;
+    if (admin.phone !== effectivePhone) {
+      admin.phone = effectivePhone;
       dirty = true;
     }
     if (dirty) saveDatabase();

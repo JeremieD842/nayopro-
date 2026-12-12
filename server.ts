@@ -20,6 +20,7 @@ import {
   generateNextMatricule,
   getDb,
   getEffectiveFounderEmail,
+  getEffectiveFounderPhone,
   getMachineryExpiryAlerts,
   getPartnerExpiryAlerts,
   hashPassword,
@@ -37,10 +38,12 @@ import {
   saveDatabase,
   timingSafeEqualSecret,
   verifyPassword,
+  type AdminIpSecurityRecord,
   type DatabaseState,
   type MatriculePrefix,
   type StoredUser,
 } from './server/store.ts';
+import { ADMIN_SECRET_PATH_SHA256 } from './src/lib/security.ts';
 import type {
   AccountCategory,
   AdComment,
@@ -235,9 +238,50 @@ const PORT = Number(process.env.PORT) || 3000;
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const TOKEN_TTL_MS = 1000 * 60 * 60 * 12; // 12 heures
 
-const ADMIN_IDLE_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes d'inactivité Admin
+const ADMIN_IDLE_TIMEOUT_MS = 60 * 60 * 1000; // 1 heure d'inactivité Admin
 const CLIENT_PREVIEW_TTL_MS = 60 * 60 * 1000; // 1 heure d'aperçu Client isolé
 const adminSessionActivity = new Map<string, number>();
+
+function sleepMs(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function normalizeFounderPhone(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const rawDigits = trimmed.replace(/[^\d]/g, '');
+  if (rawDigits.startsWith('00') && !rawDigits.startsWith('00243')) {
+    return rawDigits.slice(2);
+  }
+  return normalizeKinshasaPhone(trimmed);
+}
+
+function isStrongAdminPassword(password: string): boolean {
+  return (
+    password.length >= 12 &&
+    /[A-Z]/.test(password) &&
+    /[a-z]/.test(password) &&
+    /\d/.test(password) &&
+    /[^A-Za-z0-9]/.test(password)
+  );
+}
+
+function isSecretAdminRequestPath(reqPath: string): boolean {
+  const raw = String(reqPath || '').trim();
+  if (!raw) return false;
+  const trimmed = raw.replace(/\/+$/, '').toLowerCase();
+  if (!trimmed || trimmed === '/') return false;
+  const normalized = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  const envSecretRaw = process.env.ADMIN_SECRET_PATH?.trim().replace(/\/+$/, '').toLowerCase();
+  if (envSecretRaw && envSecretRaw.length >= 16) {
+    const envSecret = envSecretRaw.startsWith('/') ? envSecretRaw : `/${envSecretRaw}`;
+    return timingSafeEqualSecret(normalized, envSecret);
+  }
+  const digest = crypto.createHash('sha256').update(normalized).digest('hex');
+  return timingSafeEqualSecret(digest, ADMIN_SECRET_PATH_SHA256);
+}
 
 interface ClientPreviewSandboxRecord {
   jti: string;
@@ -615,7 +659,7 @@ function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunctio
     const lastActivity = payload.jti ? adminSessionActivity.get(payload.jti) : undefined;
     if (!lastActivity || Date.now() - lastActivity > ADMIN_IDLE_TIMEOUT_MS) {
       if (payload.jti) adminSessionActivity.delete(payload.jti);
-      res.status(401).json({ error: 'Session administrateur expirée après 15 min d’inactivité.' });
+      res.status(401).json({ error: "Session administrateur expirée après 1 heure d'inactivité." });
       return;
     }
     adminSessionActivity.set(payload.jti!, Date.now());
@@ -642,9 +686,21 @@ function requireRole(...roles: UserRole[]) {
         return;
       }
       const db = getDb();
-      const effectiveEmail = getEffectiveFounderEmail(db);
-      const adminUser = db.users.find((u) => u.id === req.authUser!.id && u.role === 'ADMIN' && !u.suspended);
-      if (!adminUser || adminUser.email.trim().toLowerCase() !== effectiveEmail) {
+      const ip = getClientIp(req);
+      const ipSec = db.adminIpSecurity?.[ip];
+      if (ipSec && ipSec.bannedUntil > Date.now()) {
+        res.status(403).json({ error: 'Accès bloqué pour cette adresse IP.' });
+        return;
+      }
+      const expectedFounderPhone = normalizeFounderPhone(getEffectiveFounderPhone(db));
+      const adminUser = db.users.find(
+        (u) => u.id === req.authUser!.id && u.id === 'usr-admin-owner' && u.role === 'ADMIN' && !u.suspended
+      );
+      if (
+        !adminUser ||
+        !expectedFounderPhone ||
+        normalizeFounderPhone(adminUser.phone) !== expectedFounderPhone
+      ) {
         res.status(403).json({ error: 'Accès réservé uniquement au Fondateur NAYOpro.' });
         return;
       }
@@ -707,6 +763,10 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(self)');
+    if (isSecretAdminRequestPath(req.path)) {
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    }
     next();
   });
 
@@ -1316,22 +1376,52 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
   // ========================
   // AUTHENTICATION & SECURITY
   // ========================
-  function isAdmin2faEmailEnabled(): boolean {
-    const resendKey = process.env.RESEND_API_KEY?.trim();
-    const explicitDisable = process.env.ADMIN_2FA_ENABLED?.trim().toLowerCase() === 'false';
-    return Boolean(resendKey) && !explicitDisable;
+  const ADMIN_LOCKOUT_30M_FAILURES = 3;
+  const ADMIN_LOCKOUT_30M_MS = 30 * 60 * 1000;
+  const ADMIN_IP_BAN_5_FAILURES = 5;
+  const ADMIN_IP_BAN_24H_MS = 24 * 60 * 60 * 1000;
+  const ADMIN_LOGIN_MIN_DELAY_MS = 2000;
+
+  function pruneAndGetAdminIpSecurity(state: DatabaseState, ip: string, now: number): AdminIpSecurityRecord | null {
+    if (!state.adminIpSecurity || typeof state.adminIpSecurity !== 'object') {
+      state.adminIpSecurity = {};
+    }
+    for (const [k, rec] of Object.entries(state.adminIpSecurity)) {
+      if (
+        !rec ||
+        (rec.bannedUntil <= now && rec.lockedUntil <= now && now - rec.updatedAt > ADMIN_IP_BAN_24H_MS)
+      ) {
+        delete state.adminIpSecurity[k];
+      }
+    }
+    return state.adminIpSecurity[ip] || null;
   }
 
-  app.get('/api/auth/admin-status', (_req, res) => {
-    const db = getDb();
-    const envConfigured = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0);
-    const pinConfigured = Boolean((process.env.ADMIN_PIN && /^\d{4}$/.test(process.env.ADMIN_PIN.trim())) || db.adminPinHash);
-    res.json({
-      configured: envConfigured || Boolean(db.adminCredentialHash),
-      envOverride: envConfigured,
-      pinConfigured,
-      twoFactorEmailActive: isAdmin2faEmailEnabled(),
-    });
+  app.get('/api/auth/admin-status', (req, res) => {
+    try {
+      const db = getDb();
+      const ip = getClientIp(req);
+      const now = Date.now();
+      const envConfigured = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0);
+      const sec = pruneAndGetAdminIpSecurity(db, ip, now);
+      let blockedTier: '30m' | '24h' | undefined;
+      let retryUntil: number | undefined;
+      if (sec && sec.bannedUntil > now) {
+        blockedTier = '24h';
+        retryUntil = sec.bannedUntil;
+      } else if (sec && sec.lockedUntil > now) {
+        blockedTier = '30m';
+        retryUntil = sec.lockedUntil;
+      }
+      res.json({
+        configured: envConfigured || Boolean(db.adminCredentialHash),
+        envOverride: envConfigured,
+        ...(blockedTier ? { blockedTier, retryUntil } : {}),
+      });
+    } catch (err) {
+      console.error('admin-status error:', err);
+      res.status(500).json({ error: 'Erreur vérification statut administrateur.' });
+    }
   });
 
   app.post('/api/auth/logout', (req, res) => {
@@ -2446,631 +2536,341 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
     res.json({ token, user: sanitizeUser(user), provider });
   });
 
-  // Configuration initiale sécurisée des accès Admin (verrouillée dès que définie ou si ADMIN_PASSCODE est configuré)
-  app.post('/api/auth/admin-claim', (req, res) => {
-    const ip = getClientIp(req);
-    const rateKey = `admin-claim:${ip}`;
-    const limit = checkAuthRateLimit(rateKey);
-    if (!limit.allowed) {
-      res.setHeader('Retry-After', String(limit.retryAfterSec));
-      res.status(429).json({ error: 'Trop de tentatives. Réessayez plus tard.' });
-      return;
-    }
-
-    const db = getDb();
-    const envPass = process.env.ADMIN_PASSCODE?.trim();
-    if (envPass || db.adminCredentialHash) {
-      recordAuthFailure(rateKey);
-      res.status(403).json({ error: 'Le compte Administrateur est déjà configuré. Utilisez la connexion Admin.' });
-      return;
-    }
-
-    const expectedClaimToken = process.env.ADMIN_CLAIM_TOKEN?.trim();
-    const providedClaimToken = sanitizeText(req.body?.claimToken, 200);
-    if (process.env.NODE_ENV === 'production' && !expectedClaimToken) {
-      res.status(403).json({
-        error: 'Initialisation Admin verrouillée en production. Configurez ADMIN_PASSCODE ou ADMIN_CLAIM_TOKEN dans Secrets.',
-      });
-      return;
-    }
-    if (expectedClaimToken && (!providedClaimToken || !timingSafeEqualSecret(providedClaimToken, expectedClaimToken))) {
-      recordAuthFailure(rateKey);
-      res.status(403).json({ error: "Jeton d'initialisation Admin invalide ou manquant." });
-      return;
-    }
-
-    const effectiveEmail = getEffectiveFounderEmail(db);
-    const emailRaw = sanitizeText(req.body?.email, 160).toLowerCase();
-    if (!emailRaw || !isValidEmail(emailRaw) || !timingSafeEqualSecret(emailRaw, effectiveEmail)) {
-      recordAuthFailure(rateKey);
-      res.status(403).json({ error: 'Email Administrateur Fondateur invalide.' });
-      return;
-    }
-
-    const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    const hasLetterAndDigit = /[a-zA-Z]/.test(password) && /\d/.test(password);
-    if (password.length < 8 || !hasLetterAndDigit) {
-      recordAuthFailure(rateKey);
-      res.status(400).json({ error: 'Le mot de passe Admin doit contenir au moins 8 caractères avec lettres et chiffres.' });
-      return;
-    }
-
-    const envPin = process.env.ADMIN_PIN?.trim();
-    const hasEnvPin = Boolean(envPin && /^\d{4}$/.test(envPin));
-    const pin = sanitizeText(req.body?.pin, 10).replace(/\s+/g, '');
-    if (!hasEnvPin) {
-      if (!/^\d{4}$/.test(pin) || pin === password) {
-        recordAuthFailure(rateKey);
-        res.status(400).json({ error: 'Un Code PIN Admin à 4 chiffres (différent du mot de passe) est requis.' });
-        return;
-      }
-      db.adminPinHash = hashPassword(pin);
-    }
-
-    const hashed = hashPassword(password);
-    db.adminCredentialHash = hashed;
-    const admin = ensureAdminAccount();
-    admin.passwordHash = hashed;
-    addAdminLog('Configuration initiale sécurité Admin', admin.email);
-    saveDatabase();
-    clearAuthFailures(rateKey);
-
-    const token = signSessionToken(admin.id, 'ADMIN', getUserSessionVersion(admin));
-    res.status(201).json({ token, user: sanitizeUser(admin), provider: null });
-  });
-
-  // VERROUILLAGE ADMIN STRICT : 3 tentatives échouées -> blocage 30 min + Alerte email Fondateur
-  const adminLockouts = new Map<string, { count: number; lockedUntil: number }>();
-  const ADMIN_MAX_FAILURES = 3;
-  const ADMIN_LOCKOUT_MS = 30 * 60 * 1000;
-  const ADMIN_2FA_TTL_MS = 5 * 60 * 1000;
-  const ADMIN_2FA_MAX_ATTEMPTS = 3;
-
-  interface Admin2faChallengeRecord {
-    challengeId: string;
-    tokenHash: string;
-    codeHash: string;
-    email: string;
-    uaDigest: string;
-    expiresAt: number;
-    attempts: number;
-  }
-  const admin2faChallenges = new Map<string, Admin2faChallengeRecord>();
-
-  function maskFounderEmailForDisplay(email: string): string {
-    const parts = email.split('@');
-    if (parts.length !== 2) return '***';
-    const [local, domain] = parts;
-    if (local.length <= 2) return `${local[0] || '*'}***@${domain}`;
-    return `${local.slice(0, 2)}***${local.slice(-1)}@${domain}`;
-  }
-
-  function normalizeUserAgentBinding(req: Request): string {
-    const rawUa = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : '';
-    const normalized = rawUa.replace(/[\u0000-\u001F\u007F]/g, '').trim().toLowerCase().slice(0, 240);
-    return crypto.createHash('sha256').update(normalized).digest('hex');
-  }
-
-  function issueAdmin2faChallengeToken(challengeId: string, expiresAt: number): string {
-    const payload = Buffer.from(
-      JSON.stringify({
-        cid: challengeId,
-        exp: expiresAt,
-        nonce: crypto.randomBytes(16).toString('hex'),
-      })
-    ).toString('base64url');
-    const sig = crypto.createHmac('sha256', SESSION_SECRET).update(`2fa:${payload}`).digest('base64url');
-    return `${payload}.${sig}`;
-  }
-
-  function verifyAdmin2faChallengeToken(token: string, expectedChallengeId: string): boolean {
-    const parts = token.split('.');
-    if (parts.length !== 2) return false;
-    const [payload, sig] = parts;
-    if (!payload || !sig) return false;
-    const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(`2fa:${payload}`).digest('base64url');
-    if (!timingSafeEqualSecret(sig, expectedSig)) return false;
+  // Configuration initiale sécurisée des accès Admin (WhatsApp Fondateur + Mot de passe très fort uniquement)
+  app.post('/api/auth/admin-claim', async (req, res) => {
+    const startedAt = Date.now();
     try {
-      const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
-        cid?: string;
-        exp?: number;
-      };
-      if (!parsed || parsed.cid !== expectedChallengeId || typeof parsed.exp !== 'number') return false;
-      return Date.now() <= parsed.exp;
-    } catch {
-      return false;
-    }
-  }
-
-  function pruneExpired2faChallenges(now: number): void {
-    for (const [id, entry] of admin2faChallenges.entries()) {
-      if (now > entry.expiresAt) {
-        admin2faChallenges.delete(id);
+      const ip = getClientIp(req);
+      const rateKey = `admin-claim:${ip}`;
+      const limit = checkAuthRateLimit(rateKey);
+      if (!limit.allowed) {
+        await sleepMs(Math.max(0, ADMIN_LOGIN_MIN_DELAY_MS - (Date.now() - startedAt)));
+        res.setHeader('Retry-After', String(limit.retryAfterSec));
+        res.status(429).json({ error: 'Trop de tentatives. Réessayez plus tard.' });
+        return;
       }
-    }
-  }
 
-  app.post('/api/auth/admin-login', async (req, res) => {
-    const ip = getClientIp(req);
-    const rateKey = `admin-3step:${ip}`;
-    const now = Date.now();
-    const lock = adminLockouts.get(rateKey);
-    if (lock && lock.lockedUntil > now) {
-      const retrySec = Math.max(60, Math.ceil((lock.lockedUntil - now) / 1000));
-      res.setHeader('Retry-After', String(retrySec));
-      res.status(429).json({
-        error: 'Accès refusé — Bureau temporairement bloqué 30 minutes par sécurité.',
-      });
-      return;
-    }
-
-    const db = getDb();
-    const effectiveEmail = getEffectiveFounderEmail(db);
-    const emailRaw = sanitizeText(req.body?.email, 160).toLowerCase();
-    const emailValid = Boolean(emailRaw) && isValidEmail(emailRaw) && timingSafeEqualSecret(emailRaw, effectiveEmail);
-    const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    const pin = sanitizeText(req.body?.pin, 10).replace(/\s+/g, '');
-    const envPass = process.env.ADMIN_PASSCODE?.trim();
-
-    let validPass = false;
-    if (envPass && envPass.length > 0) {
-      validPass = timingSafeEqualSecret(password, envPass);
-    } else if (db.adminCredentialHash) {
-      validPass = verifyPassword(password, db.adminCredentialHash);
-    }
-
-    const envPin = process.env.ADMIN_PIN?.trim();
-    const hasEnvPin = Boolean(envPin && /^\d{4}$/.test(envPin));
-    const hasConfiguredPin = hasEnvPin || Boolean(db.adminPinHash);
-    const hasValidPinFormat = /^\d{4}$/.test(pin) && pin !== password;
-    let validPin = false;
-    if (hasValidPinFormat) {
-      if (hasEnvPin) {
-        validPin = timingSafeEqualSecret(pin, envPin!);
-      } else if (db.adminPinHash) {
-        validPin = verifyPassword(pin, db.adminPinHash);
+      const db = getDb();
+      const envPass = process.env.ADMIN_PASSCODE?.trim();
+      if (envPass || db.adminCredentialHash) {
+        recordAuthFailure(rateKey);
+        await sleepMs(Math.max(0, ADMIN_LOGIN_MIN_DELAY_MS - (Date.now() - startedAt)));
+        res.status(403).json({ error: 'Le compte Administrateur est déjà configuré.' });
+        return;
       }
-    }
 
-    if (emailValid && validPass && !hasConfiguredPin) {
-      res.status(403).json({
-        error:
-          'Code PIN Admin non configuré. Définissez ADMIN_PIN dans Settings → Secrets ou utilisez la récupération d’accès Admin.',
-      });
-      return;
-    }
-
-    if (!emailValid || !validPass || !validPin) {
-      const prev = adminLockouts.get(rateKey);
-      const count = (prev && prev.lockedUntil <= now ? prev.count : 0) + 1;
-      if (count >= ADMIN_MAX_FAILURES) {
-        adminLockouts.set(rateKey, { count, lockedUntil: now + ADMIN_LOCKOUT_MS });
-        const whenStr = new Date().toLocaleString('fr-FR');
-        addAdminLog('Alerte Sécurité : 3 échecs connexion Admin', `IP ${ip} — bloqué 30 min (${whenStr})`);
-        recordTraceability({
-          category: 'BLOCAGE',
-          actorName: 'Sécurité Admin NAYOpro',
-          actorMatricule: 'ADMIN-SEC',
-          summary: `3 tentatives Admin échouées depuis IP ${ip} le ${whenStr} -> blocage 30 minutes.`,
-          refCode: 'ADMIN-LOCK-30M',
-        });
-        saveDatabase();
-        void sendResendEmail(
-          effectiveEmail,
-          'ALERTE SÉCURITÉ NAYOpro : 3 tentatives de connexion Admin échouées',
-          `<p>Bonjour ${escapeHtmlSafe(BRAND_INFO.founder)},</p><p><strong>3 tentatives consécutives échouées</strong> ont été détectées sur <code>/admin-nayopro</code> le <strong>${escapeHtmlSafe(whenStr)}</strong> (IP : ${escapeHtmlSafe(ip)}).</p><p>L'accès depuis cette source a été bloqué automatiquement pendant <strong>30 minutes</strong>.</p>`
-        );
-        res.status(429).json({
-          error: 'Accès refusé — 3 échecs consécutifs : accès bloqué 30 minutes.',
+      const expectedClaimToken = process.env.ADMIN_CLAIM_TOKEN?.trim();
+      const providedClaimToken = sanitizeText(req.body?.claimToken, 200);
+      if (process.env.NODE_ENV === 'production' && !expectedClaimToken) {
+        await sleepMs(Math.max(0, ADMIN_LOGIN_MIN_DELAY_MS - (Date.now() - startedAt)));
+        res.status(403).json({
+          error: 'Initialisation Admin verrouillée en production. Configurez ADMIN_PASSCODE ou ADMIN_CLAIM_TOKEN dans Secrets.',
         });
         return;
       }
-      adminLockouts.set(rateKey, { count, lockedUntil: 0 });
-      res.status(401).json({ error: 'Accès refusé' });
-      return;
-    }
+      if (expectedClaimToken && (!providedClaimToken || !timingSafeEqualSecret(providedClaimToken, expectedClaimToken))) {
+        recordAuthFailure(rateKey);
+        await sleepMs(Math.max(0, ADMIN_LOGIN_MIN_DELAY_MS - (Date.now() - startedAt)));
+        res.status(403).json({ error: "Jeton d'initialisation Admin invalide ou manquant." });
+        return;
+      }
 
-    adminLockouts.delete(rateKey);
-    const admin = ensureAdminAccount();
+      const submittedPhone = normalizeFounderPhone(req.body?.whatsapp ?? req.body?.phone);
+      const expectedPhone = normalizeFounderPhone(getEffectiveFounderPhone(db));
+      const phoneValid = Boolean(submittedPhone && expectedPhone && timingSafeEqualSecret(submittedPhone, expectedPhone));
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
-    if (!isAdmin2faEmailEnabled()) {
+      if (!phoneValid || !isStrongAdminPassword(password)) {
+        recordAuthFailure(rateKey);
+        await sleepMs(Math.max(0, ADMIN_LOGIN_MIN_DELAY_MS - (Date.now() - startedAt)));
+        res.status(400).json({
+          error:
+            'Numéro WhatsApp Fondateur invalide ou mot de passe trop faible (min. 12 caractères avec majuscules, minuscules, chiffres et symbole).',
+        });
+        return;
+      }
+
+      const hashed = hashPassword(password);
+      db.adminCredentialHash = hashed;
+      const admin = ensureAdminAccount();
+      admin.passwordHash = hashed;
+      addAdminLog('Configuration initiale sécurité Admin', admin.phone);
+      saveDatabase();
+      clearAuthFailures(rateKey);
+
       const token = signSessionToken(admin.id, 'ADMIN', getUserSessionVersion(admin));
-      res.json({ token, user: sanitizeUser(admin), provider: null });
-      return;
+      await sleepMs(Math.max(0, ADMIN_LOGIN_MIN_DELAY_MS - (Date.now() - startedAt)));
+      res.status(201).json({ token, user: sanitizeUser(admin), provider: null });
+    } catch (err) {
+      console.error('admin-claim error:', err);
+      await sleepMs(Math.max(0, ADMIN_LOGIN_MIN_DELAY_MS - (Date.now() - startedAt)));
+      res.status(500).json({ error: 'Erreur lors de la configuration Admin.' });
     }
-
-    pruneExpired2faChallenges(now);
-    const challengeId = crypto.randomBytes(24).toString('hex');
-    const expiresAt = now + ADMIN_2FA_TTL_MS;
-    const challengeToken = issueAdmin2faChallengeToken(challengeId, expiresAt);
-    const otpCode = String(crypto.randomInt(100000, 1000000));
-    const codeHash = crypto.createHmac('sha256', SESSION_SECRET).update(`${challengeId}:${otpCode}`).digest('hex');
-    const tokenHash = crypto.createHash('sha256').update(challengeToken).digest('hex');
-
-    admin2faChallenges.set(challengeId, {
-      challengeId,
-      tokenHash,
-      codeHash,
-      email: effectiveEmail,
-      uaDigest: normalizeUserAgentBinding(req),
-      expiresAt,
-      attempts: 0,
-    });
-
-    const maskedEmail = maskFounderEmailForDisplay(effectiveEmail);
-    const sent = await sendResendEmail(
-      effectiveEmail,
-      'Code de vérification Admin (2FA) — NAYOpro',
-      `<p>Bonjour ${escapeHtmlSafe(BRAND_INFO.founder)},</p><p>Voici votre code de double authentification à usage unique pour accéder au Bureau Admin NAYOpro (valable 5 minutes) :</p><p style="font-size:24px;font-weight:bold;letter-spacing:4px;">${escapeHtmlSafe(otpCode)}</p><p>Si vous n'êtes pas à l'origine de cette connexion, changez immédiatement vos accès Fondateur.</p>`
-    );
-
-    if (!sent) {
-      admin2faChallenges.delete(challengeId);
-      res.status(502).json({
-        error:
-          "Impossible d'envoyer le code 2FA par email pour le moment. Vérifiez RESEND_API_KEY dans Settings → Secrets.",
-      });
-      return;
-    }
-
-    res.json({
-      requires2fa: true,
-      challengeId,
-      challengeToken,
-      maskedEmail,
-      emailSent: true,
-      expiresInSec: Math.floor(ADMIN_2FA_TTL_MS / 1000),
-      message: `Code 2FA à 6 chiffres envoyé à ${maskedEmail}.`,
-    });
   });
 
-  app.post('/api/auth/verify-2fa', (req, res) => {
-    const ip = getClientIp(req);
-    const rateKey = `admin-2fa:${ip}`;
-    const limit = checkAuthRateLimit(rateKey);
-    if (!limit.allowed) {
-      res.setHeader('Retry-After', String(limit.retryAfterSec));
-      res.status(429).json({ error: 'Trop de tentatives 2FA. Réessayez dans quelques minutes.' });
-      return;
-    }
-
-    const now = Date.now();
-    pruneExpired2faChallenges(now);
-
-    if (!isAdmin2faEmailEnabled()) {
-      res.status(400).json({ error: 'La double authentification par email n’est pas active.' });
-      return;
-    }
-
-    const challengeId = sanitizeText(req.body?.challengeId, 120);
-    const challengeToken = typeof req.body?.challengeToken === 'string' ? req.body.challengeToken.trim() : '';
-    const code = sanitizeText(req.body?.code, 16).replace(/\D/g, '');
-
-    if (!challengeId || !challengeToken || !/^\d{6}$/.test(code)) {
-      recordAuthFailure(rateKey);
-      res.status(400).json({ error: 'Code 2FA à 6 chiffres ou session de vérification invalide.' });
-      return;
-    }
-
-    if (!verifyAdmin2faChallengeToken(challengeToken, challengeId)) {
-      recordAuthFailure(rateKey);
-      res.status(401).json({ error: 'Session de vérification 2FA invalide ou expirée. Veuillez recommencer.' });
-      return;
-    }
-
-    const record = admin2faChallenges.get(challengeId);
-    const db = getDb();
-    const effectiveEmail = getEffectiveFounderEmail(db);
-    const presentedTokenHash = crypto.createHash('sha256').update(challengeToken).digest('hex');
-    const uaDigest = normalizeUserAgentBinding(req);
-
-    if (
-      !record ||
-      now > record.expiresAt ||
-      !timingSafeEqualSecret(presentedTokenHash, record.tokenHash) ||
-      !timingSafeEqualSecret(uaDigest, record.uaDigest) ||
-      !timingSafeEqualSecret(record.email, effectiveEmail)
-    ) {
-      if (record && now > record.expiresAt) {
-        admin2faChallenges.delete(challengeId);
+  // CONNEXION ADMIN SÉCURISÉE (2 CLÉS UNIQUEMENT : WhatsApp Fondateur + Mot de passe Admin)
+  // Délai 2s obligatoire par tentative · 3 échecs = blocage 30 min · 5 échecs = bannissement IP 24h · Zéro fuite d'indice
+  app.post('/api/auth/admin-login', async (req, res) => {
+    const startedAt = Date.now();
+    const waitRemainingDelay = async () => {
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < ADMIN_LOGIN_MIN_DELAY_MS) {
+        await sleepMs(ADMIN_LOGIN_MIN_DELAY_MS - elapsed);
       }
-      recordAuthFailure(rateKey);
-      res.status(401).json({ error: 'Session de vérification 2FA invalide ou expirée. Veuillez recommencer.' });
-      return;
-    }
+    };
 
-    const presentedCodeHash = crypto.createHmac('sha256', SESSION_SECRET).update(`${challengeId}:${code}`).digest('hex');
-    if (!timingSafeEqualSecret(presentedCodeHash, record.codeHash)) {
-      record.attempts += 1;
-      recordAuthFailure(rateKey);
-      if (record.attempts >= ADMIN_2FA_MAX_ATTEMPTS) {
-        admin2faChallenges.delete(challengeId);
-        const whenStr = new Date().toLocaleString('fr-FR');
-        addAdminLog('Alerte Sécurité : 3 échecs 2FA Admin', `Challenge expiré/annulé (${whenStr})`);
-        recordTraceability({
-          category: 'BLOCAGE',
-          actorName: 'Sécurité Admin NAYOpro',
-          actorMatricule: 'ADMIN-SEC',
-          summary: `3 codes 2FA Admin erronés le ${whenStr} -> challenge invalidé.`,
-          refCode: 'ADMIN-2FA-FAIL',
+    try {
+      const ip = getClientIp(req);
+      const now = Date.now();
+      const db = getDb();
+      const existingSec = pruneAndGetAdminIpSecurity(db, ip, now);
+
+      if (existingSec && existingSec.bannedUntil > now) {
+        const retrySec = Math.max(60, Math.ceil((existingSec.bannedUntil - now) / 1000));
+        await waitRemainingDelay();
+        res.setHeader('Retry-After', String(retrySec));
+        res.status(403).json({
+          error: 'Accès bloqué pendant 24 heures suite à plusieurs tentatives échouées.',
+          bannedUntil: existingSec.bannedUntil,
+          blockTier: '24h',
         });
-        saveDatabase();
+        return;
+      }
+
+      if (existingSec && existingSec.lockedUntil > now) {
+        const retrySec = Math.max(60, Math.ceil((existingSec.lockedUntil - now) / 1000));
+        await waitRemainingDelay();
+        res.setHeader('Retry-After', String(retrySec));
         res.status(429).json({
-          error: '3 codes 2FA erronés — vérification annulée par sécurité. Veuillez recommencer.',
+          error: 'Accès bloqué pendant 30 minutes suite à plusieurs tentatives échouées.',
+          lockedUntil: existingSec.lockedUntil,
+          blockTier: '30m',
         });
         return;
       }
-      res.status(401).json({
-        error: `Code 2FA invalide (${ADMIN_2FA_MAX_ATTEMPTS - record.attempts} essai(s) restant(s)).`,
-      });
-      return;
-    }
 
-    // Usage unique : suppression immédiate avant délivrance du jeton ADMIN
-    clearAuthFailures(rateKey);
-    admin2faChallenges.delete(challengeId);
-    const admin = ensureAdminAccount();
-    const token = signSessionToken(admin.id, 'ADMIN', getUserSessionVersion(admin));
-    addAdminLog('Connexion Admin Fondateur (3 clés + 2FA Email)', admin.email);
-    saveDatabase();
-    res.json({ ok: true, token, user: sanitizeUser(admin), provider: null });
-  });
-
-  // Jetons de réinitialisation Admin en mémoire uniquement (hachés SHA-256, usage unique, 15 min)
-  const adminResetTokens = new Map<string, { email: string; expiresAt: number }>();
-
-  app.post('/api/auth/admin-forgot-password', async (req, res) => {
-    const ip = getClientIp(req);
-    const rateKey = `admin-forgot:${ip}`;
-    const limit = checkAuthRateLimit(rateKey);
-    if (!limit.allowed) {
-      res.setHeader('Retry-After', String(limit.retryAfterSec));
-      res.status(429).json({
-        error: `Trop de demandes. Réessayez dans ${Math.ceil(limit.retryAfterSec / 60)} minute(s).`,
-      });
-      return;
-    }
-
-    const emailRaw = sanitizeText(req.body?.email, 160).toLowerCase();
-    if (!isValidEmail(emailRaw)) {
-      recordAuthFailure(rateKey);
-      res.status(400).json({ error: 'Veuillez entrer une adresse email valide.' });
-      return;
-    }
-
-    const now = Date.now();
-    for (const [key, entry] of adminResetTokens.entries()) {
-      if (now > entry.expiresAt) adminResetTokens.delete(key);
-    }
-
-    const db = getDb();
-    const effectiveEmail = getEffectiveFounderEmail(db);
-    const resendKey = process.env.RESEND_API_KEY?.trim();
-    const isFounder = timingSafeEqualSecret(emailRaw, effectiveEmail);
-
-    if (!isFounder) {
-      recordAuthFailure(rateKey);
-      res.json({
-        ok: true,
-        emailSent: Boolean(resendKey),
-        message: resendKey
-          ? "Si cette adresse correspond au Fondateur NAYOpro, un lien de réinitialisation vient d'être envoyé par email."
-          : "Si cette adresse correspond au Fondateur NAYOpro, veuillez utiliser l'email du Fondateur configuré sur le serveur.",
-      });
-      return;
-    }
-
-    const rawToken = crypto.randomBytes(32).toString('hex');
-    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
-    adminResetTokens.set(tokenHash, {
-      email: effectiveEmail,
-      expiresAt: now + 15 * 60 * 1000,
-    });
-
-    const origin = resolveTrustedPublicOrigin(req);
-    if (!origin) {
-      adminResetTokens.delete(tokenHash);
-      res.status(500).json({
-        error: 'URL publique APP_URL non configurée pour générer un lien de réinitialisation sécurisé.',
-      });
-      return;
-    }
-    const resetLink = `${origin}/admin-nayopro?resetToken=${encodeURIComponent(rawToken)}`;
-
-    if (resendKey) {
-      const sent = await sendResendEmail(
-        effectiveEmail,
-        'Réinitialisation mot de passe Bureau Admin — NAYOpro',
-        `<p>Bonjour ${escapeHtmlSafe(BRAND_INFO.founder)},</p><p>Cliquez sur le lien ci-dessous pour définir un nouveau mot de passe pour votre Bureau Admin NAYOpro (valable 15 minutes) :</p><p><a href="${escapeHtmlSafe(resetLink)}">${escapeHtmlSafe(resetLink)}</a></p><p>Si vous n'êtes pas à l'origine de cette demande, ignorez simplement ce message.</p>`
+      const submittedPhone = normalizeFounderPhone(req.body?.whatsapp ?? req.body?.phone);
+      const expectedPhone = normalizeFounderPhone(getEffectiveFounderPhone(db));
+      const phoneMatchesFounder = Boolean(
+        submittedPhone.length >= 8 &&
+          expectedPhone.length >= 8 &&
+          timingSafeEqualSecret(submittedPhone, expectedPhone)
       );
-      if (!sent) {
-        adminResetTokens.delete(tokenHash);
-        res.status(502).json({
-          error: "Impossible d'envoyer l'email pour le moment. Vérifiez RESEND_API_KEY dans Settings → Secrets.",
-        });
+
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      const envPass = process.env.ADMIN_PASSCODE?.trim();
+      let validPass = false;
+      if (password.length > 0) {
+        if (envPass && envPass.length > 0) {
+          validPass = timingSafeEqualSecret(password, envPass);
+        } else if (db.adminCredentialHash) {
+          validPass = verifyPassword(password, db.adminCredentialHash);
+        }
+      }
+
+      // Vérifier strictement que le compte Fondateur dans la base correspond bien à ce WhatsApp
+      const adminUserInDb = db.users.find(
+        (u) => u.id === 'usr-admin-owner' && u.role === 'ADMIN' && !u.suspended
+      );
+      const dbFounderPhoneMatches = Boolean(
+        adminUserInDb &&
+          normalizeFounderPhone(adminUserInDb.phone) === expectedPhone
+      );
+
+      if (!phoneMatchesFounder || !validPass || !dbFounderPhoneMatches) {
+        if (!db.adminIpSecurity || typeof db.adminIpSecurity !== 'object') {
+          db.adminIpSecurity = {};
+        }
+        const prevFailures =
+          existingSec && now - existingSec.updatedAt <= ADMIN_IP_BAN_24H_MS ? existingSec.failures : 0;
+        const nextFailures = prevFailures + 1;
+        const whenStr = new Date().toLocaleString('fr-FR');
+
+        if (nextFailures >= ADMIN_IP_BAN_5_FAILURES) {
+          const bannedUntil = now + ADMIN_IP_BAN_24H_MS;
+          db.adminIpSecurity[ip] = {
+            failures: nextFailures,
+            lockedUntil: bannedUntil,
+            bannedUntil,
+            updatedAt: now,
+          };
+          addAdminLog('Alerte Sécurité : IP bannie 24h (5 échecs Admin)', `IP ${ip} (${whenStr})`);
+          recordTraceability({
+            category: 'BLOCAGE',
+            actorName: 'Sécurité Admin NAYOpro',
+            actorMatricule: 'ADMIN-SEC',
+            summary: `5 tentatives Admin échouées depuis IP ${ip} le ${whenStr} -> IP bloquée 24 heures.`,
+            refCode: 'ADMIN-BAN-24H',
+          });
+          saveDatabase();
+          await waitRemainingDelay();
+          res.setHeader('Retry-After', String(Math.ceil(ADMIN_IP_BAN_24H_MS / 1000)));
+          res.status(403).json({
+            error: 'Accès bloqué pendant 24 heures suite à 5 tentatives échouées.',
+            bannedUntil,
+            blockTier: '24h',
+          });
+          return;
+        }
+
+        if (nextFailures === ADMIN_LOCKOUT_30M_FAILURES) {
+          const lockedUntil = now + ADMIN_LOCKOUT_30M_MS;
+          db.adminIpSecurity[ip] = {
+            failures: nextFailures,
+            lockedUntil,
+            bannedUntil: 0,
+            updatedAt: now,
+          };
+          addAdminLog('Alerte Sécurité : 3 échecs connexion Admin', `IP ${ip} — bloqué 30 min (${whenStr})`);
+          recordTraceability({
+            category: 'BLOCAGE',
+            actorName: 'Sécurité Admin NAYOpro',
+            actorMatricule: 'ADMIN-SEC',
+            summary: `3 tentatives Admin échouées depuis IP ${ip} le ${whenStr} -> accès bloqué 30 minutes.`,
+            refCode: 'ADMIN-LOCK-30M',
+          });
+          saveDatabase();
+          await waitRemainingDelay();
+          res.setHeader('Retry-After', String(Math.ceil(ADMIN_LOCKOUT_30M_MS / 1000)));
+          res.status(429).json({
+            error: 'Accès bloqué pendant 30 minutes suite à 3 essais ratés.',
+            lockedUntil,
+            blockTier: '30m',
+          });
+          return;
+        }
+
+        db.adminIpSecurity[ip] = {
+          failures: nextFailures,
+          lockedUntil: 0,
+          bannedUntil: 0,
+          updatedAt: now,
+        };
+        saveDatabase();
+        await waitRemainingDelay();
+        res.status(401).json({ error: 'Identifiants incorrects.' });
         return;
       }
-      res.json({
-        ok: true,
-        emailSent: true,
-        message: `Un lien sécurisé pour changer votre mot de passe a été envoyé à ${effectiveEmail}.`,
-      });
-      return;
-    }
 
-    adminResetTokens.delete(tokenHash);
-    res.json({
-      ok: true,
-      emailSent: false,
-      message:
-        "L'envoi automatique d'email nécessite RESEND_API_KEY dans Settings → Secrets. Vous pouvez aussi changer immédiatement votre mot de passe via ADMIN_PASSCODE dans Settings → Secrets.",
-    });
-  });
-
-  app.post('/api/auth/admin-reset-password', (req, res) => {
-    const ip = getClientIp(req);
-    const rateKey = `admin-reset:${ip}`;
-    const limit = checkAuthRateLimit(rateKey);
-    if (!limit.allowed) {
-      res.setHeader('Retry-After', String(limit.retryAfterSec));
-      res.status(429).json({ error: 'Trop de tentatives. Réessayez plus tard.' });
-      return;
-    }
-
-    const tokenRaw = sanitizeText(req.body?.token, 200);
-    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
-    const newPin = sanitizeText(req.body?.newPin, 10).replace(/\s+/g, '');
-    const hasLetterAndDigit = /[a-zA-Z]/.test(newPassword) && /\d/.test(newPassword);
-    if (!tokenRaw || newPassword.length < 8 || !hasLetterAndDigit) {
-      recordAuthFailure(rateKey);
-      res.status(400).json({ error: 'Lien invalide ou mot de passe trop faible (min. 8 caractères avec lettres et chiffres).' });
-      return;
-    }
-    if (newPin && (!/^\d{4}$/.test(newPin) || newPin === newPassword)) {
-      recordAuthFailure(rateKey);
-      res.status(400).json({ error: 'Le Code PIN Admin doit contenir 4 chiffres et être différent du mot de passe.' });
-      return;
-    }
-
-    const db = getDb();
-    const effectiveEmail = getEffectiveFounderEmail(db);
-    const tokenHash = crypto.createHash('sha256').update(tokenRaw).digest('hex');
-    const record = adminResetTokens.get(tokenHash);
-    adminResetTokens.delete(tokenHash);
-
-    if (!record || Date.now() > record.expiresAt || record.email !== effectiveEmail) {
-      recordAuthFailure(rateKey);
-      res.status(400).json({ error: 'Ce lien de réinitialisation est expiré ou invalide.' });
-      return;
-    }
-
-    if (process.env.ADMIN_PASSCODE?.trim()) {
-      res.status(400).json({
-        error:
-          'Le mot de passe serveur ADMIN_PASSCODE est actif dans Settings → Secrets. Mettez-le à jour dans Secrets.',
-      });
-      return;
-    }
-
-    const hashed = hashPassword(newPassword);
-    db.adminCredentialHash = hashed;
-    if (newPin && !(process.env.ADMIN_PIN?.trim() && /^\d{4}$/.test(process.env.ADMIN_PIN.trim()))) {
-      db.adminPinHash = hashPassword(newPin);
-    }
-    const admin = ensureAdminAccount();
-    admin.passwordHash = hashed;
-    admin.sessionVersion = getUserSessionVersion(admin) + 1;
-    for (const [sandboxKey, entry] of clientPreviewSandboxes.entries()) {
-      if (entry.adminUserId === admin.id) {
-        clientPreviewSandboxes.delete(sandboxKey);
+      // Succès strict : réinitialisation des compteurs d'échec et émission du jeton serveur ADMIN (1h d'inactivité)
+      if (db.adminIpSecurity && db.adminIpSecurity[ip]) {
+        delete db.adminIpSecurity[ip];
       }
-    }
-    addAdminLog('Réinitialisation mot de passe Fondateur', admin.email);
-    saveDatabase();
-    clearAuthFailures(rateKey);
+      const admin = ensureAdminAccount();
+      const token = signSessionToken(admin.id, 'ADMIN', getUserSessionVersion(admin));
+      addAdminLog('Connexion Admin Fondateur sécurisée', admin.phone);
+      saveDatabase();
 
-    const sessionToken = signSessionToken(admin.id, 'ADMIN', getUserSessionVersion(admin));
-    res.json({
-      token: sessionToken,
-      user: sanitizeUser(admin),
-      provider: null,
-    });
+      await waitRemainingDelay();
+      res.json({ token, user: sanitizeUser(admin), provider: null });
+    } catch (err) {
+      console.error('admin-login error:', err);
+      await waitRemainingDelay();
+      res.status(500).json({ error: 'Erreur lors de la vérification serveur.' });
+    }
   });
 
   app.post('/api/admin/change-password', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
-    const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
-    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
-    if (newPassword.length < 8 || !/[a-zA-Z]/.test(newPassword) || !/\d/.test(newPassword)) {
-      res.status(400).json({ error: 'Le nouveau mot de passe doit contenir au moins 8 caractères avec lettres et chiffres.' });
-      return;
+    try {
+      const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+      const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+      if (!isStrongAdminPassword(newPassword)) {
+        res.status(400).json({
+          error:
+            'Le nouveau mot de passe Admin doit contenir au moins 12 caractères avec majuscules, minuscules, chiffres et caractère spécial.',
+        });
+        return;
+      }
+      if (process.env.ADMIN_PASSCODE?.trim()) {
+        res.status(400).json({
+          error: 'Le mot de passe ADMIN_PASSCODE est défini dans Settings → Secrets. Modifiez-le dans Secrets.',
+        });
+        return;
+      }
+      const db = getDb();
+      if (!db.adminCredentialHash || !verifyPassword(currentPassword, db.adminCredentialHash)) {
+        res.status(401).json({ error: 'Mot de passe actuel incorrect.' });
+        return;
+      }
+      const hashed = hashPassword(newPassword);
+      db.adminCredentialHash = hashed;
+      const admin = ensureAdminAccount();
+      admin.passwordHash = hashed;
+      invalidateUserSessions(admin, req.authUser?.jti);
+      addAdminLog('Modification mot de passe Fondateur', admin.phone);
+      saveDatabase();
+      const freshToken = signSessionToken(admin.id, 'ADMIN', getUserSessionVersion(admin));
+      res.json({ ok: true, token: freshToken, message: 'Mot de passe Admin modifié avec succès.' });
+    } catch (err) {
+      console.error('admin/change-password error:', err);
+      res.status(500).json({ error: 'Erreur lors de la modification du mot de passe Admin.' });
     }
-    if (process.env.ADMIN_PASSCODE?.trim()) {
-      res.status(400).json({
-        error: 'Le mot de passe ADMIN_PASSCODE est défini dans Settings → Secrets. Modifiez-le dans Secrets.',
-      });
-      return;
-    }
-    const db = getDb();
-    if (!db.adminCredentialHash || !verifyPassword(currentPassword, db.adminCredentialHash)) {
-      res.status(401).json({ error: 'Mot de passe actuel incorrect.' });
-      return;
-    }
-    const hashed = hashPassword(newPassword);
-    db.adminCredentialHash = hashed;
-    const admin = ensureAdminAccount();
-    admin.passwordHash = hashed;
-    invalidateUserSessions(admin, req.authUser?.jti);
-    addAdminLog('Modification mot de passe Fondateur', admin.email);
-    saveDatabase();
-    const freshToken = signSessionToken(admin.id, 'ADMIN', getUserSessionVersion(admin));
-    res.json({ ok: true, token: freshToken, message: 'Mot de passe Admin modifié avec succès.' });
   });
 
   app.patch('/api/admin/credentials', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
-    const db = getDb();
-    const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
-    const envPass = process.env.ADMIN_PASSCODE?.trim();
-    const validCurrent = envPass
-      ? timingSafeEqualSecret(currentPassword, envPass)
-      : Boolean(db.adminCredentialHash && verifyPassword(currentPassword, db.adminCredentialHash));
-    if (!validCurrent) {
-      res.status(401).json({ error: 'Mot de passe actuel incorrect.' });
-      return;
-    }
-
-    const newEmail = sanitizeText(req.body?.newEmail, 160).toLowerCase();
-    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
-    const newPin = sanitizeText(req.body?.newPin, 10).replace(/\s+/g, '');
-
-    if (newEmail) {
-      if (!isValidEmail(newEmail)) {
-        res.status(400).json({ error: 'Adresse email Admin invalide.' });
+    try {
+      const db = getDb();
+      const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+      const envPass = process.env.ADMIN_PASSCODE?.trim();
+      const validCurrent = envPass
+        ? timingSafeEqualSecret(currentPassword, envPass)
+        : Boolean(db.adminCredentialHash && verifyPassword(currentPassword, db.adminCredentialHash));
+      if (!validCurrent) {
+        res.status(401).json({ error: 'Mot de passe actuel incorrect.' });
         return;
       }
-      db.adminEmailOverride = newEmail;
-    }
 
-    if (newPassword) {
-      if (newPassword.length < 8 || !/[a-zA-Z]/.test(newPassword) || !/\d/.test(newPassword)) {
-        res.status(400).json({ error: 'Le nouveau mot de passe doit contenir au moins 8 caractères avec lettres et chiffres.' });
-        return;
-      }
-      if (envPass) {
-        res.status(400).json({ error: 'ADMIN_PASSCODE est défini dans Secrets ; modifiez-le dans Secrets.' });
-        return;
-      }
-      db.adminCredentialHash = hashPassword(newPassword);
-    }
+      const newWhatsappRaw = sanitizeText(req.body?.newWhatsapp ?? req.body?.newPhone, 40);
+      const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
 
-    if (newPin) {
-      if (!/^\d{4}$/.test(newPin)) {
-        res.status(400).json({ error: 'Le Code PIN Admin doit contenir exactement 4 chiffres.' });
-        return;
+      if (newWhatsappRaw) {
+        if (process.env.ADMIN_PHONE?.trim()) {
+          res.status(400).json({ error: 'ADMIN_PHONE est défini dans Secrets ; modifiez-le dans Secrets.' });
+          return;
+        }
+        const normPhone = normalizeFounderPhone(newWhatsappRaw);
+        if (normPhone.length < 8) {
+          res.status(400).json({ error: 'Numéro WhatsApp du Fondateur invalide.' });
+          return;
+        }
+        db.adminPhoneOverride = newWhatsappRaw;
       }
-      if (newPassword && newPin === newPassword) {
-        res.status(400).json({ error: 'Le Code PIN Admin doit être différent du mot de passe.' });
-        return;
-      }
-      db.adminPinHash = hashPassword(newPin);
-    }
 
-    const admin = ensureAdminAccount();
-    if (db.adminCredentialHash) admin.passwordHash = db.adminCredentialHash;
-    let freshToken: string | undefined;
-    if (newEmail || newPassword || newPin) {
-      invalidateUserSessions(admin, req.authUser?.jti);
-      freshToken = signSessionToken(admin.id, 'ADMIN', getUserSessionVersion(admin));
+      if (newPassword) {
+        if (!isStrongAdminPassword(newPassword)) {
+          res.status(400).json({
+            error:
+              'Le nouveau mot de passe Admin doit contenir au moins 12 caractères avec majuscules, minuscules, chiffres et caractère spécial.',
+          });
+          return;
+        }
+        if (envPass) {
+          res.status(400).json({ error: 'ADMIN_PASSCODE est défini dans Secrets ; modifiez-le dans Secrets.' });
+          return;
+        }
+        db.adminCredentialHash = hashPassword(newPassword);
+      }
+
+      const admin = ensureAdminAccount();
+      if (db.adminCredentialHash) admin.passwordHash = db.adminCredentialHash;
+      let freshToken: string | undefined;
+      if (newWhatsappRaw || newPassword) {
+        invalidateUserSessions(admin, req.authUser?.jti);
+        freshToken = signSessionToken(admin.id, 'ADMIN', getUserSessionVersion(admin));
+      }
+      addAdminLog('Mise à jour Identifiants Admin Fondateur', admin.phone);
+      saveDatabase();
+      res.json({
+        ok: true,
+        ...(freshToken ? { token: freshToken } : {}),
+        adminPhone: getEffectiveFounderPhone(db),
+        logs: db.adminLogs,
+        message: 'Identifiants Administrateur mis à jour.',
+      });
+    } catch (err) {
+      console.error('admin/credentials error:', err);
+      res.status(500).json({ error: 'Erreur lors de la mise à jour des identifiants.' });
     }
-    addAdminLog('Mise à jour Identifiants Admin Fondateur', admin.email);
-    saveDatabase();
-    res.json({
-      ok: true,
-      ...(freshToken ? { token: freshToken } : {}),
-      adminEmail: getEffectiveFounderEmail(db),
-      pinConfigured: Boolean(process.env.ADMIN_PIN?.trim() || db.adminPinHash),
-      logs: db.adminLogs,
-      message: 'Identifiants Administrateur mis à jour.',
-    });
   });
 
   // ========================
@@ -5728,7 +5528,7 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
       refCode: requestNumber,
       targetMenu: 'demandes-photo',
       emailSubject: `Nouvelle Photo Problème ${requestNumber} — ${deptMatch.labelFr} (${commune})`,
-      emailHtml: `<p><strong>Demande ${escapeHtmlSafe(requestNumber)}</strong></p><p>Client : ${escapeHtmlSafe(clientName)} · WhatsApp : ${escapeHtmlSafe(whatsapp)}</p><p>Département : ${escapeHtmlSafe(deptMatch.labelFr)} · Commune : ${escapeHtmlSafe(commune)}</p><p>Problème : ${escapeHtmlSafe(description)}</p><p>Ouvrez <code>/admin-nayopro</code> → Demandes / Photo Problème pour traiter.</p>`,
+      emailHtml: `<p><strong>Demande ${escapeHtmlSafe(requestNumber)}</strong></p><p>Client : ${escapeHtmlSafe(clientName)} · WhatsApp : ${escapeHtmlSafe(whatsapp)}</p><p>Département : ${escapeHtmlSafe(deptMatch.labelFr)} · Commune : ${escapeHtmlSafe(commune)}</p><p>Problème : ${escapeHtmlSafe(description)}</p><p>Ouvrez l'espace Fondateur → Demandes / Photo Problème pour traiter.</p>`,
     });
     saveDatabase();
 
@@ -6215,58 +6015,65 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
   // ADMIN CONTROL CENTER (STRICT FOUNDER ADMIN ROLE)
   // ========================
   app.get('/api/admin/overview', requireAuth, requireRole('ADMIN'), (_req, res) => {
-    const db = getDb();
-    const stats = computePlatformStats();
-    const securityAlerts = computeSecurityAlerts();
-    res.json({
-      stats,
-      dailySeries: computeAdminDailySeries(7),
-      securityAlerts,
-      providers: db.providers,
-      materials: db.materials,
-      materialOrders: db.materialOrders || [],
-      machineryFleet: db.machineryFleet || [],
-      machineryRentals: db.machineryRentals || [],
-      marketingPosters: db.marketingPosters || [],
-      partnerExpiryAlerts: getPartnerExpiryAlerts(db),
-      machineryExpiryAlerts: getMachineryExpiryAlerts(db),
-      payments: db.payments,
-      quotes: db.quotes,
-      jobs: db.jobs,
-      applications: db.applications,
-      departments: db.departments,
-      reports: db.reports,
-      reviews: db.reviews,
-      users: db.users.map(sanitizeUserForAdmin),
-      logs: db.adminLogs,
-      billboardAds: resolveBillboardAds(db, false),
-      partners: db.partners || [],
-      problemRequests: db.problemRequests || [],
-      contactMessages: db.contactMessages || [],
-      adminNotifications: db.adminNotifications || [],
-      notificationChannels: getAdminNotificationChannelsConfig(db),
-      registrationDrafts: db.registrationDrafts || [],
-      blockedPhones: db.blockedPhones || [],
-      blockedAttempts: db.blockedAttempts || [],
-      paymentNumbers: resolvePaymentNumbers(db.subscriptionConfig),
-      adminEmail: getEffectiveFounderEmail(db),
-      pinConfigured: Boolean((process.env.ADMIN_PIN && /^\d{4}$/.test(process.env.ADMIN_PIN.trim())) || db.adminPinHash),
-      conversations: [...db.conversations].sort((a, b) => Date.parse(b.lastMessageAt) - Date.parse(a.lastMessageAt)),
-      invoices: db.invoices || [],
-      espacePosts: db.espacePosts || [],
-      waitingDemands: db.waitingDemands || [],
-      urgentBroadcasts: db.urgentBroadcasts || [],
-      traceabilityJournal: db.traceabilityJournal || [],
-      callLogs: db.callLogs || [],
-      sosAlerts: db.sosAlerts || [],
-      cvLogs: db.cvLogs || [],
-      assistantMetrics: db.assistantMetrics,
-      subscriptionConfig: resolveSubscriptionConfig(db.subscriptionConfig),
-      siteSettings: db.siteSettings,
-      exchangeRates: db.exchangeRates,
-      visitorStats: db.visitorStats || { total: 0, dailyLog: {} },
-      broadcasts: db.broadcasts || [],
-    });
+    try {
+      const db = getDb();
+      const stats = computePlatformStats();
+      const securityAlerts = computeSecurityAlerts();
+      const safeConversations = Array.isArray(db.conversations)
+        ? [...db.conversations].sort((a, b) => (Date.parse(b?.lastMessageAt || '') || 0) - (Date.parse(a?.lastMessageAt || '') || 0))
+        : [];
+      res.json({
+        stats,
+        dailySeries: computeAdminDailySeries(7),
+        securityAlerts,
+        providers: Array.isArray(db.providers) ? db.providers : [],
+        materials: Array.isArray(db.materials) ? db.materials : [],
+        materialOrders: db.materialOrders || [],
+        machineryFleet: db.machineryFleet || [],
+        machineryRentals: db.machineryRentals || [],
+        marketingPosters: db.marketingPosters || [],
+        partnerExpiryAlerts: getPartnerExpiryAlerts(db),
+        machineryExpiryAlerts: getMachineryExpiryAlerts(db),
+        payments: Array.isArray(db.payments) ? db.payments : [],
+        quotes: Array.isArray(db.quotes) ? db.quotes : [],
+        jobs: Array.isArray(db.jobs) ? db.jobs : [],
+        applications: Array.isArray(db.applications) ? db.applications : [],
+        departments: Array.isArray(db.departments) ? db.departments : [],
+        reports: Array.isArray(db.reports) ? db.reports : [],
+        reviews: Array.isArray(db.reviews) ? db.reviews : [],
+        users: (Array.isArray(db.users) ? db.users : []).map(sanitizeUserForAdmin),
+        logs: Array.isArray(db.adminLogs) ? db.adminLogs : [],
+        billboardAds: resolveBillboardAds(db, false),
+        partners: db.partners || [],
+        problemRequests: db.problemRequests || [],
+        contactMessages: db.contactMessages || [],
+        adminNotifications: db.adminNotifications || [],
+        notificationChannels: getAdminNotificationChannelsConfig(db),
+        registrationDrafts: db.registrationDrafts || [],
+        blockedPhones: db.blockedPhones || [],
+        blockedAttempts: db.blockedAttempts || [],
+        paymentNumbers: resolvePaymentNumbers(db.subscriptionConfig),
+        adminPhone: getEffectiveFounderPhone(db),
+        conversations: safeConversations,
+        invoices: db.invoices || [],
+        espacePosts: db.espacePosts || [],
+        waitingDemands: db.waitingDemands || [],
+        urgentBroadcasts: db.urgentBroadcasts || [],
+        traceabilityJournal: db.traceabilityJournal || [],
+        callLogs: db.callLogs || [],
+        sosAlerts: db.sosAlerts || [],
+        cvLogs: db.cvLogs || [],
+        assistantMetrics: db.assistantMetrics,
+        subscriptionConfig: resolveSubscriptionConfig(db.subscriptionConfig),
+        siteSettings: db.siteSettings,
+        exchangeRates: db.exchangeRates,
+        visitorStats: db.visitorStats || { total: 0, dailyLog: {} },
+        broadcasts: db.broadcasts || [],
+      });
+    } catch (err) {
+      console.error('/api/admin/overview error:', err);
+      res.status(500).json({ error: 'Erreur lors du chargement des données Administrateur.' });
+    }
   });
 
   app.post('/api/admin/enter-client-mode', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
@@ -9411,6 +9218,7 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
     const {
       adminCredentialHash: _h,
       adminPinHash: _p,
+      adminIpSecurity: _ipSec,
       ...restorableData
     } = db;
     res.json({
@@ -9797,10 +9605,24 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
             },
           })
         );
-        app.get('*', (_req, res) => {
+        app.get('*', (req, res) => {
           res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
           res.setHeader('Pragma', 'no-cache');
           res.setHeader('Expires', '0');
+          if (isSecretAdminRequestPath(req.path)) {
+            res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+            try {
+              const html = fs.readFileSync(distIndexPath, 'utf8');
+              const injected = html.replace(
+                '</head>',
+                '    <meta name="nayopro-admin-gate" content="1" />\n    <meta name="robots" content="noindex, nofollow, noarchive" />\n  </head>'
+              );
+              res.type('html').send(injected);
+              return;
+            } catch {
+              // fallback to static sendFile
+            }
+          }
           res.sendFile(distIndexPath);
         });
       } else {
@@ -9820,6 +9642,16 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
       res.status(404).json({ error: 'Ressource introuvable.' });
     });
   }
+
+  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+    console.error('Unhandled Express error:', req.method, req.path, err);
+    if (res.headersSent) return;
+    if (req.path.startsWith('/api')) {
+      res.status(500).json({ error: 'Erreur interne du serveur.' });
+      return;
+    }
+    res.status(500).send('Erreur interne du serveur.');
+  });
 
   return app;
 }

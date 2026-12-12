@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ShieldAlert, X } from 'lucide-react';
+import { AdminDashboard } from './components/AdminDashboard.tsx';
+import { AdminLoginPage } from './components/AdminLoginPage.tsx';
 import { CompaniesView } from './components/CompaniesView.tsx';
 import { ConditionsPage } from './components/ConditionsPage.tsx';
 import { ContactView } from './components/ContactView.tsx';
@@ -91,6 +93,11 @@ import type { GeoPoint } from './lib/geo.ts';
 import { detectVisitorZoneSilent } from './lib/geoZone.ts';
 import { tx, useLanguage } from './lib/i18n.tsx';
 import { scrollToTargetId } from './lib/scrollFocus.ts';
+import {
+  isClientLoginPathname,
+  isClientSignupPathname,
+  isSecretAdminRouteActive,
+} from './lib/security.ts';
 import { playQuoteChime } from './lib/v5Assets.ts';
 import type {
   AppSettingsConfig,
@@ -115,34 +122,19 @@ import type {
   VisitorGeoZone,
 } from './types.ts';
 
-function getAdminResetTokenFromUrl(): string | null {
-  if (typeof window === 'undefined') return null;
-  return new URLSearchParams(window.location.search).get('resetToken');
+function isHiddenAdminUrl(pathname?: string): boolean {
+  if (typeof window === 'undefined') return false;
+  return isSecretAdminRouteActive(pathname ?? window.location.pathname);
 }
 
-function isHiddenAdminUrl(): boolean {
+function isConditionsUrl(pathname?: string): boolean {
   if (typeof window === 'undefined') return false;
-  const path = window.location.pathname.toLowerCase();
-  const hash = window.location.hash.toLowerCase();
-  const params = new URLSearchParams(window.location.search);
-  return (
-    path.endsWith('/admin-nayopro') ||
-    path.endsWith('/admin') ||
-    hash === '#admin-nayopro' ||
-    hash === '#admin' ||
-    params.get('admin') === '1' ||
-    Boolean(params.get('resetToken'))
-  );
+  return (pathname ?? window.location.pathname).toLowerCase().endsWith('/conditions-nayopro');
 }
 
-function isConditionsUrl(): boolean {
+function isTestUploadUrl(pathname?: string): boolean {
   if (typeof window === 'undefined') return false;
-  return window.location.pathname.toLowerCase().endsWith('/conditions-nayopro');
-}
-
-function isTestUploadUrl(): boolean {
-  if (typeof window === 'undefined') return false;
-  return window.location.pathname.toLowerCase().includes('/test-upload');
+  return (pathname ?? window.location.pathname).toLowerCase().includes('/test-upload');
 }
 
 interface SosContext {
@@ -203,7 +195,18 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   const firestoreAdsLiveRef = useRef(false);
   const visitRecordedRef = useRef(false);
   const [firebaseAuthReady, setFirebaseAuthReady] = useState<boolean>(() => Boolean(firebaseAuth.currentUser));
-  const [activeTab, setActiveTab] = useState<MainTab>(() => (isConditionsUrl() ? 'conditions' : 'home'));
+  const [currentPathname, setCurrentPathname] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/'
+  );
+  const [activeTab, setActiveTab] = useState<MainTab>(() => {
+    if (typeof window === 'undefined') return 'home';
+    if (isHiddenAdminUrl(window.location.pathname)) return 'home';
+    if (isConditionsUrl(window.location.pathname)) return 'conditions';
+    if (isClientLoginPathname(window.location.pathname) || isClientSignupPathname(window.location.pathname)) {
+      return 'profile';
+    }
+    return 'home';
+  });
   const [departments, setDepartments] = useState<DepartmentItem[]>(INITIAL_DEPARTMENTS);
   const [providers, setProviders] = useState<ExpertProfile[]>(() =>
     INITIAL_PROVIDERS.filter((p) => p.subscriptionStatus === 'ACTIF')
@@ -308,12 +311,13 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
 
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
   const [currentProvider, setCurrentProvider] = useState<ExpertProfile | null>(null);
-  const [authInitialMode, setAuthInitialMode] = useState<'client' | 'login' | 'admin' | 'devenir' | 'entreprise'>(() =>
-    isHiddenAdminUrl() ? 'admin' : 'client'
-  );
+  const [authInitialMode, setAuthInitialMode] = useState<'client' | 'login' | 'devenir' | 'entreprise'>(() => {
+    if (typeof window === 'undefined' || isHiddenAdminUrl(window.location.pathname)) {
+      return 'client';
+    }
+    return isClientLoginPathname(window.location.pathname) ? 'login' : 'client';
+  });
   const [detectedCityLabel, setDetectedCityLabel] = useState('Kinshasa - RDC');
-  const [adminResetToken, setAdminResetToken] = useState<string | null>(() => getAdminResetTokenFromUrl());
-  const [forceAdminGate, setForceAdminGate] = useState<boolean>(() => isHiddenAdminUrl());
   const [upgradeMode, setUpgradeMode] = useState<UpgradeMode>(null);
   const [dismissedInactivityBanner, setDismissedInactivityBanner] = useState(false);
 
@@ -768,39 +772,49 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   }, [currentUser?.id, currentUser?.role]);
 
   useEffect(() => {
-    const syncAdminUrl = () => {
-      if (isHiddenAdminUrl() && currentUser?.role !== 'ADMIN') {
-        setAuthInitialMode('admin');
-        setForceAdminGate(true);
-      } else if (isConditionsUrl()) {
+    const syncRouteUrl = () => {
+      const nextPath = window.location.pathname;
+      setCurrentPathname(nextPath);
+      if (isHiddenAdminUrl(nextPath)) {
+        setShowSplash(false);
+        return;
+      }
+      if (isConditionsUrl(nextPath)) {
         setActiveTab('conditions');
-      } else if (!isHiddenAdminUrl() && activeTab === 'conditions') {
+      } else if (isClientLoginPathname(nextPath)) {
+        setAuthInitialMode('login');
+        setActiveTab('profile');
+      } else if (isClientSignupPathname(nextPath)) {
+        setAuthInitialMode('client');
+        setActiveTab('profile');
+      } else if (activeTab === 'conditions') {
         setActiveTab('home');
       }
     };
-    window.addEventListener('hashchange', syncAdminUrl);
-    window.addEventListener('popstate', syncAdminUrl);
+    window.addEventListener('hashchange', syncRouteUrl);
+    window.addEventListener('popstate', syncRouteUrl);
     return () => {
-      window.removeEventListener('hashchange', syncAdminUrl);
-      window.removeEventListener('popstate', syncAdminUrl);
+      window.removeEventListener('hashchange', syncRouteUrl);
+      window.removeEventListener('popstate', syncRouteUrl);
     };
-  }, [currentUser?.role, activeTab]);
+  }, [activeTab]);
 
-  // Inject/remove <meta name="robots" content="noindex, nofollow"> on /admin-nayopro
+  // Inject/remove <meta name="robots" content="noindex, nofollow"> sur la porte secrète Admin
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    const isAdminSurface = forceAdminGate || currentUser?.role === 'ADMIN' || isHiddenAdminUrl() || isTestUploadUrl();
+    const isAdminSurface =
+      isHiddenAdminUrl(currentPathname) || currentUser?.role === 'ADMIN' || isTestUploadUrl(currentPathname);
     const existing = document.querySelector('meta[name="robots"][data-nayopro-admin="1"]');
     if (isAdminSurface && !existing) {
       const m = document.createElement('meta');
       m.name = 'robots';
-      m.content = 'noindex, nofollow';
+      m.content = 'noindex, nofollow, noarchive';
       m.setAttribute('data-nayopro-admin', '1');
       document.head.appendChild(m);
     } else if (!isAdminSurface && existing) {
       existing.remove();
     }
-  }, [forceAdminGate, currentUser?.role]);
+  }, [currentPathname, currentUser?.role]);
 
   const DEFAULT_TAB_ANCHOR: Partial<Record<MainTab, string>> = {
     home: 'accueil',
@@ -813,12 +827,17 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   };
 
   const navigateTo = useCallback((tab: MainTab, focusId?: string) => {
+    if (isHiddenAdminUrl() && !inAdminClientMode) {
+      return;
+    }
     setActiveTab(tab);
-    if (typeof window !== 'undefined' && currentUser?.role !== 'ADMIN' && !forceAdminGate) {
+    if (typeof window !== 'undefined' && currentUser?.role !== 'ADMIN') {
       if (tab === 'conditions' && !window.location.pathname.endsWith('/conditions-nayopro')) {
         window.history.pushState(null, '', '/conditions-nayopro');
+        setCurrentPathname('/conditions-nayopro');
       } else if (tab !== 'conditions' && window.location.pathname.endsWith('/conditions-nayopro')) {
         window.history.pushState(null, '', '/');
+        setCurrentPathname('/');
       }
     }
     const resolvedId = focusId || DEFAULT_TAB_ANCHOR[tab];
@@ -827,7 +846,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     } else {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
-  }, [currentUser?.role, forceAdminGate]);
+  }, [currentUser?.role, inAdminClientMode]);
 
   const handleScrollHomeSection = (sectionId: string) => {
     if (activeTab !== 'home') {
@@ -931,21 +950,34 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     setSosContext(ctx);
   };
 
+  const handleAdminAuthenticated = useCallback((token: string, user: UserAccount) => {
+    if (user.role !== 'ADMIN' || !token) {
+      return;
+    }
+    setAuthToken(token);
+    setCurrentUser(user);
+    setCurrentProvider(null);
+    setUpgradeMode(null);
+    setInAdminClientMode(false);
+    setShowSplash(false);
+    setShowStandby(false);
+    void fetchBootstrap();
+  }, [fetchBootstrap]);
+
   const handleAuthenticated = (
     token: string,
     user: UserAccount,
     provider: ExpertProfile | null,
     goSubscription = false
   ) => {
+    if (user.role === 'ADMIN') {
+      handleAdminAuthenticated(token, user);
+      return;
+    }
     setAuthToken(token);
     setCurrentUser(user);
     setCurrentProvider(provider);
     setUpgradeMode(null);
-    setForceAdminGate(false);
-    setAdminResetToken(null);
-    if (typeof window !== 'undefined' && window.location.search.includes('resetToken')) {
-      window.history.replaceState(null, '', '/');
-    }
     if (user.province) {
       setReferenceProvince(user.province);
       setSearchProvince(user.province);
@@ -983,14 +1015,19 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     setQuoteFlowProvider(null);
     setSosContext(null);
     setUpgradeMode(null);
-    setForceAdminGate(false);
-    setAdminResetToken(null);
     setAuthInitialMode('client');
+    if (typeof window !== 'undefined' && isHiddenAdminUrl(window.location.pathname)) {
+      // Sur l'adresse secrète Admin, on reste strictement sur la page Connexion Admin (jamais de redirection vers /login ou clients)
+      setShowSplash(false);
+      setShowStandby(false);
+      return;
+    }
     if (typeof window !== 'undefined') {
       window.history.replaceState(null, '', '/');
+      setCurrentPathname('/');
     }
-    navigateTo('home');
-  }, [currentUser?.role, savedAdminSession, navigateTo]);
+    setActiveTab('home');
+  }, [savedAdminSession]);
 
   const handleEnterAdminClientMode = useCallback(async () => {
     if (!currentUser || currentUser.role !== 'ADMIN') return;
@@ -1006,11 +1043,11 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       setCurrentUser(res.clientUser);
       setCurrentProvider(null);
       setInAdminClientMode(true);
-      navigateTo('home');
+      setActiveTab('home');
     } catch {
       // Ne jamais basculer en mode aperçu si le serveur refuse ou si la session Admin a expiré
     }
-  }, [currentUser, navigateTo]);
+  }, [currentUser]);
 
   const handleReturnToAdminMode = useCallback(() => {
     if (!savedAdminSession) return;
@@ -1023,8 +1060,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     setCurrentProvider(null);
     setSavedAdminSession(null);
     setInAdminClientMode(false);
-    navigateTo('profile');
-  }, [savedAdminSession, navigateTo]);
+  }, [savedAdminSession]);
 
   const handleAdViewedCountUpdated = useCallback((adId: string, vuesTotales: number) => {
     setBillboardAds((prev) =>
@@ -1048,7 +1084,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     referenceCommune: cityManuallySelected ? referenceCommune : undefined,
   });
 
-  // Déconnexion automatique après 15 minutes d'inactivité dans le Bureau Admin
+  // Déconnexion automatique après 1 heure d'inactivité dans le Bureau Admin
   useEffect(() => {
     if (currentUser?.role !== 'ADMIN') return;
     let idleTimer: number | null = null;
@@ -1056,7 +1092,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       if (idleTimer) window.clearTimeout(idleTimer);
       idleTimer = window.setTimeout(() => {
         handleLogout();
-      }, 15 * 60 * 1000);
+      }, 60 * 60 * 1000);
     };
     resetIdle();
     const events: Array<keyof WindowEventMap> = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll'];
@@ -1070,7 +1106,9 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   // RÈGLE VERROUILLÉE : Un profil Expert / Vendeur / Fournisseur / Entreprise reste CACHÉ tant qu'il n'est pas ACTIF
   const activeExperts = providers.filter((p) => p.accountCategory === 'EXPERT' && p.subscriptionStatus === 'ACTIF');
   const activeCompanies = providers.filter((p) => p.accountCategory === 'ENTREPRISE' && p.subscriptionStatus === 'ACTIF');
-  const isLocked = forceAdminGate && currentUser?.role !== 'ADMIN';
+  const isSecretAdminRoute = isHiddenAdminUrl(currentPathname);
+  const isAuthenticatedAdmin = currentUser?.role === 'ADMIN' && Boolean(getAuthToken());
+  const isLocked = isSecretAdminRoute && !isAuthenticatedAdmin;
 
   // Veille Automatique après 30 secondes d'inactivité (touche l'écran pour sortir)
   const configuredVeilleSec =
@@ -1079,7 +1117,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       : runtimeConfig.temps_veille_secondes || DEFAULT_VEILLE_SECONDS;
   const veilleDurationMs = Math.max(10_000, configuredVeilleSec * 1000);
   useEffect(() => {
-    if (isLocked) return;
+    if (isLocked || (isAuthenticatedAdmin && !inAdminClientMode)) return;
 
     const recordActivity = () => {
       lastActivityAtRef.current = Date.now();
@@ -1141,8 +1179,27 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       ? prioritySplash.link.trim()
       : undefined;
 
-  if (isTestUploadUrl() && currentUser?.role === 'ADMIN') {
+  if (isTestUploadUrl(currentPathname) && isAuthenticatedAdmin) {
     return <TestUploadPage />;
+  }
+
+  // ROUTE ADMIN SECRÈTE : si non connecté en Admin, afficher DIRECTEMENT la page Connexion Admin (aucune redirection /login ou clients)
+  if (isLocked) {
+    return <AdminLoginPage onAuthenticated={handleAdminAuthenticated} />;
+  }
+
+  // BUREAU ADMIN AUTHENTIFIÉ : séparé des pages publiques / clients
+  if (isAuthenticatedAdmin && !inAdminClientMode) {
+    return (
+      <div className="min-h-screen flex flex-col bg-[#F5F7FB] dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+        <AdminDashboard
+          onDataChanged={() => void fetchBootstrap()}
+          onLogout={handleLogout}
+          onAppSettingsUpdated={syncAppSettingsLive}
+          onEnterClientMode={handleEnterAdminClientMode}
+        />
+      </div>
+    );
   }
 
   return (
@@ -1344,31 +1401,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       )}
 
       <main className="flex-1">
-        {isLocked ? (
-          <ProfileAuthView
-            departments={departments}
-            currentUser={null}
-            initialAuthMode={authInitialMode}
-            initialAdminResetToken={adminResetToken}
-            onAuthenticated={handleAuthenticated}
-            onLogout={handleLogout}
-            onOpenSubscription={() => {}}
-            onViewPublicProfile={() => {}}
-            onOpenJobs={() => {}}
-            onOpenJobsPublish={() => {}}
-            onOpenOrders={() => {}}
-            onExitAdminGate={() => {
-              setForceAdminGate(false);
-              setAdminResetToken(null);
-              if (typeof window !== 'undefined') {
-                window.history.replaceState(null, '', '/');
-              }
-            }}
-            onAdminDataChanged={() => void fetchBootstrap()}
-            globalMessage={globalMessage}
-          />
-        ) : (
-          <>
+        <>
             {activeTab === 'home' && (
               <HomeView
                 currentUser={currentUser}
@@ -1382,7 +1415,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                 cmsPublicContents={cmsPublicContents}
                 visitorZone={visitorZone}
                 onAdViewed={handleAdViewedCountUpdated}
-                isAdmin={Boolean(currentUser?.role === 'ADMIN' || savedAdminSession || isFirebaseAdminSignedIn())}
+                isAdmin={Boolean((currentUser?.role === 'ADMIN' && Boolean(getAuthToken())) || savedAdminSession)}
                 onDeleteAd={async (ad) => {
                   await deleteBillboardAdOnline(ad.id);
                   setBillboardAds((prev) => prev.filter((item) => item.id !== ad.id));
@@ -1650,11 +1683,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                 onOpenSos={() => handleOpenSos({ service: tr.app_profile_intervention })}
                 onOpenConditions={() => navigateTo('conditions')}
                 onOpenSettings={() => navigateTo('settings')}
-                onAdminDataChanged={() => void fetchBootstrap()}
-                onAppSettingsUpdated={(cfg) => {
-                  syncAppSettingsLive(cfg);
-                }}
-                onEnterClientMode={handleEnterAdminClientMode}
+                onDataChanged={() => void fetchBootstrap()}
                 globalMessage={globalMessage}
               />
             )}
@@ -1712,8 +1741,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
             )}
 
             {activeTab === 'contact' && <ContactView />}
-          </>
-        )}
+        </>
       </main>
 
       {!isLocked && (
@@ -1726,7 +1754,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       )}
       {!isLocked && <BottomNav activeTab={activeTab} onNavigate={navigateTo} />}
 
-      {!isLocked && currentUser?.role !== 'ADMIN' && !isHiddenAdminUrl() && (
+      {!isLocked && currentUser?.role !== 'ADMIN' && !isSecretAdminRoute && (
         <NayoAssistantWidget
           currentUser={currentUser}
           userProvince={referenceProvince}

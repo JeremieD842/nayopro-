@@ -5,11 +5,11 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://REMPLACER-PAR-URL-BACKEND-NODE/api/:path*"
+      "destination": "https://ais-pre-zzh5dgafplfptarimuwdzb-594407552089.europe-west2.run.app/api/:path*"
     },
     {
       "source": "/media/:path*",
-      "destination": "https://REMPLACER-PAR-URL-BACKEND-NODE/media/:path*"
+      "destination": "https://ais-pre-zzh5dgafplfptarimuwdzb-594407552089.europe-west2.run.app/media/:path*"
     },
     {
       "source": "/((?!api/|media/).*)",

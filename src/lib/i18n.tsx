@@ -692,7 +692,7 @@ export const CONDITIONS_ARTICLES: Record<AppLanguage, ConditionsTranslation> = {
       {
         num: 7,
         title: 'ARTICLE 7 - DEVIS, FACTURES ET PAIEMENTS',
-        body: "Tout travail passe par un Devis NAYO-DEV-001, puis une Facture NAYO-FAC-001. Sans Devis, NAYOPRO ne protège pas. Modes de paiement acceptés : Cash, M-Pesa, Airtel Money, Orange Money. Abonnements Experts / Vendeurs / Fournisseurs / Entreprises : durées activées uniquement par le Fondateur après validation du paiement. Si l'abonnement expire, le compte passe en PAUSE, la pub passe en PAUSE. Commission NAYOPRO fixée dans /admin-nayopro et affichée avant paiement. Aucun remboursement si le travail a déjà été fait et validé avec photos Après.",
+        body: "Tout travail passe par un Devis NAYO-DEV-001, puis une Facture NAYO-FAC-001. Sans Devis, NAYOPRO ne protège pas. Modes de paiement acceptés : Cash, M-Pesa, Airtel Money, Orange Money. Abonnements Experts / Vendeurs / Fournisseurs / Entreprises : durées activées uniquement par le Fondateur après validation du paiement. Si l'abonnement expire, le compte passe en PAUSE, la pub passe en PAUSE. Commission NAYOPRO fixée par l'Administration NAYOPRO et affichée avant paiement. Aucun remboursement si le travail a déjà été fait et validé avec photos Après.",
       },
       {
         num: 8,
@@ -712,7 +712,7 @@ export const CONDITIONS_ARTICLES: Record<AppLanguage, ConditionsTranslation> = {
       {
         num: 11,
         title: 'ARTICLE 11 - INTERDICTIONS GÉNÉRALES',
-        body: "Il est strictement interdit sur NAYOPRO de : insulter, menacer, harceler, voler, arnaquer, usurper l'identité de quelqu'un, publier les coordonnées personnelles d'un autre membre en public, utiliser NAYOPRO pour un acte illégal, créer un faux compte, essayer de pirater le site, essayer d'entrer dans /admin-nayopro sans autorisation.",
+        body: "Il est strictement interdit sur NAYOPRO de : insulter, menacer, harceler, voler, arnaquer, usurper l'identité de quelqu'un, publier les coordonnées personnelles d'un autre membre en public, utiliser NAYOPRO pour un acte illégal, créer un faux compte, essayer de pirater le site, essayer d'entrer dans l'accès Administrateur sans autorisation.",
       },
       {
         num: 12,
@@ -722,7 +722,7 @@ export const CONDITIONS_ARTICLES: Record<AppLanguage, ConditionsTranslation> = {
       {
         num: 13,
         title: 'ARTICLE 13 - DONNÉES PERSONNELLES',
-        body: "NAYOPRO protège tes données : ton numéro WhatsApp n'est jamais affiché en clair sur le site public. Seul l'Administrateur voit les coordonnées complètes après connexion sécurisée par Mail + Mot de passe + Code PIN. NAYOPRO ne vend jamais tes données et ne les partage que sur réquisition officielle de la Police / Justice.",
+        body: "NAYOPRO protège tes données : ton numéro WhatsApp n'est jamais affiché en clair sur le site public. Seul le Fondateur voit les coordonnées complètes après connexion sécurisée côté serveur. NAYOPRO ne vend jamais tes données et ne les partage que sur réquisition officielle de la Police / Justice.",
       },
       {
         num: 14,
@@ -749,7 +749,7 @@ export const CONDITIONS_ARTICLES: Record<AppLanguage, ConditionsTranslation> = {
     closing: 'SOKI OFINIKI NA « NANDIMI », ONDIMI ETE OTANGI MPE ONDIMI MIBEKO NYONSO OYO.',
     articles: [
       { num: 1, title: 'ETENI 1 - NAYOPRO EZALI NINI ?', body: 'NAYOPRO ezali esika ya kokutana kati na : 1. Ba Clients oyo baluki mosala. 2. Ba Experts (Plombier, Électricien, Mécanicien, Coiffeuse...). 3. Ba Vendeurs mpe Fournisseurs. 4. Bato baluki mosala (CV). NAYOPRO esalaka mosala na esika ya Expert te, ezali moyi-kati ya motema oyo etalaka, ebatelaka mpe ekomaka nyonso.' },
-      { num: 2, title: 'ETENI 2 - KOMIKOMISA', body: 'Esengeli kozala na mbula 18 to koleka, kopesa Kombo ya solo, Photo ya solo, Numéro WhatsApp ya solo, Commune mpe Mosala ya solo. Ekozwama te kopesa lokuta to kosala ba comptes mibale na numéro moko. Moto nyonso azwaka Matricule (NAYO-CL / EX / VD / FO / CV) + Code Secret ya ba chiffres 4. Kopesa Code Secret na moto te. Administrateur ye akotaka na Adresse Mail + Mot de passe + Code PIN.' },
+      { num: 2, title: 'ETENI 2 - KOMIKOMISA', body: 'Esengeli kozala na mbula 18 to koleka, kopesa Kombo ya solo, Photo ya solo, Numéro WhatsApp ya solo, Commune mpe Mosala ya solo. Ekozwama te kopesa lokuta to kosala ba comptes mibale na numéro moko. Moto nyonso azwaka Matricule (NAYO-CL / EX / VD / FO / CV) + Code Secret ya ba chiffres 4. Kopesa Code Secret na moto te. Mokambi Fondateur akotaka na nzela ya bokengi ya serveur.' },
       { num: 3, title: 'ETENI 3 - CLIENT', body: 'Client asengeli kolakisa likambo na ye na bosembo mpe baphoto, kofuta mbongo ya Devis, kozala na limemia epai ya Expert. Ekozwama te kolongola NAYOPRO na nzela mpo na kofuta na nkuku. Ekozwama te kosenga mosala ya mabe to ya mibeko te.' },
       { num: 4, title: 'ETENI 4 - EXPERT', body: 'Expert asengeli kosala mosala malamu, koya na ngonga, kotinda baphoto Liboso mpe Sima, kotosa ntalo ya Devis mpe kozala na bisaleli na ye. Ekozwama te kosenga mbongo mosusu kozanga ndingisa ya Client. Sima ya bitumbu 3 ya solo, compte ekokangama libela.' },
       { num: 5, title: 'ETENI 5 - VENDEUR MPE FOURNISSEUR', body: 'Basengeli koteka biloko ya solo, na baphoto ya solo, ntalo ya solo. Ekozwama te koteka biloko ya moyibi, bankisi ya lokuta, mandoki to biloko epekisami na mobeko ya RDC.' },
@@ -758,9 +758,9 @@ export const CONDITIONS_ARTICLES: Record<AppLanguage, ConditionsTranslation> = {
       { num: 8, title: 'ETENI 8 - PANNEAU PUBLICITAIRE', body: 'Pub esengeli kolakisa mosala ya solo, baphoto mpe ba vidéos ya secondes 5-15. Ekozwama te baphoto ya moyibi, lokuta, mafinga to makambo ya mabe. NAYOPRO ekoki kotia pub na PAUSE to kolongola yango soki etosi te.' },
       { num: 9, title: 'ETENI 9 - ESPACE NAYO', body: 'Espace NAYO ezali mpo na kosenga mosala, koteka mpe kolakisa mosala. Mafinga, fake news mpe arnaque epekisami. Sima ya signalements 3, publication ekoti na PAUSE.' },
       { num: 10, title: 'ETENI 10 - SOS MPE SÉCURITÉ', body: 'Bouton SOS ezali kaka mpo na likama ya solo (moyibi, kobebisa, likama). Kosakana na SOS te (ekokanga compte libela). NAYOPRO ebatelaka GPS, ngonga mpe masolo mpo na kopesa Police / Justice soki basengi.' },
-      { num: 11, title: 'ETENI 11 - MAKAMBO EPEKISAMI', body: 'Epekisami mpenza : kofinga, kobangisa, koyiba, kobuba bato, kobimisa numéro ya moninga na miso ya bato, kosala compte ya lokuta to komeka kokota na /admin-nayopro.' },
+      { num: 11, title: 'ETENI 11 - MAKAMBO EPEKISAMI', body: 'Epekisami mpenza : kofinga, kobangisa, koyiba, kobuba bato, kobimisa numéro ya moninga na miso ya bato, kosala compte ya lokuta to komeka kokota na esika ya Mokambi kozanga ndingisa.' },
       { num: 12, title: 'ETENI 12 - BITUMBU (SANCTIONS)', body: 'NAYOPRO ekoki kopesa : likebisi, PAUSE, kokanga compte mwa mikolo to libela (numéro ekokoma lisusu compte te), kolongola pub, to kopesa dossier na Police / Justice.' },
-      { num: 13, title: 'ETENI 13 - BOMOI BWA NKUKU (DONNÉES)', body: 'Numéro WhatsApp na yo elakisamaka na miso ya bato te. Kaka Administrateur amonaka yango sima ya kokota na Mail + Mot de passe + PIN. NAYOPRO etekaka ba données te.' },
+      { num: 13, title: 'ETENI 13 - BOMOI BWA NKUKU (DONNÉES)', body: 'Numéro WhatsApp na yo elakisamaka na miso ya bato te. Kaka Mokambi Fondateur amonaka yango sima ya kokota na bokengi ya serveur. NAYOPRO etekaka ba données te.' },
       { num: 14, title: 'ETENI 14 - MOKUMBA YA NAYOPRO', body: 'NAYOPRO esalaka nyonso mpo na kotala bato, kasi ekoki kozala mokumba ya makambo esalami libanda ya Devis te. Soki likambo ebimi, NAYOPRO esalisaka na kopesa dossier mobimba.' },
       { num: 15, title: 'ETENI 15 - KOBONGOLA MIBEKO', body: 'NAYOPRO ekoki kobongola mibeko oyo ntango nyonso mpo na kobatela bato. Soki okobi kosalela site, elingi koloba ondimi.' },
       { num: 16, title: 'ETENI 16 - MOBEKO YA EKOLO', body: 'Mibeko oyo ezali na se ya mibeko ya République Démocratique du Congo (tribunaux ya Kinshasa).' },
@@ -774,7 +774,7 @@ export const CONDITIONS_ARTICLES: Record<AppLanguage, ConditionsTranslation> = {
     closing: 'KWA KUBOFYA « NINAKUBALI », UNATHIBITISHA KUWA UMESOMA, UMEELEWA NA UMEKUBALI MASHARTI HAYA YOTE.',
     articles: [
       { num: 1, title: 'KIFUNGU 1 - NAYOPRO NI NINI ?', body: 'NAYOPRO ni jukwaa linalounganisha : 1. Wateja wanaotafuta huduma. 2. Wataalamu / Mafundi (Bomba, Umeme, Mitambo, Urembo...). 3. Wauzaji na Wasambazaji. 4. Wanaotafuta kazi (CV). NAYOPRO haifanyi kazi badala ya Mtaalamu; ni mpatanishi wa kuaminika anayethibitisha, kuhifadhi na kulinda.' },
-      { num: 2, title: 'KIFUNGU 2 - USAJILI', body: 'Lazima uwe na umri wa miaka 18+, utoe Jina halisi, Picha halisi, Namba halisi ya WhatsApp, Komini na Kazi yako halisi. Ni marufuku kutumia jina la uongo au kufungua akaunti 2 kwa namba moja. Kila mwanachama hupokea Matricule ya kipekee + Code Secret ya tarakimu 4. Usimpe mtu yeyote Code Secret yako. Msimamizi / Mwanzilishi huingia kwa Barua pepe + Nenosiri + PIN.' },
+      { num: 2, title: 'KIFUNGU 2 - USAJILI', body: 'Lazima uwe na umri wa miaka 18+, utoe Jina halisi, Picha halisi, Namba halisi ya WhatsApp, Komini na Kazi yako halisi. Ni marufuku kutumia jina la uongo au kufungua akaunti 2 kwa namba moja. Kila mwanachama hupokea Matricule ya kipekee + Code Secret ya tarakimu 4. Usimpe mtu yeyote Code Secret yako. Mwanzilishi huingia kupitia ufikiaji wa siri ulioidhinishwa na seva.' },
       { num: 3, title: 'KIFUNGU 3 - MTEJA', body: 'Mteja lazima aeleze tatizo lake kwa uaminifu pamoja na picha, alipe bei iliyokubaliwa kwenye Devis, na amheshimu Mtaalamu. Ni marufuku kukwepa NAYOPRO ili kulipa kwa siri au kuomba kazi haramu.' },
       { num: 4, title: 'KIFUNGU 4 - MTAALAMU', body: 'Mtaalamu lazima afanye kazi iliyoahidiwa, afike kwa wakati, atume picha za Kabla / Baada, aheshimu bei ya Devis na awe na vifaa vyake. Baada ya malalamiko 3 yaliyothibitishwa, akaunti hufungiwa kabisa.' },
       { num: 5, title: 'KIFUNGU 5 - MUUZAJI NA MSAMBAZAJI', body: 'Lazima wauze bidhaa halisi zenye picha halisi, bei halisi na hali halisi. Ni marufuku kuuza bidhaa za wizi, dawa feki, silaha au bidhaa zilizopigwa marufuku na sheria ya DRC.' },
@@ -783,7 +783,7 @@ export const CONDITIONS_ARTICLES: Record<AppLanguage, ConditionsTranslation> = {
       { num: 8, title: 'KIFUNGU 8 - UBAO WA MATANGAZO', body: 'Tangazo lazima lionyeshe huduma halisi, picha halisi au video ya sekunde 5–15. Picha za wizi, uongo, matusi au maudhui yasiyofaa ni marufuku. NAYOPRO inaweza kusimamisha tangazo lolote linalokiuka masharti.' },
       { num: 9, title: 'KIFUNGU 9 - ESPACE NAYO', body: 'Ni kwa kuomba huduma, kuuza au kuonyesha kazi. Matusi, habari za uongo na utapeli ni marufuku. Baada ya ripoti 3, chapisho husimamishwa moja kwa moja.' },
       { num: 10, title: 'KIFUNGU 10 - SOS NA USALAMA', body: 'Kitufe cha SOS ni kwa dharura halisi tu (hatari, wizi, tishio). Mchezo na SOS husababisha kufungiwa kabisa. Taarifa za GPS na mazungumzo zinaweza kutolewa kwa Polisi / Mahakama.' },
-      { num: 11, title: 'KIFUNGU 11 - MAKATAZO YA JUMLA', body: 'Ni marufuku kutukana, kutishia, kuiba, kutapeli, kuiga utambulisho, kuchapisha namba ya mtu hadharani, au kujaribu kuingia /admin-nayopro bila ruhusa.' },
+      { num: 11, title: 'KIFUNGU 11 - MAKATAZO YA JUMLA', body: 'Ni marufuku kutukana, kutishia, kuiba, kutapeli, kuiga utambulisho, kuchapisha namba ya mtu hadharani, au kujaribu kuingia mfumo wa Msimamizi bila ruhusa.' },
       { num: 12, title: 'KIFUNGU 12 - ADHABU', body: 'NAYOPRO inaweza kutoa onyo, kusimamisha akaunti, kufungia kabisa (namba haiwezi kujisajili tena), kufuta tangazo au kuwasilisha jalada kwa Polisi / Mahakama.' },
       { num: 13, title: 'KIFUNGU 13 - FARAGHA YA DATA', body: 'Namba yako ya WhatsApp haionyeshwi hadharani kwenye tovuti. Ni Msimamizi pekee anayeona maelezo kamili baada ya kuingia kwa usalama.' },
       { num: 14, title: 'KIFUNGU 14 - WAJIBU WA NAYOPRO', body: 'NAYOPRO hufanya bidii kuthibitisha wanachama, lakini haiwajibiki kwa uharibifu nje ya kazi iliyokubaliwa kwenye Devis. Hutoa jalada kamili kusaidia kutatua migogoro.' },
@@ -799,7 +799,7 @@ export const CONDITIONS_ARTICLES: Record<AppLanguage, ConditionsTranslation> = {
     closing: 'BY CHECKING "I ACCEPT", YOU CONFIRM THAT YOU HAVE READ, UNDERSTOOD AND ACCEPTED ALL THESE TERMS.',
     articles: [
       { num: 1, title: 'ARTICLE 1 - WHAT IS NAYOPRO?', body: 'NAYOPRO connects: 1. Clients seeking a service. 2. Experts performing work (Plumber, Electrician, Mechanic, Hairdresser, etc.). 3. Sellers and Suppliers offering products. 4. Job Applicants (CV). NAYOPRO acts as a trusted intermediary that verifies, logs and protects users.' },
-      { num: 2, title: 'ARTICLE 2 - REGISTRATION', body: 'You must be 18 or older and provide your real Name, real Photo, real WhatsApp Number, real Commune and real Trade. Fake info or duplicate accounts on the same phone number are forbidden. Each member gets a unique Matricule + a personal 4-digit Secret Code. Never share your Secret Code. The Founder/Admin logs in exclusively via Admin Email + Password + 4-digit PIN.' },
+      { num: 2, title: 'ARTICLE 2 - REGISTRATION', body: 'You must be 18 or older and provide your real Name, real Photo, real WhatsApp Number, real Commune and real Trade. Fake info or duplicate accounts on the same phone number are forbidden. Each member gets a unique Matricule + a personal 4-digit Secret Code. Never share your Secret Code. Founder Administration access is strictly verified server-side.' },
       { num: 3, title: 'ARTICLE 3 - THE CLIENT', body: 'Clients must honestly describe their issue with photos, pay the agreed Quote amount, respect Experts, and never bypass NAYOPRO to pay off-platform. Illegal or dangerous requests are strictly prohibited.' },
       { num: 4, title: 'ARTICLE 4 - THE EXPERT', body: 'Experts must deliver promised work on time, send Before/After photos, honor the Quote price and bring their own tools. Overcharging without consent, abandoning work, or faking skills leads to permanent suspension after 3 verified complaints.' },
       { num: 5, title: 'ARTICLE 5 - SELLER & SUPPLIER', body: 'Must list real products with genuine photos, prices and condition (New or Used). Stolen goods, fake medicine, weapons, or illegal/counterfeit products under Congolese law are forbidden.' },
@@ -808,9 +808,9 @@ export const CONDITIONS_ARTICLES: Record<AppLanguage, ConditionsTranslation> = {
       { num: 8, title: 'ARTICLE 8 - ADVERTISING BILLBOARD', body: 'Ads require verified status and Founder approval, showing genuine services, photos, or 5–15s videos. Stolen photos, misleading pricing, insults or inappropriate content will be removed immediately.' },
       { num: 9, title: 'ARTICLE 9 - ESPACE NAYO', body: 'Used for requesting services, selling goods, or showcasing completed jobs. Hate speech, scams, fake news or spam are forbidden; 3 user reports automatically pause the post pending Admin review.' },
       { num: 10, title: 'ARTICLE 10 - SOS & SAFETY', body: 'SOS is strictly for real emergencies (danger, assault, theft, threats). False SOS alerts trigger permanent bans. GPS location, timestamps, messages and quote records may be shared with Police / Justice upon official request.' },
-      { num: 11, title: 'ARTICLE 11 - GENERAL PROHIBITIONS', body: 'Strictly forbidden: insults, threats, harassment, theft, fraud, impersonation, publishing another member’s phone number publicly, fake accounts, or unauthorized access attempts to /admin-nayopro.' },
+      { num: 11, title: 'ARTICLE 11 - GENERAL PROHIBITIONS', body: 'Strictly forbidden: insults, threats, harassment, theft, fraud, impersonation, publishing another member’s phone number publicly, fake accounts, or unauthorized access attempts to restricted Administration controls.' },
       { num: 12, title: 'ARTICLE 12 - SANCTIONS', body: 'NAYOPRO may issue warnings, pause accounts/ads, temporarily suspend or permanently ban phone numbers, delete content, or escalate full case files to Police / Justice.' },
-      { num: 13, title: 'ARTICLE 13 - PERSONAL DATA PRIVACY', body: 'Your WhatsApp number is never displayed in plain text on the public site. Only the Founder sees full contact details inside secured /admin-nayopro. NAYOPRO never sells personal data.' },
+      { num: 13, title: 'ARTICLE 13 - PERSONAL DATA PRIVACY', body: 'Your WhatsApp number is never displayed in plain text on the public site. Only the Founder sees full contact details inside server-verified Administration. NAYOPRO never sells personal data.' },
       { num: 14, title: 'ARTICLE 14 - NAYOPRO LIABILITY', body: 'NAYOPRO verifies members in good faith but is not liable for false statements by members or incidents occurring outside an agreed NAYOPRO Quote. NAYOPRO helps assemble full records when disputes arise.' },
       { num: 15, title: 'ARTICLE 15 - AMENDMENTS', body: 'NAYOPRO may update these Terms at any time on /conditions-nayopro. Continued use of the platform constitutes acceptance.' },
       { num: 16, title: 'ARTICLE 16 - GOVERNING LAW', body: 'These Terms are governed by the laws of the Democratic Republic of Congo, with jurisdiction in the courts of Kinshasa.' },

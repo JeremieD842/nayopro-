@@ -1,8 +1,40 @@
 {
-  "adminCredentialHash": "239c07bd7fa918d88b339bdbdbfc00a2:157fb2e76e23133b3cf55895447e64fd82124467f8d3e1abf52b74c56a49d339fb583faa2320843d3498f2860786313c83b0621b0012f6e91f1b8b6eeec47e77",
-  "adminPinHash": null,
+  "adminCredentialHash": "8b89335a897c8770e1b85cbdddfaa288:36efc625f595df58cbf4497e53add7781d09e19e5ef36c54b5d2fba74afed5e5fd0684cd04195ac7bbd09bfa614c49eb278fa34dda6825e242cb17570ce19584",
+  "adminPinHash": "172a0811b280d847aa2fc71b3b0e2b8f:0a1f297c229372ab80d6ecc628d16c0ba2f592724a1404430446d38a0d577a3734b08bbd740e3a188924203818b0ab775580d5e1192359ba6c3c2cf4b75679d3",
   "adminEmailOverride": null,
+  "adminPhoneOverride": null,
+  "adminIpSecurity": {},
   "blockedPhones": [],
+  "blockedAttempts": [],
+  "paymentNumbers": [
+    {
+      "id": "paynum-mpesa",
+      "operator": "M-Pesa",
+      "label": "Vodacom M-Pesa",
+      "phone": "+243 82 13 38 794",
+      "acceptedName": "GADI EZRA",
+      "enabled": true,
+      "order": 1
+    },
+    {
+      "id": "paynum-orange",
+      "operator": "Orange Money",
+      "label": "Orange Money",
+      "phone": "+243 85 35 96 856",
+      "acceptedName": "Jérémie DIMBELE Lukau",
+      "enabled": true,
+      "order": 2
+    },
+    {
+      "id": "paynum-airtel",
+      "operator": "Airtel Money",
+      "label": "Airtel Money",
+      "phone": "",
+      "acceptedName": "",
+      "enabled": false,
+      "order": 3
+    }
+  ],
   "matriculeCounters": {
     "CL": 1,
     "EX": 10,
@@ -25,37 +57,17 @@
       "role": "ADMIN",
       "name": "Jérémie DIMBELE LUKAU",
       "email": "dimbelejeremie50@gmail.com",
-      "phone": "+243 821 338 794",
+      "phone": "+243810000001",
       "province": "Kinshasa",
       "commune": "Gombe",
       "suspended": false,
-      "lastActiveAt": "2026-11-26T14:27:50.669Z",
+      "lastActiveAt": "2026-12-12T21:14:52.359Z",
       "createdAt": "2026-11-26T08:02:58.985Z",
-      "passwordHash": "239c07bd7fa918d88b339bdbdbfc00a2:157fb2e76e23133b3cf55895447e64fd82124467f8d3e1abf52b74c56a49d339fb583faa2320843d3498f2860786313c83b0621b0012f6e91f1b8b6eeec47e77",
+      "passwordHash": "8b89335a897c8770e1b85cbdddfaa288:36efc625f595df58cbf4497e53add7781d09e19e5ef36c54b5d2fba74afed5e5fd0684cd04195ac7bbd09bfa614c49eb278fa34dda6825e242cb17570ce19584",
       "warned55At": null,
       "conditionsAccepted": true,
-      "conditionsAcceptedAt": "2026-11-26T08:02:58.985Z"
-    },
-    {
-      "id": "usr-client-demo",
-      "role": "CLIENT",
-      "name": "Jean-Paul Kasereka (Client Démo)",
-      "email": "client@test.com",
-      "phone": "+243 812 009 441",
-      "commune": "Gombe",
-      "suspended": false,
-      "createdAt": "2026-11-06T08:02:58.832Z",
-      "province": "Kinshasa",
-      "whatsappVerified": true,
-      "hasSecretCode": true,
-      "lastActiveAt": "2026-11-26T14:27:37.678Z",
-      "passwordHash": "c07d0bce01df73933e26ebbc1bde36cd:9197ba3a60f1098b1216e0a1bfca23f1d943a68bdcc7f5022f3a64da384bad08377a3e829431a25470ddbb6653eb8584851d80fe04e76ba8495d58e2c1721b82",
-      "secretCodeHash": "c03df4898dc8e6b283e9964b65fb4ceb:f11fdf70507ad6585b85d7d897776a21c024adf1d8c4ceea51471a136e04de2e5b63fae34e5ee3474a18e1c377b9be352b50f31493ac1902fcabfe7578a7de61",
-      "matricule": "NAYO-CL-0001",
-      "secretCodeEnc": "f4b9c0792cb7f87fdcf8a793:8bd7293237b5e94185eae06216dcb54c:0b9e82fb",
-      "warned55At": null,
-      "conditionsAccepted": true,
-      "conditionsAcceptedAt": "2026-11-06T08:02:58.832Z"
+      "conditionsAcceptedAt": "2026-11-26T08:02:58.985Z",
+      "sessionVersion": 2
     },
     {
       "id": "usr-exp-1",
@@ -80,7 +92,7 @@
       "matricule": "NAYO-EX-0001",
       "gpsLat": -4.3075,
       "gpsLng": 15.3065,
-      "secretCodeEnc": "1f7ef6f3da3d66fb7a4078cc:1c471f66dd341408a0a74b8b8dd8bfbb:2a619064",
+      "secretCodeEnc": "e7dd1599c044a9f71d653f2e:5e6ae63896436f1fa20f0b310828fa71:64f9a1cd",
       "conditionsAccepted": true,
       "conditionsAcceptedAt": "2026-10-17T08:02:58.831Z"
     },
@@ -106,7 +118,7 @@
       "matricule": "NAYO-EX-0002",
       "gpsLat": -4.369,
       "gpsLng": 15.252,
-      "secretCodeEnc": "80379a8120d45aa8e2ce2b40:28bc06e2ef03a577f0dd5108226feb70:f9028dff",
+      "secretCodeEnc": "0cd28218be367ebae4945689:44196d660518931ed63929fe68accd4b:dd089a76",
       "conditionsAccepted": true,
       "conditionsAcceptedAt": "2026-09-22T08:02:58.831Z"
     },
@@ -132,7 +144,7 @@
       "matricule": "NAYO-EX-0003",
       "gpsLat": -4.3125,
       "gpsLng": 15.2995,
-      "secretCodeEnc": "87abe504ac06c0e39d3ef418:380de728055102c5e5c387c8a060061d:28dc8067",
+      "secretCodeEnc": "38d4f05c3ece6aebdf7209bb:2bff2978f606c41050999d235cc76cfa:c44d1556",
       "conditionsAccepted": true,
       "conditionsAcceptedAt": "2026-10-07T08:02:58.831Z"
     },
@@ -159,7 +171,7 @@
       "matricule": "NAYO-EX-0004",
       "gpsLat": -4.3435,
       "gpsLng": 15.2782,
-      "secretCodeEnc": "0821d9a06627aa864a9f10cd:9f967deaa9e7c0e5a07ca0d9448a0c5f:8390e7f3",
+      "secretCodeEnc": "613e66e94996dd6fcb445b03:8f203ac11f3b607e7a12e8c22994e14a:49a7cbe7",
       "conditionsAccepted": true,
       "conditionsAcceptedAt": "2026-10-25T08:02:58.831Z"
     },
@@ -185,7 +197,7 @@
       "matricule": "NAYO-EX-0005",
       "gpsLat": -4.442,
       "gpsLng": 15.265,
-      "secretCodeEnc": "9e995fde1382b553c6ea87a6:d20498b9be621f4ab17277d664a4366b:291cf412",
+      "secretCodeEnc": "fac4da101e0a6d5df04c4b9c:bba5a3b8845c84c6a8a713eca4ea2979:6aaec91f",
       "conditionsAccepted": true,
       "conditionsAcceptedAt": "2026-10-13T08:02:58.831Z"
     },
@@ -211,7 +223,7 @@
       "matricule": "NAYO-EX-0006",
       "gpsLat": -4.4018,
       "gpsLng": 15.3204,
-      "secretCodeEnc": "e8145db19f4b6e786be6a942:1bbebee3bf1f4fdf6688ee923599350c:10c823f7",
+      "secretCodeEnc": "927b288ed37fd4e8c71009a8:b628de4aa26f4b38ede3c841a5117afe:cff453f4",
       "conditionsAccepted": true,
       "conditionsAcceptedAt": "2026-09-17T08:02:58.831Z"
     },
@@ -237,7 +249,7 @@
       "matricule": "NAYO-EX-0007",
       "gpsLat": -4.3255,
       "gpsLng": 15.2681,
-      "secretCodeEnc": "706f6919e0e516bd9b51a366:57619bbd73180a5393ed96de694fc694:e024206e",
+      "secretCodeEnc": "0cc0640bb602de2370e10a7f:9a52eb283f875ee23e85f063a9048871:96f14ecb",
       "conditionsAccepted": true,
       "conditionsAcceptedAt": "2026-10-28T08:02:58.831Z"
     },
@@ -263,7 +275,7 @@
       "matricule": "NAYO-EX-0008",
       "gpsLat": -4.3985,
       "gpsLng": 15.3145,
-      "secretCodeEnc": "844675f49b0d8336b5c2d657:da6dbf13c63b3c9c1f7be81aa98896ee:551af7be",
+      "secretCodeEnc": "5cc0fc87d64ad4ba990250cd:cfcfc14053c499ce3cbfa9652260c5e6:aa9b0edf",
       "conditionsAccepted": true,
       "conditionsAcceptedAt": "2026-10-19T08:02:58.831Z"
     },
@@ -289,7 +301,7 @@
       "matricule": "NAYO-VD-0001",
       "gpsLat": -4.3542,
       "gpsLng": 15.3372,
-      "secretCodeEnc": "069a02a37485ec1fd18319fa:b0c72c02cdb8f645648a9081ae857e03:d69d2fb9",
+      "secretCodeEnc": "c7fa7d2a016df420b43741e8:5856b34fb51e135390df9a679499e3a9:cb650549",
       "conditionsAccepted": true,
       "conditionsAcceptedAt": "2026-09-07T08:02:58.831Z"
     },
@@ -315,7 +327,7 @@
       "matricule": "NAYO-VD-0002",
       "gpsLat": -4.3228,
       "gpsLng": 15.2625,
-      "secretCodeEnc": "208db5952705ad60f9253aed:34200530b1240942d539d78aa67f4a94:b7685299",
+      "secretCodeEnc": "19ce0ee7b47c609436aad7b4:f6ac9dc35dd9acb18bd898d4af5211cc:75ce536c",
       "conditionsAccepted": true,
       "conditionsAcceptedAt": "2026-09-27T08:02:58.831Z"
     },
@@ -341,7 +353,7 @@
       "matricule": "NAYO-VD-0003",
       "gpsLat": -4.3822,
       "gpsLng": 15.3901,
-      "secretCodeEnc": "de26f3e6c57af1f68b6a2308:69b136ce1146039d304a908abfd81ed2:37d9a5b7",
+      "secretCodeEnc": "92712fc14ab981019a70a6b0:585b4c77d371474005a7bca889a7f713:8130a8f0",
       "conditionsAccepted": true,
       "conditionsAcceptedAt": "2026-11-25T08:02:58.831Z"
     },
@@ -368,7 +380,7 @@
       "matricule": "NAYO-EN-0001",
       "gpsLat": -4.3065,
       "gpsLng": 15.3025,
-      "secretCodeEnc": "a961acfcea02b19e6dbab0de:9f34969e18691796649f701b1410babf:78bf1041",
+      "secretCodeEnc": "65580934e844162336e3c50f:4721f1d60f88ecd676c620a9c89aaf3f:79f8074a",
       "conditionsAccepted": true,
       "conditionsAcceptedAt": "2026-08-28T08:02:58.831Z"
     },
@@ -395,7 +407,7 @@
       "matricule": "NAYO-EN-0002",
       "gpsLat": -4.3022,
       "gpsLng": 15.3175,
-      "secretCodeEnc": "200a5de5a3ad4cff62370f34:1a9fd37bbc01414aa563d4b73fbc13f1:2755e033",
+      "secretCodeEnc": "ba845c6fd4b4212898a0f482:e5d88772196f361957f946ed2f625ab6:9f41d552",
       "conditionsAccepted": true,
       "conditionsAcceptedAt": "2026-10-02T08:02:58.831Z"
     },
@@ -422,7 +434,7 @@
       "matricule": "NAYO-EN-0003",
       "gpsLat": -4.3155,
       "gpsLng": 15.2895,
-      "secretCodeEnc": "8d4a63459b37882e40f65af3:8dbe68e6a7eeb31df5abf0b77ebfb022:b382d508",
+      "secretCodeEnc": "4a9dea4a2758364d29e98e40:67f8c7f3c9320eaf700fcdbbfa52e54d:a932def9",
       "conditionsAccepted": true,
       "conditionsAcceptedAt": "2026-11-26T08:02:58.831Z"
     },
@@ -448,7 +460,7 @@
       "matricule": "NAYO-EX-0009",
       "gpsLat": -4.3408,
       "gpsLng": 15.2748,
-      "secretCodeEnc": "fc5fe2ecc51a76802da6b598:70d5be4f5411f52ed3f3168331f4e303:afa5c2b8",
+      "secretCodeEnc": "575750a6c0cadc11c6d83977:df44fa47f13c42cb098616bac97068ff:2db3338d",
       "conditionsAccepted": true,
       "conditionsAcceptedAt": "2026-11-25T08:02:58.831Z"
     },
@@ -474,7 +486,7 @@
       "matricule": "NAYO-EX-0010",
       "gpsLat": -4.3279,
       "gpsLng": 15.2695,
-      "secretCodeEnc": "588a3089aabf086253a2d4e0:9cd3e032e260d8001c45339ed842a92e:af1721c5",
+      "secretCodeEnc": "7e1cb030a3294e48b7a3a7df:dcdd675392fade648e7654d27ec5367a:fa64970c",
       "conditionsAccepted": true,
       "conditionsAcceptedAt": "2026-10-17T08:02:58.831Z"
     }
@@ -489,6 +501,9 @@
       "phase": "Phase 1",
       "description": "Maçon, carreleur, peintre, menuisier, charpentier, génie civil, construction R+1 à R+5.",
       "services": [
+        "Peintre en bâtiment",
+        "Charpentier / Couvreur",
+        "Vitrier / Aluminium",
         "Maçon",
         "Carreleur",
         "Peintre bâtiment",
@@ -584,6 +599,9 @@
       "phase": "Phase 1",
       "description": "Frigoriste, climatisation, électroménager, serrurerie, soudure, sécurité électronique & caméras.",
       "services": [
+        "Climatisation / Frigoriste",
+        "Soudeur / Ferronnier",
+        "Informaticien / Dépannage téléphone",
         "Frigoriste & Climatisation (Split)",
         "Réparateur électroménager (Frigo / TV)",
         "Serrurier & Dépannage porte",
@@ -603,6 +621,7 @@
       "phase": "Phase 1",
       "description": "Mécanicien auto/moto, électricien auto, carrossier, tôlier, diagnostic moteur, dépannage route.",
       "services": [
+        "Mécanicien Auto / Moto",
         "Mécanicien auto",
         "Mécanicien moto / Bajaj",
         "Électricien auto & Diagnostic OBD",
@@ -621,6 +640,7 @@
       "phase": "Phase 1",
       "description": "Électricien bâtiment, installateur solaire hybride, onduleurs, inverseurs SNEL/groupe, haute tension.",
       "services": [
+        "Électricien",
         "Électricien bâtiment",
         "Installateur solaire & Batteries",
         "Onduleur & Inverseur SNEL/Groupe",
@@ -638,6 +658,7 @@
       "phase": "Phase 1",
       "description": "Plombier sanitaire, détection fuite, forage eau, château d’eau, surpresseur, fosse septique.",
       "services": [
+        "Plombier",
         "Plombier sanitaire & Fuites",
         "Surpresseur & Citerne / Château d’eau",
         "Forage d’eau & Pompage",
@@ -655,6 +676,8 @@
       "phase": "Phase 2",
       "description": "Nettoyage bureaux/maisons, désinfection, jardinage, pressing, sécurité gardiennage.",
       "services": [
+        "Jardinier / Nettoyage",
+        "Gardiennage / Sécurité",
         "Femme de ménage & Nettoyage complet",
         "Désinfection & Dératisation",
         "Jardinier & Entretien espace vert",
@@ -675,6 +698,8 @@
       "phase": "Phase 1",
       "description": "Services à domicile (Nounou, Garde malade, Prof répétiteur, Aide personnes âgées) + meubles & déco.",
       "services": [
+        "Menuisier / Ébéniste",
+        "Vitrier / Aluminium",
         "Baby-sitter / Nounou",
         "Gardien domicile",
         "Prof répétiteur à domicile",
@@ -694,6 +719,8 @@
       "phase": "Phase 2",
       "description": "Coiffure, barbier, couture/mode ET Santé à domicile (Infirmier, Kiné, Garde malade, Médicaments).",
       "services": [
+        "Coiffeur / Esthétique",
+        "Couturier / Tailleur",
         "Infirmier à domicile",
         "Kiné à domicile",
         "Garde malade",
@@ -714,6 +741,7 @@
       "phase": "Phase 2",
       "description": "Développeur web/app, réseaux Wi-Fi, caisse PME, cybersécurité, maintenance PC & automatisation.",
       "services": [
+        "Informaticien / Dépannage téléphone",
         "Développeur Web & Mobile",
         "Installation réseau Wi-Fi & Fibre",
         "Maintenance PC & Imprimantes",
@@ -731,6 +759,7 @@
       "phase": "Phase 2",
       "description": "Graphiste, community manager, publicité digitale, impression, photographe & vidéaste corporate.",
       "services": [
+        "Photographe / Vidéaste",
         "Designer graphique & Logos",
         "Community Manager & Pub WhatsApp",
         "Photographe & Vidéaste pro",
@@ -747,6 +776,8 @@
       "phase": "Phase 1",
       "description": "Coursier moto express, livraison documents/colis, dépôt banque, déménagement, chauffeur & fret RDC.",
       "services": [
+        "Chauffeur / Livreur",
+        "Déménagement / Manutention",
         "Coursier moto",
         "Livraison documents urgents",
         "Livraison colis & Courses",
@@ -840,6 +871,7 @@
       "phase": "Phase 4",
       "description": "Traiteur, organisation mariages & conférences, décoration, DJ/sonorisation, guides & hébergement.",
       "services": [
+        "Cuisinier / Traiteur",
         "Traiteur & Chef cuisinier",
         "Organisateur mariage & événement",
         "Décorateur de salle",
@@ -909,7 +941,10 @@
       "createdAt": "2026-10-17T08:02:58.831Z",
       "province": "Kinshasa",
       "matricule": "NAYO-EX-0001",
-      "verificationTier": "VERIFIE"
+      "verificationTier": "VERIFIE",
+      "photoUrl": "/src/assets/images/service_plombier_1795692850912.jpg",
+      "idVerified": true,
+      "whatsappVerified": true
     },
     {
       "id": "exp-2",
@@ -965,7 +1000,10 @@
       "currentCommune": "Ngaliema",
       "province": "Kinshasa",
       "matricule": "NAYO-EX-0002",
-      "verificationTier": "VERIFIE"
+      "verificationTier": "VERIFIE",
+      "photoUrl": "/src/assets/images/hero_maman_plombier_1795692850185.jpg",
+      "idVerified": true,
+      "whatsappVerified": true
     },
     {
       "id": "exp-3",
@@ -1021,7 +1059,10 @@
       "currentCommune": "Gombe",
       "province": "Kinshasa",
       "matricule": "NAYO-EX-0003",
-      "verificationTier": "VERIFIE"
+      "verificationTier": "VERIFIE",
+      "photoUrl": "/src/assets/images/service_comptable_1795692852175.jpg",
+      "idVerified": true,
+      "whatsappVerified": true
     },
     {
       "id": "exp-4",
@@ -1075,7 +1116,10 @@
       "createdAt": "2026-10-25T08:02:58.831Z",
       "province": "Kinshasa",
       "matricule": "NAYO-EX-0004",
-      "verificationTier": "VERIFIE"
+      "verificationTier": "VERIFIE",
+      "photoUrl": "/src/assets/images/service_electricien_1795692851445.jpg",
+      "idVerified": true,
+      "whatsappVerified": true
     },
     {
       "id": "exp-5",
@@ -1099,7 +1143,7 @@
       "priceCdf": 200000,
       "priceLabel": "À partir de 200 000 CDF",
       "description": "Bornage parcellaire, vérification de certificats d’enregistrement, courtage et vente sécurisée de terrains à Kinshasa.",
-      "verified": true,
+      "verified": false,
       "availability": "Disponible",
       "rating": 4.8,
       "reviewCount": 16,
@@ -1124,7 +1168,8 @@
       "currentCommune": "Mont Ngafula",
       "province": "Kinshasa",
       "matricule": "NAYO-EX-0005",
-      "verificationTier": "VERIFIE"
+      "verificationTier": "VERIFIE",
+      "whatsappVerified": true
     },
     {
       "id": "exp-6",
@@ -1149,7 +1194,7 @@
       "priceCdf": 320000,
       "priceLabel": "320 000 CDF / jour",
       "description": "Location d’excavatrices, bulldozers, camions bennes 20T et groupes électrogènes insonorisés avec opérateur qualifié.",
-      "verified": true,
+      "verified": false,
       "availability": "Occupé",
       "rating": 4.6,
       "reviewCount": 14,
@@ -1166,7 +1211,7 @@
           "year": "2026"
         }
       ],
-      "subscriptionStatus": "ACTIF",
+      "subscriptionStatus": "EXPIRÉ",
       "subscriptionStartAt": "2026-11-12T08:02:58.831Z",
       "subscriptionEndAt": "2026-12-12T08:02:58.831Z",
       "createdAt": "2026-09-17T08:02:58.831Z",
@@ -1174,7 +1219,9 @@
       "currentCommune": "Lemba",
       "province": "Kinshasa",
       "matricule": "NAYO-EX-0006",
-      "verificationTier": "VERIFIE"
+      "verificationTier": "VERIFIE",
+      "whatsappVerified": true,
+      "dispoNow": false
     },
     {
       "id": "exp-7",
@@ -1223,7 +1270,10 @@
       "currentCommune": "Kintambo",
       "province": "Kinshasa",
       "matricule": "NAYO-EX-0007",
-      "verificationTier": "VERIFIE"
+      "verificationTier": "VERIFIE",
+      "photoUrl": "/src/assets/images/service_comptable_1795692852175.jpg",
+      "idVerified": true,
+      "whatsappVerified": true
     },
     {
       "id": "exp-8",
@@ -1274,7 +1324,10 @@
       "currentCommune": "Lemba",
       "province": "Kinshasa",
       "matricule": "NAYO-EX-0008",
-      "verificationTier": "VERIFIE"
+      "verificationTier": "VERIFIE",
+      "photoUrl": "/src/assets/images/service_vendeur_sable_1795692852636.jpg",
+      "idVerified": true,
+      "whatsappVerified": true
     },
     {
       "id": "ven-1",
@@ -1316,7 +1369,10 @@
       "currentCommune": "Limete",
       "province": "Kinshasa",
       "matricule": "NAYO-VD-0001",
-      "verificationTier": "VERIFIE"
+      "verificationTier": "VERIFIE",
+      "photoUrl": "/src/assets/images/service_vendeur_sable_1795692852636.jpg",
+      "idVerified": true,
+      "whatsappVerified": true
     },
     {
       "id": "ven-2",
@@ -1359,7 +1415,10 @@
       "currentCommune": "Kintambo",
       "province": "Kinshasa",
       "matricule": "NAYO-VD-0002",
-      "verificationTier": "VERIFIE"
+      "verificationTier": "VERIFIE",
+      "photoUrl": "/src/assets/images/service_vendeur_sable_1795692852636.jpg",
+      "idVerified": true,
+      "whatsappVerified": true
     },
     {
       "id": "ven-pending-1",
@@ -1400,7 +1459,8 @@
       "currentCommune": "Masina",
       "province": "Kinshasa",
       "matricule": "NAYO-VD-0003",
-      "verificationTier": "NIVEAU_1"
+      "verificationTier": "NIVEAU_1",
+      "whatsappVerified": true
     },
     {
       "id": "comp-1",
@@ -1470,7 +1530,10 @@
       "currentCommune": "Gombe",
       "province": "Kinshasa",
       "matricule": "NAYO-EN-0001",
-      "verificationTier": "VERIFIE"
+      "verificationTier": "VERIFIE",
+      "photoUrl": "/src/assets/images/service_comptable_1795692852175.jpg",
+      "idVerified": true,
+      "whatsappVerified": true
     },
     {
       "id": "comp-2",
@@ -1537,7 +1600,10 @@
       "currentCommune": "Gombe",
       "province": "Kinshasa",
       "matricule": "NAYO-EN-0002",
-      "verificationTier": "VERIFIE"
+      "verificationTier": "VERIFIE",
+      "photoUrl": "/src/assets/images/service_electricien_1795692851445.jpg",
+      "idVerified": true,
+      "whatsappVerified": true
     },
     {
       "id": "comp-pending-1",
@@ -1593,7 +1659,8 @@
       "currentCommune": "Gombe",
       "province": "Kinshasa",
       "matricule": "NAYO-EN-0003",
-      "verificationTier": "NIVEAU_1"
+      "verificationTier": "NIVEAU_1",
+      "whatsappVerified": true
     },
     {
       "id": "exp-pending-1",
@@ -1635,7 +1702,8 @@
       "currentCommune": "Bandal",
       "province": "Kinshasa",
       "matricule": "NAYO-EX-0009",
-      "verificationTier": "NIVEAU_1"
+      "verificationTier": "NIVEAU_1",
+      "whatsappVerified": true
     },
     {
       "id": "exp-expired-1",
@@ -1659,7 +1727,7 @@
       "priceCdf": 180000,
       "priceLabel": "180 000 CDF / forfait",
       "description": "Décoration cérémonies, buffets congolais et organisation complète.",
-      "verified": true,
+      "verified": false,
       "availability": "Disponible",
       "rating": 4.5,
       "reviewCount": 7,
@@ -1676,7 +1744,8 @@
       "currentCommune": "Kintambo",
       "province": "Kinshasa",
       "matricule": "NAYO-EX-0010",
-      "verificationTier": "VERIFIE"
+      "verificationTier": "VERIFIE",
+      "whatsappVerified": true
     }
   ],
   "materials": [
@@ -2350,6 +2419,13 @@
   ],
   "adminLogs": [
     {
+      "id": "log-1797110090355-47ee",
+      "adminName": "Jérémie DIMBELE LUKAU (Admin)",
+      "action": "Connexion Admin Fondateur sécurisée",
+      "targetLabel": "+243810000001",
+      "createdAt": "2026-12-12T21:14:50.355Z"
+    },
+    {
       "id": "log-1795703270669-40ae",
       "adminName": "Jérémie DIMBELE LUKAU (Admin)",
       "action": "Suppression Commentaire Pub",
@@ -2564,6 +2640,8 @@
     }
   ],
   "problemRequests": [],
+  "contactMessages": [],
+  "adminNotifications": [],
   "registrationDrafts": [],
   "conversations": [
     {
@@ -2894,10 +2972,67 @@
   },
   "subscriptionConfig": {
     "monthlyPriceCdf": 20000,
-    "durationDays": 30
+    "durationDays": 30,
+    "priceExpertCdf": 10000,
+    "priceVendeurCdf": 10000,
+    "priceFournisseurCdf": 15000,
+    "priceEntrepriseCdf": 25000,
+    "categoryPricing": {
+      "EXPERT": {
+        "A": 3000,
+        "B": 6000,
+        "C": 10000
+      },
+      "VENDEUR": {
+        "A": 3000,
+        "B": 6000,
+        "C": 10000
+      },
+      "FOURNISSEUR": {
+        "A": 5000,
+        "B": 9000,
+        "C": 15000
+      },
+      "ENTREPRISE": {
+        "A": 8000,
+        "B": 15000,
+        "C": 25000
+      }
+    },
+    "paymentNumbers": [
+      {
+        "id": "paynum-mpesa",
+        "operator": "M-Pesa",
+        "label": "Vodacom M-Pesa",
+        "phone": "+243 82 13 38 794",
+        "acceptedName": "GADI EZRA",
+        "enabled": true,
+        "order": 1
+      },
+      {
+        "id": "paynum-orange",
+        "operator": "Orange Money",
+        "label": "Orange Money",
+        "phone": "+243 85 35 96 856",
+        "acceptedName": "Jérémie DIMBELE Lukau",
+        "enabled": true,
+        "order": 2
+      },
+      {
+        "id": "paynum-airtel",
+        "operator": "Airtel Money",
+        "label": "Airtel Money",
+        "phone": "",
+        "acceptedName": "",
+        "enabled": false,
+        "order": 3
+      }
+    ],
+    "mpesaNumber": "+243 82 13 38 794",
+    "mpesaName": "GADI EZRA",
+    "freeUntilJanuary": true
   },
   "siteSettings": {
-    "commissionPercent": 10,
     "siteName": "NAYOpro",
     "primaryColor": "#071A3E",
     "accentColor": "#10B981",
@@ -2910,13 +3045,22 @@
     "inactivityDays": 60,
     "mapEnabled": true,
     "sosEnabled": true,
+    "promoDiscountText": "Recevez 50% de réduction sur vos 3 premières demandes - Promotion 1 mois",
+    "promoDuration": "1 mois",
+    "promoStatus": "ACTIF",
     "invoiceCompanyName": "NAYOpro RDC",
     "invoiceAddress": "Kinshasa, République Démocratique du Congo",
     "invoiceWhatsapp": "+243 821 338 794",
-    "invoiceSignatureLabel": "Direction Générale NAYOpro"
+    "invoiceSignatureLabel": "Direction Générale NAYOpro",
+    "commissionPercent": 10
   },
   "exchangeRates": {
     "usdToCdf": 2800,
     "eurToCdf": 3050
-  }
+  },
+  "visitorStats": {
+    "total": 0,
+    "dailyLog": {}
+  },
+  "broadcasts": []
 }
