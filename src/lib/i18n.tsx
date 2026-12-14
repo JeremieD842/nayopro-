@@ -697,7 +697,7 @@ export const CONDITIONS_ARTICLES: Record<AppLanguage, ConditionsTranslation> = {
       {
         num: 8,
         title: 'ARTICLE 8 - PANNEAU PUBLICITAIRE',
-        body: "Pour publier une pub, il faut être membre vérifié et avoir une validation par le Fondateur. La pub doit montrer un vrai service, une vraie photo, une vraie vidéo de 5 à 15 secondes. Interdit dans une pub : photo volée, fausse promesse, prix mensonger, insulte, image choquante, contenu sexuel, contenu politique. NAYOPRO peut refuser, mettre en pause ou supprimer une pub sans prévenir en cas de non-respect. Les J'aime et Commentaires doivent rester respectueux.",
+        body: "Les vidéos publicitaires peuvent durer de 5 secondes à 2 minutes. Sur le panneau publicitaire en défilement, chaque vidéo passe en aperçu pendant 10 secondes puis passe à la suivante, et chaque photo / affiche s'affiche pendant 5 secondes puis passe à la suivante. Si l'utilisateur veut voir toute la vidéo, il clique sur la vidéo pour la voir en entier. Les publications défilent dans l'ordre depuis le compte Admin.",
       },
       {
         num: 9,
@@ -755,7 +755,7 @@ export const CONDITIONS_ARTICLES: Record<AppLanguage, ConditionsTranslation> = {
       { num: 5, title: 'ETENI 5 - VENDEUR MPE FOURNISSEUR', body: 'Basengeli koteka biloko ya solo, na baphoto ya solo, ntalo ya solo. Ekozwama te koteka biloko ya moyibi, bankisi ya lokuta, mandoki to biloko epekisami na mobeko ya RDC.' },
       { num: 6, title: 'ETENI 6 - POSTULANT / CV', body: 'Postulant asengeli kotia CV ya solo mpe ba diplômes ya solo. Mokonzi ya mosala akoki kosalela ba numéros ya Postulant kaka mpo na mosala.' },
       { num: 7, title: 'ETENI 7 - DEVIS, FACTURE MPE KOFUTA', body: 'Mosala nyonso elekaka na Devis NAYO-DEV mpe Facture NAYO-FAC. Kofuta : Cash, M-Pesa, Airtel Money, Orange Money. Abonnement efungolamaka kaka na Fondateur sima ya kotala reçu. Soki abonnement esili, compte ekoti na PAUSE.' },
-      { num: 8, title: 'ETENI 8 - PANNEAU PUBLICITAIRE', body: 'Pub esengeli kolakisa mosala ya solo, baphoto mpe ba vidéos ya secondes 5-15. Ekozwama te baphoto ya moyibi, lokuta, mafinga to makambo ya mabe. NAYOPRO ekoki kotia pub na PAUSE to kolongola yango soki etosi te.' },
+      { num: 8, title: 'ETENI 8 - PANNEAU PUBLICITAIRE', body: "Ba vidéos ya pub ekoki koumela sekundɛ 5 kino minit 2. Na panneau publicitaire oyo ezali kolongwa, vidéo ya sika ekolakisama sekundɛ 10 mpe ekoleka na eloko elandi, baphoto mpe ba affiches zozalaka sekundɛ 5 mpe zolekaka. Soki moto alingi kotala vidéo mobimba, akofina na vidéo mpo na kotala yango mobimba. Ba publications zolekaka na molongo uta na compte Admin." },
       { num: 9, title: 'ETENI 9 - ESPACE NAYO', body: 'Espace NAYO ezali mpo na kosenga mosala, koteka mpe kolakisa mosala. Mafinga, fake news mpe arnaque epekisami. Sima ya signalements 3, publication ekoti na PAUSE.' },
       { num: 10, title: 'ETENI 10 - SOS MPE SÉCURITÉ', body: 'Bouton SOS ezali kaka mpo na likama ya solo (moyibi, kobebisa, likama). Kosakana na SOS te (ekokanga compte libela). NAYOPRO ebatelaka GPS, ngonga mpe masolo mpo na kopesa Police / Justice soki basengi.' },
       { num: 11, title: 'ETENI 11 - MAKAMBO EPEKISAMI', body: 'Epekisami mpenza : kofinga, kobangisa, koyiba, kobuba bato, kobimisa numéro ya moninga na miso ya bato, kosala compte ya lokuta to komeka kokota na esika ya Mokambi kozanga ndingisa.' },

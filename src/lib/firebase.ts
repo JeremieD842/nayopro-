@@ -144,19 +144,28 @@ export async function ensureAdminFirebaseSession(): Promise<User> {
     prompt: 'select_account',
   });
 
-  const cred = await signInWithPopup(firebaseAuth, provider);
-  const signedEmail = (cred.user.email || '').trim().toLowerCase();
-  const isFounderAccount =
-    cred.user.uid === ADMIN_FOUNDER_UID ||
-    (cred.user.emailVerified === true && signedEmail === ADMIN_FOUNDER_EMAIL);
-  if (!isFounderAccount) {
-    await signOut(firebaseAuth).catch(() => {});
-    throw new Error(
-      `Compte Google non autorisé (${cred.user.email || 'inconnu'}). Connectez-vous avec ${ADMIN_FOUNDER_EMAIL} pour publier en ligne.`
-    );
+  try {
+    const cred = await signInWithPopup(firebaseAuth, provider);
+    const signedEmail = (cred.user.email || '').trim().toLowerCase();
+    const isFounderAccount =
+      cred.user.uid === ADMIN_FOUNDER_UID ||
+      (cred.user.emailVerified === true && signedEmail === ADMIN_FOUNDER_EMAIL);
+    if (!isFounderAccount) {
+      await signOut(firebaseAuth).catch(() => {});
+      throw new Error(
+        `Compte Google non autorisé (${cred.user.email || 'inconnu'}). Connectez-vous avec ${ADMIN_FOUNDER_EMAIL} pour publier en ligne.`
+      );
+    }
+    await ensureAdminRegistryDoc(cred.user);
+    return cred.user;
+  } catch (err: any) {
+    const code = err?.code || '';
+    const msg = err?.message || '';
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request' || msg.includes('popup-closed-by-user')) {
+      throw new Error('Connexion annulée, réessayez.');
+    }
+    throw err;
   }
-  await ensureAdminRegistryDoc(cred.user);
-  return cred.user;
 }
 
 export async function signOutFirebaseAdmin(): Promise<void> {

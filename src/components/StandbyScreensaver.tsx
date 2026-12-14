@@ -445,16 +445,18 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
     setSlideIndex(cur - 1);
   }, [slideIndex, slides.length, stopAllStandbyMedia]);
 
-  // Défilement TV : 10 secondes par photo/écran ; pour une vidéo, laisse jouer en entièreté (avance sur onEnded) et jamais pendant pause/scrub
+  // Défilement TV : 5 secondes par photo/écran, 10 secondes pour les vidéos en aperçu ; pour une vidéo, laisse jouer en entièreté (avance sur onEnded)
   useEffect(() => {
     if (!isOpen || slides.length <= 1) return;
     if (activeSlideVideoUrl || isTvVideoPaused || isTvVideoScrubbing) return;
+    const isSlideVideo = currentSlide?.kind === 'AD' && Boolean(activeSlideVideoUrl);
+    const slideDuration = isSlideVideo ? 10_000 : 5_000;
     const timer = window.setTimeout(() => {
       stopAllStandbyMedia();
       setSlideIndex((prev) => (prev + 1) % Math.max(1, slides.length));
-    }, SLIDE_DURATION_MS);
+    }, slideDuration);
     return () => window.clearTimeout(timer);
-  }, [isOpen, slideIndex, slides.length, activeSlideVideoUrl, isTvVideoPaused, isTvVideoScrubbing, stopAllStandbyMedia]);
+  }, [isOpen, slideIndex, slides.length, activeSlideVideoUrl, isTvVideoPaused, isTvVideoScrubbing, stopAllStandbyMedia, currentSlide]);
 
   const activeSlideAudioUrl = currentSlide?.kind === 'AD' ? currentSlide.audioUrl || '' : '';
 

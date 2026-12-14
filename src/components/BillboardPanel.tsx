@@ -432,13 +432,12 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
       }
       return;
     }
-    if (activeMedia?.type === 'VIDEO' || isPanelVideoPaused || isPanelVideoScrubbing) {
-      return;
-    }
+    const isVideo = activeMedia?.type === 'VIDEO' || Boolean(currentVideoSrc);
+    const rotationDelay = isVideo ? 10_000 : 5_000;
     const timer = window.setTimeout(() => {
       stopPanelAudio();
       advanceNext();
-    }, 10_000);
+    }, rotationDelay);
     return () => window.clearTimeout(timer);
   }, [
     current,
