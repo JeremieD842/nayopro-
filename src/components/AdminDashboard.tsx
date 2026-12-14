@@ -1242,6 +1242,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       .catch((err) => {
         const status = (err as { status?: number })?.status;
         if (status === 401 || status === 403) {
+          if (silent) {
+            api
+              .getMe()
+              .then((meRes) => {
+                if (meRes?.user?.role !== 'ADMIN') {
+                  setServerVerifiedAdmin(false);
+                  setData(null);
+                  onLogout();
+                }
+              })
+              .catch((meErr) => {
+                const meStatus = (meErr as { status?: number })?.status;
+                if (meStatus === 401 || meStatus === 403) {
+                  setServerVerifiedAdmin(false);
+                  setData(null);
+                  onLogout();
+                }
+              });
+            return;
+          }
           setServerVerifiedAdmin(false);
           setData(null);
           onLogout();
@@ -1268,7 +1288,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     loadOverview(false);
     const pollTimer = window.setInterval(() => {
       loadOverview(true);
-    }, 8000);
+    }, 12000);
     const unsubAbos = subscribeAbonnementsOnline((abos) => {
       setFirestoreAbonnements(Array.isArray(abos) ? abos : []);
     });

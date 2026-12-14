@@ -237,10 +237,13 @@ function inferDepartmentId(
 dotenv.config();
 
 const PORT = Number(process.env.PORT) || 3000;
-const TOKEN_TTL_MS = 1000 * 60 * 60 * 12; // 12 heures
+const TOKEN_TTL_MS = 1000 * 60 * 60 * 24; // 24 heures
 
-const ADMIN_IDLE_TIMEOUT_MS = 60 * 60 * 1000; // 1 heure d'inactivité Admin
-const CLIENT_PREVIEW_TTL_MS = 60 * 60 * 1000; // 1 heure d'aperçu Client isolé
+const ADMIN_IDLE_TIMEOUT_MS = 24 * 60 * 60 * 1000; // 24 heures de session Admin persistante
+const CLIENT_PREVIEW_TTL_MS = 24 * 60 * 60 * 1000; // 24 heures d'aperçu Client isolé
+const IS_SERVERLESS_RUNTIME = Boolean(
+  process.env.VERCEL || process.env.NOW_REGION || process.env.AWS_LAMBDA_FUNCTION_NAME
+);
 const adminSessionActivity = new Map<string, number>();
 
 let cachedDerivedSessionSecret: string | null = null;
@@ -695,7 +698,7 @@ function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunctio
     const lastActivity = (payload.jti ? adminSessionActivity.get(payload.jti) : undefined) ?? payload.iat;
     if (!lastActivity || now - lastActivity > ADMIN_IDLE_TIMEOUT_MS) {
       if (payload.jti) adminSessionActivity.delete(payload.jti);
-      res.status(401).json({ error: "Session administrateur expirée après 1 heure d'inactivité." });
+      res.status(401).json({ error: "Session administrateur expirée après 24 heures d'inactivité." });
       return;
     }
     if (payload.jti) {
@@ -1515,7 +1518,12 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
         }
         const user = db.users.find((u) => u.id === payload.sub);
         if (user && (payload.v ?? 1) === getUserSessionVersion(user)) {
-          user.sessionVersion = getUserSessionVersion(user) + 1;
+          // En environnement serverless (/tmp isolé par instance), ne pas incrémenter sessionVersion lors d'une
+          // déconnexion simple afin d'éviter un décalage 401 entre conteneurs après reconnexion.
+          if (!IS_SERVERLESS_RUNTIME) {
+            user.sessionVersion = getUserSessionVersion(user) + 1;
+            dirty = true;
+          }
           if (user.role === 'ADMIN') {
             for (const [sandboxKey, entry] of clientPreviewSandboxes.entries()) {
               if (entry.adminUserId === user.id) {
@@ -1523,7 +1531,6 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
               }
             }
           }
-          dirty = true;
         }
         if (dirty) {
           saveDatabase(db);
@@ -2831,7 +2838,7 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
         return;
       }
 
-      // Succès strict : réinitialisation des compteurs d'échec et émission du jeton serveur ADMIN (1h d'inactivité)
+      // Succès strict : réinitialisation des compteurs d'échec et émission du jeton serveur ADMIN (24h)
       if (db.adminIpSecurity && db.adminIpSecurity[ip]) {
         delete db.adminIpSecurity[ip];
       }

@@ -146,7 +146,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
               Accès Fondateur protégé côté serveur
             </p>
             <p className="text-[11px] text-slate-200 leading-relaxed">
-              Numéro WhatsApp du Fondateur et Mot de passe Admin requis. Blocage automatique après 3 échecs (30 min) puis 5 échecs (IP 24h) et expiration après 1 heure d&apos;inactivité.
+              Numéro WhatsApp du Fondateur et Mot de passe Admin requis. Blocage automatique après 3 échecs (30 min) puis 5 échecs (IP 24h) et session persistante valide 24 heures.
             </p>
           </div>
 

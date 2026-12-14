@@ -64,8 +64,93 @@ import type {
   BillboardZonePricing,
 } from '../types.ts';
 
-// Jeton conservé uniquement en mémoire React/JS (jamais dans localStorage ou sessionStorage)
+export const ADMIN_SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 heures
+const ADMIN_TOKEN_STORAGE_KEY = 'nayopro_admin_session_token_v1';
+const ADMIN_USER_STORAGE_KEY = 'nayopro_admin_session_user_v1';
+const ADMIN_EXPIRES_STORAGE_KEY = 'nayopro_admin_session_expires_v1';
+
+// Jeton actif en mémoire JS, synchronisé avec la session Admin persistée (24h)
 let memoryAuthToken: string | null = null;
+
+function sanitizeUserForStorage(user: UserAccount): UserAccount {
+  const copy = { ...user } as UserAccount & Record<string, unknown>;
+  delete copy.password;
+  delete copy.passwordHash;
+  delete copy.secretCode;
+  delete copy.secretCodeHash;
+  delete copy.secretCodeEnc;
+  delete copy.adminVisibleCode;
+  return copy;
+}
+
+export function clearSavedAdminSession(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
+    window.localStorage.removeItem(ADMIN_USER_STORAGE_KEY);
+    window.localStorage.removeItem(ADMIN_EXPIRES_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function saveAdminSession(token: string, user: UserAccount): void {
+  if (!token || user?.role !== 'ADMIN') return;
+  memoryAuthToken = token;
+  if (typeof window === 'undefined') return;
+  try {
+    const expiresAt = Date.now() + ADMIN_SESSION_TTL_MS;
+    window.localStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, token);
+    window.localStorage.setItem(ADMIN_USER_STORAGE_KEY, JSON.stringify(sanitizeUserForStorage(user)));
+    window.localStorage.setItem(ADMIN_EXPIRES_STORAGE_KEY, String(expiresAt));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function refreshSavedAdminSessionToken(token?: string, updatedUser?: UserAccount): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const existingToken = window.localStorage.getItem(ADMIN_TOKEN_STORAGE_KEY);
+    const existingExpires = Number(window.localStorage.getItem(ADMIN_EXPIRES_STORAGE_KEY) || '0');
+    if (!existingToken || !Number.isFinite(existingExpires) || existingExpires <= Date.now()) {
+      return;
+    }
+    if (token) {
+      window.localStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, token);
+    }
+    if (updatedUser && updatedUser.role === 'ADMIN') {
+      window.localStorage.setItem(ADMIN_USER_STORAGE_KEY, JSON.stringify(sanitizeUserForStorage(updatedUser)));
+    }
+    window.localStorage.setItem(ADMIN_EXPIRES_STORAGE_KEY, String(Date.now() + ADMIN_SESSION_TTL_MS));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getSavedAdminSession(): { token: string; user: UserAccount; expiresAt: number } | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const token = window.localStorage.getItem(ADMIN_TOKEN_STORAGE_KEY) || '';
+    const userRaw = window.localStorage.getItem(ADMIN_USER_STORAGE_KEY) || '';
+    const expiresAt = Number(window.localStorage.getItem(ADMIN_EXPIRES_STORAGE_KEY) || '0');
+    if (!token || !userRaw || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+      if (token || userRaw || expiresAt) {
+        clearSavedAdminSession();
+      }
+      return null;
+    }
+    const parsedUser = JSON.parse(userRaw) as UserAccount;
+    if (!parsedUser || parsedUser.role !== 'ADMIN' || !parsedUser.id) {
+      clearSavedAdminSession();
+      return null;
+    }
+    return { token, user: parsedUser, expiresAt };
+  } catch {
+    clearSavedAdminSession();
+    return null;
+  }
+}
 
 export function setAuthToken(token: string | null): void {
   memoryAuthToken = token;
@@ -111,6 +196,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const refreshedToken = res.headers.get('X-Admin-Session-Token');
   if (res.ok && refreshedToken && memoryAuthToken) {
     memoryAuthToken = refreshedToken;
+    refreshSavedAdminSessionToken(refreshedToken);
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -428,7 +514,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ currentPassword, newPassword }),
     });
-    if (res.token) setAuthToken(res.token);
+    if (res.token) {
+      setAuthToken(res.token);
+      refreshSavedAdminSessionToken(res.token);
+    }
     return res;
   },
   adminUpdateCredentials: async (payload: {
@@ -443,7 +532,10 @@ export const api = {
       logs: AdminLogEntry[];
       message: string;
     }>('/api/admin/credentials', { method: 'PATCH', body: JSON.stringify(payload) });
-    if (res.token) setAuthToken(res.token);
+    if (res.token) {
+      setAuthToken(res.token);
+      refreshSavedAdminSessionToken(res.token);
+    }
     return res;
   },
 

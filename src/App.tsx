@@ -45,7 +45,16 @@ import {
   INITIAL_SUBSCRIPTION_CONFIG,
 } from './data/kinshasaData.ts';
 import { onAuthStateChanged } from 'firebase/auth';
-import { api, getAuthToken, setAuthToken } from './lib/api.ts';
+import {
+  ADMIN_SESSION_TTL_MS,
+  api,
+  clearSavedAdminSession,
+  getAuthToken,
+  getSavedAdminSession,
+  refreshSavedAdminSessionToken,
+  saveAdminSession,
+  setAuthToken,
+} from './lib/api.ts';
 import { firebaseAuth, isFirebaseAdminSignedIn, signOutFirebaseAdmin } from './lib/firebase.ts';
 import {
   CurrencyProvider,
@@ -309,7 +318,16 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     return () => window.clearTimeout(timer);
   }, [showSplash]);
 
-  const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => {
+    if (typeof window === 'undefined') return null;
+    if (!isHiddenAdminUrl(window.location.pathname) && !isTestUploadUrl(window.location.pathname)) {
+      return null;
+    }
+    const restored = getSavedAdminSession();
+    if (!restored) return null;
+    setAuthToken(restored.token);
+    return restored.user;
+  });
   const [currentProvider, setCurrentProvider] = useState<ExpertProfile | null>(null);
   const [authInitialMode, setAuthInitialMode] = useState<'client' | 'login' | 'devenir' | 'entreprise'>(() => {
     if (typeof window === 'undefined' || isHiddenAdminUrl(window.location.pathname)) {
@@ -792,6 +810,11 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       setCurrentPathname(nextPath);
       if (isHiddenAdminUrl(nextPath)) {
         setShowSplash(false);
+        const restored = getSavedAdminSession();
+        if (restored) {
+          setAuthToken(restored.token);
+          setCurrentUser((prev) => (prev?.role === 'ADMIN' ? prev : restored.user));
+        }
         return;
       }
       if (isConditionsUrl(nextPath)) {
@@ -969,7 +992,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     if (user.role !== 'ADMIN' || !token) {
       return;
     }
-    setAuthToken(token);
+    saveAdminSession(token, user);
     setCurrentUser(user);
     setCurrentProvider(null);
     setUpgradeMode(null);
@@ -1019,6 +1042,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       api.logout(savedAdminSession.token).catch(() => {});
     }
     signOutFirebaseAdmin().catch(() => {});
+    clearSavedAdminSession();
     setAuthToken(null);
     setCurrentUser(null);
     setCurrentProvider(null);
@@ -1070,7 +1094,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     if (previewToken && previewToken !== savedAdminSession.token) {
       api.logout(previewToken).catch(() => {});
     }
-    setAuthToken(savedAdminSession.token);
+    saveAdminSession(savedAdminSession.token, savedAdminSession.user);
     setCurrentUser(savedAdminSession.user);
     setCurrentProvider(null);
     setSavedAdminSession(null);
@@ -1099,7 +1123,34 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     referenceCommune: cityManuallySelected ? referenceCommune : undefined,
   });
 
-  // Déconnexion automatique après 1 heure d'inactivité dans le Bureau Admin
+  // Vérification douce de la session Admin persistée au montage / rechargement (24h)
+  useEffect(() => {
+    if (currentUser?.role !== 'ADMIN' || inAdminClientMode) return;
+    const token = getAuthToken();
+    if (!token) return;
+    let cancelled = false;
+    api
+      .getMe()
+      .then((res) => {
+        if (cancelled) return;
+        if (res?.user?.role === 'ADMIN') {
+          setCurrentUser(res.user);
+          refreshSavedAdminSessionToken(undefined, res.user);
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        const status = (err as { status?: number })?.status;
+        if (status === 401 || status === 403) {
+          handleLogout();
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.id, currentUser?.role, inAdminClientMode, handleLogout]);
+
+  // Déconnexion automatique après 24 heures d'inactivité dans le Bureau Admin
   useEffect(() => {
     if (currentUser?.role !== 'ADMIN') return;
     let idleTimer: number | null = null;
@@ -1107,7 +1158,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       if (idleTimer) window.clearTimeout(idleTimer);
       idleTimer = window.setTimeout(() => {
         handleLogout();
-      }, 60 * 60 * 1000);
+      }, ADMIN_SESSION_TTL_MS);
     };
     resetIdle();
     const events: Array<keyof WindowEventMap> = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll'];

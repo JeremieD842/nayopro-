@@ -290,10 +290,31 @@ function readExistingLocalVaultKey(): Buffer | null {
   return null;
 }
 
+function deriveServerlessFallbackVaultKey(): Buffer {
+  const seedParts = [
+    'nayopro-serverless-vault-v1',
+    process.env.ADMIN_CODE_KEY?.trim() || '',
+    process.env.SESSION_SECRET?.trim() || '',
+    process.env.ADMIN_PASSCODE?.trim() || '',
+    process.env.ADMIN_PHONE?.trim() || '',
+    process.env.VERCEL_PROJECT_ID?.trim() || '',
+    process.env.VERCEL_GIT_REPO_ID?.trim() || '',
+    process.env.VERCEL_ORG_ID?.trim() || '',
+    process.env.FIREBASE_PROJECT_ID?.trim() || process.env.VITE_FIREBASE_PROJECT_ID?.trim() || '',
+    '24h-session-consistency',
+  ];
+  return crypto.createHash('sha256').update(seedParts.join('|')).digest();
+}
+
 function readOrCreateLocalVaultKey(): Buffer {
   const existing = readExistingLocalVaultKey();
   if (existing) return existing;
-  const generated = crypto.randomBytes(32);
+  const isServerless = Boolean(
+    process.env.VERCEL || process.env.NOW_REGION || process.env.AWS_LAMBDA_FUNCTION_NAME
+  );
+  // En environnement serverless multi-conteneurs, ne jamais générer de clé aléatoire par conteneur
+  // afin que tous les conteneurs partagent exactement la même clé de vérification de session.
+  const generated = isServerless ? deriveServerlessFallbackVaultKey() : crypto.randomBytes(32);
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
