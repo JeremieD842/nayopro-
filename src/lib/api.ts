@@ -108,6 +108,10 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   }
 
   const res = await fetch(path, { ...options, headers });
+  const refreshedToken = res.headers.get('X-Admin-Session-Token');
+  if (res.ok && refreshedToken && memoryAuthToken) {
+    memoryAuthToken = refreshedToken;
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = new Error((data as { error?: string }).error || `Erreur serveur (${res.status})`) as Error & {

@@ -49,8 +49,8 @@ interface ExpertsInteractiveMapProps {
   heightClass?: string;
 }
 
-function escapeHtml(text: string): string {
-  return text
+function escapeHtml(text: string | undefined | null): string {
+  return String(text ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -61,14 +61,21 @@ function escapeHtml(text: string): string {
 // Décalage visuel déterministe léger (~120m) si deux experts partagent les mêmes coordonnées de commune
 function getJitteredDisplayPoint(expert: ExpertProfile, index: number): GeoPoint {
   const base = getProviderCoords(expert);
-  if (typeof expert.gpsLat === 'number' && typeof expert.gpsLng === 'number') {
+  if (
+    typeof expert?.gpsLat === 'number' &&
+    typeof expert?.gpsLng === 'number' &&
+    Number.isFinite(expert.gpsLat) &&
+    Number.isFinite(expert.gpsLng)
+  ) {
     return base;
   }
   const angle = (index * 137.5 * Math.PI) / 180;
   const radius = 0.0022;
+  const lat = Number.isFinite(base.lat) ? base.lat : -4.325;
+  const lng = Number.isFinite(base.lng) ? base.lng : 15.3222;
   return {
-    lat: Number((base.lat + Math.sin(angle) * radius).toFixed(5)),
-    lng: Number((base.lng + Math.cos(angle) * radius).toFixed(5)),
+    lat: Number((lat + Math.sin(angle) * radius).toFixed(5)),
+    lng: Number((lng + Math.cos(angle) * radius).toFixed(5)),
   };
 }
 
@@ -107,28 +114,32 @@ export const ExpertsInteractiveMap: React.FC<ExpertsInteractiveMapProps> = ({
   const markerByIdRef = useRef<Map<string, L.Marker>>(new Map());
   const onSelectExpertRef = useRef(onSelectExpert);
   onSelectExpertRef.current = onSelectExpert;
-  const expertsRef = useRef(experts);
-  expertsRef.current = experts;
+  const safeExperts = useMemo(
+    () => (Array.isArray(experts) ? experts.filter((e): e is ExpertProfile => Boolean(e && e.id)) : []),
+    [experts]
+  );
+  const expertsRef = useRef(safeExperts);
+  expertsRef.current = safeExperts;
 
   const availableCities = useMemo(
     () => DRC_PROVINCE_CITIES[referenceProvince] || DRC_PROVINCE_CITIES.Kinshasa,
     [referenceProvince]
   );
 
-  const referencePoint = useMemo(
-    () => userGps || getCommuneCoords(referenceCommune, referenceProvince),
-    [userGps, referenceCommune, referenceProvince]
-  );
+  const referencePoint = useMemo(() => {
+    const pt = userGps || getCommuneCoords(referenceCommune, referenceProvince);
+    return Number.isFinite(pt?.lat) && Number.isFinite(pt?.lng) ? pt : { lat: -4.325, lng: 15.3222 };
+  }, [userGps, referenceCommune, referenceProvince]);
 
   const sortedExperts = useMemo(() => {
-    return experts
+    return safeExperts
       .map((expert, idx) => {
         const displayPoint = getJitteredDisplayPoint(expert, idx);
         const distanceKm = haversineDistanceKm(referencePoint, getProviderCoords(expert));
         return { expert, displayPoint, distanceKm };
       })
       .sort((a, b) => a.distanceKm - b.distanceKm);
-  }, [experts, referencePoint]);
+  }, [safeExperts, referencePoint]);
 
   const sortedRef = useRef(sortedExperts);
   sortedRef.current = sortedExperts;
@@ -147,34 +158,39 @@ export const ExpertsInteractiveMap: React.FC<ExpertsInteractiveMapProps> = ({
   const drawRouteToExpert = useCallback(async (expert: ExpertProfile, displayPoint: GeoPoint) => {
     setSelectedId(expert.id);
     setRouteLoading(true);
-    const start = refPointRef.current;
-    const result = await fetchInAppRoute(start, displayPoint);
-    setActiveRoute({ expert, route: result });
-    setRouteLoading(false);
+    try {
+      const start = refPointRef.current;
+      const result = await fetchInAppRoute(start, displayPoint);
+      setActiveRoute({ expert, route: result });
 
-    const map = mapInstanceRef.current;
-    const routeLayer = routeLayerRef.current;
-    if (map && routeLayer) {
-      routeLayer.clearLayers();
-      const outerLine = L.polyline(result.coordinates, {
-        color: '#0A2A5E',
-        weight: 7,
-        opacity: 0.9,
-        dashArray: result.isRoadRoute ? undefined : '8 8',
-      });
-      const innerLine = L.polyline(result.coordinates, {
-        color: '#00C2A8',
-        weight: 3.5,
-        opacity: 1,
-        dashArray: result.isRoadRoute ? undefined : '8 8',
-      });
-      outerLine.addTo(routeLayer);
-      innerLine.addTo(routeLayer);
+      const map = mapInstanceRef.current;
+      const routeLayer = routeLayerRef.current;
+      if (map && routeLayer) {
+        routeLayer.clearLayers();
+        const outerLine = L.polyline(result.coordinates, {
+          color: '#0A2A5E',
+          weight: 7,
+          opacity: 0.9,
+          dashArray: result.isRoadRoute ? undefined : '8 8',
+        });
+        const innerLine = L.polyline(result.coordinates, {
+          color: '#00C2A8',
+          weight: 3.5,
+          opacity: 1,
+          dashArray: result.isRoadRoute ? undefined : '8 8',
+        });
+        outerLine.addTo(routeLayer);
+        innerLine.addTo(routeLayer);
 
-      const bounds = outerLine.getBounds();
-      if (bounds.isValid()) {
-        map.fitBounds(bounds, { padding: [48, 48], maxZoom: 15 });
+        const bounds = outerLine.getBounds();
+        if (bounds.isValid()) {
+          map.fitBounds(bounds, { padding: [48, 48], maxZoom: 15 });
+        }
       }
+    } catch (err) {
+      console.warn('Impossible de tracer l’itinéraire sur la carte:', err);
+    } finally {
+      setRouteLoading(false);
     }
   }, []);
 
@@ -190,68 +206,82 @@ export const ExpertsInteractiveMap: React.FC<ExpertsInteractiveMapProps> = ({
   useEffect(() => {
     if (!mapContainerRef.current || mapInstanceRef.current) return;
 
-    const map = L.map(mapContainerRef.current, {
-      center: [referencePoint.lat, referencePoint.lng],
-      zoom: 12,
-      zoomControl: true,
-      scrollWheelZoom: true,
-    });
+    let map: L.Map | null = null;
+    let container: HTMLElement | null = null;
+    let handlePopupButton: ((ev: Event) => void) | null = null;
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap',
-      maxZoom: 19,
-    }).addTo(map);
+    try {
+      map = L.map(mapContainerRef.current, {
+        center: [referencePoint.lat, referencePoint.lng],
+        zoom: 12,
+        zoomControl: true,
+        scrollWheelZoom: true,
+      });
 
-    const routeGroup = L.layerGroup().addTo(map);
-    const markersGroup = L.layerGroup().addTo(map);
-    mapInstanceRef.current = map;
-    routeLayerRef.current = routeGroup;
-    markersLayerRef.current = markersGroup;
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap',
+        maxZoom: 19,
+      }).addTo(map);
 
-    // Écoute les boutons "Voir la fiche" et "Itinéraire" à l'intérieur des popups Leaflet (sans quitter NAYOPRO)
-    const container = map.getContainer();
-    const handlePopupButton = (ev: Event) => {
-      const target = ev.target as HTMLElement | null;
-      const ficheBtn = target?.closest('[data-nayo-expert-id]') as HTMLElement | null;
-      if (ficheBtn) {
-        const id = ficheBtn.getAttribute('data-nayo-expert-id');
-        const found = id ? expertsRef.current.find((e) => e.id === id) : undefined;
-        if (found) onSelectExpertRef.current(found);
-        return;
-      }
+      const routeGroup = L.layerGroup().addTo(map);
+      const markersGroup = L.layerGroup().addTo(map);
+      mapInstanceRef.current = map;
+      routeLayerRef.current = routeGroup;
+      markersLayerRef.current = markersGroup;
 
-      const routeBtn = target?.closest('[data-nayo-route-id]') as HTMLElement | null;
-      if (routeBtn) {
-        const id = routeBtn.getAttribute('data-nayo-route-id');
-        const match = id ? sortedRef.current.find((item) => item.expert.id === id) : undefined;
-        if (match) {
-          void drawRouteRef.current(match.expert, match.displayPoint);
+      // Écoute les boutons "Voir la fiche" et "Itinéraire" à l'intérieur des popups Leaflet (sans quitter NAYOPRO)
+      container = map.getContainer();
+      handlePopupButton = (ev: Event) => {
+        const target = ev.target as HTMLElement | null;
+        const ficheBtn = target?.closest('[data-nayo-expert-id]') as HTMLElement | null;
+        if (ficheBtn) {
+          const id = ficheBtn.getAttribute('data-nayo-expert-id');
+          const found = id ? expertsRef.current.find((e) => e.id === id) : undefined;
+          if (found) onSelectExpertRef.current(found);
+          return;
         }
-        return;
-      }
 
-      const callLink = target?.closest('[data-nayo-call-id]') as HTMLElement | null;
-      if (callLink) {
-        const id = callLink.getAttribute('data-nayo-call-id');
-        const found = id ? expertsRef.current.find((e) => e.id === id) : undefined;
-        if (found) {
-          api
-            .logCall({
-              providerId: found.id,
-              targetName: found.name,
-              targetMatricule: found.matricule,
-              service: found.profession,
-              sourceBlock: 'map-popup',
-            })
-            .catch(() => {});
+        const routeBtn = target?.closest('[data-nayo-route-id]') as HTMLElement | null;
+        if (routeBtn) {
+          const id = routeBtn.getAttribute('data-nayo-route-id');
+          const match = id ? sortedRef.current.find((item) => item.expert.id === id) : undefined;
+          if (match) {
+            void drawRouteRef.current(match.expert, match.displayPoint);
+          }
+          return;
         }
-      }
-    };
-    container.addEventListener('click', handlePopupButton);
+
+        const callLink = target?.closest('[data-nayo-call-id]') as HTMLElement | null;
+        if (callLink) {
+          const id = callLink.getAttribute('data-nayo-call-id');
+          const found = id ? expertsRef.current.find((e) => e.id === id) : undefined;
+          if (found) {
+            api
+              .logCall({
+                providerId: found.id,
+                targetName: found.name || 'Expert NAYOPRO',
+                targetMatricule: found.matricule,
+                service: found.profession || 'Prestataire',
+                sourceBlock: 'map-popup',
+              })
+              .catch(() => {});
+          }
+        }
+      };
+      container.addEventListener('click', handlePopupButton);
+    } catch (err) {
+      console.warn('Initialisation carte différée:', err);
+    }
 
     return () => {
-      container.removeEventListener('click', handlePopupButton);
-      map.remove();
+      try {
+        if (container && handlePopupButton) {
+          container.removeEventListener('click', handlePopupButton);
+        }
+        map?.remove();
+      } catch {
+        // ignore cleanup failure
+      }
       mapInstanceRef.current = null;
       markersLayerRef.current = null;
       routeLayerRef.current = null;
@@ -264,38 +294,46 @@ export const ExpertsInteractiveMap: React.FC<ExpertsInteractiveMapProps> = ({
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map) return;
-    if (activeRoute) {
-      const match = sortedExperts.find((item) => item.expert.id === activeRoute.expert.id);
-      if (match) {
-        void drawRouteToExpert(match.expert, match.displayPoint);
-        return;
+    try {
+      if (activeRoute) {
+        const match = sortedExperts.find((item) => item.expert.id === activeRoute.expert.id);
+        if (match) {
+          void drawRouteToExpert(match.expert, match.displayPoint);
+          return;
+        }
       }
+      map.flyTo([referencePoint.lat, referencePoint.lng], userGps ? 13 : 11, { duration: 0.6 });
+    } catch {
+      // ignore Leaflet animation errors
     }
-    map.flyTo([referencePoint.lat, referencePoint.lng], userGps ? 13 : 11, { duration: 0.6 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [referencePoint.lat, referencePoint.lng, userGps]);
 
   // Réaction aux clics "Voir sur Map" ou "Itinéraire" depuis une carte ou fiche Expert
   useEffect(() => {
     if (!externalActionNonce) return;
-    if (externalRouteExpertId) {
-      const match = sortedExperts.find((item) => item.expert.id === externalRouteExpertId);
-      if (match) {
-        void drawRouteToExpert(match.expert, match.displayPoint);
+    try {
+      if (externalRouteExpertId) {
+        const match = sortedExperts.find((item) => item.expert.id === externalRouteExpertId);
+        if (match) {
+          void drawRouteToExpert(match.expert, match.displayPoint);
+        }
+        return;
       }
-      return;
-    }
-    if (externalFocusExpertId) {
-      const match = sortedExperts.find((item) => item.expert.id === externalFocusExpertId);
-      if (match) {
-        setSelectedId(match.expert.id);
-        const map = mapInstanceRef.current;
-        if (map) {
-          map.flyTo([match.displayPoint.lat, match.displayPoint.lng], 14, { duration: 0.55 });
-          const marker = markerByIdRef.current.get(match.expert.id);
-          if (marker) marker.openPopup();
+      if (externalFocusExpertId) {
+        const match = sortedExperts.find((item) => item.expert.id === externalFocusExpertId);
+        if (match) {
+          setSelectedId(match.expert.id);
+          const map = mapInstanceRef.current;
+          if (map) {
+            map.flyTo([match.displayPoint.lat, match.displayPoint.lng], 14, { duration: 0.55 });
+            const marker = markerByIdRef.current.get(match.expert.id);
+            if (marker) marker.openPopup();
+          }
         }
       }
+    } catch {
+      // ignore Leaflet focus error
     }
   }, [externalFocusExpertId, externalRouteExpertId, externalActionNonce, sortedExperts, drawRouteToExpert]);
 
@@ -305,137 +343,149 @@ export const ExpertsInteractiveMap: React.FC<ExpertsInteractiveMapProps> = ({
     const map = mapInstanceRef.current;
     if (!layer || !map) return;
 
-    layer.clearLayers();
-    markerByIdRef.current.clear();
+    try {
+      layer.clearLayers();
+      markerByIdRef.current.clear();
 
-    // Point Bleu du Client : "C'est toi, tu es ici"
-    const clientIcon = L.divIcon({
-      className: 'nayo-client-pin',
-      html: `<div style="display:flex;align-items:center;gap:4px;"><div style="width:18px;height:18px;border-radius:9999px;background:#2563EB;border:3px solid #FFFFFF;box-shadow:0 2px 10px rgba(37,99,235,0.55);"></div></div>`,
-      iconSize: [18, 18],
-      iconAnchor: [9, 9],
-    });
+      // Point Bleu du Client : "C'est toi, tu es ici"
+      const clientIcon = L.divIcon({
+        className: 'nayo-client-pin',
+        html: `<div style="display:flex;align-items:center;gap:4px;"><div style="width:18px;height:18px;border-radius:9999px;background:#2563EB;border:3px solid #FFFFFF;box-shadow:0 2px 10px rgba(37,99,235,0.55);"></div></div>`,
+        iconSize: [18, 18],
+        iconAnchor: [9, 9],
+      });
 
-    const clientMarker = L.marker([referencePoint.lat, referencePoint.lng], {
-      icon: clientIcon,
-      zIndexOffset: 950,
-    });
-    clientMarker.bindPopup(
-      `<div style="font-family:'DM Sans',sans-serif;min-width:170px;">
-        <div style="font-weight:800;color:#2563EB;font-size:12px;">${escapeHtml(
-          tx(lang, 'C’est toi, tu es ici', 'Oza yo, oza awa', 'This is you, you are here', 'Ni wewe, upo hapa')
-        )}</div>
-        <div style="font-size:11px;color:#475569;margin-top:2px;">${
-          userGps
-            ? escapeHtml(tx(lang, 'Position GPS active', 'GPS ezali kosala', 'GPS position active', 'GPS inafanya kazi'))
-            : `${escapeHtml(referenceProvince)} · ${escapeHtml(referenceCommune)}`
-        }</div>
-      </div>`
-    );
-    clientMarker.addTo(layer);
+      const clientMarker = L.marker([referencePoint.lat, referencePoint.lng], {
+        icon: clientIcon,
+        zIndexOffset: 950,
+      });
+      clientMarker.bindPopup(
+        `<div style="font-family:'DM Sans',sans-serif;min-width:170px;">
+          <div style="font-weight:800;color:#2563EB;font-size:12px;">${escapeHtml(
+            tx(lang, 'C’est toi, tu es ici', 'Oza yo, oza awa', 'This is you, you are here', 'Ni wewe, upo hapa')
+          )}</div>
+          <div style="font-size:11px;color:#475569;margin-top:2px;">${
+            userGps
+              ? escapeHtml(tx(lang, 'Position GPS active', 'GPS ezali kosala', 'GPS position active', 'GPS inafanya kazi'))
+              : `${escapeHtml(referenceProvince)} · ${escapeHtml(referenceCommune)}`
+          }</div>
+        </div>`
+      );
+      clientMarker.addTo(layer);
 
-    // Points Verts des Experts & Vendeurs actifs (DISPO en vert vif)
-    sortedExperts.forEach(({ expert, displayPoint, distanceKm }) => {
-      const isSelected = activeSelection?.expert.id === expert.id;
-      const isDispo = Boolean(expert.dispoNow);
-      const distLabel = formatDistanceLabel(distanceKm);
-      const provPrefix = expert.province ? `${expert.province} · ` : '';
-      const activeCommune = expert.currentCommune || expert.commune;
-      const quartierWord = tx(lang, 'Quartier', 'Quartier', 'Area', 'Mtaa');
-      const secureAreaLabel = tx(lang, 'quartier sécurisé', 'quartier ya bokengi', 'verified area', 'eneo salama');
-      const quartierText = expert.quartier
-        ? `${provPrefix}${activeCommune} · ${quartierWord} ${expert.quartier}`
-        : `${provPrefix}${activeCommune} (${secureAreaLabel})`;
-      const waHref = getContactGoUrl(
-        'provider',
-        expert.id,
-        'whatsapp',
-        tx(
+      // Points Verts des Experts & Vendeurs actifs (DISPO en vert vif)
+      sortedExperts.forEach(({ expert, displayPoint, distanceKm }) => {
+        if (!Number.isFinite(displayPoint?.lat) || !Number.isFinite(displayPoint?.lng)) return;
+        const safeName = expert.name || 'Expert NAYOPRO';
+        const safeProfession = String(expert.profession || 'Prestataire');
+        const isSelected = activeSelection?.expert.id === expert.id;
+        const isDispo = Boolean(expert.dispoNow);
+        const distLabel = formatDistanceLabel(distanceKm);
+        const provPrefix = expert.province ? `${expert.province} · ` : '';
+        const activeCommune = expert.currentCommune || expert.commune || 'Gombe';
+        const quartierWord = tx(lang, 'Quartier', 'Quartier', 'Area', 'Mtaa');
+        const secureAreaLabel = tx(lang, 'quartier sécurisé', 'quartier ya bokengi', 'verified area', 'eneo salama');
+        const quartierText = expert.quartier
+          ? `${provPrefix}${activeCommune} · ${quartierWord} ${expert.quartier}`
+          : `${provPrefix}${activeCommune} (${secureAreaLabel})`;
+        const waHref = getContactGoUrl(
+          'provider',
+          expert.id,
+          'whatsapp',
+          tx(
+            lang,
+            `Bonjour ${safeName} (NAYOPRO) - ${safeProfession} (${activeCommune}).`,
+            `Mbote ${safeName} (NAYOPRO) - ${safeProfession} (${activeCommune}).`,
+            `Hello ${safeName} (NAYOPRO) - ${safeProfession} (${activeCommune}).`,
+            `Habari ${safeName} (NAYOPRO) - ${safeProfession} (${activeCommune}).`
+          ),
+          'map-popup'
+        );
+        const telHref = getContactGoUrl('provider', expert.id, 'tel', undefined, 'map-popup');
+
+        const bgColor = isSelected ? '#071A3E' : isDispo ? '#10B981' : '#00C2A8';
+        const fgColor = isSelected ? '#FFFFFF' : '#071A3E';
+        const pinPrefix = isDispo ? `${tx(lang, 'DISPO', 'AZALI', 'AVAIL', 'YUKO')} · ` : '';
+        const shortProf = safeProfession.split(/[&,]/)[0].trim().slice(0, 14) || 'Expert';
+
+        const expertIcon = L.divIcon({
+          className: 'nayo-expert-pin',
+          html: `<div style="display:flex;align-items:center;gap:4px;padding:4px 8px;border-radius:9999px;background:${bgColor};color:${fgColor};border:2px solid #FFFFFF;box-shadow:0 3px 10px rgba(7,26,62,0.35);font-family:'Plus Jakarta Sans',sans-serif;font-weight:800;font-size:11px;white-space:nowrap;">
+            <span>${escapeHtml(pinPrefix + shortProf)}</span>
+          </div>`,
+          iconSize: [120, 28],
+          iconAnchor: [60, 14],
+        });
+
+        const marker = L.marker([displayPoint.lat, displayPoint.lng], {
+          icon: expertIcon,
+          zIndexOffset: isSelected ? 750 : isDispo ? 550 : 400,
+        });
+
+        const dispoSuffix = isDispo ? ` · ${tx(lang, 'DISPO', 'AZALI', 'AVAILABLE', 'YUKO HAPA')}` : '';
+        const secureContactTxt = tx(
           lang,
-          `Bonjour ${expert.name} (NAYOPRO) - ${expert.profession} (${activeCommune}).`,
-          `Mbote ${expert.name} (NAYOPRO) - ${expert.profession} (${activeCommune}).`,
-          `Hello ${expert.name} (NAYOPRO) - ${expert.profession} (${activeCommune}).`,
-          `Habari ${expert.name} (NAYOPRO) - ${expert.profession} (${activeCommune}).`
-        ),
-        'map-popup'
-      );
-      const telHref = getContactGoUrl('provider', expert.id, 'tel', undefined, 'map-popup');
+          'Contact sécurisé NAYOPRO',
+          'Boyokani ya bokengi NAYOPRO',
+          'Verified NAYOPRO contact',
+          'Mawasiliano salama NAYOPRO'
+        );
+        const viewProfileTxt = tx(lang, 'Voir la fiche', 'Tala fiche', 'View profile', 'Ona wasifu');
+        const routeHereTxt = tx(lang, 'Itinéraire ici', 'Nzela awa', 'Route here', 'Njia hapa');
+        const callTxt = tx(lang, 'APPELER', 'BENGA', 'CALL', 'PIGA SIMU');
 
-      const bgColor = isSelected ? '#071A3E' : isDispo ? '#10B981' : '#00C2A8';
-      const fgColor = isSelected ? '#FFFFFF' : '#071A3E';
-      const pinPrefix = isDispo ? `${tx(lang, 'DISPO', 'AZALI', 'AVAIL', 'YUKO')} · ` : '';
-
-      const expertIcon = L.divIcon({
-        className: 'nayo-expert-pin',
-        html: `<div style="display:flex;align-items:center;gap:4px;padding:4px 8px;border-radius:9999px;background:${bgColor};color:${fgColor};border:2px solid #FFFFFF;box-shadow:0 3px 10px rgba(7,26,62,0.35);font-family:'Plus Jakarta Sans',sans-serif;font-weight:800;font-size:11px;white-space:nowrap;">
-          <span>${escapeHtml(pinPrefix + expert.profession.split(/[&,]/)[0].trim().slice(0, 14))}</span>
-        </div>`,
-        iconSize: [120, 28],
-        iconAnchor: [60, 14],
-      });
-
-      const marker = L.marker([displayPoint.lat, displayPoint.lng], {
-        icon: expertIcon,
-        zIndexOffset: isSelected ? 750 : isDispo ? 550 : 400,
-      });
-
-      const dispoSuffix = isDispo ? ` · ${tx(lang, 'DISPO', 'AZALI', 'AVAILABLE', 'YUKO HAPA')}` : '';
-      const secureContactTxt = tx(
-        lang,
-        'Contact sécurisé NAYOPRO',
-        'Boyokani ya bokengi NAYOPRO',
-        'Verified NAYOPRO contact',
-        'Mawasiliano salama NAYOPRO'
-      );
-      const viewProfileTxt = tx(lang, 'Voir la fiche', 'Tala fiche', 'View profile', 'Ona wasifu');
-      const routeHereTxt = tx(lang, 'Itinéraire ici', 'Nzela awa', 'Route here', 'Njia hapa');
-      const callTxt = tx(lang, 'APPELER', 'BENGA', 'CALL', 'PIGA SIMU');
-
-      const popupHtml = `
-        <div style="font-family:'DM Sans',sans-serif;min-width:225px;max-width:255px;line-height:1.35;">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-            <strong style="color:#071A3E;font-size:13px;">${escapeHtml(expert.name)}</strong>
-            <span style="background:${isDispo ? '#10B981' : '#00C2A8'};color:#071A3E;padding:1px 6px;border-radius:6px;font-weight:800;font-size:10px;white-space:nowrap;">${escapeHtml(distLabel)}</span>
+        const popupHtml = `
+          <div style="font-family:'DM Sans',sans-serif;min-width:225px;max-width:255px;line-height:1.35;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+              <strong style="color:#071A3E;font-size:13px;">${escapeHtml(safeName)}</strong>
+              <span style="background:${isDispo ? '#10B981' : '#00C2A8'};color:#071A3E;padding:1px 6px;border-radius:6px;font-weight:800;font-size:10px;white-space:nowrap;">${escapeHtml(distLabel)}</span>
+            </div>
+            <div style="color:#0f172a;font-weight:700;font-size:12px;margin-top:2px;">${escapeHtml(safeProfession)}${escapeHtml(dispoSuffix)}</div>
+            <div style="color:#475569;font-size:11px;margin-top:3px;">${escapeHtml(quartierText)}</div>
+            <div style="color:#071A3E;font-size:11px;font-weight:600;margin-top:2px;">${escapeHtml(secureContactTxt)} (${escapeHtml(expert.matricule || t.verifiedBadgeLabel)})</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px;">
+              <button type="button" data-nayo-expert-id="${escapeHtml(expert.id)}" style="background:#00C2A8;color:#071A3E;border:none;border-radius:8px;padding:6px 8px;font-weight:800;font-size:11px;cursor:pointer;">
+                ${escapeHtml(viewProfileTxt)}
+              </button>
+              <button type="button" data-nayo-route-id="${escapeHtml(expert.id)}" style="background:#071A3E;color:#FFFFFF;border:none;border-radius:8px;padding:6px 8px;font-weight:700;font-size:11px;cursor:pointer;">
+                ${escapeHtml(routeHereTxt)}
+              </button>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:5px;">
+              <a href="${escapeHtml(telHref)}" data-nayo-call-id="${escapeHtml(expert.id)}" style="background:#f1f5f9;color:#071A3E;text-decoration:none;border:1px solid #cbd5e1;border-radius:8px;padding:5px 6px;font-weight:700;font-size:11px;text-align:center;">
+                ${escapeHtml(callTxt)}
+              </a>
+              <a href="${escapeHtml(waHref)}" target="_blank" rel="noopener noreferrer" style="background:#e6faf6;color:#071A3E;text-decoration:none;border:1px solid #00C2A8;border-radius:8px;padding:5px 6px;font-weight:700;font-size:11px;text-align:center;">
+                ${escapeHtml(t.whatsappBtn)}
+              </a>
+            </div>
           </div>
-          <div style="color:#0f172a;font-weight:700;font-size:12px;margin-top:2px;">${escapeHtml(expert.profession)}${escapeHtml(dispoSuffix)}</div>
-          <div style="color:#475569;font-size:11px;margin-top:3px;">${escapeHtml(quartierText)}</div>
-          <div style="color:#071A3E;font-size:11px;font-weight:600;margin-top:2px;">${escapeHtml(secureContactTxt)} (${escapeHtml(expert.matricule || t.verifiedBadgeLabel)})</div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px;">
-            <button type="button" data-nayo-expert-id="${escapeHtml(expert.id)}" style="background:#00C2A8;color:#071A3E;border:none;border-radius:8px;padding:6px 8px;font-weight:800;font-size:11px;cursor:pointer;">
-              ${escapeHtml(viewProfileTxt)}
-            </button>
-            <button type="button" data-nayo-route-id="${escapeHtml(expert.id)}" style="background:#071A3E;color:#FFFFFF;border:none;border-radius:8px;padding:6px 8px;font-weight:700;font-size:11px;cursor:pointer;">
-              ${escapeHtml(routeHereTxt)}
-            </button>
-          </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:5px;">
-            <a href="${escapeHtml(telHref)}" data-nayo-call-id="${escapeHtml(expert.id)}" style="background:#f1f5f9;color:#071A3E;text-decoration:none;border:1px solid #cbd5e1;border-radius:8px;padding:5px 6px;font-weight:700;font-size:11px;text-align:center;">
-              ${escapeHtml(callTxt)}
-            </a>
-            <a href="${escapeHtml(waHref)}" target="_blank" rel="noopener noreferrer" style="background:#e6faf6;color:#071A3E;text-decoration:none;border:1px solid #00C2A8;border-radius:8px;padding:5px 6px;font-weight:700;font-size:11px;text-align:center;">
-              ${escapeHtml(t.whatsappBtn)}
-            </a>
-          </div>
-        </div>
-      `;
+        `;
 
-      marker.bindPopup(popupHtml);
-      marker.on('click', () => {
-        setSelectedId(expert.id);
+        marker.bindPopup(popupHtml);
+        marker.on('click', () => {
+          setSelectedId(expert.id);
+        });
+        marker.addTo(layer);
+        markerByIdRef.current.set(expert.id, marker);
       });
-      marker.addTo(layer);
-      markerByIdRef.current.set(expert.id, marker);
-    });
+    } catch (err) {
+      console.warn('Mise à jour des marqueurs carte interrompue:', err);
+    }
   }, [sortedExperts, referencePoint, referenceProvince, referenceCommune, userGps, activeSelection?.expert.id, lang, t.verifiedBadgeLabel, t.whatsappBtn]);
 
   const handleFocusExpert = (item: { expert: ExpertProfile; displayPoint: GeoPoint }) => {
     setSelectedId(item.expert.id);
     const map = mapInstanceRef.current;
     if (map) {
-      map.flyTo([item.displayPoint.lat, item.displayPoint.lng], 14, { duration: 0.55 });
-      const marker = markerByIdRef.current.get(item.expert.id);
-      if (marker) {
-        marker.openPopup();
+      try {
+        map.flyTo([item.displayPoint.lat, item.displayPoint.lng], 14, { duration: 0.55 });
+        const marker = markerByIdRef.current.get(item.expert.id);
+        if (marker) {
+          marker.openPopup();
+        }
+      } catch {
+        // ignore Leaflet error
       }
     }
   };
@@ -444,7 +494,11 @@ export const ExpertsInteractiveMap: React.FC<ExpertsInteractiveMapProps> = ({
     clearRoute();
     const map = mapInstanceRef.current;
     if (map) {
-      map.flyTo([DRC_CENTER.lat, DRC_CENTER.lng], 5, { duration: 0.5 });
+      try {
+        map.flyTo([DRC_CENTER.lat, DRC_CENTER.lng], 5, { duration: 0.5 });
+      } catch {
+        // ignore Leaflet error
+      }
     }
   };
 
@@ -597,13 +651,15 @@ export const ExpertsInteractiveMap: React.FC<ExpertsInteractiveMapProps> = ({
                     {formatDistanceLabel(activeSelection.distanceKm)}
                   </span>
                   <h3 className="font-display font-extrabold text-base text-[#0A2A5E] mt-1 truncate">
-                    {activeSelection.expert.name}
+                    {activeSelection.expert.name || 'Expert NAYOPRO'}
                   </h3>
-                  <p className="text-xs font-bold text-slate-700 truncate">{activeSelection.expert.profession}</p>
+                  <p className="text-xs font-bold text-slate-700 truncate">{activeSelection.expert.profession || 'Prestataire'}</p>
                 </div>
                 <span className="inline-flex items-center gap-1 text-xs font-bold text-[#0A2A5E] font-mono-num shrink-0">
                   <Star className="w-3.5 h-3.5 fill-[#FFC107] text-[#FFC107]" />
-                  {activeSelection.expert.rating > 0 ? activeSelection.expert.rating.toFixed(1) : tx(lang, 'Nouveau', 'Ya sika', 'New', 'Mpya')}
+                  {Number(activeSelection.expert.rating || 0) > 0
+                    ? Number(activeSelection.expert.rating).toFixed(1)
+                    : tx(lang, 'Nouveau', 'Ya sika', 'New', 'Mpya')}
                 </span>
               </div>
 
@@ -613,8 +669,8 @@ export const ExpertsInteractiveMap: React.FC<ExpertsInteractiveMapProps> = ({
                   <span>
                     {activeSelection.expert.province ? `${activeSelection.expert.province} · ` : ''}
                     {activeSelection.expert.quartier
-                      ? `${activeSelection.expert.commune} · ${tx(lang, 'Quartier', 'Quartier', 'Area', 'Mtaa')} ${activeSelection.expert.quartier}`
-                      : `${activeSelection.expert.commune} (${tx(lang, 'quartier sécurisé', 'quartier ya bokengi', 'verified area', 'eneo salama')})`}
+                      ? `${activeSelection.expert.commune || 'Gombe'} · ${tx(lang, 'Quartier', 'Quartier', 'Area', 'Mtaa')} ${activeSelection.expert.quartier}`
+                      : `${activeSelection.expert.commune || 'Gombe'} (${tx(lang, 'quartier sécurisé', 'quartier ya bokengi', 'verified area', 'eneo salama')})`}
                   </span>
                 </p>
                 <p className="flex items-center gap-1.5 font-mono-num text-[#0A2A5E] font-semibold">

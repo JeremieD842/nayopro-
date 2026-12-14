@@ -2,14 +2,20 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "functions": {
+    "api/[...path].ts": {
+      "includeFiles": "data/**",
+      "maxDuration": 30
+    }
+  },
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://ais-pre-zzh5dgafplfptarimuwdzb-594407552089.europe-west2.run.app/api/:path*"
+      "destination": "/api/[...path]"
     },
     {
       "source": "/media/:path*",
-      "destination": "https://ais-pre-zzh5dgafplfptarimuwdzb-594407552089.europe-west2.run.app/media/:path*"
+      "destination": "/api/[...path]"
     },
     {
       "source": "/((?!api/|media/).*)",

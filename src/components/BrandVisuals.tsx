@@ -129,8 +129,8 @@ const AVATAR_PALETTES: Record<string, { bg: string; accent: string }> = {
 };
 
 export const ExpertAvatar: React.FC<{
-  name: string;
-  avatarKey: string;
+  name?: string | null;
+  avatarKey?: string | null;
   avatarDataUrl?: string;
   size?: 'sm' | 'md' | 'lg';
 }> = ({
@@ -140,12 +140,16 @@ export const ExpertAvatar: React.FC<{
   size = 'md',
 }) => {
   const { lang } = useLanguage();
-  const palette = AVATAR_PALETTES[avatarKey] || { bg: '#0A2A5E', accent: '#00C2A8' };
-  const initials = name
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((n) => n[0]?.toUpperCase() || '')
-    .join('');
+  const safeName = typeof name === 'string' && name.trim() ? name.trim() : 'NAYO PRO';
+  const safeKey = typeof avatarKey === 'string' && avatarKey ? avatarKey : 'batiment';
+  const palette = AVATAR_PALETTES[safeKey] || { bg: '#0A2A5E', accent: '#00C2A8' };
+  const initials =
+    safeName
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((n) => n[0]?.toUpperCase() || '')
+      .join('') || 'NP';
 
   const sizeClass =
     size === 'lg' ? 'w-20 h-20 text-xl rounded-2xl' : size === 'sm' ? 'w-11 h-11 text-sm rounded-xl' : 'w-14 h-14 text-base rounded-2xl';
@@ -154,7 +158,7 @@ export const ExpertAvatar: React.FC<{
     return (
       <img
         src={avatarDataUrl}
-        alt={name}
+        alt={safeName}
         className={`${sizeClass} shrink-0 object-cover border border-slate-200 shadow-sm`}
       />
     );
@@ -164,7 +168,7 @@ export const ExpertAvatar: React.FC<{
     <div
       className={`${sizeClass} relative shrink-0 overflow-hidden flex items-center justify-center font-display font-bold text-white shadow-sm select-none`}
       style={{ backgroundColor: palette.bg }}
-      aria-label={`${tx(lang, 'Portrait de', 'Foto ya', 'Portrait of', 'Picha ya')} ${name}`}
+      aria-label={`${tx(lang, 'Portrait de', 'Foto ya', 'Portrait of', 'Picha ya')} ${safeName}`}
     >
       <svg viewBox="0 0 80 80" className="absolute inset-0 w-full h-full opacity-25" aria-hidden="true">
         <circle cx="64" cy="18" r="24" fill={palette.accent} />

@@ -1,8 +1,15 @@
 import { BRAND_INFO } from '../data/kinshasaData.ts';
 
-export function formatPubDate(isoOrDate?: string): string {
+export function formatPubDate(isoOrDate?: unknown): string {
   if (!isoOrDate) return "Aujourd'hui";
-  const parsed = Date.parse(isoOrDate);
+  const parsed =
+    typeof isoOrDate === 'number'
+      ? isoOrDate
+      : typeof isoOrDate === 'string'
+        ? Date.parse(isoOrDate)
+        : typeof (isoOrDate as { seconds?: unknown })?.seconds === 'number'
+          ? Number((isoOrDate as { seconds: number }).seconds) * 1000
+          : NaN;
   if (!Number.isFinite(parsed) || parsed <= 0) return "Aujourd'hui";
   const d = new Date(parsed);
   const now = new Date();
@@ -20,8 +27,8 @@ export function formatPubDate(isoOrDate?: string): string {
   });
 }
 
-export function normalizeWhatsappDigits(raw?: string): string {
-  const trimmed = (raw || '').trim();
+export function normalizeWhatsappDigits(raw?: unknown): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : typeof raw === 'number' ? String(raw) : '';
   if (!trimmed) return BRAND_INFO.phoneRaw;
   const digits = trimmed.replace(/[^\d]/g, '');
   if (digits.length < 8) return BRAND_INFO.phoneRaw;
@@ -31,8 +38,8 @@ export function normalizeWhatsappDigits(raw?: string): string {
   return digits;
 }
 
-export function formatWhatsappDisplay(raw?: string): string {
-  const cleaned = (raw || '').trim();
+export function formatWhatsappDisplay(raw?: unknown): string {
+  const cleaned = typeof raw === 'string' ? raw.trim() : typeof raw === 'number' ? String(raw) : '';
   if (!cleaned) return BRAND_INFO.phoneDisplay;
   if (/^https?:\/\//i.test(cleaned)) {
     const match = cleaned.match(/wa\.me\/(\d+)/i);
@@ -45,11 +52,11 @@ export function formatWhatsappDisplay(raw?: string): string {
   return `+${normalized}`;
 }
 
-export function buildCardWhatsappUrl(rawPhone: string | undefined, message: string): string {
-  const trimmed = (rawPhone || '').trim();
+export function buildCardWhatsappUrl(rawPhone: unknown, message: string): string {
+  const trimmed = typeof rawPhone === 'string' ? rawPhone.trim() : typeof rawPhone === 'number' ? String(rawPhone) : '';
   if (/^https?:\/\//i.test(trimmed)) {
     return trimmed;
   }
   const digits = normalizeWhatsappDigits(trimmed);
-  return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+  return `https://wa.me/${digits}?text=${encodeURIComponent(String(message || ''))}`;
 }

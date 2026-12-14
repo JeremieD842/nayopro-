@@ -117,7 +117,10 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
   const { formatPrimary } = useCurrency();
 
   const sortedDepartments = useMemo(
-    () => [...departments].filter((d) => d.active).sort((a, b) => a.order - b.order),
+    () =>
+      [...(Array.isArray(departments) ? departments : [])]
+        .filter((d) => d && d.active !== false)
+        .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0)),
     [departments]
   );
 
@@ -130,7 +133,7 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
   );
 
   const activeProviders = useMemo(
-    () => providers.filter((p) => p.subscriptionStatus === 'ACTIF'),
+    () => (Array.isArray(providers) ? providers : []).filter((p) => p && p.subscriptionStatus === 'ACTIF'),
     [providers]
   );
 
@@ -153,8 +156,8 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
     }
 
     // Recherche dans TOUS les prestataires actifs de Kinshasa (priorité au département choisi, puis autres départements)
-    const rawQ = normalizeStr(selectedService);
-    const locQ = normalizeStr(getLocalizedService(selectedService, lang));
+    const rawQ = normalizeStr(String(selectedService || ''));
+    const locQ = normalizeStr(getLocalizedService(String(selectedService || ''), lang));
     const tokens = Array.from(
       new Set([
         ...rawQ.split(/[\s/&,()-]+/).filter((w) => w.length >= 3),
@@ -163,8 +166,10 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
     );
 
     const matches = activeProviders.filter((p) => {
+      const servicesArr = Array.isArray(p.servicesList) ? p.servicesList : [];
+      const activitiesArr = Array.isArray(p.activities) ? p.activities : [];
       const hay = normalizeStr(
-        `${p.profession} ${p.description} ${(p.servicesList || []).join(' ')} ${(p.activities || []).join(' ')}`
+        `${p.profession || ''} ${p.description || ''} ${servicesArr.join(' ')} ${activitiesArr.join(' ')}`
       );
       if (hay.includes(rawQ) || (locQ && hay.includes(locQ))) return true;
       return tokens.some((tok) => hay.includes(tok));
@@ -174,7 +179,7 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
       const aDept = a.departmentId === selectedDept.id ? 0 : 1;
       const bDept = b.departmentId === selectedDept.id ? 0 : 1;
       if (aDept !== bDept) return aDept - bDept;
-      return (b.rating || 5) - (a.rating || 5);
+      return (Number(b.rating) || 5) - (Number(a.rating) || 5);
     });
   }, [selectedDept, selectedService, activeProviders, lang]);
 
@@ -270,7 +275,7 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
                     {cleanName}
                   </div>
                   <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                    {dept.services.length} {tx(lang, 'services', 'misala', 'services', 'huduma')}
+                    {(Array.isArray(dept.services) ? dept.services : []).length} {tx(lang, 'services', 'misala', 'services', 'huduma')}
                   </div>
                 </div>
               </button>
@@ -300,7 +305,7 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
               <span className="shrink-0">({countByDept.get(selectedDept.id) || 0})</span>
             </button>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {selectedDept.services.map((srv) => (
+              {(Array.isArray(selectedDept.services) ? selectedDept.services : []).map((srv) => (
                 <button
                   key={srv}
                   type="button"
@@ -362,7 +367,7 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
                         <img src={photo} alt={exp.name} className="w-full h-full object-cover" />
                       ) : (
                         <div className="w-full h-full flex items-center justify-center font-black text-xl text-[#071A3E] dark:text-white">
-                          {exp.name.slice(0, 2).toUpperCase()}
+                          {(exp.name || 'EX').slice(0, 2).toUpperCase()}
                         </div>
                       )}
                     </div>
@@ -374,7 +379,7 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
                         onClick={() => onSelectProvider?.(exp)}
                         className="text-base font-black text-[#071A3E] dark:text-white cursor-pointer hover:underline truncate"
                       >
-                        {exp.name}
+                        {exp.name || 'Expert NAYOPRO'}
                       </h3>
                       {exp.matricule && (
                         <span className="text-[11px] font-mono-num font-bold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
@@ -399,13 +404,13 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
                     </div>
 
                     <div className="text-xs font-extrabold text-[#00C2A8]">
-                      {getLocalizedService(exp.profession, lang)} · {deptName}
+                      {getLocalizedService(exp.profession || 'Prestataire', lang)} · {deptName}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 dark:text-slate-300">
                       <span className="inline-flex items-center gap-1 font-bold text-amber-500">
                         <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                        {exp.rating > 0 ? exp.rating.toFixed(1) : '5.0'} ({exp.reviewCount})
+                        {Number(exp.rating || 0) > 0 ? Number(exp.rating).toFixed(1) : '5.0'} ({Number(exp.reviewCount) || 0})
                       </span>
                       <span className="inline-flex items-center gap-1">
                         <MapPin className="w-3.5 h-3.5 text-slate-400" />

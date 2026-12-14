@@ -2227,7 +2227,30 @@ export async function deleteProviderOnline(providerId: string): Promise<void> {
   }
 }
 
+function normalizeStringArray(val: unknown): string[] {
+  if (!Array.isArray(val)) return [];
+  return val.map((item) => String(item ?? '').trim()).filter(Boolean);
+}
+
+function safeFiniteNumber(val: unknown, fallback = 0): number {
+  const num = typeof val === 'number' ? val : Number(val);
+  return Number.isFinite(num) ? num : fallback;
+}
+
 function providerFromDoc(raw: Record<string, unknown>, id: string): ExpertProfile {
+  const safeRatingRaw = safeFiniteNumber(raw.rating, 5);
+  const safeRating = safeRatingRaw >= 0 && safeRatingRaw <= 5 ? safeRatingRaw : 5;
+  const rawPriceNum = raw.priceCdf === null || raw.priceCdf === undefined || raw.priceCdf === '' ? null : Number(raw.priceCdf);
+  const safePriceCdf = rawPriceNum !== null && Number.isFinite(rawPriceNum) && rawPriceNum >= 0 ? rawPriceNum : null;
+  const safeGpsLat = typeof raw.gpsLat === 'number' && Number.isFinite(raw.gpsLat) ? raw.gpsLat : null;
+  const safeGpsLng = typeof raw.gpsLng === 'number' && Number.isFinite(raw.gpsLng) ? raw.gpsLng : null;
+  const safeCommune = String(raw.commune || '').trim() || 'Gombe';
+  const workPhotos = normalizeStringArray(raw.workPhotos);
+  const commercialOffers = normalizeStringArray(raw.commercialOffers);
+  const activities = normalizeStringArray(raw.activities);
+  const servicesList = normalizeStringArray(raw.servicesList);
+  const productsSummary = normalizeStringArray(raw.productsSummary);
+
   return {
     id,
     userId: String(raw.userId || ''),
@@ -2237,17 +2260,17 @@ function providerFromDoc(raw: Record<string, unknown>, id: string): ExpertProfil
     pricingMode: (raw.pricingMode as ExpertProfile['pricingMode']) || undefined,
     websiteUrl: raw.websiteUrl ? String(raw.websiteUrl) : undefined,
     matricule: raw.matricule ? String(raw.matricule) : undefined,
-    name: String(raw.name || ''),
-    profession: String(raw.profession || ''),
-    departmentId: String(raw.departmentId || 'dept-01'),
+    name: String(raw.name || '').trim() || 'Expert NAYOPRO',
+    profession: String(raw.profession || '').trim() || 'Prestataire',
+    departmentId: String(raw.departmentId || '').trim() || 'dept-01',
     province: raw.province ? String(raw.province) : 'Kinshasa',
-    commune: String(raw.commune || 'Gombe'),
+    commune: safeCommune,
     quartier: raw.quartier ? String(raw.quartier) : undefined,
     currentProvince: raw.currentProvince ? String(raw.currentProvince) : 'Kinshasa',
     currentCommune: raw.currentCommune ? String(raw.currentCommune) : undefined,
-    gpsLat: typeof raw.gpsLat === 'number' ? raw.gpsLat : null,
-    gpsLng: typeof raw.gpsLng === 'number' ? raw.gpsLng : null,
-    zones: Array.isArray(raw.zones) ? (raw.zones as string[]) : [],
+    gpsLat: safeGpsLat,
+    gpsLng: safeGpsLng,
+    zones: normalizeStringArray(raw.zones),
     canTravel: typeof raw.canTravel === 'boolean' ? raw.canTravel : undefined,
     dispoNow: typeof raw.dispoNow === 'boolean' ? raw.dispoNow : undefined,
     dispoMetier: raw.dispoMetier ? String(raw.dispoMetier) : undefined,
@@ -2258,24 +2281,29 @@ function providerFromDoc(raw: Record<string, unknown>, id: string): ExpertProfil
     phone: String(raw.whatsapp || raw.phone || ''),
     whatsapp: String(raw.whatsapp || raw.phone || ''),
     email: '',
-    priceCdf: typeof raw.priceCdf === 'number' ? raw.priceCdf : null,
-    priceLabel: String(raw.priceLabel || 'Sur devis'),
+    priceCdf: safePriceCdf,
+    priceLabel: String(raw.priceLabel || '').trim() || 'Sur devis',
     description: String(raw.description || ''),
     avis: raw.avis ? String(raw.avis) : undefined,
     verified: Boolean(raw.verified),
     idVerified: Boolean(raw.idVerified),
     whatsappVerified: Boolean(raw.whatsappVerified),
     verificationTier: (raw.verificationTier as ExpertProfile['verificationTier']) || 'NIVEAU_1',
+    ...(workPhotos.length > 0 ? { workPhotos } : {}),
     availability: (raw.availability as ExpertProfile['availability']) || 'Disponible',
-    rating: typeof raw.rating === 'number' ? raw.rating : 5,
-    reviewCount: typeof raw.reviewCount === 'number' ? raw.reviewCount : 0,
-    viewsCount: typeof raw.viewsCount === 'number' ? raw.viewsCount : 0,
-    requestsCount: typeof raw.requestsCount === 'number' ? raw.requestsCount : 0,
-    declaredRevenueCdf: 0,
-    avatarKey: String(raw.avatarKey || 'batiment'),
+    rating: safeRating,
+    reviewCount: Math.max(0, safeFiniteNumber(raw.reviewCount, 0)),
+    viewsCount: Math.max(0, safeFiniteNumber(raw.viewsCount, 0)),
+    requestsCount: Math.max(0, safeFiniteNumber(raw.requestsCount, 0)),
+    declaredRevenueCdf: Math.max(0, safeFiniteNumber(raw.declaredRevenueCdf, 0)),
+    avatarKey: String(raw.avatarKey || '').trim() || 'batiment',
     avatarDataUrl: raw.avatarDataUrl ? String(raw.avatarDataUrl) : (raw.photoUrl ? String(raw.photoUrl) : undefined),
     photoUrl: raw.photoUrl ? String(raw.photoUrl) : (raw.avatarDataUrl ? String(raw.avatarDataUrl) : undefined),
-    realizations: [],
+    realizations: Array.isArray(raw.realizations) ? raw.realizations : [],
+    ...(commercialOffers.length > 0 ? { commercialOffers } : {}),
+    ...(activities.length > 0 ? { activities } : {}),
+    ...(servicesList.length > 0 ? { servicesList } : {}),
+    ...(productsSummary.length > 0 ? { productsSummary } : {}),
     hasContact: true,
     subscriptionStatus: (raw.subscriptionStatus as ExpertProfile['subscriptionStatus']) || 'ACTIF',
     subscriptionStartAt: raw.subscriptionStartAt ? String(raw.subscriptionStartAt) : null,
@@ -2880,6 +2908,8 @@ export async function fetchOnlineEntreprises(adminMode = false): Promise<ExpertP
     const snap = await getDocsFromServer(q).catch(() => getDocs(q));
     return snap.docs.map((d) => {
       const raw = d.data() as Record<string, unknown>;
+      const safeRating = safeFiniteNumber(raw.rating, 5);
+      const safeCommune = String(raw.commune || '').trim() || 'Gombe';
       return {
         id: d.id,
         userId: String(raw.userId || ''),
@@ -2889,21 +2919,22 @@ export async function fetchOnlineEntreprises(adminMode = false): Promise<ExpertP
         pricingMode: (raw.pricingMode as ExpertProfile['pricingMode']) || 'NEGOTIABLE',
         websiteUrl: raw.websiteUrl ? String(raw.websiteUrl) : undefined,
         matricule: raw.matricule ? String(raw.matricule) : undefined,
-        name: String(raw.name || ''),
-        profession: String(raw.domain || 'Entreprise'),
-        departmentId: 'dept-01',
-        province: 'Kinshasa',
-        commune: String(raw.commune || 'Gombe'),
-        zones: [String(raw.commune || 'Gombe')],
-        phone: '',
+        name: String(raw.name || '').trim() || 'Entreprise NAYOPRO',
+        profession: String(raw.domain || '').trim() || 'Entreprise',
+        departmentId: String(raw.departmentId || '').trim() || 'dept-01',
+        province: String(raw.province || '').trim() || 'Kinshasa',
+        commune: safeCommune,
+        zones: Array.isArray(raw.zones) ? normalizeStringArray(raw.zones) : [safeCommune],
+        phone: String(raw.whatsapp || raw.phone || ''),
+        whatsapp: String(raw.whatsapp || raw.phone || ''),
         email: '',
         priceCdf: null,
-        priceLabel: String(raw.priceLabel || 'Prix à discuter'),
+        priceLabel: String(raw.priceLabel || '').trim() || 'Prix à discuter',
         description: String(raw.description || ''),
         verified: Boolean(raw.verified),
         availability: 'Disponible',
-        rating: typeof raw.rating === 'number' ? raw.rating : 5,
-        reviewCount: typeof raw.reviewCount === 'number' ? raw.reviewCount : 0,
+        rating: safeRating >= 0 && safeRating <= 5 ? safeRating : 5,
+        reviewCount: Math.max(0, safeFiniteNumber(raw.reviewCount, 0)),
         viewsCount: 0,
         requestsCount: 0,
         declaredRevenueCdf: 0,
@@ -2919,10 +2950,6 @@ export async function fetchOnlineEntreprises(adminMode = false): Promise<ExpertP
       };
     });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (/permission/i.test(msg) || /insufficient/i.test(msg)) {
-      handleFirestoreError(err, OperationType.LIST, path);
-    }
     console.warn(`Firestore list ${path} notice:`, err);
     return [];
   }
@@ -3854,6 +3881,28 @@ export async function saveDepartmentsOnline(
   }
 }
 
+function normalizeDepartmentsList(rawItems: unknown[]): DepartmentItem[] {
+  return rawItems
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item, idx) => ({
+      id: String(item.id || `dept-${String(idx + 1).padStart(2, '0')}`),
+      name: String(item.name || 'Service'),
+      priority: Boolean(item.priority),
+      order: safeFiniteNumber(item.order, idx + 1),
+      iconKey: String(item.iconKey || 'wrench'),
+      description: String(item.description || ''),
+      services: normalizeStringArray(item.services),
+      active: item.active !== false,
+      ...(item.phase ? { phase: item.phase as DepartmentItem['phase'] } : {}),
+      ...(typeof item.basePriceCdf === 'number' && Number.isFinite(item.basePriceCdf)
+        ? { basePriceCdf: item.basePriceCdf }
+        : {}),
+      ...(item.province ? { province: String(item.province) } : {}),
+      ...(item.commune ? { commune: String(item.commune) } : {}),
+      ...(item.photoDataUrl ? { photoDataUrl: String(item.photoDataUrl) } : {}),
+    }));
+}
+
 export async function fetchDepartmentsOnline(): Promise<DepartmentItem[] | null> {
   try {
     const refDoc = doc(firestoreDb, COLLECTIONS.parametres, 'departments');
@@ -3861,7 +3910,8 @@ export async function fetchDepartmentsOnline(): Promise<DepartmentItem[] | null>
     if (!snap.exists()) return null;
     const d = snap.data() as Record<string, unknown>;
     if (!Array.isArray(d.items) || d.items.length === 0) return null;
-    return d.items as DepartmentItem[];
+    const normalized = normalizeDepartmentsList(d.items);
+    return normalized.length > 0 ? normalized : null;
   } catch {
     return null;
   }
@@ -3877,7 +3927,10 @@ export function subscribeDepartmentsOnline(
       if (!snap.exists()) return;
       const d = snap.data() as Record<string, unknown>;
       if (Array.isArray(d.items) && d.items.length > 0) {
-        onDepartments(d.items as DepartmentItem[]);
+        const normalized = normalizeDepartmentsList(d.items);
+        if (normalized.length > 0) {
+          onDepartments(normalized);
+        }
       }
     },
     (err) => {

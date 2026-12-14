@@ -1,6 +1,6 @@
 {
   "adminCredentialHash": "8b89335a897c8770e1b85cbdddfaa288:36efc625f595df58cbf4497e53add7781d09e19e5ef36c54b5d2fba74afed5e5fd0684cd04195ac7bbd09bfa614c49eb278fa34dda6825e242cb17570ce19584",
-  "adminPinHash": "172a0811b280d847aa2fc71b3b0e2b8f:0a1f297c229372ab80d6ecc628d16c0ba2f592724a1404430446d38a0d577a3734b08bbd740e3a188924203818b0ab775580d5e1192359ba6c3c2cf4b75679d3",
+  "adminPinHash": "016e88bf3165e1ed8dc4269604db3a45:062802d115df2076379ebec742a8efab522cd1d90714d4ba8f308bce0ced86834565c38116e360caab78e1db8fa30dbdf48743e2a58717da9ef01ab5c3fbeb4e",
   "adminEmailOverride": null,
   "adminPhoneOverride": null,
   "adminIpSecurity": {},
@@ -57,7 +57,7 @@
       "role": "ADMIN",
       "name": "Jérémie DIMBELE LUKAU",
       "email": "dimbelejeremie50@gmail.com",
-      "phone": "+243810000001",
+      "phone": "+243 821 338 794",
       "province": "Kinshasa",
       "commune": "Gombe",
       "suspended": false,
@@ -1051,7 +1051,7 @@
           "year": "2025"
         }
       ],
-      "subscriptionStatus": "ACTIF",
+      "subscriptionStatus": "EXPIRÉ",
       "subscriptionStartAt": "2026-11-14T08:02:58.831Z",
       "subscriptionEndAt": "2026-12-14T08:02:58.831Z",
       "createdAt": "2026-10-07T08:02:58.831Z",
@@ -1062,7 +1062,8 @@
       "verificationTier": "VERIFIE",
       "photoUrl": "/src/assets/images/service_comptable_1795692852175.jpg",
       "idVerified": true,
-      "whatsappVerified": true
+      "whatsappVerified": true,
+      "dispoNow": false
     },
     {
       "id": "exp-4",

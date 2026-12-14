@@ -331,9 +331,30 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
   const { lang, t, lightMode } = useLanguage();
   const { formatPrimary, rates, currency: contextCurrency } = useCurrency();
 
+  const safeDepartments = useMemo(
+    () => (Array.isArray(departments) ? departments.filter((d): d is DepartmentItem => Boolean(d && d.id)) : []),
+    [departments]
+  );
+  const safeExperts = useMemo(
+    () => (Array.isArray(experts) ? experts.filter((e): e is ExpertProfile => Boolean(e && e.id)) : []),
+    [experts]
+  );
+  const safeMaterials = useMemo(
+    () => (Array.isArray(materials) ? materials.filter((m): m is MaterialItem => Boolean(m && m.id)) : []),
+    [materials]
+  );
+  const safePartners = useMemo(
+    () => (Array.isArray(partners) ? partners.filter((p): p is PartnerItem => Boolean(p && p.id)) : []),
+    [partners]
+  );
+  const safeExpertProducts = useMemo(
+    () => (Array.isArray(expertProducts) ? expertProducts.filter((p): p is ExpertMarketProduct => Boolean(p && p.id)) : []),
+    [expertProducts]
+  );
+
   const activeCurrency: CurrencyCode = contextCurrency || 'CDF';
-  const tauxUSD = rates.usdToCdf > 0 ? rates.usdToCdf : 2300;
-  const tauxEUR = rates.eurToCdf > 0 ? rates.eurToCdf : 2650;
+  const tauxUSD = Number(rates?.usdToCdf) > 0 ? Number(rates.usdToCdf) : 2300;
+  const tauxEUR = Number(rates?.eurToCdf) > 0 ? Number(rates.eurToCdf) : 2650;
 
   const formatUsdInCurrency = (usdAmount: number, targetCurrency: CurrencyCode): string => {
     if (targetCurrency === 'USD') {
@@ -418,47 +439,48 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
 
   const quickFilteredExperts = useMemo(() => {
     const q = quickExpertSearch.trim().toLowerCase();
-    if (!q) return experts;
-    return experts.filter((exp) =>
-      `${exp.name} ${exp.profession} ${exp.commune} ${exp.province || ''} ${exp.description}`
+    if (!q) return safeExperts;
+    return safeExperts.filter((exp) =>
+      `${exp.name || ''} ${exp.profession || ''} ${exp.commune || ''} ${exp.province || ''} ${exp.description || ''}`
         .toLowerCase()
         .includes(q)
     );
-  }, [experts, quickExpertSearch]);
+  }, [safeExperts, quickExpertSearch]);
 
   const quickSuppliersList = useMemo<QuickSupplierCard[]>(() => {
-    if (!materials || materials.length === 0) return DEFAULT_SUPPLIERS_FALLBACK;
+    if (safeMaterials.length === 0) return DEFAULT_SUPPLIERS_FALLBACK;
     const grouped = new Map<string, QuickSupplierCard>();
-    for (const mat of materials) {
+    for (const mat of safeMaterials) {
       const supName = mat.supplier || 'Fournisseur NAYOPRO';
       const existing = grouped.get(supName);
-      const prodPriceUsd = Number((mat.priceCdf / tauxUSD).toFixed(2));
+      const prodPriceUsd = Number(((Number(mat.priceCdf) || 0) / tauxUSD).toFixed(2));
       const prodPhoto =
         mat.photoDataUrl ||
         'https://images.unsplash.com/photo-1504917595217-d4dc5ebe6122?auto=format&fit=crop&w=600&q=80';
+      const matCategory = String(mat.category || 'Matériaux');
       if (existing) {
         existing.products.push({
           id: mat.id,
-          name: mat.name,
-          unit: mat.unit,
+          name: mat.name || 'Article',
+          unit: mat.unit || 'Unité',
           priceUsd: prodPriceUsd,
           photoUrl: prodPhoto,
         });
-        if (!existing.sells.includes(mat.category)) {
-          existing.sells = `${existing.sells}, ${mat.category}`;
+        if (!existing.sells.includes(matCategory)) {
+          existing.sells = `${existing.sells}, ${matCategory}`;
         }
       } else {
         grouped.set(supName, {
           id: mat.sellerId || `sup-${grouped.size + 1}`,
           name: supName,
-          sells: `${mat.name} (${mat.category})`,
-          city: `${mat.province || 'Kinshasa'} · ${mat.commune}`,
+          sells: `${mat.name || 'Article'} (${matCategory})`,
+          city: `${mat.province || 'Kinshasa'} · ${mat.commune || 'Gombe'}`,
           phone: mat.sellerPhone || '+243 821 338 794',
           products: [
             {
               id: mat.id,
-              name: mat.name,
-              unit: mat.unit,
+              name: mat.name || 'Article',
+              unit: mat.unit || 'Unité',
               priceUsd: prodPriceUsd,
               photoUrl: prodPhoto,
             },
@@ -468,14 +490,15 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
     }
     const list = Array.from(grouped.values());
     return list.length > 0 ? list : DEFAULT_SUPPLIERS_FALLBACK;
-  }, [materials, tauxUSD]);
+  }, [safeMaterials, tauxUSD]);
 
   const quickPartnersList = useMemo<QuickPartnerCard[]>(() => {
     const merged: QuickPartnerCard[] = [...DEFAULT_QUICK_PARTNERS];
-    for (const p of partners) {
-      if (!p.active) continue;
+    for (const p of safePartners) {
+      if (!p.active || !p.name) continue;
+      const pNameLower = String(p.name).toLowerCase();
       const already = merged.some(
-        (m) => m.name.toLowerCase().includes(p.name.toLowerCase()) || p.name.toLowerCase().includes(m.name.toLowerCase())
+        (m) => m.name.toLowerCase().includes(pNameLower) || pNameLower.includes(m.name.toLowerCase())
       );
       if (!already) {
         merged.push({
@@ -488,7 +511,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
       }
     }
     return merged;
-  }, [partners]);
+  }, [safePartners]);
 
   const [keyword, setKeyword] = useState(initialQuery);
   const [showDropdown, setShowDropdown] = useState(false);
@@ -629,17 +652,19 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
     const q = keyword.trim().toLowerCase();
     if (q.length < 2) return [];
     const list: Array<{ label: string; sub: string; deptId?: string; query: string; expert?: ExpertProfile }> = [];
-    for (const d of departments) {
+    for (const d of safeDepartments) {
       const deptLabel = getLocalizedDeptName(d, lang);
-      if (d.name.toLowerCase().includes(q) || deptLabel.toLowerCase().includes(q)) {
+      const deptServices = Array.isArray(d.services) ? d.services : [];
+      if (String(d.name || '').toLowerCase().includes(q) || deptLabel.toLowerCase().includes(q)) {
         list.push({
           label: deptLabel,
-          sub: `${t.deptsAndServicesTitle} (${d.services.length} ${tx(lang, 'services', 'misala', 'services', 'huduma')})`,
+          sub: `${t.deptsAndServicesTitle} (${deptServices.length} ${tx(lang, 'services', 'misala', 'services', 'huduma')})`,
           deptId: d.id,
           query: '',
         });
       }
-      for (const srv of d.services) {
+      for (const srv of deptServices) {
+        if (typeof srv !== 'string') continue;
         const srvLabel = getLocalizedService(srv, lang);
         if ((srv.toLowerCase().includes(q) || srvLabel.toLowerCase().includes(q)) && list.length < 12) {
           list.push({ label: srvLabel, sub: deptLabel, deptId: d.id, query: srv });
@@ -658,13 +683,18 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
         }
       }
     }
-    for (const exp of experts) {
-      if (`${exp.name} ${exp.profession}`.toLowerCase().includes(q) && list.length < 16) {
-        list.push({ label: exp.name, sub: `${exp.profession} · ${exp.commune}`, query: exp.profession, expert: exp });
+    for (const exp of safeExperts) {
+      if (`${exp.name || ''} ${exp.profession || ''}`.toLowerCase().includes(q) && list.length < 16) {
+        list.push({
+          label: exp.name || 'Expert NAYOPRO',
+          sub: `${exp.profession || 'Prestataire'} · ${exp.commune || 'Gombe'}`,
+          query: exp.profession || exp.name || '',
+          expert: exp,
+        });
       }
     }
     return list.slice(0, 9);
-  }, [keyword, departments, experts, lang, t.deptsAndServicesTitle]);
+  }, [keyword, safeDepartments, safeExperts, lang, t.deptsAndServicesTitle]);
 
   const handleVoiceSearch = () => {
     const SpeechRec =
@@ -751,17 +781,20 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
   // Recherche intelligente à 3 niveaux (Commune -> Communes voisines -> Province + Mobiles canTravel)
   const smartRanked = useMemo(() => {
     const q = keyword.trim().toLowerCase();
-    const baseFiltered = experts.filter((p) => {
+    const baseFiltered = safeExperts.filter((p) => {
       if (departmentId !== 'all' && p.departmentId !== departmentId) return false;
       if (verifiedOnly && !isExpertVerifiedStrict(p)) return false;
       if (dispoOnly && !p.dispoNow) return false;
-      if (Number(minRating) > 0 && p.rating < Number(minRating)) return false;
+      if (Number(minRating) > 0 && Number(p.rating || 0) < Number(minRating)) return false;
       if (maxPrice !== 'all') {
         const cap = Number(maxPrice);
-        if (p.priceCdf !== null && p.priceCdf > cap) return false;
+        if (p.priceCdf !== null && p.priceCdf !== undefined && Number.isFinite(Number(p.priceCdf)) && Number(p.priceCdf) > cap) {
+          return false;
+        }
       }
       if (q) {
-        const hay = `${p.name} ${p.profession} ${p.description} ${p.province || ''} ${p.commune} ${p.currentCommune || ''} ${p.quartier || ''} ${p.zones.join(' ')}`.toLowerCase();
+        const zonesStr = Array.isArray(p.zones) ? p.zones.join(' ') : '';
+        const hay = `${p.name || ''} ${p.profession || ''} ${p.description || ''} ${p.province || ''} ${p.commune || ''} ${p.currentCommune || ''} ${p.quartier || ''} ${zonesStr}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -786,10 +819,11 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
     }
 
     const level1 = baseFiltered.filter((p) => {
-      const pCommune = p.currentCommune || p.commune;
+      const pCommune = p.currentCommune || p.commune || 'Gombe';
       const pProv = p.currentProvince || p.province || 'Kinshasa';
+      const pZones = Array.isArray(p.zones) ? p.zones : [];
       if (targetProvince && pProv !== targetProvince) return false;
-      if (targetCommune && pCommune !== targetCommune && p.commune !== targetCommune && !p.zones.includes(targetCommune)) {
+      if (targetCommune && pCommune !== targetCommune && p.commune !== targetCommune && !pZones.includes(targetCommune)) {
         return false;
       }
       return true;
@@ -812,7 +846,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
 
     const neighbors = targetCommune ? getNeighboringCommunes(targetCommune, targetProvince || referenceProvince) : [];
     const level2 = baseFiltered.filter((p) => {
-      const pCommune = p.currentCommune || p.commune;
+      const pCommune = p.currentCommune || p.commune || 'Gombe';
       const pProv = p.currentProvince || p.province || 'Kinshasa';
       if (targetProvince && pProv !== targetProvince) return false;
       return neighbors.includes(pCommune) || neighbors.includes(p.commune);
@@ -823,7 +857,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
         expert: p,
         distanceKm: haversineDistanceKm(referencePoint, getProviderCoords(p)),
         level: 2,
-        levelNote: `${tx(lang, 'Commune voisine', 'Commune ya pembeni', 'Neighboring area', 'Eneo la jirani')} (${p.currentCommune || p.commune})`,
+        levelNote: `${tx(lang, 'Commune voisine', 'Commune ya pembeni', 'Neighboring area', 'Eneo la jirani')} (${p.currentCommune || p.commune || 'Gombe'})`,
       }));
       mapped.sort((a, b) => a.distanceKm - b.distanceKm);
       return { items: mapped, usedLevel: 2 as const };
@@ -846,7 +880,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
     mapped3.sort((a, b) => a.distanceKm - b.distanceKm);
     return { items: mapped3, usedLevel: 3 as const };
   }, [
-    experts,
+    safeExperts,
     keyword,
     departmentId,
     filterProvince,
@@ -914,7 +948,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
             )}
           </p>
           <h1 className="font-display font-extrabold text-2xl sm:text-3xl mt-1">
-            {t.deptsAndServicesTitle} ({departments.length})
+            {t.deptsAndServicesTitle} ({safeDepartments.length})
           </h1>
           <p className="text-sm text-slate-200 mt-1.5 max-w-2xl">
             {tx(
@@ -967,7 +1001,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="font-display font-bold text-base sm:text-lg text-[#071A3E] dark:text-white">
-              {t.deptsAndServicesTitle} ({departments.length})
+              {t.deptsAndServicesTitle} ({safeDepartments.length})
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {tx(
@@ -1018,18 +1052,19 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
 
         {deptDisplayMode === 'grid' ? (
           <DepartmentsServicesBrowser
-            departments={departments}
-            providers={experts}
+            departments={safeDepartments}
+            providers={safeExperts}
             initialDepartmentId={departmentId !== 'all' ? departmentId : null}
             onSelectProvider={onSelectExpert}
           />
         ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 gap-2.5">
-          {departments.map((d) => {
+          {safeDepartments.map((d) => {
             const active = departmentId === d.id;
             const isExpanded = expandedDeptId === d.id;
             const thumb = d.photoDataUrl || DEPARTMENT_PHOTO_MAP[d.id] || V5_HERO_PHOTOS.plombier;
             const deptTitle = getLocalizedDeptName(d, lang);
+            const deptServices = Array.isArray(d.services) ? d.services : [];
             return (
               <div
                 key={d.id}
@@ -1064,7 +1099,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                   <div className="flex-1 min-w-0">
                     <p className="font-display font-bold text-xs sm:text-sm text-[#071A3E] truncate">{deptTitle}</p>
                     <p className="text-[11px] text-slate-500 truncate">
-                      {d.services.length} {tx(lang, 'services disponibles', 'misala ezali', 'available services', 'huduma zilizopo')}
+                      {deptServices.length} {tx(lang, 'services disponibles', 'misala ezali', 'available services', 'huduma zilizopo')}
                     </p>
                   </div>
                   {isExpanded ? (
@@ -1077,7 +1112,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                 {isExpanded && (
                   <div className="px-3 pb-3 pt-2 border-t border-slate-100 bg-slate-50/70 space-y-2.5">
                     <div className="flex flex-wrap gap-1.5">
-                      {d.services.map((srv) => (
+                      {deptServices.map((srv) => (
                         <button
                           key={srv}
                           type="button"
@@ -1086,7 +1121,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                             setKeyword(srv);
                           }}
                           className={`px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors ${
-                            keyword.toLowerCase() === srv.toLowerCase()
+                            keyword.toLowerCase() === String(srv || '').toLowerCase()
                               ? 'bg-[#071A3E] text-white border-[#071A3E]'
                               : 'bg-white text-slate-700 border-slate-200 hover:border-[#00C2A8]'
                           }`}
@@ -1339,7 +1374,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
             {/* 1. ACHETER */}
             {activeQuickAction === 'Acheter' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {expertProducts.map((product) => {
+                {safeExpertProducts.map((product) => {
                   const isConfirmed = Boolean(confirmedPurchaseIds[product.id]);
                   return (
                     <div
@@ -1777,32 +1812,32 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                       <div className="flex-1 space-y-1.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <h4 className="font-display font-black text-lg text-[#071A3E] dark:text-white">
-                            {selectedQuickExpert.name}
+                            {selectedQuickExpert.name || 'Expert NAYOPRO'}
                           </h4>
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-900/30 text-xs font-extrabold text-amber-700 dark:text-amber-300">
                             <Star className="w-3.5 h-3.5 fill-[#FFC107] text-[#FFC107]" />
-                            {selectedQuickExpert.rating > 0 ? selectedQuickExpert.rating.toFixed(1) : 'Nouveau'} ({selectedQuickExpert.reviewCount} avis)
+                            {Number(selectedQuickExpert.rating || 0) > 0 ? Number(selectedQuickExpert.rating).toFixed(1) : 'Nouveau'} ({Number(selectedQuickExpert.reviewCount) || 0} avis)
                           </span>
                         </div>
-                        <p className="text-sm font-bold text-[#00C2A8]">{selectedQuickExpert.profession}</p>
+                        <p className="text-sm font-bold text-[#00C2A8]">{selectedQuickExpert.profession || 'Prestataire'}</p>
                         <p className="text-xs text-slate-500 flex items-center gap-1">
                           <MapPin className="w-3.5 h-3.5 text-[#1490A8]" />
-                          {selectedQuickExpert.province || 'Kinshasa'} · {selectedQuickExpert.currentCommune || selectedQuickExpert.commune}
+                          {selectedQuickExpert.province || 'Kinshasa'} · {selectedQuickExpert.currentCommune || selectedQuickExpert.commune || 'Gombe'}
                         </p>
                         <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed pt-1">
-                          {selectedQuickExpert.description}
+                          {selectedQuickExpert.description || ''}
                         </p>
                         <div className="pt-1">
-                          {selectedQuickExpert.priceCdf ? (
+                          {Number(selectedQuickExpert.priceCdf) > 0 ? (
                             <p className="font-mono-num font-black text-sm text-[#1490A8]">
-                              Tarif : {formatSelectedPrice(selectedQuickExpert.priceCdf / tauxUSD)}{' '}
+                              Tarif : {formatSelectedPrice(Number(selectedQuickExpert.priceCdf) / tauxUSD)}{' '}
                               <span className="text-[11px] font-semibold text-slate-500">
-                                ({formatAllThreeFromUsd(selectedQuickExpert.priceCdf / tauxUSD)})
+                                ({formatAllThreeFromUsd(Number(selectedQuickExpert.priceCdf) / tauxUSD)})
                               </span>
                             </p>
                           ) : (
                             <p className="font-mono-num font-bold text-sm text-[#071A3E] dark:text-white">
-                              Tarif : {selectedQuickExpert.priceLabel}
+                              Tarif : {selectedQuickExpert.priceLabel || 'Sur devis'}
                             </p>
                           )}
                         </div>
@@ -1923,25 +1958,25 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center justify-between gap-1">
                                   <h4 className="font-display font-bold text-sm text-[#071A3E] dark:text-white truncate">
-                                    {exp.name}
+                                    {exp.name || 'Expert NAYOPRO'}
                                   </h4>
                                   <span className="inline-flex items-center gap-0.5 text-xs font-bold text-amber-600 shrink-0">
                                     <Star className="w-3.5 h-3.5 fill-[#FFC107] text-[#FFC107]" />
-                                    {exp.rating > 0 ? exp.rating.toFixed(1) : '5.0'}
+                                    {Number(exp.rating || 0) > 0 ? Number(exp.rating).toFixed(1) : '5.0'}
                                   </span>
                                 </div>
-                                <p className="text-xs font-bold text-[#00C2A8] truncate">{exp.profession}</p>
+                                <p className="text-xs font-bold text-[#00C2A8] truncate">{exp.profession || 'Prestataire'}</p>
                                 <p className="text-[11px] text-slate-500 truncate">
-                                  {exp.province || 'Kinshasa'} · {exp.currentCommune || exp.commune}
+                                  {exp.province || 'Kinshasa'} · {exp.currentCommune || exp.commune || 'Gombe'}
                                 </p>
                               </div>
                             </div>
 
                             <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
                               <span className="font-mono-num font-black text-xs text-[#1490A8]">
-                                {exp.priceCdf
-                                  ? formatSelectedPrice(exp.priceCdf / tauxUSD)
-                                  : exp.priceLabel}
+                                {Number(exp.priceCdf) > 0
+                                  ? formatSelectedPrice(Number(exp.priceCdf) / tauxUSD)
+                                  : exp.priceLabel || 'Sur devis'}
                               </span>
                               <span className="text-[11px] font-extrabold text-[#071A3E] dark:text-[#FFC107]">
                                 Voir profil →
@@ -2574,27 +2609,31 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
           {smartRanked.items.length > 0 && (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {smartRanked.items.map(({ expert, distanceKm, levelNote }) => {
+                const safeName = expert.name || 'Expert NAYOPRO';
+                const safeProfession = expert.profession || 'Prestataire';
+                const safeCommune = expert.commune || 'Gombe';
+                const safeRating = Number(expert.rating || 0);
                 const provText = expert.province ? `${expert.province} · ` : '';
-                const currentZone = expert.currentCommune || expert.commune;
+                const currentZone = expert.currentCommune || safeCommune;
                 const residenceLine =
-                  expert.currentCommune && expert.currentCommune !== expert.commune
-                    ? `${tx(lang, 'Actuellement à :', 'Azali sikoyo na :', 'Currently in:', 'Sasa yupo:')} ${expert.currentCommune} · ${tx(lang, 'Habite à :', 'Afandaka na :', 'Lives in:', 'Anaishi:')} ${expert.commune}`
+                  expert.currentCommune && expert.currentCommune !== safeCommune
+                    ? `${tx(lang, 'Actuellement à :', 'Azali sikoyo na :', 'Currently in:', 'Sasa yupo:')} ${expert.currentCommune} · ${tx(lang, 'Habite à :', 'Afandaka na :', 'Lives in:', 'Anaishi:')} ${safeCommune}`
                     : `${provText}${currentZone}${expert.quartier ? ` · ${tx(lang, 'Quartier', 'Quartier', 'Neighborhood', 'Mtaa')} ${expert.quartier}` : ''}`;
                 const estMinutes = estimateDrivingMinutes(distanceKm);
                 const isVerifiedL2 = isExpertVerifiedStrict(expert);
                 const isBusy = expert.availability === 'Occupé';
                 const realPhoto = !failedExpertPhotos[expert.id] ? expert.avatarDataUrl || expert.photoUrl : undefined;
-                const rawWhatsapp = expert.whatsapp || expert.phone;
+                const rawWhatsapp = expert.whatsapp || expert.phone || '';
                 const waDisplay = formatWhatsappDisplay(rawWhatsapp);
                 const pubDateLabel = formatPubDate(expert.createdAt);
                 const waContactUrl = buildCardWhatsappUrl(
                   rawWhatsapp,
                   tx(
                     lang,
-                    `Bonjour ${expert.name}, je vous contacte via NAYOPRO pour ${expert.profession}.`,
-                    `Mbote ${expert.name}, nabengi yo na nzela ya NAYOPRO mpo na ${expert.profession}.`,
-                    `Hello ${expert.name}, I am contacting you via NAYOPRO for ${expert.profession}.`,
-                    `Habari ${expert.name}, nawasiliana nawe kupitia NAYOPRO kwa ${expert.profession}.`
+                    `Bonjour ${safeName}, je vous contacte via NAYOPRO pour ${safeProfession}.`,
+                    `Mbote ${safeName}, nabengi yo na nzela ya NAYOPRO mpo na ${safeProfession}.`,
+                    `Hello ${safeName}, I am contacting you via NAYOPRO for ${safeProfession}.`,
+                    `Habari ${safeName}, nawasiliana nawe kupitia NAYOPRO kwa ${safeProfession}.`
                   )
                 );
 
@@ -2609,26 +2648,26 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                           (realPhoto ? (
                             <img
                               src={realPhoto}
-                              alt={expert.name}
+                              alt={safeName}
                               referrerPolicy="no-referrer"
                               onError={() => setFailedExpertPhotos((prev) => ({ ...prev, [expert.id]: true }))}
                               className="w-16 h-16 rounded-2xl object-cover shrink-0 border border-slate-200 dark:border-slate-700 bg-slate-100"
                             />
                           ) : (
-                            <ExpertAvatar name={expert.name} avatarKey={expert.avatarKey} size="md" />
+                            <ExpertAvatar name={safeName} avatarKey={expert.avatarKey} size="md" />
                           ))}
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
                             <h3 className="font-display font-bold text-base text-slate-900 dark:text-white truncate">
-                              {expert.name}
+                              {safeName}
                             </h3>
                             <span className="inline-flex items-center gap-1 text-xs font-bold text-[#071A3E] dark:text-amber-300 font-mono-num shrink-0">
                               <Star className="w-3.5 h-3.5 fill-[#FFC107] text-[#FFC107]" />
-                              {expert.rating > 0 ? expert.rating.toFixed(1) : tx(lang, 'Nouveau', 'Ya sika', 'New', 'Mpya')}
+                              {Number.isFinite(safeRating) && safeRating > 0 ? safeRating.toFixed(1) : tx(lang, 'Nouveau', 'Ya sika', 'New', 'Mpya')}
                             </span>
                           </div>
                           <p className="text-sm font-semibold text-[#071A3E] dark:text-[#00C2A8] truncate">
-                            {expert.profession}
+                            {safeProfession}
                             {isBusy ? (
                               <span className="ml-1.5 text-[11px] font-extrabold text-red-600 dark:text-red-400">
                                 · {t.busyBadgeLabel}
@@ -2662,14 +2701,14 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                       </div>
 
                       <p className="text-xs text-slate-600 dark:text-slate-300 mt-3 line-clamp-2 leading-relaxed">
-                        {expert.avis || expert.description}
+                        {expert.avis || expert.description || ''}
                       </p>
 
                       <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
-                        {expert.priceCdf ? (
-                          <MultiPrice amountCdf={expert.priceCdf} size="sm" />
+                        {Number(expert.priceCdf) > 0 ? (
+                          <MultiPrice amountCdf={Number(expert.priceCdf)} size="sm" />
                         ) : (
-                          <span className="font-mono-num font-bold text-[#071A3E] dark:text-white">{expert.priceLabel}</span>
+                          <span className="font-mono-num font-bold text-[#071A3E] dark:text-white">{expert.priceLabel || 'Sur devis'}</span>
                         )}
                         {isVerifiedL2 ? (
                           <span className="inline-flex items-center gap-1 text-[#071A3E] dark:text-emerald-300 font-extrabold shrink-0">

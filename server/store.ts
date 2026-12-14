@@ -113,6 +113,7 @@ export interface DatabaseState {
   adminEmailOverride: string | null;
   adminPhoneOverride?: string | null;
   adminIpSecurity?: Record<string, AdminIpSecurityRecord>;
+  revokedAdminJtis?: Array<{ jti: string; exp: number }>;
   blockedPhones: string[];
   blockedAttempts: BlockedAttemptRecord[];
   paymentNumbers?: PaymentNumberEntry[];
@@ -228,23 +229,63 @@ export const ADMIN_SUPPORT_PHONE = process.env.ADMIN_PHONE?.trim() || BRAND_INFO
 export const CLIENT_PREVIEW_USER_ID = 'usr-client-preview-admin';
 const previewStoreContext = new AsyncLocalStorage<DatabaseState>();
 
-const DATA_DIR = process.env.NAYOPRO_DATA_DIR?.trim()
-  ? path.resolve(process.env.NAYOPRO_DATA_DIR.trim())
-  : path.resolve(process.cwd(), 'data');
-const DB_PATH = path.join(DATA_DIR, 'nayopro-db.json');
-const VAULT_KEY_PATH = path.join(DATA_DIR, '.admin-vault.key');
-const LEGACY_VAULT_FALLBACK_KEY = crypto.createHash('sha256').update('nayopro-admin-vault-2026').digest();
+const SEED_DATA_DIR = path.resolve(process.cwd(), 'data');
 
-function readExistingLocalVaultKey(): Buffer | null {
+function resolveWritableDataDir(): string {
+  const explicit = process.env.NAYOPRO_DATA_DIR?.trim();
+  if (explicit) {
+    return path.resolve(explicit);
+  }
+  const isServerless = Boolean(
+    process.env.VERCEL || process.env.NOW_REGION || process.env.AWS_LAMBDA_FUNCTION_NAME
+  );
+  if (!isServerless) {
+    try {
+      if (!fs.existsSync(SEED_DATA_DIR)) {
+        fs.mkdirSync(SEED_DATA_DIR, { recursive: true });
+      }
+      fs.accessSync(SEED_DATA_DIR, fs.constants.W_OK);
+      return SEED_DATA_DIR;
+    } catch {
+      // Fallback vers /tmp si le répertoire est en lecture seule
+    }
+  }
+  const tmpDir = '/tmp/nayopro-data';
   try {
-    if (fs.existsSync(VAULT_KEY_PATH)) {
-      const hex = fs.readFileSync(VAULT_KEY_PATH, 'utf8').trim();
-      if (/^[0-9a-f]{64}$/i.test(hex)) {
-        return Buffer.from(hex, 'hex');
+    if (!fs.existsSync(tmpDir)) {
+      fs.mkdirSync(tmpDir, { recursive: true });
+    }
+    for (const fileName of ['nayopro-db.json', 'nayopro-db.backup.json', '.admin-vault.key']) {
+      const srcPath = path.join(SEED_DATA_DIR, fileName);
+      const dstPath = path.join(tmpDir, fileName);
+      if (!fs.existsSync(dstPath) && fs.existsSync(srcPath)) {
+        fs.copyFileSync(srcPath, dstPath);
       }
     }
   } catch {
-    // ignore read failure and fall back cleanly
+    // Ignore copy errors in restricted environments
+  }
+  return tmpDir;
+}
+
+export const DATA_DIR = resolveWritableDataDir();
+const DB_PATH = path.join(DATA_DIR, 'nayopro-db.json');
+const VAULT_KEY_PATH = path.join(DATA_DIR, '.admin-vault.key');
+const SEED_VAULT_KEY_PATH = path.join(SEED_DATA_DIR, '.admin-vault.key');
+const LEGACY_VAULT_FALLBACK_KEY = crypto.createHash('sha256').update('nayopro-admin-vault-2026').digest();
+
+function readExistingLocalVaultKey(): Buffer | null {
+  for (const keyPath of [VAULT_KEY_PATH, SEED_VAULT_KEY_PATH]) {
+    try {
+      if (fs.existsSync(keyPath)) {
+        const hex = fs.readFileSync(keyPath, 'utf8').trim();
+        if (/^[0-9a-f]{64}$/i.test(hex)) {
+          return Buffer.from(hex, 'hex');
+        }
+      }
+    } catch {
+      // ignore read failure and fall back cleanly
+    }
   }
   return null;
 }
@@ -266,7 +307,7 @@ function readOrCreateLocalVaultKey(): Buffer {
 
 let cachedLocalVaultKey: Buffer | null = null;
 
-function getPrimaryVaultKey(): Buffer {
+export function getPrimaryVaultKey(): Buffer {
   const explicitKey = process.env.ADMIN_CODE_KEY?.trim();
   if (explicitKey) {
     return crypto.createHash('sha256').update(explicitKey).digest();
@@ -1158,6 +1199,11 @@ function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
     adminPhoneOverride: parsed.adminPhoneOverride ?? null,
     adminIpSecurity:
       parsed.adminIpSecurity && typeof parsed.adminIpSecurity === 'object' ? parsed.adminIpSecurity : {},
+    revokedAdminJtis: Array.isArray(parsed.revokedAdminJtis)
+      ? parsed.revokedAdminJtis.filter(
+          (r) => r && typeof r.jti === 'string' && typeof r.exp === 'number' && r.exp > Date.now()
+        )
+      : [],
     blockedPhones: Array.isArray(parsed.blockedPhones) ? parsed.blockedPhones : [],
     blockedAttempts: Array.isArray(parsed.blockedAttempts) ? parsed.blockedAttempts : [],
     paymentNumbers: Array.isArray(parsed.paymentNumbers) && parsed.paymentNumbers.length > 0

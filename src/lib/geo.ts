@@ -51,7 +51,7 @@ export const KINSHASA_NEIGHBORS: Record<string, string[]> = {
 };
 
 export function getNeighboringCommunes(commune: string, province?: string): string[] {
-  const clean = commune.trim();
+  const clean = typeof commune === 'string' ? commune.trim() : '';
   if (!clean) return [];
   if (KINSHASA_NEIGHBORS[clean]) return KINSHASA_NEIGHBORS[clean];
   // Pour les autres provinces, retourne les communes/villes proches par distance GPS si connues
@@ -137,7 +137,7 @@ export const DRC_CITY_COORDS: Record<string, GeoPoint> = {
 };
 
 export function normalizeKinshasaPhone(raw: string): string {
-  const digits = raw.replace(/[^\d]/g, '');
+  const digits = typeof raw === 'string' ? raw.replace(/[^\d]/g, '') : '';
   if (!digits) return '';
   if (digits.startsWith('00243')) return `243${digits.slice(5)}`;
   if (digits.startsWith('243')) return digits;
@@ -147,14 +147,15 @@ export function normalizeKinshasaPhone(raw: string): string {
 }
 
 export function getCommuneCoords(commune?: string, province?: string): GeoPoint {
-  if (commune && DRC_CITY_COORDS[commune]) return DRC_CITY_COORDS[commune];
-  if (province && DRC_PROVINCE_COORDS[province]) return DRC_PROVINCE_COORDS[province];
+  if (typeof commune === 'string' && DRC_CITY_COORDS[commune]) return DRC_CITY_COORDS[commune];
+  if (typeof province === 'string' && DRC_PROVINCE_COORDS[province]) return DRC_PROVINCE_COORDS[province];
   return KINSHASA_CENTER;
 }
 
 export function getProviderCoords(
-  provider: Pick<ExpertProfile, 'commune' | 'province' | 'currentCommune' | 'currentProvince' | 'gpsLat' | 'gpsLng'>
+  provider?: Pick<ExpertProfile, 'commune' | 'province' | 'currentCommune' | 'currentProvince' | 'gpsLat' | 'gpsLng'> | null
 ): GeoPoint {
+  if (!provider) return KINSHASA_CENTER;
   if (
     typeof provider.gpsLat === 'number' &&
     typeof provider.gpsLng === 'number' &&
@@ -170,6 +171,9 @@ export function getProviderCoords(
 }
 
 export function haversineDistanceKm(a: GeoPoint, b: GeoPoint): number {
+  if (!a || !b || !Number.isFinite(a.lat) || !Number.isFinite(a.lng) || !Number.isFinite(b.lat) || !Number.isFinite(b.lng)) {
+    return 0;
+  }
   const toRad = (deg: number) => (deg * Math.PI) / 180;
   const R = 6371;
   const dLat = toRad(b.lat - a.lat);

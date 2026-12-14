@@ -528,11 +528,17 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       }
 
       if (data) {
-        setDepartments(onlineDepts && onlineDepts.length > 0 ? onlineDepts : data.departments);
-        setMachineryFleet(data.machineryFleet || []);
-        setJobs(data.jobs);
-        setReviews(data.reviews);
-        setEspacePosts(data.espacePosts || []);
+        setDepartments(
+          Array.isArray(onlineDepts) && onlineDepts.length > 0
+            ? onlineDepts
+            : Array.isArray(data.departments)
+              ? data.departments
+              : INITIAL_DEPARTMENTS
+        );
+        setMachineryFleet(Array.isArray(data.machineryFleet) ? data.machineryFleet : []);
+        setJobs(Array.isArray(data.jobs) ? data.jobs : INITIAL_JOBS);
+        setReviews(Array.isArray(data.reviews) ? data.reviews : INITIAL_REVIEWS);
+        setEspacePosts(Array.isArray(data.espacePosts) ? data.espacePosts : []);
         setSubscriptionConfig(resolveSubscriptionConfig(data.subscriptionConfig, mergedAppSettings));
         if (data.siteSettings || onlineSettings) {
           setSiteSettings((prev) => {
@@ -556,7 +562,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         }
       } else {
         setSubscriptionConfig((prev) => resolveSubscriptionConfig(prev, mergedAppSettings));
-        if (onlineDepts && onlineDepts.length > 0) setDepartments(onlineDepts);
+        if (Array.isArray(onlineDepts) && onlineDepts.length > 0) setDepartments(onlineDepts);
         if (onlineSettings) {
           setSiteSettings((prev) => ({ ...prev, ...onlineSettings }));
         }
@@ -566,32 +572,36 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       // Priorité absolue à la base en ligne partagée Firebase Firestore dès qu'elle est synchronisée ou contient des données
       if (online && (online.meta.adsSynced || online.billboardAds.length > 0)) {
         firestoreAdsLiveRef.current = true;
-        setBillboardAds(online.billboardAds);
-      } else if (!firestoreAdsLiveRef.current && data?.billboardAds) {
+        setBillboardAds(Array.isArray(online.billboardAds) ? online.billboardAds : []);
+      } else if (!firestoreAdsLiveRef.current && Array.isArray(data?.billboardAds)) {
         setBillboardAds(data.billboardAds);
       }
 
       if (online && (online.meta.partnersSynced || online.partners.length > 0)) {
-        setPartners(online.partners);
-      } else if (data?.partners) {
+        setPartners(Array.isArray(online.partners) ? online.partners : []);
+      } else if (Array.isArray(data?.partners)) {
         setPartners(data.partners);
       }
 
       const baseProviders =
         online && (online.meta.providersSynced || online.providers.length > 0)
-          ? online.providers
-          : data?.providers || [];
-      const onlineEnts = onlineEntRes.status === 'fulfilled' ? onlineEntRes.value : [];
+          ? Array.isArray(online.providers)
+            ? online.providers
+            : []
+          : Array.isArray(data?.providers)
+            ? data.providers
+            : [];
+      const onlineEnts = onlineEntRes.status === 'fulfilled' && Array.isArray(onlineEntRes.value) ? onlineEntRes.value : [];
       if (onlineEnts.length > 0) {
-        const seen = new Set(baseProviders.map((p) => p.id));
-        setProviders([...baseProviders, ...onlineEnts.filter((ent) => !seen.has(ent.id))]);
+        const seen = new Set(baseProviders.map((p) => p?.id).filter(Boolean));
+        setProviders([...baseProviders.filter(Boolean), ...onlineEnts.filter((ent) => ent && !seen.has(ent.id))]);
       } else if (baseProviders.length > 0 || (online && online.meta.providersSynced)) {
-        setProviders(baseProviders);
+        setProviders(baseProviders.filter(Boolean));
       }
 
       if (online && (online.meta.materialsSynced || online.materials.length > 0)) {
-        setMaterials(online.materials);
-      } else if (data?.materials) {
+        setMaterials(Array.isArray(online.materials) ? online.materials : []);
+      } else if (Array.isArray(data?.materials)) {
         setMaterials(data.materials);
       }
     } catch (err) {
@@ -622,9 +632,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
 
   useEffect(() => {
     const unsubscribeExperts = subscribeExpertsPaginated(expertsLimit, (provs) => {
-      if (onlineFlagsRef.current.providersSynced || provs.length > 0) {
+      const safeProvs = Array.isArray(provs) ? provs.filter(Boolean) : [];
+      if (onlineFlagsRef.current.providersSynced || safeProvs.length > 0) {
         onlineFlagsRef.current.providersSynced = true;
-        setProviders(provs);
+        setProviders(safeProvs);
       }
     });
     return () => unsubscribeExperts();
@@ -632,9 +643,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
 
   useEffect(() => {
     const unsubscribeProducts = subscribeProduitsMarchePaginated(productsLimit, (mats) => {
-      if (onlineFlagsRef.current.materialsSynced || mats.length > 0) {
+      const safeMats = Array.isArray(mats) ? mats.filter(Boolean) : [];
+      if (onlineFlagsRef.current.materialsSynced || safeMats.length > 0) {
         onlineFlagsRef.current.materialsSynced = true;
-        setMaterials(mats);
+        setMaterials(safeMats);
       }
     });
     return () => unsubscribeProducts();
@@ -642,7 +654,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
 
   useEffect(() => {
     const unsubscribeCvs = subscribeCvsPaginated(cvsLimit, (nextCvs) => {
-      setCvs(nextCvs);
+      setCvs(Array.isArray(nextCvs) ? nextCvs.filter(Boolean) : []);
     });
     return () => unsubscribeCvs();
   }, [cvsLimit]);
@@ -650,9 +662,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   useEffect(() => {
     void fetchBootstrap();
     const unsubscribePartners = subscribePartnersCollectionOnline((pts) => {
-      if (onlineFlagsRef.current.partnersSynced || pts.length > 0) {
+      const safePts = Array.isArray(pts) ? pts.filter(Boolean) : [];
+      if (onlineFlagsRef.current.partnersSynced || safePts.length > 0) {
         onlineFlagsRef.current.partnersSynced = true;
-        setPartners(pts);
+        setPartners(safePts);
       }
     });
     const unsubscribeAppSettings = subscribeAppSettingsDocOnline((cfg: AppSettingsConfig) => {
@@ -667,7 +680,9 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       setSiteSettings((prev) => ({ ...prev, ...patch }));
     });
     const unsubscribeDepts = subscribeDepartmentsOnline((depts) => {
-      setDepartments(depts);
+      if (Array.isArray(depts) && depts.length > 0) {
+        setDepartments(depts);
+      }
     });
     const unsubscribePricingRates = subscribePricingRatesOnline((data) => {
       setSubscriptionConfig((prev) => ({
@@ -1104,8 +1119,9 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   }, [currentUser?.role, handleLogout]);
 
   // RÈGLE VERROUILLÉE : Un profil Expert / Vendeur / Fournisseur / Entreprise reste CACHÉ tant qu'il n'est pas ACTIF
-  const activeExperts = providers.filter((p) => p.accountCategory === 'EXPERT' && p.subscriptionStatus === 'ACTIF');
-  const activeCompanies = providers.filter((p) => p.accountCategory === 'ENTREPRISE' && p.subscriptionStatus === 'ACTIF');
+  const safeProviders = Array.isArray(providers) ? providers.filter(Boolean) : [];
+  const activeExperts = safeProviders.filter((p) => p.accountCategory === 'EXPERT' && p.subscriptionStatus === 'ACTIF');
+  const activeCompanies = safeProviders.filter((p) => p.accountCategory === 'ENTREPRISE' && p.subscriptionStatus === 'ACTIF');
   const isSecretAdminRoute = isHiddenAdminUrl(currentPathname);
   const isAuthenticatedAdmin = currentUser?.role === 'ADMIN' && Boolean(getAuthToken());
   const isLocked = isSecretAdminRoute && !isAuthenticatedAdmin;
@@ -1482,7 +1498,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
               <div className="max-w-4xl mx-auto px-4 lg:px-8 py-6">
                 <DepartmentsServicesBrowser
                   departments={departments}
-                  providers={providers.filter((p) => p.subscriptionStatus === 'ACTIF')}
+                  providers={safeProviders.filter((p) => p.subscriptionStatus === 'ACTIF')}
                   modeLabel={deptsBrowserModeLabel}
                   onClose={() => navigateTo('home')}
                   onSelectProvider={handleSelectExpert}

@@ -318,23 +318,29 @@ const TRANSVERSAL_TRANSLATIONS: Record<string, Lang4> = {
 };
 
 export function getLocalizedDeptName(dept: Pick<DepartmentItem, 'id' | 'name'>, lang: AppLanguage): string {
-  if (lang === 'fr') return dept.name;
-  return DEPT_TRANSLATIONS[dept.id]?.name[lang] || dept.name;
+  const safeName = typeof dept?.name === 'string' ? dept.name : '';
+  const safeId = typeof dept?.id === 'string' ? dept.id : '';
+  if (lang === 'fr') return safeName;
+  return DEPT_TRANSLATIONS[safeId]?.name[lang] || safeName;
 }
 
 export function getLocalizedDeptDesc(dept: Pick<DepartmentItem, 'id' | 'description'>, lang: AppLanguage): string {
-  if (lang === 'fr') return dept.description;
-  return DEPT_TRANSLATIONS[dept.id]?.desc[lang] || dept.description;
+  const safeDesc = typeof dept?.description === 'string' ? dept.description : '';
+  const safeId = typeof dept?.id === 'string' ? dept.id : '';
+  if (lang === 'fr') return safeDesc;
+  return DEPT_TRANSLATIONS[safeId]?.desc[lang] || safeDesc;
 }
 
 export function getLocalizedService(service: string, lang: AppLanguage): string {
-  if (lang === 'fr') return service;
-  return SERVICE_TRANSLATIONS[service]?.[lang] || SERVICE_TRANSLATIONS[service.trim()]?.[lang] || service;
+  const safeService = typeof service === 'string' ? service : String(service || '');
+  if (lang === 'fr') return safeService;
+  return SERVICE_TRANSLATIONS[safeService]?.[lang] || SERVICE_TRANSLATIONS[safeService.trim()]?.[lang] || safeService;
 }
 
 export function getLocalizedTransversalAction(action: string, lang: AppLanguage): string {
-  if (lang === 'fr') return action;
-  return TRANSVERSAL_TRANSLATIONS[action]?.[lang] || action;
+  const safeAction = typeof action === 'string' ? action : String(action || '');
+  if (lang === 'fr') return safeAction;
+  return TRANSVERSAL_TRANSLATIONS[safeAction]?.[lang] || safeAction;
 }
 
 export function getLocalizedProblemDeptLabel(id: string, fallbackFr: string, lang: AppLanguage): string {

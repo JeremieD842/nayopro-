@@ -1564,7 +1564,7 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
                 />
               </div>
 
-              {REGULATED_METIER_KEYWORDS.some((kw) => provider.profession.toLowerCase().includes(kw)) && (
+              {REGULATED_METIER_KEYWORDS.some((kw) => (provider.profession || '').toLowerCase().includes(kw)) && (
                 <div>
                   <label className="block font-bold text-amber-800 mb-1">
                     {tx(lang, 'Certificat / Diplôme / Ordre Professionnel *', 'Certificat / Diplôme / Ordre Professionnel *', 'Certificate / Diploma / License *', 'Cheti / Stashahada / Leseni ya Kitaaluma *')}
@@ -1581,7 +1581,7 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
                 </div>
               )}
 
-              {VEHICLE_METIER_KEYWORDS.some((kw) => provider.profession.toLowerCase().includes(kw)) && (
+              {VEHICLE_METIER_KEYWORDS.some((kw) => (provider.profession || '').toLowerCase().includes(kw)) && (
                 <div>
                   <label className="block font-bold text-amber-800 mb-1">
                     {tx(lang, 'Permis + Carte Rose + Assurance Véhicule *', 'Permis + Carte Rose + Assurance ya Motuka *', 'License + Registration + Vehicle Insurance *', 'Leseni + Kadi ya Gari + Bima *')}
@@ -2051,7 +2051,7 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
         <div className="bg-white rounded-2xl border border-slate-200 p-4">
           <p className="text-xs text-slate-500">{tx(lang, 'Note clients', 'Note ya bakiliya', 'Client rating', 'Ukadiriaji wa wateja')}</p>
           <p className="font-mono-num font-extrabold text-2xl text-[#071A3E] mt-1 flex items-center gap-1.5">
-            <span>{provider.rating > 0 ? provider.rating.toFixed(1) : '—'}</span>
+            <span>{Number(provider.rating || 0) > 0 ? Number(provider.rating).toFixed(1) : '—'}</span>
             <Star className="w-5 h-5 fill-[#FFC107] text-[#FFC107]" />
           </p>
         </div>

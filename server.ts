@@ -7,6 +7,7 @@ import type { NextFunction, Request, Response } from 'express';
 import {
   ADMIN_SUPPORT_PHONE,
   CLIENT_PREVIEW_USER_ID,
+  DATA_DIR,
   FOUNDER_ADMIN_EMAIL,
   addAdminLog,
   computeAdminDailySeries,
@@ -23,6 +24,7 @@ import {
   getEffectiveFounderPhone,
   getMachineryExpiryAlerts,
   getPartnerExpiryAlerts,
+  getPrimaryVaultKey,
   hashPassword,
   isInPreviewStore,
   recordTraceability,
@@ -235,12 +237,32 @@ function inferDepartmentId(
 dotenv.config();
 
 const PORT = Number(process.env.PORT) || 3000;
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const TOKEN_TTL_MS = 1000 * 60 * 60 * 12; // 12 heures
 
 const ADMIN_IDLE_TIMEOUT_MS = 60 * 60 * 1000; // 1 heure d'inactivité Admin
 const CLIENT_PREVIEW_TTL_MS = 60 * 60 * 1000; // 1 heure d'aperçu Client isolé
 const adminSessionActivity = new Map<string, number>();
+
+let cachedDerivedSessionSecret: string | null = null;
+function getSessionSecret(): string {
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret) return envSecret;
+  if (cachedDerivedSessionSecret) return cachedDerivedSessionSecret;
+  try {
+    const vaultSeed = getPrimaryVaultKey().toString('hex');
+    cachedDerivedSessionSecret = crypto
+      .createHmac('sha256', vaultSeed)
+      .update('nayopro-session-hmac-v2')
+      .digest('hex');
+    return cachedDerivedSessionSecret;
+  } catch {
+    cachedDerivedSessionSecret = crypto
+      .createHash('sha256')
+      .update('nayopro-session-fallback-2026')
+      .digest('hex');
+    return cachedDerivedSessionSecret;
+  }
+}
 
 function sleepMs(ms: number): Promise<void> {
   if (ms <= 0) return Promise.resolve();
@@ -297,6 +319,7 @@ interface TokenPayload {
   sub: string;
   role: UserRole;
   exp: number;
+  iat?: number;
   jti?: string;
   v?: number;
   isClientPreview?: boolean;
@@ -366,21 +389,24 @@ function signSessionToken(
   sessionVersion = 1,
   options?: { isClientPreview?: boolean; ttlMs?: number; jti?: string }
 ): string {
+  const now = Date.now();
   const jti = options?.jti || crypto.randomBytes(12).toString('hex');
   const isClientPreview = Boolean(options?.isClientPreview);
   if (role === 'ADMIN' && !isClientPreview) {
-    adminSessionActivity.set(jti, Date.now());
+    adminSessionActivity.set(jti, now);
   }
+  const defaultTtl = role === 'ADMIN' && !isClientPreview ? ADMIN_IDLE_TIMEOUT_MS : TOKEN_TTL_MS;
   const payload: TokenPayload = {
     sub: userId,
     role,
-    exp: Date.now() + (options?.ttlMs ?? TOKEN_TTL_MS),
+    iat: now,
+    exp: now + (options?.ttlMs ?? defaultTtl),
     jti,
     v: sessionVersion,
     ...(isClientPreview ? { isClientPreview: true } : {}),
   };
   const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const signature = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
+  const signature = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
   return `${encoded}.${signature}`;
 }
 
@@ -389,7 +415,7 @@ function verifySessionToken(token: string): TokenPayload | null {
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;
   if (!encoded || !sig) return null;
-  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
+  const expectedSig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
   const a = Buffer.from(sig);
   const b = Buffer.from(expectedSig);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
@@ -656,13 +682,33 @@ function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunctio
     return;
   }
   if (payload.role === 'ADMIN' && user.role === 'ADMIN') {
-    const lastActivity = payload.jti ? adminSessionActivity.get(payload.jti) : undefined;
-    if (!lastActivity || Date.now() - lastActivity > ADMIN_IDLE_TIMEOUT_MS) {
+    const now = Date.now();
+    if (
+      payload.jti &&
+      Array.isArray(db.revokedAdminJtis) &&
+      db.revokedAdminJtis.some((entry) => entry && entry.jti === payload.jti && entry.exp > now)
+    ) {
+      adminSessionActivity.delete(payload.jti);
+      res.status(401).json({ error: 'Session révoquée ou expirée. Veuillez vous reconnecter.' });
+      return;
+    }
+    const lastActivity = (payload.jti ? adminSessionActivity.get(payload.jti) : undefined) ?? payload.iat;
+    if (!lastActivity || now - lastActivity > ADMIN_IDLE_TIMEOUT_MS) {
       if (payload.jti) adminSessionActivity.delete(payload.jti);
       res.status(401).json({ error: "Session administrateur expirée après 1 heure d'inactivité." });
       return;
     }
-    adminSessionActivity.set(payload.jti!, Date.now());
+    if (payload.jti) {
+      adminSessionActivity.set(payload.jti, now);
+    }
+    if (!payload.iat || now - payload.iat >= 60_000) {
+      const refreshedToken = signSessionToken(user.id, 'ADMIN', getUserSessionVersion(user), {
+        jti: payload.jti,
+        ttlMs: ADMIN_IDLE_TIMEOUT_MS,
+      });
+      res.setHeader('X-Admin-Session-Token', refreshedToken);
+      res.setHeader('Access-Control-Expose-Headers', 'X-Admin-Session-Token');
+    }
   }
   user.lastActiveAt = new Date().toISOString();
   user.warned55At = null;
@@ -752,7 +798,12 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
 
   // Redirection HTTPS en production & en-têtes de sécurité stricts
   app.use((req, res, next) => {
-    if (process.env.NODE_ENV === 'production' && req.headers['x-forwarded-proto'] === 'http') {
+    if (
+      process.env.NODE_ENV === 'production' &&
+      req.headers['x-forwarded-proto'] === 'http' &&
+      (req.method === 'GET' || req.method === 'HEAD') &&
+      !req.path.startsWith('/api')
+    ) {
       const host = req.headers.host;
       if (host) {
         res.redirect(301, `https://${host}${req.originalUrl}`);
@@ -790,6 +841,19 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
   const largeJsonParser = express.json({ limit: '60mb' });
   app.use((req, res, next) => {
     if (req.path === '/api/admin/media/upload/chunk') {
+      next();
+      return;
+    }
+    // Compatibilité Vercel/proxy si le corps JSON a déjà été lu en amont
+    if (req.body !== undefined && req.readableEnded) {
+      if (typeof req.body === 'string' && req.body.trim()) {
+        try {
+          req.body = JSON.parse(req.body);
+        } catch {
+          res.status(400).json({ error: 'Corps JSON invalide.' });
+          return;
+        }
+      }
       next();
       return;
     }
@@ -1437,6 +1501,18 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
           adminSessionActivity.delete(payload.jti);
         }
         const db = getDb();
+        const now = Date.now();
+        let dirty = false;
+        if (payload.role === 'ADMIN' && payload.jti) {
+          const currentRevoked = Array.isArray(db.revokedAdminJtis)
+            ? db.revokedAdminJtis.filter((r) => r && r.exp > now)
+            : [];
+          if (!currentRevoked.some((r) => r.jti === payload.jti)) {
+            currentRevoked.push({ jti: payload.jti, exp: payload.exp });
+          }
+          db.revokedAdminJtis = currentRevoked;
+          dirty = true;
+        }
         const user = db.users.find((u) => u.id === payload.sub);
         if (user && (payload.v ?? 1) === getUserSessionVersion(user)) {
           user.sessionVersion = getUserSessionVersion(user) + 1;
@@ -1447,6 +1523,9 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
               }
             }
           }
+          dirty = true;
+        }
+        if (dirty) {
           saveDatabase(db);
         }
       }
@@ -9281,14 +9360,17 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
   // =========================================================================
   // STARTER AI STUDIO : UPLOAD RESUMABLE CHUNKED & STREAMING PANNEAU PUBLICITAIRE
   // =========================================================================
-  const SERVER_DATA_DIR = process.env.NAYOPRO_DATA_DIR?.trim()
-    ? path.resolve(process.env.NAYOPRO_DATA_DIR.trim())
-    : path.resolve(process.cwd(), 'data');
+  const SERVER_DATA_DIR = DATA_DIR;
+  const BUNDLED_MEDIA_DIR = path.resolve(process.cwd(), 'data', 'media', 'panneau_publicitaire');
   const MEDIA_UPLOAD_ROOT = path.resolve(SERVER_DATA_DIR, 'media');
   const BILLBOARD_MEDIA_DIR = path.resolve(MEDIA_UPLOAD_ROOT, 'panneau_publicitaire');
   const BILLBOARD_TMP_DIR = path.resolve(MEDIA_UPLOAD_ROOT, '.tmp_uploads');
-  fs.mkdirSync(BILLBOARD_MEDIA_DIR, { recursive: true });
-  fs.mkdirSync(BILLBOARD_TMP_DIR, { recursive: true });
+  try {
+    fs.mkdirSync(BILLBOARD_MEDIA_DIR, { recursive: true });
+    fs.mkdirSync(BILLBOARD_TMP_DIR, { recursive: true });
+  } catch (err) {
+    console.warn('Media directory mkdir warning:', err);
+  }
 
   const BILLBOARD_PHOTO_EXT_MIME: Record<string, string> = {
     jpg: 'image/jpeg',
@@ -9535,9 +9617,21 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
       res.status(404).end();
       return;
     }
-    const resolvedPath = path.resolve(BILLBOARD_MEDIA_DIR, rawName);
-    if (!resolvedPath.startsWith(BILLBOARD_MEDIA_DIR + path.sep)) {
-      res.status(403).end();
+    const candidateDirs = [BILLBOARD_MEDIA_DIR, BUNDLED_MEDIA_DIR];
+    let resolvedPath: string | null = null;
+    for (const dir of candidateDirs) {
+      const candidate = path.resolve(dir, rawName);
+      if (!candidate.startsWith(dir + path.sep)) {
+        res.status(403).end();
+        return;
+      }
+      if (fs.existsSync(candidate)) {
+        resolvedPath = candidate;
+        break;
+      }
+    }
+    if (!resolvedPath) {
+      res.status(404).end();
       return;
     }
 

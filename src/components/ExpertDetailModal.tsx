@@ -63,7 +63,7 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
   onReviewCreated,
 }) => {
   const { lang } = useLanguage();
-  const expertReviews = reviews.filter((r) => r.providerId === expert.id && !r.hidden);
+  const expertReviews = (Array.isArray(reviews) ? reviews : []).filter((r) => r && r.providerId === expert.id && !r.hidden);
   const [activePanel, setActivePanel] = useState<'profile' | 'quote' | 'review' | 'report'>('profile');
 
   // Formulaire Demande de Devis
@@ -248,8 +248,8 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
                 </span>
                 <span className="inline-flex items-center gap-1 font-semibold text-slate-900 font-mono-num">
                   <Star className="w-3.5 h-3.5 fill-[#FFC107] text-[#FFC107]" />
-                  {expert.rating > 0
-                    ? `${expert.rating.toFixed(1)} (${expert.reviewCount} ${tx(lang, 'avis', 'makanisi', 'reviews', 'maoni')})`
+                  {Number(expert.rating || 0) > 0
+                    ? `${Number(expert.rating).toFixed(1)} (${Number(expert.reviewCount) || 0} ${tx(lang, 'avis', 'makanisi', 'reviews', 'maoni')})`
                     : tx(lang, 'Nouvel expert', 'Moyebi ya sika', 'New expert', 'Mtaalamu mpya')}
                 </span>
               </div>
@@ -401,7 +401,7 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
                 <p className="text-sm text-slate-700 leading-relaxed">{expert.description}</p>
               </div>
 
-              {expert.commercialOffers && expert.commercialOffers.length > 0 && (
+              {Array.isArray(expert.commercialOffers) && expert.commercialOffers.length > 0 && (
                 <div>
                   <h3 className="font-display font-bold text-sm text-[#0A2A5E] mb-2">
                     {tx(lang, 'Offres Commerciales', 'Misala ya Mombongo', 'Commercial Offers', 'Ofa za Kibiashara')}
@@ -416,7 +416,7 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
                 </div>
               )}
 
-              {expert.workPhotos && expert.workPhotos.length > 0 && (
+              {Array.isArray(expert.workPhotos) && expert.workPhotos.length > 0 && (
                 <div>
                   <h3 className="font-display font-bold text-sm text-[#0A2A5E] mb-2">
                     {tx(
@@ -445,7 +445,7 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
                 <h3 className="font-display font-bold text-sm text-[#0A2A5E] mb-2">
                   {tx(lang, 'Réalisations', 'Misala esalamaki', 'Completed Projects', 'Kazi Zilizokamilika')}
                 </h3>
-                {expert.realizations.length === 0 ? (
+                {!Array.isArray(expert.realizations) || expert.realizations.length === 0 ? (
                   <p className="text-xs text-slate-500">
                     {tx(
                       lang,
