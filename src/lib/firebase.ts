@@ -132,7 +132,26 @@ async function ensureAdminRegistryDoc(user: User): Promise<void> {
 }
 
 export async function ensureAdminFirebaseSession(): Promise<User> {
-  const current = firebaseAuth.currentUser;
+  let current = firebaseAuth.currentUser;
+  if (isFirebaseAdminSignedIn(current)) {
+    await ensureAdminRegistryDoc(current!);
+    return current!;
+  }
+
+  if (!current) {
+    await new Promise<void>((resolve) => {
+      const unsubscribe = onAuthStateChanged(firebaseAuth, (user) => {
+        unsubscribe();
+        current = user;
+        resolve();
+      });
+      setTimeout(() => {
+        unsubscribe();
+        resolve();
+      }, 1500);
+    });
+  }
+
   if (isFirebaseAdminSignedIn(current)) {
     await ensureAdminRegistryDoc(current!);
     return current!;

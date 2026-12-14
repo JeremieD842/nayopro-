@@ -2984,6 +2984,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     let finalSonPretLabel: AdPresetSoundName | '' = editingAd.existingSonPretLabel || '';
 
     try {
+      await ensureAdminFirebaseSession().catch(() => {});
+
       // 1. Photos nouvellement ajoutées (1 par 1)
       for (let i = 0; i < editingAd.newPhotoItems.length; i += 1) {
         const photoItem = editingAd.newPhotoItems[i];
@@ -3031,10 +3033,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           if (uploadedVideoUrl) {
             finalVideoUrl = uploadedVideoUrl;
           } else {
-            warnings.push('Échec vidéo, ancienne vidéo gardée');
+            warnings.push('Échec, ancienne vidéo gardée');
           }
         } catch {
-          warnings.push('Échec vidéo, ancienne vidéo gardée');
+          warnings.push('Échec, ancienne vidéo gardée');
         }
       }
 
@@ -3195,9 +3197,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       closeEditingAd();
       if (warnings.length > 0) {
         setAdVideoError(warnings.join(' · '));
+        setAdFormError(warnings.join(' · '));
+        setAdFormSuccess(null);
+      } else {
+        setAdFormSuccess('Modification réussie.');
+        notifySuccess(`Modification réussie - ${formatHeureCongo()}`);
       }
-      setAdFormSuccess('Modifiée');
-      notifySuccess(`Modifiée - ${formatHeureCongo()}`);
       loadOverview(true);
       void fetchOnlineBillboardAds(true)
         .then((ads) => {
@@ -3206,7 +3211,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         .catch(() => {});
       onDataChanged();
     } catch (err) {
-      setAdFormError(formatRealAdError(err, tx(lang, 'modification campagne refusée.', 'kobongola pub eboyami.', 'campaign edit denied.', 'kuhariri kumekataliwa.')));
+      setAdFormSuccess(null);
+      setAdFormError(formatRealAdError(err, 'Échec de la modification.'));
     } finally {
       if (adUploadAbortRef.current === abortController) {
         adUploadAbortRef.current = null;
@@ -3221,15 +3227,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleDeleteAd = async (ad: BillboardAd) => {
     setActionError(null);
     setAdFormError(null);
+    setAdFormSuccess(null);
+    setAdVideoError(null);
+    setAdAudioError(null);
     try {
+      await ensureAdminFirebaseSession().catch(() => {});
       await api.adminDeleteAd(ad.id).catch(() => null);
       await deleteBillboardAdOnline(ad.id);
       if (editingAd?.id === ad.id) {
         closeEditingAd();
       }
-      const msg = tx(lang, `Publicité « ${ad.title} » supprimée - ${formatHeureCongo()}`, `Pub « ${ad.title} » elongwami - ${formatHeureCongo()}`, `Ad "${ad.title}" deleted - ${formatHeureCongo()}`, `Tangazo "${ad.title}" limefutwa - ${formatHeureCongo()}`);
-      setAdFormSuccess(msg);
-      notifySuccess(msg);
+      setAdFormSuccess('Suppression réussie.');
+      notifySuccess(`Suppression réussie - ${formatHeureCongo()}`);
       loadOverview(true);
       void fetchOnlineBillboardAds(true)
         .then((ads) => {
@@ -3238,7 +3247,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         .catch(() => {});
       onDataChanged();
     } catch (err) {
-      setAdFormError(formatRealAdError(err, tx(lang, 'suppression campagne refusée.', 'kolongola pub eboyami.', 'campaign deletion denied.', 'kufuta kumekataliwa.')));
+      setAdFormSuccess(null);
+      setAdFormError(formatRealAdError(err, 'Suppression refusée.'));
     }
   };
 
