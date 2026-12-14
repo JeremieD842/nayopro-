@@ -84,7 +84,7 @@ export function handleFirestoreError(
     path,
   };
   console.error('Firestore Error:', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  throw new Error("Action impossible, vérifiez votre connexion ou contactez l'Admin.");
 }
 
 export async function testConnection(): Promise<boolean> {
