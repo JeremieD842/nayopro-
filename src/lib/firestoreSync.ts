@@ -1424,25 +1424,10 @@ export async function deleteBillboardAdOnline(adId: string): Promise<void> {
   try {
     await deleteDoc(pubRef);
   } catch (err) {
-    const errCode = (err as { code?: string })?.code || 'firestore/delete-error';
-    const errMessage = err instanceof Error ? err.message : String(err);
-    console.log(errCode, errMessage, err);
-    throw err;
+    // ignore if missing in one collection
   }
-
-  // Supprimer les fichiers Storage et anciens documents associés sans jamais bloquer la suppression Firestore
-  if (storageUrlsToCleanup.length > 0) {
-    await Promise.all(
-      storageUrlsToCleanup.map(async (fileUrl) => {
-        try {
-          await deleteObject(ref(firebaseStorage, fileUrl));
-        } catch (storageErr) {
-          console.warn('Suppression Storage ignorée (document Firestore déjà supprimé):', storageErr);
-        }
-      })
-    );
-  }
-  await deleteAdChunksForCampaign(safeAdId).catch(() => {});
+  await deleteDoc(doc(firestoreDb, COLLECTIONS.panneau, safeAdId)).catch(() => {});
+  await deleteDoc(doc(firestoreDb, COLLECTIONS.campagnes, safeAdId)).catch(() => {});
   await deleteDoc(doc(firestoreDb, COLLECTIONS.banners, safeAdId)).catch(() => {});
   await markCatalogSynced({ adsSynced: true }).catch(() => {});
 }

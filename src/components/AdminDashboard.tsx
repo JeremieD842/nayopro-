@@ -34,6 +34,7 @@ import {
   Globe,
   Handshake,
   Heart,
+  Home,
   Image as ImageIcon,
   KeyRound,
   LayoutDashboard,
@@ -44,6 +45,7 @@ import {
   Megaphone,
   MessageCircle,
   Mic,
+  Moon,
   Package,
   PauseCircle,
   Phone,
@@ -5321,6 +5323,71 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
 
   return (
     <div className="max-w-7xl mx-auto px-4 lg:px-8 py-6 space-y-5">
+      {/* BARRE DE NAVIGATION ADMIN HAUT : ACCUEIL, EXPERT, MARCHÉ, BUREAU, PANNEAU, TV */}
+      <div className="bg-[#071A3E] text-white rounded-2xl p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3 border border-slate-800 shadow-xl">
+        <div className="flex items-center gap-2">
+          <span className="font-display font-black text-xs sm:text-sm text-[#FFC107]">NAYOPRO ADMIN</span>
+          <span className="text-[11px] text-slate-300 hidden sm:inline">({ADMIN_FOUNDER_EMAIL})</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs font-extrabold">
+          <button
+            type="button"
+            onClick={() => onEnterClientMode?.()}
+            className="px-3 py-1.5 rounded-xl bg-[#1490A8] text-white hover:opacity-90 flex items-center gap-1 transition-colors shadow-xs"
+          >
+            <Home className="w-3.5 h-3.5" />
+            <span>Accueil (Visiteur)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMenu('members')}
+            className={`px-3 py-1.5 rounded-xl transition-colors ${menu === 'members' ? 'bg-[#FFC107] text-[#071A3E]' : 'bg-white/10 text-white hover:bg-white/20'}`}
+          >
+            Expert
+          </button>
+          <button
+            type="button"
+            onClick={() => setMenu('orders-market')}
+            className={`px-3 py-1.5 rounded-xl transition-colors ${menu === 'orders-market' ? 'bg-[#FFC107] text-[#071A3E]' : 'bg-white/10 text-white hover:bg-white/20'}`}
+          >
+            Marché
+          </button>
+          <button
+            type="button"
+            onClick={() => setMenu('dashboard')}
+            className={`px-3 py-1.5 rounded-xl transition-colors ${menu === 'dashboard' ? 'bg-[#FFC107] text-[#071A3E]' : 'bg-white/10 text-white hover:bg-white/20'}`}
+          >
+            Bureau
+          </button>
+          <button
+            type="button"
+            onClick={() => setMenu('ads')}
+            className={`px-3 py-1.5 rounded-xl transition-colors ${menu === 'ads' ? 'bg-[#FFC107] text-[#071A3E]' : 'bg-white/10 text-white hover:bg-white/20'}`}
+          >
+            Panneau
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const standbyBtn = document.querySelector('[data-standby-trigger]') as HTMLButtonElement;
+              if (standbyBtn) standbyBtn.click();
+            }}
+            className="px-3 py-1.5 rounded-xl bg-purple-600 text-white hover:bg-purple-700 flex items-center gap-1 transition-colors shadow-xs"
+          >
+            <Moon className="w-3.5 h-3.5" />
+            <span>TV</span>
+          </button>
+          <button
+            type="button"
+            onClick={onLogout}
+            className="px-3 py-1.5 rounded-xl bg-red-600 text-white hover:bg-red-700 flex items-center gap-1 transition-colors shadow-xs"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Déconnexion</span>
+          </button>
+        </div>
+      </div>
+
       {/* EN-TÊTE COMPTE ADMINISTRATEUR NAYOPRO + 4 LANGUES + CLOCHE TEMPS RÉEL */}
       <div className="bg-[#071A3E] text-white rounded-3xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4 border border-slate-800 relative">
         <div>
