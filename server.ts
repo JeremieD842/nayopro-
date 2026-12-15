@@ -1211,7 +1211,7 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
 
   app.post('/api/public/visit', optionalAuth, (req: AuthenticatedRequest, res) => {
     const fp = getClientFingerprint(req, req.authUser?.id);
-    const visitLimit = checkPublicActionRateLimit(`visit:${fp}`, 1, 60 * 60 * 1000);
+    const visitLimit = checkPublicActionRateLimit(`visit:${fp}`, 1, 5000);
     if (!visitLimit.allowed) {
       res.json({ ok: true, deduplicated: true });
       return;
@@ -6243,8 +6243,12 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
         continue;
       }
       const normPhone = normalizeKinshasaPhone(phone);
+      const normEmail = email.trim().toLowerCase();
       const exists = db.users.some(
-        (u) => u.id === id || (normPhone.length >= 8 && normalizeKinshasaPhone(u.phone) === normPhone)
+        (u) =>
+          u.id === id ||
+          (normPhone.length >= 8 && normalizeKinshasaPhone(u.phone) === normPhone) ||
+          (normEmail.length >= 4 && (u.email || '').trim().toLowerCase() === normEmail)
       );
       if (!exists) {
         const rawRole = sanitizeText(r.role, 20);
@@ -7036,9 +7040,25 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
     if (req.body?.dateExpiration !== undefined && ad.aExpiration) {
       ad.dateExpiration = sanitizeText(req.body.dateExpiration, 60);
     }
+    if (typeof req.body?.status === 'string') {
+      const nextStatus = sanitizeText(req.body.status, 30).toUpperCase();
+      if (nextStatus === 'ACTIVE' || nextStatus === 'EN ATTENTE' || nextStatus === 'EN PAUSE' || nextStatus === 'EXPIRÉE') {
+        ad.status = nextStatus;
+        ad.statut = nextStatus === 'ACTIVE' ? 'actif' : 'inactif';
+        if (nextStatus === 'ACTIVE' && !ad.publishedAt) {
+          ad.publishedAt = new Date().toISOString();
+        }
+      }
+    }
     if (req.body?.videoUrl === '') {
       ad.videoUrl = undefined;
       ad.videoDataUrl = undefined;
+    } else if (typeof req.body?.videoUrl === 'string' && req.body.videoUrl.trim()) {
+      const safeVidUrl = isSafeRemoteMediaUrl(req.body.videoUrl) || isSafeMediaDataUrl(req.body.videoUrl);
+      if (safeVidUrl) {
+        ad.videoUrl = safeVidUrl;
+        ad.videoDataUrl = safeVidUrl;
+      }
     }
     if (Array.isArray(req.body?.mediaItems)) {
       const nextMedia = parseAdMediaList(req.body.mediaItems);
@@ -7074,15 +7094,22 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
 
   app.delete('/api/admin/ads/:id', requireAuth, requireRole('ADMIN'), (req, res) => {
     const db = getDb();
-    const idx = db.billboardAds.findIndex((a) => a.id === req.params.id);
-    if (idx === -1) {
-      res.status(404).json({ error: 'Publicité introuvable.' });
-      return;
+    const targetId = sanitizeText(req.params.id, 128);
+    if (!Array.isArray(db.deletedBillboardAdIds)) {
+      db.deletedBillboardAdIds = [];
     }
-    const [removed] = db.billboardAds.splice(idx, 1);
-    addAdminLog('Suppression Publicité Panneau', removed.title);
+    if (targetId && !db.deletedBillboardAdIds.includes(targetId)) {
+      db.deletedBillboardAdIds.push(targetId);
+    }
+    const idx = db.billboardAds.findIndex((a) => a.id === targetId);
+    if (idx !== -1) {
+      const [removed] = db.billboardAds.splice(idx, 1);
+      addAdminLog('Suppression Publicité Panneau', removed.title);
+    } else if (targetId) {
+      addAdminLog('Suppression Publicité Panneau', targetId);
+    }
     saveDatabase();
-    res.json({ ok: true, billboardAds: resolveBillboardAds(db, false), stats: computePlatformStats(), logs: db.adminLogs });
+    res.json({ ok: true, deletedId: targetId, billboardAds: resolveBillboardAds(db, false), stats: computePlatformStats(), logs: db.adminLogs });
   });
 
   app.post('/api/admin/providers/:id/action', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {

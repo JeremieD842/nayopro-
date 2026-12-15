@@ -170,11 +170,12 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
       onDataChanged?.();
       setFeedbackMsg({ text: 'Liste actualisée en direct depuis Firestore.' });
     } catch (err) {
-      const code = (err as { code?: string })?.code;
-      const msg = err instanceof Error ? err.message : String(err);
-      console.log(code || 'refresh-error', msg, err);
+      const raw = err instanceof Error ? err.message : String(err);
+      const clean = /^\s*\{/.test(raw) || /insufficient permissions/i.test(raw)
+        ? "Action impossible, vérifiez votre connexion ou contactez l'Admin."
+        : raw.replace(/^\[[^\]]+\]\s*/, '').trim() || 'Actualisation impossible.';
       setFeedbackMsg({
-        text: code ? `[${code}] ${msg}` : msg,
+        text: clean,
         isError: true,
         needsAuth: !firebaseAuth.currentUser,
       });
@@ -187,15 +188,13 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
     if (reconnectingAuth) return;
     setReconnectingAuth(true);
     try {
-      await ensureAdminFirebaseSession();
+      await ensureAdminFirebaseSession({ interactive: true });
       setFeedbackMsg({ text: `Connecté avec ${ADMIN_FOUNDER_EMAIL}. Vous pouvez maintenant supprimer ou publier.` });
       onDataChanged?.();
     } catch (err) {
-      const code = (err as { code?: string })?.code;
-      const msg = err instanceof Error ? err.message : String(err);
-      console.log(code || 'auth-error', msg, err);
+      const raw = err instanceof Error ? err.message : String(err);
       setFeedbackMsg({
-        text: code ? `[${code}] ${msg}` : msg,
+        text: raw.replace(/^\[[^\]]+\]\s*/, '').trim() || 'Connexion annulée, réessayez.',
         isError: true,
         needsAuth: !firebaseAuth.currentUser,
       });
@@ -222,13 +221,6 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
     setConfirmDeleteKey(null);
     setFeedbackMsg(null);
 
-    if (!firebaseAuth.currentUser) {
-      const authMsg = `Session Firebase non connectée (auth.currentUser == null). Veuillez vous reconnecter avec ${ADMIN_FOUNDER_EMAIL}.`;
-      console.log('auth/no-current-user', authMsg);
-      setFeedbackMsg({ text: authMsg, isError: true, needsAuth: true });
-      return;
-    }
-
     setDeletingKey(key);
     try {
       if (kind === 'AD') {
@@ -244,16 +236,17 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
       } else if (kind === 'EXPERT') {
         await deleteProviderOnline(id);
       }
-      setFeedbackMsg({ text: `Élément « ${label} » supprimé en direct de Firestore.` });
+      setFeedbackMsg({ text: `Suppression réussie : « ${label} » a été supprimé.` });
       onDataChanged?.();
     } catch (err) {
-      const code = (err as { code?: string })?.code;
-      const message = err instanceof Error ? err.message : String(err);
-      console.log(code || 'delete-error', message, err);
+      const rawMessage = err instanceof Error ? err.message : String(err);
+      const cleanMessage = /^\s*\{/.test(rawMessage) || /insufficient permissions/i.test(rawMessage)
+        ? "Action impossible, vérifiez votre connexion ou contactez l'Admin."
+        : rawMessage.replace(/^\[[^\]]+\]\s*/, '').trim() || "Action impossible, vérifiez votre connexion.";
       setFeedbackMsg({
-        text: code ? `[${code}] ${message}` : message,
+        text: cleanMessage,
         isError: true,
-        needsAuth: !firebaseAuth.currentUser || code === 'auth/no-current-user',
+        needsAuth: !firebaseAuth.currentUser,
       });
     } finally {
       setDeletingKey(null);

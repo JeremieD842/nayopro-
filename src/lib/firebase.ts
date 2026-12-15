@@ -26,7 +26,7 @@ export const ADMIN_FOUNDER_UID = 'CBa2erbfivNE3Sdji5Zgc9ruerT2';
 export const firebaseApp = initializeApp(firebaseConfig);
 const configuredDatabaseId = (firebaseConfig.firestoreDatabaseId || '').trim();
 export const firestoreDb =
-  firebaseConfig.projectId === 'nayopro-gratuit' || !configuredDatabaseId || configuredDatabaseId === '(default)'
+  !configuredDatabaseId || configuredDatabaseId === '(default)'
     ? getFirestore(firebaseApp)
     : getFirestore(firebaseApp, configuredDatabaseId);
 export const firebaseAuth = getAuth(firebaseApp);
@@ -34,6 +34,35 @@ setPersistence(firebaseAuth, browserLocalPersistence).catch(() => {});
 export const firebaseStorage = getStorage(firebaseApp);
 firebaseStorage.maxUploadRetryTime = 35_000;
 firebaseStorage.maxOperationRetryTime = 25_000;
+
+export async function waitForFirebaseAuthReady(): Promise<User | null> {
+  try {
+    if (typeof firebaseAuth.authStateReady === 'function') {
+      await firebaseAuth.authStateReady();
+    }
+  } catch {
+    // ignore authStateReady errors and inspect currentUser below
+  }
+  if (firebaseAuth.currentUser) {
+    return firebaseAuth.currentUser;
+  }
+  return await new Promise<User | null>((resolve) => {
+    let settled = false;
+    const finish = (u: User | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(u);
+    };
+    const unsubscribe = onAuthStateChanged(firebaseAuth, (user) => {
+      unsubscribe();
+      finish(user);
+    });
+    setTimeout(() => {
+      unsubscribe();
+      finish(firebaseAuth.currentUser);
+    }, 600);
+  });
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -107,7 +136,7 @@ export function isFirebaseAdminSignedIn(user: User | null = firebaseAuth.current
     user &&
     (
       user.uid === ADMIN_FOUNDER_UID ||
-      (user.emailVerified === true && (user.email || '').trim().toLowerCase() === ADMIN_FOUNDER_EMAIL)
+      (user.email || '').trim().toLowerCase() === ADMIN_FOUNDER_EMAIL
     )
   );
 }
@@ -127,34 +156,25 @@ async function ensureAdminRegistryDoc(user: User): Promise<void> {
       });
     }
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `admins/${user.uid}`);
+    console.warn('ensureAdminRegistryDoc notice:', err);
   }
 }
 
-export async function ensureAdminFirebaseSession(): Promise<User> {
+export async function ensureAdminFirebaseSession(
+  options: { interactive?: boolean } = {}
+): Promise<User> {
   let current = firebaseAuth.currentUser;
-  if (isFirebaseAdminSignedIn(current)) {
-    await ensureAdminRegistryDoc(current!);
-    return current!;
-  }
-
   if (!current) {
-    await new Promise<void>((resolve) => {
-      const unsubscribe = onAuthStateChanged(firebaseAuth, (user) => {
-        unsubscribe();
-        current = user;
-        resolve();
-      });
-      setTimeout(() => {
-        unsubscribe();
-        resolve();
-      }, 1500);
-    });
+    current = await waitForFirebaseAuthReady();
   }
 
   if (isFirebaseAdminSignedIn(current)) {
     await ensureAdminRegistryDoc(current!);
     return current!;
+  }
+
+  if (options.interactive !== true) {
+    throw new Error(`Connexion Google Admin (${ADMIN_FOUNDER_EMAIL}) requise pour synchroniser en ligne.`);
   }
 
   const provider = new GoogleAuthProvider();
@@ -168,11 +188,11 @@ export async function ensureAdminFirebaseSession(): Promise<User> {
     const signedEmail = (cred.user.email || '').trim().toLowerCase();
     const isFounderAccount =
       cred.user.uid === ADMIN_FOUNDER_UID ||
-      (cred.user.emailVerified === true && signedEmail === ADMIN_FOUNDER_EMAIL);
+      signedEmail === ADMIN_FOUNDER_EMAIL;
     if (!isFounderAccount) {
       await signOut(firebaseAuth).catch(() => {});
       throw new Error(
-        `Compte Google non autorisé (${cred.user.email || 'inconnu'}). Connectez-vous avec ${ADMIN_FOUNDER_EMAIL} pour publier en ligne.`
+        `Compte Google non autorisé (${cred.user.email || 'inconnu'}). Connectez-vous avec ${ADMIN_FOUNDER_EMAIL}.`
       );
     }
     await ensureAdminRegistryDoc(cred.user);
@@ -183,7 +203,7 @@ export async function ensureAdminFirebaseSession(): Promise<User> {
     if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request' || msg.includes('popup-closed-by-user')) {
       throw new Error('Connexion annulée, réessayez.');
     }
-    throw err;
+    throw err instanceof Error ? err : new Error('Connexion Google impossible, réessayez.');
   }
 }
 

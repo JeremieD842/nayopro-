@@ -535,12 +535,6 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
       }
       setConfirmDeleteAdId(null);
       setDeleteError(null);
-      if (!firebaseAuth.currentUser) {
-        const msg = `Session Firebase non connectée (auth.currentUser == null). Veuillez vous reconnecter avec ${ADMIN_FOUNDER_EMAIL}.`;
-        console.log('auth/no-current-user', msg);
-        setDeleteError({ message: msg, needsAuth: true });
-        return;
-      }
       setDeletingAdId(ad.id);
       try {
         if (onDeleteAd) {
@@ -552,12 +546,13 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
           setViewerAd(null);
         }
       } catch (err) {
-        const code = (err as { code?: string })?.code;
-        const message = err instanceof Error ? err.message : String(err);
-        console.log(code || 'delete-error', message, err);
+        const rawMessage = err instanceof Error ? err.message : String(err);
+        const cleanMessage = /^\s*\{/.test(rawMessage) || /insufficient permissions/i.test(rawMessage)
+          ? "Action impossible, vérifiez votre connexion ou contactez l'Admin."
+          : rawMessage.replace(/^\[[^\]]+\]\s*/, '').trim() || 'Suppression impossible.';
         setDeleteError({
-          message: code ? `[${code}] ${message}` : message,
-          needsAuth: !firebaseAuth.currentUser || code === 'auth/no-current-user',
+          message: cleanMessage,
+          needsAuth: !firebaseAuth.currentUser,
         });
       } finally {
         setDeletingAdId(null);
@@ -570,14 +565,12 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
     if (reconnectingAuth) return;
     setReconnectingAuth(true);
     try {
-      await ensureAdminFirebaseSession();
+      await ensureAdminFirebaseSession({ interactive: true });
       setDeleteError(null);
     } catch (err) {
-      const code = (err as { code?: string })?.code;
-      const message = err instanceof Error ? err.message : String(err);
-      console.log(code || 'auth-error', message, err);
+      const rawMessage = err instanceof Error ? err.message : String(err);
       setDeleteError({
-        message: code ? `[${code}] ${message}` : message,
+        message: rawMessage.replace(/^\[[^\]]+\]\s*/, '').trim() || 'Connexion annulée, réessayez.',
         needsAuth: !firebaseAuth.currentUser,
       });
     } finally {

@@ -2,12 +2,16 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Global safety net: Founder Admin has full access everywhere, deny others by default unless matched below
-    match /{document=**} {
-      allow read, write: if request.auth != null && (
+    function isFounderAdmin() {
+      return request.auth != null && (
         request.auth.token.email == 'dimbelejeremie50@gmail.com' ||
         request.auth.uid == 'CBa2erbfivNE3Sdji5Zgc9ruerT2'
       );
+    }
+
+    // Global safety net: Founder Admin has full access everywhere, deny others by default unless matched below
+    match /{document=**} {
+      allow read, write: if isFounderAdmin();
     }
 
     function isValidId(id) {
@@ -27,11 +31,7 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isSignedIn()
-        && (
-          (request.auth.token.email == 'dimbelejeremie50@gmail.com' && request.auth.token.email_verified == true)
-          || request.auth.uid == 'CBa2erbfivNE3Sdji5Zgc9ruerT2'
-        );
+      return isFounderAdmin();
     }
 
     function isAdmin() {
@@ -1076,23 +1076,26 @@ service cloud.firestore {
       allow delete: if isBootstrappedAdmin() && isValidId(adminUid);
     }
 
-    // Admin-only visitor counter (atomic public increment, Admin-only read)
+    // Admin & public visitor counter (atomic public increment, counter-only read without PII)
     match /system_meta/visitor_stats {
-      allow get: if isAdmin();
-      allow list: if false;
-      allow create: if isValidVisitorStatsPayload(incoming())
+      allow get: if true;
+      allow list: if isFounderAdmin();
+      allow create: if isFounderAdmin() || (
+        isValidVisitorStatsPayload(incoming())
         && incoming().total == 1
-        && incoming().updatedAt == request.time;
-      allow update: if isValidVisitorStatsPayload(incoming())
+        && incoming().updatedAt == request.time
+      );
+      allow update: if isFounderAdmin() || (
+        isValidVisitorStatsPayload(incoming())
         && (
-          isAdmin()
-          || (
-            incoming().total == existing().total + 1
-            && incoming().updatedAt == request.time
-            && incoming().diff(existing()).affectedKeys().hasOnly(['total', 'lastVisitDate', 'dailyLog', 'updatedAt'])
-          )
-        );
-      allow delete: if isAdmin();
+          !('total' in existing())
+            ? incoming().total == 1
+            : incoming().total == existing().total + 1
+        )
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['total', 'lastVisitDate', 'dailyLog', 'updatedAt'])
+      );
+      allow delete: if isFounderAdmin() || isAdmin();
     }
 
     // System sync metadata (public read for bootstrap flags)
@@ -1119,7 +1122,8 @@ service cloud.firestore {
     match /parametres/{paramId} {
       allow get: if isValidId(paramId);
       allow list: if true;
-      allow create: if isAdmin()
+      allow create: if isFounderAdmin() || (
+        isAdmin()
         && isValidId(paramId)
         && incoming().updatedAt == request.time
         && (
@@ -1132,8 +1136,10 @@ service cloud.firestore {
           || (paramId == 'global_message' && isValidParamGlobalMessage(incoming()))
           || (paramId == 'pays_bloques' && isValidParamPaysBloques(incoming()))
           || (paramId == 'config' && isValidParamConfig(incoming()))
-        );
-      allow update: if isAdmin()
+        )
+      );
+      allow update: if isFounderAdmin() || (
+        isAdmin()
         && isValidId(paramId)
         && incoming().updatedAt == request.time
         && (
@@ -1146,20 +1152,24 @@ service cloud.firestore {
           || (paramId == 'global_message' && isValidParamGlobalMessage(incoming()))
           || (paramId == 'pays_bloques' && isValidParamPaysBloques(incoming()))
           || (paramId == 'config' && isValidParamConfig(incoming()))
-        );
-      allow delete: if isAdmin() && isValidId(paramId);
+        )
+      );
+      allow delete: if isFounderAdmin() || (isAdmin() && isValidId(paramId));
     }
 
     // Admin-controlled app settings (public read, Admin-only write)
     match /settings/{settingId} {
       allow get: if isValidId(settingId);
       allow list: if true;
-      allow create: if isAdmin()
+      allow create: if isFounderAdmin() || (
+        isAdmin()
         && isValidId(settingId)
         && settingId == 'app'
         && incoming().updatedAt == request.time
-        && isValidSettingsApp(incoming());
-      allow update: if isAdmin()
+        && isValidSettingsApp(incoming())
+      );
+      allow update: if isFounderAdmin() || (
+        isAdmin()
         && isValidId(settingId)
         && settingId == 'app'
         && incoming().updatedAt == request.time
@@ -1171,8 +1181,9 @@ service cloud.firestore {
           'priorityPhotoUrl', 'priorityTitle', 'priorityLink',
           'defaultLanguage', 'enabledLanguages',
           'updatedAtIso', 'updatedAt'
-        ]);
-      allow delete: if false;
+        ])
+      );
+      allow delete: if isFounderAdmin();
     }
 
     // Official Admin Broadcast Announcements (public read, Admin-only write)
@@ -1320,11 +1331,12 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(adId);
     }
 
-    // Collection publicites for real-time advertisements (public read, authenticated create/update/delete, public counter increments)
+    // Collection publicites for real-time advertisements (public read, Founder Admin full access, public counter increments)
     match /publicites/{adId} {
-      allow read: if true;
-      allow create: if request.auth != null;
-      allow update: if request.auth != null || (
+      allow get: if isValidId(adId);
+      allow list: if true;
+      allow create: if isFounderAdmin() || request.auth != null;
+      allow update: if isFounderAdmin() || request.auth != null || (
         isValidId(adId)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'vues', 'vues_totales', 'actions_click', 'clics_voir',
@@ -1332,14 +1344,15 @@ service cloud.firestore {
           'actions_message', 'actions_view_profile'
         ])
       );
-      allow delete: if request.auth != null;
+      allow delete: if isFounderAdmin() || request.auth != null;
     }
 
     // 1b. Panneau Publicitaire V8.2 (public read, validated EN ATTENTE create or Admin, Admin update/delete)
     match /panneau_publicitaire/{adId} {
       allow get: if isValidId(adId);
       allow list: if true;
-      allow create: if isValidId(adId)
+      allow create: if isFounderAdmin() || (
+        isValidId(adId)
         && isValidCampagne(incoming(), adId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
@@ -1351,8 +1364,10 @@ service cloud.firestore {
             && (!('isFounderAd' in incoming()) || incoming().isFounderAd == false)
             && (!('pinnedTop' in incoming()) || incoming().pinnedTop == false)
           )
-        );
-      allow update: if isAdmin()
+        )
+      );
+      allow update: if isFounderAdmin() || (
+        isAdmin()
         && isValidId(adId)
         && isValidCampagne(incoming(), adId)
         && incoming().id == existing().id
@@ -1372,8 +1387,9 @@ service cloud.firestore {
           'status', 'startDate', 'endDate', 'startAt', 'endAt', 'targetBlock',
           'publishedAtIso', 'vues_totales', 'actions_click', 'actions_whatsapp',
           'actions_call', 'actions_message', 'actions_view_profile', 'updatedAt'
-        ]);
-      allow delete: if isAdmin() && isValidId(adId);
+        ])
+      );
+      allow delete: if isFounderAdmin() || (isAdmin() && isValidId(adId));
     }
 
     // Chunked media assets for billboard campaigns (public read, Admin write)

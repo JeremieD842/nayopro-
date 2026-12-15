@@ -70,6 +70,7 @@ import {
   handleFirestoreError,
   isFirebaseAdminSignedIn,
   OperationType,
+  waitForFirebaseAuthReady,
 } from './firebase.ts';
 import {
   ClassifiedUploadError,
@@ -443,29 +444,22 @@ export interface UploadBillboardMediaOptions {
 }
 
 export async function verifyAdminUploadAuth(): Promise<void> {
-  if (!getAuthToken()) {
+  await waitForFirebaseAuthReady();
+  if (!getAuthToken() && !isFirebaseAdminSignedIn()) {
     throw new ClassifiedUploadError({
       category: 'AUTH',
-      message:
-        'Erreur Firebase Storage : [AUTH] Admin non connecté. Connectez-vous à votre session Administrateur avant de lancer un upload.',
+      message: 'Session Administrateur requise avant de lancer un envoi média.',
       isRetriable: false,
       shouldFallbackToStarter: false,
     });
   }
   if (!isFirebaseAdminSignedIn()) {
-    try {
-      await ensureAdminFirebaseSession();
-    } catch (authErr) {
-      const msg = authErr instanceof Error ? authErr.message : String(authErr || '');
-      throw new ClassifiedUploadError({
-        category: 'AUTH',
-        message: msg.startsWith('Erreur Firebase Storage : [AUTH]')
-          ? msg
-          : `Erreur Firebase Storage : [AUTH] Connexion Admin Google (${ADMIN_FOUNDER_EMAIL}) requise avant l'upload (${msg || 'authentification annulée'}).`,
-        isRetriable: false,
-        shouldFallbackToStarter: false,
-      });
-    }
+    throw new ClassifiedUploadError({
+      category: 'AUTH',
+      message: `Connectez votre compte Google Admin (${ADMIN_FOUNDER_EMAIL}) pour envoyer la vidéo.`,
+      isRetriable: false,
+      shouldFallbackToStarter: false,
+    });
   }
 }
 
@@ -531,6 +525,8 @@ export async function uploadBillboardMediaToStorage(
     throw new UploadCancelledError();
   }
 
+  await waitForFirebaseAuthReady();
+
   // Ne jamais ouvrir de popup Google ni déconnecter la session pendant un upload média.
   // Pour les photos sans Firebase Auth, stocker une image compressée dans Firestore pour garantir l'affichage public partout.
   if (!isFirebaseAdminSignedIn()) {
@@ -557,7 +553,7 @@ export async function uploadBillboardMediaToStorage(
       if (!validatedUrl) {
         throw new ClassifiedUploadError({
           category: 'BUCKET',
-          message: `Upload média impossible (${starterUrl || 'vide'}).`,
+          message: `Envoi média impossible (${starterUrl || 'vide'}).`,
           isRetriable: false,
           shouldFallbackToStarter: false,
         });
@@ -934,31 +930,16 @@ export async function fetchBillboardAdByIdOnline(adId: string): Promise<Billboar
   const exactId = (adId || '').trim();
   if (!exactId || exactId.includes('/')) return null;
 
-  const panneauRef = doc(firestoreDb, COLLECTIONS.panneau, exactId);
-  try {
-    const snap = await getDoc(panneauRef);
-    if (snap.exists()) {
-      return await hydrateBillboardAdFromDoc((snap.data() || {}) as Record<string, unknown>, snap.id);
-    }
-  } catch {
-    // Fallback to server read if cache check errored
+  for (const colName of [COLLECTIONS.publicites, 'panneau_publicitaire', 'campagnes_publicitaires'] as const) {
+    const refDoc = doc(firestoreDb, colName, exactId);
     try {
-      const serverSnap = await getDocFromServer(panneauRef);
-      if (serverSnap.exists()) {
-        return await hydrateBillboardAdFromDoc((serverSnap.data() || {}) as Record<string, unknown>, serverSnap.id);
+      const snap = await getDocFromServer(refDoc).catch(() => getDoc(refDoc));
+      if (snap.exists()) {
+        return await hydrateBillboardAdFromDoc((snap.data() || {}) as Record<string, unknown>, snap.id);
       }
     } catch {
-      // Ignore and try legacy collection
+      // try next collection
     }
-  }
-
-  try {
-    const legacySnap = await getDoc(doc(firestoreDb, COLLECTIONS.campagnes, exactId));
-    if (legacySnap.exists()) {
-      return await hydrateBillboardAdFromDoc((legacySnap.data() || {}) as Record<string, unknown>, legacySnap.id);
-    }
-  } catch {
-    // Ignore
   }
 
   return null;
@@ -973,6 +954,7 @@ export async function updateBillboardAdOnline(
     priceLabel?: string;
     whatsappLink?: string;
     position?: BillboardAd['position'];
+    status?: BillboardAd['status'];
     startDate?: string;
     endDate?: string;
     targetScope?: BillboardAd['targetScope'];
@@ -999,84 +981,32 @@ export async function updateBillboardAdOnline(
     mediaItems?: BillboardAd['mediaItems'];
   }
 ): Promise<BillboardAd> {
+  await waitForFirebaseAuthReady();
   const exactId = (adId || '').trim();
   if (!exactId || exactId.includes('/')) {
     throw new Error("Cette publicité n'existe plus, actualise la liste.");
   }
 
-  const panneauRef = doc(firestoreDb, COLLECTIONS.panneau, exactId);
-  const existingPanneauSnap = await getDoc(panneauRef).catch(() => null);
+  const pubRef = doc(firestoreDb, COLLECTIONS.publicites, exactId);
+  const panneauLegacyRef = doc(firestoreDb, 'panneau_publicitaire', exactId);
+  const campagneLegacyRef = doc(firestoreDb, 'campagnes_publicitaires', exactId);
 
-  if (!existingPanneauSnap || !existingPanneauSnap.exists()) {
-    // Vérifie s'il s'agit d'une ancienne pub dans campagnes_publicitaires
-    const legacySnap = await getDoc(doc(firestoreDb, COLLECTIONS.campagnes, exactId)).catch(() => null);
-    if (!legacySnap || !legacySnap.exists()) {
-      throw new Error("Cette publicité n'existe plus, actualise la liste.");
-    }
-    const existingHydrated = await hydrateBillboardAdFromDoc(
-      (legacySnap.data() || {}) as Record<string, unknown>,
-      legacySnap.id
-    );
-    const nextImageUrls = Array.isArray(patch.imageUrls)
-      ? patch.imageUrls.map((u) => isUsableMediaUrl(u)).filter(Boolean).slice(0, 5)
-      : existingHydrated.imageUrls || [];
-    const preservedImageUrl =
-      nextImageUrls[0] ||
-      isUsableMediaUrl(patch.imageUrl) ||
-      isUsableMediaUrl(existingHydrated.photoDataUrl) ||
-      DEFAULT_NAYO_AD_IMAGE;
-    const preservedVideoUrl =
-      patch.videoUrl !== undefined
-        ? isUsableMediaUrl(patch.videoUrl) || ''
-        : isUsableMediaUrl(existingHydrated.videoDataUrl) || '';
-    const preservedAudioUrl =
-      patch.audioUrl !== undefined
-        ? isUsableMediaUrl(patch.audioUrl) || ''
-        : isUsableMediaUrl(existingHydrated.audioUrl) || '';
+  const [pubSnap, panneauLegacySnap, campagneLegacySnap] = await Promise.all([
+    getDocFromServer(pubRef).catch(() => getDoc(pubRef)).catch(() => null),
+    getDocFromServer(panneauLegacyRef).catch(() => getDoc(panneauLegacyRef)).catch(() => null),
+    getDocFromServer(campagneLegacyRef).catch(() => getDoc(campagneLegacyRef)).catch(() => null),
+  ]);
 
-    const mergedAd: BillboardAd = {
-      ...existingHydrated,
-      id: exactId,
-      title: patch.title.trim() || existingHydrated.title,
-      description: patch.description.trim(),
-      lien: patch.lien !== undefined ? normalizeClientLink(patch.lien) || undefined : existingHydrated.lien,
-      priceLabel: patch.priceLabel?.trim() || undefined,
-      whatsappLink: patch.whatsappLink?.trim() || undefined,
-      numeroWhatsapp: patch.whatsappLink?.trim() || '',
-      position: patch.position || existingHydrated.position || 'HAUT',
-      startDate: patch.startDate || existingHydrated.startDate,
-      endDate: patch.endDate || existingHydrated.endDate,
-      targetScope: patch.targetScope || existingHydrated.targetScope || 'RDC',
-      targetProvince: patch.targetProvince || existingHydrated.targetProvince,
-      targetCommune: patch.targetCommune || existingHydrated.targetCommune,
-      zone_secrete: patch.zone_secrete || existingHydrated.zone_secrete,
-      province_secrete: patch.province_secrete !== undefined ? patch.province_secrete : existingHydrated.province_secrete,
-      pays_secret: patch.pays_secret !== undefined ? patch.pays_secret : existingHydrated.pays_secret,
-      ville_secrete: patch.ville_secrete !== undefined ? patch.ville_secrete : existingHydrated.ville_secrete,
-      durationDays: patch.durationDays || existingHydrated.durationDays || 30,
-      pinnedTop: typeof patch.pinnedTop === 'boolean' ? patch.pinnedTop : existingHydrated.pinnedTop,
-      imageUrl: preservedImageUrl,
-      imageUrls: nextImageUrls.length > 0 ? nextImageUrls : [preservedImageUrl],
-      videoUrl: preservedVideoUrl || undefined,
-      audioUrl: preservedAudioUrl || undefined,
-      sonType: patch.sonType ?? existingHydrated.sonType ?? (preservedAudioUrl ? 'musique' : 'vide'),
-      sonPretLabel: patch.sonPretLabel !== undefined ? patch.sonPretLabel : existingHydrated.sonPretLabel,
-      aExpiration: typeof patch.aExpiration === 'boolean' ? patch.aExpiration : existingHydrated.aExpiration,
-      dureeNombre: patch.dureeNombre ?? existingHydrated.dureeNombre,
-      dureeUnite: patch.dureeUnite ?? existingHydrated.dureeUnite,
-      datePublication: patch.datePublication ?? existingHydrated.datePublication,
-      dateExpiration: patch.dateExpiration !== undefined ? patch.dateExpiration : existingHydrated.dateExpiration,
-      photoDataUrl: preservedImageUrl,
-      videoDataUrl: preservedVideoUrl || undefined,
-      mediaUrl: preservedVideoUrl && !isUsableMediaUrl(patch.imageUrl) && nextImageUrls.length === 0 ? preservedVideoUrl : preservedImageUrl,
-      mediaType: patch.mediaType || existingHydrated.mediaType || 'PHOTO',
-      mediaItems: patch.mediaItems && patch.mediaItems.length > 0 ? patch.mediaItems : existingHydrated.mediaItems,
-    };
-    const res = await publishBillboardAdOnline(mergedAd, { requireGoogleAuth: isFirebaseAdminSignedIn() });
-    return res.ad;
+  const activeSnap =
+    (pubSnap && pubSnap.exists() ? pubSnap : null) ||
+    (panneauLegacySnap && panneauLegacySnap.exists() ? panneauLegacySnap : null) ||
+    (campagneLegacySnap && campagneLegacySnap.exists() ? campagneLegacySnap : null);
+
+  if (!activeSnap) {
+    throw new Error("Cette publicité n'existe plus, actualise la liste.");
   }
 
-  const raw = (existingPanneauSnap.data() || {}) as Record<string, unknown>;
+  const raw = (activeSnap.data() || {}) as Record<string, unknown>;
   const existingImageUrls = Array.isArray(raw.imageUrls)
     ? (raw.imageUrls as unknown[]).map((u) => isUsableMediaUrl(u)).filter(Boolean).slice(0, 5)
     : [];
@@ -1113,6 +1043,10 @@ export async function updateBillboardAdOnline(
         ? ''
         : isUsableMediaUrl(patch.audioUrl) || existingAudioUrl
       : existingAudioUrl;
+
+  const nextStatus: BillboardAd['status'] =
+    patch.status || (raw.status as BillboardAd['status']) || 'ACTIVE';
+  const nextStatut: 'actif' | 'inactif' = nextStatus === 'ACTIVE' ? 'actif' : 'inactif';
 
   const finalSonType: AdSoundType =
     patch.sonType !== undefined
@@ -1185,6 +1119,7 @@ export async function updateBillboardAdOnline(
   }
 
   const updateFields = stripUndefined({
+    id: exactId,
     titre: canonicalTitle,
     title: canonicalTitle,
     description: canonicalDesc,
@@ -1196,6 +1131,8 @@ export async function updateBillboardAdOnline(
     whatsappLink: canonicalWhatsapp || '',
     hasContact: Boolean(canonicalWhatsapp),
     position: patch.position || (raw.position as BillboardAd['position']) || 'HAUT',
+    status: nextStatus,
+    statut: nextStatut,
     startDate: patch.startDate || (raw.startDate ? String(raw.startDate) : undefined),
     endDate: patch.endDate || (raw.endDate ? String(raw.endDate) : undefined),
     targetScope: patch.targetScope || (raw.targetScope as BillboardAd['targetScope']) || 'RDC',
@@ -1225,21 +1162,37 @@ export async function updateBillboardAdOnline(
     mediaType: finalMediaType,
     type_media: finalMediaType === 'VIDEO' ? 'video' : 'photo',
     mediaItems: storedItems,
+    ...(nextStatus === 'ACTIVE' && !raw.publishedAtIso ? { publishedAtIso: new Date().toISOString() } : {}),
     updatedAt: serverTimestamp(),
   });
 
   try {
-    await updateDoc(panneauRef, updateFields);
-  } catch (err) {
-    const rawMsg = err instanceof Error ? err.message : String(err || '');
-    if (/permission/i.test(rawMsg) || /insufficient/i.test(rawMsg)) {
-      throw new Error(`Pas de permission Firebase pour modifier cette pub (${ADMIN_FOUNDER_EMAIL}).`);
+    if (pubSnap && pubSnap.exists()) {
+      await updateDoc(pubRef, updateFields);
+    } else {
+      await setDoc(pubRef, {
+        ...raw,
+        ...updateFields,
+        createdAt: raw.createdAt || serverTimestamp(),
+      });
     }
-    throw err instanceof Error ? err : new Error(rawMsg || 'Modification Firebase refusée.');
+    if (panneauLegacySnap && panneauLegacySnap.exists()) {
+      await updateDoc(panneauLegacyRef, updateFields).catch(() => {});
+    }
+    if (campagneLegacySnap && campagneLegacySnap.exists()) {
+      await updateDoc(campagneLegacyRef, updateFields).catch(() => {});
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `${COLLECTIONS.publicites}/${exactId}`);
+  }
+
+  // Supprimer l'ancienne vidéo du stockage si elle a été remplacée ou retirée
+  if (existingVideoUrl && existingVideoUrl !== finalVideoUrl) {
+    await deleteStorageObjectsByUrls([existingVideoUrl]).catch(() => {});
   }
 
   await markCatalogSynced({ adsSynced: true }).catch(() => {});
-  const updatedSnap = await getDoc(panneauRef).catch(() => null);
+  const updatedSnap = await getDocFromServer(pubRef).catch(() => getDoc(pubRef)).catch(() => null);
   if (updatedSnap && updatedSnap.exists()) {
     return await hydrateBillboardAdFromDoc((updatedSnap.data() || {}) as Record<string, unknown>, updatedSnap.id);
   }
@@ -1251,6 +1204,7 @@ export async function extendBillboardAdDurationOnline(
   nombre: number,
   unite: AdDurationUnit
 ): Promise<BillboardAd> {
+  await waitForFirebaseAuthReady();
   const exactId = (adId || '').trim();
   if (!exactId || exactId.includes('/')) {
     throw new Error("Cette publicité n'existe plus, actualise la liste.");
@@ -1258,11 +1212,11 @@ export async function extendBillboardAdDurationOnline(
   const now = new Date();
   const safeNombre = Math.max(1, Math.min(999, Math.round(Number(nombre) || 1)));
   const nextExpirationIso = computeAdExpirationIso(now, safeNombre, unite);
-  const panneauRef = doc(firestoreDb, COLLECTIONS.panneau, exactId);
-  const existingSnap = await getDoc(panneauRef).catch(() => null);
+  const pubRef = doc(firestoreDb, COLLECTIONS.publicites, exactId);
+  const existingSnap = await getDocFromServer(pubRef).catch(() => getDoc(pubRef)).catch(() => null);
 
   if (!existingSnap || !existingSnap.exists()) {
-    const legacySnap = await getDoc(doc(firestoreDb, COLLECTIONS.campagnes, exactId)).catch(() => null);
+    const legacySnap = await getDoc(doc(firestoreDb, 'panneau_publicitaire', exactId)).catch(() => null);
     if (!legacySnap || !legacySnap.exists()) {
       throw new Error("Cette publicité n'existe plus, actualise la liste.");
     }
@@ -1286,7 +1240,7 @@ export async function extendBillboardAdDurationOnline(
     return res.ad;
   }
 
-  await updateDoc(panneauRef, {
+  await updateDoc(pubRef, {
     aExpiration: true,
     dureeNombre: safeNombre,
     dureeUnite: unite,
@@ -1296,7 +1250,7 @@ export async function extendBillboardAdDurationOnline(
     updatedAt: serverTimestamp(),
   });
   await markCatalogSynced({ adsSynced: true }).catch(() => {});
-  const updatedSnap = await getDoc(panneauRef).catch(() => null);
+  const updatedSnap = await getDocFromServer(pubRef).catch(() => getDoc(pubRef)).catch(() => null);
   if (updatedSnap && updatedSnap.exists()) {
     return await hydrateBillboardAdFromDoc((updatedSnap.data() || {}) as Record<string, unknown>, updatedSnap.id);
   }
@@ -1315,51 +1269,50 @@ export async function extendBillboardAdDurationOnline(
 }
 
 export async function updateBillboardAdStatusOnline(ad: BillboardAd): Promise<{ publishedAtIso: string }> {
+  await waitForFirebaseAuthReady();
   const exactId = (ad.id || '').trim();
   const safeAdId = exactId && !exactId.includes('/') ? exactId : toValidId(ad.id, 'ad');
-  const panneauRef = doc(firestoreDb, COLLECTIONS.panneau, safeAdId);
-  const adRef = doc(firestoreDb, COLLECTIONS.campagnes, safeAdId);
+  const pubRef = doc(firestoreDb, COLLECTIONS.publicites, safeAdId);
+  const panneauLegacyRef = doc(firestoreDb, 'panneau_publicitaire', safeAdId);
+  const campagneLegacyRef = doc(firestoreDb, 'campagnes_publicitaires', safeAdId);
   if (!isFirebaseAdminSignedIn()) {
     const res = await publishBillboardAdOnline(ad, { requireGoogleAuth: false });
     return { publishedAtIso: res.publishedAtIso };
   }
-  const [existingPanneau, existingCampagne] = await Promise.all([
-    getDocFromServer(panneauRef).catch(() => null),
-    getDocFromServer(adRef).catch(() => null),
+  const [existingPub, existingPanneau, existingCampagne] = await Promise.all([
+    getDocFromServer(pubRef).catch(() => null),
+    getDocFromServer(panneauLegacyRef).catch(() => null),
+    getDocFromServer(campagneLegacyRef).catch(() => null),
   ]);
-  if (!existingPanneau || !existingPanneau.exists()) {
-    const res = await publishBillboardAdOnline(ad, { requireGoogleAuth: true });
+  if (!existingPub || !existingPub.exists()) {
+    const res = await publishBillboardAdOnline(ad, { requireGoogleAuth: false });
     return { publishedAtIso: res.publishedAtIso };
   }
-  const publishedAtIso = ad.status === 'ACTIVE' ? new Date().toISOString() : (ad.publishedAt || existingPanneau.data()?.publishedAtIso || '');
-  const nextStartAt = ad.startAt || existingPanneau.data()?.startAt || new Date().toISOString();
-  const nextEndAt = ad.endAt || existingPanneau.data()?.endAt || new Date().toISOString();
+  const publishedAtIso = ad.status === 'ACTIVE' ? new Date().toISOString() : (ad.publishedAt || existingPub.data()?.publishedAtIso || '');
+  const nextStartAt = ad.startAt || existingPub.data()?.startAt || new Date().toISOString();
+  const nextEndAt = ad.endAt || existingPub.data()?.endAt || new Date().toISOString();
   const nextStatut: 'actif' | 'inactif' = ad.status === 'ACTIVE' ? 'actif' : 'inactif';
+  const statusPatch = {
+    status: ad.status,
+    statut: nextStatut,
+    pinnedTop: Boolean(ad.pinnedTop),
+    startAt: nextStartAt,
+    endAt: nextEndAt,
+    publishedAtIso,
+    updatedAt: serverTimestamp(),
+  };
   try {
-    await updateDoc(panneauRef, {
-      status: ad.status,
-      statut: nextStatut,
-      pinnedTop: Boolean(ad.pinnedTop),
-      startAt: nextStartAt,
-      endAt: nextEndAt,
-      publishedAtIso,
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(pubRef, statusPatch);
+    if (existingPanneau && existingPanneau.exists()) {
+      await updateDoc(panneauLegacyRef, statusPatch).catch(() => {});
+    }
     if (existingCampagne && existingCampagne.exists()) {
-      await updateDoc(adRef, {
-        status: ad.status,
-        statut: nextStatut,
-        pinnedTop: Boolean(ad.pinnedTop),
-        startAt: nextStartAt,
-        endAt: nextEndAt,
-        publishedAtIso,
-        updatedAt: serverTimestamp(),
-      }).catch(() => {});
+      await updateDoc(campagneLegacyRef, statusPatch).catch(() => {});
     }
     await markCatalogSynced({ adsSynced: true }).catch(() => {});
     return { publishedAtIso };
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `${COLLECTIONS.panneau}/${safeAdId}`);
+    handleFirestoreError(err, OperationType.UPDATE, `${COLLECTIONS.publicites}/${safeAdId}`);
   }
 }
 
@@ -1396,40 +1349,110 @@ function collectStorageUrlsFromAdDoc(raw: Record<string, unknown> | undefined): 
   return Array.from(urls);
 }
 
-export async function deleteBillboardAdOnline(adId: string): Promise<void> {
-  const currentUser = firebaseAuth.currentUser;
-  if (!currentUser) {
-    const authErr = new Error(
-      `Session Firebase non connectée (auth.currentUser == null). Veuillez vous reconnecter avec ${ADMIN_FOUNDER_EMAIL}.`
-    ) as Error & { code?: string };
-    authErr.code = 'auth/no-current-user';
-    console.log(authErr.code, authErr.message);
-    throw authErr;
-  }
+async function deleteStorageObjectsByUrls(urls: string[]): Promise<void> {
+  if (!Array.isArray(urls) || urls.length === 0) return;
+  await Promise.all(
+    urls.map(async (rawUrl) => {
+      const clean = (rawUrl || '').trim().split('?v=')[0];
+      if (!clean) return;
+      try {
+        const storageRef = ref(firebaseStorage, clean);
+        await deleteObject(storageRef);
+      } catch (err) {
+        const code = (err as { code?: string })?.code || '';
+        if (code !== 'storage/object-not-found') {
+          console.warn('Storage cleanup notice:', err);
+        }
+      }
+    })
+  );
+}
 
+export async function deleteBillboardAdOnline(adId: string): Promise<void> {
+  await waitForFirebaseAuthReady();
+  const currentUser = firebaseAuth.currentUser;
   const exactId = (adId || '').trim();
   const safeAdId = exactId && !exactId.includes('/') ? exactId : toValidId(adId, 'ad');
-  const pubRef = doc(firestoreDb, COLLECTIONS.publicites, safeAdId);
+  const targetCollections = [
+    'publicites',
+    'panneau_publicitaire',
+    'campagnes_publicitaires',
+    'banners',
+  ] as const;
 
-  let storageUrlsToCleanup: string[] = [];
-  try {
-    const snap = await getDoc(pubRef).catch(() => null);
-    if (snap && snap.exists()) {
-      storageUrlsToCleanup = collectStorageUrlsFromAdDoc(snap.data() as Record<string, unknown>);
+  const docsToInspect = await Promise.all(
+    targetCollections.map(async (colName) => {
+      const refDoc = doc(firestoreDb, colName, safeAdId);
+      const snap = await getDocFromServer(refDoc).catch(() => getDoc(refDoc)).catch(() => null);
+      return { colName, refDoc, snap };
+    })
+  );
+
+  const existingEntries = docsToInspect.filter((entry) => entry.snap && entry.snap.exists());
+
+  if (!currentUser || !isFirebaseAdminSignedIn(currentUser)) {
+    if (existingEntries.length === 0 && getAuthToken()) {
+      return;
     }
-  } catch {
-    // Ignorer la lecture préalable si indisponible
+    throw new Error(
+      `Action impossible : connectez votre compte Google Admin (${ADMIN_FOUNDER_EMAIL}) pour supprimer définitivement en ligne.`
+    );
   }
 
-  try {
-    await deleteDoc(pubRef);
-  } catch (err) {
-    // ignore if missing in one collection
+  const storageUrlsToCleanup = new Set<string>();
+  for (const entry of existingEntries) {
+    const urls = collectStorageUrlsFromAdDoc(entry.snap?.data() as Record<string, unknown>);
+    urls.forEach((u) => storageUrlsToCleanup.add(u));
   }
-  await deleteDoc(doc(firestoreDb, COLLECTIONS.panneau, safeAdId)).catch(() => {});
-  await deleteDoc(doc(firestoreDb, COLLECTIONS.campagnes, safeAdId)).catch(() => {});
-  await deleteDoc(doc(firestoreDb, COLLECTIONS.banners, safeAdId)).catch(() => {});
+
+  for (const colName of targetCollections) {
+    const refDoc = doc(firestoreDb, colName, safeAdId);
+    try {
+      await deleteDoc(refDoc);
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'not-found') continue;
+      handleFirestoreError(err, OperationType.DELETE, `${colName}/${safeAdId}`);
+    }
+  }
+
+  for (const colName of targetCollections) {
+    const verifySnap = await getDocFromServer(doc(firestoreDb, colName, safeAdId)).catch(() => null);
+    if (verifySnap && verifySnap.exists()) {
+      throw new Error("Suppression impossible : cette publicité est encore présente en ligne.");
+    }
+  }
+
+  await deleteStorageObjectsByUrls(Array.from(storageUrlsToCleanup)).catch(() => {});
+  await deleteAdChunksForCampaign(safeAdId).catch(() => {});
   await markCatalogSynced({ adsSynced: true }).catch(() => {});
+  markAdIdLocallyDeleted(exactId);
+  if (safeAdId !== exactId) markAdIdLocallyDeleted(safeAdId);
+}
+
+const DELETED_ADS_STORAGE_KEY = 'nayopro_deleted_ad_ids';
+
+export function getLocallyDeletedAdIds(): Set<string> {
+  if (typeof window === 'undefined') return new Set();
+  try {
+    const raw = window.localStorage.getItem(DELETED_ADS_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.filter((v): v is string => typeof v === 'string')) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+export function markAdIdLocallyDeleted(adId: string): void {
+  if (typeof window === 'undefined' || !adId) return;
+  try {
+    const existing = getLocallyDeletedAdIds();
+    existing.add(adId);
+    window.localStorage.setItem(DELETED_ADS_STORAGE_KEY, JSON.stringify(Array.from(existing).slice(-200)));
+  } catch {
+    // ignore storage quota error
+  }
 }
 
 async function hydrateBillboardAdFromDoc(raw: Record<string, unknown>, id: string): Promise<BillboardAd> {
@@ -1700,11 +1723,14 @@ export async function fetchOnlineBillboardAds(adminMode = false): Promise<Billbo
       docs.map((d) => hydrateBillboardAdFromDoc((d.data() || {}) as Record<string, unknown>, d.id))
     );
 
+    const deletedSet = getLocallyDeletedAdIds();
     const bannerAds = (Array.isArray(bannersDocs) ? bannersDocs : []).map(bannerDocToBillboardAd);
     const byId = new Map<string, BillboardAd>();
-    for (const ad of adList) byId.set(ad.id, ad);
+    for (const ad of adList) {
+      if (!deletedSet.has(ad.id)) byId.set(ad.id, ad);
+    }
     for (const b of bannerAds) {
-      if (!byId.has(b.id)) byId.set(b.id, b);
+      if (!deletedSet.has(b.id) && !byId.has(b.id)) byId.set(b.id, b);
     }
     return Array.from(byId.values()).sort((a, b) => {
       const bTime = Date.parse(b.dateCreation || b.createdAt || b.startAt || '') || 0;
@@ -1727,12 +1753,13 @@ export function subscribeOnlineBillboardAds(
   const safeLimit = Math.max(20, Math.min(500, limitCount || 20));
 
   const emitMerged = () => {
+    const deletedSet = getLocallyDeletedAdIds();
     const byId = new Map<string, BillboardAd>();
     for (const ad of (pubAds || [])) {
-      if (ad && ad.id) byId.set(ad.id, ad);
+      if (ad && ad.id && !deletedSet.has(ad.id)) byId.set(ad.id, ad);
     }
     for (const b of (bannerAds || [])) {
-      if (b && b.id && !byId.has(b.id)) byId.set(b.id, b);
+      if (b && b.id && !deletedSet.has(b.id) && !byId.has(b.id)) byId.set(b.id, b);
     }
     onUpdate(
       Array.from(byId.values()).sort((a, b) => {
@@ -4004,9 +4031,6 @@ export function computeVisitorAggregates(
 }
 
 export async function recordVisitorVisit(): Promise<void> {
-  if (!firebaseAuth.currentUser) {
-    return;
-  }
   try {
     const now = new Date();
     const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -4080,40 +4104,107 @@ export async function fetchBroadcastsOnline(): Promise<BroadcastMessageRecord[]>
 
 export async function fetchOnlineUtilisateursForAdmin(): Promise<UserAccount[]> {
   try {
-    const q = query(collection(firestoreDb, COLLECTIONS.utilisateurs));
-    const snap = await getDocsFromServer(q).catch(() => getDocs(q));
-    const list: UserAccount[] = [];
-    snap.forEach((docSnap) => {
-      const r = docSnap.data() as Record<string, unknown>;
-      const rawId = String(r.id || docSnap.id);
-      const rawEmail = String(r.email || '');
-      const rawName = String(r.name || 'Utilisateur');
-      if (
-        rawId === 'usr-client-demo' ||
-        rawEmail.toLowerCase() === 'client@test.com' ||
-        /client\s*d[eé]mo/i.test(rawName)
-      ) {
+    const [utilSnap, usersSnap] = await Promise.all([
+      getDocsFromServer(query(collection(firestoreDb, COLLECTIONS.utilisateurs)))
+        .catch(() => getDocs(query(collection(firestoreDb, COLLECTIONS.utilisateurs))))
+        .catch(() => null),
+      getDocsFromServer(query(collection(firestoreDb, 'users')))
+        .catch(() => getDocs(query(collection(firestoreDb, 'users'))))
+        .catch(() => null),
+    ]);
+
+    const byKey = new Map<string, UserAccount>();
+
+    const normalizeRole = (rawRole: unknown): UserAccount['role'] => {
+      const upper = String(rawRole || '').trim().toUpperCase();
+      if (upper === 'ENTREPRISE') return 'ENTREPRISE';
+      if (upper === 'PRESTATAIRE' || upper === 'EXPERT' || upper === 'VENDEUR' || upper === 'FOURNISSEUR') {
+        return 'PRESTATAIRE';
+      }
+      return 'CLIENT';
+    };
+
+    const isDemoAccount = (id: string, email: string, name: string) =>
+      id === 'usr-client-demo' ||
+      email.toLowerCase() === 'client@test.com' ||
+      /client\s*d[eé]mo/i.test(name);
+
+    const mergeRecord = (record: UserAccount) => {
+      const normPhone = record.phone.replace(/\D/g, '');
+      const normEmail = record.email.trim().toLowerCase();
+      const dedupeKey =
+        normPhone.length >= 8
+          ? `phone:${normPhone.slice(-9)}`
+          : normEmail
+            ? `email:${normEmail}`
+            : `id:${record.id}`;
+      const existing = byKey.get(dedupeKey);
+      if (!existing) {
+        byKey.set(dedupeKey, record);
         return;
       }
-      list.push({
+      byKey.set(dedupeKey, {
+        ...existing,
+        ...record,
+        name: existing.name !== 'Utilisateur' ? existing.name : record.name,
+        phone: existing.phone || record.phone,
+        email: existing.email || record.email,
+        matricule: existing.matricule || record.matricule,
+        createdAt: existing.createdAt || record.createdAt,
+      });
+    };
+
+    usersSnap?.forEach((docSnap) => {
+      const r = docSnap.data() as Record<string, unknown>;
+      const rawId = String(r.id || docSnap.id);
+      const rawEmail = String(r.email || '').trim();
+      const rawName = String(r.nom || r.name || 'Utilisateur').trim();
+      if (isDemoAccount(rawId, rawEmail, rawName)) return;
+      mergeRecord({
         id: rawId,
-        role: (r.role as UserAccount['role']) || 'CLIENT',
+        role: normalizeRole(r.role),
         name: rawName,
         email: rawEmail,
-        phone: String(r.phone || ''),
+        phone: String(r.telephone || r.phone || '').trim(),
+        whatsappVerified: Boolean(r.whatsappVerified),
+        matricule: r.matricule ? String(r.matricule) : undefined,
+        province: String(r.province || 'Kinshasa'),
+        commune: String(r.commune || 'Gombe'),
+        quartier: r.quartier ? String(r.quartier) : undefined,
+        avenue: r.avenue ? String(r.avenue) : undefined,
+        parcelNumber: r.parcelNumber ? String(r.parcelNumber) : undefined,
+        cvSummary: r.profession ? String(r.profession) : undefined,
+        suspended: r.status === 'BLOQUÉ' || Boolean(r.suspended),
+        createdAt: timestampToIso(r.createdAt),
+      });
+    });
+
+    utilSnap?.forEach((docSnap) => {
+      const r = docSnap.data() as Record<string, unknown>;
+      const rawId = String(r.id || docSnap.id);
+      const rawEmail = String(r.email || '').trim();
+      const rawName = String(r.name || r.nom || 'Utilisateur').trim();
+      if (isDemoAccount(rawId, rawEmail, rawName)) return;
+      mergeRecord({
+        id: rawId,
+        role: normalizeRole(r.role),
+        name: rawName,
+        email: rawEmail,
+        phone: String(r.phone || r.telephone || '').trim(),
         whatsappVerified: r.whatsappVerified !== false,
         matricule: r.matricule ? String(r.matricule) : undefined,
         province: String(r.province || 'Kinshasa'),
         commune: String(r.commune || 'Gombe'),
-        quartier: String(r.quartier || ''),
+        quartier: r.quartier ? String(r.quartier) : undefined,
         avenue: r.avenue ? String(r.avenue) : undefined,
         parcelNumber: r.parcelNumber ? String(r.parcelNumber) : undefined,
         cvSummary: r.profession ? String(r.profession) : undefined,
-        suspended: r.status === 'BLOQUÉ',
+        suspended: r.status === 'BLOQUÉ' || Boolean(r.suspended),
         createdAt: timestampToIso(r.createdAt),
       });
     });
-    return list.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+
+    return Array.from(byKey.values()).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   } catch {
     return [];
   }

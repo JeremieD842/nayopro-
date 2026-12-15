@@ -79,6 +79,8 @@ import {
   fetchPubZonePricingOnline,
   fetchRuntimeConfigOnline,
   fetchSiteSettingsOnline,
+  getLocallyDeletedAdIds,
+  markAdIdLocallyDeleted,
   recordVisitorVisit,
   saveDemandeOnline,
   subscribeAppSettingsDocOnline,
@@ -230,9 +232,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   const [reviews, setReviews] = useState<Review[]>(INITIAL_REVIEWS);
   const [espacePosts, setEspacePosts] = useState<EspacePost[]>(INITIAL_ESPACE_POSTS);
   const [partners, setPartners] = useState<PartnerItem[]>(INITIAL_PARTNERS);
-  const [billboardAds, setBillboardAds] = useState<BillboardAd[]>(() =>
-    INITIAL_BILLBOARD_ADS.filter((a) => a.status === 'ACTIVE')
-  );
+  const [billboardAds, setBillboardAds] = useState<BillboardAd[]>(() => {
+    const deleted = getLocallyDeletedAdIds();
+    return INITIAL_BILLBOARD_ADS.filter((a) => a.status === 'ACTIVE' && !deleted.has(a.id));
+  });
   const [cvs, setCvs] = useState<CvItem[]>([]);
   const [adsLimit, setAdsLimit] = useState(20);
   const [expertsLimit, setExpertsLimit] = useState(20);
@@ -446,9 +449,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       const isFirebaseSignedIn = Boolean(firebaseAuth.currentUser);
       if (!visitRecordedRef.current) {
         visitRecordedRef.current = true;
-        if (isFirebaseSignedIn) {
-          recordVisitorVisit().catch(() => {});
-        }
+        recordVisitorVisit().catch(() => {});
         api.recordPublicVisit().catch(() => {});
       }
       const [
@@ -587,12 +588,12 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         if (!onlineAppSettings && !onlinePricingRates && onlineRates) onRatesUpdated(onlineRates);
       }
 
-      // Priorité absolue à la base en ligne partagée Firebase Firestore dès qu'elle est synchronisée ou contient des données
+      const deletedAdSet = getLocallyDeletedAdIds();
       if (online && (online.meta.adsSynced || online.billboardAds.length > 0)) {
         firestoreAdsLiveRef.current = true;
-        setBillboardAds(Array.isArray(online.billboardAds) ? online.billboardAds : []);
+        setBillboardAds((Array.isArray(online.billboardAds) ? online.billboardAds : []).filter((a) => !deletedAdSet.has(a.id)));
       } else if (!firestoreAdsLiveRef.current && Array.isArray(data?.billboardAds)) {
-        setBillboardAds(data.billboardAds);
+        setBillboardAds(data.billboardAds.filter((a) => !deletedAdSet.has(a.id)));
       }
 
       if (online && (online.meta.partnersSynced || online.partners.length > 0)) {
@@ -640,7 +641,8 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       (ads) => {
         firestoreAdsLiveRef.current = true;
         onlineFlagsRef.current.adsSynced = true;
-        setBillboardAds(ads);
+        const deletedAdSet = getLocallyDeletedAdIds();
+        setBillboardAds((Array.isArray(ads) ? ads : []).filter((a) => !deletedAdSet.has(a.id)));
       },
       undefined,
       adsLimit
@@ -1068,7 +1070,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     setActiveTab('home');
   }, [savedAdminSession]);
 
-  const handleEnterAdminClientMode = useCallback(async () => {
+  const handleEnterAdminClientMode = useCallback(async (options?: { tab?: MainTab; openStandby?: boolean }) => {
     if (!currentUser || currentUser.role !== 'ADMIN') return;
     const currentAdminToken = getAuthToken();
     if (!currentAdminToken) return;
@@ -1082,7 +1084,11 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       setCurrentUser(res.clientUser);
       setCurrentProvider(null);
       setInAdminClientMode(true);
-      setActiveTab('home');
+      setActiveTab(options?.tab || 'home');
+      if (options?.openStandby) {
+        setShowSplash(false);
+        setShowStandby(true);
+      }
     } catch {
       // Ne jamais basculer en mode aperçu si le serveur refuse ou si la session Admin a expiré
     }
@@ -1485,6 +1491,8 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                 isAdmin={Boolean((currentUser?.role === 'ADMIN' && Boolean(getAuthToken())) || savedAdminSession)}
                 onDeleteAd={async (ad) => {
                   await deleteBillboardAdOnline(ad.id);
+                  await api.adminDeleteAd(ad.id).catch(() => null);
+                  markAdIdLocallyDeleted(ad.id);
                   setBillboardAds((prev) => prev.filter((item) => item.id !== ad.id));
                 }}
                 siteSettings={siteSettings}

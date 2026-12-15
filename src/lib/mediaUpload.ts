@@ -148,10 +148,7 @@ export function classifyStorageUploadError(
   ) {
     return new ClassifiedUploadError({
       category: 'AUTH',
-      message:
-        rawMsg && rawMsg.startsWith('Erreur Firebase Storage : [AUTH]')
-          ? rawMsg
-          : `Erreur Firebase Storage : [AUTH] Admin non connecté ou session expirée. Connectez d'abord le compte Google Admin avant l'upload.`,
+      message: 'Session Google Admin requise pour envoyer ce média. Connectez votre compte Admin.',
       isRetriable: false,
       shouldFallbackToStarter: false,
       rawCode,
@@ -167,7 +164,7 @@ export function classifyStorageUploadError(
   ) {
     return new ClassifiedUploadError({
       category: 'PERMISSION',
-      message: `Erreur Firebase Storage : [PERMISSION] Accès refusé sur ${bucket}/${folder}/ (règles Firebase Storage non ouvertes en mode Starter).`,
+      message: "Action impossible, vérifiez votre connexion ou contactez l'Admin.",
       isRetriable: false,
       shouldFallbackToStarter: true,
       rawCode,
@@ -187,7 +184,7 @@ export function classifyStorageUploadError(
   ) {
     return new ClassifiedUploadError({
       category: 'BUCKET',
-      message: `Erreur Firebase Storage : [BUCKET] Bucket ${bucket} (${folder}/) introuvable, non activé ou bloqué en mode Starter.`,
+      message: 'Envoi média temporairement bloqué, réessayez.',
       isRetriable: false,
       shouldFallbackToStarter: true,
       rawCode,
@@ -212,9 +209,9 @@ export function classifyStorageUploadError(
 
   return new ClassifiedUploadError({
     category: 'UNKNOWN',
-    message: rawMsg
-      ? `Erreur Firebase Storage : [${rawCode || 'ERREUR'}] ${rawMsg}`
-      : 'Erreur Firebase Storage : [ERREUR] Upload impossible.',
+    message: rawMsg && !/^\s*\{/.test(rawMsg) && !/\[.+\]/.test(rawMsg)
+      ? rawMsg
+      : 'Envoi média impossible, vérifiez votre connexion et réessayez.',
     isRetriable: true,
     shouldFallbackToStarter: isOnline && bytesTransferred === 0,
     rawCode,

@@ -91,6 +91,7 @@ import {
   ensureAdminFirebaseSession,
   isFirebaseAdminSignedIn,
   subscribeFirebaseAdminAuth,
+  waitForFirebaseAuthReady,
 } from '../lib/firebase.ts';
 import {
   COLLECTIONS,
@@ -128,8 +129,10 @@ import {
   fetchVisitorStats,
   fileToCompressedBannerUrl,
   formatHeureCongo,
+  getLocallyDeletedAdIds,
   isHttpsStorageUrl,
   lookupReferenceOnline,
+  markAdIdLocallyDeleted,
   markBlockedAttemptReviewedOnline,
   publishBannerOnline,
   publishBillboardAdOnline,
@@ -288,7 +291,7 @@ interface AdminDashboardProps {
   onDataChanged: () => void;
   onLogout: () => void;
   onAppSettingsUpdated?: (cfg: AppSettingsConfig) => void;
-  onEnterClientMode?: () => Promise<void> | void;
+  onEnterClientMode?: (options?: { tab?: 'home' | 'experts' | 'market'; openStandby?: boolean }) => Promise<void> | void;
 }
 
 type AdminMenu =
@@ -1056,14 +1059,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setActionNotice(msg);
   };
 
-  const notifyError = (err: unknown, fallback = 'Connexion en cours...') => {
-    setActionError(null);
-    setActionNotice("Connexion en cours...");
-    const msg = err instanceof Error ? err.message : fallback;
-    console.warn('Firebase sync notice:', msg);
+  const toCleanFrenchError = (err: unknown, fallback: string): string => {
+    let raw = err instanceof Error ? err.message : String(err || '');
+    if (/^\s*\{/.test(raw)) {
+      try {
+        const parsed = JSON.parse(raw) as { error?: string };
+        if (parsed?.error) raw = parsed.error;
+      } catch {}
+    }
+    raw = raw.replace(/^\[[^\]]+\]\s*/g, '').replace(/^(Erreur Firebase\s*:\s*)+/i, '').trim();
+    if (
+      !raw ||
+      /^\s*\{/.test(raw) ||
+      /missing or insufficient permissions|insufficient permissions|permission-denied|auth\/no-current-user|authInfo|operationType/i.test(raw)
+    ) {
+      return "Action impossible, vérifiez votre connexion ou contactez l'Admin.";
+    }
+    return raw || fallback;
+  };
+
+  const notifyError = (err: unknown, fallback = "Action impossible, vérifiez votre connexion ou contactez l'Admin.") => {
+    setActionNotice(null);
+    setActionError(toCleanFrenchError(err, fallback));
   };
 
   const loadFirestoreAdminData = async (forceAuth = false) => {
+    await waitForFirebaseAuthReady();
     if (!forceAuth && !isFirebaseAdminSignedIn()) return;
     if (forceAuth) setLoadingFirestoreAdmin(true);
     try {
@@ -1102,18 +1123,45 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
       if (fsUsers.length > 0 || fsProviders.length > 0) {
         const syncRes = await api.adminSyncFirestoreMembers(fsUsers, fsProviders).catch(() => null);
-        if (syncRes && (syncRes.addedUsers > 0 || syncRes.addedProviders > 0)) {
-          setData((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  users: syncRes.users,
-                  providers: syncRes.providers,
-                  stats: syncRes.stats,
-                }
-              : prev
-          );
-        }
+        setData((prev) => {
+          if (!prev) return prev;
+          const baseUsers = syncRes?.users ? [...syncRes.users] : [...prev.users];
+          const seenPhones = new Set(baseUsers.map((u) => (u.phone || '').replace(/\D/g, '')).filter((p) => p.length >= 8));
+          const seenEmails = new Set(baseUsers.map((u) => (u.email || '').trim().toLowerCase()).filter(Boolean));
+          const seenIds = new Set(baseUsers.map((u) => u.id));
+          for (const fu of fsUsers) {
+            const fp = (fu.phone || '').replace(/\D/g, '');
+            const fe = (fu.email || '').trim().toLowerCase();
+            if (seenIds.has(fu.id)) continue;
+            if (fp.length >= 8 && seenPhones.has(fp)) continue;
+            if (fe && seenEmails.has(fe)) continue;
+            baseUsers.unshift(fu);
+            seenIds.add(fu.id);
+            if (fp.length >= 8) seenPhones.add(fp);
+            if (fe) seenEmails.add(fe);
+          }
+
+          const baseProviders = syncRes?.providers ? [...syncRes.providers] : [...prev.providers];
+          const seenProvIds = new Set(baseProviders.map((p) => p.id));
+          for (const fp of fsProviders) {
+            if (!seenProvIds.has(fp.id)) {
+              baseProviders.unshift(fp);
+              seenProvIds.add(fp.id);
+            }
+          }
+
+          const computedClients = baseUsers.filter((u) => u.role === 'CLIENT').length;
+          const nextStats = syncRes?.stats
+            ? { ...syncRes.stats, totalClients: Math.max(syncRes.stats.totalClients, computedClients) }
+            : { ...prev.stats, totalClients: Math.max(prev.stats.totalClients, computedClients) };
+
+          return {
+            ...prev,
+            users: baseUsers,
+            providers: baseProviders,
+            stats: nextStats,
+          };
+        });
       }
       if (forceAuth) {
         notifySuccess(
@@ -1122,7 +1170,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
     } catch (err) {
       if (forceAuth) {
-        notifyError(err, 'Erreur lecture Firebase SOS / Candidats.');
+        notifyError(err, 'Erreur chargement des données.');
       }
     } finally {
       if (forceAuth) setLoadingFirestoreAdmin(false);
@@ -1311,6 +1359,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     });
     const unsubAuth = subscribeFirebaseAdminAuth((_user, isAdmin) => {
       setFirebaseAdminConnected(isAdmin);
+      if (isAdmin) {
+        void loadFirestoreAdminData(false);
+      }
     });
     return () => {
       window.clearInterval(pollTimer);
@@ -1494,16 +1545,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleConnectGoogleAdminForUpload = async () => {
     setAdVideoError(null);
+    setAdFormError(null);
     try {
-      await ensureAdminFirebaseSession();
+      await ensureAdminFirebaseSession({ interactive: true });
       setFirebaseAdminConnected(true);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err || '');
-      setAdVideoError(
-        msg.startsWith('Erreur Firebase Storage : [AUTH]')
-          ? msg
-          : `Erreur Firebase Storage : [AUTH] Connexion Admin Google (${ADMIN_FOUNDER_EMAIL}) requise (${msg || 'refusée'}).`
-      );
+      setAdVideoError(msg.replace(/^\[[^\]]+\]\s*/g, '').trim() || `Connexion Admin Google (${ADMIN_FOUNDER_EMAIL}) requise.`);
     }
   };
 
@@ -2090,14 +2138,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             );
           }
         } else {
-          // VIDÉO : MAX 30 Mo
-          if (file.size > 30 * 1024 * 1024) {
-            setAdVideoError('Vidéo trop lourde, prends une vidéo de moins de 30 secondes');
+          // VIDÉO : MAX 150 Mo / 2 min
+          if (file.size > MAX_VIDEO_BYTES) {
+            setAdVideoError('Vidéo trop lourde (max 150 Mo).');
             continue;
           }
           const sizeCheck = validateVideoFile(file);
           if (!sizeCheck.ok) {
-            setAdVideoError('Vidéo trop lourde, prends une vidéo de moins de 30 secondes');
+            setAdVideoError(sizeCheck.error);
             continue;
           }
           let dur = 15;
@@ -2105,6 +2153,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             dur = await probeVideoDuration(file);
           } catch {
             dur = 15;
+          }
+          if (dur > MAX_VIDEO_DURATION_SECONDS) {
+            setAdVideoError(`Vidéo trop longue (${dur}s, max 2 minutes).`);
+            continue;
           }
           if (abortController.signal.aborted) break;
           try {
@@ -2363,27 +2415,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const formatRealAdError = (err: unknown, fallback: string): string => {
     let raw = err instanceof Error ? err.message : String(err || '');
-    if (raw.startsWith('{')) {
+    if (/^\s*\{/.test(raw)) {
       try {
         const parsed = JSON.parse(raw) as { error?: string };
         if (parsed?.error) raw = parsed.error;
       } catch {}
     }
     if (/n'existe plus/i.test(raw)) {
-      return "Cette publicité n'existe plus, actualise la liste.";
+      return "Cette publicité n'existe plus, actualisez la liste.";
     }
     if (/publicit[ée]\s+introuvable/i.test(raw)) {
-      return 'Erreur : Publicité introuvable';
+      return 'Publicité introuvable.';
     }
-    if (/permission/i.test(raw) || /insufficient/i.test(raw) || /auth\/no-current-user/i.test(raw)) {
-      const code = (err as { code?: string })?.code || 'permission-denied';
-      console.log(code, raw, err);
-      return `[${code}] ${raw}`;
+    if (/permission|insufficient|auth\/no-current-user|authInfo|operationType/i.test(raw)) {
+      return "Action impossible, vérifiez votre connexion ou contactez l'Admin.";
     }
-    const cleaned = raw.replace(/^(Erreur Firebase\s*:\s*)+/i, '').trim() || fallback;
-    const errCode = (err as { code?: string })?.code;
-    console.log(errCode || 'ad-error', cleaned, err);
-    return errCode ? `[${errCode}] ${cleaned}` : `Erreur : ${cleaned}`;
+    const cleaned = raw
+      .replace(/^(Erreur Firebase\s*:\s*)+/i, '')
+      .replace(/^\[[^\]]+\]\s*/g, '')
+      .trim();
+    return cleaned && !/^\s*\{/.test(cleaned) ? cleaned : fallback;
   };
 
   const handleRefreshAdsList = async () => {
@@ -2984,8 +3035,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     let finalSonPretLabel: AdPresetSoundName | '' = editingAd.existingSonPretLabel || '';
 
     try {
-      await ensureAdminFirebaseSession().catch(() => {});
-
       // 1. Photos nouvellement ajoutées (1 par 1)
       for (let i = 0; i < editingAd.newPhotoItems.length; i += 1) {
         const photoItem = editingAd.newPhotoItems[i];
@@ -3006,17 +3055,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           if (uploadedPhotoUrl) {
             nextImageUrls.push(uploadedPhotoUrl);
           } else {
-            warnings.push(`Photo ${i + 1} non envoyée`);
+            throw new Error(`Photo ${i + 1} non envoyée.`);
           }
-        } catch {
-          warnings.push(`Photo ${i + 1} non envoyée`);
+        } catch (photoErr) {
+          setAdFormSuccess(null);
+          setAdVideoError(null);
+          setAdFormError(formatRealAdError(photoErr, `Échec d'envoi de la photo ${i + 1}.`));
+          return;
         }
       }
 
       const resolvedImageUrls = nextImageUrls.length > 0 ? nextImageUrls.slice(0, MAX_BILLBOARD_PHOTOS) : [DEFAULT_NAYO_AD_IMAGE];
       const finalImageUrl = resolvedImageUrls[0];
 
-      // 2. Nouvelle vidéo si remplacée
+      // 2. Nouvelle vidéo si remplacée (si échec, arrêter sans dire Modifiée)
       if (editingAd.newVideoFile) {
         setAdUploading(true);
         setAdUploadProgress(0);
@@ -3030,13 +3082,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               setAdUploadLabel(`Envoi vidéo : ${pct}%`);
             },
           });
-          if (uploadedVideoUrl) {
-            finalVideoUrl = uploadedVideoUrl;
-          } else {
-            warnings.push('Échec, ancienne vidéo gardée');
+          if (!uploadedVideoUrl) {
+            throw new Error('Vidéo trop lourde ou connexion interrompue.');
           }
-        } catch {
-          warnings.push('Échec, ancienne vidéo gardée');
+          finalVideoUrl = uploadedVideoUrl;
+        } catch (videoErr) {
+          const reason = formatRealAdError(videoErr, 'Vidéo trop lourde ou connexion interrompue.');
+          setAdFormSuccess(null);
+          setAdVideoError(null);
+          setAdFormError(`Échec, ancienne vidéo gardée : ${reason}`);
+          return;
         }
       }
 
@@ -3127,12 +3182,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         : '';
       const resolvedLien = normalizeClientLink(editingAd.lien);
 
-      await updateBillboardAdOnline(editingAd.id, {
+      const updatedOnlineAd = await updateBillboardAdOnline(editingAd.id, {
         title: editingAd.title.trim(),
         description: editingAd.description.trim(),
         lien: resolvedLien,
         priceLabel: editingAd.priceLabel.trim(),
         position: editingAd.position,
+        status: 'ACTIVE',
         whatsappLink: editingAd.whatsappLink.trim(),
         startDate: editingAd.startDate || undefined,
         endDate: editingAd.endDate || undefined,
@@ -3166,6 +3222,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         lien: resolvedLien,
         priceLabel: editingAd.priceLabel.trim(),
         position: editingAd.position,
+        status: 'ACTIVE',
         whatsappLink: editingAd.whatsappLink.trim(),
         startDate: editingAd.startDate || undefined,
         endDate: editingAd.endDate || undefined,
@@ -3194,14 +3251,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         mediaItems: finalMediaItems,
       }).catch(() => null);
 
+      const editedId = editingAd.id;
+      setFirestoreBillboardAds((prev) => prev.map((a) => (a.id === editedId ? updatedOnlineAd : a)));
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              billboardAds: (prev.billboardAds || []).map((a) => (a.id === editedId ? updatedOnlineAd : a)),
+            }
+          : prev
+      );
       closeEditingAd();
       if (warnings.length > 0) {
-        setAdVideoError(warnings.join(' · '));
-        setAdFormError(warnings.join(' · '));
         setAdFormSuccess(null);
+        setAdVideoError(null);
+        setAdFormError(warnings.join(' · '));
       } else {
+        setAdFormError(null);
+        setAdVideoError(null);
+        setAdAudioError(null);
         setAdFormSuccess('Modification réussie.');
-        notifySuccess(`Modification réussie - ${formatHeureCongo()}`);
       }
       loadOverview(true);
       void fetchOnlineBillboardAds(true)
@@ -3212,6 +3281,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       onDataChanged();
     } catch (err) {
       setAdFormSuccess(null);
+      setAdVideoError(null);
       setAdFormError(formatRealAdError(err, 'Échec de la modification.'));
     } finally {
       if (adUploadAbortRef.current === abortController) {
@@ -3226,29 +3296,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleDeleteAd = async (ad: BillboardAd) => {
     setActionError(null);
+    setActionNotice(null);
     setAdFormError(null);
     setAdFormSuccess(null);
     setAdVideoError(null);
     setAdAudioError(null);
     try {
-      await ensureAdminFirebaseSession().catch(() => {});
-      await api.adminDeleteAd(ad.id).catch(() => null);
       await deleteBillboardAdOnline(ad.id);
+      await api.adminDeleteAd(ad.id).catch(() => null);
+      markAdIdLocallyDeleted(ad.id);
+      setFirestoreBillboardAds((prev) => prev.filter((item) => item.id !== ad.id));
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              billboardAds: (prev.billboardAds || []).filter((item) => item.id !== ad.id),
+            }
+          : prev
+      );
       if (editingAd?.id === ad.id) {
         closeEditingAd();
       }
       setAdFormSuccess('Suppression réussie.');
-      notifySuccess(`Suppression réussie - ${formatHeureCongo()}`);
       loadOverview(true);
-      void fetchOnlineBillboardAds(true)
-        .then((ads) => {
-          if (Array.isArray(ads)) setFirestoreBillboardAds(ads);
-        })
-        .catch(() => {});
       onDataChanged();
     } catch (err) {
       setAdFormSuccess(null);
-      setAdFormError(formatRealAdError(err, 'Suppression refusée.'));
+      setAdFormError(formatRealAdError(err, 'Suppression impossible, vérifiez votre connexion.'));
     }
   };
 
@@ -3887,10 +3961,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         loadOverview();
         onDataChanged();
       } catch (err) {
-        setActionNotice(
-          err instanceof Error
-            ? err.message
-            : tx(lang, 'Erreur sauvegarde paramètres.', 'Libunga na kobomba mabongisi.', 'Error saving settings.', 'Hitilafu ya kuhifadhi mipangilio.')
+        notifyError(
+          err,
+          tx(lang, 'Erreur sauvegarde paramètres.', 'Libunga na kobomba mabongisi.', 'Error saving settings.', 'Hitilafu ya kuhifadhi mipangilio.')
         );
       } finally {
         setSavingSettings(false);
@@ -3946,10 +4019,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         loadOverview();
         onDataChanged();
       } catch (err) {
-        setActionNotice(
-          err instanceof Error
-            ? err.message
-            : tx(lang, 'Erreur sauvegarde paramètres filtre & taux.', 'Libunga na kobomba filtre mpe taux.', 'Error saving filter & exchange rates.', 'Hitilafu ya kuhifadhi kichujio na viwango.')
+        notifyError(
+          err,
+          tx(lang, 'Erreur sauvegarde paramètres filtre & taux.', 'Libunga na kobomba filtre mpe taux.', 'Error saving filter & exchange rates.', 'Hitilafu ya kuhifadhi kichujio na viwango.')
         );
       } finally {
         setSavingAppSettings(false);
@@ -4153,7 +4225,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         loadOverview();
         onDataChanged();
       } catch (err) {
-        setActionNotice(err instanceof Error ? err.message : tx(lang, 'Erreur sauvegarde taux.', 'Libunga na kobomba taux.', 'Error saving rates.', 'Hitilafu ya kuhifadhi viwango.'));
+        notifyError(
+          err,
+          tx(lang, 'Erreur sauvegarde taux.', 'Libunga na kobomba taux.', 'Error saving rates.', 'Hitilafu ya kuhifadhi viwango.')
+        );
       } finally {
         setSavingRates(false);
       }
@@ -5141,12 +5216,13 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
   }, [visitorStats, data]);
 
   const mergedAdminAds = useMemo(() => {
+    const deletedIds = getLocallyDeletedAdIds();
     const byId = new Map<string, BillboardAd>();
     for (const ad of (Array.isArray(data?.billboardAds) ? data.billboardAds : [])) {
-      if (ad && ad.id) byId.set(ad.id, ad);
+      if (ad && ad.id && !deletedIds.has(ad.id)) byId.set(ad.id, ad);
     }
     for (const ad of (Array.isArray(firestoreBillboardAds) ? firestoreBillboardAds : [])) {
-      if (ad && ad.id) byId.set(ad.id, ad);
+      if (ad && ad.id && !deletedIds.has(ad.id)) byId.set(ad.id, ad);
     }
     return Array.from(byId.values()).sort((a, b) => {
       const bTime = Date.parse(b.dateCreation || b.createdAt || b.startAt || '') || 0;
@@ -5342,7 +5418,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs font-extrabold">
           <button
             type="button"
-            onClick={() => onEnterClientMode?.()}
+            onClick={() => void onEnterClientMode?.({ tab: 'home' })}
             className="px-3 py-1.5 rounded-xl bg-[#1490A8] text-white hover:opacity-90 flex items-center gap-1 transition-colors shadow-xs"
           >
             <Home className="w-3.5 h-3.5" />
@@ -5378,10 +5454,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
           </button>
           <button
             type="button"
-            onClick={() => {
-              const standbyBtn = document.querySelector('[data-standby-trigger]') as HTMLButtonElement;
-              if (standbyBtn) standbyBtn.click();
-            }}
+            onClick={() => void onEnterClientMode?.({ openStandby: true })}
             className="px-3 py-1.5 rounded-xl bg-purple-600 text-white hover:bg-purple-700 flex items-center gap-1 transition-colors shadow-xs"
           >
             <Moon className="w-3.5 h-3.5" />
@@ -9074,29 +9147,35 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
             <AdminImpactDashboardPanel />
           ) : (
             <>
+          {/* UN SEUL MESSAGE À LA FOIS POUR TOUTE ACTION DU PANNEAU PUBLICITAIRE */}
+          {(adFormError || adVideoError || adAudioError) ? (
+            <div role="alert" className="p-3.5 rounded-2xl bg-red-50 border-2 border-red-500 text-xs sm:text-sm font-black text-red-700 flex items-center justify-between gap-3">
+              <span>{adFormError || adVideoError || adAudioError}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setAdFormError(null);
+                  setAdVideoError(null);
+                  setAdAudioError(null);
+                }}
+                aria-label="Fermer"
+                className="text-red-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          ) : adFormSuccess ? (
+            <div className="p-3.5 rounded-2xl bg-emerald-50 border-2 border-emerald-500 text-xs sm:text-sm font-black text-emerald-800 flex items-center justify-between gap-3">
+              <span>{adFormSuccess}</span>
+              <button type="button" onClick={() => setAdFormSuccess(null)} aria-label="Fermer" className="text-emerald-800">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          ) : null}
+
           {/* 1 SEUL FORMULAIRE COMPLET : Titre, Description, Téléphone, Lien, Prix, Photos (max 5), Vidéo, Son/Voix, Durée, Publier */}
           {showCreateAdForm && (
             <form onSubmit={handleCreateAdSubmit} className="bg-white rounded-2xl border-2 border-slate-200 p-5 space-y-4 shadow-sm">
-              {adFormError && (
-                <div role="alert" className="p-3 rounded-xl bg-red-50 border-2 border-red-500 text-xs sm:text-sm font-black text-red-700">
-                  {adFormError}
-                </div>
-              )}
-              {adVideoError && (
-                <div role="alert" className="p-3 rounded-xl bg-amber-50 border-2 border-amber-500 text-xs sm:text-sm font-black text-amber-900">
-                  {adVideoError}
-                </div>
-              )}
-              {adAudioError && (
-                <div role="alert" className="p-3 rounded-xl bg-amber-50 border-2 border-amber-500 text-xs sm:text-sm font-black text-amber-900">
-                  {adAudioError}
-                </div>
-              )}
-              {adFormSuccess && (
-                <div className="p-3 rounded-xl bg-emerald-50 border-2 border-emerald-500 text-xs sm:text-sm font-black text-emerald-800">
-                  {adFormSuccess}
-                </div>
-              )}
 
               {/* 1. CHAMPS PRINCIPAUX */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">

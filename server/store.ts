@@ -136,6 +136,7 @@ export interface DatabaseState {
   portfolio: PortfolioEntry[];
   adminLogs: AdminLogEntry[];
   billboardAds: BillboardAd[];
+  deletedBillboardAdIds?: string[];
   partners: PartnerItem[];
   problemRequests: ProblemRequest[];
   contactMessages: ContactMessageRecord[];
@@ -1065,6 +1066,7 @@ function createInitialState(): DatabaseState {
     portfolio: structuredClone(INITIAL_PORTFOLIO),
     adminLogs: structuredClone(INITIAL_ADMIN_LOGS),
     billboardAds: structuredClone(INITIAL_BILLBOARD_ADS),
+    deletedBillboardAdIds: [],
     partners: structuredClone(INITIAL_PARTNERS),
     problemRequests: [],
     contactMessages: [],
@@ -1248,7 +1250,10 @@ function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
     applications: Array.isArray(parsed.applications) ? parsed.applications : initial.applications,
     portfolio: Array.isArray(parsed.portfolio) ? parsed.portfolio : initial.portfolio,
     adminLogs: Array.isArray(parsed.adminLogs) ? parsed.adminLogs : initial.adminLogs,
-    billboardAds: Array.isArray(parsed.billboardAds) ? parsed.billboardAds : initial.billboardAds,
+    deletedBillboardAdIds: Array.isArray(parsed.deletedBillboardAdIds) ? parsed.deletedBillboardAdIds : [],
+    billboardAds: (Array.isArray(parsed.billboardAds) ? parsed.billboardAds : initial.billboardAds).filter(
+      (ad) => !(Array.isArray(parsed.deletedBillboardAdIds) && parsed.deletedBillboardAdIds.includes(ad.id))
+    ),
     partners: Array.isArray(parsed.partners) ? parsed.partners : initial.partners,
     problemRequests: Array.isArray(parsed.problemRequests) ? parsed.problemRequests : [],
     contactMessages: Array.isArray(parsed.contactMessages) ? parsed.contactMessages : [],
@@ -1490,7 +1495,8 @@ function normalizeAdMediaItems(ad: BillboardAd): BillboardAd['mediaItems'] {
 
 export function resolveBillboardAds(state: DatabaseState, publicOnly: boolean): BillboardAd[] {
   const supportPhone = state.siteSettings?.supportWhatsapp || ADMIN_SUPPORT_PHONE;
-  const resolved = (state.billboardAds || []).map((ad) => {
+  const deletedSet = new Set(Array.isArray(state.deletedBillboardAdIds) ? state.deletedBillboardAdIds : []);
+  const resolved = (state.billboardAds || []).filter((ad) => ad && !deletedSet.has(ad.id)).map((ad) => {
     const isExternal = ad.adType === 'externe' || ad.type === 'externe';
     const isFounder = !isExternal && Boolean(ad.isFounderAd || ad.providerId === 'admin-founder');
     const likedBy = Array.isArray(ad.likedBy) ? ad.likedBy : [];
