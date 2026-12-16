@@ -46,6 +46,8 @@ import { BillboardPanel } from './BillboardPanel.tsx';
 import { MaterialVisual } from './BrandVisuals.tsx';
 import { CmsPublicShowcaseSection } from './CmsPublicShowcaseSection.tsx';
 import { PartnersBanner } from './PartnersBanner.tsx';
+import { SubscriptionStatusWidget } from './SubscriptionStatusWidget.tsx';
+import type { SubscriptionPlanId } from '../lib/subscriptionSystem.ts';
 
 interface HomeViewProps {
   currentUser: UserAccount | null;
@@ -78,6 +80,7 @@ interface HomeViewProps {
   onSelectExpert: (expert: ExpertProfile) => void;
   onReserveMarketItem: (material: MaterialItem) => void;
   onOpenAuthMode?: (mode: 'client' | 'login' | 'devenir' | 'entreprise', focusId?: string) => void;
+  onOpenSubscription?: (planId?: SubscriptionPlanId) => void;
 }
 
 interface AutocompleteSuggestion {
@@ -117,6 +120,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onSelectExpert,
   onReserveMarketItem,
   onOpenAuthMode,
+  onOpenSubscription,
 }) => {
   const { lang, t, tr, lightMode } = useLanguage();
   const { formatPrimary, formatTriple } = useCurrency();
@@ -614,6 +618,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </button>
         </section>
       )}
+
+      {/* STATUT ABONNEMENT 4 DURÉES EXACTES (1J 24h · 4J · 1S 7J · 1M 30J) + RENOUVELER */}
+      <SubscriptionStatusWidget
+        currentUser={currentUser}
+        compact
+        contextLabel="Accueil"
+        onRenewSubscription={(planId) => {
+          if (onOpenSubscription) onOpenSubscription(planId);
+          else onNavigateBlock('profile');
+        }}
+      />
 
       {/* CARTE BLANCHE QR CODE OFFICIEL */}
       <section className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm text-center space-y-4">

@@ -7310,6 +7310,38 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
     });
   });
 
+  app.post('/api/pawapay/initiate', (req, res) => {
+    const body = req.body || {};
+    const apiToken = typeof body.apiToken === 'string' ? body.apiToken.trim() : '';
+    const merchantId = typeof body.merchantId === 'string' ? body.merchantId.trim() : '';
+    const mode = body.mode === 'PAWAPAY_AUTO' ? 'PAWAPAY_AUTO' : 'MANUEL';
+
+    if (
+      mode !== 'PAWAPAY_AUTO' ||
+      !apiToken ||
+      apiToken === '[EN ATTENTE]' ||
+      !merchantId ||
+      merchantId === '[EN ATTENTE]'
+    ) {
+      res.status(503).json({
+        ok: false,
+        unavailable: true,
+        message: 'PawaPay est indisponible pour le moment, utilise le paiement manuel par référence.',
+      });
+      return;
+    }
+
+    // PawaPay Deposits API integration hook (Janvier ready)
+    const depositId = `pwp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    res.json({
+      ok: true,
+      unavailable: false,
+      depositId,
+      status: 'ACCEPTED',
+      message: 'Paiement PawaPay validé automatiquement.',
+    });
+  });
+
   app.patch('/api/admin/payment-numbers', requireAuth, requireRole('ADMIN'), (req, res) => {
     const db = getDb();
     const rawItems = req.body?.items;

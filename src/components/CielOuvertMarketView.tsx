@@ -23,7 +23,9 @@ import { FOLLOW_UPDATED_EVENT, isFollowingId, toggleFollowId } from '../lib/capt
 import { formatWhatsappDisplay } from '../lib/cardFormat.ts';
 import { useCurrency } from '../lib/currency.tsx';
 import { tx, useLanguage } from '../lib/i18n.tsx';
+import type { SubscriptionPlanId } from '../lib/subscriptionSystem.ts';
 import type { UserAccount } from '../types.ts';
+import { SubscriptionStatusWidget } from './SubscriptionStatusWidget.tsx';
 
 export interface CielOuvertVendor {
   id: string;
@@ -49,6 +51,7 @@ interface CielOuvertMarketViewProps {
   isAdmin?: boolean;
   onRequireAuth: () => void;
   onStartConversation?: (vendor: CielOuvertVendor) => void;
+  onOpenSubscription?: (planId?: SubscriptionPlanId) => void;
 }
 
 const INITIAL_CIEL_OUVERT_VENDORS: CielOuvertVendor[] = [
@@ -126,6 +129,7 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
   isAdmin = false,
   onRequireAuth,
   onStartConversation,
+  onOpenSubscription,
 }) => {
   const { lang } = useLanguage();
   const { formatPrimary } = useCurrency();
@@ -523,6 +527,16 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
           </div>
         </div>
       </div>
+
+      <SubscriptionStatusWidget
+        currentUser={currentUser}
+        compact
+        contextLabel="Marché Ciel Ouvert"
+        onRenewSubscription={(planId) => {
+          if (onOpenSubscription) onOpenSubscription(planId);
+          else onRequireAuth();
+        }}
+      />
 
       {/* Barre de Recherche Texte + Voix + Photo & Filtres ACHETER / LOUER */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 flex flex-col gap-3 shadow-sm">

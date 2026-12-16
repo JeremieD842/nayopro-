@@ -11,6 +11,7 @@ import {
   sanitizePaymentNumbers,
 } from '../lib/currencyMath.ts';
 import { tx, useLanguage } from '../lib/i18n.tsx';
+import { getFourPlanPrice, SUBSCRIPTION_PLANS } from '../lib/subscriptionSystem.ts';
 import type { AppSettingsConfig, PaymentNumberEntry, SubscriptionConfig } from '../types.ts';
 
 interface SubscriptionTickerBannerProps {
@@ -58,35 +59,33 @@ export const SubscriptionTickerBanner: React.FC<SubscriptionTickerBannerProps> =
     .join(' | ');
 
   const items: string[] = [
+    `NOUVEL ABONNEMENT NAYO PRO : ${SUBSCRIPTION_PLANS.map((p) => `${p.shortLabel} = ${formatSpaced(getFourPlanPrice('EXPERT', p.id))} CDF`).join(' | ')} (PawaPay N°1 · Secours Manuel M-Pesa/Orange/Airtel)`,
+    `EXPERT / VENDEUR : 1 Jour (24h) = ${formatSpaced(getFourPlanPrice('EXPERT', '1J'))} CDF | 4 Jours = ${formatSpaced(getFourPlanPrice('EXPERT', '4J'))} CDF | 1 Semaine (7J) = ${formatSpaced(getFourPlanPrice('EXPERT', '1S'))} CDF | 1 Mois (30J) = ${formatSpaced(getFourPlanPrice('EXPERT', '1M'))} CDF`,
+    `FOURNISSEUR : 1 Jour (24h) = ${formatSpaced(getFourPlanPrice('FOURNISSEUR', '1J'))} CDF | 4 Jours = ${formatSpaced(getFourPlanPrice('FOURNISSEUR', '4J'))} CDF | 1 Semaine (7J) = ${formatSpaced(getFourPlanPrice('FOURNISSEUR', '1S'))} CDF | 1 Mois (30J) = ${formatSpaced(getFourPlanPrice('FOURNISSEUR', '1M'))} CDF`,
+    `ENTREPRISE : 1 Jour (24h) = ${formatSpaced(getFourPlanPrice('ENTREPRISE', '1J'))} CDF | 4 Jours = ${formatSpaced(getFourPlanPrice('ENTREPRISE', '4J'))} CDF | 1 Semaine (7J) = ${formatSpaced(getFourPlanPrice('ENTREPRISE', '1S'))} CDF | 1 Mois (30J) = ${formatSpaced(getFourPlanPrice('ENTREPRISE', '1M'))} CDF`,
     tx(
       lang,
-      'ABONNEMENT : Catégorie A = 1S (1 Semaine) | Catégorie B = 15 JRS (15 Jours) | Catégorie C = 1 MOIS (1 Mois)',
-      'ABONNEMENT : Katégorie A = 1S (Poso 1) | Katégorie B = 15 JRS (Mikolo 15) | Katégorie C = 1 MOIS (Sanza 1)',
-      'SUBSCRIPTION: Category A = 1W (1 Week) | Category B = 15 DAYS (15 Days) | Category C = 1 MONTH (1 Month)'
+      `EXPERT (A/B/C) : A=1S=${formatSpaced(priceExpertA)} CDF | B=15J=${formatSpaced(priceExpertB)} CDF | C=1M=${formatSpaced(priceExpertC)} CDF`,
+      `EXPERT : A=1S=${formatSpaced(priceExpertA)} CDF | B=15J=${formatSpaced(priceExpertB)} CDF | C=1M=${formatSpaced(priceExpertC)} CDF`,
+      `EXPERT: A=1W=${formatSpaced(priceExpertA)} CDF | B=15D=${formatSpaced(priceExpertB)} CDF | C=1M=${formatSpaced(priceExpertC)} CDF`
     ),
     tx(
       lang,
-      `EXPERT : Catégorie A = 1S = ${formatSpaced(priceExpertA)} CDF | Catégorie B = 15 JRS = ${formatSpaced(priceExpertB)} CDF | Catégorie C = 1 MOIS = ${formatSpaced(priceExpertC)} CDF`,
-      `EXPERT : Katégorie A = 1S = ${formatSpaced(priceExpertA)} CDF | Katégorie B = 15 JRS = ${formatSpaced(priceExpertB)} CDF | Katégorie C = 1 MOIS = ${formatSpaced(priceExpertC)} CDF`,
-      `EXPERT: Category A = 1W = ${formatSpaced(priceExpertA)} CDF | Category B = 15 DAYS = ${formatSpaced(priceExpertB)} CDF | Category C = 1 MO = ${formatSpaced(priceExpertC)} CDF`
+      `VENDEUR : A=1S=${formatSpaced(priceVendeurA)} CDF | B=15J=${formatSpaced(priceVendeurB)} CDF | C=1M=${formatSpaced(priceVendeurC)} CDF`,
+      `MOTEKISI : A=1S=${formatSpaced(priceVendeurA)} CDF | B=15J=${formatSpaced(priceVendeurB)} CDF | C=1M=${formatSpaced(priceVendeurC)} CDF`,
+      `SELLER: A=1W=${formatSpaced(priceVendeurA)} CDF | B=15D=${formatSpaced(priceVendeurB)} CDF | C=1M=${formatSpaced(priceVendeurC)} CDF`
     ),
     tx(
       lang,
-      `VENDEUR : Catégorie A = 1S = ${formatSpaced(priceVendeurA)} CDF | Catégorie B = 15 JRS = ${formatSpaced(priceVendeurB)} CDF | Catégorie C = 1 MOIS = ${formatSpaced(priceVendeurC)} CDF`,
-      `MOTEKISI : Katégorie A = 1S = ${formatSpaced(priceVendeurA)} CDF | Katégorie B = 15 JRS = ${formatSpaced(priceVendeurB)} CDF | Katégorie C = 1 MOIS = ${formatSpaced(priceVendeurC)} CDF`,
-      `SELLER: Category A = 1W = ${formatSpaced(priceVendeurA)} CDF | Category B = 15 DAYS = ${formatSpaced(priceVendeurB)} CDF | Category C = 1 MO = ${formatSpaced(priceVendeurC)} CDF`
+      `FOURNISSEUR : A=1S=${formatSpaced(priceFournA)} CDF | B=15J=${formatSpaced(priceFournB)} CDF | C=1M=${formatSpaced(priceFournC)} CDF`,
+      `FOURNISSEUR : A=1S=${formatSpaced(priceFournA)} CDF | B=15J=${formatSpaced(priceFournB)} CDF | C=1M=${formatSpaced(priceFournC)} CDF`,
+      `SUPPLIER: A=1W=${formatSpaced(priceFournA)} CDF | B=15D=${formatSpaced(priceFournB)} CDF | C=1M=${formatSpaced(priceFournC)} CDF`
     ),
     tx(
       lang,
-      `FOURNISSEUR : Catégorie A = 1S = ${formatSpaced(priceFournA)} CDF | Catégorie B = 15 JRS = ${formatSpaced(priceFournB)} CDF | Catégorie C = 1 MOIS = ${formatSpaced(priceFournC)} CDF`,
-      `FOURNISSEUR : Katégorie A = 1S = ${formatSpaced(priceFournA)} CDF | Katégorie B = 15 JRS = ${formatSpaced(priceFournB)} CDF | Katégorie C = 1 MOIS = ${formatSpaced(priceFournC)} CDF`,
-      `SUPPLIER: Category A = 1W = ${formatSpaced(priceFournA)} CDF | Category B = 15 DAYS = ${formatSpaced(priceFournB)} CDF | Category C = 1 MO = ${formatSpaced(priceFournC)} CDF`
-    ),
-    tx(
-      lang,
-      `ENTREPRISE : Catégorie A = 1S = ${formatSpaced(priceEntA)} CDF | Catégorie B = 15 JRS = ${formatSpaced(priceEntB)} CDF | Catégorie C = 1 MOIS = ${formatSpaced(priceEntC)} CDF`,
-      `ENTREPRISE : Katégorie A = 1S = ${formatSpaced(priceEntA)} CDF | Katégorie B = 15 JRS = ${formatSpaced(priceEntB)} CDF | Katégorie C = 1 MOIS = ${formatSpaced(priceEntC)} CDF`,
-      `COMPANY: Category A = 1W = ${formatSpaced(priceEntA)} CDF | Category B = 15 DAYS = ${formatSpaced(priceEntB)} CDF | Category C = 1 MO = ${formatSpaced(priceEntC)} CDF`
+      `ENTREPRISE : A=1S=${formatSpaced(priceEntA)} CDF | B=15J=${formatSpaced(priceEntB)} CDF | C=1M=${formatSpaced(priceEntC)} CDF`,
+      `ENTREPRISE : A=1S=${formatSpaced(priceEntA)} CDF | B=15J=${formatSpaced(priceEntB)} CDF | C=1M=${formatSpaced(priceEntC)} CDF`,
+      `COMPANY: A=1W=${formatSpaced(priceEntA)} CDF | B=15D=${formatSpaced(priceEntB)} CDF | C=1M=${formatSpaced(priceEntC)} CDF`
     ),
     tx(
       lang,

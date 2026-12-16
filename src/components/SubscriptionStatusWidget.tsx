@@ -1,0 +1,366 @@
+import React, { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  BadgeCheck,
+  Check,
+  Clock,
+  Copy,
+  Download,
+  FileText,
+  Lock,
+  RefreshCw,
+  Sparkles,
+} from 'lucide-react';
+import { formatSpaced } from '../lib/currency.tsx';
+import {
+  SUBSCRIPTION_PLANS,
+  SUBSCRIPTION_SYSTEM_EVENT,
+  computeExactRemaining,
+  downloadInvoiceAsPng,
+  formatExactSubDateTime,
+  formatInvoiceText,
+  getFourPlanPrice,
+  getManualSubscriptionRequests,
+  getPawaPayConfig,
+  getUserSubscriptionForUser,
+  getUserSubscriptionInvoices,
+  normalizePhoneKey,
+  type SubscriptionInvoice,
+  type SubscriptionPlanId,
+} from '../lib/subscriptionSystem.ts';
+import type { AccountCategory, UserAccount } from '../types.ts';
+
+interface SubscriptionStatusWidgetProps {
+  currentUser?: UserAccount | null;
+  onRenewSubscription: (planId?: SubscriptionPlanId) => void;
+  compact?: boolean;
+  showInvoices?: boolean;
+  contextLabel?: string;
+}
+
+export const SubscriptionStatusWidget: React.FC<SubscriptionStatusWidgetProps> = ({
+  currentUser,
+  onRenewSubscription,
+  compact = false,
+  showInvoices = false,
+  contextLabel,
+}) => {
+  const [tick, setTick] = useState(0);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const refresh = () => setTick((t) => t + 1);
+    window.addEventListener(SUBSCRIPTION_SYSTEM_EVENT, refresh);
+    const timer = window.setInterval(refresh, 1000);
+    return () => {
+      window.removeEventListener(SUBSCRIPTION_SYSTEM_EVENT, refresh);
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  void tick;
+
+  const accountCat: AccountCategory =
+    (currentUser as any)?.role === 'ENTREPRISE'
+      ? 'ENTREPRISE'
+      : (currentUser as any)?.role === 'FOURNISSEUR' || (currentUser as any)?.accountType === 'FOURNISSEUR'
+        ? 'FOURNISSEUR'
+        : (currentUser as any)?.role === 'VENDEUR' || (currentUser as any)?.accountType === 'VENDEUR'
+          ? 'VENDEUR'
+          : 'EXPERT';
+
+  const activeSub = getUserSubscriptionForUser(currentUser);
+  const pawapayCfg = getPawaPayConfig();
+
+  const pendingReq = currentUser
+    ? getManualSubscriptionRequests().find((r) => {
+        if (r.status !== 'EN ATTENTE DE VÉRIFICATION') return false;
+        if (r.userId === currentUser.id) return true;
+        const pKey = normalizePhoneKey(currentUser.phone);
+        const rKey = normalizePhoneKey(r.userPhone);
+        return Boolean(pKey && rKey && pKey === rKey);
+      })
+    : undefined;
+
+  const invoices: SubscriptionInvoice[] = showInvoices ? getUserSubscriptionInvoices(currentUser) : [];
+  const remaining = activeSub ? computeExactRemaining(activeSub.expiresAt) : null;
+  const isExpiredOrBlocked = Boolean(activeSub && remaining?.expired);
+
+  const handleCopyInvoice = (inv: SubscriptionInvoice) => {
+    const text = formatInvoiceText(inv);
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(text).then(() => {
+        setCopiedId(inv.id);
+        window.setTimeout(() => setCopiedId(null), 2200);
+      });
+    }
+  };
+
+  return (
+    <section
+      aria-label="Système Abonnement NAYO PRO"
+      className="rounded-3xl border-2 border-[#071A3E]/15 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-sm overflow-hidden"
+    >
+      {/* En-tête Statut Abonnement */}
+      <div className="bg-gradient-to-r from-[#071A3E] via-[#0B2A63] to-[#071A3E] text-white px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-0.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[#FFC107] text-[#071A3E] text-[10px] font-black uppercase tracking-wider">
+              <Sparkles className="w-3 h-3" />
+              Abonnement NAYO PRO {contextLabel ? `· ${contextLabel}` : ''}
+            </span>
+            <span className="text-[11px] font-bold text-[#00C2A8]">
+              {pawapayCfg.mode === 'PAWAPAY_AUTO'
+                ? 'PawaPay Automatique (N°1)'
+                : 'Paiement M-Pesa / Orange / Airtel (Secours Manuel)'}
+            </span>
+          </div>
+          <p className="font-display font-black text-sm sm:text-base text-white">
+            4 Formules Exactes : 1 Jour (24h) · 4 Jours · 1 Semaine (7J) · 1 Mois (30J)
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onRenewSubscription(activeSub?.planId || '1S')}
+          className="px-4 py-2.5 rounded-xl bg-[#FFC107] hover:bg-amber-300 text-[#071A3E] font-black text-xs sm:text-sm inline-flex items-center gap-2 shadow-md transition-colors shrink-0 cursor-pointer"
+        >
+          <RefreshCw className="w-4 h-4" />
+          <span>RENOUVELER</span>
+        </button>
+      </div>
+
+      <div className="p-4 sm:p-5 space-y-4">
+        {/* Bandeau Statut Actuel : Activé le · Expire le · Temps restant */}
+        {currentUser ? (
+          activeSub ? (
+            <div
+              className={`rounded-2xl border p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+                isExpiredOrBlocked
+                  ? 'bg-red-50 dark:bg-red-950/40 border-red-300 dark:border-red-700 text-red-950 dark:text-red-100'
+                  : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-700 text-emerald-950 dark:text-emerald-100'
+              }`}
+            >
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  {isExpiredOrBlocked ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-red-600 text-white text-[10px] font-black">
+                      <Lock className="w-3 h-3" />
+                      EXPIRÉ — BLOQUÉ AUTOMATIQUEMENT
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-emerald-600 text-white text-[10px] font-black">
+                      <BadgeCheck className="w-3 h-3" />
+                      ABONNEMENT ACTIF · {activeSub.planLabel}
+                    </span>
+                  )}
+                  <span className="text-xs font-mono-num font-bold opacity-85">
+                    {formatSpaced(activeSub.amountCdf)} CDF
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-xs font-mono-num">
+                  <div className="rounded-xl bg-white/80 dark:bg-slate-900/70 px-3 py-1.5 border border-black/5">
+                    <span className="block text-[10px] font-sans font-bold uppercase opacity-70">Activé le</span>
+                    <strong className="font-black">{formatExactSubDateTime(activeSub.activatedAt)}</strong>
+                  </div>
+                  <div className="rounded-xl bg-white/80 dark:bg-slate-900/70 px-3 py-1.5 border border-black/5">
+                    <span className="block text-[10px] font-sans font-bold uppercase opacity-70">Expire le</span>
+                    <strong className="font-black">{formatExactSubDateTime(activeSub.expiresAt)}</strong>
+                  </div>
+                  <div className="rounded-xl bg-white/80 dark:bg-slate-900/70 px-3 py-1.5 border border-black/5">
+                    <span className="block text-[10px] font-sans font-bold uppercase opacity-70">Temps restant</span>
+                    <strong className={`font-black ${isExpiredOrBlocked ? 'text-red-600' : 'text-emerald-700 dark:text-emerald-300'}`}>
+                      {remaining?.label || 'Expiré'}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => onRenewSubscription(activeSub.planId)}
+                className={`px-4 py-2.5 rounded-xl font-black text-xs shrink-0 inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer ${
+                  isExpiredOrBlocked
+                    ? 'bg-red-600 hover:bg-red-700 text-white'
+                    : 'bg-[#071A3E] hover:bg-[#0A2A5E] text-[#FFC107]'
+                }`}
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>{isExpiredOrBlocked ? 'RENOUVELER MAINTENANT' : 'RENOUVELER'}</span>
+              </button>
+            </div>
+          ) : pendingReq ? (
+            <div className="rounded-2xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="space-y-1">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-amber-500 text-[#071A3E] text-[10px] font-black uppercase">
+                  <Clock className="w-3 h-3" />
+                  EN ATTENTE DE VÉRIFICATION
+                </span>
+                <p className="font-bold text-amber-950 dark:text-amber-100">
+                  {pendingReq.planLabel} · {formatSpaced(pendingReq.amountCdf)} CDF · Réf :{' '}
+                  <span className="font-mono-num">{pendingReq.smsReference}</span> ({pendingReq.operator})
+                </p>
+                <p className="text-[11px] text-amber-800 dark:text-amber-200">
+                  L’Administrateur vérifie votre référence SMS. Dès qu’il clique sur ACTIVER, votre durée exacte démarre immédiatement avec votre facture.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onRenewSubscription(pendingReq.planId)}
+                className="px-3.5 py-2 rounded-xl bg-[#071A3E] text-white font-black text-xs cursor-pointer"
+              >
+                Voir Abonnement
+              </button>
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+                <div>
+                  <p className="font-black text-[#071A3E] dark:text-white">
+                    Aucun abonnement actif pour {currentUser.name}
+                  </p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                    Activé le : — · Expire le : — · Temps restant : 0h 00m (Choisissez 1 Jour 24h, 4 Jours, 1 Semaine ou 1 Mois)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onRenewSubscription('1S')}
+                className="px-4 py-2 rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] font-black text-xs cursor-pointer"
+              >
+                RENOUVELER / ACTIVER
+              </button>
+            </div>
+          )
+        ) : (
+          <div className="rounded-2xl border border-[#00C2A8]/35 bg-[#00C2A8]/10 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <span className="font-bold text-[#071A3E] dark:text-slate-100">
+              Durées exactes à la seconde près (Ex : activé aujourd&apos;hui à 14h00 → expire demain à 14h00 pour 1 Jour 24h).
+            </span>
+            <button
+              type="button"
+              onClick={() => onRenewSubscription('1S')}
+              className="px-3.5 py-2 rounded-xl bg-[#071A3E] text-[#FFC107] font-black text-xs cursor-pointer"
+            >
+              RENOUVELER
+            </button>
+          </div>
+        )}
+
+        {/* Grille des 4 Abonnements : 1 Jour (24h), 4 Jours, 1 Semaine (7J), 1 Mois (30J) */}
+        <div className={`grid grid-cols-2 ${compact ? 'lg:grid-cols-4' : 'sm:grid-cols-4'} gap-2.5`}>
+          {SUBSCRIPTION_PLANS.map((plan) => {
+            const price = getFourPlanPrice(accountCat, plan.id);
+            const isCurrentPlan = activeSub?.planId === plan.id && !isExpiredOrBlocked;
+            return (
+              <button
+                key={plan.id}
+                type="button"
+                onClick={() => onRenewSubscription(plan.id)}
+                className={`p-3 rounded-2xl border-2 text-left transition-all cursor-pointer flex flex-col justify-between gap-1.5 ${
+                  isCurrentPlan
+                    ? 'border-[#00C2A8] bg-[#00C2A8]/10 ring-2 ring-[#00C2A8]/40'
+                    : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 hover:border-[#FFC107]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-[#071A3E] text-[#FFC107]">
+                    {plan.id}
+                  </span>
+                  <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                    {plan.durationHours}h exactes
+                  </span>
+                </div>
+                <p className="font-display font-black text-xs sm:text-sm text-[#071A3E] dark:text-white leading-tight">
+                  {plan.label}
+                </p>
+                <div className="flex items-center justify-between gap-1 pt-1">
+                  <span className="font-mono-num font-black text-sm text-emerald-700 dark:text-[#00C2A8]">
+                    {formatSpaced(price)} CDF
+                  </span>
+                  <span className="text-[10px] font-black text-[#071A3E] dark:text-[#FFC107] underline">
+                    RENOUVELER →
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Mes Factures Officielles (Profil & Wallet) */}
+        {showInvoices && (
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display font-black text-xs sm:text-sm text-[#071A3E] dark:text-white flex items-center gap-1.5 uppercase">
+                <FileText className="w-4 h-4 text-[#00C2A8]" />
+                <span>Mes Factures d&apos;Abonnement ({invoices.length})</span>
+              </h3>
+            </div>
+
+            {invoices.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/60 rounded-xl p-3">
+                Aucune facture générée pour le moment. Votre facture officielle apparaîtra automatiquement dès activation de votre abonnement.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {invoices.slice(0, 6).map((inv) => (
+                  <div
+                    key={inv.id}
+                    className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3.5 space-y-2 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono-num font-black text-[#071A3E] dark:text-[#FFC107]">
+                        {inv.invoiceNumber}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-lg bg-emerald-600 text-white text-[10px] font-black">
+                        {formatSpaced(inv.amountCdf)} CDF
+                      </span>
+                    </div>
+                    <div className="space-y-0.5 text-[11px] text-slate-700 dark:text-slate-300">
+                      <p>
+                        <strong>Nom :</strong> {inv.userName} ({inv.userPhone})
+                      </p>
+                      <p>
+                        <strong>Abonnement :</strong> {inv.planLabel}
+                      </p>
+                      <p className="font-mono-num">
+                        <strong>Activé le :</strong> {formatExactSubDateTime(inv.activatedAt)}
+                      </p>
+                      <p className="font-mono-num">
+                        <strong>Expire le :</strong> {formatExactSubDateTime(inv.expiresAt)}
+                      </p>
+                      <p className="font-mono-num text-[10px] opacity-80">
+                        Réf : {inv.transactionRef} · {inv.operator}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleCopyInvoice(inv)}
+                        className="flex-1 min-w-[110px] py-2 px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 font-black text-[11px] text-[#071A3E] dark:text-white inline-flex items-center justify-center gap-1.5 hover:border-[#00C2A8] cursor-pointer"
+                      >
+                        {copiedId === inv.id ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{copiedId === inv.id ? 'Copié ✓' : 'Copier Facture'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => downloadInvoiceAsPng(inv)}
+                        className="flex-1 min-w-[130px] py-2 px-3 rounded-xl bg-[#071A3E] hover:bg-[#0A2A5E] text-[#FFC107] font-black text-[11px] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Télécharger Image</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+};

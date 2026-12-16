@@ -41,6 +41,17 @@ import {
   createAbonnementOnline,
   createBlockedAttemptOnline,
 } from '../lib/firestoreSync.ts';
+import {
+  SUBSCRIPTION_PLANS,
+  SUBSCRIPTION_SYSTEM_EVENT,
+  activateSubscriptionExact,
+  getFourPlanPrice,
+  getPawaPayConfig,
+  getPlanDef,
+  isPawaPayOperational,
+  submitManualSubscriptionRequest,
+  type SubscriptionPlanId,
+} from '../lib/subscriptionSystem.ts';
 import type {
   AccountCategory,
   AppLanguage,
@@ -56,6 +67,7 @@ import type {
   UserAccount,
 } from '../types.ts';
 import { MatriculeCard } from './MatriculeCard.tsx';
+import { SubscriptionStatusWidget } from './SubscriptionStatusWidget.tsx';
 
 interface SubscriptionPageProps {
   currentUser: UserAccount | null;
@@ -66,6 +78,7 @@ interface SubscriptionPageProps {
   onProofSubmitted: (updatedProvider: ExpertProfile) => void;
   onGoToProfile: () => void;
   initialTier?: SubscriptionCategoryCode;
+  initialPlanId?: SubscriptionPlanId;
   globalMessage?: { title: string; subtitle: string; enabled: boolean };
 }
 
@@ -100,6 +113,7 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
   onProofSubmitted,
   onGoToProfile,
   initialTier,
+  initialPlanId,
   globalMessage,
 }) => {
   const { lang, setLang } = useLanguage();
@@ -117,7 +131,30 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
   );
 
   const effAccountCategory: AccountCategory = (currentProvider?.accountCategory ||
-    (currentUser?.role === 'ENTREPRISE' ? 'ENTREPRISE' : 'EXPERT')) as AccountCategory;
+    ((currentUser as any)?.role === 'ENTREPRISE'
+      ? 'ENTREPRISE'
+      : (currentUser as any)?.role === 'FOURNISSEUR' || (currentUser as any)?.accountType === 'FOURNISSEUR'
+        ? 'FOURNISSEUR'
+        : (currentUser as any)?.role === 'VENDEUR' || (currentUser as any)?.accountType === 'VENDEUR'
+          ? 'VENDEUR'
+          : 'EXPERT')) as AccountCategory;
+
+  const [selectedPlanId, setSelectedPlanId] = useState<SubscriptionPlanId>(
+    initialPlanId || (initialTier === 'A' ? '1S' : initialTier === 'C' ? '1M' : '1S')
+  );
+  useEffect(() => {
+    if (initialPlanId) setSelectedPlanId(initialPlanId);
+  }, [initialPlanId]);
+
+  const [, setSystemTick] = useState(0);
+  useEffect(() => {
+    const refresh = () => setSystemTick((t) => t + 1);
+    window.addEventListener(SUBSCRIPTION_SYSTEM_EVENT, refresh);
+    return () => window.removeEventListener(SUBSCRIPTION_SYSTEM_EVENT, refresh);
+  }, []);
+
+  const selectedPlan = getPlanDef(selectedPlanId);
+  const selectedPlanPriceCdf = getFourPlanPrice(effAccountCategory, selectedPlanId);
 
   const [selectedCategoryCode, setSelectedCategoryCode] = useState<SubscriptionCategoryCode>(initialTier || 'C');
   useEffect(() => {
@@ -132,11 +169,19 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
   }, [resolvedCfg, effAccountCategory, selectedCategoryCode, appSettings]);
 
   const [operator, setOperator] = useState<PaymentOperator>('M-Pesa');
+  const [payerFullName, setPayerFullName] = useState<string>(currentProvider?.name || currentUser?.name || '');
   const [paidAmountInput, setPaidAmountInput] = useState<string>(() => String(expectedAmountCdf));
   const [payerPhone, setPayerPhone] = useState<string>(currentProvider?.phone || currentUser?.phone || '');
   const [recipientPhone, setRecipientPhone] = useState<string>('');
   const [recipientName, setRecipientName] = useState<string>('');
   const [transactionRef, setTransactionRef] = useState('');
+  const [manualSmsRefInput, setManualSmsRefInput] = useState('');
+  const [showManualFallback, setShowManualFallback] = useState(false);
+  const [showAdvancedScreenshotSecours, setShowAdvancedScreenshotSecours] = useState(false);
+  const [pawaPayAlertMsg, setPawaPayAlertMsg] = useState<string | null>(null);
+  const [pawaPayBusy, setPawaPayBusy] = useState(false);
+  const [manualRefBusy, setManualRefBusy] = useState(false);
+  const [manualRefNotice, setManualRefNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [proofImageName, setProofImageName] = useState('');
   const [proofDataUrl, setProofDataUrl] = useState<string | undefined>(undefined);
   const [proofHash, setProofHash] = useState<string>('');
@@ -171,6 +216,127 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
   } | null>(null);
 
   const canPay = Boolean(currentUser && (currentUser.role === 'PRESTATAIRE' || currentUser.role === 'ENTREPRISE'));
+
+  useEffect(() => {
+    if (currentProvider?.name || currentUser?.name) {
+      setPayerFullName((prev) => prev || currentProvider?.name || currentUser?.name || '');
+    }
+    if (currentProvider?.phone || currentUser?.phone) {
+      setPayerPhone((prev) => prev || currentProvider?.phone || currentUser?.phone || '');
+    }
+  }, [currentProvider?.name, currentProvider?.phone, currentUser?.name, currentUser?.phone]);
+
+  const handlePawaPayPrimaryPay = async () => {
+    setPawaPayAlertMsg(null);
+    setManualRefNotice(null);
+    if (!currentUser) {
+      onGoToProfile();
+      return;
+    }
+    if (!payerFullName.trim() || payerPhone.replace(/\D/g, '').length < 8) {
+      setPawaPayAlertMsg('Veuillez indiquer votre Nom complet et votre numéro Mobile Money valide.');
+      return;
+    }
+
+    const cfg = getPawaPayConfig();
+    if (!isPawaPayOperational(cfg)) {
+      setPawaPayAlertMsg('PawaPay est indisponible pour le moment, utilise le paiement manuel par référence.');
+      setShowManualFallback(true);
+      return;
+    }
+
+    setPawaPayBusy(true);
+    try {
+      const resp = await fetch('/api/pawapay/initiate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: cfg.mode,
+          apiToken: cfg.apiToken,
+          merchantId: cfg.merchantId,
+          planId: selectedPlanId,
+          amountCdf: selectedPlanPriceCdf,
+          operator,
+          payerName: payerFullName.trim(),
+          payerPhone: payerPhone.trim(),
+        }),
+      });
+      const json = await resp.json().catch(() => ({}));
+      if (!resp.ok || json.unavailable || !json.ok) {
+        setPawaPayAlertMsg(
+          json.message || 'PawaPay est indisponible pour le moment, utilise le paiement manuel par référence.'
+        );
+        setShowManualFallback(true);
+        return;
+      }
+
+      const { invoice } = activateSubscriptionExact({
+        userId: currentUser.id,
+        userName: payerFullName.trim(),
+        userPhone: payerPhone.trim(),
+        accountCategory: effAccountCategory,
+        planId: selectedPlanId,
+        amountCdf: selectedPlanPriceCdf,
+        operator,
+        transactionRef: String(json.depositId || `PWP-${Date.now()}`),
+        paymentMode: 'PAWAPAY_AUTO',
+      });
+      setManualRefNotice({
+        type: 'ok',
+        text: `Paiement PawaPay validé ! Abonnement ${selectedPlan.label} activé immédiatement. Facture ${invoice.invoiceNumber} prête ci-dessus.`,
+      });
+    } catch {
+      setPawaPayAlertMsg('PawaPay est indisponible pour le moment, utilise le paiement manuel par référence.');
+      setShowManualFallback(true);
+    } finally {
+      setPawaPayBusy(false);
+    }
+  };
+
+  const handleManualSmsSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setManualRefNotice(null);
+    if (!currentUser) {
+      onGoToProfile();
+      return;
+    }
+    if (payerFullName.trim().length < 2) {
+      setManualRefNotice({ type: 'err', text: 'Veuillez entrer votre Nom complet.' });
+      return;
+    }
+    if (payerPhone.replace(/\D/g, '').length < 8) {
+      setManualRefNotice({ type: 'err', text: 'Veuillez entrer votre numéro Mobile Money valide.' });
+      return;
+    }
+    if (manualSmsRefInput.trim().length < 4) {
+      setManualRefNotice({
+        type: 'err',
+        text: 'Collez le Code de référence SMS reçu après votre transfert Mobile Money.',
+      });
+      return;
+    }
+
+    setManualRefBusy(true);
+    window.setTimeout(() => {
+      submitManualSubscriptionRequest({
+        userId: currentUser.id,
+        userName: payerFullName.trim(),
+        userPhone: payerPhone.trim(),
+        accountCategory: effAccountCategory,
+        planId: selectedPlanId,
+        operator,
+        smsReference: manualSmsRefInput.trim(),
+        screenshotUrl: proofDataUrl,
+        amountCdf: selectedPlanPriceCdf,
+      });
+      setManualRefBusy(false);
+      setManualSmsRefInput('');
+      setManualRefNotice({
+        type: 'ok',
+        text: `Statut : EN ATTENTE DE VÉRIFICATION — Votre référence SMS a bien été envoyée à l'Administrateur. Dès qu'il clique sur ACTIVER, votre ${selectedPlan.label} démarre et votre Facture officielle est générée.`,
+      });
+    }, 350);
+  };
 
   // Update expected amount when category changes
   useEffect(() => {
@@ -858,21 +1024,11 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
         )}
 
         <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-white">
-          {tx(
-            lang,
-            'Abonnement par Capture Mobile Money (Francs Congolais uniquement)',
-            'Abonnement na Fɔtɔ ya Mobile Money (Francs Congolais kaka)',
-            'Mobile Money Screenshot Subscription (Congolese Francs Only)'
-          )}
+          Abonnement NAYO PRO (PawaPay N°1 · Secours Manuel par Référence)
         </h1>
 
         <p className="text-sm text-slate-200 max-w-3xl leading-relaxed">
-          {tx(
-            lang,
-            'Paiement en Francs Congolais uniquement. Choisissez votre catégorie de durée (A = 1 Semaine, B = 15 Jours, C = 1 Mois), envoyez les fonds sur nos numéros officiels, et téléversez votre capture SMS.',
-            'Lifuti na Franc Congolais kaka. Pona catégorie ya mikolo (A = Poso 1, B = Mikolo 15, C = Sanza 1), tinda mbongo na ba nimero ya Leta ya NAYOPRO, mpe kotisa fɔtɔ ya SMS.',
-            'Payment in Congolese Francs only. Select your duration category (A = 1 Week, B = 15 Days, C = 1 Month), send funds to our official numbers, and upload your SMS screenshot.'
-          )}
+          4 durées exactes à la seconde : 1 Jour (24 heures), 4 Jours, 1 Semaine (7 Jours), 1 Mois (30 Jours). PawaPay est le système automatique principal (N°1). Le paiement manuel M-Pesa / Orange Money / Airtel par référence SMS reste disponible en secours si PawaPay est indisponible.
         </p>
 
         <p className="text-xs font-bold text-[#00C2A8]">
@@ -883,6 +1039,292 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
             `Daily exchange rates: $1 = ${formatSpaced(rates.usdToCdf)} CDF · €1 = ${formatSpaced(rates.eurToCdf)} CDF`
           )}
         </p>
+      </div>
+
+      {/* WIDGET STATUT LIVE + 4 DURÉES EXACTES + FACTURES COPIABLES & PNG */}
+      <SubscriptionStatusWidget
+        currentUser={currentUser}
+        showInvoices
+        contextLabel="Statut & Factures"
+        onRenewSubscription={(planId) => {
+          if (planId) setSelectedPlanId(planId);
+          document.getElementById('pawapay-primary-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }}
+      />
+
+      {/* SYSTÈME N°1 PRINCIPAL : PAWAPAY AUTOMATIQUE (+ SECOURS MANUEL CACHÉ PAR DÉFAUT) */}
+      <div
+        id="pawapay-primary-panel"
+        className="bg-white dark:bg-slate-900 rounded-3xl border-2 border-[#071A3E] dark:border-[#00C2A8]/50 p-6 sm:p-8 space-y-6 shadow-md"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[#00C2A8]/15 text-[#071A3E] dark:text-[#00C2A8] text-[11px] font-black uppercase">
+              Système Principal N°1 · Automatique
+            </span>
+            <h2 className="font-display font-black text-xl text-[#071A3E] dark:text-white mt-1.5">
+              Activer ou Renouveler mon Abonnement via PawaPay
+            </h2>
+          </div>
+          <span className="px-3.5 py-1.5 rounded-xl bg-[#071A3E] text-[#FFC107] font-mono-num text-sm font-black">
+            {formatSpaced(selectedPlanPriceCdf)} CDF
+          </span>
+        </div>
+
+        {/* Étape 1 : Choix parmi les 4 durées exactes */}
+        <div className="space-y-2">
+          <label className="block text-xs font-black text-slate-700 dark:text-slate-200 uppercase">
+            1. Choisissez votre durée d&apos;abonnement :
+          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {SUBSCRIPTION_PLANS.map((plan) => {
+              const pPrice = getFourPlanPrice(effAccountCategory, plan.id);
+              const active = selectedPlanId === plan.id;
+              return (
+                <button
+                  key={plan.id}
+                  type="button"
+                  onClick={() => setSelectedPlanId(plan.id)}
+                  className={`p-3.5 rounded-2xl border-2 text-left transition-all cursor-pointer ${
+                    active
+                      ? 'border-[#00C2A8] bg-[#00C2A8]/10 ring-2 ring-[#00C2A8]/40'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:border-slate-400'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[10px] font-black px-2 py-0.5 rounded bg-[#071A3E] text-[#FFC107]">
+                      {plan.id}
+                    </span>
+                    <span className="text-[10px] font-bold text-slate-500">{plan.badge}</span>
+                  </div>
+                  <p className="font-display font-black text-xs sm:text-sm text-[#071A3E] dark:text-white mt-1.5">
+                    {plan.label}
+                  </p>
+                  <p className="font-mono-num font-black text-base text-emerald-700 dark:text-[#00C2A8] mt-1">
+                    {formatSpaced(pPrice)} CDF
+                  </p>
+                  <p className="text-[10px] text-slate-500 mt-0.5">{plan.description}</p>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Étape 2 : Réseau & Coordonnées */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+              2. Réseau Mobile Money *
+            </label>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(['M-Pesa', 'Orange Money', 'Airtel Money'] as PaymentOperator[]).map((op) => (
+                <button
+                  key={op}
+                  type="button"
+                  onClick={() => setOperator(op)}
+                  className={`py-2.5 px-2 rounded-xl border text-[11px] font-black transition-all cursor-pointer ${
+                    operator === op
+                      ? 'bg-[#071A3E] text-[#FFC107] border-[#071A3E]'
+                      : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700'
+                  }`}
+                >
+                  {op}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+              Nom complet *
+            </label>
+            <input
+              type="text"
+              value={payerFullName}
+              onChange={(e) => setPayerFullName(e.target.value)}
+              placeholder="Votre Nom complet"
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 dark:text-white px-3.5 py-2.5 text-sm font-bold"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+              Numéro Mobile Money *
+            </label>
+            <input
+              type="tel"
+              value={payerPhone}
+              onChange={(e) => setPayerPhone(e.target.value)}
+              placeholder="+243 82 000 0000"
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 dark:text-white px-3.5 py-2.5 text-sm font-mono-num font-bold"
+            />
+          </div>
+        </div>
+
+        {/* Alerte PawaPay Indisponible / Message Confirmation */}
+        {pawaPayAlertMsg && (
+          <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border-2 border-amber-400 text-amber-950 dark:text-amber-100 text-xs sm:text-sm font-black flex items-start gap-2.5">
+            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+            <span>{pawaPayAlertMsg}</span>
+          </div>
+        )}
+
+        {manualRefNotice && (
+          <div
+            className={`p-4 rounded-2xl border-2 text-xs sm:text-sm font-black flex items-start gap-2.5 ${
+              manualRefNotice.type === 'ok'
+                ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-400 text-emerald-950 dark:text-emerald-100'
+                : 'bg-red-50 border-red-400 text-red-800'
+            }`}
+          >
+            <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5" />
+            <span>{manualRefNotice.text}</span>
+          </div>
+        )}
+
+        {/* Bouton PawaPay N°1 + Lien caché vers Système de Secours N°2 */}
+        <div className="space-y-3">
+          <button
+            type="button"
+            disabled={pawaPayBusy}
+            onClick={() => void handlePawaPayPrimaryPay()}
+            className="w-full min-h-[54px] rounded-2xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] font-display font-black text-sm sm:text-base shadow-md flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
+          >
+            <Smartphone className="w-5 h-5" />
+            <span>
+              {pawaPayBusy
+                ? 'Connexion à PawaPay en cours...'
+                : `Payer avec PawaPay (Automatique N°1) · ${formatSpaced(selectedPlanPriceCdf)} CDF`}
+            </span>
+          </button>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setPawaPayAlertMsg('PawaPay est indisponible pour le moment, utilise le paiement manuel par référence.');
+                setShowManualFallback(true);
+              }}
+              className="text-xs font-extrabold text-[#071A3E] dark:text-[#FFC107] underline hover:text-[#00C2A8] cursor-pointer"
+            >
+              PawaPay ne marche pas chez moi → Utiliser le paiement manuel par référence (Secours N°2)
+            </button>
+            {showManualFallback && (
+              <button
+                type="button"
+                onClick={() => setShowManualFallback(false)}
+                className="text-[11px] font-bold text-slate-500 hover:underline cursor-pointer"
+              >
+                Masquer le secours manuel
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* SYSTÈME DE SECOURS N°2 : CACHÉ PAR DÉFAUT — S'AFFICHE SEULEMENT SI PAWAPAY INDISPONIBLE OU CLIQUÉ */}
+        {showManualFallback && (
+          <div className="mt-4 pt-5 border-t-2 border-dashed border-amber-300 space-y-5">
+            <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 p-4 sm:p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="inline-block px-2.5 py-0.5 rounded-lg bg-[#FFC107] text-[#071A3E] text-[10px] font-black uppercase">
+                    Système de Secours N°2 · En attendant PawaPay
+                  </span>
+                  <h3 className="font-display font-black text-base sm:text-lg text-[#071A3E] dark:text-white mt-1">
+                    Paiement Manuel M-Pesa / Orange Money / Airtel par Référence SMS
+                  </h3>
+                </div>
+                <span className="font-mono-num font-black text-sm text-emerald-700 dark:text-[#00C2A8]">
+                  {selectedPlan.shortLabel} · {formatSpaced(selectedPlanPriceCdf)} CDF
+                </span>
+              </div>
+
+              <ol className="list-decimal list-inside text-xs text-slate-700 dark:text-slate-300 space-y-1 font-medium">
+                <li>
+                  Envoyez exactement <strong className="font-mono-num">{formatSpaced(selectedPlanPriceCdf)} CDF</strong> sur le numéro officiel NAYO PRO ci-dessous ({operator}).
+                </li>
+                <li>Recevez le SMS de confirmation de votre opérateur.</li>
+                <li>Revenez ici sur NAYO PRO, collez le <strong>Code de référence SMS</strong> et envoyez.</li>
+                <li>
+                  Votre demande passe en <strong>EN ATTENTE DE VÉRIFICATION</strong> et l&apos;Admin clique sur <strong>ACTIVER</strong> (avec votre facture officielle).
+                </li>
+              </ol>
+
+              {/* Numéros Officiels */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {activeNumbers
+                  .filter((n) => n.enabled && n.phone.trim().length > 0)
+                  .map((num) => (
+                    <div
+                      key={num.id}
+                      className="rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 p-3 text-xs space-y-1"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-black text-[#071A3E] dark:text-emerald-300">{num.label || num.operator}</span>
+                        <button
+                          type="button"
+                          onClick={() => copyToClipboard(num.phone, `fallback-${num.id}`)}
+                          className="text-[11px] font-bold text-emerald-700 dark:text-[#00C2A8] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Copy className="w-3 h-3" />
+                          <span>{copiedKey === `fallback-${num.id}` ? 'Copié !' : 'Copier'}</span>
+                        </button>
+                      </div>
+                      <p className="font-mono-num font-black text-sm text-[#071A3E] dark:text-white">{num.phone}</p>
+                      {num.acceptedName && <p className="text-[11px] text-slate-500">Nom : {num.acceptedName}</p>}
+                    </div>
+                  ))}
+              </div>
+
+              {/* Formulaire Référence SMS Manuel */}
+              <form onSubmit={handleManualSmsSubmit} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-black text-[#071A3E] dark:text-white mb-1.5">
+                    Collez votre Code de référence SMS ({operator}) *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={manualSmsRefInput}
+                    onChange={(e) => setManualSmsRefInput(e.target.value)}
+                    placeholder={
+                      operator === 'M-Pesa'
+                        ? 'Ex. DL156RYIX6L'
+                        : operator === 'Orange Money'
+                          ? 'Ex. CI261127.1905.C24032'
+                          : 'Ex. CI261201.1003.B28614'
+                    }
+                    className="w-full rounded-xl border-2 border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 dark:text-white px-4 py-3 text-sm font-mono-num font-black uppercase"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={manualRefBusy}
+                  className="w-full min-h-[48px] rounded-xl bg-[#071A3E] hover:bg-[#0A2A5E] text-[#FFC107] font-black text-xs sm:text-sm shadow-sm cursor-pointer disabled:opacity-60"
+                >
+                  {manualRefBusy
+                    ? 'Envoi à l’Administrateur...'
+                    : `ENVOYER MA RÉFÉRENCE SMS (${formatSpaced(selectedPlanPriceCdf)} CDF)`}
+                </button>
+              </form>
+
+              {canPay && (
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-700">
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvancedScreenshotSecours((v) => !v)}
+                    className="text-xs font-extrabold text-[#008f7a] dark:text-[#00C2A8] hover:underline cursor-pointer"
+                  >
+                    {showAdvancedScreenshotSecours
+                      ? 'Masquer le formulaire complet avec Capture d’écran SMS'
+                      : '+ Ouvrir le formulaire complet avec Capture d’écran SMS (Système de secours complet)'}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Point 16 : Exact Account Status Card */}
@@ -1014,37 +1456,30 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
         </div>
       </div>
 
-      {/* Point 2 & 4 : GRILLE OFFICIELLE 4 PROFILS × 3 CATÉGORIES (A = 1S / B = 15 JRS / C = 1 MOIS) */}
+      {/* GRILLE OFFICIELLE 4 PROFILS × 4 DURÉES (1J 24h / 4J / 1S 7J / 1M 30J) */}
       <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 space-y-4 shadow-sm overflow-x-auto">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-display font-extrabold text-base text-[#071A3E] dark:text-white uppercase tracking-wider">
-            {tx(
-              lang,
-              'Grille Officielle des Tarifs d’Abonnement (en Francs Congolais)',
-              'Ntalo ya Solo ya Abonnement (na Francs Congolais)',
-              'Official Subscription Tariff Matrix (Congolese Francs)'
-            )}
+            Grille Officielle des Tarifs d’Abonnement (4 Durées · CDF uniquement)
           </h2>
           <span className="text-xs text-slate-500">
-            A = 1S (7j) · B = 15 JRS (15j) · C = 1 MOIS (30j)
+            1 Jour (24h) · 4 Jours · 1 Semaine (7J) · 1 Mois (30J)
           </span>
         </div>
 
         <table className="w-full text-left text-xs border-collapse">
           <thead>
             <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-500 font-bold">
-              <th className="py-2.5 px-3">{tx(lang, 'PROFIL', 'PROFIL', 'PROFILE')}</th>
-              <th className="py-2.5 px-3">Catégorie A = 1S (7 Jours)</th>
-              <th className="py-2.5 px-3">Catégorie B = 15 JRS (15 Jours)</th>
-              <th className="py-2.5 px-3">Catégorie C = 1 MOIS (30 Jours)</th>
+              <th className="py-2.5 px-3">PROFIL</th>
+              <th className="py-2.5 px-3">1 Jour (24 heures)</th>
+              <th className="py-2.5 px-3">4 Jours</th>
+              <th className="py-2.5 px-3">1 Semaine (7 Jours)</th>
+              <th className="py-2.5 px-3">1 Mois (30 Jours)</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-medium">
             {profilesTable.map((p) => {
               const isMine = effAccountCategory === p.key;
-              const priceA = getCategoryPriceForProfile(resolvedCfg, p.key, 'A', appSettings);
-              const priceB = getCategoryPriceForProfile(resolvedCfg, p.key, 'B', appSettings);
-              const priceC = getCategoryPriceForProfile(resolvedCfg, p.key, 'C', appSettings);
               return (
                 <tr
                   key={p.key}
@@ -1058,19 +1493,24 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
                     <span>{p.label}</span>
                     {isMine && (
                       <span className="px-2 py-0.5 rounded-md bg-[#071A3E] text-white text-[10px] font-black">
-                        {tx(lang, 'MON PROFIL', 'PROFIL NA NGAI', 'MY PROFILE')}
+                        MON PROFIL
                       </span>
                     )}
                   </td>
-                  <td className="py-3 px-3 font-mono-num font-bold text-slate-800 dark:text-slate-200">
-                    {formatSpaced(priceA)} CDF
-                  </td>
-                  <td className="py-3 px-3 font-mono-num font-bold text-slate-800 dark:text-slate-200">
-                    {formatSpaced(priceB)} CDF
-                  </td>
-                  <td className="py-3 px-3 font-mono-num font-black text-[#00C2A8] text-sm">
-                    {formatSpaced(priceC)} CDF
-                  </td>
+                  {SUBSCRIPTION_PLANS.map((plan) => (
+                    <td key={plan.id} className="py-3 px-3 font-mono-num font-bold text-slate-800 dark:text-slate-200">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedPlanId(plan.id);
+                          document.getElementById('pawapay-primary-panel')?.scrollIntoView({ behavior: 'smooth' });
+                        }}
+                        className="hover:underline text-left cursor-pointer"
+                      >
+                        {formatSpaced(getFourPlanPrice(p.key, plan.id))} CDF
+                      </button>
+                    </td>
+                  ))}
                 </tr>
               );
             })}
@@ -1078,14 +1518,14 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
         </table>
       </div>
 
-      {!canPay ? (
+      {showManualFallback && showAdvancedScreenshotSecours && !canPay ? (
         <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-8 text-center space-y-4">
           <ShieldAlert className="w-12 h-12 text-[#FFC107] mx-auto" />
           <h2 className="font-display font-extrabold text-lg text-[#071A3E] dark:text-white">
-            Créez d’abord votre profil Professionnel
+            Créez d’abord votre profil Professionnel pour envoyer une capture
           </h2>
           <p className="text-sm text-slate-600 dark:text-slate-300 max-w-md mx-auto">
-            Pour souscrire à un abonnement et devenir visible pour les clients de Kinshasa et de la RDC, connectez-vous ou créez votre profil Expert, Vendeur, Fournisseur ou Entreprise.
+            Vous pouvez déjà payer directement via le formulaire Référence SMS ci-dessus, ou créer votre profil Expert, Vendeur, Fournisseur ou Entreprise.
           </p>
           <button
             type="button"
@@ -1095,8 +1535,8 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
             Créer mon profil Professionnel
           </button>
         </div>
-      ) : (
-        /* SOUMISSION PAR CAPTURE FORM */
+      ) : showManualFallback && showAdvancedScreenshotSecours && canPay ? (
+        /* SOUMISSION PAR CAPTURE FORM (SECOURS AVANCÉ CONSERVÉ) */
         <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6 shadow-sm">
           {/* Mismatch interactive warning dialog (Point 9A) */}
           {mismatchSuggestion && (
@@ -1663,7 +2103,7 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
             </div>
           )}
         </div>
-      )}
+      ) : null}
 
       {/* Support NAYOPRO */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 text-xs">

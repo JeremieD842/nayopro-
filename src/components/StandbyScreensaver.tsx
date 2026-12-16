@@ -39,6 +39,7 @@ import {
   stopActiveAdAudio,
 } from '../lib/mediaUpload.ts';
 import { getAdExactViews, hasViewedAdToday, tryRecordAdViewAfter3s } from '../lib/pubViews.ts';
+import { getFourPlanPrice, SUBSCRIPTION_PLANS, type SubscriptionPlanId } from '../lib/subscriptionSystem.ts';
 import type {
   AdMediaItem,
   AppSettingsConfig,
@@ -62,7 +63,7 @@ interface StandbyScreensaverProps {
   paymentNumbers?: PaymentNumberEntry[];
   visitorZone?: VisitorGeoZone;
   onAdViewed?: (adId: string, vuesTotales: number) => void;
-  onOpenSubscription?: (opts?: { category?: 'EXPERT' | 'VENDEUR' | 'FOURNISSEUR' | 'ENTREPRISE'; tier?: 'A' | 'B' | 'C' }) => void;
+  onOpenSubscription?: (opts?: { category?: 'EXPERT' | 'VENDEUR' | 'FOURNISSEUR' | 'ENTREPRISE'; tier?: 'A' | 'B' | 'C'; planId?: SubscriptionPlanId }) => void;
   globalMessage?: { title: string; subtitle: string; enabled: boolean };
 }
 
@@ -954,73 +955,41 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-              {(
-                [
-                  {
-                    cat: 'EXPERT' as const,
-                    rows: [
-                      { tier: 'A' as const, label: 'A (1S)', price: priceExpA },
-                      { tier: 'B' as const, label: 'B (15 JRS)', price: priceExpB },
-                      { tier: 'C' as const, label: 'C (1 MOIS)', price: priceExpC },
-                    ],
-                  },
-                  {
-                    cat: 'VENDEUR' as const,
-                    rows: [
-                      { tier: 'A' as const, label: 'A (1S)', price: priceVendA },
-                      { tier: 'B' as const, label: 'B (15 JRS)', price: priceVendB },
-                      { tier: 'C' as const, label: 'C (1 MOIS)', price: priceVendC },
-                    ],
-                  },
-                  {
-                    cat: 'FOURNISSEUR' as const,
-                    rows: [
-                      { tier: 'A' as const, label: 'A (1S)', price: priceFournA },
-                      { tier: 'B' as const, label: 'B (15 JRS)', price: priceFournB },
-                      { tier: 'C' as const, label: 'C (1 MOIS)', price: priceFournC },
-                    ],
-                  },
-                  {
-                    cat: 'ENTREPRISE' as const,
-                    rows: [
-                      { tier: 'A' as const, label: 'A (1S)', price: priceEntA },
-                      { tier: 'B' as const, label: 'B (15 JRS)', price: priceEntB },
-                      { tier: 'C' as const, label: 'C (1 MOIS)', price: priceEntC },
-                    ],
-                  },
-                ]
-              ).map((group) => (
-                <div key={group.cat} className="rounded-2xl bg-white/10 border border-white/15 hover:border-[#FFC107] p-3.5 space-y-1.5 transition-colors">
+              {(['EXPERT', 'VENDEUR', 'FOURNISSEUR', 'ENTREPRISE'] as const).map((cat) => (
+                <div key={cat} className="rounded-2xl bg-white/10 border border-white/15 hover:border-[#FFC107] p-3.5 space-y-1.5 transition-colors">
                   <button
                     type="button"
                     onTouchStart={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
                       exitStandby();
-                      onOpenSubscription?.({ category: group.cat, tier: 'A' });
+                      onOpenSubscription?.({ category: cat, planId: '1S' });
                     }}
                     className="w-full text-left font-black text-[#FFC107] hover:underline flex items-center justify-between"
                   >
-                    <span>{group.cat}</span>
-                    <span className="text-[10px] text-[#00C2A8]">Mobile Money →</span>
+                    <span>{cat}</span>
+                    <span className="text-[10px] text-[#00C2A8]">PawaPay / Mobile Money →</span>
                   </button>
                   <div className="space-y-1">
-                    {group.rows.map((r) => (
-                      <button
-                        key={r.tier}
-                        type="button"
-                        onTouchStart={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          exitStandby();
-                          onOpenSubscription?.({ category: group.cat, tier: r.tier });
-                        }}
-                        className="w-full text-left px-2 py-1 rounded-lg bg-black/25 hover:bg-[#FFC107] hover:text-[#071A3E] flex items-center justify-between transition-colors"
-                      >
-                        <span>{r.label}</span>
-                        <strong>{formatSpaced(r.price)} CDF</strong>
-                      </button>
-                    ))}
+                    {SUBSCRIPTION_PLANS.map((plan) => {
+                      const pPrice = getFourPlanPrice(cat, plan.id);
+                      return (
+                        <button
+                          key={plan.id}
+                          type="button"
+                          onTouchStart={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            exitStandby();
+                            onOpenSubscription?.({ category: cat, planId: plan.id });
+                          }}
+                          className="w-full text-left px-2 py-1 rounded-lg bg-black/25 hover:bg-[#FFC107] hover:text-[#071A3E] flex items-center justify-between transition-colors"
+                        >
+                          <span>{plan.shortLabel}</span>
+                          <strong>{formatSpaced(pPrice)} CDF</strong>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               ))}
@@ -1029,10 +998,10 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
             <div className="rounded-2xl bg-black/50 border border-[#00C2A8]/40 px-4 py-3 overflow-hidden">
               <div className="animate-nayo-marquee flex items-center gap-8 text-xs sm:text-sm font-black text-white whitespace-nowrap">
                 <span>
-                  {`EXPERT : Catégorie A = 1S = ${formatSpaced(priceExpA)} CDF | Catégorie B = 15 JRS = ${formatSpaced(priceExpB)} CDF | Catégorie C = 1 MOIS = ${formatSpaced(priceExpC)} CDF - Payez sur ${numbersText}`}
+                  {`EXPERT : 1J (24h) = ${formatSpaced(getFourPlanPrice('EXPERT', '1J'))} CDF | 4J = ${formatSpaced(getFourPlanPrice('EXPERT', '4J'))} CDF | 1S (7J) = ${formatSpaced(getFourPlanPrice('EXPERT', '1S'))} CDF | 1M (30J) = ${formatSpaced(getFourPlanPrice('EXPERT', '1M'))} CDF - Payez sur ${numbersText}`}
                 </span>
                 <span>
-                  {`EXPERT : Catégorie A = 1S = ${formatSpaced(priceExpA)} CDF | Catégorie B = 15 JRS = ${formatSpaced(priceExpB)} CDF | Catégorie C = 1 MOIS = ${formatSpaced(priceExpC)} CDF - Payez sur ${numbersText}`}
+                  {`EXPERT : 1J (24h) = ${formatSpaced(getFourPlanPrice('EXPERT', '1J'))} CDF | 4J = ${formatSpaced(getFourPlanPrice('EXPERT', '4J'))} CDF | 1S (7J) = ${formatSpaced(getFourPlanPrice('EXPERT', '1S'))} CDF | 1M (30J) = ${formatSpaced(getFourPlanPrice('EXPERT', '1M'))} CDF - Payez sur ${numbersText}`}
                 </span>
               </div>
             </div>

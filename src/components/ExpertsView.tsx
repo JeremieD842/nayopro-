@@ -83,6 +83,8 @@ import { DepartmentIcon, ExpertAvatar } from './BrandVisuals.tsx';
 import { DepartmentsServicesBrowser } from './DepartmentsServicesBrowser.tsx';
 import { DrcLocationFields } from './DrcLocationFields.tsx';
 import { ExpertsInteractiveMap } from './ExpertsInteractiveMap.tsx';
+import { SubscriptionStatusWidget } from './SubscriptionStatusWidget.tsx';
+import type { SubscriptionPlanId } from '../lib/subscriptionSystem.ts';
 
 export interface ExpertMarketProduct {
   id: string;
@@ -301,6 +303,7 @@ interface ExpertsViewProps {
   partners?: PartnerItem[];
   hasMoreExperts?: boolean;
   onLoadMoreExperts?: () => void;
+  onOpenSubscription?: (planId?: SubscriptionPlanId) => void;
 }
 
 export const ExpertsView: React.FC<ExpertsViewProps> = ({
@@ -329,6 +332,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
   partners = [],
   hasMoreExperts = false,
   onLoadMoreExperts,
+  onOpenSubscription,
 }) => {
   const { lang, t, lightMode } = useLanguage();
   const { formatPrimary, rates, currency: contextCurrency } = useCurrency();
@@ -1006,6 +1010,16 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
           </button>
         </div>
       )}
+
+      <SubscriptionStatusWidget
+        currentUser={currentUser}
+        compact
+        contextLabel="Page Expert"
+        onRenewSubscription={(planId) => {
+          if (onOpenSubscription) onOpenSubscription(planId);
+          else onBecomeExpert();
+        }}
+      />
 
       {/* Les 20 Départements & Services (Grille 2x2 interactive OU Accordéon complet) */}
       <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">

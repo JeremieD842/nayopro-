@@ -47,6 +47,8 @@ import type { MachineryItem, MaterialItem, PaymentOperator, UserAccount } from '
 import { MaterialVisual } from './BrandVisuals.tsx';
 import { DrcLocationFields } from './DrcLocationFields.tsx';
 import { PaymentMethodsPanel } from './PaymentMethodsPanel.tsx';
+import { SubscriptionStatusWidget } from './SubscriptionStatusWidget.tsx';
+import type { SubscriptionPlanId } from '../lib/subscriptionSystem.ts';
 
 export type MarketTabFilter = 'Tout' | 'Matériaux' | 'Location Grue' | 'Boutique';
 
@@ -65,6 +67,7 @@ interface MarketViewProps {
   onRequestSellerQuote?: (material: MaterialItem) => void;
   onBecomeSeller: () => void;
   onMachineryBooked?: () => void;
+  onOpenSubscription?: (planId?: SubscriptionPlanId) => void;
 }
 
 interface MarketCategoryDef {
@@ -103,6 +106,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
   onRequestSellerQuote,
   onBecomeSeller,
   onMachineryBooked,
+  onOpenSubscription,
 }) => {
   const { lang, t, tr, lightMode } = useLanguage();
   const [activeCatTab, setActiveCatTab] = useState<MarketTabFilter>(initialCatTab);
@@ -712,6 +716,16 @@ export const MarketView: React.FC<MarketViewProps> = ({
           </button>
         </div>
       </div>
+
+      <SubscriptionStatusWidget
+        currentUser={currentUser}
+        compact
+        contextLabel="Page Marché"
+        onRenewSubscription={(planId) => {
+          if (onOpenSubscription) onOpenSubscription(planId);
+          else onBecomeSeller();
+        }}
+      />
 
       {sellSuccess && (
         <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-700 text-xs sm:text-sm font-bold text-emerald-900 dark:text-emerald-200 flex items-center justify-between gap-3">

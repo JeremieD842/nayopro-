@@ -11,7 +11,9 @@ import { BRAND_INFO } from '../data/kinshasaData.ts';
 import { syncVendorDebtsLiveState, type VendorDebt } from '../lib/adminLiveBridge.ts';
 import { validateMobileMoneyCapture } from '../lib/captureValidation.ts';
 import { compressImageFile } from '../lib/v5Assets.ts';
+import type { SubscriptionPlanId } from '../lib/subscriptionSystem.ts';
 import type { UserAccount } from '../types.ts';
+import { SubscriptionStatusWidget } from './SubscriptionStatusWidget.tsx';
 
 export interface VendorDebtRecord {
   id: string;
@@ -32,6 +34,7 @@ export interface VendorDebtRecord {
 interface NayoWalletDebtModuleProps {
   currentUser: UserAccount | null;
   isAdmin?: boolean;
+  onOpenSubscription?: (planId?: SubscriptionPlanId) => void;
 }
 
 function getCurrentLocalDateTimeInput(): string {
@@ -43,6 +46,7 @@ function getCurrentLocalDateTimeInput(): string {
 export const NayoWalletDebtModule: React.FC<NayoWalletDebtModuleProps> = ({
   currentUser,
   isAdmin = false,
+  onOpenSubscription,
 }) => {
   const loadNormalizedDebts = (): VendorDebtRecord[] => {
     const saved = localStorage.getItem('nayopro_vendor_debts');
@@ -233,6 +237,16 @@ export const NayoWalletDebtModule: React.FC<NayoWalletDebtModuleProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* STATUT ABONNEMENT & FACTURES DIRECTEMENT DANS LE WALLET */}
+      {onOpenSubscription && (
+        <SubscriptionStatusWidget
+          currentUser={currentUser}
+          showInvoices
+          contextLabel="Wallet"
+          onRenewSubscription={(planId) => onOpenSubscription(planId)}
+        />
       )}
 
       {/* LISTE DES DETTES 20% */}

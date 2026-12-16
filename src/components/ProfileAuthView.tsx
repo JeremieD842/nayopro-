@@ -70,6 +70,7 @@ import { NayoLogo } from './BrandVisuals.tsx';
 import { DrcLocationFields } from './DrcLocationFields.tsx';
 import { MatriculeCard } from './MatriculeCard.tsx';
 import { ProviderCompanyDashboard } from './ProviderCompanyDashboard.tsx';
+import { SubscriptionStatusWidget } from './SubscriptionStatusWidget.tsx';
 
 export type UpgradeMode = 'expert' | 'seller' | 'company' | 'supplier' | null;
 
@@ -770,7 +771,13 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             </div>
           )}
 
-          <NayoWalletDebtModule currentUser={currentUser} />
+          <SubscriptionStatusWidget
+            currentUser={currentUser}
+            showInvoices
+            contextLabel="Page Profil"
+            onRenewSubscription={() => onOpenSubscription?.()}
+          />
+          <NayoWalletDebtModule currentUser={currentUser} onOpenSubscription={onOpenSubscription} />
           <NayoProtectionClaimsModule currentUser={currentUser} />
 
           {/* 4 SECTIONS PROFIL : MES DEMANDES / MES GAINS / MES FAVORIS / MA BOUTIQUE */}

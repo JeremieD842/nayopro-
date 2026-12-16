@@ -350,6 +350,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   const [detectedCityLabel, setDetectedCityLabel] = useState('Kinshasa - RDC');
   const [upgradeMode, setUpgradeMode] = useState<UpgradeMode>(null);
   const [standbySubTier, setStandbySubTier] = useState<'A' | 'B' | 'C' | undefined>(undefined);
+  const [selectedSubPlanId, setSelectedSubPlanId] = useState<'1J' | '4J' | '1S' | '1M' | undefined>(undefined);
   const [dismissedInactivityBanner, setDismissedInactivityBanner] = useState(false);
 
   useEffect(() => {
@@ -1463,6 +1464,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
             lastActivityAtRef.current = Date.now();
             setShowStandby(false);
             setStandbySubTier(opts?.tier);
+            if (opts?.planId) setSelectedSubPlanId(opts.planId);
             if (isAuthenticatedAdmin && !inAdminClientMode) {
               void handleEnterAdminClientMode({ tab: 'subscription' });
             } else {
@@ -1645,6 +1647,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                     setUpgradeMode(null);
                     setAdminEmbeddedPage('profile');
                   }}
+                  onOpenSubscription={(planId) => {
+                    if (planId) setSelectedSubPlanId(planId);
+                    void handleEnterAdminClientMode({ tab: 'subscription' });
+                  }}
                 />
               )}
 
@@ -1675,6 +1681,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                   onAddExpertProduct={(product) => setExpertProducts((prev) => [product, ...prev])}
                   materials={materials}
                   partners={partners}
+                  onOpenSubscription={(planId) => {
+                    if (planId) setSelectedSubPlanId(planId);
+                    void handleEnterAdminClientMode({ tab: 'subscription' });
+                  }}
                 />
               )}
 
@@ -1711,6 +1721,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                   }}
                   onBecomeSeller={() => setAdminEmbeddedPage('profile')}
                   onMachineryBooked={() => void fetchBootstrap()}
+                  onOpenSubscription={(planId) => {
+                    if (planId) setSelectedSubPlanId(planId);
+                    void handleEnterAdminClientMode({ tab: 'subscription' });
+                  }}
                 />
               )}
 
@@ -1726,6 +1740,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                       contextType: 'VENDEUR',
                     })
                   }
+                  onOpenSubscription={(planId) => {
+                    if (planId) setSelectedSubPlanId(planId);
+                    void handleEnterAdminClientMode({ tab: 'subscription' });
+                  }}
                 />
               )}
 
@@ -1761,7 +1779,14 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
 
               {adminEmbeddedPage === 'wallet' && (
                 <div className="max-w-4xl mx-auto px-4 lg:px-8 py-6">
-                  <NayoWalletDebtModule currentUser={currentUser} isAdmin />
+                  <NayoWalletDebtModule
+                    currentUser={currentUser}
+                    isAdmin
+                    onOpenSubscription={(planId) => {
+                      if (planId) setSelectedSubPlanId(planId);
+                      void handleEnterAdminClientMode({ tab: 'subscription' });
+                    }}
+                  />
                 </div>
               )}
             </main>
@@ -2056,6 +2081,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                   setUpgradeMode(null);
                   navigateTo('profile', focusId);
                 }}
+                onOpenSubscription={(planId) => {
+                  if (planId) setSelectedSubPlanId(planId);
+                  navigateTo('subscription');
+                }}
               />
             )}
 
@@ -2153,6 +2182,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                 }}
                 onBecomeSeller={() => handleOpenUpgrade('seller', 'vendeur')}
                 onMachineryBooked={() => void fetchBootstrap()}
+                onOpenSubscription={(planId) => {
+                  if (planId) setSelectedSubPlanId(planId);
+                  navigateTo('subscription');
+                }}
               />
             )}
 
@@ -2172,6 +2205,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                       contextType: 'VENDEUR',
                     })
                   }
+                  onOpenSubscription={(planId) => {
+                    if (planId) setSelectedSubPlanId(planId);
+                    navigateTo('subscription');
+                  }}
                 />
               ) : (
                 <div className="max-w-xl mx-auto px-4 py-12 text-center space-y-4">
@@ -2218,6 +2255,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                 onAddExpertProduct={(product) => setExpertProducts((prev) => [product, ...prev])}
                 materials={materials}
                 partners={partners}
+                onOpenSubscription={(planId) => {
+                  if (planId) setSelectedSubPlanId(planId);
+                  navigateTo('subscription');
+                }}
               />
             )}
 
@@ -2353,6 +2394,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                 }}
                 onGoToProfile={() => navigateTo('profile')}
                 initialTier={standbySubTier}
+                initialPlanId={selectedSubPlanId}
                 globalMessage={globalMessage}
               />
             )}
