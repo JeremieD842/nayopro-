@@ -54,6 +54,7 @@ import type {
 import { api } from '../lib/api.ts';
 import { formatPubDate, formatWhatsappDisplay, buildCardWhatsappUrl } from '../lib/cardFormat.ts';
 import { formatSpaced } from '../lib/currency.tsx';
+import { AdminStaffAndBossPanel } from './AdminStaffAndBossPanel.tsx';
 import { ADMIN_FOUNDER_EMAIL, ensureAdminFirebaseSession, firebaseAuth } from '../lib/firebase.ts';
 import {
   deleteBillboardAdOnline,
@@ -172,7 +173,8 @@ export type FounderSectionTab =
   | 'orders'
   | 'videos'
   | 'pubs'
-  | 'cvs';
+  | 'cvs'
+  | 'staff-boss';
 
 type EditorTarget =
   | { kind: 'kyc'; isNew?: boolean; data: KycSubmission }
@@ -287,6 +289,11 @@ const SECTION_SEARCH_META: Record<FounderSectionTab, { title: string; placeholde
     title: 'Loupe CVs — Tous les Candidats & Postulants',
     placeholder: 'Taper nom candidat, métier, téléphone, ville...',
     addLabel: '+ Écrire / Ajouter CV',
+  },
+  'staff-boss': {
+    title: 'Postes & Équipe NAYO PRO — 5 Postes & Validation Boss',
+    placeholder: 'Rechercher un dossier, tâche ou membre d’équipe...',
+    addLabel: '+ Créer un Ticket / Tâche',
   },
 };
 
@@ -1856,6 +1863,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
             { key: 'videos', label: `NAYO PRO TV (${filteredVideos.length})`, icon: <Video className="w-3.5 h-3.5" /> },
             { key: 'pubs', label: `Pubs (${filteredAds.length})`, icon: <Megaphone className="w-3.5 h-3.5" /> },
             { key: 'cvs', label: `CVs (${filteredCvs.length})`, icon: <Briefcase className="w-3.5 h-3.5" /> },
+            { key: 'staff-boss', label: `👥 Équipe & Postes`, icon: <Users className="w-3.5 h-3.5 text-[#FFC107]" /> },
           ] as const
         ).map((tab) => (
           <button
@@ -3317,6 +3325,13 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                 )}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {/* STAFF & BOSS FULL POWER PANEL */}
+        {activeTab === 'staff-boss' && (
+          <div className="space-y-4">
+            <AdminStaffAndBossPanel onBossAction={() => {}} />
           </div>
         )}
       </div>
