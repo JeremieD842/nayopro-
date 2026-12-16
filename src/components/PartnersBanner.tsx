@@ -119,6 +119,30 @@ export const PartnersBanner: React.FC<PartnersBannerProps> = ({ partners, seamle
                         className="w-full h-full object-contain"
                       />
                     </div>
+                  ) : partner.name.toLowerCase().includes('m-pesa') || partner.logoKey === 'mpesa' ? (
+                    <div className="w-8 h-8 rounded-lg bg-white border border-red-200 p-0.5 flex items-center justify-center shrink-0 overflow-hidden">
+                      <img
+                        src="/assets/aistudio/IMG_fd09ada4-7b1a-4f4c-8ef5-400716a7bbb8_8ded92c5.png"
+                        alt="M-Pesa"
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                  ) : partner.name.toLowerCase().includes('airtel') || partner.logoKey === 'airtel' ? (
+                    <div className="w-8 h-8 rounded-lg bg-white border border-yellow-300 p-0.5 flex items-center justify-center shrink-0 overflow-hidden">
+                      <img
+                        src="/assets/aistudio/IMG_8275341f-9c27-4565-b748-be219c963ad7_3be365df.png"
+                        alt="Airtel Money"
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                  ) : partner.name.toLowerCase().includes('orange') || partner.logoKey === 'orange' ? (
+                    <div className="w-8 h-8 rounded-lg bg-white border border-orange-200 p-0.5 flex items-center justify-center shrink-0 overflow-hidden">
+                      <img
+                        src="/assets/aistudio/IMG_539d528e-d1a4-4c89-998f-0a86d47512aa_a0e1595c.png"
+                        alt="Orange Money"
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
                   ) : (
                     <div className="w-8 h-8 rounded-lg bg-[#071A3E] text-[#FFC107] font-black text-xs flex items-center justify-center shrink-0">
                       {partner.name.slice(0, 2).toUpperCase()}

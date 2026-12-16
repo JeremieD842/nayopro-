@@ -86,6 +86,7 @@ import {
 import { DEFAULT_MAX_PRICE_FILTER, MultiPrice, formatSingleCurrency, formatSpaced, useCurrency } from '../lib/currency.tsx';
 import { SITE_LANGUAGES, formatTranslation, tx, useLanguage } from '../lib/i18n.tsx';
 import { buildOfficialInvoiceHtml, buildOfficialQuoteHtml, downloadHtmlDocument } from '../lib/invoiceHtml.ts';
+import { PaymentLogo } from './PaymentLogo.tsx';
 import {
   ADMIN_FOUNDER_EMAIL,
   ensureAdminFirebaseSession,
@@ -7166,9 +7167,12 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                   }`}
                 >
                   <div className="sm:col-span-3 space-y-1">
-                    <span className="inline-block px-2 py-0.5 rounded bg-[#071A3E] text-[#FFC107] text-[10px] font-extrabold">
-                      {entry.operator}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <PaymentLogo operator={entry.operator} size="sm" />
+                      <span className="inline-block px-2 py-0.5 rounded bg-[#071A3E] text-[#FFC107] text-[10px] font-extrabold">
+                        {entry.operator}
+                      </span>
+                    </div>
                     <input
                       type="text"
                       value={entry.label}

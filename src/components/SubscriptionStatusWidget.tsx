@@ -12,6 +12,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { formatSpaced } from '../lib/currency.tsx';
+import { PaymentLogo } from './PaymentLogo.tsx';
 import {
   SUBSCRIPTION_PLANS,
   SUBSCRIPTION_SYSTEM_EVENT,
@@ -197,9 +198,13 @@ export const SubscriptionStatusWidget: React.FC<SubscriptionStatusWidgetProps> =
                   <Clock className="w-3 h-3" />
                   EN ATTENTE DE VÉRIFICATION
                 </span>
-                <p className="font-bold text-amber-950 dark:text-amber-100">
-                  {pendingReq.planLabel} · {formatSpaced(pendingReq.amountCdf)} CDF · Réf :{' '}
-                  <span className="font-mono-num">{pendingReq.smsReference}</span> ({pendingReq.operator})
+                <p className="font-bold text-amber-950 dark:text-amber-100 flex items-center gap-1.5 flex-wrap">
+                  <span>{pendingReq.planLabel} · {formatSpaced(pendingReq.amountCdf)} CDF · Réf :</span>
+                  <span className="font-mono-num">{pendingReq.smsReference}</span>
+                  <span className="inline-flex items-center gap-1">
+                    <PaymentLogo operator={pendingReq.operator} size="sm" />
+                    <span>({pendingReq.operator})</span>
+                  </span>
                 </p>
                 <p className="text-[11px] text-amber-800 dark:text-amber-200">
                   L’Administrateur vérifie votre référence SMS. Dès qu’il clique sur ACTIVER, votre durée exacte démarre immédiatement avec votre facture.
@@ -332,8 +337,10 @@ export const SubscriptionStatusWidget: React.FC<SubscriptionStatusWidgetProps> =
                       <p className="font-mono-num">
                         <strong>Expire le :</strong> {formatExactSubDateTime(inv.expiresAt)}
                       </p>
-                      <p className="font-mono-num text-[10px] opacity-80">
-                        Réf : {inv.transactionRef} · {inv.operator}
+                      <p className="font-mono-num text-[10px] opacity-80 flex items-center gap-1.5">
+                        <span>Réf : {inv.transactionRef} ·</span>
+                        <PaymentLogo operator={inv.operator} size="sm" />
+                        <span>{inv.operator}</span>
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-2 pt-1">

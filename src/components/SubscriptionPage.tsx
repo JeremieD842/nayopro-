@@ -18,6 +18,7 @@ import {
 import { BRAND_INFO } from '../data/kinshasaData.ts';
 import { api, buildWhatsAppLink } from '../lib/api.ts';
 import { formatSpaced, resolveSubscriptionConfig, useCurrency } from '../lib/currency.tsx';
+import { PaymentLogo } from './PaymentLogo.tsx';
 import {
   CATEGORY_CODES,
   SUBSCRIPTION_CATEGORIES,
@@ -1122,13 +1123,14 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
                   key={op}
                   type="button"
                   onClick={() => setOperator(op)}
-                  className={`py-2.5 px-2 rounded-xl border text-[11px] font-black transition-all cursor-pointer ${
+                  className={`py-2 px-1.5 rounded-xl border text-[11px] font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                     operator === op
                       ? 'bg-[#071A3E] text-[#FFC107] border-[#071A3E]'
                       : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700'
                   }`}
                 >
-                  {op}
+                  <PaymentLogo operator={op} size="sm" />
+                  <span className="truncate">{op}</span>
                 </button>
               ))}
             </div>
@@ -1260,7 +1262,10 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
                       className="rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 p-3 text-xs space-y-1"
                     >
                       <div className="flex items-center justify-between">
-                        <span className="font-black text-[#071A3E] dark:text-emerald-300">{num.label || num.operator}</span>
+                        <span className="font-black text-[#071A3E] dark:text-emerald-300 flex items-center gap-1.5">
+                          <PaymentLogo operator={num.operator} size="sm" />
+                          <span>{num.label || num.operator}</span>
+                        </span>
                         <button
                           type="button"
                           onClick={() => copyToClipboard(num.phone, `fallback-${num.id}`)}
@@ -1710,13 +1715,14 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
                         key={opItem.value}
                         type="button"
                         onClick={() => setOperator(opItem.value)}
-                        className={`p-3 rounded-2xl border-2 text-center text-xs font-extrabold transition-all ${
+                        className={`p-3 rounded-2xl border-2 text-center text-xs font-extrabold transition-all flex items-center justify-center gap-2 ${
                           isSelected
                             ? 'border-[#071A3E] bg-[#071A3E] text-white'
                             : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
                         }`}
                       >
-                        {opItem.label}
+                        <PaymentLogo operator={opItem.value} size="md" />
+                        <span>{opItem.label}</span>
                       </button>
                     );
                   })}

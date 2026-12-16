@@ -894,6 +894,12 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     if (isHiddenAdminUrl() && !inAdminClientMode) {
       return;
     }
+    if ((tab === 'subscription' || tab === 'orders' || tab === 'ciel-ouvert') && !currentUser) {
+      window.alert("Tu n'es pas encore inscrit. Inscris-toi d'abord en tant que client, après tu pourras choisir Abonnement / Achat / Vendre.");
+      setActiveTab('profile');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     setActiveTab(tab);
     if (typeof window !== 'undefined' && currentUser?.role !== 'ADMIN') {
       if (tab === 'conditions' && !window.location.pathname.endsWith('/conditions-nayopro')) {
