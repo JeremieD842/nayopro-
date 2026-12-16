@@ -31,6 +31,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { BRAND_INFO, isExpertVerifiedStrict } from '../data/kinshasaData.ts';
+import { NayoWalletDebtModule } from './NayoWalletDebtModule.tsx';
+import { NayoProtectionClaimsModule } from './NayoProtectionClaimsModule.tsx';
 import {
   DEFAULT_COUNTRY_CODE,
   findCountryByCode,
@@ -189,6 +191,20 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
   const [upServicesList, setUpServicesList] = useState('');
   const [upProductsSummary, setUpProductsSummary] = useState('');
   const [upCommercialOffer, setUpCommercialOffer] = useState('');
+  const [upExactAddress, setUpExactAddress] = useState('');
+  const [upIdCardPhotoUrl, setUpIdCardPhotoUrl] = useState('');
+  const [upSelfiePhotoUrl, setUpSelfiePhotoUrl] = useState(currentUser?.avatarDataUrl || '');
+  const [upExtraRoles, setUpExtraRoles] = useState<string[]>(() => {
+    if (!currentUser?.id || typeof localStorage === 'undefined') return ['CLIENT'];
+    try {
+      const saved = localStorage.getItem(`nayopro_user_roles_${currentUser.id}`);
+      const parsed = saved ? JSON.parse(saved) : ['CLIENT'];
+      return Array.isArray(parsed) && parsed.length > 0 ? parsed : ['CLIENT'];
+    } catch {
+      return ['CLIENT'];
+    }
+  });
+  const [activeProfileRole, setActiveProfileRole] = useState<string>('CLIENT');
   const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [gpsStatus, setGpsStatus] = useState<'idle' | 'loading' | 'ok' | 'error'>('idle');
   const [gpsMessage, setGpsMessage] = useState<string | null>(null);
@@ -409,6 +425,14 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
       nextErrs.upQuartier = tx(lang, 'Veuillez indiquer votre quartier.', 'Lakisa quartier na yo.', 'Please indicate your neighborhood.', 'Tafadhali taja mtaa wako.');
       if (!firstId) firstId = 'up-quartier';
     }
+    if (!upIdCardPhotoUrl) {
+      nextErrs.upIdCard = 'Pièce d’identité obligatoire avant activation du rôle Vendeur / Expert.';
+      if (!firstId) firstId = 'up-id-card';
+    }
+    if (!upSelfiePhotoUrl && !currentUser.avatarDataUrl) {
+      nextErrs.upSelfie = 'Photo officielle obligatoire avant vérification par l’Admin.';
+      if (!firstId) firstId = 'up-selfie';
+    }
     if (firstId) {
       setFieldErrors(nextErrs);
       setErrorMsg(Object.values(nextErrs)[0]);
@@ -503,6 +527,45 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                   : tx(lang, 'Prix à débattre', 'Ntalo ya kosolola', 'Price negotiable', 'Bei ya mazungumzo'),
             websiteUrl: regCompanyWebsite.trim() || undefined,
           });
+        }
+
+        // Enregistrer les rôles cochés (multi-rôles sur 1 seul compte)
+        try {
+          const nextRoles = Array.from(new Set(['CLIENT', ...upExtraRoles, targetType]));
+          setUpExtraRoles(nextRoles);
+          localStorage.setItem(`nayopro_user_roles_${res.user.id}`, JSON.stringify(nextRoles));
+        } catch {
+          // ignore
+        }
+
+        // Central KYC liaison: register dossier with real uploaded documents for Founder Admin review and wallet activation
+        try {
+          const kycRaw = localStorage.getItem('nayopro_kyc_submissions');
+          const list = kycRaw ? JSON.parse(kycRaw) : [];
+          const newKyc = {
+            id: `kyc-${Date.now()}`,
+            userId: res.user.id,
+            fullName: upName.trim() || res.user.name,
+            role: targetType,
+            phone: res.user.phone,
+            email: res.user.email,
+            province: upProvince,
+            commune: upCommune,
+            quartier: upQuartier,
+            addressExact: upExactAddress.trim() || `${upCommune}, Quartier ${upQuartier}`,
+            matricule: res.user.matricule || `NAYO-${targetType.slice(0, 2)}-${Date.now().toString().slice(-4)}`,
+            idCardPhotoUrl: upIdCardPhotoUrl,
+            avatarUrl: upSelfiePhotoUrl || res.user.avatarDataUrl,
+            tradeProfession: upProfession,
+            submittedAt: new Date().toISOString(),
+            status: 'EN_ATTENTE',
+            isWalletActivated: false,
+          };
+          list.unshift(newKyc);
+          localStorage.setItem('nayopro_kyc_submissions', JSON.stringify(list));
+          window.dispatchEvent(new CustomEvent('nayopro_kyc_updated', { detail: list }));
+        } catch {
+          // ignore
         }
 
         setUpgradeMode(null);
@@ -623,6 +686,44 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             userName={currentUser.name}
           />
 
+          {/* BASCULE MULTI-RÔLES EN 1 CLIC (1 SEUL COMPTE) */}
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs">
+              <p className="font-black text-[#071A3E] dark:text-white">
+                Mode actif : <span className="text-[#00C2A8]">{activeProfileRole}</span> (1 seul compte, plusieurs rôles)
+              </p>
+              <p className="text-[11px] text-slate-500">Passez de Client à Vendeur, Fournisseur, Expert ou Entreprise en 1 clic.</p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {(['CLIENT', 'VENDEUR', 'FOURNISSEUR', 'EXPERT', 'ENTREPRISE'] as const).map((r) => {
+                const isSelected = activeProfileRole === r;
+                const isVerifiedRole = upExtraRoles.includes(r) || r === 'CLIENT';
+                return (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => {
+                      setActiveProfileRole(r);
+                      if (r !== 'CLIENT' && !upExtraRoles.includes(r)) {
+                        setUpgradeMode(r === 'VENDEUR' ? 'seller' : r === 'FOURNISSEUR' ? 'supplier' : r === 'ENTREPRISE' ? 'company' : 'expert');
+                        setUpName(r === 'EXPERT' ? currentUser.name : '');
+                      }
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition-colors ${
+                      isSelected
+                        ? 'bg-[#071A3E] text-[#FFC107]'
+                        : isVerifiedRole
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {r} {r !== 'CLIENT' && !upExtraRoles.includes(r) ? '+' : ''}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {currentUser.jobMatricule && (
             <MatriculeCard
               matricule={currentUser.jobMatricule}
@@ -668,6 +769,9 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
               </div>
             </div>
           )}
+
+          <NayoWalletDebtModule currentUser={currentUser} />
+          <NayoProtectionClaimsModule currentUser={currentUser} />
 
           {/* 4 SECTIONS PROFIL : MES DEMANDES / MES GAINS / MES FAVORIS / MA BOUTIQUE */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -1140,6 +1244,111 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Là où vous habitez / Adresse exacte *
+              </label>
+              <input
+                type="text"
+                value={upExactAddress}
+                onChange={(e) => setUpExactAddress(e.target.value)}
+                placeholder="Ex: Avenue Kasa-Vubu n°24, Réf. Rond-Point..."
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+              />
+            </div>
+
+            {/* RÔLES MULTIPLES COCHABLES SUR CE MÊME COMPTE */}
+            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+              <p className="text-xs font-extrabold text-[#0A2A5E]">
+                Rôles souhaités sur ce compte unique (vous pouvez en cocher plusieurs) :
+              </p>
+              <div className="flex flex-wrap gap-3 text-xs font-bold text-slate-700">
+                {(['VENDEUR', 'FOURNISSEUR', 'EXPERT', 'ENTREPRISE'] as const).map((roleOpt) => {
+                  const checked = upExtraRoles.includes(roleOpt);
+                  return (
+                    <label key={roleOpt} className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          setUpExtraRoles((prev) =>
+                            e.target.checked
+                              ? Array.from(new Set([...prev, roleOpt]))
+                              : prev.filter((item) => item !== roleOpt)
+                          );
+                        }}
+                        className="accent-[#00C2A8] w-4 h-4"
+                      />
+                      <span>{roleOpt}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* DOCUMENTS OBLIGATOIRES AVANT ACTIVATION ADMIN */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-2xl bg-amber-50/70 border border-amber-300">
+              <div id="up-id-card">
+                <label className="block text-xs font-extrabold text-[#0A2A5E] mb-1">
+                  Pièce d’identité (Carte d’électeur / Passeport) *
+                </label>
+                <label className="w-full h-11 rounded-xl border border-dashed border-[#0A2A5E] bg-white px-3 flex items-center justify-center gap-2 cursor-pointer text-xs font-bold text-[#0A2A5E]">
+                  <Camera className="w-4 h-4 text-[#00C2A8]" />
+                  <span>{upIdCardPhotoUrl ? 'Pièce d’identité chargée ✓' : 'Importer la pièce d’identité'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (ev) => {
+                      const file = ev.target.files?.[0];
+                      if (!file) return;
+                      try {
+                        const url = await compressImageFile(file, 900, 0.78);
+                        setUpIdCardPhotoUrl(url);
+                        setFieldErrors((prev) => ({ ...prev, upIdCard: '' }));
+                      } catch {
+                        setErrorMsg('Impossible de lire la pièce d’identité.');
+                      }
+                    }}
+                  />
+                </label>
+                {upIdCardPhotoUrl && (
+                  <img src={upIdCardPhotoUrl} alt="Pièce d'identité" className="mt-2 h-16 w-24 object-cover rounded-lg border border-slate-200" />
+                )}
+                <FieldErrorText message={fieldErrors.upIdCard} />
+              </div>
+
+              <div id="up-selfie">
+                <label className="block text-xs font-extrabold text-[#0A2A5E] mb-1">
+                  Photo personnelle / Boutique *
+                </label>
+                <label className="w-full h-11 rounded-xl border border-dashed border-[#0A2A5E] bg-white px-3 flex items-center justify-center gap-2 cursor-pointer text-xs font-bold text-[#0A2A5E]">
+                  <Camera className="w-4 h-4 text-[#00C2A8]" />
+                  <span>{upSelfiePhotoUrl ? 'Photo chargée ✓' : 'Importer votre photo'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (ev) => {
+                      const file = ev.target.files?.[0];
+                      if (!file) return;
+                      try {
+                        const url = await compressImageFile(file, 720, 0.75);
+                        setUpSelfiePhotoUrl(url);
+                        setFieldErrors((prev) => ({ ...prev, upSelfie: '' }));
+                      } catch {
+                        setErrorMsg('Impossible de lire votre photo.');
+                      }
+                    }}
+                  />
+                </label>
+                {upSelfiePhotoUrl && (
+                  <img src={upSelfiePhotoUrl} alt="Photo" className="mt-2 h-16 w-16 object-cover rounded-lg border border-slate-200" />
+                )}
+                <FieldErrorText message={fieldErrors.upSelfie} />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
                 {tx(lang, 'Présentation rapide', 'Maloba ya mokuse', 'Short bio / description', 'Maelezo mafupi')}
               </label>
               <textarea
@@ -1154,10 +1363,10 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950">
               {tx(
                 lang,
-                `Votre Code Matricule sera généré automatiquement. Le profil reste EN ATTENTE jusqu’à vérification du paiement par l'Administrateur NAYOPRO sur WhatsApp (${BRAND_INFO.phoneDisplay}).`,
-                `Code Matricule na yo ekobima kaka boye. Profil ekotikala KOZELA kino Mokambi ya NAYOPRO akondima lifuti na WhatsApp (${BRAND_INFO.phoneDisplay}).`,
-                `Your Member ID will be generated automatically. Profile stays PENDING until payment verification by NAYOPRO Admin on WhatsApp (${BRAND_INFO.phoneDisplay}).`,
-                `Nambari yako ya Kitambulisho itaundwa kiotomatiki. Wasifu unabaki UNASUBIRI hadi uthibitisho wa malipo na Msimamizi wa NAYOPRO kwenye WhatsApp (${BRAND_INFO.phoneDisplay}).`
+                `Votre dossier (Pièce d’identité + Adresse + Photo) est envoyé directement à l’Admin NAYOPRO pour vérifier et activer votre Wallet officiel.`,
+                `Dossier na yo etindami epai ya Admin NAYOPRO mpo na kotala mpe kopelisa Wallet na yo.`,
+                `Your documents (ID + Address + Photo) are sent directly to NAYOPRO Admin to verify and activate your official Wallet.`,
+                `Nyaraka zako zimetumwa kwa Msimamizi wa NAYOPRO ili kukagua na kuwasha Wallet yako.`
               )}
             </div>
 

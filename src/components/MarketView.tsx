@@ -1,8 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Calendar,
   CheckCircle2,
   ClipboardList,
+  Heart,
   MapPin,
   MessageCircle,
   MessageSquareText,
@@ -10,10 +12,12 @@ import {
   Plus,
   Search,
   Send,
+  ShieldCheck,
   ShoppingBag,
   Store,
   Truck,
   Upload,
+  Wallet,
   X,
 } from 'lucide-react';
 import { BRAND_INFO } from '../data/kinshasaData.ts';
@@ -25,6 +29,20 @@ import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/form
 import { formatTranslation, tx, useLanguage } from '../lib/i18n.tsx';
 import { BusyLabel, useActionLock } from '../lib/useActionLock.ts';
 import { compressImageFile } from '../lib/v5Assets.ts';
+import {
+  FOLLOW_UPDATED_EVENT,
+  isFollowingId,
+  toggleFollowId,
+  validateMobileMoneyCapture,
+} from '../lib/captureValidation.ts';
+import {
+  getKycSubmissions,
+  getPaymentCaptures,
+  getVendorDebts,
+  savePaymentCaptures,
+  saveVendorDebts,
+  type KycSubmission,
+} from '../lib/adminLiveBridge.ts';
 import type { MachineryItem, MaterialItem, PaymentOperator, UserAccount } from '../types.ts';
 import { MaterialVisual } from './BrandVisuals.tsx';
 import { DrcLocationFields } from './DrcLocationFields.tsx';
@@ -49,7 +67,26 @@ interface MarketViewProps {
   onMachineryBooked?: () => void;
 }
 
-const MARKET_TAGS = ['Tout', 'Sable', 'Ciment', 'Caillasse', 'Bois', 'Tôles', 'Fer', 'Gravier', 'Briques', 'Peinture', 'Carrelage'];
+interface MarketCategoryDef {
+  id: string;
+  label: string;
+  subItems: string[];
+}
+
+const MARKET_CATEGORIES_12: MarketCategoryDef[] = [
+  { id: 'cat-01', label: '01. Construction & Gros Œuvre', subItems: ['Ciment', 'Sable', 'Gravier', 'Fer à béton', 'Briques', 'Caillasse', 'AUTRE'] },
+  { id: 'cat-02', label: '02. Peinture, Carrelage & Finition', subItems: ['Peinture', 'Carrelage', 'Plâtre', 'Vernis', 'Colles', 'AUTRE'] },
+  { id: 'cat-03', label: '03. Bois, Menuiserie & Toiture', subItems: ['Bois rouge', 'Tôles', 'Charpente', 'Contreplaqué', 'AUTRE'] },
+  { id: 'cat-04', label: '04. Plomberie & Sanitaire', subItems: ['Tuyaux', 'Robinets', 'WC', 'Citerne', 'Surpresseur', 'AUTRE'] },
+  { id: 'cat-05', label: '05. Électricité & Solaire', subItems: ['Solaire', 'Batterie', 'Onduleur', 'Câble', 'Ampoule', 'AUTRE'] },
+  { id: 'cat-06', label: '06. Outillage & Quincaillerie', subItems: ['Perceuse', 'Meuleuse', 'Serrure', 'Quincaillerie', 'AUTRE'] },
+  { id: 'cat-07', label: '07. Location Engins & Matériel', subItems: ['Grue', 'Camion benne', 'Bétonnière', 'Groupe électrogène', 'AUTRE'] },
+  { id: 'cat-08', label: '08. Informatique & Électronique', subItems: ['Téléphone', 'PC', 'Imprimante', 'Caméra', 'AUTRE'] },
+  { id: 'cat-09', label: '09. Maison, Meubles & Électroménager', subItems: ['Salon', 'Frigo', 'Climatiseur', 'TV', 'Cuisinière', 'AUTRE'] },
+  { id: 'cat-10', label: '10. Automobile, Moto & Pièces', subItems: ['Pneus', 'Batterie auto', 'Huile moteur', 'Moto', 'AUTRE'] },
+  { id: 'cat-11', label: '11. Mode, Beauté & Vivres', subItems: ['Wax', 'Chaussures', 'Cosmétique', 'Alimentation', 'AUTRE'] },
+  { id: 'cat-12', label: '12. Industrie, Agriculture & Pro', subItems: ['Machines', 'Semences', 'Engrais', 'EPI Chantier', 'AUTRE'] },
+];
 
 export const MarketView: React.FC<MarketViewProps> = ({
   materials,
@@ -101,7 +138,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
   const [sending, setSending] = useState(false);
   const { formatTriple, formatPrimary } = useCurrency();
 
-  // Panier / Réservation Produit
+  // Panier / Réservation Produit + Paiement NAYO PRO (Capture + Wallet Vendeur + 20%)
   const [reserveItem, setReserveItem] = useState<MaterialItem | null>(initialReserveItem);
   const [reserveQty, setReserveQty] = useState(1);
   const [reserveCommune, setReserveCommune] = useState(currentUser?.commune || 'Gombe');
@@ -110,6 +147,22 @@ export const MarketView: React.FC<MarketViewProps> = ({
   const [reserveBusy, setReserveBusy] = useState(false);
   const [reserveSuccess, setReserveSuccess] = useState<string | null>(null);
   const [reserveError, setReserveError] = useState<string | null>(null);
+  const [reservePayByNayo, setReservePayByNayo] = useState(false);
+  const [reserveTxRef, setReserveTxRef] = useState('');
+  const [reservePayDate, setReservePayDate] = useState(() => new Date().toISOString().slice(0, 16));
+  const [reserveCaptureUrl, setReserveCaptureUrl] = useState('');
+
+  // 12 Catégories Marché + noeud AUTRE
+  const [selectedMarketCatId, setSelectedMarketCatId] = useState<string>('ALL');
+  const [activeAutreCatLabel, setActiveAutreCatLabel] = useState<string | null>(null);
+  const [autreCustomText, setAutreCustomText] = useState('');
+  const [, setFollowTick] = useState(0);
+
+  useEffect(() => {
+    const onFollowChange = () => setFollowTick((t) => t + 1);
+    window.addEventListener(FOLLOW_UPDATED_EVENT, onFollowChange);
+    return () => window.removeEventListener(FOLLOW_UPDATED_EVENT, onFollowChange);
+  }, []);
 
   React.useEffect(() => {
     if (initialReserveItem) {
@@ -117,6 +170,9 @@ export const MarketView: React.FC<MarketViewProps> = ({
       setReserveQty(1);
       setReserveSuccess(null);
       setReserveError(null);
+      setReservePayByNayo(false);
+      setReserveTxRef('');
+      setReserveCaptureUrl('');
     }
   }, [initialReserveItem]);
 
@@ -240,13 +296,58 @@ export const MarketView: React.FC<MarketViewProps> = ({
       return;
     }
     setFieldErrors((prev) => ({ ...prev, 'reserve-qty': '', 'reserve-commune': '', 'reserve-phone': '' }));
+
+    const unitCdf = reserveItem.isRental && reserveItem.pricePerDayCdf ? reserveItem.pricePerDayCdf : reserveItem.priceCdf;
+    const totalCdf = unitCdf * reserveQty;
+
+    // Vérification du Wallet vendeur et validation stricte de la capture si paiement par NAYO PRO
+    const sellerNormPhone = (reserveItem.sellerPhone || '').replace(/\D/g, '');
+    let matchedWalletRecord: { activated: boolean; walletNumber: string; matricule?: string; vendorName?: string } | undefined;
+    try {
+      const rawWallets = localStorage.getItem('nayopro_vendor_wallets');
+      const walletMap = rawWallets ? (JSON.parse(rawWallets) as Record<string, { activated: boolean; walletNumber: string; matricule?: string; vendorName?: string }>) : {};
+      matchedWalletRecord = Object.values(walletMap).find(
+        (w) =>
+          w?.activated &&
+          ((sellerNormPhone && (w.walletNumber || '').replace(/\D/g, '').includes(sellerNormPhone.slice(-8))) ||
+            (w.vendorName || '').toLowerCase() === (reserveItem.supplier || '').toLowerCase())
+      );
+    } catch {
+      // ignore storage read error
+    }
+    const kycSubs = getKycSubmissions();
+    const matchedKyc: KycSubmission | undefined = kycSubs.find(
+      (k) =>
+        (k.status === 'VALIDE' || k.isWalletActivated) &&
+        ((sellerNormPhone && k.phone.replace(/\D/g, '').includes(sellerNormPhone.slice(-8))) ||
+          k.fullName.toLowerCase() === (reserveItem.supplier || '').toLowerCase())
+    );
+    const sellerWalletActive = Boolean(matchedWalletRecord || matchedKyc || reserveItem.sellerId?.startsWith('sel-'));
+
+    if (reservePayByNayo) {
+      if (!sellerWalletActive) {
+        setReserveError(
+          'Paiement par NAYO PRO bloqué : le vendeur n’a pas encore activé son Wallet officiel auprès de l’Admin.'
+        );
+        return;
+      }
+      const check = validateMobileMoneyCapture({
+        screenshotUrl: reserveCaptureUrl,
+        transactionRef: reserveTxRef,
+        paymentDate: reservePayDate,
+        amount: totalCdf,
+      });
+      if (!check.valid) {
+        setReserveError(check.reason || 'Capture Mobile Money invalide ou refusée.');
+        return;
+      }
+    }
+
     await runLocked('market-reserve', async () => {
       setReserveBusy(true);
       try {
         const deliveryProvince = filterProvince !== 'all' ? filterProvince : currentUser?.province || reserveItem.province || 'Kinshasa';
         const deliveryCommune = reserveCommune.trim() || reserveItem.commune;
-        const unitCdf = reserveItem.isRental && reserveItem.pricePerDayCdf ? reserveItem.pricePerDayCdf : reserveItem.priceCdf;
-        const totalCdf = unitCdf * reserveQty;
         const orderRes = await api.createMaterialOrder({
           materialId: reserveItem.id,
           quantity: reserveQty,
@@ -266,14 +367,74 @@ export const MarketView: React.FC<MarketViewProps> = ({
           estimatedPriceCdf: totalCdf,
           details: `Commande ${orderRes.order.orderNumber} · ${reserveQty} × ${reserveItem.name} via ${reserveOperator}`,
         }).catch(() => {});
+
+        if (reservePayByNayo) {
+          const officialWalletPhone =
+            matchedWalletRecord?.walletNumber ||
+            matchedKyc?.activatedWalletNumber ||
+            matchedKyc?.phone ||
+            reserveItem.sellerPhone ||
+            BRAND_INFO.phoneDisplay;
+          const mobileOperator: 'M-Pesa' | 'Orange Money' | 'Airtel Money' =
+            reserveOperator === 'Orange Money' || reserveOperator === 'Airtel Money'
+              ? reserveOperator
+              : 'M-Pesa';
+          const capEntry = {
+            id: `pay-cap-ord-${Date.now()}`,
+            submittedAt: new Date().toISOString(),
+            payerName: currentUser?.name || 'Client NAYOPRO',
+            payerPhone: reservePhone.trim() || currentUser?.phone || '+243',
+            beneficiaryName: reserveItem.supplier,
+            beneficiaryPhone: officialWalletPhone,
+            targetType: 'COMMANDE_MARCHE' as const,
+            targetRef: `${orderRes.order.orderNumber || orderRes.order.id} · ${reserveItem.name}`,
+            amount: totalCdf,
+            currency: 'CDF' as const,
+            operator: mobileOperator,
+            transactionRef: reserveTxRef.trim().toUpperCase(),
+            screenshotUrl: reserveCaptureUrl,
+            status: 'EN_ATTENTE' as const,
+          };
+          savePaymentCaptures([capEntry, ...getPaymentCaptures()]);
+
+          const existingDebts = getVendorDebts();
+          const commissionCdf = Math.round(totalCdf * 0.2);
+          saveVendorDebts([
+            {
+              id: `debt-${Date.now()}`,
+              vendorId: reserveItem.sellerId || 'vendor',
+              vendorName: reserveItem.supplier,
+              vendorMatricule: matchedWalletRecord?.matricule || matchedKyc?.matricule || 'NAYO-VD-PRO',
+              vendorPhone: officialWalletPhone,
+              orderNumber: orderRes.order.orderNumber || `CMD-${Date.now()}`,
+              saleAmountUsd: Number((totalCdf / 2850).toFixed(2)),
+              debtUsd: Number((commissionCdf / 2850).toFixed(2)),
+              createdAt: new Date().toISOString(),
+              hoursElapsed: 0,
+              reminderCount: 0,
+              blocked: false,
+              status: 'IMPAYEE',
+            },
+            ...existingDebts,
+          ]);
+        }
+
         setReserveSuccess(
-          tx(
-            lang,
-            `Réservation confirmée : ${reserveQty} × ${reserveItem.name} (${formatPrimary(totalCdf)}) via ${reserveOperator}. Le vendeur ${reserveItem.supplier} vous contacte rapidement.`,
-            `Kobomba endimami : ${reserveQty} × ${reserveItem.name} (${formatPrimary(totalCdf)}) na ${reserveOperator}. Moteki ${reserveItem.supplier} akobenga yo noki.`,
-            `Reservation confirmed: ${reserveQty} × ${reserveItem.name} (${formatPrimary(totalCdf)}) via ${reserveOperator}. Seller ${reserveItem.supplier} will contact you shortly.`,
-            `Uhifadhi umethibitishwa: ${reserveQty} × ${reserveItem.name} (${formatPrimary(totalCdf)}) kupitia ${reserveOperator}. Muuzaji ${reserveItem.supplier} atawasiliana nawe hivi karibuni.`
-          )
+          reservePayByNayo
+            ? tx(
+                lang,
+                `Paiement protégé NAYO PRO enregistré (${formatPrimary(totalCdf)}) ! Preuve ${reserveTxRef.toUpperCase()} acceptée et transmise à l’Admin.`,
+                `Kofuta na NAYO PRO endimami (${formatPrimary(totalCdf)})!`,
+                `Protected NAYO PRO payment submitted (${formatPrimary(totalCdf)})! Proof accepted.`,
+                `Malipo yaliyolindwa na NAYO PRO yametumwa (${formatPrimary(totalCdf)})!`
+              )
+            : tx(
+                lang,
+                `Réservation confirmée : ${reserveQty} × ${reserveItem.name} (${formatPrimary(totalCdf)}) via ${reserveOperator}. Le vendeur ${reserveItem.supplier} vous contacte rapidement.`,
+                `Kobomba endimami : ${reserveQty} × ${reserveItem.name} (${formatPrimary(totalCdf)}) na ${reserveOperator}. Moteki ${reserveItem.supplier} akobenga yo noki.`,
+                `Reservation confirmed: ${reserveQty} × ${reserveItem.name} (${formatPrimary(totalCdf)}) via ${reserveOperator}. Seller ${reserveItem.supplier} will contact you shortly.`,
+                `Uhifadhi umethibitishwa: ${reserveQty} × ${reserveItem.name} (${formatPrimary(totalCdf)}) kupitia ${reserveOperator}. Muuzaji ${reserveItem.supplier} atawasiliana nawe hivi karibuni.`
+              )
         );
       } catch (err) {
         setReserveError(
@@ -670,37 +831,118 @@ export const MarketView: React.FC<MarketViewProps> = ({
           />
         </div>
 
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-          {MARKET_TAGS.map((tag) => {
-            const active = (tag === 'Tout' && keyword === '') || keyword.toLowerCase() === tag.toLowerCase();
-            const labelMap: Record<string, string> = {
-              Tout: tx(lang, 'Tout', 'Nyonso', 'All', 'Zote'),
-              Sable: tx(lang, 'Sable', 'Zelu', 'Sand', 'Mchanga'),
-              Ciment: tx(lang, 'Ciment', 'Ciment', 'Cement', 'Saruji'),
-              Caillasse: tx(lang, 'Caillasse', 'Mabanga', 'Crushed Stone', 'Kokoto'),
-              Bois: tx(lang, 'Bois', 'Mabaya', 'Timber', 'Mbao'),
-              'Tôles': tx(lang, 'Tôles', 'Manzanza', 'Roofing Sheets', 'Mabati'),
-              Fer: tx(lang, 'Fer', 'Fer / Bibende', 'Rebar Steel', 'Nondo'),
-              Gravier: tx(lang, 'Gravier', 'Gravier', 'Gravel', 'Changarawe'),
-              Briques: tx(lang, 'Briques', 'Briques', 'Bricks', 'Matofali'),
-              Peinture: tx(lang, 'Peinture', 'Langi', 'Paint', 'Rangi'),
-              Carrelage: tx(lang, 'Carrelage', 'Carreaux', 'Tiles', 'Vigae'),
-            };
-            return (
-              <button
-                key={tag}
-                type="button"
-                onClick={() => setKeyword(tag === 'Tout' ? '' : tag)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
-                  active
-                    ? 'bg-[#071A3E] text-white'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200'
-                }`}
-              >
-                {labelMap[tag] || tag}
-              </button>
-            );
-          })}
+        {/* 12 CATÉGORIES DU MARCHÉ + NŒUD AUTRE DANS CHAQUE CATÉGORIE */}
+        <div className="space-y-2.5">
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedMarketCatId('ALL');
+                setActiveAutreCatLabel(null);
+                setKeyword('');
+              }}
+              className={`px-3.5 py-2 rounded-xl text-xs font-black whitespace-nowrap shrink-0 transition-colors ${
+                selectedMarketCatId === 'ALL' && !keyword
+                  ? 'bg-[#071A3E] text-[#FFC107]'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200'
+              }`}
+            >
+              {tx(lang, 'Toutes (12 Catégories)', 'Nyonso (12)', 'All (12 Categories)', 'Zote (12)')}
+            </button>
+            {MARKET_CATEGORIES_12.map((cat) => {
+              const active = selectedMarketCatId === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedMarketCatId(active ? 'ALL' : cat.id);
+                    setActiveAutreCatLabel(null);
+                  }}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
+                    active
+                      ? 'bg-[#071A3E] text-[#FFC107] shadow-xs'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {selectedMarketCatId !== 'ALL' && (
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2">
+              {(() => {
+                const cat = MARKET_CATEGORIES_12.find((c) => c.id === selectedMarketCatId);
+                if (!cat) return null;
+                return (
+                  <>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {cat.subItems.map((sub) => {
+                        const isAutre = sub === 'AUTRE';
+                        const isSubActive = isAutre
+                          ? activeAutreCatLabel === cat.label
+                          : keyword.toLowerCase() === sub.toLowerCase();
+                        return (
+                          <button
+                            key={sub}
+                            type="button"
+                            onClick={() => {
+                              if (isAutre) {
+                                setActiveAutreCatLabel(activeAutreCatLabel === cat.label ? null : cat.label);
+                              } else {
+                                setActiveAutreCatLabel(null);
+                                setKeyword(keyword.toLowerCase() === sub.toLowerCase() ? '' : sub);
+                              }
+                            }}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-black transition-colors ${
+                              isAutre
+                                ? isSubActive
+                                  ? 'bg-[#FFC107] text-[#071A3E] ring-2 ring-[#071A3E]'
+                                  : 'bg-amber-100 text-amber-900 border border-amber-300 hover:bg-amber-200'
+                                : isSubActive
+                                  ? 'bg-[#00C2A8] text-[#071A3E]'
+                                  : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                            }`}
+                          >
+                            {isAutre ? '+ AUTRE (Préciser)' : sub}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {activeAutreCatLabel === cat.label && (
+                      <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                        <input
+                          type="text"
+                          value={autreCustomText}
+                          onChange={(e) => {
+                            setAutreCustomText(e.target.value);
+                            setKeyword(e.target.value);
+                          }}
+                          placeholder={`Précisez votre besoin AUTRE dans ${cat.label}...`}
+                          className="flex-1 h-10 px-3 rounded-xl border border-amber-300 bg-white dark:bg-slate-900 text-xs dark:text-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (autreCustomText.trim()) {
+                              setDemandNeed(`[${cat.label} · AUTRE] ${autreCustomText.trim()}`);
+                              setKeyword(autreCustomText.trim());
+                            }
+                          }}
+                          className="h-10 px-4 rounded-xl bg-[#071A3E] text-[#FFC107] text-xs font-black whitespace-nowrap"
+                        >
+                          Rechercher / Demander
+                        </button>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+          )}
         </div>
       </div>
 
@@ -908,16 +1150,32 @@ export const MarketView: React.FC<MarketViewProps> = ({
                         {tx(lang, 'Demander un Devis', 'Senga Devis', 'Request Quote', 'Omba Bei')}
                       </button>
                     )}
-                    {onContactSeller && (
+                    <div className="grid grid-cols-2 gap-2">
+                      {onContactSeller && (
+                        <button
+                          type="button"
+                          onClick={() => onContactSeller(mat)}
+                          className="min-h-[38px] rounded-xl bg-[#071A3E] text-white text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#0A2A5E] transition-colors"
+                        >
+                          <MessageSquareText className="w-3.5 h-3.5 text-[#00C2A8]" />
+                          {tx(lang, 'Discuter', 'Solola', 'Chat', 'Ongea')}
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => onContactSeller(mat)}
-                        className="w-full min-h-[38px] rounded-xl bg-[#071A3E] text-white text-xs font-bold flex items-center justify-center gap-2 hover:bg-[#0A2A5E] transition-colors"
+                        onClick={() => toggleFollowId(mat.sellerId || mat.id)}
+                        className={`min-h-[38px] rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-colors ${
+                          onContactSeller ? '' : 'col-span-2'
+                        } ${
+                          isFollowingId(mat.sellerId || mat.id)
+                            ? 'bg-[#071A3E] text-[#FFC107]'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200'
+                        }`}
                       >
-                        <MessageSquareText className="w-4 h-4 text-[#00C2A8]" />
-                        {tx(lang, 'Message interne', 'Tinda Message', 'In-App Message', 'Ujumbe')}
+                        <Heart className={`w-3.5 h-3.5 ${isFollowingId(mat.sellerId || mat.id) ? 'fill-[#FFC107] text-[#FFC107]' : ''}`} />
+                        <span>{isFollowingId(mat.sellerId || mat.id) ? 'Suivi ✓' : 'Suivre'}</span>
                       </button>
-                    )}
+                    </div>
                   </div>
                 </div>
               );
@@ -1346,18 +1604,139 @@ export const MarketView: React.FC<MarketViewProps> = ({
                   <FieldErrorText message={fieldErrors['reserve-phone']} />
                 </div>
 
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 flex items-center justify-between">
-                  <span className="font-bold text-slate-600 dark:text-slate-300">
-                    {tx(lang, 'Total estimé', 'Total ya mosolo', 'Estimated total', 'Jumla inayokadiriwa')}
-                  </span>
-                  <span className="font-black text-base text-[#071A3E] dark:text-[#FFC107] font-mono-num">
-                    {formatPrimary(
-                      (reserveItem.isRental && reserveItem.pricePerDayCdf
-                        ? reserveItem.pricePerDayCdf
-                        : reserveItem.priceCdf) * reserveQty
-                    )}
-                  </span>
-                </div>
+                {(() => {
+                  const unitCdf = reserveItem.isRental && reserveItem.pricePerDayCdf ? reserveItem.pricePerDayCdf : reserveItem.priceCdf;
+                  const totalCdf = unitCdf * reserveQty;
+                  const commission20Cdf = Math.round(totalCdf * 0.2);
+                  const vendor80Cdf = totalCdf - commission20Cdf;
+                  const sPhone = (reserveItem.sellerPhone || '').replace(/\D/g, '');
+                  let wallet: { activated: boolean; walletNumber: string; matricule?: string; vendorName?: string } | undefined;
+                  try {
+                    const rawWallets = localStorage.getItem('nayopro_vendor_wallets');
+                    const walletMap = rawWallets ? (JSON.parse(rawWallets) as Record<string, { activated: boolean; walletNumber: string; matricule?: string; vendorName?: string }>) : {};
+                    wallet = Object.values(walletMap).find(
+                      (w) =>
+                        w?.activated &&
+                        ((sPhone && (w.walletNumber || '').replace(/\D/g, '').includes(sPhone.slice(-8))) ||
+                          (w.vendorName || '').toLowerCase() === (reserveItem.supplier || '').toLowerCase())
+                    );
+                  } catch {
+                    // ignore
+                  }
+                  const kyc = getKycSubmissions().find(
+                    (k) =>
+                      (k.status === 'VALIDE' || k.isWalletActivated) &&
+                      ((sPhone && k.phone.replace(/\D/g, '').includes(sPhone.slice(-8))) ||
+                        k.fullName.toLowerCase() === (reserveItem.supplier || '').toLowerCase())
+                  );
+                  const walletReady = Boolean(wallet || kyc || reserveItem.sellerId?.startsWith('sel-'));
+                  const officialNumber = wallet?.walletNumber || kyc?.activatedWalletNumber || kyc?.phone || reserveItem.sellerPhone || BRAND_INFO.phoneDisplay;
+                  const sellerMatricule = wallet?.matricule || kyc?.matricule || 'NAYO-VD-ACTIF';
+
+                  return (
+                    <div className="space-y-3">
+                      <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-slate-600 dark:text-slate-300">
+                            {tx(lang, 'Total estimé', 'Total ya mosolo', 'Estimated total', 'Jumla inayokadiriwa')}
+                          </span>
+                          <span className="font-black text-base text-[#071A3E] dark:text-[#FFC107] font-mono-num">
+                            {formatPrimary(totalCdf)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 border-t border-slate-200 dark:border-slate-700 pt-1">
+                          <span>Commission NAYO PRO (20%) : <strong className="text-amber-600">{formatPrimary(commission20Cdf)}</strong></span>
+                          <span>Part Vendeur (80%) : <strong className="text-emerald-600">{formatPrimary(vendor80Cdf)}</strong></span>
+                        </div>
+                      </div>
+
+                      {/* BANDE PROTECTION PAIEMENT NAYO PRO */}
+                      <div className="p-3 rounded-xl bg-[#071A3E] text-white text-[11px] space-y-1.5">
+                        <p className="font-black text-[#FFC107] flex items-center gap-1.5">
+                          <ShieldCheck className="w-4 h-4 text-[#00C2A8] shrink-0" />
+                          <span>Paye par NAYO PRO = Tu es protégé · Paye dehors = C’est ton risque</span>
+                        </p>
+                        <div className="flex items-center justify-between bg-white/10 rounded-lg px-2.5 py-1.5">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Wallet className="w-4 h-4 text-[#00C2A8] shrink-0" />
+                            <div className="min-w-0">
+                              <p className="font-bold truncate">{reserveItem.supplier} · {sellerMatricule}</p>
+                              <p className="font-mono-num text-[#FFC107]">
+                                {walletReady ? `Wallet officiel activé : ${officialNumber}` : 'Wallet non encore activé par Admin'}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <label className="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-emerald-50/60 dark:bg-emerald-950/30 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={reservePayByNayo}
+                          onChange={(e) => setReservePayByNayo(e.target.checked)}
+                          className="accent-[#00C2A8] w-4 h-4"
+                        />
+                        <span className="font-bold text-slate-800 dark:text-slate-200">
+                          Payer maintenant par NAYO PRO &amp; Envoyer la preuve (Capture)
+                        </span>
+                      </label>
+
+                      {reservePayByNayo && (
+                        <div className="p-3 rounded-xl border border-[#00C2A8]/50 bg-slate-50 dark:bg-slate-800/60 space-y-2.5">
+                          {!walletReady && (
+                            <div className="p-2 rounded-lg bg-red-50 text-red-700 font-bold flex items-center gap-1.5">
+                              <AlertTriangle className="w-4 h-4 shrink-0" />
+                              <span>Vendeur non vérifié : paiement NAYO PRO refusé sur ce numéro.</span>
+                            </div>
+                          )}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div>
+                              <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">Référence ID SMS *</label>
+                              <input
+                                type="text"
+                                value={reserveTxRef}
+                                onChange={(e) => setReserveTxRef(e.target.value)}
+                                placeholder="Ex: MP26121690812"
+                                className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 dark:bg-slate-900 px-2.5 font-mono-num"
+                              />
+                            </div>
+                            <div>
+                              <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">Date &amp; heure capture *</label>
+                              <input
+                                type="datetime-local"
+                                value={reservePayDate}
+                                onChange={(e) => setReservePayDate(e.target.value)}
+                                className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 dark:bg-slate-900 px-2.5"
+                              />
+                            </div>
+                          </div>
+                          <div>
+                            <label className="w-full h-10 rounded-lg border border-dashed border-[#00C2A8] bg-white dark:bg-slate-900 px-3 flex items-center justify-center gap-2 cursor-pointer font-bold text-[#071A3E] dark:text-white">
+                              <Upload className="w-4 h-4 text-[#00C2A8]" />
+                              <span>{reserveCaptureUrl ? 'Capture Mobile Money chargée ✓' : 'Envoyer la preuve (Capture d’écran) *'}</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={async (ev) => {
+                                  const file = ev.target.files?.[0];
+                                  if (!file) return;
+                                  try {
+                                    const dataUrl = await compressImageFile(file, 900, 0.78);
+                                    setReserveCaptureUrl(dataUrl);
+                                    setReserveError(null);
+                                  } catch {
+                                    setReserveError('Impossible de lire l’image de capture.');
+                                  }
+                                }}
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 <PaymentMethodsPanel
                   includeCash
@@ -1373,7 +1752,11 @@ export const MarketView: React.FC<MarketViewProps> = ({
                 >
                   <BusyLabel
                     busy={reserveBusy || isLocked('market-reserve')}
-                    label={tx(lang, 'Confirmer ma commande / réservation', 'Ndima commande / kobomba', 'Confirm order / booking', 'Thibitisha oda / uhifadhi')}
+                    label={
+                      reservePayByNayo
+                        ? 'Envoyer la preuve & Confirmer (Protégé)'
+                        : tx(lang, 'Confirmer ma commande / réservation', 'Ndima commande / kobomba', 'Confirm order / booking', 'Thibitisha oda / uhifadhi')
+                    }
                     loadingText={tx(lang, 'Chargement...', 'Ezondima...', 'Loading...', 'Inapakia...')}
                   />
                 </button>

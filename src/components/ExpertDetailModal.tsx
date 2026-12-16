@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BadgeCheck,
   Flag,
+  Heart,
   Map as MapIcon,
   MapPin,
   MessageCircle,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import { BRAND_INFO } from '../data/kinshasaData.ts';
 import { api, getContactGoUrl } from '../lib/api.ts';
+import { FOLLOW_UPDATED_EVENT, isFollowingId, toggleFollowId } from '../lib/captureValidation.ts';
 import { MultiPrice, extractCdfFromLabel } from '../lib/currency.tsx';
 import {
   estimateDrivingMinutes,
@@ -65,6 +67,14 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
   const { lang } = useLanguage();
   const expertReviews = (Array.isArray(reviews) ? reviews : []).filter((r) => r && r.providerId === expert.id && !r.hidden);
   const [activePanel, setActivePanel] = useState<'profile' | 'quote' | 'review' | 'report'>('profile');
+  const [isFollowed, setIsFollowed] = useState<boolean>(() => isFollowingId(expert.id));
+
+  useEffect(() => {
+    setIsFollowed(isFollowingId(expert.id));
+    const syncFollow = () => setIsFollowed(isFollowingId(expert.id));
+    window.addEventListener(FOLLOW_UPDATED_EVENT, syncFollow);
+    return () => window.removeEventListener(FOLLOW_UPDATED_EVENT, syncFollow);
+  }, [expert.id]);
 
   // Formulaire Demande de Devis
   const [service, setService] = useState(expert.profession);
@@ -750,15 +760,27 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
         </div>
 
         {/* Barre d'actions directe bas de fiche */}
-        <div className="p-4 border-t border-slate-200 bg-slate-50 grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+        <div className="p-4 border-t border-slate-200 bg-slate-50 grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <button
+            type="button"
+            onClick={() => setIsFollowed(toggleFollowId(expert.id))}
+            className={`min-h-[46px] rounded-xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 border transition-colors ${
+              isFollowed
+                ? 'bg-pink-50 border-pink-300 text-pink-700'
+                : 'bg-white border-slate-300 text-slate-800 hover:border-pink-400'
+            }`}
+          >
+            <Heart className={`w-4 h-4 ${isFollowed ? 'fill-pink-500 text-pink-500' : 'text-pink-500'}`} />
+            {isFollowed ? 'Suivi ✓' : 'Suivre'}
+          </button>
           {onStartConversation && (
             <button
               type="button"
               onClick={() => onStartConversation(expert)}
-              className="col-span-2 sm:col-span-1 min-h-[46px] rounded-xl bg-[#FFC107] text-[#0A2A5E] font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 hover:bg-[#ffca2c] transition-colors"
+              className="min-h-[46px] rounded-xl bg-[#FFC107] text-[#0A2A5E] font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 hover:bg-[#ffca2c] transition-colors"
             >
               <MessageSquareText className="w-4 h-4" />
-              {tx(lang, 'Message Direct', 'Sango Mbala Moko', 'Direct Message', 'Ujumbe wa Moja kwa Moja')}
+              {tx(lang, 'Discuter', 'Solola', 'Chat', 'Zungumza')}
             </button>
           )}
           <a

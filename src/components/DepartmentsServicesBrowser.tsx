@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Briefcase,
@@ -14,6 +14,7 @@ import {
   Laptop,
   Layers,
   MapPin,
+  MessageCircle,
   Phone,
   ShieldAlert,
   Sofa,
@@ -26,7 +27,6 @@ import {
   Truck,
   Utensils,
   Wrench,
-  MessageCircle,
   X,
 } from 'lucide-react';
 import type { DepartmentItem, ExpertProfile } from '../types.ts';
@@ -34,7 +34,7 @@ import { BRAND_INFO, isExpertVerifiedStrict } from '../data/kinshasaData.ts';
 import { tx, useLanguage } from '../lib/i18n.tsx';
 import { useCurrency } from '../lib/currency.tsx';
 import { getContactGoUrl } from '../lib/api.ts';
-import { scrollToTargetId } from '../lib/scrollFocus.ts';
+import { FOLLOW_UPDATED_EVENT, isFollowingId, toggleFollowId } from '../lib/captureValidation.ts';
 import {
   getLocalizedDeptDesc,
   getLocalizedDeptName,
@@ -124,8 +124,23 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
     [departments]
   );
 
+  // CLIC 1 = ouvre la BANDE EN BAS pour ce département (bandDeptId)
+  // CLIC 2 = sélectionne le service et affiche DIRECTEMENT les experts sans descendre
+  const [bandDeptId, setBandDeptId] = useState<string | null>(initialDepartmentId);
   const [selectedDeptId, setSelectedDeptId] = useState<string | null>(initialDepartmentId);
   const [selectedService, setSelectedService] = useState<string | null>(null);
+  const [, setFollowTick] = useState(0);
+
+  useEffect(() => {
+    const onFollowChange = () => setFollowTick((n) => n + 1);
+    window.addEventListener(FOLLOW_UPDATED_EVENT, onFollowChange);
+    return () => window.removeEventListener(FOLLOW_UPDATED_EVENT, onFollowChange);
+  }, []);
+
+  const bandDept = useMemo(
+    () => sortedDepartments.find((d) => d.id === bandDeptId) || null,
+    [sortedDepartments, bandDeptId]
+  );
 
   const selectedDept = useMemo(
     () => sortedDepartments.find((d) => d.id === selectedDeptId) || null,
@@ -149,13 +164,12 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
   }, [sortedDepartments, activeProviders]);
 
   const filteredProviders = useMemo(() => {
-    if (!selectedDept) return [];
+    if (!selectedDept || !selectedService) return [];
     const inDept = activeProviders.filter((p) => p.departmentId === selectedDept.id);
-    if (!selectedService || selectedService === '__ALL__') {
+    if (selectedService === '__ALL__') {
       return inDept;
     }
 
-    // Recherche dans TOUS les prestataires actifs de Kinshasa (priorité au département choisi, puis autres départements)
     const rawQ = normalizeStr(String(selectedService || ''));
     const locQ = normalizeStr(getLocalizedService(String(selectedService || ''), lang));
     const tokens = Array.from(
@@ -183,9 +197,14 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
     });
   }, [selectedDept, selectedService, activeProviders, lang]);
 
+  const cleanBandDeptName = bandDept
+    ? getLocalizedDeptName(bandDept, lang).replace(/^\d+\.\s*/, '')
+    : '';
+
   const cleanSelectedDeptName = selectedDept
     ? getLocalizedDeptName(selectedDept, lang).replace(/^\d+\.\s*/, '')
     : '';
+
   const displaySelectedService =
     selectedService && selectedService !== '__ALL__'
       ? getLocalizedService(selectedService, lang)
@@ -195,17 +214,12 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
     <div id="depts" className="w-full space-y-4 scroll-mt-24">
       <div className="flex items-center justify-between gap-3 bg-[#071A3E] text-white rounded-2xl p-4 shadow-sm">
         <div className="flex items-center gap-2.5 min-w-0">
-          {(selectedDept || selectedService) && (
+          {selectedService && (
             <button
               type="button"
               onClick={() => {
-                if (selectedService) {
-                  setSelectedService(null);
-                  scrollToTargetId('dept-services');
-                } else {
-                  setSelectedDeptId(null);
-                  scrollToTargetId('depts');
-                }
+                setSelectedService(null);
+                setBandDeptId(selectedDeptId);
               }}
               className="p-2 rounded-xl bg-white/10 hover:bg-white/20 transition-colors shrink-0"
               aria-label={tx(lang, 'Retour', 'Zonga', 'Back', 'Rudi')}
@@ -217,18 +231,14 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
             <h2 className="text-base sm:text-lg font-black tracking-tight truncate">
               {displaySelectedService
                 ? displaySelectedService
-                : selectedDept
+                : selectedService === '__ALL__' && selectedDept
                   ? cleanSelectedDeptName
                   : t.deptsAndServicesTitle}
             </h2>
             <p className="text-xs text-slate-300 truncate">
-              {modeLabel && !selectedDept
-                ? modeLabel
-                : selectedDept && !selectedService
-                  ? t.chooseServiceTitle
-                  : selectedService
-                    ? `${filteredProviders.length} ${tx(lang, 'prestataire(s) disponibles', 'bato ya mosala bazali', 'provider(s) available', 'mtaalamu/wataalamu wanapatikana')}`
-                    : t.chooseDeptTitle}
+              {selectedService
+                ? `${filteredProviders.length} ${tx(lang, 'expert(s) près de toi · sans passer par la carte', 'expert(s) pembeni na yo', 'expert(s) near you', 'wataalamu karibu nawe')}`
+                : modeLabel || tx(lang, '2 clics rapides : Clic 1 Département → Clic 2 Service = Experts directs', 'Finika 2 : Etape 1 → Mosala 2 = Experts', '2 quick clicks: Dept → Service = Direct Experts', 'Mibofyo 2: Idara → Huduma = Wataalamu')}
             </p>
           </div>
         </div>
@@ -244,98 +254,46 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
         )}
       </div>
 
-      {/* ÉTAPE 1 : GRILLE 2x2 DES 20 DÉPARTEMENTS & SERVICES */}
-      {!selectedDept && (
-        <div className="grid grid-cols-2 gap-3">
-          {sortedDepartments.map((dept) => {
-            const Icon = getDeptIcon(dept.iconKey);
-            const count = countByDept.get(dept.id) || 0;
-            const cleanName = getLocalizedDeptName(dept, lang).replace(/^\d+\.\s*/, '');
-            return (
+      {/* CLIC 2 EFFECTUÉ : PRÉSENTATION DIRECTE DES EXPERTS DU SERVICE CHOISI SANS DESCENDRE */}
+      {selectedDept && selectedService ? (
+        <div id="service-providers" className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-[#00C2A8]/15 border border-[#00C2A8]/40 rounded-2xl px-4 py-2.5 text-xs">
+            <span className="font-black text-[#071A3E] dark:text-white">
+              {cleanSelectedDeptName} → {displaySelectedService || tx(lang, 'Tous les experts', 'Ba experts nyonso', 'All experts', 'Wataalamu wote')}
+            </span>
+            <div className="flex items-center gap-2">
               <button
-                key={dept.id}
                 type="button"
                 onClick={() => {
-                  setSelectedDeptId(dept.id);
-                  setSelectedService(null);
-                  scrollToTargetId('dept-services');
+                  setBandDeptId(selectedDept.id);
                 }}
-                className="flex flex-col items-start justify-between gap-2 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-[#00C2A8] hover:shadow-md transition-all text-left"
+                className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-[#071A3E] dark:text-white"
               >
-                <div className="flex items-center justify-between w-full gap-2">
-                  <div className="w-10 h-10 rounded-xl bg-[#071A3E] text-[#FFC107] flex items-center justify-center shrink-0">
-                    <Icon className="w-5 h-5" />
-                  </div>
-                  <span className="text-[11px] font-black px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300">
-                    {count} {count > 1 ? tx(lang, 'experts', 'experts', 'experts', 'wataalamu') : tx(lang, 'expert', 'expert', 'expert', 'mtaalamu')}
-                  </span>
-                </div>
-                <div className="w-full">
-                  <div className="text-xs sm:text-sm font-black text-[#071A3E] dark:text-white leading-snug line-clamp-2">
-                    {cleanName}
-                  </div>
-                  <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                    {(Array.isArray(dept.services) ? dept.services : []).length} {tx(lang, 'services', 'misala', 'services', 'huduma')}
-                  </div>
-                </div>
+                {tx(lang, 'Changer de service', 'Bongola mosala', 'Change service', 'Badili huduma')}
               </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* ÉTAPE 2 : LISTE DES SERVICES DU DÉPARTEMENT SÉLECTIONNÉ */}
-      {selectedDept && !selectedService && (
-        <div id="dept-services" className="space-y-3 scroll-mt-24">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-4">
-            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mb-3">
-              {getLocalizedDeptDesc(selectedDept, lang)}
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedService('__ALL__');
-                scrollToTargetId('service-providers');
-              }}
-              className="w-full mb-3 px-4 py-3 rounded-xl bg-[#00C2A8] hover:bg-emerald-500 text-[#071A3E] font-black text-sm flex items-center justify-between gap-2"
-            >
-              <span className="text-left">
-                {tx(lang, 'Voir tous les experts', 'Tala ba experts nyonso', 'View all experts', 'Ona wataalamu wote')} — {cleanSelectedDeptName}
-              </span>
-              <span className="shrink-0">({countByDept.get(selectedDept.id) || 0})</span>
-            </button>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {(Array.isArray(selectedDept.services) ? selectedDept.services : []).map((srv) => (
-                <button
-                  key={srv}
-                  type="button"
-                  onClick={() => {
-                    setSelectedService(srv);
-                    scrollToTargetId('service-providers');
-                  }}
-                  className="px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:border-[#071A3E] dark:hover:border-[#FFC107] text-left font-bold text-sm text-slate-900 dark:text-white flex items-center justify-between"
-                >
-                  <span className="truncate">{getLocalizedService(srv, lang)}</span>
-                  <span className="text-xs font-black text-[#00C2A8] shrink-0 ml-2">→</span>
-                </button>
-              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedService(null);
+                  setSelectedDeptId(null);
+                  setBandDeptId(null);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-[#071A3E] text-[#FFC107] font-black"
+              >
+                {tx(lang, '20 Départements', 'Bitape 20', '20 Departments', 'Idara 20')}
+              </button>
             </div>
           </div>
-        </div>
-      )}
 
-      {/* ÉTAPE 3 : EXPERTS DISPONIBLES POUR LE SERVICE SÉLECTIONNÉ */}
-      {selectedDept && selectedService && (
-        <div id="service-providers" className="space-y-3 scroll-mt-24">
           {filteredProviders.length === 0 ? (
             <div className="bg-white dark:bg-slate-900 border-2 border-[#FFC107] rounded-2xl p-6 text-center space-y-4 shadow-sm">
               <p className="font-display font-black text-sm sm:text-base text-[#071A3E] dark:text-white leading-relaxed">
                 {tx(
                   lang,
-                  'Aucun prestataire pour ce service à Kinshasa pour le moment - Appeler NAYOPRO +243 821 338 794',
-                  'Moto ya mosala mpo na service oyo azali nanu te na Kinshasa sikoyo - Bengisa NAYOPRO +243 821 338 794',
-                  'No provider for this service in Kinshasa at the moment - Call NAYOPRO +243 821 338 794',
-                  'Hakuna mtaalamu wa huduma hii Kinshasa kwa sasa - Piga Simu NAYOPRO +243 821 338 794'
+                  'Aucun prestataire pour ce service dans votre zone pour le moment - Appeler NAYOPRO +243 821 338 794',
+                  'Moto ya mosala mpo na service oyo azali nanu te sikoyo - Bengisa NAYOPRO +243 821 338 794',
+                  'No provider for this service at the moment - Call NAYOPRO +243 821 338 794',
+                  'Hakuna mtaalamu wa huduma hii kwa sasa - Piga Simu NAYOPRO +243 821 338 794'
                 )}
               </p>
               <a
@@ -347,93 +305,102 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
               </a>
             </div>
           ) : (
-            filteredProviders.map((exp) => {
-              const isVerified = isExpertVerifiedStrict(exp);
-              const isBusy = exp.availability === 'Occupé';
-              const photo = exp.avatarDataUrl || exp.photoUrl;
-              const expDept = sortedDepartments.find((d) => d.id === exp.departmentId);
-              const deptName = expDept
-                ? getLocalizedDeptName(expDept, lang).replace(/^\d+\.\s*/, '')
-                : cleanSelectedDeptName;
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {filteredProviders.map((exp) => {
+                const isVerified = isExpertVerifiedStrict(exp);
+                const isBusy = exp.availability === 'Occupé';
+                const photo = exp.avatarDataUrl || exp.photoUrl;
+                const expDept = sortedDepartments.find((d) => d.id === exp.departmentId);
+                const deptName = expDept
+                  ? getLocalizedDeptName(expDept, lang).replace(/^\d+\.\s*/, '')
+                  : cleanSelectedDeptName;
+                const followed = isFollowingId(exp.id);
 
-              return (
-                <div
-                  key={exp.id}
-                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 shadow-sm flex flex-col sm:flex-row gap-3.5"
-                >
-                  {!lightMode && (
-                    <div className="w-20 h-20 rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0 border border-slate-200 dark:border-slate-700">
-                      {photo ? (
-                        <img src={photo} alt={exp.name} className="w-full h-full object-cover" />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center font-black text-xl text-[#071A3E] dark:text-white">
-                          {(exp.name || 'EX').slice(0, 2).toUpperCase()}
+                return (
+                  <div
+                    key={exp.id}
+                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 shadow-sm flex flex-col justify-between gap-3"
+                  >
+                    <div className="flex gap-3.5">
+                      {!lightMode && (
+                        <div className="w-20 h-20 rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0 border border-slate-200 dark:border-slate-700">
+                          {photo ? (
+                            <img src={photo} alt={exp.name} className="w-full h-full object-cover" />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center font-black text-xl text-[#071A3E] dark:text-white">
+                              {(exp.name || 'EX').slice(0, 2).toUpperCase()}
+                            </div>
+                          )}
                         </div>
                       )}
-                    </div>
-                  )}
 
-                  <div className="flex-1 min-w-0 space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3
-                        onClick={() => onSelectProvider?.(exp)}
-                        className="text-base font-black text-[#071A3E] dark:text-white cursor-pointer hover:underline truncate"
-                      >
-                        {exp.name || 'Expert NAYOPRO'}
-                      </h3>
-                      {exp.matricule && (
-                        <span className="text-[11px] font-mono-num font-bold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                          {exp.matricule}
-                        </span>
-                      )}
-                      {isVerified && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 text-[11px] font-black">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          {t.verifiedBadgeLabel}
-                        </span>
-                      )}
-                      <span
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-black ${
-                          isBusy
-                            ? 'bg-red-100 dark:bg-red-950 text-red-700 dark:text-red-300'
-                            : 'bg-[#FFC107]/30 text-[#071A3E] dark:text-amber-300'
-                        }`}
-                      >
-                        {isBusy ? t.busyBadgeLabel : t.availableBadgeLabel}
-                      </span>
+                      <div className="flex-1 min-w-0 space-y-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <h3
+                            onClick={() => onSelectProvider?.(exp)}
+                            className="text-base font-black text-[#071A3E] dark:text-white cursor-pointer hover:underline truncate"
+                          >
+                            {exp.name || 'Expert NAYOPRO'}
+                          </h3>
+                          <button
+                            type="button"
+                            onClick={() => toggleFollowId(exp.id)}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-black shrink-0 transition-colors ${
+                              followed
+                                ? 'bg-[#071A3E] text-[#FFC107]'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            <Heart className={`w-3 h-3 ${followed ? 'fill-[#FFC107] text-[#FFC107]' : ''}`} />
+                            <span>{followed ? 'Suivi ✓' : 'Suivre'}</span>
+                          </button>
+                        </div>
+
+                        <div className="text-xs font-extrabold text-[#00C2A8] truncate">
+                          {getLocalizedService(exp.profession || 'Prestataire', lang)} · {deptName}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                          {isVerified && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 font-black">
+                              <CheckCircle2 className="w-3 h-3" />
+                              {t.verifiedBadgeLabel}
+                            </span>
+                          )}
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-black ${
+                              isBusy
+                                ? 'bg-red-100 dark:bg-red-950 text-red-700 dark:text-red-300'
+                                : 'bg-[#FFC107]/30 text-[#071A3E] dark:text-amber-300'
+                            }`}
+                          >
+                            {isBusy ? t.busyBadgeLabel : t.availableBadgeLabel}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-600 dark:text-slate-300 pt-0.5">
+                          <span className="inline-flex items-center gap-1 font-bold text-amber-500">
+                            <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                            {Number(exp.rating || 0) > 0 ? Number(exp.rating).toFixed(1) : '5.0'} ({Number(exp.reviewCount) || 0})
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                            {exp.commune}
+                            {exp.quartier ? ` · ${exp.quartier}` : ''}
+                          </span>
+                          <span className="font-black text-[#071A3E] dark:text-white">
+                            {exp.priceCdf ? formatPrimary(exp.priceCdf) : exp.priceLabel}
+                          </span>
+                        </div>
+                      </div>
                     </div>
 
-                    <div className="text-xs font-extrabold text-[#00C2A8]">
-                      {getLocalizedService(exp.profession || 'Prestataire', lang)} · {deptName}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 dark:text-slate-300">
-                      <span className="inline-flex items-center gap-1 font-bold text-amber-500">
-                        <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                        {Number(exp.rating || 0) > 0 ? Number(exp.rating).toFixed(1) : '5.0'} ({Number(exp.reviewCount) || 0})
-                      </span>
-                      <span className="inline-flex items-center gap-1">
-                        <MapPin className="w-3.5 h-3.5 text-slate-400" />
-                        {exp.commune}
-                        {exp.quartier ? ` · ${exp.quartier}` : ''}
-                      </span>
-                      {exp.phone && (
-                        <span className="inline-flex items-center gap-1 font-mono-num font-bold text-[#071A3E] dark:text-slate-200">
-                          <Phone className="w-3 h-3 text-[#00C2A8]" />
-                          {exp.phone}
-                        </span>
-                      )}
-                      <span className="font-black text-[#071A3E] dark:text-white">
-                        {exp.priceCdf ? formatPrimary(exp.priceCdf) : exp.priceLabel}
-                      </span>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 pt-1.5">
+                    <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100 dark:border-slate-800">
                       {isBusy ? (
                         <button
                           type="button"
                           disabled
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-xs font-black cursor-not-allowed"
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-500 text-xs font-black cursor-not-allowed"
                         >
                           <ShieldAlert className="w-3.5 h-3.5" />
                           {t.busyBadgeLabel}
@@ -441,7 +408,7 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
                       ) : (
                         <a
                           href={getContactGoUrl('provider', exp.id, 'tel', undefined, 'depts_services')}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#071A3E] hover:bg-[#0A2A5E] text-white text-xs font-black"
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#071A3E] hover:bg-[#0A2A5E] text-white text-xs font-black"
                         >
                           <Phone className="w-3.5 h-3.5" />
                           {t.callNormalBtn}
@@ -463,7 +430,7 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
                         )}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#00C2A8] hover:bg-emerald-500 text-[#071A3E] text-xs font-black"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#00C2A8] hover:bg-emerald-500 text-[#071A3E] text-xs font-black"
                       >
                         <MessageCircle className="w-3.5 h-3.5" />
                         {t.whatsappBtn}
@@ -472,20 +439,131 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
                         <button
                           type="button"
                           onClick={() => onSelectProvider(exp)}
-                          className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                          className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-[#FFC107] text-[#071A3E] text-xs font-black hover:bg-amber-300"
                         >
-                          {tx(lang, 'Profil', 'Profil', 'Profile', 'Wasifu')}
+                          {tx(lang, 'Réserver / Devis', 'Bomba / Devis', 'Book / Quote', 'Hifadhi / Bei')}
                         </button>
                       )}
                     </div>
                   </div>
-                </div>
-              );
-            })
+                );
+              })}
+            </div>
           )}
+        </div>
+      ) : (
+        /* GRILLE DES 20 DÉPARTEMENTS EXACTS */
+        <div className="grid grid-cols-2 gap-3">
+          {sortedDepartments.map((dept) => {
+            const Icon = getDeptIcon(dept.iconKey);
+            const count = countByDept.get(dept.id) || 0;
+            const cleanName = getLocalizedDeptName(dept, lang).replace(/^\d+\.\s*/, '');
+            const orderLabel = String(dept.order || 0).padStart(2, '0');
+            return (
+              <button
+                key={dept.id}
+                type="button"
+                onClick={() => {
+                  setBandDeptId(dept.id);
+                }}
+                className={`flex flex-col items-start justify-between gap-2 p-3.5 rounded-2xl border bg-white dark:bg-slate-900 hover:border-[#00C2A8] hover:shadow-md transition-all text-left ${
+                  bandDeptId === dept.id
+                    ? 'border-[#00C2A8] ring-2 ring-[#00C2A8]/30'
+                    : 'border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                <div className="flex items-center justify-between w-full gap-2">
+                  <div className="w-10 h-10 rounded-xl bg-[#071A3E] text-[#FFC107] flex items-center justify-center shrink-0">
+                    <Icon className="w-5 h-5" />
+                  </div>
+                  <span className="text-[11px] font-black px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300">
+                    {count} {count > 1 ? tx(lang, 'experts', 'experts', 'experts', 'wataalamu') : tx(lang, 'expert', 'expert', 'expert', 'mtaalamu')}
+                  </span>
+                </div>
+                <div className="w-full">
+                  <div className="text-xs sm:text-sm font-black text-[#071A3E] dark:text-white leading-snug line-clamp-2">
+                    <span className="text-[#00C2A8] mr-1">{orderLabel}.</span>
+                    {cleanName}
+                  </div>
+                  <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                    {(Array.isArray(dept.services) ? dept.services : []).length} {tx(lang, 'services', 'misala', 'services', 'huduma')}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* CLIC 1 -> BANDE QUI MONTE EN BAS AVEC LISTE DES SERVICES + BOUTON VOIR TOUS LES EXPERTS */}
+      {bandDept && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 backdrop-blur-xs">
+          <div
+            className="absolute inset-0"
+            onClick={() => setBandDeptId(null)}
+            aria-hidden="true"
+          />
+          <div className="relative z-10 w-full max-w-3xl bg-white dark:bg-slate-900 rounded-t-3xl border-t-4 border-[#00C2A8] shadow-2xl p-5 sm:p-6 max-h-[82vh] flex flex-col gap-4 animate-in slide-in-from-bottom duration-200">
+            <div className="w-12 h-1.5 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto -mt-2 shrink-0" />
+            <div className="flex items-start justify-between gap-3 shrink-0">
+              <div>
+                <p className="text-[11px] font-black text-[#00C2A8] uppercase tracking-wider">
+                  {tx(lang, 'Étape 2 · Choisis ton service (accès direct sans carte)', 'Etape 2 · Pona mosala (mbala moko)', 'Step 2 · Pick a service (instant experts)', 'Hatua 2 · Chagua huduma')}
+                </p>
+                <h3 className="font-display font-black text-lg sm:text-xl text-[#071A3E] dark:text-white">
+                  {String(bandDept.order || 0).padStart(2, '0')}. {cleanBandDeptName}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  {getLocalizedDeptDesc(bandDept, lang)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBandDeptId(null)}
+                className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0"
+                aria-label="Fermer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedDeptId(bandDept.id);
+                setSelectedService('__ALL__');
+                setBandDeptId(null);
+              }}
+              className="w-full shrink-0 px-4 py-3.5 rounded-2xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] font-black text-sm flex items-center justify-between gap-2 shadow-sm"
+            >
+              <span className="text-left">
+                {tx(lang, 'Voir tous les experts', 'Tala ba experts nyonso', 'View all experts', 'Ona wataalamu wote')} — {cleanBandDeptName}
+              </span>
+              <span className="px-2.5 py-0.5 rounded-lg bg-[#071A3E] text-[#FFC107] text-xs font-black shrink-0">
+                {countByDept.get(bandDept.id) || 0}
+              </span>
+            </button>
+
+            <div className="overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2.5 pr-1">
+              {(Array.isArray(bandDept.services) ? bandDept.services : []).map((srv) => (
+                <button
+                  key={srv}
+                  type="button"
+                  onClick={() => {
+                    setSelectedDeptId(bandDept.id);
+                    setSelectedService(srv);
+                    setBandDeptId(null);
+                  }}
+                  className="px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:border-[#071A3E] dark:hover:border-[#FFC107] text-left font-bold text-sm text-slate-900 dark:text-white flex items-center justify-between transition-colors"
+                >
+                  <span className="truncate">{getLocalizedService(srv, lang)}</span>
+                  <span className="text-xs font-black text-[#00C2A8] shrink-0 ml-2">→</span>
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       )}
     </div>
   );
 };
-

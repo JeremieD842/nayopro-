@@ -17,6 +17,7 @@ import {
   MessageSquareText,
   Moon,
   Phone,
+  Radio,
   Settings,
   ShieldCheck,
   ShoppingBag,
@@ -37,6 +38,7 @@ import type { PartnerItem, SiteSettings, UserAccount } from '../types.ts';
 export type MainTab =
   | 'home'
   | 'market'
+  | 'ciel-ouvert'
   | 'experts'
   | 'depts-services'
   | 'espace-pro'
@@ -664,17 +666,44 @@ export const TopBar: React.FC<TopBarProps> = ({
   );
 };
 
-// Navigation fixe en bas : 4 onglets exacts (Accueil / Experts / Marché / Mon Profil)
+// Navigation fixe en bas : 5 onglets exacts (Accueil / Expert / Marché / Profil / Ciel Ouvert)
 export const BottomNav: React.FC<{ activeTab: MainTab; onNavigate: (tab: MainTab, focusId?: string) => void }> = ({
   activeTab,
   onNavigate,
 }) => {
   const { t, tr } = useLanguage();
-  const items: { id: MainTab; focusId: string; label: string; icon: React.ReactNode }[] = [
+  const [cielOuvertActive, setCielOuvertActive] = useState<boolean>(() => {
+    return typeof localStorage !== 'undefined' && localStorage.getItem('nayopro_ciel_ouvert_active') === 'true';
+  });
+
+  useEffect(() => {
+    const handleUpdate = () => {
+      setCielOuvertActive(localStorage.getItem('nayopro_ciel_ouvert_active') === 'true');
+    };
+    window.addEventListener('nayopro_ciel_ouvert_updated', handleUpdate);
+    window.addEventListener('storage', handleUpdate);
+    return () => {
+      window.removeEventListener('nayopro_ciel_ouvert_updated', handleUpdate);
+      window.removeEventListener('storage', handleUpdate);
+    };
+  }, []);
+
+  const items: { id: MainTab; focusId: string; label: string; icon: React.ReactNode; isCielOuvert?: boolean }[] = [
     { id: 'home', focusId: 'accueil', label: t.navHome, icon: <Home className="w-5 h-5" /> },
     { id: 'experts', focusId: 'experts', label: t.navExperts, icon: <Wrench className="w-5 h-5" /> },
     { id: 'market', focusId: 'marche', label: t.navMarket, icon: <ShoppingBag className="w-5 h-5" /> },
     { id: 'profile', focusId: 'profil', label: t.navProfile, icon: <User className="w-5 h-5" /> },
+    ...(cielOuvertActive
+      ? [
+          {
+            id: 'ciel-ouvert' as MainTab,
+            focusId: 'ciel-ouvert',
+            label: 'EN DIRECT',
+            icon: <Radio className="w-5 h-5 text-[#FFC107] animate-pulse" />,
+            isCielOuvert: true,
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -682,7 +711,7 @@ export const BottomNav: React.FC<{ activeTab: MainTab; onNavigate: (tab: MainTab
       className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe"
       aria-label={tr.nav_mobile_bar}
     >
-      <div className="grid grid-cols-4 h-16 items-center">
+      <div className={`grid ${cielOuvertActive ? 'grid-cols-5' : 'grid-cols-4'} h-16 items-center`}>
         {items.map((item) => {
           const isActive =
             activeTab === item.id ||
@@ -698,27 +727,40 @@ export const BottomNav: React.FC<{ activeTab: MainTab; onNavigate: (tab: MainTab
                 activeTab === 'about' ||
                 activeTab === 'privacy')) ||
             (item.id === 'home' && (activeTab === 'jobs' || activeTab === 'espace'));
+
+          const isGoldLive = item.isCielOuvert && cielOuvertActive;
+
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => onNavigate(item.id, item.focusId)}
               className={`flex flex-col items-center justify-center min-h-[44px] px-0.5 transition-colors ${
-                isActive
-                  ? 'text-[#071A3E] dark:text-[#FFC107]'
-                  : 'text-slate-500 dark:text-slate-400 hover:text-[#071A3E] dark:hover:text-white'
+                isGoldLive
+                  ? 'text-amber-500 dark:text-[#FFC107]'
+                  : isActive
+                    ? 'text-[#071A3E] dark:text-[#FFC107]'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-[#071A3E] dark:hover:text-white'
               }`}
             >
               <span
                 className={`p-1 rounded-lg transition-colors ${
-                  isActive ? 'bg-[#00C2A8]/20 text-[#071A3E] dark:text-[#00C2A8]' : ''
+                  isGoldLive
+                    ? 'bg-amber-400/20 text-[#FFC107] ring-1 ring-amber-400/50'
+                    : isActive
+                      ? 'bg-[#00C2A8]/20 text-[#071A3E] dark:text-[#00C2A8]'
+                      : ''
                 }`}
               >
                 {item.icon}
               </span>
               <span
-                className={`text-[9.5px] min-[360px]:text-[10px] mt-0.5 whitespace-nowrap ${
-                  isActive ? 'font-black text-[#071A3E] dark:text-[#FFC107]' : 'font-semibold'
+                className={`text-[9px] min-[360px]:text-[9.5px] mt-0.5 whitespace-nowrap ${
+                  isGoldLive
+                    ? 'font-black text-amber-500 dark:text-[#FFC107]'
+                    : isActive
+                      ? 'font-black text-[#071A3E] dark:text-[#FFC107]'
+                      : 'font-semibold'
                 }`}
               >
                 {item.label}

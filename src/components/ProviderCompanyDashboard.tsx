@@ -99,6 +99,8 @@ import type {
 import { DrcLocationFields } from './DrcLocationFields.tsx';
 import { InvoiceModal } from './InvoiceModal.tsx';
 import { MatriculeCard } from './MatriculeCard.tsx';
+import { NayoProtectionClaimsModule } from './NayoProtectionClaimsModule.tsx';
+import { NayoWalletDebtModule } from './NayoWalletDebtModule.tsx';
 
 interface ProviderCompanyDashboardProps {
   currentUser: UserAccount;
@@ -1467,6 +1469,10 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
           </div>
         );
       })()}
+
+      {/* WALLET NAYO PRO + DETTE 15% + RÉCLAMATIONS */}
+      <NayoWalletDebtModule currentUser={currentUser} />
+      <NayoProtectionClaimsModule currentUser={currentUser} />
 
       {/* NIVEAU 2 VÉRIFICATION EXPERT / VENDEUR */}
       <section className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3">

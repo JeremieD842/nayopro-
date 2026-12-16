@@ -300,6 +300,22 @@ const SERVICE_TRANSLATIONS: Record<string, Lang4> = {
   'DJ & Sonorisation': { ln: 'DJ & Sonorisation', en: 'DJ & Sound System', sw: 'DJ & Mifumo ya Sauti' },
   'Maître de cérémonie (MC)': { ln: 'Maître de Cérémonie (MC)', en: 'Master of Ceremonies (MC)', sw: 'Mwendesha Sherehe (MC)' },
   'Guide touristique & Hôtellerie': { ln: 'Guide Touristique & Hôtel', en: 'Tour Guide & Hospitality', sw: 'Mwongoza Watalii & Hoteli' },
+  'Coffreur & Ferrailleur chantier': { ln: 'Coffreur & Ferrailleur ya Chantier', en: 'Formwork & Rebar Specialist', sw: 'Fundi wa Zege & Nondo' },
+  'Plâtrier & Faux-plafond': { ln: 'Plâtrier & Faux-plafond', en: 'Plasterer & False Ceiling', sw: 'Fundi wa Plasta & Dari' },
+  'Étanchéité & Terrasse': { ln: 'Étanchéité & Terrasse', en: 'Waterproofing & Terrace', sw: 'Kuzuia Maji & Veranda' },
+  'Réparateur groupe électrogène': { ln: 'Bobongisi Groupe Électrogène', en: 'Generator Repair Tech', sw: 'Fundi wa Jenereta' },
+  'Technicien ascenseur & portail': { ln: 'Technicien Ascenseur & Portail', en: 'Elevator & Gate Technician', sw: 'Fundi wa Lifti & Geti' },
+  'Réparateur machines à coudre & outils': { ln: 'Bobongisi Masini ya Kotonga', en: 'Sewing Machine & Tool Repair', sw: 'Fundi wa Cherehani & Zana' },
+  'Nettoyage après chantier': { ln: 'Bopeto sima ya Chantier', en: 'Post-Construction Cleaning', sw: 'Usafi Baada ya Ujenzi' },
+  'Entretien espaces verts & élagage': { ln: 'Bobateli Jardin & Kokata Banzete', en: 'Landscaping & Tree Trimming', sw: 'Utunzaji wa Bustani & Miti' },
+  'Cuisinier à domicile': { ln: 'Molambi Bilei na Ndako', en: 'Private Home Chef', sw: 'Mpishi wa Nyumbani' },
+  'Barbier & Soins homme': { ln: 'Kokata Mandefu & Kitoko ya Mobali', en: 'Barber & Men Grooming', sw: 'Kinyozi & Matunzo ya Wanaume' },
+  'Tresses, Pose perruque & Extensions': { ln: 'Kotonga Suki & Perruques', en: 'Braids, Wigs & Hair Extensions', sw: 'Kusuka Nywele & Wigi' },
+  'Massage & Bien-être': { ln: 'Massage & Kolɔngɔnɔ', en: 'Massage & Wellness', sw: 'Masaji & Ustawi' },
+  'Rédaction pub, Voix-off & Spots TV': { ln: 'Kokoma Pub, Voix-off & Spots', en: 'Ad Copywriting, Voice-over & TV Spots', sw: 'Uandishi wa Matangazo & Sauti' },
+  'Chauffeur privé à la journée': { ln: 'Chauffeur Privé ya Mokolo', en: 'Daily Private Chauffeur', sw: 'Dereva Binafsi kwa Siku' },
+  'Location véhicule utilitaire avec chauffeur': { ln: 'Kofutela Motuka ya Misala na Chauffeur', en: 'Utility Vehicle Rental with Driver', sw: 'Kukodisha Gari la Kazi na Dereva' },
+  'Hôtesses & Protocole événementiel': { ln: 'Hôtesses & Protocole ya Fɛti', en: 'Event Hostesses & Protocol', sw: 'Wahudumu & Itifaki ya Sherehe' },
 };
 
 const TRANSVERSAL_TRANSLATIONS: Record<string, Lang4> = {

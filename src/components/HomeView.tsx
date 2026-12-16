@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Briefcase,
   Building2,
@@ -10,6 +10,7 @@ import {
   MessageCircle,
   Mic,
   Phone,
+  Radio,
   Search,
   ShieldAlert,
   ShoppingBag,
@@ -71,7 +72,7 @@ interface HomeViewProps {
     province?: string,
     commune?: string
   ) => void;
-  onNavigateBlock: (block: 'market' | 'experts' | 'depts-services' | 'companies' | 'jobs' | 'espace' | 'profile', focusId?: string) => void;
+  onNavigateBlock: (block: 'market' | 'experts' | 'depts-services' | 'companies' | 'jobs' | 'espace' | 'profile' | 'ciel-ouvert', focusId?: string) => void;
   onOpenDeptsServices: (modeLabel?: string) => void;
   onOpenProblemPhoto: () => void;
   onSelectExpert: (expert: ExpertProfile) => void;
@@ -127,6 +128,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [assistStatus, setAssistStatus] = useState<string | null>(null);
   const [showPwaInfo, setShowPwaInfo] = useState(false);
   const [expertFilter, setExpertFilter] = useState<'all' | 'dispo' | 'proche' | 'pascher'>('all');
+  const [cielOuvertActive, setCielOuvertActive] = useState<boolean>(() => {
+    return typeof localStorage !== 'undefined' && localStorage.getItem('nayopro_ciel_ouvert_active') === 'true';
+  });
+
+  useEffect(() => {
+    const handleUpdate = () => {
+      setCielOuvertActive(localStorage.getItem('nayopro_ciel_ouvert_active') === 'true');
+    };
+    window.addEventListener('nayopro_ciel_ouvert_updated', handleUpdate);
+    window.addEventListener('storage', handleUpdate);
+    return () => {
+      window.removeEventListener('nayopro_ciel_ouvert_updated', handleUpdate);
+      window.removeEventListener('storage', handleUpdate);
+    };
+  }, []);
 
   const supportPhoneRaw = (siteSettings?.supportWhatsapp || BRAND_INFO.phoneRaw).replace(/[^\d+]/g, '');
 
@@ -570,6 +586,34 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </span>
         </button>
       </section>
+
+      {/* BANDE DORÉE CIEL OUVERT : VISIBLE UNIQUEMENT QUAND L'ADMIN L'ACTIVE */}
+      {cielOuvertActive && (
+        <section className="space-y-2">
+          <button
+            type="button"
+            onClick={() => onNavigateBlock('ciel-ouvert', 'ciel-ouvert')}
+            className="w-full p-4 rounded-2xl text-left transition-all shadow-md flex items-center justify-between gap-3 bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 text-[#071A3E] ring-2 ring-amber-300 animate-pulse"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0 shadow-xs bg-[#071A3E] text-[#FFC107]">
+                <Radio className="w-6 h-6 animate-pulse text-[#FFC107]" />
+              </div>
+              <div>
+                <p className="font-display font-black text-sm sm:text-base tracking-tight text-[#071A3E]">
+                  MARCHÉ CIEL OUVERT - EN DIRECT
+                </p>
+                <p className="text-[11px] font-semibold opacity-90 mt-0.5">
+                  Vendeurs en direct 26 Provinces · 0% Commission · Accéder maintenant →
+                </p>
+              </div>
+            </div>
+            <span className="px-3 py-1.5 rounded-xl text-xs font-black shrink-0 shadow-xs bg-[#071A3E] text-[#FFC107]">
+              EN DIRECT →
+            </span>
+          </button>
+        </section>
+      )}
 
       {/* CARTE BLANCHE QR CODE OFFICIEL */}
       <section className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm text-center space-y-4">

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ShieldAlert, X } from 'lucide-react';
 import { AdminDashboard } from './components/AdminDashboard.tsx';
 import { AdminLoginPage } from './components/AdminLoginPage.tsx';
+import { AuthBottomDrawer } from './components/AuthBottomDrawer.tsx';
 import { CompaniesView } from './components/CompaniesView.tsx';
 import { ConditionsPage } from './components/ConditionsPage.tsx';
 import { ContactView } from './components/ContactView.tsx';
@@ -17,6 +18,7 @@ import {
 import { EspaceNayoView } from './components/EspaceNayoView.tsx';
 import { ExpertDetailModal } from './components/ExpertDetailModal.tsx';
 import { ExpertsView, type ExpertMarketProduct } from './components/ExpertsView.tsx';
+import { CielOuvertMarketView } from './components/CielOuvertMarketView.tsx';
 import { HomeView } from './components/HomeView.tsx';
 import { JobsView } from './components/JobsView.tsx';
 import { MarketView } from './components/MarketView.tsx';
@@ -100,6 +102,7 @@ import {
   type SystemCatalogMeta,
 } from './lib/firestoreSync.ts';
 import { subscribePublishedCmsContents } from './lib/cmsService.ts';
+import { getCielOuvertSessionState } from './lib/adminLiveBridge.ts';
 import type { GeoPoint } from './lib/geo.ts';
 import { detectVisitorZoneSilent } from './lib/geoZone.ts';
 import { tx, useLanguage } from './lib/i18n.tsx';
@@ -338,9 +341,25 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     }
     return isClientLoginPathname(window.location.pathname) ? 'login' : 'client';
   });
+  const [authDrawerOpen, setAuthDrawerOpen] = useState(false);
+  const [authDrawerMode, setAuthDrawerMode] = useState<'client' | 'login'>('client');
+  const [cielOuvertActive, setCielOuvertActive] = useState<boolean>(() => getCielOuvertSessionState().active);
   const [detectedCityLabel, setDetectedCityLabel] = useState('Kinshasa - RDC');
   const [upgradeMode, setUpgradeMode] = useState<UpgradeMode>(null);
   const [dismissedInactivityBanner, setDismissedInactivityBanner] = useState(false);
+
+  useEffect(() => {
+    const syncCielOuvert = () => {
+      const next = getCielOuvertSessionState().active;
+      setCielOuvertActive(next);
+    };
+    window.addEventListener('nayopro_ciel_ouvert_updated', syncCielOuvert);
+    window.addEventListener('storage', syncCielOuvert);
+    return () => {
+      window.removeEventListener('nayopro_ciel_ouvert_updated', syncCielOuvert);
+      window.removeEventListener('storage', syncCielOuvert);
+    };
+  }, []);
 
   const [marketQuery, setMarketQuery] = useState('');
   const [marketInitialTab, setMarketInitialTab] = useState<'Tout' | 'Matériaux' | 'Location Grue' | 'Boutique'>('Tout');
@@ -896,6 +915,11 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   };
 
   const handleOpenUpgrade = (mode: 'expert' | 'seller' | 'company', focusId?: string) => {
+    if (!currentUser) {
+      setAuthDrawerMode('client');
+      setAuthDrawerOpen(true);
+      return;
+    }
     setUpgradeMode(mode);
     const defaultFocus =
       mode === 'seller' ? 'vendeur' : mode === 'company' ? 'entreprise-form' : 'profil';
@@ -968,8 +992,8 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     initialMessage?: string;
   }) => {
     if (!currentUser) {
-      setAuthInitialMode('client');
-      navigateTo('profile');
+      setAuthDrawerMode('client');
+      setAuthDrawerOpen(true);
       return;
     }
     try {
@@ -1362,15 +1386,14 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
           activeTab={activeTab}
           onNavigate={navigateTo}
           onOpenAuth={(mode) => {
-            setAuthInitialMode(mode);
-            setUpgradeMode(null);
-            navigateTo('profile');
+            setAuthDrawerMode(mode);
+            setAuthDrawerOpen(true);
           }}
           onScrollHomeSection={handleScrollHomeSection}
           onOpenConversations={() => {
             if (!currentUser) {
-              setAuthInitialMode('client');
-              navigateTo('profile');
+              setAuthDrawerMode('client');
+              setAuthDrawerOpen(true);
               return;
             }
             setActiveConversation(null);
@@ -1546,6 +1569,11 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                   navigateTo('market', 'marche');
                 }}
                 onOpenAuthMode={(mode, focusId) => {
+                  if (!currentUser && (mode === 'client' || mode === 'login')) {
+                    setAuthDrawerMode(mode);
+                    setAuthDrawerOpen(true);
+                    return;
+                  }
                   setAuthInitialMode(mode);
                   setUpgradeMode(null);
                   navigateTo('profile', focusId);
@@ -1585,12 +1613,12 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                 <EspaceProLandingView
                   currentUser={currentUser}
                   onLogin={() => {
-                    setAuthInitialMode('login');
-                    navigateTo('profile');
+                    setAuthDrawerMode('login');
+                    setAuthDrawerOpen(true);
                   }}
                   onRegister={() => {
-                    setAuthInitialMode('client');
-                    navigateTo('profile');
+                    setAuthDrawerMode('client');
+                    setAuthDrawerOpen(true);
                   }}
                   onOpenUpgrade={(mode) => handleOpenUpgrade(mode)}
                   onOpenEspaceNayo={() => navigateTo('espace')}
@@ -1608,8 +1636,8 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                 }
                 onPostCreated={(created) => setEspacePosts((prev) => [created, ...prev])}
                 onRequireAuth={() => {
-                  setAuthInitialMode('client');
-                  navigateTo('profile');
+                  setAuthDrawerMode('client');
+                  setAuthDrawerOpen(true);
                 }}
               />
             )}
@@ -1649,6 +1677,41 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                 onMachineryBooked={() => void fetchBootstrap()}
               />
             )}
+
+            {activeTab === 'ciel-ouvert' &&
+              (cielOuvertActive || currentUser?.email === 'dimbelejeremie50@gmail.com' || currentUser?.role === 'ADMIN' ? (
+                <CielOuvertMarketView
+                  currentUser={currentUser}
+                  isAdmin={currentUser?.email === 'dimbelejeremie50@gmail.com' || currentUser?.role === 'ADMIN'}
+                  onRequireAuth={() => {
+                    setAuthDrawerMode('client');
+                    setAuthDrawerOpen(true);
+                  }}
+                  onStartConversation={(vendor) =>
+                    void handleStartConversation({
+                      partnerProviderId: vendor.id,
+                      subject: `Ciel Ouvert · ${vendor.name}`,
+                      contextType: 'VENDEUR',
+                    })
+                  }
+                />
+              ) : (
+                <div className="max-w-xl mx-auto px-4 py-12 text-center space-y-4">
+                  <h2 className="font-display font-black text-xl text-[#071A3E] dark:text-white">
+                    Le Marché Ciel Ouvert est actuellement fermé
+                  </h2>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">
+                    Ce module s&apos;affiche uniquement lorsque l&apos;Administrateur lance une session EN DIRECT.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('home')}
+                    className="px-6 py-3 rounded-xl bg-[#00C2A8] text-[#071A3E] font-black text-sm"
+                  >
+                    Retour à l&apos;Accueil
+                  </button>
+                </div>
+              ))}
 
             {activeTab === 'experts' && (
               <ExpertsView
@@ -1721,8 +1784,8 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                 currentUser={currentUser}
                 siteSettings={siteSettings}
                 onRequireAuth={() => {
-                  setAuthInitialMode('client');
-                  navigateTo('profile');
+                  setAuthDrawerMode('client');
+                  setAuthDrawerOpen(true);
                 }}
                 onOpenSearch={() => navigateTo('experts')}
                 onOpenConversations={() => {
@@ -1849,8 +1912,8 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
           onClose={() => setSelectedExpert(null)}
           onRequireAuth={() => {
             setSelectedExpert(null);
-            setAuthInitialMode('client');
-            navigateTo('profile');
+            setAuthDrawerMode('client');
+            setAuthDrawerOpen(true);
           }}
           onViewOnMap={handleModalViewOnMap}
           onShowRoute={handleModalShowRoute}
@@ -1889,14 +1952,24 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
           onClose={() => setQuoteFlowProvider(null)}
           onRequireAuth={() => {
             setQuoteFlowProvider(null);
-            setAuthInitialMode('client');
-            navigateTo('profile');
+            setAuthDrawerMode('client');
+            setAuthDrawerOpen(true);
           }}
           onSubmitted={() => {
             setQuoteFlowProvider(null);
             void fetchBootstrap();
             navigateTo('orders');
           }}
+        />
+      )}
+
+      {!isLocked && (
+        <AuthBottomDrawer
+          isOpen={authDrawerOpen}
+          initialMode={authDrawerMode}
+          onClose={() => setAuthDrawerOpen(false)}
+          onAuthenticated={handleAuthenticated}
+          onOpenConditions={() => navigateTo('conditions')}
         />
       )}
 

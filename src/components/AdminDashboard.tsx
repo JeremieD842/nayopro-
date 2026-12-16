@@ -5426,6 +5426,18 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
           </button>
           <button
             type="button"
+            onClick={() => setMenu('founder')}
+            className={`px-3 py-1.5 rounded-xl transition-colors font-black flex items-center gap-1 shadow-xs ${
+              menu === 'founder'
+                ? 'bg-[#FFC107] text-[#071A3E]'
+                : 'bg-gradient-to-r from-amber-500 to-amber-400 text-[#071A3E] hover:from-amber-400 hover:to-amber-300'
+            }`}
+          >
+            <Crown className="w-3.5 h-3.5" />
+            <span>Admin Fondateur</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setMenu('members')}
             className={`px-3 py-1.5 rounded-xl transition-colors ${menu === 'members' ? 'bg-[#FFC107] text-[#071A3E]' : 'bg-white/10 text-white hover:bg-white/20'}`}
           >

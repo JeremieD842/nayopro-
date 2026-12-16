@@ -584,16 +584,16 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
               e.stopPropagation();
               exitStandby();
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-[11px] font-extrabold text-white backdrop-blur-md"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#FFC107] hover:bg-amber-300 text-[#071A3E] text-sm font-black shadow-lg transition-transform active:scale-95"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-5 h-5" />
             <span>
               {tx(
                 lang,
-                'Quitter la veille',
-                'Bima na veille',
-                'Exit standby',
-                'Toka hali ya kusubiri'
+                'X QUITTER LA VEILLE',
+                'X BIMA NA VEILLE',
+                'X EXIT STANDBY',
+                'X TOKA STANDBY'
               )}
             </span>
           </button>

@@ -12,6 +12,7 @@ import {
   FileText,
   Filter,
   Handshake,
+  Heart,
   Home,
   Map as MapIcon,
   MapPin,
@@ -42,6 +43,7 @@ import {
   isExpertVerifiedStrict,
 } from '../data/kinshasaData.ts';
 import { api, getContactGoUrl } from '../lib/api.ts';
+import { FOLLOW_UPDATED_EVENT, getFollowedIds, toggleFollowId } from '../lib/captureValidation.ts';
 import { buildCardWhatsappUrl, formatPubDate, formatWhatsappDisplay } from '../lib/cardFormat.ts';
 import { MultiPrice, useCurrency } from '../lib/currency.tsx';
 import { publishExpertDirectOnline } from '../lib/firestoreSync.ts';
@@ -390,6 +392,13 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
   const [confirmedPurchaseIds, setConfirmedPurchaseIds] = useState<Record<string, boolean>>({});
   const [confirmedRentalIds, setConfirmedRentalIds] = useState<Record<string, boolean>>({});
   const [rentalDaysById, setRentalDaysById] = useState<Record<string, number>>({});
+  const [followedIds, setFollowedIds] = useState<string[]>(() => getFollowedIds());
+
+  useEffect(() => {
+    const syncFollow = () => setFollowedIds(getFollowedIds());
+    window.addEventListener(FOLLOW_UPDATED_EVENT, syncFollow);
+    return () => window.removeEventListener(FOLLOW_UPDATED_EVENT, syncFollow);
+  }, []);
 
   // Formulaire VENDRE
   const [sellName, setSellName] = useState('');
@@ -2574,39 +2583,25 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
         </div>
       )}
 
-      {/* CARTE NAYOPRO INTERACTIVE */}
-      {viewMode !== 'list' && (
-        <div ref={mapWrapperRef}>
-          <ExpertsInteractiveMap
-            experts={smartRanked.items.map((f) => f.expert)}
-            userGps={userGps}
-            referenceProvince={referenceProvince}
-            referenceCommune={referenceCommune}
-            gpsStatus={gpsStatus}
-            onRequestGps={onRequestGps}
-            onChangeReferenceProvince={onChangeReferenceProvince}
-            onChangeReferenceCommune={onChangeReferenceCommune}
-            externalFocusExpertId={localFocusId}
-            externalRouteExpertId={localRouteId}
-            externalActionNonce={localActionNonce}
-            onSelectExpert={onSelectExpert}
-            title={t.mapTitle}
-            subtitle={tx(
-              lang,
-              'Point Bleu : votre position · Points Verts : experts DISPO. Cliquez pour voir la fiche ou tracer l’itinéraire.',
-              'Point ya Bleu : esika ozali · Points ya Vert : bato ya musala DISPO. Finika pona komona to kokende.',
-              'Blue Dot: your location · Green Dots: AVAILABLE experts. Click to view profile or draw route.',
-              'Nukta ya Bluu: ulipo · Nukta za Kijani: wataalamu WALIOPO. Bonyeza kuona wasifu au kuchora njia.'
-            )}
-            heightClass={viewMode === 'map' ? 'h-[62vh] min-h-[460px]' : 'h-[380px] sm:h-[440px]'}
-          />
-        </div>
-      )}
-
-      {/* Liste des Experts */}
+      {/* Liste des Experts (Affichée en premier) */}
       {viewMode !== 'map' && (
         <>
-          {smartRanked.items.length > 0 && (
+          {smartRanked.items.length === 0 ? (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 text-center space-y-3 shadow-sm">
+              <p className="font-display font-bold text-sm sm:text-base text-[#071A3E] dark:text-white">
+                Aucun expert pour le moment à {commune !== 'all' ? commune : referenceCommune || 'Gombe'} - Clique ici pour laisser ta demande à NAYOPRO
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  document.getElementById('leave-demand-section')?.scrollIntoView({ behavior: 'smooth' });
+                }}
+                className="px-5 py-2.5 rounded-xl bg-[#00C2A8] text-[#071A3E] font-black text-xs hover:bg-emerald-400 shadow-sm"
+              >
+                Laisser ma demande à NAYOPRO
+              </button>
+            </div>
+          ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {smartRanked.items.map(({ expert, distanceKm, levelNote }) => {
                 const safeName = expert.name || 'Expert NAYOPRO';
@@ -2734,7 +2729,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                         {tx(lang, 'Contacter', 'Benga na WhatsApp', 'Contact', 'Wasiliana')} · {waDisplay}
                       </a>
 
-                      <div className="grid grid-cols-3 gap-1.5">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                         <button
                           type="button"
                           onClick={() => handleCardViewOnMap(expert)}
@@ -2749,6 +2744,25 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                           className="min-h-[38px] rounded-xl bg-[#00C2A8] text-[#071A3E] text-[11px] font-extrabold flex items-center justify-center gap-1 hover:bg-[#00d4b7]"
                         >
                           {tx(lang, 'Devis', 'Devis', 'Quote', 'Nukuu')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            toggleFollowId(expert.id);
+                            setFollowedIds(getFollowedIds());
+                          }}
+                          className={`min-h-[38px] rounded-xl border text-[11px] font-extrabold flex items-center justify-center gap-1 transition-colors ${
+                            followedIds.includes(expert.id)
+                              ? 'bg-pink-50 dark:bg-pink-950/40 border-pink-300 dark:border-pink-700 text-pink-700 dark:text-pink-300'
+                              : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-pink-400'
+                          }`}
+                        >
+                          <Heart
+                            className={`w-3.5 h-3.5 ${
+                              followedIds.includes(expert.id) ? 'fill-pink-500 text-pink-500' : 'text-pink-500'
+                            }`}
+                          />
+                          {followedIds.includes(expert.id) ? 'Suivi ✓' : 'Suivre'}
                         </button>
                         {isBusy ? (
                           <button
@@ -2785,6 +2799,50 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
               >
                 {tx(lang, 'Charger 20 experts suivants', 'Lakisa experts 20 mosusu', 'Load next 20 experts', 'Pakia wataalamu 20 wanaofuata')}
               </button>
+            </div>
+          )}
+
+          {/* BOUTON VOIR LA CARTE APRÈS LES EXPERTS */}
+          <div className="pt-4 flex justify-center">
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('map');
+                mapWrapperRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+              className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#071A3E] hover:bg-[#0A2A5E] text-white font-black text-sm shadow-md"
+            >
+              <MapIcon className="w-4 h-4 text-[#00C2A8]" />
+              <span>Voir la carte NAYOPRO</span>
+            </button>
+          </div>
+
+          {/* CARTE NAYOPRO INTERACTIVE (PLACÉE APRÈS LES EXPERTS) */}
+          {viewMode !== 'list' && (
+            <div ref={mapWrapperRef} className="pt-4">
+              <ExpertsInteractiveMap
+                experts={smartRanked.items.map((f) => f.expert)}
+                userGps={userGps}
+                referenceProvince={referenceProvince}
+                referenceCommune={referenceCommune}
+                gpsStatus={gpsStatus}
+                onRequestGps={onRequestGps}
+                onChangeReferenceProvince={onChangeReferenceProvince}
+                onChangeReferenceCommune={onChangeReferenceCommune}
+                externalFocusExpertId={localFocusId}
+                externalRouteExpertId={localRouteId}
+                externalActionNonce={localActionNonce}
+                onSelectExpert={onSelectExpert}
+                title={t.mapTitle}
+                subtitle={tx(
+                  lang,
+                  'Point Bleu : votre position · Points Verts : experts DISPO. Cliquez pour voir la fiche ou tracer l’itinéraire.',
+                  'Point ya Bleu : esika ozali · Points ya Vert : bato ya musala DISPO. Finika pona komona to kokende.',
+                  'Blue Dot: your location · Green Dots: AVAILABLE experts. Click to view profile or draw route.',
+                  'Nukta ya Bluu: ulipo · Nukta za Kijani: wataalamu WALIOPO. Bonyeza kuona wasifu au kuchora njia.'
+                )}
+                heightClass="h-[380px] sm:h-[440px]"
+              />
             </div>
           )}
 
