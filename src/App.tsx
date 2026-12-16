@@ -349,6 +349,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   const [cielOuvertActive, setCielOuvertActive] = useState<boolean>(() => getCielOuvertSessionState().active);
   const [detectedCityLabel, setDetectedCityLabel] = useState('Kinshasa - RDC');
   const [upgradeMode, setUpgradeMode] = useState<UpgradeMode>(null);
+  const [standbySubTier, setStandbySubTier] = useState<'A' | 'B' | 'C' | undefined>(undefined);
   const [dismissedInactivityBanner, setDismissedInactivityBanner] = useState(false);
 
   useEffect(() => {
@@ -1458,6 +1459,16 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
           paymentNumbers={subscriptionConfig.paymentNumbers || appSettingsState?.paymentNumbers}
           visitorZone={visitorZone}
           onAdViewed={handleAdViewedCountUpdated}
+          onOpenSubscription={(opts) => {
+            lastActivityAtRef.current = Date.now();
+            setShowStandby(false);
+            setStandbySubTier(opts?.tier);
+            if (isAuthenticatedAdmin && !inAdminClientMode) {
+              void handleEnterAdminClientMode({ tab: 'subscription' });
+            } else {
+              navigateTo('subscription');
+            }
+          }}
           globalMessage={globalMessage}
         />
       )}
@@ -2341,6 +2352,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                   void fetchBootstrap();
                 }}
                 onGoToProfile={() => navigateTo('profile')}
+                initialTier={standbySubTier}
                 globalMessage={globalMessage}
               />
             )}

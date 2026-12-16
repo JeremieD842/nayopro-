@@ -62,6 +62,7 @@ interface StandbyScreensaverProps {
   paymentNumbers?: PaymentNumberEntry[];
   visitorZone?: VisitorGeoZone;
   onAdViewed?: (adId: string, vuesTotales: number) => void;
+  onOpenSubscription?: (opts?: { category?: 'EXPERT' | 'VENDEUR' | 'FOURNISSEUR' | 'ENTREPRISE'; tier?: 'A' | 'B' | 'C' }) => void;
   globalMessage?: { title: string; subtitle: string; enabled: boolean };
 }
 
@@ -169,6 +170,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
   paymentNumbers,
   visitorZone,
   onAdViewed,
+  onOpenSubscription,
   globalMessage,
 }) => {
   const { lang } = useLanguage();
@@ -952,30 +954,76 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-              <div className="rounded-2xl bg-white/10 border border-white/15 p-3.5 space-y-1">
-                <p className="font-black text-[#FFC107]">EXPERT</p>
-                <p>A (1S) : <strong>{formatSpaced(priceExpA)} CDF</strong></p>
-                <p>B (15 JRS) : <strong>{formatSpaced(priceExpB)} CDF</strong></p>
-                <p>C (1 MOIS) : <strong>{formatSpaced(priceExpC)} CDF</strong></p>
-              </div>
-              <div className="rounded-2xl bg-white/10 border border-white/15 p-3.5 space-y-1">
-                <p className="font-black text-[#FFC107]">VENDEUR</p>
-                <p>A (1S) : <strong>{formatSpaced(priceVendA)} CDF</strong></p>
-                <p>B (15 JRS) : <strong>{formatSpaced(priceVendB)} CDF</strong></p>
-                <p>C (1 MOIS) : <strong>{formatSpaced(priceVendC)} CDF</strong></p>
-              </div>
-              <div className="rounded-2xl bg-white/10 border border-white/15 p-3.5 space-y-1">
-                <p className="font-black text-[#FFC107]">FOURNISSEUR</p>
-                <p>A (1S) : <strong>{formatSpaced(priceFournA)} CDF</strong></p>
-                <p>B (15 JRS) : <strong>{formatSpaced(priceFournB)} CDF</strong></p>
-                <p>C (1 MOIS) : <strong>{formatSpaced(priceFournC)} CDF</strong></p>
-              </div>
-              <div className="rounded-2xl bg-white/10 border border-white/15 p-3.5 space-y-1">
-                <p className="font-black text-[#FFC107]">ENTREPRISE</p>
-                <p>A (1S) : <strong>{formatSpaced(priceEntA)} CDF</strong></p>
-                <p>B (15 JRS) : <strong>{formatSpaced(priceEntB)} CDF</strong></p>
-                <p>C (1 MOIS) : <strong>{formatSpaced(priceEntC)} CDF</strong></p>
-              </div>
+              {(
+                [
+                  {
+                    cat: 'EXPERT' as const,
+                    rows: [
+                      { tier: 'A' as const, label: 'A (1S)', price: priceExpA },
+                      { tier: 'B' as const, label: 'B (15 JRS)', price: priceExpB },
+                      { tier: 'C' as const, label: 'C (1 MOIS)', price: priceExpC },
+                    ],
+                  },
+                  {
+                    cat: 'VENDEUR' as const,
+                    rows: [
+                      { tier: 'A' as const, label: 'A (1S)', price: priceVendA },
+                      { tier: 'B' as const, label: 'B (15 JRS)', price: priceVendB },
+                      { tier: 'C' as const, label: 'C (1 MOIS)', price: priceVendC },
+                    ],
+                  },
+                  {
+                    cat: 'FOURNISSEUR' as const,
+                    rows: [
+                      { tier: 'A' as const, label: 'A (1S)', price: priceFournA },
+                      { tier: 'B' as const, label: 'B (15 JRS)', price: priceFournB },
+                      { tier: 'C' as const, label: 'C (1 MOIS)', price: priceFournC },
+                    ],
+                  },
+                  {
+                    cat: 'ENTREPRISE' as const,
+                    rows: [
+                      { tier: 'A' as const, label: 'A (1S)', price: priceEntA },
+                      { tier: 'B' as const, label: 'B (15 JRS)', price: priceEntB },
+                      { tier: 'C' as const, label: 'C (1 MOIS)', price: priceEntC },
+                    ],
+                  },
+                ]
+              ).map((group) => (
+                <div key={group.cat} className="rounded-2xl bg-white/10 border border-white/15 hover:border-[#FFC107] p-3.5 space-y-1.5 transition-colors">
+                  <button
+                    type="button"
+                    onTouchStart={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      exitStandby();
+                      onOpenSubscription?.({ category: group.cat, tier: 'A' });
+                    }}
+                    className="w-full text-left font-black text-[#FFC107] hover:underline flex items-center justify-between"
+                  >
+                    <span>{group.cat}</span>
+                    <span className="text-[10px] text-[#00C2A8]">Mobile Money →</span>
+                  </button>
+                  <div className="space-y-1">
+                    {group.rows.map((r) => (
+                      <button
+                        key={r.tier}
+                        type="button"
+                        onTouchStart={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          exitStandby();
+                          onOpenSubscription?.({ category: group.cat, tier: r.tier });
+                        }}
+                        className="w-full text-left px-2 py-1 rounded-lg bg-black/25 hover:bg-[#FFC107] hover:text-[#071A3E] flex items-center justify-between transition-colors"
+                      >
+                        <span>{r.label}</span>
+                        <strong>{formatSpaced(r.price)} CDF</strong>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
             </div>
 
             <div className="rounded-2xl bg-black/50 border border-[#00C2A8]/40 px-4 py-3 overflow-hidden">

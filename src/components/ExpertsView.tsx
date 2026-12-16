@@ -416,6 +416,8 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
 
   // 1. TROUVER UN EXPERT
   const [quickExpertSearch, setQuickExpertSearch] = useState('');
+  const [autreDeptId, setAutreDeptId] = useState<string | null>(null);
+  const [autreServiceText, setAutreServiceText] = useState('');
   const [selectedQuickExpert, setSelectedQuickExpert] = useState<ExpertProfile | null>(null);
   const [quickExpertContactOpen, setQuickExpertContactOpen] = useState(false);
   const [quickExpertContactMsg, setQuickExpertContactMsg] = useState('');
@@ -1126,6 +1128,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                           key={srv}
                           type="button"
                           onClick={() => {
+                            setAutreDeptId(null);
                             setDepartmentId(d.id);
                             setKeyword(srv);
                           }}
@@ -1138,7 +1141,49 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                           {getLocalizedService(srv, lang)}
                         </button>
                       ))}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDepartmentId(d.id);
+                          setAutreDeptId(autreDeptId === d.id ? null : d.id);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg border text-xs font-black transition-colors ${
+                          autreDeptId === d.id
+                            ? 'bg-[#FFC107] text-[#071A3E] border-[#071A3E]'
+                            : 'bg-amber-100 text-amber-900 border-amber-300 hover:bg-amber-200'
+                        }`}
+                      >
+                        + AUTRE (Préciser)
+                      </button>
                     </div>
+
+                    {autreDeptId === d.id && (
+                      <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                        <input
+                          type="text"
+                          value={autreServiceText}
+                          onChange={(e) => {
+                            setAutreServiceText(e.target.value);
+                            setDepartmentId(d.id);
+                            setKeyword(e.target.value);
+                          }}
+                          placeholder={`Précisez votre besoin AUTRE dans ${deptTitle}...`}
+                          className="flex-1 h-9 px-3 rounded-xl border border-amber-300 bg-white text-xs text-slate-900"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDepartmentId(d.id);
+                            if (autreServiceText.trim()) {
+                              setKeyword(autreServiceText.trim());
+                            }
+                          }}
+                          className="h-9 px-3.5 rounded-xl bg-[#071A3E] text-[#FFC107] text-xs font-black whitespace-nowrap"
+                        >
+                          Rechercher
+                        </button>
+                      </div>
+                    )}
 
                     {d.id === 'dept-17' && (
                       <div className="pt-2 border-t border-slate-200 space-y-2">

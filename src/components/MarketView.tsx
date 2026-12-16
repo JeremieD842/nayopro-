@@ -261,9 +261,25 @@ export const MarketView: React.FC<MarketViewProps> = ({
         inStock: true,
       },
     ];
+    const activeMarketCat =
+      selectedMarketCatId !== 'ALL'
+        ? MARKET_CATEGORIES_12.find((c) => c.id === selectedMarketCatId) || null
+        : null;
     const list = materials.length > 0 ? materials : sampleMaterials;
     return list.filter((m) => {
       if (activeCatTab !== 'Tout' && resolveMarketBucket(m) !== activeCatTab) return false;
+      if (activeMarketCat) {
+        const hayCat = `${m.name} ${m.category} ${m.description} ${m.supplier}`.toLowerCase();
+        const catKeywords = [
+          ...activeMarketCat.subItems.filter((s) => s !== 'AUTRE'),
+          ...activeMarketCat.label
+            .replace(/^\d+\.\s*/, '')
+            .split(/[\s,&]+/)
+            .filter((w) => w.length >= 4),
+        ].map((kw) => kw.toLowerCase());
+        const matchesCat = catKeywords.some((kw) => hayCat.includes(kw));
+        if (!matchesCat) return false;
+      }
       if (filterProvince !== 'all' && (m.province || 'Kinshasa') !== filterProvince) return false;
       if (commune !== 'all' && (m.stockCommune || m.commune) !== commune && m.commune !== commune) return false;
       if (q) {
@@ -272,7 +288,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
       }
       return true;
     });
-  }, [materials, activeCatTab, keyword, filterProvince, commune, tr]);
+  }, [materials, activeCatTab, selectedMarketCatId, keyword, filterProvince, commune, tr]);
 
   const handleConfirmReserve = async (e: React.FormEvent) => {
     e.preventDefault();

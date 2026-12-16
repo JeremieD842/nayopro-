@@ -164,8 +164,19 @@ export function formatCdf(amount: number): string {
   return `${amount.toLocaleString('fr-FR')} CDF`;
 }
 
+export function normalizeWhatsAppDigits(phoneRaw: string = BRAND_INFO.phoneRaw): string {
+  let digits = String(phoneRaw || '').replace(/[^\d]/g, '');
+  if (digits.startsWith('00')) {
+    digits = digits.slice(2);
+  }
+  if (digits.startsWith('0') && digits.length === 10) {
+    digits = `243${digits.slice(1)}`;
+  }
+  return digits || BRAND_INFO.phoneRaw.replace(/[^\d]/g, '');
+}
+
 export function buildWhatsAppLink(message: string, phoneRaw: string = BRAND_INFO.phoneRaw): string {
-  const digits = phoneRaw.replace(/[^\d]/g, '') || BRAND_INFO.phoneRaw;
+  const digits = normalizeWhatsAppDigits(phoneRaw);
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
 }
 

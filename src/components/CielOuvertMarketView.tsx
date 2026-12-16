@@ -1,12 +1,14 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
+  Camera,
   CheckCircle2,
   Clock,
   Heart,
   MapPin,
   MessageCircle,
   MessageSquareText,
+  Mic,
   Phone,
   Plus,
   Radio,
@@ -15,7 +17,8 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { getCielOuvertSessionState, setCielOuvertSessionState } from '../lib/adminLiveBridge.ts';
+import { getCielOuvertSessionState, setCielOuvertSessionState, upsertAdminOrder } from '../lib/adminLiveBridge.ts';
+import { buildWhatsAppLink, normalizeWhatsAppDigits } from '../lib/api.ts';
 import { FOLLOW_UPDATED_EVENT, isFollowingId, toggleFollowId } from '../lib/captureValidation.ts';
 import { formatWhatsappDisplay } from '../lib/cardFormat.ts';
 import { useCurrency } from '../lib/currency.tsx';
@@ -145,6 +148,11 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
   });
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [voiceListening, setVoiceListening] = useState(false);
+  const [searchPhotoName, setSearchPhotoName] = useState('');
+  const [searchPhotoPreview, setSearchPhotoPreview] = useState('');
+  const searchPhotoRef = useRef<HTMLInputElement | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const [tradeMode, setTradeMode] = useState<'TOUS' | 'ACHETER' | 'LOUER'>('TOUS');
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [, setFollowTick] = useState(0);
@@ -190,13 +198,72 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
     window.addEventListener('nayopro_ciel_ouvert_vendors_updated', onVendorsChange);
     window.addEventListener('storage', onLiveChange);
     window.addEventListener(FOLLOW_UPDATED_EVENT, onFollowChange);
+    const clockTimer = window.setInterval(() => setNowTick(Date.now()), 1000);
     return () => {
+      window.clearInterval(clockTimer);
       window.removeEventListener('nayopro_ciel_ouvert_updated', onLiveChange);
       window.removeEventListener('nayopro_ciel_ouvert_vendors_updated', onVendorsChange);
       window.removeEventListener('storage', onLiveChange);
       window.removeEventListener(FOLLOW_UPDATED_EVENT, onFollowChange);
     };
   }, []);
+
+  const handleVoiceSearch = () => {
+    const win = window as unknown as {
+      SpeechRecognition?: new () => { lang: string; interimResults: boolean; onresult: (ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onerror: () => void; onend: () => void; start: () => void };
+      webkitSpeechRecognition?: new () => { lang: string; interimResults: boolean; onresult: (ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onerror: () => void; onend: () => void; start: () => void };
+    };
+    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setStatusBanner('Recherche vocale non supportée sur ce navigateur — saisissez ou utilisez la photo.');
+      return;
+    }
+    try {
+      const rec = new SpeechRec();
+      rec.lang = 'fr-FR';
+      rec.interimResults = false;
+      setVoiceListening(true);
+      rec.onresult = (ev) => {
+        const transcript = ev.results?.[0]?.[0]?.transcript || '';
+        if (transcript.trim()) setSearchQuery(transcript.trim());
+      };
+      rec.onerror = () => setVoiceListening(false);
+      rec.onend = () => setVoiceListening(false);
+      rec.start();
+    } catch {
+      setVoiceListening(false);
+    }
+  };
+
+  const handlePhotoSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setSearchPhotoName(file.name);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') setSearchPhotoPreview(reader.result);
+    };
+    reader.readAsDataURL(file);
+    const stem = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim();
+    if (stem && !/^(img|dsc|photo|screenshot|capture|\d+)$/i.test(stem)) {
+      setSearchQuery(stem);
+    }
+    setStatusBanner(`Recherche par photo activée (${file.name}).`);
+  };
+
+  const liveClockLabel = useMemo(() => {
+    const d = new Date(nowTick);
+    const dateStr = d.toLocaleDateString('fr-FR', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
+    const timeStr = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const endOfSession = new Date(d);
+    endOfSession.setHours(18, 0, 0, 0);
+    const diffSec = Math.max(0, Math.floor((endOfSession.getTime() - d.getTime()) / 1000));
+    const hh = String(Math.floor(diffSec / 3600)).padStart(2, '0');
+    const mm = String(Math.floor((diffSec % 3600) / 60)).padStart(2, '0');
+    const ss = String(diffSec % 60).padStart(2, '0');
+    const countdown = diffSec > 0 ? `Fin dans ${hh}h ${mm}m ${ss}s` : 'Prolongation Live active';
+    return `${dateStr} · ${timeStr} · ${countdown}`;
+  }, [nowTick]);
 
   const toggleAdminActivation = () => {
     const nextState = !cielOuvertActive;
@@ -327,10 +394,34 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
       return;
     }
     const { vendor, mode } = bookingVendor;
+    const itemName = bookingProduct || vendor.products[0]?.name || 'Table Live';
+    const matchedProd = vendor.products.find((p) => p.name === itemName) || vendor.products[0];
+    const unitUsd = matchedProd ? matchedProd.priceUsd : vendor.tablePriceUsd;
+    const totalUsd = Math.max(1, unitUsd * Math.max(1, bookingQty));
+    try {
+      upsertAdminOrder({
+        id: `ord-co-${Date.now()}`,
+        orderNumber: `CO-${mode === 'DEVIS' ? 'DEV' : 'RES'}-${Date.now().toString().slice(-5)}`,
+        clientName: currentUser.name,
+        clientPhone: bookingPhone || currentUser.phone || '+243 821 338 794',
+        vendorName: vendor.name,
+        vendorPhone: vendor.whatsapp,
+        itemName: `${mode === 'DEVIS' ? '[DEVIS CIEL OUVERT] ' : ''}${itemName}`,
+        quantity: Math.max(1, bookingQty),
+        amountUsd: totalUsd,
+        amountCdf: Math.round(totalUsd * 2300),
+        paymentMode: 'Ciel Ouvert (0%)',
+        status: 'EN ATTENTE',
+        createdAt: new Date().toISOString(),
+        note: bookingNote.trim() || `Table ${vendor.tableType} · ${vendor.commune}`,
+      });
+    } catch {
+      // ignore storage quota errors
+    }
     setBookingDone(
       mode === 'DEVIS'
-        ? `Demande de devis envoyée à ${vendor.name} (${bookingProduct || vendor.products[0]?.name || 'Table Live'}). Réponse rapide sur votre WhatsApp ${bookingPhone || currentUser.phone}.`
-        : `Réservation confirmée chez ${vendor.name} (${bookingQty}× ${bookingProduct || vendor.products[0]?.name || 'Article'}) — 0% Commission NAYO PRO.`
+        ? `Demande de devis envoyée à ${vendor.name} (${itemName}). Réponse rapide sur votre WhatsApp ${bookingPhone || currentUser.phone}.`
+        : `Réservation confirmée chez ${vendor.name} (${bookingQty}× ${itemName}) — 0% Commission NAYO PRO.`
     );
     setTimeout(() => {
       setStatusBanner(
@@ -426,31 +517,63 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
             <Calendar className="w-4 h-4 text-yellow-200" />
             <span>Session Kinshasa & Provinces · 0% Commission NAYO PRO</span>
           </div>
-          <div className="flex items-center gap-2 font-mono-num bg-black/20 px-4 py-2 rounded-xl">
-            <Clock className="w-4 h-4 text-yellow-300" />
-            <span>{cielOuvertActive ? 'EN DIRECT JUSQU’À 18:00' : 'En attente d’activation Admin'}</span>
+          <div className="flex items-center gap-2 font-mono-num bg-black/25 px-4 py-2 rounded-xl">
+            <Clock className="w-4 h-4 text-yellow-300 shrink-0" />
+            <span>{cielOuvertActive ? `EN DIRECT · ${liveClockLabel}` : `En attente d’activation Admin · ${liveClockLabel}`}</span>
           </div>
         </div>
       </div>
 
-      {/* Barre de Recherche & Filtres ACHETER / LOUER */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 flex flex-col md:flex-row items-center justify-between gap-4 shadow-sm">
-        <div className="relative flex-1 w-full">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={tx(
-              lang,
-              'Rechercher un vendeur ou un produit Ciel Ouvert...',
-              'Luka motekisi to eloko...',
-              'Search Open Sky vendor or product...',
-              'Tafuta muuzaji au bidhaa...'
-            )}
-            className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm dark:text-white"
-          />
-        </div>
+      {/* Barre de Recherche Texte + Voix + Photo & Filtres ACHETER / LOUER */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 flex flex-col gap-3 shadow-sm">
+        <div className="flex flex-col md:flex-row items-center justify-between gap-3">
+          <div className="relative flex-1 w-full flex items-center gap-2">
+            <div className="relative flex-1">
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={tx(
+                  lang,
+                  'Rechercher un vendeur ou un produit Ciel Ouvert...',
+                  'Luka motekisi to eloko...',
+                  'Search Open Sky vendor or product...',
+                  'Tafuta muuzaji au bidhaa...'
+                )}
+                className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm dark:text-white"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={handleVoiceSearch}
+              title="Recherche vocale"
+              aria-label="Recherche vocale"
+              className={`h-11 w-11 rounded-xl border flex items-center justify-center shrink-0 transition-colors ${
+                voiceListening
+                  ? 'bg-red-600 text-white border-red-600 animate-pulse'
+                  : 'bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-[#071A3E] dark:text-[#FFC107] hover:bg-slate-200'
+              }`}
+            >
+              <Mic className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => searchPhotoRef.current?.click()}
+              title="Recherche par photo"
+              aria-label="Recherche par photo"
+              className="h-11 w-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-[#071A3E] dark:text-[#00C2A8] hover:bg-slate-200 flex items-center justify-center shrink-0 transition-colors"
+            >
+              <Camera className="w-4 h-4" />
+            </button>
+            <input
+              ref={searchPhotoRef}
+              type="file"
+              accept="image/*"
+              onChange={handlePhotoSearchChange}
+              className="hidden"
+            />
+          </div>
 
         <div className="flex items-center gap-2 w-full md:w-auto">
           {(['TOUS', 'ACHETER', 'LOUER'] as const).map((m) => (
@@ -468,6 +591,25 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
             </button>
           ))}
         </div>
+        </div>
+        {searchPhotoPreview && (
+          <div className="flex items-center justify-between gap-2 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-xl px-3 py-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <img src={searchPhotoPreview} alt="Recherche photo" className="w-8 h-8 rounded-lg object-cover shrink-0" />
+              <span className="font-bold text-amber-900 dark:text-amber-200 truncate">Photo analysée : {searchPhotoName}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setSearchPhotoPreview('');
+                setSearchPhotoName('');
+              }}
+              className="text-red-600 font-black px-2"
+            >
+              ×
+            </button>
+          </div>
+        )}
       </div>
 
       {/* FEED DES VENDEURS EN LIVE */}
@@ -581,9 +723,10 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
                   {/* Boutons d'Action Directe : WhatsApp, Appeler, Réserver, Devis, Discuter */}
                   <div className="p-4 pt-0 space-y-2">
                     <a
-                      href={`https://wa.me/${vendor.whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(
-                        `Bonjour ${vendor.name}, je vous contacte depuis le Marché Ciel Ouvert NAYOPRO.`
-                      )}`}
+                      href={buildWhatsAppLink(
+                        `Bonjour ${vendor.name}, je vous contacte depuis le Marché Ciel Ouvert NAYOPRO.`,
+                        vendor.whatsapp
+                      )}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="w-full min-h-[40px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-sm"
@@ -594,7 +737,7 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
 
                     <div className="grid grid-cols-2 gap-2">
                       <a
-                        href={`tel:${vendor.whatsapp}`}
+                        href={`tel:+${normalizeWhatsAppDigits(vendor.whatsapp)}`}
                         className="min-h-[38px] rounded-xl bg-[#071A3E] text-white text-[11px] font-extrabold flex items-center justify-center gap-1 hover:bg-[#0A2A5E]"
                       >
                         <Phone className="w-3.5 h-3.5 text-yellow-300" />

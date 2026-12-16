@@ -31,6 +31,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { BRAND_INFO, isExpertVerifiedStrict } from '../data/kinshasaData.ts';
+import { upsertKycSubmission } from '../lib/adminLiveBridge.ts';
 import { NayoWalletDebtModule } from './NayoWalletDebtModule.tsx';
 import { NayoProtectionClaimsModule } from './NayoProtectionClaimsModule.tsx';
 import {
@@ -540,15 +541,13 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
 
         // Central KYC liaison: register dossier with real uploaded documents for Founder Admin review and wallet activation
         try {
-          const kycRaw = localStorage.getItem('nayopro_kyc_submissions');
-          const list = kycRaw ? JSON.parse(kycRaw) : [];
-          const newKyc = {
+          upsertKycSubmission({
             id: `kyc-${Date.now()}`,
             userId: res.user.id,
             fullName: upName.trim() || res.user.name,
             role: targetType,
-            phone: res.user.phone,
-            email: res.user.email,
+            phone: res.user.phone || currentUser.phone || '',
+            email: res.user.email || currentUser.email,
             province: upProvince,
             commune: upCommune,
             quartier: upQuartier,
@@ -560,10 +559,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             submittedAt: new Date().toISOString(),
             status: 'EN_ATTENTE',
             isWalletActivated: false,
-          };
-          list.unshift(newKyc);
-          localStorage.setItem('nayopro_kyc_submissions', JSON.stringify(list));
-          window.dispatchEvent(new CustomEvent('nayopro_kyc_updated', { detail: list }));
+          });
         } catch {
           // ignore
         }
@@ -707,6 +703,10 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                       if (r !== 'CLIENT' && !upExtraRoles.includes(r)) {
                         setUpgradeMode(r === 'VENDEUR' ? 'seller' : r === 'FOURNISSEUR' ? 'supplier' : r === 'ENTREPRISE' ? 'company' : 'expert');
                         setUpName(r === 'EXPERT' ? currentUser.name : '');
+                        setErrorMsg(null);
+                        window.setTimeout(() => {
+                          document.getElementById('upgrade-form-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }, 60);
                       }
                     }}
                     className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition-colors ${
@@ -860,6 +860,9 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                   setUpgradeMode('expert');
                   setUpName(currentUser.name);
                   setErrorMsg(null);
+                  window.setTimeout(() => {
+                    document.getElementById('upgrade-form-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }, 60);
                 }}
                 className="min-h-[52px] px-4 py-3 rounded-2xl bg-[#00C2A8] text-[#0A2A5E] text-xs font-extrabold flex items-center justify-center gap-2 hover:bg-[#00d4b7]"
               >
@@ -872,6 +875,9 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                   setUpgradeMode('seller');
                   setUpName('');
                   setErrorMsg(null);
+                  window.setTimeout(() => {
+                    document.getElementById('upgrade-form-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }, 60);
                 }}
                 className="min-h-[52px] px-4 py-3 rounded-2xl bg-[#FFC107] text-[#0A2A5E] text-xs font-extrabold flex items-center justify-center gap-2 hover:bg-[#ffca2c]"
               >
@@ -884,6 +890,9 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                   setUpgradeMode('supplier');
                   setUpName('');
                   setErrorMsg(null);
+                  window.setTimeout(() => {
+                    document.getElementById('upgrade-form-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }, 60);
                 }}
                 className="min-h-[52px] px-4 py-3 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold flex items-center justify-center gap-2 hover:bg-emerald-700"
               >
@@ -896,6 +905,9 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                   setUpgradeMode('company');
                   setUpName('');
                   setErrorMsg(null);
+                  window.setTimeout(() => {
+                    document.getElementById('upgrade-form-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }, 60);
                 }}
                 className="min-h-[52px] px-4 py-3 rounded-2xl bg-[#0A2A5E] text-white text-xs font-extrabold flex items-center justify-center gap-2 hover:bg-[#0D3678]"
               >
@@ -1021,6 +1033,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
 
         {/* FORMULAIRE UPGRADE CLIENT -> EXPERT / VENDEUR / FOURNISSEUR / ENTREPRISE */}
         {upgradeMode && (
+          <div id="upgrade-form-panel" className="scroll-mt-24">
           <form
             noValidate
             id={upgradeMode === 'seller' ? 'vendeur' : upgradeMode === 'supplier' ? 'fournisseur' : upgradeMode === 'company' ? 'entreprise-form' : undefined}
@@ -1382,6 +1395,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
               />
             </button>
           </form>
+          </div>
         )}
       </div>
     );

@@ -30,6 +30,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { BRAND_INFO } from '../data/kinshasaData.ts';
+import { getCielOuvertSessionState } from '../lib/adminLiveBridge.ts';
 import { api, buildWhatsAppLink } from '../lib/api.ts';
 import { CurrencySelector } from '../lib/currency.tsx';
 import { SITE_LANGUAGES, useLanguage, tx } from '../lib/i18n.tsx';
@@ -101,15 +102,21 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [showInstallModal, setShowInstallModal] = useState(false);
   const [showCityModal, setShowCityModal] = useState(false);
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+  const [cielOuvertActive, setCielOuvertActive] = useState(() => getCielOuvertSessionState().active);
 
   useEffect(() => {
     const goOnline = () => setIsOnline(true);
     const goOffline = () => setIsOnline(false);
+    const syncCielOuvert = () => setCielOuvertActive(getCielOuvertSessionState().active);
     window.addEventListener('online', goOnline);
     window.addEventListener('offline', goOffline);
+    window.addEventListener('nayopro_ciel_ouvert_updated', syncCielOuvert);
+    window.addEventListener('storage', syncCielOuvert);
     return () => {
       window.removeEventListener('online', goOnline);
       window.removeEventListener('offline', goOffline);
+      window.removeEventListener('nayopro_ciel_ouvert_updated', syncCielOuvert);
+      window.removeEventListener('storage', syncCielOuvert);
     };
   }, []);
 
@@ -230,6 +237,16 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button type="button" onClick={() => onNavigate('market')} className="hover:text-[#1490A8] transition-colors py-1 whitespace-nowrap">{tr.nav_market}</button>
             <button type="button" onClick={() => onNavigate('jobs')} className="hover:text-[#1490A8] transition-colors py-1 whitespace-nowrap">{tr.nav_jobs}</button>
             <button type="button" onClick={() => onNavigate('companies')} className="hover:text-[#1490A8] transition-colors py-1 whitespace-nowrap">{tr.nav_companies}</button>
+            {cielOuvertActive && (
+              <button
+                type="button"
+                onClick={() => onNavigate('ciel-ouvert')}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-400 text-[#071A3E] hover:brightness-105 text-[10.5px] sm:text-[11px] font-black tracking-wide shadow-sm transition-all whitespace-nowrap"
+              >
+                <Radio className="w-3 h-3 text-red-600 animate-pulse" />
+                <span>CIEL OUVERT EN DIRECT</span>
+              </button>
+            )}
             {onEnterStandby && (
               <button
                 type="button"

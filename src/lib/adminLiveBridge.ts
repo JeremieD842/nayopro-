@@ -9,6 +9,13 @@ import { firestoreDb } from './firebase.ts';
 import { fetchAppSettingsDocOnline, saveAppSettingsDocOnline } from './firestoreSync.ts';
 import type { AppSettingsConfig } from '../types.ts';
 
+function normalizeWaDigits(raw: string): string {
+  let digits = String(raw || '').replace(/[^\d]/g, '');
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  if (digits.startsWith('0') && digits.length === 10) digits = `243${digits.slice(1)}`;
+  return digits || '243821338794';
+}
+
 // -------------------------------------------------------------
 // 1. KYC & OFFICIAL WALLET VALIDATION
 // -------------------------------------------------------------
@@ -409,7 +416,7 @@ export function sendDebt3hReminder(debtId: string): { list: VendorDebt[]; msgTex
   const target = updatedDebt || current[0];
   const hoursLeft = Math.max(0, 24 - target.hoursElapsed);
   const msgText = `[NAYO PRO RAPPEL OFFICIEL - DETTE 20%]\nBonjour ${target.vendorName} (${target.vendorMatricule}),\nVotre facture ${target.orderNumber} enregistrée sur NAYO PRO a généré une commission obligatoire de 20% soit ${target.debtUsd} $.\nTemps restant avant blocage automatique : ${hoursLeft} heure(s).\nVeuillez régler via Mobile Money sur le numéro officiel NAYO PRO (+243 821 338 794) et envoyer votre capture dans l'application pour éviter la suspension de votre boutique.`;
-  const cleanPhone = target.vendorPhone.replace(/\D/g, '');
+  const cleanPhone = normalizeWaDigits(target.vendorPhone);
   const whatsappUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msgText)}`;
 
   return { list: updated, msgText, whatsappUrl };
@@ -543,7 +550,7 @@ export function sendCentreSummons(claimId: string): { list: NayoClaim[]; msgText
   const target = updatedClaim || current[0];
   const deadlineDays = target.deadlineHours === 72 ? '3 jours (72h)' : '7 jours (1 semaine)';
   const msgText = `[CONVOCATION OFFICIELLE NAYO PRO - CENTRE DE GESTION]\nBonjour ${target.vendorName} (${target.vendorMatricule}),\nUne réclamation client a été déposée contre vous concernant : "${target.reason}".\nConformément à l'Article 4 des Conditions Générales NAYO PRO, vous devez impérativement passer au Centre NAYO PRO pour régler ce litige dans un délai strict de ${deadlineDays}.\nÀ défaut de comparution dans ce délai, votre boutique sera bloquée automatiquement.`;
-  const cleanPhone = target.vendorPhone.replace(/\D/g, '');
+  const cleanPhone = normalizeWaDigits(target.vendorPhone);
   const whatsappUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msgText)}`;
 
   return { list: updated, msgText, whatsappUrl };

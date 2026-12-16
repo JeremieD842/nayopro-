@@ -1470,7 +1470,7 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
         );
       })()}
 
-      {/* WALLET NAYO PRO + DETTE 15% + RÉCLAMATIONS */}
+      {/* WALLET NAYO PRO + DETTE 20% + RÉCLAMATIONS */}
       <NayoWalletDebtModule currentUser={currentUser} />
       <NayoProtectionClaimsModule currentUser={currentUser} />
 

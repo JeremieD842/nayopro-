@@ -129,6 +129,8 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
   const [bandDeptId, setBandDeptId] = useState<string | null>(initialDepartmentId);
   const [selectedDeptId, setSelectedDeptId] = useState<string | null>(initialDepartmentId);
   const [selectedService, setSelectedService] = useState<string | null>(null);
+  const [autreOpen, setAutreOpen] = useState(false);
+  const [autreCustomText, setAutreCustomText] = useState('');
   const [, setFollowTick] = useState(0);
 
   useEffect(() => {
@@ -552,6 +554,7 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
                   onClick={() => {
                     setSelectedDeptId(bandDept.id);
                     setSelectedService(srv);
+                    setAutreOpen(false);
                     setBandDeptId(null);
                   }}
                   className="px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:border-[#071A3E] dark:hover:border-[#FFC107] text-left font-bold text-sm text-slate-900 dark:text-white flex items-center justify-between transition-colors"
@@ -560,7 +563,44 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
                   <span className="text-xs font-black text-[#00C2A8] shrink-0 ml-2">→</span>
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={() => setAutreOpen((prev) => !prev)}
+                className={`px-4 py-3 rounded-xl border text-left font-black text-sm flex items-center justify-between transition-colors ${
+                  autreOpen
+                    ? 'bg-[#FFC107] text-[#071A3E] border-[#071A3E]'
+                    : 'bg-amber-50 dark:bg-amber-950/30 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 hover:bg-amber-100'
+                }`}
+              >
+                <span className="truncate">+ AUTRE (Préciser)</span>
+                <span className="text-xs font-black shrink-0 ml-2">→</span>
+              </button>
             </div>
+            {autreOpen && (
+              <div className="shrink-0 pt-2 border-t border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={autreCustomText}
+                  onChange={(e) => setAutreCustomText(e.target.value)}
+                  placeholder={`Précisez un autre métier dans ${cleanBandDeptName}...`}
+                  className="flex-1 h-10 px-3 rounded-xl border border-amber-300 bg-white dark:bg-slate-800 text-xs dark:text-white"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const q = autreCustomText.trim();
+                    if (!q) return;
+                    setSelectedDeptId(bandDept.id);
+                    setSelectedService(q);
+                    setAutreOpen(false);
+                    setBandDeptId(null);
+                  }}
+                  className="h-10 px-4 rounded-xl bg-[#071A3E] text-[#FFC107] text-xs font-black whitespace-nowrap"
+                >
+                  Trouver cet expert
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

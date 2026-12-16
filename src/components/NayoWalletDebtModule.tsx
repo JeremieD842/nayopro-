@@ -59,10 +59,10 @@ export const NayoWalletDebtModule: React.FC<NayoWalletDebtModuleProps> = ({
     return syncVendorDebtsLiveState([
       {
         id: 'debt-1',
-        vendorId: currentUser?.id || 'v-demo',
-        vendorName: currentUser?.name || 'Boutique Exemple Kinshasa',
-        vendorPhone: currentUser?.phone || '+243 821 338 794',
-        vendorMatricule: currentUser?.matricule || 'NAYO-VD-2025-001',
+        vendorId: 'v-001',
+        vendorName: 'Quincaillerie Centrale Kinshasa',
+        vendorPhone: '+243 821 338 794',
+        vendorMatricule: 'NAYO-VD-2025-014',
         orderNumber: 'NAYO-FAC-001',
         saleAmountUsd: 100,
         debtUsd: 20,

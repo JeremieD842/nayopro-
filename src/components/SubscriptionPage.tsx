@@ -65,6 +65,7 @@ interface SubscriptionPageProps {
   paymentNumbers?: PaymentNumberEntry[];
   onProofSubmitted: (updatedProvider: ExpertProfile) => void;
   onGoToProfile: () => void;
+  initialTier?: SubscriptionCategoryCode;
   globalMessage?: { title: string; subtitle: string; enabled: boolean };
 }
 
@@ -98,6 +99,7 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
   paymentNumbers,
   onProofSubmitted,
   onGoToProfile,
+  initialTier,
   globalMessage,
 }) => {
   const { lang, setLang } = useLanguage();
@@ -117,7 +119,12 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
   const effAccountCategory: AccountCategory = (currentProvider?.accountCategory ||
     (currentUser?.role === 'ENTREPRISE' ? 'ENTREPRISE' : 'EXPERT')) as AccountCategory;
 
-  const [selectedCategoryCode, setSelectedCategoryCode] = useState<SubscriptionCategoryCode>('C');
+  const [selectedCategoryCode, setSelectedCategoryCode] = useState<SubscriptionCategoryCode>(initialTier || 'C');
+  useEffect(() => {
+    if (initialTier) {
+      setSelectedCategoryCode(initialTier);
+    }
+  }, [initialTier]);
   const catMeta = SUBSCRIPTION_CATEGORIES[selectedCategoryCode] || SUBSCRIPTION_CATEGORIES.C;
 
   const expectedAmountCdf = useMemo(() => {
