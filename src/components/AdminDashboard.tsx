@@ -282,7 +282,8 @@ import { AdminSecurityBansPanel } from './AdminSecurityBansPanel.tsx';
 import { BillboardPanel } from './BillboardPanel.tsx';
 import { ExpertAvatar } from './BrandVisuals.tsx';
 import { AdminCmsVaultPanel } from './AdminCmsVaultPanel.tsx';
-import { FounderAdminPanel } from './FounderAdminPanel.tsx';
+import { FounderAdminPanel, type AdminEmbeddedSitePage } from './FounderAdminPanel.tsx';
+import type { AdminAccountRoleType } from '../lib/adminLiveBridge.ts';
 import { getAdExactViews, getAdExactVoirClicks, getAdExactWhatsappClicks } from '../lib/pubViews.ts';
 import { sanitizeSafeHttpUrl } from '../lib/security.ts';
 import { NetflixVideoPlayer } from './NetflixVideoPlayer.tsx';
@@ -292,6 +293,8 @@ interface AdminDashboardProps {
   onLogout: () => void;
   onAppSettingsUpdated?: (cfg: AppSettingsConfig) => void;
   onEnterClientMode?: (options?: { tab?: 'home' | 'experts' | 'market'; openStandby?: boolean }) => Promise<void> | void;
+  onOpenSitePage?: (page: AdminEmbeddedSitePage) => void;
+  onOpenStandbyTv?: () => void;
 }
 
 type AdminMenu =
@@ -530,6 +533,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onLogout,
   onAppSettingsUpdated,
   onEnterClientMode,
+  onOpenSitePage,
+  onOpenStandbyTv,
 }) => {
   const {
     lang,
@@ -544,6 +549,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [data, setData] = useState<AdminOverviewResponse | null>(null);
   const [serverVerifiedAdmin, setServerVerifiedAdmin] = useState(false);
   const [menu, setMenu] = useState<AdminMenu>('dashboard');
+  const [inscrireShortcutTick, setInscrireShortcutTick] = useState(0);
+  const [inscrireShortcutRole, setInscrireShortcutRole] = useState<AdminAccountRoleType>('CLIENT');
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
@@ -5408,8 +5415,8 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
     : '';
 
   return (
-    <div className="max-w-7xl mx-auto px-4 lg:px-8 py-6 space-y-5">
-      {/* BARRE DE NAVIGATION ADMIN HAUT : ACCUEIL, EXPERT, MARCHÉ, BUREAU, PANNEAU, TV */}
+    <div className="max-w-7xl mx-auto px-4 lg:px-8 py-6 pb-24 space-y-5">
+      {/* BARRE DE NAVIGATION ADMIN HAUT : ACCUEIL, EXPERT, MARCHÉ, CIEL OUVERT, PROFIL, INSCRIRE, BUREAU, TV */}
       <div className="bg-[#071A3E] text-white rounded-2xl p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3 border border-slate-800 shadow-xl">
         <div className="flex items-center gap-2">
           <span className="font-display font-black text-xs sm:text-sm text-[#FFC107]">NAYOPRO ADMIN</span>
@@ -5418,11 +5425,23 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs font-extrabold">
           <button
             type="button"
-            onClick={() => void onEnterClientMode?.({ tab: 'home' })}
+            onClick={() => (onOpenSitePage ? onOpenSitePage('home') : void onEnterClientMode?.({ tab: 'home' }))}
             className="px-3 py-1.5 rounded-xl bg-[#1490A8] text-white hover:opacity-90 flex items-center gap-1 transition-colors shadow-xs"
           >
             <Home className="w-3.5 h-3.5" />
-            <span>Accueil (Visiteur)</span>
+            <span>Page Accueil</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setInscrireShortcutRole('CLIENT');
+              setInscrireShortcutTick((t) => t + 1);
+              setMenu('founder');
+            }}
+            className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#071A3E] font-black flex items-center gap-1 transition-colors shadow-xs"
+          >
+            <UserPlus className="w-3.5 h-3.5" />
+            <span>INSCRIRE</span>
           </button>
           <button
             type="button"
@@ -5438,18 +5457,43 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
           </button>
           <button
             type="button"
-            onClick={() => setMenu('members')}
+            onClick={() => (onOpenSitePage ? onOpenSitePage('experts') : setMenu('members'))}
             className={`px-3 py-1.5 rounded-xl transition-colors ${menu === 'members' ? 'bg-[#FFC107] text-[#071A3E]' : 'bg-white/10 text-white hover:bg-white/20'}`}
           >
-            Expert
+            Page Expert
           </button>
           <button
             type="button"
-            onClick={() => setMenu('orders-market')}
+            onClick={() => (onOpenSitePage ? onOpenSitePage('market') : setMenu('orders-market'))}
             className={`px-3 py-1.5 rounded-xl transition-colors ${menu === 'orders-market' ? 'bg-[#FFC107] text-[#071A3E]' : 'bg-white/10 text-white hover:bg-white/20'}`}
           >
-            Marché
+            Page Marché
           </button>
+          {onOpenSitePage && (
+            <>
+              <button
+                type="button"
+                onClick={() => onOpenSitePage('ciel-ouvert')}
+                className="px-3 py-1.5 rounded-xl bg-amber-500/20 border border-amber-400/50 text-[#FFC107] hover:bg-amber-500/30 transition-colors"
+              >
+                Ciel Ouvert
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenSitePage('profile')}
+                className="px-3 py-1.5 rounded-xl bg-white/10 text-white hover:bg-white/20 transition-colors"
+              >
+                Page Profil
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenSitePage('wallet')}
+                className="px-3 py-1.5 rounded-xl bg-white/10 text-white hover:bg-white/20 transition-colors"
+              >
+                Wallet
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={() => setMenu('dashboard')}
@@ -5466,7 +5510,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
           </button>
           <button
             type="button"
-            onClick={() => void onEnterClientMode?.({ openStandby: true })}
+            onClick={() => (onOpenStandbyTv ? onOpenStandbyTv() : void onEnterClientMode?.({ openStandby: true }))}
             className="px-3 py-1.5 rounded-xl bg-purple-600 text-white hover:bg-purple-700 flex items-center gap-1 transition-colors shadow-xs"
           >
             <Moon className="w-3.5 h-3.5" />
@@ -5875,11 +5919,64 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
         })}
       </div>
 
+      {menu !== 'founder' && menu !== 'dashboard' && (
+        <div className="bg-[#071A3E]/5 border-2 border-[#071A3E]/20 rounded-2xl p-3 flex flex-col sm:flex-row sm:items-center gap-2.5">
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="w-8 h-8 rounded-xl bg-[#071A3E] text-[#FFC107] flex items-center justify-center">
+              <Search className="w-4 h-4" />
+            </span>
+            <div>
+              <p className="text-[10px] font-black uppercase text-[#00C2A8]">Loupe de section</p>
+              <p className="text-xs font-extrabold text-[#071A3E]">{tr.menus[menu]}</p>
+            </div>
+          </div>
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-[#071A3E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={globalSearch}
+              onChange={(e) => setGlobalSearch(e.target.value)}
+              placeholder={`Taper nom, numéro, entreprise, référence dans ${tr.menus[menu]}...`}
+              className="w-full h-10 pl-9 pr-4 rounded-xl bg-white border border-slate-300 text-xs font-bold text-[#071A3E] focus:border-[#00C2A8] focus:outline-none"
+            />
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {globalSearch && (
+              <button
+                type="button"
+                onClick={() => setGlobalSearch('')}
+                className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-[11px] font-black text-slate-700 hover:bg-slate-100"
+              >
+                Effacer
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setInscrireShortcutRole('CLIENT');
+                setInscrireShortcutTick((t) => t + 1);
+                setMenu('founder');
+              }}
+              className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black inline-flex items-center gap-1"
+            >
+              <UserPlus className="w-3.5 h-3.5" /> Inscrire / Écrire
+            </button>
+          </div>
+        </div>
+      )}
+
       {menu === 'founder' && (
         <FounderAdminPanel
           ads={mergedAdminAds}
+          users={data?.users || []}
+          providers={data?.providers || []}
+          materialOrders={data?.materialOrders || []}
           onDeleteAd={handleDeleteAd}
           onDataChanged={onDataChanged}
+          onOpenSitePage={onOpenSitePage}
+          onOpenStandbyTv={onOpenStandbyTv || (() => void onEnterClientMode?.({ openStandby: true }))}
+          externalOpenInscrireTick={inscrireShortcutTick}
+          externalInscrireRole={inscrireShortcutRole}
         />
       )}
 
@@ -5891,8 +5988,15 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
           {/* PANNEAU ADMIN FONDATEUR - NAYOPRO EN DIRECT */}
           <FounderAdminPanel
             ads={mergedAdminAds}
+            users={data?.users || []}
+            providers={data?.providers || []}
+            materialOrders={data?.materialOrders || []}
             onDeleteAd={handleDeleteAd}
             onDataChanged={onDataChanged}
+            onOpenSitePage={onOpenSitePage}
+            onOpenStandbyTv={onOpenStandbyTv || (() => void onEnterClientMode?.({ openStandby: true }))}
+            externalOpenInscrireTick={inscrireShortcutTick}
+            externalInscrireRole={inscrireShortcutRole}
           />
 
           {/* COMPTEUR DE VISITES — TOUT EN HAUT DU TABLEAU DE BORD (ADMIN UNIQUEMENT) */}

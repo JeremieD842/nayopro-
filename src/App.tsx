@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ShieldAlert, X } from 'lucide-react';
 import { AdminDashboard } from './components/AdminDashboard.tsx';
+import { type AdminEmbeddedSitePage } from './components/FounderAdminPanel.tsx';
 import { AdminLoginPage } from './components/AdminLoginPage.tsx';
 import { AuthBottomDrawer } from './components/AuthBottomDrawer.tsx';
 import { CompaniesView } from './components/CompaniesView.tsx';
@@ -23,7 +24,8 @@ import { HomeView } from './components/HomeView.tsx';
 import { JobsView } from './components/JobsView.tsx';
 import { MarketView } from './components/MarketView.tsx';
 import { NayoAssistantWidget } from './components/NayoAssistantWidget.tsx';
-import { BottomNav, Footer, TopBar, type MainTab } from './components/NavigationShell.tsx';
+import { NayoWalletDebtModule } from './components/NayoWalletDebtModule.tsx';
+import { AdminBottomBar, BottomNav, Footer, TopBar, type MainTab } from './components/NavigationShell.tsx';
 import { OrdersView } from './components/OrdersView.tsx';
 import { ProblemPhotoModal } from './components/ProblemPhotoModal.tsx';
 import { ProfileAuthView, type UpgradeMode } from './components/ProfileAuthView.tsx';
@@ -251,6 +253,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   const [securityBlockedMsg, setSecurityBlockedMsg] = useState<string | null>(null);
   const [savedAdminSession, setSavedAdminSession] = useState<{ token: string; user: UserAccount } | null>(null);
   const [inAdminClientMode, setInAdminClientMode] = useState(false);
+  const [adminEmbeddedPage, setAdminEmbeddedPage] = useState<AdminEmbeddedSitePage | null>(null);
   const [subscriptionConfig, setSubscriptionConfig] = useState<SubscriptionConfig>(INITIAL_SUBSCRIPTION_CONFIG);
   const [appSettingsState, setAppSettingsState] = useState<AppSettingsConfig | null>(null);
   const [siteSettings, setSiteSettings] = useState<SiteSettings>(INITIAL_SITE_SETTINGS);
@@ -1074,6 +1077,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     setCurrentProvider(null);
     setSavedAdminSession(null);
     setInAdminClientMode(false);
+    setAdminEmbeddedPage(null);
     setSelectedExpert(null);
     setShowConversations(false);
     setActiveConversation(null);
@@ -1285,16 +1289,479 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     return <AdminLoginPage onAuthenticated={handleAdminAuthenticated} />;
   }
 
-  // BUREAU ADMIN AUTHENTIFIÉ : séparé des pages publiques / clients
-  if (isAuthenticatedAdmin && !inAdminClientMode) {
-    return (
-      <div className="min-h-screen flex flex-col bg-[#F5F7FB] dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-        <AdminDashboard
-          onDataChanged={() => void fetchBootstrap()}
-          onLogout={handleLogout}
-          onAppSettingsUpdated={syncAppSettingsLive}
-          onEnterClientMode={handleEnterAdminClientMode}
+  const sharedModals = (
+    <>
+      {selectedExpert && !isLocked && (
+        <ExpertDetailModal
+          expert={selectedExpert}
+          reviews={reviews}
+          currentUser={currentUser}
+          userGps={userGps}
+          referenceCommune={referenceCommune}
+          onClose={() => setSelectedExpert(null)}
+          onRequireAuth={() => {
+            setSelectedExpert(null);
+            setAuthDrawerMode('client');
+            setAuthDrawerOpen(true);
+          }}
+          onViewOnMap={(exp) => {
+            if (isAuthenticatedAdmin && !inAdminClientMode) {
+              setSelectedExpert(null);
+              setMapFocusExpertId(exp.id);
+              setMapRouteExpertId(null);
+              setMapActionNonce((n) => n + 1);
+              setAdminEmbeddedPage('experts');
+              return;
+            }
+            handleModalViewOnMap(exp);
+          }}
+          onShowRoute={(exp) => {
+            if (isAuthenticatedAdmin && !inAdminClientMode) {
+              setSelectedExpert(null);
+              setMapFocusExpertId(exp.id);
+              setMapRouteExpertId(exp.id);
+              setMapActionNonce((n) => n + 1);
+              setAdminEmbeddedPage('experts');
+              return;
+            }
+            handleModalShowRoute(exp);
+          }}
+          onStartConversation={(exp) =>
+            void handleStartConversation({
+              partnerProviderId: exp.id,
+              subject: `${exp.profession} — ${exp.name}`,
+              contextType: exp.accountCategory === 'ENTREPRISE' ? 'ENTREPRISE' : 'EXPERT',
+            })
+          }
+          onOpenQuoteFlow={(exp) => {
+            setSelectedExpert(null);
+            setQuoteFlowProvider(exp);
+          }}
+          onOpenSos={(exp) =>
+            handleOpenSos({
+              counterpartName: exp.name,
+              counterpartMatricule: exp.matricule,
+              counterpartPhone: exp.phone,
+              service: exp.profession,
+            })
+          }
+          onQuoteCreated={() => void fetchBootstrap()}
+          onReviewCreated={(newReview, updatedProvider) => {
+            setReviews((prev) => [newReview, ...prev]);
+            setProviders((prev) => prev.map((p) => (p.id === updatedProvider.id ? updatedProvider : p)));
+            setSelectedExpert(updatedProvider);
+          }}
         />
+      )}
+
+      {quoteFlowProvider && !isLocked && (
+        <QuoteFlowModal
+          provider={quoteFlowProvider}
+          currentUser={currentUser}
+          onClose={() => setQuoteFlowProvider(null)}
+          onRequireAuth={() => {
+            setQuoteFlowProvider(null);
+            setAuthDrawerMode('client');
+            setAuthDrawerOpen(true);
+          }}
+          onSubmitted={() => {
+            setQuoteFlowProvider(null);
+            void fetchBootstrap();
+            if (isAuthenticatedAdmin && !inAdminClientMode) {
+              setAdminEmbeddedPage(null);
+            } else {
+              navigateTo('orders');
+            }
+          }}
+        />
+      )}
+
+      {!isLocked && (
+        <AuthBottomDrawer
+          isOpen={authDrawerOpen}
+          initialMode={authDrawerMode}
+          onClose={() => setAuthDrawerOpen(false)}
+          onAuthenticated={handleAuthenticated}
+          onOpenConditions={() => {
+            if (isAuthenticatedAdmin && !inAdminClientMode) {
+              void handleEnterAdminClientMode({ tab: 'conditions' });
+            } else {
+              navigateTo('conditions');
+            }
+          }}
+        />
+      )}
+
+      {showConversations && currentUser && !isLocked && (
+        <ConversationModal
+          currentUser={currentUser}
+          initialConversation={activeConversation}
+          onOpenSos={(ctx) => {
+            setShowConversations(false);
+            handleOpenSos(ctx);
+          }}
+          onClose={() => {
+            setShowConversations(false);
+            setActiveConversation(null);
+          }}
+        />
+      )}
+
+      {sosContext && !isLocked && (
+        <SosModal
+          currentUser={currentUser}
+          counterpartName={sosContext.counterpartName}
+          counterpartMatricule={sosContext.counterpartMatricule}
+          counterpartPhone={sosContext.counterpartPhone}
+          service={sosContext.service}
+          quoteOrInvoiceRef={sosContext.quoteOrInvoiceRef}
+          conversationId={sosContext.conversationId}
+          autoSendOnOpen
+          onClose={() => setSosContext(null)}
+        />
+      )}
+
+      {showProblemModal && !isLocked && (
+        <ProblemPhotoModal
+          currentUser={currentUser}
+          defaultProvince={referenceProvince}
+          defaultCommune={referenceCommune}
+          onClose={() => setShowProblemModal(false)}
+          onOpenConditions={() => {
+            setShowProblemModal(false);
+            if (isAuthenticatedAdmin && !inAdminClientMode) {
+              void handleEnterAdminClientMode({ tab: 'conditions' });
+            } else {
+              navigateTo('conditions');
+            }
+          }}
+        />
+      )}
+
+      {!isLocked && (
+        <StandbyScreensaver
+          isOpen={showStandby}
+          onExit={() => {
+            lastActivityAtRef.current = Date.now();
+            setShowStandby(false);
+          }}
+          onSelectExpert={(exp) => {
+            lastActivityAtRef.current = Date.now();
+            setShowStandby(false);
+            handleSelectExpert(exp);
+          }}
+          experts={activeExperts}
+          billboardAds={billboardAds}
+          partners={partners}
+          subscriptionConfig={subscriptionConfig}
+          appSettings={appSettingsState}
+          paymentNumbers={subscriptionConfig.paymentNumbers || appSettingsState?.paymentNumbers}
+          visitorZone={visitorZone}
+          onAdViewed={handleAdViewedCountUpdated}
+          globalMessage={globalMessage}
+        />
+      )}
+    </>
+  );
+
+  const navigateInsideAdminOrClient = (block: MainTab) => {
+    if (
+      block === 'home' ||
+      block === 'experts' ||
+      block === 'market' ||
+      block === 'ciel-ouvert' ||
+      block === 'profile'
+    ) {
+      setAdminEmbeddedPage(block);
+      return;
+    }
+    void handleEnterAdminClientMode({ tab: block });
+  };
+
+  // BUREAU ADMIN AUTHENTIFIÉ : bureau + toutes les pages du site accessibles directement + barre fixe en bas
+  if (isAuthenticatedAdmin && !inAdminClientMode) {
+    const adminPageTitles: Record<AdminEmbeddedSitePage, string> = {
+      home: "Page d'Accueil",
+      experts: 'Page Expert',
+      market: 'Page Marché',
+      'ciel-ouvert': 'Marché Ciel Ouvert',
+      profile: 'Page Profil / Client',
+      wallet: 'Wallet & Dettes 20%',
+    };
+
+    return (
+      <div className="min-h-screen flex flex-col bg-[#F5F7FB] dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-20">
+        {adminEmbeddedPage === null ? (
+          <AdminDashboard
+            onDataChanged={() => void fetchBootstrap()}
+            onLogout={handleLogout}
+            onAppSettingsUpdated={syncAppSettingsLive}
+            onEnterClientMode={handleEnterAdminClientMode}
+            onOpenSitePage={(page) => setAdminEmbeddedPage(page)}
+            onOpenStandbyTv={() => {
+              setShowSplash(false);
+              setShowStandby(true);
+            }}
+          />
+        ) : (
+          <div className="flex-1 flex flex-col">
+            <div className="sticky top-0 z-40 bg-[#071A3E] text-white border-b-2 border-[#FFC107] px-4 py-2.5 shadow-lg">
+              <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-1 rounded-lg bg-[#FFC107] text-[#071A3E] text-[10px] font-black uppercase">
+                    ADMIN PLEIN POUVOIR
+                  </span>
+                  <span className="text-xs sm:text-sm font-extrabold text-white">
+                    {adminPageTitles[adminEmbeddedPage]}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 text-xs font-black">
+                  <button
+                    type="button"
+                    onClick={() => setAdminEmbeddedPage(null)}
+                    className="px-3 py-1.5 rounded-xl bg-[#00C2A8] text-[#071A3E] hover:opacity-90"
+                  >
+                    ← Bureau Admin
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSplash(false);
+                      setShowStandby(true);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-purple-600 text-white hover:bg-purple-700"
+                  >
+                    NAYO PRO TV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleEnterAdminClientMode({
+                        tab:
+                          adminEmbeddedPage === 'wallet'
+                            ? 'profile'
+                            : adminEmbeddedPage,
+                      })
+                    }
+                    className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white"
+                  >
+                    Mode Client Réel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white"
+                  >
+                    Déconnexion
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <main className="flex-1 pb-8">
+              {adminEmbeddedPage === 'home' && (
+                <HomeView
+                  currentUser={currentUser}
+                  departments={departments}
+                  experts={activeExperts}
+                  materials={materials}
+                  partners={partners}
+                  billboardAds={billboardAds}
+                  hasMoreAds={billboardAds.length >= adsLimit}
+                  onLoadMoreAds={() => setAdsLimit((n) => n + 20)}
+                  cmsPublicContents={cmsPublicContents}
+                  visitorZone={visitorZone}
+                  onAdViewed={handleAdViewedCountUpdated}
+                  isAdmin
+                  onDeleteAd={async (ad) => {
+                    await deleteBillboardAdOnline(ad.id);
+                    await api.adminDeleteAd(ad.id).catch(() => null);
+                    markAdIdLocallyDeleted(ad.id);
+                    setBillboardAds((prev) => prev.filter((item) => item.id !== ad.id));
+                  }}
+                  siteSettings={siteSettings}
+                  maxPriceFilter={maxPriceFilter}
+                  referenceProvince={referenceProvince}
+                  referenceCommune={referenceCommune}
+                  onSearchSubmit={(q, target, deptId, prov, comm) => {
+                    if (prov) {
+                      setSearchProvince(prov);
+                      setReferenceProvince(prov);
+                    }
+                    if (comm) {
+                      setSearchCommune(comm);
+                      setReferenceCommune(comm);
+                    }
+                    if (target === 'market') {
+                      setMarketInitialTab('Tout');
+                      setMarketQuery(q);
+                      setAdminEmbeddedPage('market');
+                    } else if (target === 'jobs') {
+                      setSelectedJob(null);
+                      void handleEnterAdminClientMode({ tab: 'jobs' });
+                    } else {
+                      setExpertQuery(q);
+                      setExpertDeptId(deptId || 'all');
+                      setAdminEmbeddedPage('experts');
+                    }
+                  }}
+                  onNavigateBlock={(block, focusId) => {
+                    if (block === 'market') {
+                      setMarketQuery('');
+                      setMarketInitialTab(focusId === 'louer' ? 'Location Grue' : 'Tout');
+                    }
+                    if (block === 'experts') {
+                      setExpertQuery('');
+                      setExpertDeptId('all');
+                    }
+                    if (block === 'jobs') setSelectedJob(null);
+                    if (block === 'depts-services') setDeptsBrowserModeLabel(undefined);
+                    navigateInsideAdminOrClient(block);
+                  }}
+                  onOpenDeptsServices={(label) => {
+                    setDeptsBrowserModeLabel(label);
+                    void handleEnterAdminClientMode({ tab: 'depts-services' });
+                  }}
+                  onOpenProblemPhoto={() => setShowProblemModal(true)}
+                  onSelectExpert={handleSelectExpert}
+                  onReserveMarketItem={(mat) => {
+                    setPendingReserveItem(mat);
+                    setMarketInitialTab('Tout');
+                    setAdminEmbeddedPage('market');
+                  }}
+                  onOpenAuthMode={(mode) => {
+                    setAuthInitialMode(mode);
+                    setUpgradeMode(null);
+                    setAdminEmbeddedPage('profile');
+                  }}
+                />
+              )}
+
+              {adminEmbeddedPage === 'experts' && (
+                <ExpertsView
+                  departments={departments}
+                  experts={activeExperts}
+                  currentUser={currentUser}
+                  initialQuery={expertQuery}
+                  initialDepartmentId={expertDeptId}
+                  initialProvince={searchProvince}
+                  initialCommune={searchCommune}
+                  userGps={userGps}
+                  referenceProvince={referenceProvince}
+                  referenceCommune={referenceCommune}
+                  gpsStatus={gpsStatus}
+                  onRequestGps={requestUserGps}
+                  onChangeReferenceProvince={setReferenceProvince}
+                  onChangeReferenceCommune={setReferenceCommune}
+                  externalFocusExpertId={mapFocusExpertId}
+                  externalRouteExpertId={mapRouteExpertId}
+                  externalActionNonce={mapActionNonce}
+                  onSelectExpert={handleSelectExpert}
+                  onBecomeExpert={() => setAdminEmbeddedPage('profile')}
+                  hasMoreExperts={activeExperts.length >= expertsLimit}
+                  onLoadMoreExperts={() => setExpertsLimit((n) => n + 20)}
+                  expertProducts={expertProducts}
+                  onAddExpertProduct={(product) => setExpertProducts((prev) => [product, ...prev])}
+                  materials={materials}
+                  partners={partners}
+                />
+              )}
+
+              {adminEmbeddedPage === 'market' && (
+                <MarketView
+                  materials={materials}
+                  machineryFleet={machineryFleet}
+                  currentUser={currentUser}
+                  initialQuery={marketQuery}
+                  initialCatTab={marketInitialTab}
+                  initialReserveItem={pendingReserveItem}
+                  hasMoreMaterials={materials.length >= productsLimit}
+                  onLoadMoreMaterials={() => setProductsLimit((n) => n + 20)}
+                  onClearInitialReserve={() => setPendingReserveItem(null)}
+                  onOrderMaterial={handleOrderMaterial}
+                  onContactSeller={(mat) =>
+                    void handleStartConversation({
+                      partnerProviderId: mat.sellerId,
+                      subject: `${tx(lang, 'Marché', 'Zando', 'Market', 'Soko')} : ${mat.name}`,
+                      contextType: 'MARCHE',
+                    })
+                  }
+                  onRequestSellerQuote={(mat) => {
+                    const seller = providers.find((p) => p.id === mat.sellerId);
+                    if (seller) {
+                      setQuoteFlowProvider(seller);
+                    } else {
+                      void handleStartConversation({
+                        partnerProviderId: mat.sellerId,
+                        subject: `${tx(lang, 'Devis Matériaux', 'Devis ya Bisaleli', 'Materials Quote', 'Bei ya Vifaa')} : ${mat.name}`,
+                        contextType: 'MARCHE',
+                      });
+                    }
+                  }}
+                  onBecomeSeller={() => setAdminEmbeddedPage('profile')}
+                  onMachineryBooked={() => void fetchBootstrap()}
+                />
+              )}
+
+              {adminEmbeddedPage === 'ciel-ouvert' && (
+                <CielOuvertMarketView
+                  currentUser={currentUser}
+                  isAdmin
+                  onRequireAuth={() => setAdminEmbeddedPage('profile')}
+                  onStartConversation={(vendor) =>
+                    void handleStartConversation({
+                      partnerProviderId: vendor.id,
+                      subject: `Ciel Ouvert · ${vendor.name}`,
+                      contextType: 'VENDEUR',
+                    })
+                  }
+                />
+              )}
+
+              {adminEmbeddedPage === 'profile' && (
+                <ProfileAuthView
+                  departments={departments}
+                  currentUser={currentUser}
+                  initialAuthMode={authInitialMode}
+                  initialUpgradeMode={upgradeMode}
+                  onAuthenticated={handleAuthenticated}
+                  onUserUpdated={setCurrentUser}
+                  onLogout={handleLogout}
+                  onOpenSubscription={() => void handleEnterAdminClientMode({ tab: 'subscription' })}
+                  onViewPublicProfile={handleSelectExpert}
+                  onOpenJobs={() => {
+                    setSelectedJob(null);
+                    void handleEnterAdminClientMode({ tab: 'jobs' });
+                  }}
+                  onOpenJobsPublish={() => void handleEnterAdminClientMode({ tab: 'jobs' })}
+                  onOpenOrders={() => void handleEnterAdminClientMode({ tab: 'orders' })}
+                  onOpenEspace={() => void handleEnterAdminClientMode({ tab: 'espace' })}
+                  onOpenConversations={() => {
+                    setActiveConversation(null);
+                    setShowConversations(true);
+                  }}
+                  onOpenSos={() => handleOpenSos({ service: tr.app_profile_intervention })}
+                  onOpenConditions={() => void handleEnterAdminClientMode({ tab: 'conditions' })}
+                  onOpenSettings={() => void handleEnterAdminClientMode({ tab: 'settings' })}
+                  onDataChanged={() => void fetchBootstrap()}
+                  globalMessage={globalMessage}
+                />
+              )}
+
+              {adminEmbeddedPage === 'wallet' && (
+                <div className="max-w-4xl mx-auto px-4 lg:px-8 py-6">
+                  <NayoWalletDebtModule currentUser={currentUser} isAdmin />
+                </div>
+              )}
+            </main>
+          </div>
+        )}
+
+        <AdminBottomBar
+          activeTarget={adminEmbeddedPage || 'admin'}
+          onSelect={(target) => setAdminEmbeddedPage(target === 'admin' ? null : target)}
+        />
+        {sharedModals}
       </div>
     );
   }
@@ -1902,140 +2369,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         />
       )}
 
-      {selectedExpert && !isLocked && (
-        <ExpertDetailModal
-          expert={selectedExpert}
-          reviews={reviews}
-          currentUser={currentUser}
-          userGps={userGps}
-          referenceCommune={referenceCommune}
-          onClose={() => setSelectedExpert(null)}
-          onRequireAuth={() => {
-            setSelectedExpert(null);
-            setAuthDrawerMode('client');
-            setAuthDrawerOpen(true);
-          }}
-          onViewOnMap={handleModalViewOnMap}
-          onShowRoute={handleModalShowRoute}
-          onStartConversation={(exp) =>
-            void handleStartConversation({
-              partnerProviderId: exp.id,
-              subject: `${exp.profession} — ${exp.name}`,
-              contextType: exp.accountCategory === 'ENTREPRISE' ? 'ENTREPRISE' : 'EXPERT',
-            })
-          }
-          onOpenQuoteFlow={(exp) => {
-            setSelectedExpert(null);
-            setQuoteFlowProvider(exp);
-          }}
-          onOpenSos={(exp) =>
-            handleOpenSos({
-              counterpartName: exp.name,
-              counterpartMatricule: exp.matricule,
-              counterpartPhone: exp.phone,
-              service: exp.profession,
-            })
-          }
-          onQuoteCreated={() => void fetchBootstrap()}
-          onReviewCreated={(newReview, updatedProvider) => {
-            setReviews((prev) => [newReview, ...prev]);
-            setProviders((prev) => prev.map((p) => (p.id === updatedProvider.id ? updatedProvider : p)));
-            setSelectedExpert(updatedProvider);
-          }}
-        />
-      )}
-
-      {quoteFlowProvider && !isLocked && (
-        <QuoteFlowModal
-          provider={quoteFlowProvider}
-          currentUser={currentUser}
-          onClose={() => setQuoteFlowProvider(null)}
-          onRequireAuth={() => {
-            setQuoteFlowProvider(null);
-            setAuthDrawerMode('client');
-            setAuthDrawerOpen(true);
-          }}
-          onSubmitted={() => {
-            setQuoteFlowProvider(null);
-            void fetchBootstrap();
-            navigateTo('orders');
-          }}
-        />
-      )}
-
-      {!isLocked && (
-        <AuthBottomDrawer
-          isOpen={authDrawerOpen}
-          initialMode={authDrawerMode}
-          onClose={() => setAuthDrawerOpen(false)}
-          onAuthenticated={handleAuthenticated}
-          onOpenConditions={() => navigateTo('conditions')}
-        />
-      )}
-
-      {showConversations && currentUser && !isLocked && (
-        <ConversationModal
-          currentUser={currentUser}
-          initialConversation={activeConversation}
-          onOpenSos={(ctx) => {
-            setShowConversations(false);
-            handleOpenSos(ctx);
-          }}
-          onClose={() => {
-            setShowConversations(false);
-            setActiveConversation(null);
-          }}
-        />
-      )}
-
-      {sosContext && !isLocked && (
-        <SosModal
-          currentUser={currentUser}
-          counterpartName={sosContext.counterpartName}
-          counterpartMatricule={sosContext.counterpartMatricule}
-          counterpartPhone={sosContext.counterpartPhone}
-          service={sosContext.service}
-          quoteOrInvoiceRef={sosContext.quoteOrInvoiceRef}
-          conversationId={sosContext.conversationId}
-          autoSendOnOpen
-          onClose={() => setSosContext(null)}
-        />
-      )}
-      {showProblemModal && !isLocked && (
-        <ProblemPhotoModal
-          currentUser={currentUser}
-          defaultProvince={referenceProvince}
-          defaultCommune={referenceCommune}
-          onClose={() => setShowProblemModal(false)}
-          onOpenConditions={() => {
-            setShowProblemModal(false);
-            navigateTo('conditions');
-          }}
-        />
-      )}
-      {!isLocked && (
-        <StandbyScreensaver
-          isOpen={showStandby}
-          onExit={() => {
-            lastActivityAtRef.current = Date.now();
-            setShowStandby(false);
-          }}
-          onSelectExpert={(exp) => {
-            lastActivityAtRef.current = Date.now();
-            setShowStandby(false);
-            handleSelectExpert(exp);
-          }}
-          experts={activeExperts}
-          billboardAds={billboardAds}
-          partners={partners}
-          subscriptionConfig={subscriptionConfig}
-          appSettings={appSettingsState}
-          paymentNumbers={subscriptionConfig.paymentNumbers || appSettingsState?.paymentNumbers}
-          visitorZone={visitorZone}
-          onAdViewed={handleAdViewedCountUpdated}
-          globalMessage={globalMessage}
-        />
-      )}
+      {sharedModals}
     </div>
   );
 }

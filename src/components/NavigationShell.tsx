@@ -23,6 +23,7 @@ import {
   ShoppingBag,
   Sun,
   User,
+  Wallet,
   WifiOff,
   Wrench,
   X,
@@ -763,6 +764,82 @@ export const BottomNav: React.FC<{ activeTab: MainTab; onNavigate: (tab: MainTab
                       : 'font-semibold'
                 }`}
               >
+                {item.label}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </nav>
+  );
+};
+
+export type AdminBottomTarget = 'admin' | 'home' | 'experts' | 'market' | 'profile' | 'ciel-ouvert' | 'wallet';
+
+// Barre fixe en bas dans l'Admin (même ergonomie que le site + accès direct Admin & Wallet)
+export const AdminBottomBar: React.FC<{
+  activeTarget: AdminBottomTarget;
+  onSelect: (target: AdminBottomTarget) => void;
+}> = ({ activeTarget, onSelect }) => {
+  const [cielOuvertActive, setCielOuvertActive] = useState<boolean>(() => {
+    return typeof localStorage !== 'undefined' && localStorage.getItem('nayopro_ciel_ouvert_active') === 'true';
+  });
+
+  useEffect(() => {
+    const handleUpdate = () => {
+      setCielOuvertActive(localStorage.getItem('nayopro_ciel_ouvert_active') === 'true');
+    };
+    window.addEventListener('nayopro_ciel_ouvert_updated', handleUpdate);
+    window.addEventListener('storage', handleUpdate);
+    return () => {
+      window.removeEventListener('nayopro_ciel_ouvert_updated', handleUpdate);
+      window.removeEventListener('storage', handleUpdate);
+    };
+  }, []);
+
+  const items: Array<{
+    id: AdminBottomTarget;
+    label: string;
+    icon: React.ReactNode;
+    isGoldLive?: boolean;
+  }> = [
+    { id: 'admin', label: 'Admin', icon: <ShieldCheck className="w-4 h-4 sm:w-5 sm:h-5" /> },
+    { id: 'home', label: 'Accueil', icon: <Home className="w-4 h-4 sm:w-5 sm:h-5" /> },
+    { id: 'experts', label: 'Expert', icon: <Wrench className="w-4 h-4 sm:w-5 sm:h-5" /> },
+    { id: 'market', label: 'Marché', icon: <ShoppingBag className="w-4 h-4 sm:w-5 sm:h-5" /> },
+    { id: 'profile', label: 'Profil', icon: <User className="w-4 h-4 sm:w-5 sm:h-5" /> },
+    {
+      id: 'ciel-ouvert',
+      label: cielOuvertActive ? 'Ciel LIVE' : 'Ciel Ouvert',
+      icon: <Radio className={`w-4 h-4 sm:w-5 sm:h-5 ${cielOuvertActive ? 'text-[#FFC107] animate-pulse' : ''}`} />,
+      isGoldLive: cielOuvertActive,
+    },
+    { id: 'wallet', label: 'Wallet', icon: <Wallet className="w-4 h-4 sm:w-5 sm:h-5" /> },
+  ];
+
+  return (
+    <nav
+      className="fixed bottom-0 left-0 right-0 z-40 bg-[#071A3E]/95 backdrop-blur-md border-t-2 border-[#FFC107] shadow-2xl pb-safe"
+      aria-label="Barre de navigation Plein Pouvoir Admin"
+    >
+      <div className="max-w-7xl mx-auto grid grid-cols-7 h-16 items-center px-1 sm:px-4 gap-0.5">
+        {items.map((item) => {
+          const isActive = activeTarget === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onSelect(item.id)}
+              className={`flex flex-col items-center justify-center min-h-[46px] px-0.5 rounded-xl transition-colors ${
+                isActive
+                  ? 'bg-[#FFC107] text-[#071A3E]'
+                  : item.isGoldLive
+                    ? 'text-[#FFC107] hover:bg-white/10'
+                    : 'text-slate-200 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <span className="leading-none">{item.icon}</span>
+              <span className="text-[9px] sm:text-[11px] font-black mt-0.5 truncate max-w-full">
                 {item.label}
               </span>
             </button>

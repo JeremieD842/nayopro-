@@ -717,3 +717,483 @@ export async function saveGlobalAdminControls(
   window.dispatchEvent(new CustomEvent('nayopro_controls_updated', { detail: next }));
   return next;
 }
+
+// -------------------------------------------------------------
+// 7. ADMIN FULL POWER CRUD HELPERS (VOIR, MODIFIER, ÉCRIRE, AJOUTER, SUPPRIMER, ANNULER)
+// -------------------------------------------------------------
+
+export function upsertKycSubmission(item: KycSubmission): KycSubmission[] {
+  const current = getKycSubmissions();
+  const exists = current.some((k) => k.id === item.id);
+  const updated = exists ? current.map((k) => (k.id === item.id ? item : k)) : [item, ...current];
+  saveKycSubmissions(updated);
+  if (item.isWalletActivated && item.phone) {
+    try {
+      const walletsRaw = localStorage.getItem('nayopro_vendor_wallets');
+      const wallets = walletsRaw ? JSON.parse(walletsRaw) : {};
+      wallets[item.phone.replace(/\D/g, '')] = {
+        activated: true,
+        walletNumber: item.phone,
+        matricule: item.matricule,
+        vendorName: item.fullName,
+        activatedAt: new Date().toISOString(),
+      };
+      localStorage.setItem('nayopro_vendor_wallets', JSON.stringify(wallets));
+    } catch {
+      // ignore
+    }
+  }
+  return updated;
+}
+
+export function deleteKycSubmission(kycId: string): KycSubmission[] {
+  const updated = getKycSubmissions().filter((k) => k.id !== kycId);
+  saveKycSubmissions(updated);
+  return updated;
+}
+
+export function cancelKycSubmission(kycId: string): KycSubmission[] {
+  return rejectVendorKycDossier(kycId, 'Annulé par l’Administrateur');
+}
+
+export function upsertPaymentCapture(item: PaymentCapture): PaymentCapture[] {
+  const current = getPaymentCaptures();
+  const exists = current.some((c) => c.id === item.id);
+  const updated = exists ? current.map((c) => (c.id === item.id ? item : c)) : [item, ...current];
+  savePaymentCaptures(updated);
+  return updated;
+}
+
+export function deletePaymentCapture(captureId: string): PaymentCapture[] {
+  const updated = getPaymentCaptures().filter((c) => c.id !== captureId);
+  savePaymentCaptures(updated);
+  return updated;
+}
+
+export function cancelPaymentCapture(captureId: string): PaymentCapture[] {
+  return rejectPaymentCapture(captureId, 'Annulé par l’Administrateur');
+}
+
+export function upsertVendorDebt(item: VendorDebt): VendorDebt[] {
+  const current = getVendorDebts();
+  const exists = current.some((d) => d.id === item.id);
+  const updated = syncVendorDebtsLiveState(
+    exists ? current.map((d) => (d.id === item.id ? item : d)) : [item, ...current]
+  );
+  saveVendorDebts(updated);
+  return updated;
+}
+
+export function deleteVendorDebt(debtId: string): VendorDebt[] {
+  const updated = getVendorDebts().filter((d) => d.id !== debtId);
+  saveVendorDebts(updated);
+  return updated;
+}
+
+export function cancelVendorDebt(debtId: string): VendorDebt[] {
+  return clearDebtAndUnblock(debtId);
+}
+
+export function upsertNayoClaim(item: NayoClaim): NayoClaim[] {
+  const current = getNayoClaims();
+  const exists = current.some((c) => c.id === item.id);
+  const updated = exists ? current.map((c) => (c.id === item.id ? item : c)) : [item, ...current];
+  saveNayoClaims(updated);
+  return updated;
+}
+
+export function deleteNayoClaim(claimId: string): NayoClaim[] {
+  const updated = getNayoClaims().filter((c) => c.id !== claimId);
+  saveNayoClaims(updated);
+  return updated;
+}
+
+export function cancelNayoClaim(claimId: string): NayoClaim[] {
+  const updated = getNayoClaims().map((c) =>
+    c.id === claimId ? { ...c, status: 'RESOLUE' as const, centreClearedAt: new Date().toISOString() } : c
+  );
+  saveNayoClaims(updated);
+  return updated;
+}
+
+// -------------------------------------------------------------
+// 8. CIEL OUVERT VENDORS & TABLES CRUD
+// -------------------------------------------------------------
+export interface CielOuvertVendorRecord {
+  id: string;
+  name: string;
+  tableType: 'Table 2 Heures' | 'Table Demi-journée' | 'Table 1 Jour';
+  tablePriceUsd: number;
+  tradeKind?: 'ACHETER' | 'LOUER';
+  products: Array<{
+    id: string;
+    name: string;
+    priceUsd: number;
+    description: string;
+    photoUrl: string;
+  }>;
+  liveVideoUrl?: string;
+  whatsapp: string;
+  commune: string;
+  status: 'ACTIF' | 'EN ATTENTE' | 'ANNULE';
+}
+
+const DEFAULT_CIEL_OUVERT_VENDORS_SEED: CielOuvertVendorRecord[] = [
+  {
+    id: 'co-v1',
+    name: 'Boutique Maman Ngwasuma',
+    tableType: 'Table 1 Jour',
+    tablePriceUsd: 25,
+    tradeKind: 'ACHETER',
+    commune: 'Gombe · Kinshasa',
+    whatsapp: '+243 821 338 794',
+    status: 'ACTIF',
+    liveVideoUrl: 'https://images.unsplash.com/photo-1556742049-0a67d5e86d26?auto=format&fit=crop&w=700&q=80',
+    products: [
+      {
+        id: 'co-p1',
+        name: 'Robe Wax Royale Originale',
+        priceUsd: 35,
+        description: 'Tissu 100% coton, tailles S à XXL, fait main à Kinshasa',
+        photoUrl: 'https://images.unsplash.com/photo-1583391733956-3750e0ff4e8b?auto=format&fit=crop&w=600&q=80',
+      },
+      {
+        id: 'co-p2',
+        name: 'Sacs à main en Cuir Véritable',
+        priceUsd: 45,
+        description: 'Artisanat local de qualité supérieure, résistant',
+        photoUrl: 'https://images.unsplash.com/photo-1584917865442-de89df76afd3?auto=format&fit=crop&w=600&q=80',
+      },
+    ],
+  },
+  {
+    id: 'co-v2',
+    name: 'Tech & Électronique Ciel Ouvert',
+    tableType: 'Table Demi-journée',
+    tablePriceUsd: 15,
+    tradeKind: 'ACHETER',
+    commune: 'Limete · Kinshasa',
+    whatsapp: '+243 821 338 794',
+    status: 'ACTIF',
+    liveVideoUrl: 'https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&fit=crop&w=700&q=80',
+    products: [
+      {
+        id: 'co-p3',
+        name: 'Écouteurs Bluetooth Pro Max',
+        priceUsd: 20,
+        description: 'Son HD, autonomie 24h, réduction de bruit',
+        photoUrl: 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?auto=format&fit=crop&w=600&q=80',
+      },
+    ],
+  },
+  {
+    id: 'co-v3',
+    name: 'Sono, Chaises & Tentes Live Express',
+    tableType: 'Table 2 Heures',
+    tablePriceUsd: 5,
+    tradeKind: 'LOUER',
+    commune: 'Bandalungwa · Kinshasa',
+    whatsapp: '+243 821 338 794',
+    status: 'ACTIF',
+    liveVideoUrl: 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?auto=format&fit=crop&w=700&q=80',
+    products: [
+      {
+        id: 'co-p4',
+        name: 'Pack Sono + 50 Chaises Événement',
+        priceUsd: 60,
+        description: 'Location à la journée avec technicien son sur place',
+        photoUrl: 'https://images.unsplash.com/photo-1505236858219-8359eb29e329?auto=format&fit=crop&w=600&q=80',
+      },
+    ],
+  },
+];
+
+export function getCielOuvertVendors(): CielOuvertVendorRecord[] {
+  try {
+    const raw = localStorage.getItem('nayopro_ciel_ouvert_vendors');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // fallback
+  }
+  return DEFAULT_CIEL_OUVERT_VENDORS_SEED;
+}
+
+export function saveCielOuvertVendors(list: CielOuvertVendorRecord[]): void {
+  localStorage.setItem('nayopro_ciel_ouvert_vendors', JSON.stringify(list));
+  window.dispatchEvent(new CustomEvent('nayopro_ciel_ouvert_vendors_updated', { detail: list }));
+}
+
+export function upsertCielOuvertVendor(item: CielOuvertVendorRecord): CielOuvertVendorRecord[] {
+  const current = getCielOuvertVendors();
+  const exists = current.some((v) => v.id === item.id);
+  const updated = exists ? current.map((v) => (v.id === item.id ? item : v)) : [item, ...current];
+  saveCielOuvertVendors(updated);
+  return updated;
+}
+
+export function deleteCielOuvertVendor(id: string): CielOuvertVendorRecord[] {
+  const updated = getCielOuvertVendors().filter((v) => v.id !== id);
+  saveCielOuvertVendors(updated);
+  return updated;
+}
+
+export function cancelCielOuvertVendor(id: string): CielOuvertVendorRecord[] {
+  const updated = getCielOuvertVendors().map((v) =>
+    v.id === id ? { ...v, status: 'ANNULE' as const } : v
+  );
+  saveCielOuvertVendors(updated);
+  return updated;
+}
+
+// -------------------------------------------------------------
+// 9. ADMIN-REGISTERED ACCOUNTS (CLIENT / VENDEUR / FOURNISSEUR / EXPERT / ENTREPRISE)
+// -------------------------------------------------------------
+export type AdminAccountRoleType = 'ENTREPRISE' | 'CLIENT' | 'VENDEUR' | 'FOURNISSEUR' | 'EXPERT';
+
+export interface AdminRegisteredAccount {
+  id: string;
+  roleType: AdminAccountRoleType;
+  name: string;
+  phone: string;
+  email?: string;
+  category: string;
+  province: string;
+  commune: string;
+  address?: string;
+  matricule: string;
+  secretCode: string;
+  status: 'ACTIF' | 'EN ATTENTE' | 'BLOQUÉ' | 'ANNULÉ';
+  walletActivated: boolean;
+  notes?: string;
+  createdAt: string;
+}
+
+export function generateMatriculeForRole(roleType: AdminAccountRoleType): string {
+  const prefix =
+    roleType === 'CLIENT'
+      ? 'NAYO-CL'
+      : roleType === 'EXPERT'
+        ? 'NAYO-EX'
+        : roleType === 'VENDEUR'
+          ? 'NAYO-VD'
+          : roleType === 'FOURNISSEUR'
+            ? 'NAYO-FO'
+            : 'NAYO-EN';
+  const year = new Date().getFullYear();
+  const num = String(Math.floor(100 + Math.random() * 900));
+  return `${prefix}-${year}-${num}`;
+}
+
+export function getAdminRegisteredAccounts(): AdminRegisteredAccount[] {
+  try {
+    const raw = localStorage.getItem('nayopro_admin_registered_accounts');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // fallback
+  }
+  return [];
+}
+
+export function saveAdminRegisteredAccounts(list: AdminRegisteredAccount[]): void {
+  localStorage.setItem('nayopro_admin_registered_accounts', JSON.stringify(list));
+  window.dispatchEvent(new CustomEvent('nayopro_admin_accounts_updated', { detail: list }));
+}
+
+export function upsertAdminRegisteredAccount(account: AdminRegisteredAccount): AdminRegisteredAccount[] {
+  const current = getAdminRegisteredAccounts();
+  const exists = current.some((a) => a.id === account.id);
+  const updated = exists ? current.map((a) => (a.id === account.id ? account : a)) : [account, ...current];
+  saveAdminRegisteredAccounts(updated);
+
+  // Synchroniser automatiquement avec le Wallet/KYC si activé
+  if (account.roleType !== 'CLIENT') {
+    const kycRole: KycSubmission['role'] = account.roleType;
+    const existingKycs = getKycSubmissions();
+    const matchedKyc = existingKycs.find(
+      (k) => k.id === `kyc-${account.id}` || k.matricule === account.matricule
+    );
+    const nextKyc: KycSubmission = {
+      id: matchedKyc?.id || `kyc-${account.id}`,
+      userId: account.id,
+      fullName: account.name,
+      role: kycRole,
+      phone: account.phone,
+      email: account.email,
+      province: account.province,
+      commune: account.commune,
+      quartier: account.address || account.commune,
+      addressExact: account.address || account.commune,
+      matricule: account.matricule,
+      idCardPhotoUrl:
+        matchedKyc?.idCardPhotoUrl ||
+        'https://images.unsplash.com/photo-1560250097-0b93528c311a?auto=format&fit=crop&w=600&q=80',
+      avatarUrl: matchedKyc?.avatarUrl,
+      tradeProfession: account.category,
+      submittedAt: account.createdAt,
+      status: account.status === 'ACTIF' ? 'VALIDE' : account.status === 'ANNULÉ' || account.status === 'BLOQUÉ' ? 'REJETE' : 'EN_ATTENTE',
+      activatedWalletNumber: account.walletActivated ? account.phone : undefined,
+      isWalletActivated: account.walletActivated,
+    };
+    upsertKycSubmission(nextKyc);
+  }
+  return updated;
+}
+
+export function deleteAdminRegisteredAccount(id: string): AdminRegisteredAccount[] {
+  const updated = getAdminRegisteredAccounts().filter((a) => a.id !== id);
+  saveAdminRegisteredAccounts(updated);
+  return updated;
+}
+
+export function cancelAdminRegisteredAccount(id: string): AdminRegisteredAccount[] {
+  const updated = getAdminRegisteredAccounts().map((a) =>
+    a.id === id ? { ...a, status: 'ANNULÉ' as const, walletActivated: false } : a
+  );
+  saveAdminRegisteredAccounts(updated);
+  return updated;
+}
+
+// -------------------------------------------------------------
+// 10. COMMANDES ADMIN CRUD (MARCHÉ + DEVIS + FACTURES)
+// -------------------------------------------------------------
+export interface AdminOrderRecord {
+  id: string;
+  orderNumber: string;
+  clientName: string;
+  clientPhone: string;
+  vendorName: string;
+  vendorPhone: string;
+  itemName: string;
+  quantity: number;
+  amountUsd: number;
+  amountCdf: number;
+  paymentMode: 'NAYO PRO (Protégé 20%)' | 'Ciel Ouvert (0%)' | 'À la livraison';
+  status: 'EN ATTENTE' | 'CONFIRMÉE' | 'EN LIVRAISON' | 'LIVRÉE' | 'ANNULÉE';
+  createdAt: string;
+  note?: string;
+}
+
+const DEFAULT_ADMIN_ORDERS_SEED: AdminOrderRecord[] = [
+  {
+    id: 'ord-1',
+    orderNumber: 'CMD-NAYO-049',
+    clientName: 'Merveille Tshimanga',
+    clientPhone: '+243 897 112 233',
+    vendorName: 'Quincaillerie Centrale Kinshasa',
+    vendorPhone: '+243 821 338 794',
+    itemName: 'Lot 20 Sacs Ciment Portland 50kg',
+    quantity: 20,
+    amountUsd: 160,
+    amountCdf: 368000,
+    paymentMode: 'NAYO PRO (Protégé 20%)',
+    status: 'CONFIRMÉE',
+    createdAt: new Date(Date.now() - 2 * 3600000).toISOString(),
+    note: 'Livraison Gombe',
+  },
+  {
+    id: 'ord-2',
+    orderNumber: 'CMD-NAYO-050',
+    clientName: 'Papa Jonas Lukusa',
+    clientPhone: '+243 815 442 990',
+    vendorName: 'Boutique Maman Ngwasuma',
+    vendorPhone: '+243 821 338 794',
+    itemName: 'Robe Wax Royale Originale',
+    quantity: 2,
+    amountUsd: 70,
+    amountCdf: 161000,
+    paymentMode: 'Ciel Ouvert (0%)',
+    status: 'EN ATTENTE',
+    createdAt: new Date(Date.now() - 45 * 60000).toISOString(),
+  },
+];
+
+export function getAdminOrders(): AdminOrderRecord[] {
+  try {
+    const raw = localStorage.getItem('nayopro_admin_orders');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // fallback
+  }
+  return DEFAULT_ADMIN_ORDERS_SEED;
+}
+
+export function saveAdminOrders(list: AdminOrderRecord[]): void {
+  localStorage.setItem('nayopro_admin_orders', JSON.stringify(list));
+  window.dispatchEvent(new CustomEvent('nayopro_admin_orders_updated', { detail: list }));
+}
+
+export function upsertAdminOrder(order: AdminOrderRecord): AdminOrderRecord[] {
+  const current = getAdminOrders();
+  const exists = current.some((o) => o.id === order.id);
+  const updated = exists ? current.map((o) => (o.id === order.id ? order : o)) : [order, ...current];
+  saveAdminOrders(updated);
+  return updated;
+}
+
+export function deleteAdminOrder(id: string): AdminOrderRecord[] {
+  const updated = getAdminOrders().filter((o) => o.id !== id);
+  saveAdminOrders(updated);
+  return updated;
+}
+
+export function cancelAdminOrder(id: string): AdminOrderRecord[] {
+  const updated = getAdminOrders().map((o) =>
+    o.id === id ? { ...o, status: 'ANNULÉE' as const } : o
+  );
+  saveAdminOrders(updated);
+  return updated;
+}
+
+// -------------------------------------------------------------
+// 11. NAYO PRO TV / VEILLE ADMIN CONFIG
+// -------------------------------------------------------------
+export interface NayoTvAdminConfig {
+  headline: string;
+  tickerText: string;
+  standbySeconds: number;
+  autoPlayVideos: boolean;
+  showSubscriptionsBar: boolean;
+  updatedAt: string;
+}
+
+const DEFAULT_TV_CONFIG: NayoTvAdminConfig = {
+  headline: 'NAYO PRO TV · Chaîne Officielle Construction, Experts & Commerce RDC',
+  tickerText: 'Payez par NAYO PRO = Protégé à 100% · Commandez vos Experts et Matériaux en toute sécurité.',
+  standbySeconds: 30,
+  autoPlayVideos: true,
+  showSubscriptionsBar: true,
+  updatedAt: new Date().toISOString(),
+};
+
+export function getNayoTvConfig(): NayoTvAdminConfig {
+  try {
+    const raw = localStorage.getItem('nayopro_tv_admin_config');
+    if (raw) {
+      return { ...DEFAULT_TV_CONFIG, ...JSON.parse(raw) };
+    }
+  } catch {
+    // fallback
+  }
+  return DEFAULT_TV_CONFIG;
+}
+
+export function saveNayoTvConfig(cfg: Partial<NayoTvAdminConfig>): NayoTvAdminConfig {
+  const next: NayoTvAdminConfig = {
+    ...getNayoTvConfig(),
+    ...cfg,
+    updatedAt: new Date().toISOString(),
+  };
+  localStorage.setItem('nayopro_tv_admin_config', JSON.stringify(next));
+  window.dispatchEvent(new CustomEvent('nayopro_tv_config_updated', { detail: next }));
+  return next;
+}
+

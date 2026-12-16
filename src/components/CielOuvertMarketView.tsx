@@ -174,12 +174,25 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
     const onLiveChange = () => {
       setCielOuvertActive(getCielOuvertSessionState().active);
     };
+    const onVendorsChange = () => {
+      const saved = localStorage.getItem('nayopro_ciel_ouvert_vendors');
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) setVendors(parsed);
+        } catch {
+          // ignore
+        }
+      }
+    };
     const onFollowChange = () => setFollowTick((t) => t + 1);
     window.addEventListener('nayopro_ciel_ouvert_updated', onLiveChange);
+    window.addEventListener('nayopro_ciel_ouvert_vendors_updated', onVendorsChange);
     window.addEventListener('storage', onLiveChange);
     window.addEventListener(FOLLOW_UPDATED_EVENT, onFollowChange);
     return () => {
       window.removeEventListener('nayopro_ciel_ouvert_updated', onLiveChange);
+      window.removeEventListener('nayopro_ciel_ouvert_vendors_updated', onVendorsChange);
       window.removeEventListener('storage', onLiveChange);
       window.removeEventListener(FOLLOW_UPDATED_EVENT, onFollowChange);
     };

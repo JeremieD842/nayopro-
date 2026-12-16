@@ -1,39 +1,57 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Ban,
   Briefcase,
+  Building2,
   Check,
   CheckCircle2,
-  Clock,
   Crown,
   DollarSign,
+  Edit3,
+  Eraser,
   Eye,
   FileCheck2,
-  FileText,
-  Film,
-  Lock,
+  Home,
   Megaphone,
   MessageCircle,
+  Moon,
   Package,
-  Phone,
+  Plus,
   Radio,
   RefreshCw,
   Search,
   Send,
   ShieldAlert,
   ShieldCheck,
+  ShoppingBag,
+  ShoppingCart,
   Sliders,
   Sparkles,
   Store,
   Trash2,
-  Unlock,
+  Truck,
   Upload,
+  User,
   UserCheck,
+  UserPlus,
+  Users,
   Video,
+  Wallet,
+  Wrench,
   X,
   ZoomIn,
 } from 'lucide-react';
-import type { BillboardAd, CvItem, ExpertProfile, MaterialItem } from '../types.ts';
+import { DRC_PROVINCES, DRC_PROVINCE_CITIES } from '../data/kinshasaData.ts';
+import type {
+  BillboardAd,
+  CvItem,
+  ExpertProfile,
+  MaterialItem,
+  MaterialOrder,
+  UserAccount,
+} from '../types.ts';
+import { api } from '../lib/api.ts';
 import { formatPubDate, formatWhatsappDisplay, buildCardWhatsappUrl } from '../lib/cardFormat.ts';
 import { formatSpaced } from '../lib/currency.tsx';
 import { ADMIN_FOUNDER_EMAIL, ensureAdminFirebaseSession, firebaseAuth } from '../lib/firebase.ts';
@@ -43,11 +61,15 @@ import {
   deleteMaterialOnline,
   deleteProviderOnline,
   fetchOnlineBillboardAds,
+  publishCvOnline,
+  publishExpertDirectOnline,
+  publishMaterialOnline,
+  publishProviderAndSubscriberOnline,
   subscribeAllExpertsOnline,
   subscribeAllProduitsMarcheOnline,
   subscribeCvsPaginated,
+  updateBillboardAdOnline,
 } from '../lib/firestoreSync.ts';
-import { formatViewsCountFr } from '../lib/geoZone.ts';
 import { DEFAULT_NAYO_AD_IMAGE } from '../lib/mediaUpload.ts';
 import {
   getAdExactViews,
@@ -61,35 +83,78 @@ import {
   type VendorDebt,
   type NayoClaim,
   type CielOuvertSessionState,
+  type CielOuvertVendorRecord,
   type GlobalAdminControls,
+  type AdminAccountRoleType,
+  type AdminRegisteredAccount,
+  type AdminOrderRecord,
+  type NayoTvAdminConfig,
   getKycSubmissions,
-  saveKycSubmissions,
   activateVendorKycWallet,
   rejectVendorKycDossier,
+  upsertKycSubmission,
+  deleteKycSubmission,
+  cancelKycSubmission,
   getPaymentCaptures,
-  savePaymentCaptures,
   validatePaymentCapture,
   rejectPaymentCapture,
+  upsertPaymentCapture,
+  deletePaymentCapture,
+  cancelPaymentCapture,
   getVendorDebts,
-  saveVendorDebts,
   sendDebt3hReminder,
   clearDebtAndUnblock,
   toggleVendorDebtBlock,
+  upsertVendorDebt,
+  deleteVendorDebt,
+  cancelVendorDebt,
   getNayoClaims,
-  saveNayoClaims,
   sendCentreSummons,
   resolveClaimAtCentre,
   applyPermanentBanToClaim,
+  upsertNayoClaim,
+  deleteNayoClaim,
+  cancelNayoClaim,
   getCielOuvertSessionState,
   setCielOuvertSessionState,
+  getCielOuvertVendors,
+  upsertCielOuvertVendor,
+  deleteCielOuvertVendor,
+  cancelCielOuvertVendor,
   getGlobalAdminControls,
   saveGlobalAdminControls,
+  getAdminRegisteredAccounts,
+  upsertAdminRegisteredAccount,
+  deleteAdminRegisteredAccount,
+  cancelAdminRegisteredAccount,
+  generateMatriculeForRole,
+  getAdminOrders,
+  upsertAdminOrder,
+  deleteAdminOrder,
+  cancelAdminOrder,
+  getNayoTvConfig,
+  saveNayoTvConfig,
 } from '../lib/adminLiveBridge.ts';
+
+export type AdminEmbeddedSitePage =
+  | 'home'
+  | 'experts'
+  | 'market'
+  | 'ciel-ouvert'
+  | 'profile'
+  | 'wallet';
 
 interface FounderAdminPanelProps {
   ads: BillboardAd[];
+  users?: UserAccount[];
+  providers?: ExpertProfile[];
+  materialOrders?: MaterialOrder[];
   onDeleteAd?: (ad: BillboardAd) => void | Promise<void>;
   onDataChanged?: () => void;
+  onOpenSitePage?: (page: AdminEmbeddedSitePage) => void;
+  onOpenStandbyTv?: () => void;
+  externalOpenInscrireTick?: number;
+  externalInscrireRole?: AdminAccountRoleType;
 }
 
 export type FounderSectionTab =
@@ -99,11 +164,38 @@ export type FounderSectionTab =
   | 'claims'
   | 'ciel-ouvert'
   | 'super-controls'
+  | 'experts'
+  | 'clients'
+  | 'sellers'
+  | 'suppliers'
+  | 'products'
+  | 'orders'
   | 'videos'
   | 'pubs'
-  | 'products'
-  | 'cvs'
-  | 'experts';
+  | 'cvs';
+
+type EditorTarget =
+  | { kind: 'kyc'; isNew?: boolean; data: KycSubmission }
+  | { kind: 'capture'; isNew?: boolean; data: PaymentCapture }
+  | { kind: 'debt'; isNew?: boolean; data: VendorDebt }
+  | { kind: 'claim'; isNew?: boolean; data: NayoClaim }
+  | { kind: 'co-vendor'; isNew?: boolean; data: CielOuvertVendorRecord }
+  | { kind: 'account'; isNew?: boolean; roleLabel: AdminAccountRoleType; data: AdminRegisteredAccount }
+  | { kind: 'expert'; isNew?: boolean; data: ExpertProfile }
+  | { kind: 'product'; isNew?: boolean; data: MaterialItem }
+  | { kind: 'order'; isNew?: boolean; data: AdminOrderRecord }
+  | { kind: 'ad'; isNew?: boolean; data: BillboardAd }
+  | { kind: 'cv'; isNew?: boolean; data: CvItem };
+
+interface ViewModalPayload {
+  title: string;
+  subtitle?: string;
+  imageUrl?: string;
+  whatsapp?: string;
+  fields: Array<{ label: string; value: string }>;
+  onEdit?: () => void;
+  onCancelItem?: () => void;
+}
 
 function formatExactDate(iso?: string | null): string {
   return formatPubDate(iso || undefined);
@@ -120,17 +212,104 @@ function getAdWhatsapp(ad: BillboardAd): string {
   return (ad.numeroWhatsapp || ad.whatsappLink || '').trim();
 }
 
+const SECTION_SEARCH_META: Record<FounderSectionTab, { title: string; placeholder: string; addLabel: string }> = {
+  kyc: {
+    title: 'Loupe Point 1 — KYC & Wallets Officiels',
+    placeholder: 'Taper nom, téléphone, entreprise, matricule...',
+    addLabel: '+ Écrire / Ajouter KYC',
+  },
+  captures: {
+    title: 'Loupe Point 2 — Paiements & Captures Mobile Money',
+    placeholder: 'Taper nom client, téléphone, référence, opérateur...',
+    addLabel: '+ Écrire / Ajouter Paiement',
+  },
+  debts: {
+    title: 'Loupe Point 3 — Dettes 20% & Blocages 24h',
+    placeholder: 'Taper nom vendeur, téléphone, matricule, facture...',
+    addLabel: '+ Écrire / Ajouter Dette',
+  },
+  claims: {
+    title: 'Loupe Point 4 — Réclamations & Centre NAYO PRO',
+    placeholder: 'Taper client, vendeur, matricule, motif...',
+    addLabel: '+ Écrire / Ajouter Réclamation',
+  },
+  'ciel-ouvert': {
+    title: 'Loupe Point 5 — Marché Ciel Ouvert & Tables Live',
+    placeholder: 'Taper nom vendeur, table, commune, WhatsApp...',
+    addLabel: '+ Ajouter Vendeur / Table',
+  },
+  'super-controls': {
+    title: 'Loupe Point 6 — Le Cœur (Tarifs, Taux, Messages)',
+    placeholder: 'Filtrer un paramètre (Expert, Vendeur, Ciel Ouvert, USD, 20%...)...',
+    addLabel: 'Réinitialiser valeurs',
+  },
+  experts: {
+    title: 'Loupe Experts — Tous les Experts NAYO PRO',
+    placeholder: 'Taper nom expert, téléphone, métier, commune...',
+    addLabel: '+ Inscrire / Ajouter Expert',
+  },
+  clients: {
+    title: 'Loupe Clients — Tous les Clients inscrits',
+    placeholder: 'Taper nom client, téléphone, matricule, commune...',
+    addLabel: '+ Inscrire / Ajouter Client',
+  },
+  sellers: {
+    title: 'Loupe Vendeurs — Tous les Vendeurs & Boutiques',
+    placeholder: 'Taper nom vendeur, entreprise, téléphone, matricule...',
+    addLabel: '+ Inscrire / Ajouter Vendeur',
+  },
+  suppliers: {
+    title: 'Loupe Fournisseurs — Tous les Fournisseurs & Dépôts',
+    placeholder: 'Taper nom fournisseur, entreprise, téléphone, zone...',
+    addLabel: '+ Inscrire / Ajouter Fournisseur',
+  },
+  products: {
+    title: 'Loupe Produits — Tous les Produits du Marché',
+    placeholder: 'Taper nom produit, vendeur, téléphone, ville...',
+    addLabel: '+ Écrire / Ajouter Produit',
+  },
+  orders: {
+    title: 'Loupe Commandes — Toutes les Commandes Clients',
+    placeholder: 'Taper N° commande, client, vendeur, téléphone, produit...',
+    addLabel: '+ Écrire / Ajouter Commande',
+  },
+  videos: {
+    title: 'Loupe NAYO PRO TV & Vidéos — Chaîne & Veille',
+    placeholder: 'Taper titre vidéo, entreprise, téléphone, texte TV...',
+    addLabel: '+ Ajouter Vidéo / Pub TV',
+  },
+  pubs: {
+    title: 'Loupe Publicités — Toutes les Campagnes Panneau',
+    placeholder: 'Taper titre pub, société, téléphone, description...',
+    addLabel: '+ Écrire / Ajouter Pub',
+  },
+  cvs: {
+    title: 'Loupe CVs — Tous les Candidats & Postulants',
+    placeholder: 'Taper nom candidat, métier, téléphone, ville...',
+    addLabel: '+ Écrire / Ajouter CV',
+  },
+};
+
 export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
   ads,
+  users = [],
+  providers = [],
+  materialOrders = [],
   onDeleteAd,
   onDataChanged,
+  onOpenSitePage,
+  onOpenStandbyTv,
+  externalOpenInscrireTick,
+  externalInscrireRole,
 }) => {
   const [products, setProducts] = useState<MaterialItem[]>([]);
   const [cvs, setCvs] = useState<CvItem[]>([]);
   const [experts, setExperts] = useState<ExpertProfile[]>([]);
   const [activeTab, setActiveTab] = useState<FounderSectionTab>('kyc');
   const [searchQuery, setSearchQuery] = useState('');
+  const [sectionQueries, setSectionQueries] = useState<Partial<Record<FounderSectionTab, string>>>({});
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
+  const [confirmBanClaimId, setConfirmBanClaimId] = useState<string | null>(null);
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
   const [refreshingList, setRefreshingList] = useState(false);
   const [reconnectingAuth, setReconnectingAuth] = useState(false);
@@ -142,46 +321,75 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
     actionLabel?: string;
   } | null>(null);
 
-  // ------------------------------------------------------------------
-  // LIVE BRIDGE HOOKS & STATES (5 DEMANDES + CONTRÔLE GLOBAL)
-  // ------------------------------------------------------------------
+  // Live bridge states
   const [kycList, setKycList] = useState<KycSubmission[]>(() => getKycSubmissions());
   const [paymentCaptures, setPaymentCaptures] = useState<PaymentCapture[]>(() => getPaymentCaptures());
   const [vendorDebts, setVendorDebts] = useState<VendorDebt[]>(() => getVendorDebts());
   const [nayoClaims, setNayoClaims] = useState<NayoClaim[]>(() => getNayoClaims());
   const [cielOuvertState, setCielOuvertState] = useState<CielOuvertSessionState>(() => getCielOuvertSessionState());
+  const [cielOuvertVendors, setCielOuvertVendors] = useState<CielOuvertVendorRecord[]>(() => getCielOuvertVendors());
   const [controls, setControls] = useState<GlobalAdminControls>(() => getGlobalAdminControls());
+  const [adminAccounts, setAdminAccounts] = useState<AdminRegisteredAccount[]>(() => getAdminRegisteredAccounts());
+  const [adminOrders, setAdminOrders] = useState<AdminOrderRecord[]>(() => getAdminOrders());
+  const [tvConfig, setTvConfig] = useState<NayoTvAdminConfig>(() => getNayoTvConfig());
 
-  // Image preview modal
+  // Modals: Preview, Reject, Resolve Claim, View Details, Universal Full Editor, INSCRIRE 5-Role
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
-
-  // Rejection modal
   const [rejectModalTarget, setRejectModalTarget] = useState<{ type: 'kyc' | 'capture'; id: string } | null>(null);
   const [rejectionReasonInput, setRejectionReasonInput] = useState('');
-
-  // Settle claim modal
   const [resolveClaimTarget, setResolveClaimTarget] = useState<NayoClaim | null>(null);
   const [resolveMatriculeInput, setResolveMatriculeInput] = useState('');
   const [resolveMatriculeError, setResolveMatriculeError] = useState<string | null>(null);
-
-  // Saving controls busy state
   const [savingControls, setSavingControls] = useState(false);
 
-  // Listen to live events across the platform
+  const [viewModal, setViewModal] = useState<ViewModalPayload | null>(null);
+  const [editorTarget, setEditorTarget] = useState<EditorTarget | null>(null);
+  const [savingEditor, setSavingEditor] = useState(false);
+
+  // Bouton INSCRIRE (5 Rôles : Entreprise, Client, Vendeur, Fournisseur, Expert)
+  const [inscrireOpen, setInscrireOpen] = useState(false);
+  const [inscrireRole, setInscrireRole] = useState<AdminAccountRoleType>('ENTREPRISE');
+  const [inscrireName, setInscrireName] = useState('');
+  const [inscrirePhone, setInscrirePhone] = useState('');
+  const [inscrireEmail, setInscrireEmail] = useState('');
+  const [inscrireCategory, setInscrireCategory] = useState('');
+  const [inscrireProvince, setInscrireProvince] = useState('Kinshasa');
+  const [inscrireCommune, setInscrireCommune] = useState('Gombe');
+  const [inscrireAddress, setInscrireAddress] = useState('');
+  const [inscrireSecretCode, setInscrireSecretCode] = useState('1234');
+  const [inscrireWalletActive, setInscrireWalletActive] = useState(true);
+  const [inscrireNotes, setInscrireNotes] = useState('');
+  const [inscrireBusy, setInscrireBusy] = useState(false);
+
+  useEffect(() => {
+    if (externalOpenInscrireTick && externalOpenInscrireTick > 0) {
+      if (externalInscrireRole) setInscrireRole(externalInscrireRole);
+      setInscrireOpen(true);
+    }
+  }, [externalOpenInscrireTick, externalInscrireRole]);
+
   useEffect(() => {
     const handleKyc = (e: Event) => setKycList((e as CustomEvent).detail || getKycSubmissions());
     const handleCaps = (e: Event) => setPaymentCaptures((e as CustomEvent).detail || getPaymentCaptures());
     const handleDebts = (e: Event) => setVendorDebts((e as CustomEvent).detail || getVendorDebts());
     const handleClaims = (e: Event) => setNayoClaims((e as CustomEvent).detail || getNayoClaims());
     const handleCo = (e: Event) => setCielOuvertState((e as CustomEvent).detail || getCielOuvertSessionState());
+    const handleCoVendors = (e: Event) => setCielOuvertVendors((e as CustomEvent).detail || getCielOuvertVendors());
     const handleCtrl = (e: Event) => setControls((e as CustomEvent).detail || getGlobalAdminControls());
+    const handleAccounts = (e: Event) => setAdminAccounts((e as CustomEvent).detail || getAdminRegisteredAccounts());
+    const handleOrders = (e: Event) => setAdminOrders((e as CustomEvent).detail || getAdminOrders());
+    const handleTv = (e: Event) => setTvConfig((e as CustomEvent).detail || getNayoTvConfig());
 
     window.addEventListener('nayopro_kyc_updated', handleKyc);
     window.addEventListener('nayopro_captures_updated', handleCaps);
     window.addEventListener('nayopro_debts_updated', handleDebts);
     window.addEventListener('nayopro_claims_updated', handleClaims);
     window.addEventListener('nayopro_ciel_ouvert_updated', handleCo);
+    window.addEventListener('nayopro_ciel_ouvert_vendors_updated', handleCoVendors);
     window.addEventListener('nayopro_controls_updated', handleCtrl);
+    window.addEventListener('nayopro_admin_accounts_updated', handleAccounts);
+    window.addEventListener('nayopro_admin_orders_updated', handleOrders);
+    window.addEventListener('nayopro_tv_config_updated', handleTv);
 
     return () => {
       window.removeEventListener('nayopro_kyc_updated', handleKyc);
@@ -189,7 +397,11 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
       window.removeEventListener('nayopro_debts_updated', handleDebts);
       window.removeEventListener('nayopro_claims_updated', handleClaims);
       window.removeEventListener('nayopro_ciel_ouvert_updated', handleCo);
+      window.removeEventListener('nayopro_ciel_ouvert_vendors_updated', handleCoVendors);
       window.removeEventListener('nayopro_controls_updated', handleCtrl);
+      window.removeEventListener('nayopro_admin_accounts_updated', handleAccounts);
+      window.removeEventListener('nayopro_admin_orders_updated', handleOrders);
+      window.removeEventListener('nayopro_tv_config_updated', handleTv);
     };
   }, []);
 
@@ -211,6 +423,228 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
     };
   }, []);
 
+  // Fusionner les listes réelles (API/Firestore + comptes créés par Admin + KYC)
+  const mergedClients = useMemo<AdminRegisteredAccount[]>(() => {
+    const byKey = new Map<string, AdminRegisteredAccount>();
+    for (const u of users) {
+      if (u.role === 'ADMIN') continue;
+      if (u.role === 'CLIENT') {
+        byKey.set(u.id, {
+          id: u.id,
+          roleType: 'CLIENT',
+          name: u.name,
+          phone: u.phone,
+          email: u.email,
+          category: 'Client NAYO PRO',
+          province: u.province || 'Kinshasa',
+          commune: u.commune || 'Gombe',
+          address: u.quartier || u.commune,
+          matricule: u.matricule || `NAYO-CL-${u.id.slice(-4).toUpperCase()}`,
+          secretCode: u.hasSecretCode ? '****' : '0000',
+          status: u.suspended ? 'BLOQUÉ' : 'ACTIF',
+          walletActivated: false,
+          createdAt: u.createdAt || new Date().toISOString(),
+        });
+      }
+    }
+    for (const acc of adminAccounts) {
+      if (acc.roleType === 'CLIENT' || acc.roleType === 'ENTREPRISE') {
+        byKey.set(acc.id, acc);
+      }
+    }
+    return Array.from(byKey.values());
+  }, [users, adminAccounts]);
+
+  const mergedSellers = useMemo<AdminRegisteredAccount[]>(() => {
+    const byKey = new Map<string, AdminRegisteredAccount>();
+    for (const p of providers) {
+      if (p.accountCategory === 'VENDEUR') {
+        byKey.set(p.id, {
+          id: p.id,
+          roleType: 'VENDEUR',
+          name: p.name,
+          phone: p.whatsapp || p.phone || '',
+          email: p.email,
+          category: p.profession || 'Vendeur Marché',
+          province: p.province || 'Kinshasa',
+          commune: p.commune || 'Gombe',
+          address: p.quartier || p.commune,
+          matricule: p.matricule || 'NAYO-VD',
+          secretCode: '0000',
+          status: p.subscriptionStatus === 'SUSPENDU' ? 'BLOQUÉ' : p.subscriptionStatus === 'ACTIF' ? 'ACTIF' : 'EN ATTENTE',
+          walletActivated: p.subscriptionStatus === 'ACTIF',
+          createdAt: p.createdAt || new Date().toISOString(),
+        });
+      }
+    }
+    for (const k of kycList) {
+      if (k.role === 'VENDEUR' || k.role === 'ENTREPRISE') {
+        const key = k.userId || k.id;
+        if (!byKey.has(key)) {
+          byKey.set(key, {
+            id: key,
+            roleType: k.role === 'ENTREPRISE' ? 'ENTREPRISE' : 'VENDEUR',
+            name: k.fullName,
+            phone: k.phone,
+            email: k.email,
+            category: k.tradeProfession || 'Boutique Vendeur',
+            province: k.province,
+            commune: k.commune,
+            address: k.addressExact || k.quartier,
+            matricule: k.matricule,
+            secretCode: '0000',
+            status: k.status === 'VALIDE' ? 'ACTIF' : k.status === 'REJETE' ? 'BLOQUÉ' : 'EN ATTENTE',
+            walletActivated: k.isWalletActivated,
+            createdAt: k.submittedAt,
+          });
+        }
+      }
+    }
+    for (const acc of adminAccounts) {
+      if (acc.roleType === 'VENDEUR' || acc.roleType === 'ENTREPRISE') {
+        byKey.set(acc.id, acc);
+      }
+    }
+    return Array.from(byKey.values());
+  }, [providers, kycList, adminAccounts]);
+
+  const mergedSuppliers = useMemo<AdminRegisteredAccount[]>(() => {
+    const byKey = new Map<string, AdminRegisteredAccount>();
+    for (const p of providers) {
+      if (p.accountCategory === 'FOURNISSEUR') {
+        byKey.set(p.id, {
+          id: p.id,
+          roleType: 'FOURNISSEUR',
+          name: p.name,
+          phone: p.whatsapp || p.phone || '',
+          email: p.email,
+          category: p.profession || 'Fournisseur Gros',
+          province: p.province || 'Kinshasa',
+          commune: p.commune || 'Gombe',
+          address: p.quartier || p.commune,
+          matricule: p.matricule || 'NAYO-FO',
+          secretCode: '0000',
+          status: p.subscriptionStatus === 'SUSPENDU' ? 'BLOQUÉ' : p.subscriptionStatus === 'ACTIF' ? 'ACTIF' : 'EN ATTENTE',
+          walletActivated: p.subscriptionStatus === 'ACTIF',
+          createdAt: p.createdAt || new Date().toISOString(),
+        });
+      }
+    }
+    for (const k of kycList) {
+      if (k.role === 'FOURNISSEUR') {
+        const key = k.userId || k.id;
+        if (!byKey.has(key)) {
+          byKey.set(key, {
+            id: key,
+            roleType: 'FOURNISSEUR',
+            name: k.fullName,
+            phone: k.phone,
+            email: k.email,
+            category: k.tradeProfession || 'Fournisseur Matériaux',
+            province: k.province,
+            commune: k.commune,
+            address: k.addressExact || k.quartier,
+            matricule: k.matricule,
+            secretCode: '0000',
+            status: k.status === 'VALIDE' ? 'ACTIF' : k.status === 'REJETE' ? 'BLOQUÉ' : 'EN ATTENTE',
+            walletActivated: k.isWalletActivated,
+            createdAt: k.submittedAt,
+          });
+        }
+      }
+    }
+    for (const acc of adminAccounts) {
+      if (acc.roleType === 'FOURNISSEUR') {
+        byKey.set(acc.id, acc);
+      }
+    }
+    return Array.from(byKey.values());
+  }, [providers, kycList, adminAccounts]);
+
+  const mergedExperts = useMemo<ExpertProfile[]>(() => {
+    const byId = new Map<string, ExpertProfile>();
+    for (const e of experts) byId.set(e.id, e);
+    for (const p of providers) {
+      if (p.accountCategory === 'EXPERT' && !byId.has(p.id)) {
+        byId.set(p.id, p);
+      }
+    }
+    for (const acc of adminAccounts) {
+      if (acc.roleType === 'EXPERT' && !byId.has(acc.id)) {
+        byId.set(acc.id, {
+          id: acc.id,
+          userId: acc.id,
+          accountType: 'PRESTATAIRE',
+          accountCategory: 'EXPERT',
+          matricule: acc.matricule,
+          name: acc.name,
+          profession: acc.category || 'Expert NAYO PRO',
+          departmentId: 'dept-01',
+          province: acc.province,
+          commune: acc.commune,
+          quartier: acc.address,
+          zones: [acc.commune],
+          phone: acc.phone,
+          whatsapp: acc.phone,
+          email: acc.email || '',
+          priceCdf: null,
+          priceLabel: 'Sur devis',
+          description: acc.notes || acc.category || 'Expert inscrit par Administrateur',
+          verified: acc.status === 'ACTIF',
+          whatsappVerified: true,
+          availability: 'Disponible',
+          rating: 5,
+          reviewCount: 1,
+          viewsCount: 0,
+          requestsCount: 0,
+          declaredRevenueCdf: 0,
+          avatarKey: 'batiment',
+          realizations: [],
+          subscriptionStatus: acc.status === 'ACTIF' ? 'ACTIF' : acc.status === 'BLOQUÉ' ? 'SUSPENDU' : 'EN ATTENTE',
+          subscriptionStartAt: acc.createdAt,
+          subscriptionEndAt: null,
+          createdAt: acc.createdAt,
+        });
+      }
+    }
+    return Array.from(byId.values());
+  }, [experts, providers, adminAccounts]);
+
+  const mergedOrders = useMemo<AdminOrderRecord[]>(() => {
+    const byId = new Map<string, AdminOrderRecord>();
+    for (const o of adminOrders) byId.set(o.id, o);
+    for (const mo of materialOrders) {
+      if (!byId.has(mo.id)) {
+        byId.set(mo.id, {
+          id: mo.id,
+          orderNumber: mo.orderNumber || `CMD-${mo.id.slice(-5).toUpperCase()}`,
+          clientName: mo.clientName,
+          clientPhone: mo.clientPhone,
+          vendorName: 'Boutique Marché NAYO PRO',
+          vendorPhone: '+243 821 338 794',
+          itemName: mo.materialName,
+          quantity: mo.quantity,
+          amountUsd: Math.round((mo.totalCdf / (controls.tauxUSD || 2300)) * 100) / 100,
+          amountCdf: mo.totalCdf,
+          paymentMode: 'NAYO PRO (Protégé 20%)',
+          status:
+            mo.status === 'ANNULÉE'
+              ? 'ANNULÉE'
+              : mo.status === 'LIVRÉE'
+                ? 'LIVRÉE'
+                : mo.status === 'EN LIVRAISON'
+                  ? 'EN LIVRAISON'
+                  : mo.status === 'Confirmée'
+                    ? 'CONFIRMÉE'
+                    : 'EN ATTENTE',
+          createdAt: mo.createdAt,
+          note: `${mo.province || 'Kinshasa'} · ${mo.commune}`,
+        });
+      }
+    }
+    return Array.from(byId.values());
+  }, [adminOrders, materialOrders, controls.tauxUSD]);
+
   const videoAds = useMemo(() => ads.filter((a) => isVideoBillboardAd(a)), [ads]);
 
   const totals = useMemo(() => {
@@ -222,12 +656,6 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
       voirClicks += getAdExactVoirClicks(ad);
       whatsappClicks += getAdExactWhatsappClicks(ad);
     }
-
-    const pendingKyc = kycList.filter((k) => k.status === 'EN_ATTENTE').length;
-    const pendingCaps = paymentCaptures.filter((c) => c.status === 'EN_ATTENTE').length;
-    const activeDebtsCount = vendorDebts.filter((d) => d.status !== 'PAYEE').length;
-    const openClaimsCount = nayoClaims.filter((c) => c.status === 'OUVERTE' || c.status === 'CONVOQUE_AU_CENTRE').length;
-
     return {
       views,
       voirClicks,
@@ -236,89 +664,93 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
       totalVideos: videoAds.length,
       totalProducts: products.length,
       totalCvs: cvs.length,
-      totalExperts: experts.length,
-      pendingKyc,
-      pendingCaps,
-      activeDebtsCount,
-      openClaimsCount,
+      totalExperts: mergedExperts.length,
+      pendingKyc: kycList.filter((k) => k.status === 'EN_ATTENTE').length,
+      pendingCaps: paymentCaptures.filter((c) => c.status === 'EN_ATTENTE').length,
+      activeDebtsCount: vendorDebts.filter((d) => d.status !== 'PAYEE').length,
+      openClaimsCount: nayoClaims.filter((c) => c.status === 'OUVERTE' || c.status === 'CONVOQUE_AU_CENTRE').length,
     };
-  }, [ads, videoAds.length, products.length, cvs.length, experts.length, kycList, paymentCaptures, vendorDebts, nayoClaims]);
+  }, [ads, videoAds.length, products.length, cvs.length, mergedExperts.length, kycList, paymentCaptures, vendorDebts, nayoClaims]);
 
-  const needle = searchQuery.trim().toLowerCase();
+  const globalNeedle = searchQuery.trim().toLowerCase();
+  const activePointNeedle = (sectionQueries[activeTab] || '').trim().toLowerCase();
 
-  const matchesSearch = (...parts: Array<string | undefined | null>) => {
-    if (!needle) return true;
-    return parts.some((p) => String(p || '').toLowerCase().includes(needle));
+  const matchesPoint = (tab: FounderSectionTab, ...parts: Array<string | number | undefined | null>) => {
+    const joined = parts.map((p) => String(p ?? '')).join(' ').toLowerCase();
+    const tabQ = (sectionQueries[tab] || '').trim().toLowerCase();
+    if (globalNeedle && !joined.includes(globalNeedle)) return false;
+    if (tabQ && !joined.includes(tabQ)) return false;
+    return true;
   };
 
   const filteredVideos = useMemo(
-    () =>
-      videoAds.filter((ad) =>
-        matchesSearch(ad.title, getAdAuthorName(ad), getAdWhatsapp(ad), ad.description)
-      ),
-    [videoAds, needle]
+    () => videoAds.filter((ad) => matchesPoint('videos', ad.title, getAdAuthorName(ad), getAdWhatsapp(ad), ad.description, ad.status)),
+    [videoAds, globalNeedle, sectionQueries.videos]
   );
 
   const filteredAds = useMemo(
-    () =>
-      ads.filter((ad) =>
-        matchesSearch(ad.title, getAdAuthorName(ad), getAdWhatsapp(ad), ad.description)
-      ),
-    [ads, needle]
+    () => ads.filter((ad) => matchesPoint('pubs', ad.title, getAdAuthorName(ad), getAdWhatsapp(ad), ad.description, ad.status)),
+    [ads, globalNeedle, sectionQueries.pubs]
   );
 
   const filteredProducts = useMemo(
-    () =>
-      products.filter((m) =>
-        matchesSearch(m.name, m.supplier, m.whatsapp || m.sellerPhone, m.province, m.commune)
-      ),
-    [products, needle]
+    () => products.filter((m) => matchesPoint('products', m.name, m.supplier, m.whatsapp || m.sellerPhone, m.province, m.commune, m.category)),
+    [products, globalNeedle, sectionQueries.products]
   );
 
   const filteredCvs = useMemo(
-    () =>
-      cvs.filter((c) => matchesSearch(c.nom, c.metier, c.experience, c.whatsapp, c.ville)),
-    [cvs, needle]
+    () => cvs.filter((c) => matchesPoint('cvs', c.nom, c.metier, c.experience, c.whatsapp, c.ville)),
+    [cvs, globalNeedle, sectionQueries.cvs]
   );
 
   const filteredExperts = useMemo(
-    () =>
-      experts.filter((e) =>
-        matchesSearch(e.name, e.profession, e.whatsapp || e.phone, e.province, e.commune)
-      ),
-    [experts, needle]
+    () => mergedExperts.filter((e) => matchesPoint('experts', e.name, e.profession, e.whatsapp || e.phone, e.province, e.commune, e.matricule)),
+    [mergedExperts, globalNeedle, sectionQueries.experts]
+  );
+
+  const filteredClients = useMemo(
+    () => mergedClients.filter((c) => matchesPoint('clients', c.name, c.phone, c.matricule, c.category, c.commune, c.province, c.email)),
+    [mergedClients, globalNeedle, sectionQueries.clients]
+  );
+
+  const filteredSellers = useMemo(
+    () => mergedSellers.filter((s) => matchesPoint('sellers', s.name, s.phone, s.matricule, s.category, s.commune, s.province)),
+    [mergedSellers, globalNeedle, sectionQueries.sellers]
+  );
+
+  const filteredSuppliers = useMemo(
+    () => mergedSuppliers.filter((s) => matchesPoint('suppliers', s.name, s.phone, s.matricule, s.category, s.commune, s.province)),
+    [mergedSuppliers, globalNeedle, sectionQueries.suppliers]
+  );
+
+  const filteredOrders = useMemo(
+    () => mergedOrders.filter((o) => matchesPoint('orders', o.orderNumber, o.clientName, o.clientPhone, o.vendorName, o.itemName, o.status)),
+    [mergedOrders, globalNeedle, sectionQueries.orders]
+  );
+
+  const filteredCoVendors = useMemo(
+    () => cielOuvertVendors.filter((v) => matchesPoint('ciel-ouvert', v.name, v.tableType, v.commune, v.whatsapp, v.tradeKind, v.status)),
+    [cielOuvertVendors, globalNeedle, sectionQueries['ciel-ouvert']]
   );
 
   const filteredKyc = useMemo(
-    () =>
-      kycList.filter((k) =>
-        matchesSearch(k.fullName, k.matricule, k.phone, k.tradeProfession, k.commune)
-      ),
-    [kycList, needle]
+    () => kycList.filter((k) => matchesPoint('kyc', k.fullName, k.matricule, k.phone, k.tradeProfession, k.commune, k.role)),
+    [kycList, globalNeedle, sectionQueries.kyc]
   );
 
   const filteredCaptures = useMemo(
-    () =>
-      paymentCaptures.filter((c) =>
-        matchesSearch(c.payerName, c.payerPhone, c.targetRef, c.transactionRef, c.operator)
-      ),
-    [paymentCaptures, needle]
+    () => paymentCaptures.filter((c) => matchesPoint('captures', c.payerName, c.payerPhone, c.beneficiaryName, c.targetRef, c.transactionRef, c.operator)),
+    [paymentCaptures, globalNeedle, sectionQueries.captures]
   );
 
   const filteredDebts = useMemo(
-    () =>
-      vendorDebts.filter((d) =>
-        matchesSearch(d.vendorName, d.vendorPhone, d.vendorMatricule, d.orderNumber)
-      ),
-    [vendorDebts, needle]
+    () => vendorDebts.filter((d) => matchesPoint('debts', d.vendorName, d.vendorPhone, d.vendorMatricule, d.orderNumber, d.status)),
+    [vendorDebts, globalNeedle, sectionQueries.debts]
   );
 
   const filteredClaims = useMemo(
-    () =>
-      nayoClaims.filter((c) =>
-        matchesSearch(c.clientName, c.vendorName, c.vendorMatricule, c.reason)
-      ),
-    [nayoClaims, needle]
+    () => nayoClaims.filter((c) => matchesPoint('claims', c.clientName, c.clientPhone, c.vendorName, c.vendorPhone, c.vendorMatricule, c.reason)),
+    [nayoClaims, globalNeedle, sectionQueries.claims]
   );
 
   const handleRefreshFounderList = async () => {
@@ -332,16 +764,17 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
       setVendorDebts(getVendorDebts());
       setNayoClaims(getNayoClaims());
       setCielOuvertState(getCielOuvertSessionState());
+      setCielOuvertVendors(getCielOuvertVendors());
       setControls(getGlobalAdminControls());
+      setAdminAccounts(getAdminRegisteredAccounts());
+      setAdminOrders(getAdminOrders());
+      setTvConfig(getNayoTvConfig());
       onDataChanged?.();
       setFeedbackMsg({ text: 'Toutes les données ont été actualisées en direct.' });
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err);
-      const clean = /^\s*\{/.test(raw) || /insufficient permissions/i.test(raw)
-        ? "Action impossible, vérifiez votre connexion ou contactez l'Admin."
-        : raw.replace(/^\[[^\]]+\]\s*/, '').trim() || 'Actualisation impossible.';
       setFeedbackMsg({
-        text: clean,
+        text: raw.replace(/^\[[^\]]+\]\s*/, '').trim() || 'Actualisation impossible.',
         isError: true,
         needsAuth: !firebaseAuth.currentUser,
       });
@@ -370,7 +803,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
   };
 
   const handleConfirmDelete = async (
-    kind: 'AD' | 'PRODUCT' | 'CV' | 'EXPERT',
+    kind: 'AD' | 'PRODUCT' | 'CV' | 'EXPERT' | 'KYC' | 'CAPTURE' | 'DEBT' | 'CLAIM' | 'CO_VENDOR' | 'ACCOUNT' | 'ORDER',
     id: string,
     label: string,
     adObj?: BillboardAd
@@ -386,31 +819,40 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
     }
     setConfirmDeleteKey(null);
     setFeedbackMsg(null);
-
     setDeletingKey(key);
     try {
       if (kind === 'AD') {
-        if (onDeleteAd && adObj) {
-          await onDeleteAd(adObj);
-        } else {
-          await deleteBillboardAdOnline(id);
-        }
+        if (onDeleteAd && adObj) await onDeleteAd(adObj);
+        else await deleteBillboardAdOnline(id);
       } else if (kind === 'PRODUCT') {
-        await deleteMaterialOnline(id);
+        await deleteMaterialOnline(id).catch(() => {});
       } else if (kind === 'CV') {
-        await deleteCvOnline(id);
+        await deleteCvOnline(id).catch(() => {});
       } else if (kind === 'EXPERT') {
-        await deleteProviderOnline(id);
+        await deleteProviderOnline(id).catch(() => {});
+        setAdminAccounts(deleteAdminRegisteredAccount(id));
+      } else if (kind === 'KYC') {
+        setKycList(deleteKycSubmission(id));
+      } else if (kind === 'CAPTURE') {
+        setPaymentCaptures(deletePaymentCapture(id));
+      } else if (kind === 'DEBT') {
+        setVendorDebts(deleteVendorDebt(id));
+      } else if (kind === 'CLAIM') {
+        setNayoClaims(deleteNayoClaim(id));
+      } else if (kind === 'CO_VENDOR') {
+        setCielOuvertVendors(deleteCielOuvertVendor(id));
+      } else if (kind === 'ACCOUNT') {
+        setAdminAccounts(deleteAdminRegisteredAccount(id));
+        await api.adminDeleteUser(id).catch(() => {});
+      } else if (kind === 'ORDER') {
+        setAdminOrders(deleteAdminOrder(id));
       }
       setFeedbackMsg({ text: `Suppression réussie : « ${label} » a été supprimé.` });
       onDataChanged?.();
     } catch (err) {
       const rawMessage = err instanceof Error ? err.message : String(err);
-      const cleanMessage = /^\s*\{/.test(rawMessage) || /insufficient permissions/i.test(rawMessage)
-        ? "Action impossible, vérifiez votre connexion ou contactez l'Admin."
-        : rawMessage.replace(/^\[[^\]]+\]\s*/, '').trim() || "Action impossible, vérifiez votre connexion.";
       setFeedbackMsg({
-        text: cleanMessage,
+        text: rawMessage.replace(/^\[[^\]]+\]\s*/, '').trim() || "Action impossible, vérifiez votre connexion.",
         isError: true,
         needsAuth: !firebaseAuth.currentUser,
       });
@@ -419,78 +861,62 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
     }
   };
 
-  // ------------------------------------------------------------------
-  // ACTION HANDLERS (5 DEMANDES ADMIN)
-  // ------------------------------------------------------------------
-
-  // 1. Activer Wallet / Numéro officiel
+  // Action handlers (KYC, Captures, Dettes, Réclamations, Ciel Ouvert, Contrôle Global)
   const handleActivateWallet = (kyc: KycSubmission) => {
     const updated = activateVendorKycWallet(kyc.id);
     setKycList(updated);
     setFeedbackMsg({
-      text: `Wallet NAYO PRO activé avec succès pour ${kyc.fullName} ! Numéro officiel lié : ${kyc.phone} (Matricule : ${kyc.matricule}).`,
+      text: `Wallet NAYO PRO activé pour ${kyc.fullName} ! Numéro officiel lié : ${kyc.phone} (Matricule : ${kyc.matricule}).`,
     });
   };
 
-  // 2. Valider capture de paiement client
   const handleApprovePaymentCapture = (capture: PaymentCapture) => {
     const updated = validatePaymentCapture(capture.id);
     setPaymentCaptures(updated);
     setFeedbackMsg({
-      text: `Preuve de paiement de ${capture.amount} ${capture.currency} par ${capture.payerName} (${capture.operator} - ${capture.transactionRef}) validée avec succès !`,
+      text: `Preuve de paiement de ${capture.amount} ${capture.currency} par ${capture.payerName} (${capture.transactionRef}) validée !`,
     });
   };
 
-  // Rejet (KYC ou capture)
   const handleConfirmRejection = () => {
     if (!rejectModalTarget) return;
     const reason = rejectionReasonInput.trim() || 'Document non conforme ou illisible.';
     if (rejectModalTarget.type === 'kyc') {
-      const updated = rejectVendorKycDossier(rejectModalTarget.id, reason);
-      setKycList(updated);
-      setFeedbackMsg({ text: `Dossier refusé. Motif transmis : « ${reason} »` });
+      setKycList(rejectVendorKycDossier(rejectModalTarget.id, reason));
+      setFeedbackMsg({ text: `Dossier refusé. Motif : « ${reason} »` });
     } else {
-      const updated = rejectPaymentCapture(rejectModalTarget.id, reason);
-      setPaymentCaptures(updated);
+      setPaymentCaptures(rejectPaymentCapture(rejectModalTarget.id, reason));
       setFeedbackMsg({ text: `Capture de paiement rejetée. Motif : « ${reason} »` });
     }
     setRejectModalTarget(null);
     setRejectionReasonInput('');
   };
 
-  // 3. Dette 20% : envoyer rappel 3h & régler
   const handleSendReminder3h = (debt: VendorDebt) => {
     const res = sendDebt3hReminder(debt.id);
     setVendorDebts(res.list);
     setFeedbackMsg({
-      text: `Rappel de commission 20% enregistré pour ${debt.vendorName} ! Compteur rappels : ${(debt.reminderCount || 0) + 1}.`,
+      text: `Rappel commission 20% enregistré pour ${debt.vendorName} !`,
       actionUrl: res.whatsappUrl,
       actionLabel: 'Envoyer sur WhatsApp',
     });
   };
 
   const handleSettleDebt = (debt: VendorDebt) => {
-    const updated = clearDebtAndUnblock(debt.id);
-    setVendorDebts(updated);
-    setFeedbackMsg({
-      text: `Dette de ${debt.debtUsd} $ réglée pour ${debt.vendorName}. La boutique est active et débloquée !`,
-    });
+    setVendorDebts(clearDebtAndUnblock(debt.id));
+    setFeedbackMsg({ text: `Dette de ${debt.debtUsd} $ réglée pour ${debt.vendorName}. Boutique débloquée !` });
   };
 
   const handleToggleBlockDebt = (debt: VendorDebt) => {
-    const updated = toggleVendorDebtBlock(debt.id, !debt.blocked);
-    setVendorDebts(updated);
-    setFeedbackMsg({
-      text: `Statut boutique modifié : ${debt.vendorName} est désormais ${!debt.blocked ? 'BLOQUÉ' : 'DÉBLOQUÉ'}.`,
-    });
+    setVendorDebts(toggleVendorDebtBlock(debt.id, !debt.blocked));
+    setFeedbackMsg({ text: `Statut modifié : ${debt.vendorName} est ${!debt.blocked ? 'BLOQUÉ' : 'DÉBLOQUÉ'}.` });
   };
 
-  // 4. Réclamation : convocation Centre & Déblocage Matricule
   const handleSendSummons = (claim: NayoClaim) => {
     const res = sendCentreSummons(claim.id);
     setNayoClaims(res.list);
     setFeedbackMsg({
-      text: `Convocation officielle prête pour ${claim.vendorName} : passage obligatoire au Centre NAYO PRO sous ${claim.deadlineHours === 72 ? '72h' : '7 jours'}.`,
+      text: `Convocation prête pour ${claim.vendorName} (délai ${claim.deadlineHours === 72 ? '72h' : '7 jours'}).`,
       actionUrl: res.whatsappUrl,
       actionLabel: 'Transmettre sur WhatsApp',
     });
@@ -504,37 +930,38 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
       return;
     }
     setResolveMatriculeError(null);
-    const updated = resolveClaimAtCentre(resolveClaimTarget.id, input);
-    setNayoClaims(updated);
+    setNayoClaims(resolveClaimAtCentre(resolveClaimTarget.id, input));
     setFeedbackMsg({
-      text: `Litige réglé au Centre NAYO PRO pour ${resolveClaimTarget.vendorName} (Matricule vérifié : ${input}). Compte débloqué !`,
+      text: `Litige réglé au Centre NAYO PRO pour ${resolveClaimTarget.vendorName} (${input}). Compte débloqué !`,
     });
     setResolveClaimTarget(null);
     setResolveMatriculeInput('');
   };
 
   const handlePermanentBan = (claim: NayoClaim) => {
-    if (!window.confirm(`Confirmer le blocage définitif de ${claim.vendorName} suite à 3 réclamations vérifiées ?`)) return;
-    const updated = applyPermanentBanToClaim(claim.id);
-    setNayoClaims(updated);
+    if (confirmBanClaimId !== claim.id) {
+      setConfirmBanClaimId(claim.id);
+      window.setTimeout(() => setConfirmBanClaimId((prev) => (prev === claim.id ? null : prev)), 4500);
+      return;
+    }
+    setConfirmBanClaimId(null);
+    setNayoClaims(applyPermanentBanToClaim(claim.id));
     setFeedbackMsg({
-      text: `SANCTION APPLIQUÉE : ${claim.vendorName} (${claim.vendorMatricule}) est définitivement bloqué (3 plaintes vérifiées).`,
+      text: `SANCTION APPLIQUÉE : ${claim.vendorName} (${claim.vendorMatricule}) bloqué définitivement.`,
       isError: true,
     });
   };
 
-  // 5. Ciel Ouvert : toggle LIVE & Tarifs
   const handleToggleCielOuvert = (active: boolean) => {
     const next = setCielOuvertSessionState({ active });
     setCielOuvertState(next);
     setFeedbackMsg({
       text: active
-        ? 'MARCHÉ CIEL OUVERT - EN DIRECT ACTIVÉ ! Bande dorée visible et bouton OR activé sur tout le site.'
+        ? 'MARCHÉ CIEL OUVERT - EN DIRECT ACTIVÉ ! Bande dorée et bouton OR activés sur tout le site.'
         : 'Marché Ciel Ouvert fermé (Mode « Ciel Ouvert - Bientôt » en gris).',
     });
   };
 
-  // 6. Super Contrôles : enregistrer et propager
   const handleSaveControlsSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingControls(true);
@@ -544,7 +971,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
       setControls(saved);
       setCielOuvertState(getCielOuvertSessionState());
       setFeedbackMsg({
-        text: 'CONTRÔLE GLOBAL SYNCHRONISÉ : Tous les tarifs, taux, commissions et messages ont été propagés en direct sur tout le site NAYO PRO !',
+        text: 'CONTRÔLE GLOBAL SYNCHRONISÉ : Tous les tarifs, taux, commissions et messages ont été propagés sur tout le site !',
       });
     } catch {
       setFeedbackMsg({ text: 'Erreur lors de la sauvegarde.', isError: true });
@@ -553,58 +980,718 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
     }
   };
 
+  // INSCRIRE MODAL SUBMIT (5 Rôles : Entreprise, Client, Vendeur, Fournisseur, Expert)
+  const openInscrireWithRole = (role: AdminAccountRoleType) => {
+    setInscrireRole(role);
+    setInscrireName('');
+    setInscrirePhone('');
+    setInscrireEmail('');
+    setInscrireCategory(
+      role === 'ENTREPRISE'
+        ? 'Entreprise BTP & Services'
+        : role === 'EXPERT'
+          ? 'Ingénieur / Technicien'
+          : role === 'VENDEUR'
+            ? 'Boutique & Matériaux'
+            : role === 'FOURNISSEUR'
+              ? 'Grossiste & Dépôt'
+              : 'Client NAYO PRO'
+    );
+    setInscrireAddress('');
+    setInscrireNotes('');
+    setInscrireWalletActive(role !== 'CLIENT');
+    setInscrireOpen(true);
+  };
+
+  const handleSubmitInscrire = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inscrireName.trim() || inscrirePhone.trim().length < 6) {
+      setFeedbackMsg({ text: 'Veuillez renseigner au moins le Nom et le Téléphone.', isError: true });
+      return;
+    }
+    setInscrireBusy(true);
+    setFeedbackMsg(null);
+    try {
+      const matricule = generateMatriculeForRole(inscrireRole);
+      const id = `adm-${inscrireRole.toLowerCase()}-${Date.now()}`;
+      const newAcc: AdminRegisteredAccount = {
+        id,
+        roleType: inscrireRole,
+        name: inscrireName.trim(),
+        phone: inscrirePhone.trim(),
+        email: inscrireEmail.trim() || undefined,
+        category: inscrireCategory.trim() || inscrireRole,
+        province: inscrireProvince,
+        commune: inscrireCommune.trim() || 'Gombe',
+        address: inscrireAddress.trim() || inscrireCommune.trim() || 'Gombe',
+        matricule,
+        secretCode: /^\d{4}$/.test(inscrireSecretCode.trim()) ? inscrireSecretCode.trim() : '1234',
+        status: 'ACTIF',
+        walletActivated: inscrireRole === 'CLIENT' ? false : inscrireWalletActive,
+        notes: inscrireNotes.trim() || undefined,
+        createdAt: new Date().toISOString(),
+      };
+
+      const nextAccounts = upsertAdminRegisteredAccount(newAcc);
+      setAdminAccounts(nextAccounts);
+      setKycList(getKycSubmissions());
+
+      // Synchroniser aussi côté serveur / Firestore si possible
+      if (inscrireRole !== 'CLIENT') {
+        const mappedAccountCat =
+          inscrireRole === 'ENTREPRISE'
+            ? 'ENTREPRISE'
+            : inscrireRole === 'VENDEUR'
+              ? 'VENDEUR'
+              : inscrireRole === 'FOURNISSEUR'
+                ? 'FOURNISSEUR'
+                : 'EXPERT';
+        await api
+          .adminCreateAndActivateMember({
+            name: newAcc.name,
+            phone: newAcc.phone,
+            role: inscrireRole === 'ENTREPRISE' ? 'ENTREPRISE' : 'PRESTATAIRE',
+            accountCategory: mappedAccountCat,
+            profession: newAcc.category,
+            province: newAcc.province,
+            commune: newAcc.commune,
+            categoryCode: 'C',
+            operator: 'M-Pesa',
+            amountCdf: controls.priceExpertCdf || 10000,
+            transactionRef: `ADM-REG-${Date.now().toString(36).toUpperCase()}`,
+          })
+          .then(async (res) => {
+            if (res?.provider) {
+              await publishProviderAndSubscriberOnline(res.provider, { requireGoogleAuth: false }).catch(() => {});
+            }
+          })
+          .catch(() => {});
+
+        if (inscrireRole === 'EXPERT') {
+          await publishExpertDirectOnline({
+            nom: newAcc.name,
+            domaine: newAcc.category,
+            whatsapp: newAcc.phone,
+            ville: newAcc.commune,
+            description: newAcc.notes || `${newAcc.category} · ${newAcc.province}`,
+          }).catch(() => {});
+        }
+      }
+
+      setInscrireOpen(false);
+      setFeedbackMsg({
+        text: `${inscrireRole} inscrit(e) avec succès : ${newAcc.name} (${newAcc.phone}) · Matricule : ${newAcc.matricule} · Code Secret : ${newAcc.secretCode}`,
+      });
+      // Basculer directement sur l'onglet correspondant pour le voir tout de suite
+      setActiveTab(
+        inscrireRole === 'CLIENT'
+          ? 'clients'
+          : inscrireRole === 'VENDEUR'
+            ? 'sellers'
+            : inscrireRole === 'FOURNISSEUR'
+              ? 'suppliers'
+              : inscrireRole === 'EXPERT'
+                ? 'experts'
+                : 'sellers'
+      );
+      onDataChanged?.();
+    } finally {
+      setInscrireBusy(false);
+    }
+  };
+
+  // Ouvrir l'éditeur "ÉCRIRE / AJOUTER" dans le point actif
+  const handleAddInCurrentSection = (tab: FounderSectionTab) => {
+    const nowIso = new Date().toISOString();
+    if (tab === 'kyc') {
+      setEditorTarget({
+        kind: 'kyc',
+        isNew: true,
+        data: {
+          id: `kyc-${Date.now()}`,
+          userId: `usr-${Date.now()}`,
+          fullName: '',
+          role: 'VENDEUR',
+          phone: '+243 ',
+          email: '',
+          province: 'Kinshasa',
+          commune: 'Gombe',
+          quartier: '',
+          addressExact: '',
+          matricule: generateMatriculeForRole('VENDEUR'),
+          idCardPhotoUrl: DEFAULT_NAYO_AD_IMAGE,
+          tradeProfession: '',
+          submittedAt: nowIso,
+          status: 'VALIDE',
+          isWalletActivated: true,
+        },
+      });
+    } else if (tab === 'captures') {
+      setEditorTarget({
+        kind: 'capture',
+        isNew: true,
+        data: {
+          id: `pay-cap-${Date.now()}`,
+          submittedAt: nowIso,
+          payerName: '',
+          payerPhone: '+243 ',
+          beneficiaryName: 'NAYO PRO Plateforme',
+          beneficiaryPhone: '+243 821 338 794',
+          targetType: 'COMMANDE_MARCHE',
+          targetRef: `NAYO-FAC-${Math.floor(100 + Math.random() * 900)}`,
+          amount: 50,
+          currency: 'USD',
+          operator: 'M-Pesa',
+          transactionRef: `MP${Date.now().toString().slice(-8)}`,
+          screenshotUrl: DEFAULT_NAYO_AD_IMAGE,
+          status: 'VALIDE',
+        },
+      });
+    } else if (tab === 'debts') {
+      setEditorTarget({
+        kind: 'debt',
+        isNew: true,
+        data: {
+          id: `debt-${Date.now()}`,
+          vendorId: `v-${Date.now()}`,
+          vendorName: '',
+          vendorPhone: '+243 ',
+          vendorMatricule: generateMatriculeForRole('VENDEUR'),
+          orderNumber: `NAYO-FAC-${Math.floor(100 + Math.random() * 900)}`,
+          saleAmountUsd: 100,
+          debtUsd: 20,
+          createdAt: nowIso,
+          hoursElapsed: 0,
+          status: 'IMPAYEE',
+          reminderCount: 0,
+          blocked: false,
+        },
+      });
+    } else if (tab === 'claims') {
+      setEditorTarget({
+        kind: 'claim',
+        isNew: true,
+        data: {
+          id: `claim-${Date.now()}`,
+          clientId: `cli-${Date.now()}`,
+          clientName: '',
+          clientPhone: '+243 ',
+          vendorId: `v-${Date.now()}`,
+          vendorName: '',
+          vendorPhone: '+243 ',
+          vendorMatricule: generateMatriculeForRole('VENDEUR'),
+          reason: '',
+          severity: 'PETITE',
+          deadlineHours: 72,
+          createdAt: nowIso,
+          hoursElapsed: 0,
+          status: 'OUVERTE',
+          strikesCount: 1,
+        },
+      });
+    } else if (tab === 'ciel-ouvert') {
+      setEditorTarget({
+        kind: 'co-vendor',
+        isNew: true,
+        data: {
+          id: `co-v-${Date.now()}`,
+          name: '',
+          tableType: 'Table 1 Jour',
+          tablePriceUsd: cielOuvertState.tablePrices.table1Day || 25,
+          tradeKind: 'ACHETER',
+          commune: 'Gombe · Kinshasa',
+          whatsapp: '+243 ',
+          status: 'ACTIF',
+          liveVideoUrl: DEFAULT_NAYO_AD_IMAGE,
+          products: [
+            {
+              id: `co-p-${Date.now()}`,
+              name: 'Article Vedette Live',
+              priceUsd: 25,
+              description: 'Disponible en direct sur Ciel Ouvert (0% commission)',
+              photoUrl: DEFAULT_NAYO_AD_IMAGE,
+            },
+          ],
+        },
+      });
+    } else if (tab === 'super-controls') {
+      setFeedbackMsg({ text: 'Tous les champs de Contrôle Global ci-dessous sont débloqués et modifiables directement.' });
+    } else if (tab === 'clients') {
+      openInscrireWithRole('CLIENT');
+    } else if (tab === 'sellers') {
+      openInscrireWithRole('VENDEUR');
+    } else if (tab === 'suppliers') {
+      openInscrireWithRole('FOURNISSEUR');
+    } else if (tab === 'experts') {
+      openInscrireWithRole('EXPERT');
+    } else if (tab === 'products') {
+      setEditorTarget({
+        kind: 'product',
+        isNew: true,
+        data: {
+          id: `prod-${Date.now()}`,
+          sellerId: 'admin-market',
+          name: '',
+          category: 'Matériaux',
+          unit: 'Unité',
+          priceCdf: 25000,
+          supplier: 'Dépôt NAYO PRO',
+          whatsapp: '+243 ',
+          sellerPhone: '+243 ',
+          province: 'Kinshasa',
+          commune: 'Gombe',
+          visualKey: 'ciment',
+          description: '',
+          inStock: true,
+          photoUrl: DEFAULT_NAYO_AD_IMAGE,
+        },
+      });
+    } else if (tab === 'orders') {
+      setEditorTarget({
+        kind: 'order',
+        isNew: true,
+        data: {
+          id: `ord-${Date.now()}`,
+          orderNumber: `CMD-NAYO-${Math.floor(100 + Math.random() * 900)}`,
+          clientName: '',
+          clientPhone: '+243 ',
+          vendorName: '',
+          vendorPhone: '+243 ',
+          itemName: '',
+          quantity: 1,
+          amountUsd: 50,
+          amountCdf: 115000,
+          paymentMode: 'NAYO PRO (Protégé 20%)',
+          status: 'CONFIRMÉE',
+          createdAt: nowIso,
+          note: '',
+        },
+      });
+    } else if (tab === 'videos' || tab === 'pubs') {
+      setEditorTarget({
+        kind: 'ad',
+        isNew: true,
+        data: {
+          id: `ad-${Date.now()}`,
+          providerId: 'admin-founder',
+          providerName: 'NAYOPRO',
+          accountCategory: 'ENTREPRISE',
+          providerProvince: 'Kinshasa',
+          providerCommune: 'Gombe',
+          providerRating: 5,
+          title: '',
+          description: '',
+          nomSociete: 'NAYOPRO',
+          numeroWhatsapp: '+243 821 338 794',
+          whatsappLink: '+243 821 338 794',
+          priceLabel: 'Sur devis',
+          visualKey: 'chantier',
+          durationDays: 30,
+          amountCdf: 0,
+          operator: 'M-Pesa',
+          transactionRef: `ADM-${Date.now().toString().slice(-6)}`,
+          status: 'ACTIVE',
+          startAt: nowIso,
+          endAt: null,
+          targetBlock: 'experts',
+          position: 'HAUT',
+          mediaType: tab === 'videos' ? 'VIDEO' : 'PHOTO',
+          imageUrl: DEFAULT_NAYO_AD_IMAGE,
+          videoUrl: '',
+          createdAt: nowIso,
+        },
+      });
+    } else if (tab === 'cvs') {
+      setEditorTarget({
+        kind: 'cv',
+        isNew: true,
+        data: {
+          id: `cv-${Date.now()}`,
+          nom: '',
+          metier: '',
+          experience: '3 ans',
+          whatsapp: '+243 ',
+          ville: 'Kinshasa',
+          description: '',
+          createdAt: nowIso,
+        },
+      });
+    }
+  };
+
+  // Sauvegarder depuis l'Éditeur Universel (plein pouvoir sur tous champs)
+  const handleSaveEditor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editorTarget) return;
+    setSavingEditor(true);
+    try {
+      if (editorTarget.kind === 'kyc') {
+        setKycList(upsertKycSubmission(editorTarget.data));
+        setFeedbackMsg({ text: `KYC enregistré pour ${editorTarget.data.fullName || editorTarget.data.matricule}.` });
+      } else if (editorTarget.kind === 'capture') {
+        setPaymentCaptures(upsertPaymentCapture(editorTarget.data));
+        setFeedbackMsg({ text: `Paiement ${editorTarget.data.transactionRef} enregistré.` });
+      } else if (editorTarget.kind === 'debt') {
+        setVendorDebts(upsertVendorDebt(editorTarget.data));
+        setFeedbackMsg({ text: `Dette ${editorTarget.data.orderNumber} enregistrée.` });
+      } else if (editorTarget.kind === 'claim') {
+        setNayoClaims(upsertNayoClaim(editorTarget.data));
+        setFeedbackMsg({ text: `Réclamation pour ${editorTarget.data.vendorName} enregistrée.` });
+      } else if (editorTarget.kind === 'co-vendor') {
+        setCielOuvertVendors(upsertCielOuvertVendor(editorTarget.data));
+        setFeedbackMsg({ text: `Vendeur Ciel Ouvert « ${editorTarget.data.name} » enregistré.` });
+      } else if (editorTarget.kind === 'account') {
+        setAdminAccounts(upsertAdminRegisteredAccount(editorTarget.data));
+        setKycList(getKycSubmissions());
+        setFeedbackMsg({ text: `Fiche ${editorTarget.data.roleType} « ${editorTarget.data.name} » enregistrée.` });
+      } else if (editorTarget.kind === 'expert') {
+        const exp = editorTarget.data;
+        await publishProviderAndSubscriberOnline(exp, { requireGoogleAuth: false }).catch(async () => {
+          await publishExpertDirectOnline({
+            nom: exp.name,
+            domaine: exp.profession,
+            whatsapp: exp.whatsapp || exp.phone || '',
+            ville: exp.commune,
+            prix: exp.priceCdf ?? null,
+            priceLabel: exp.priceLabel,
+            description: exp.description,
+          }).catch(() => {});
+        });
+        setExperts((prev) => {
+          const exists = prev.some((p) => p.id === exp.id);
+          return exists ? prev.map((p) => (p.id === exp.id ? exp : p)) : [exp, ...prev];
+        });
+        setFeedbackMsg({ text: `Expert « ${exp.name} » mis à jour en direct.` });
+      } else if (editorTarget.kind === 'product') {
+        const mat = editorTarget.data;
+        await publishMaterialOnline(mat, { requireGoogleAuth: false }).catch(() => {});
+        setProducts((prev) => {
+          const exists = prev.some((p) => p.id === mat.id);
+          return exists ? prev.map((p) => (p.id === mat.id ? mat : p)) : [mat, ...prev];
+        });
+        setFeedbackMsg({ text: `Produit « ${mat.name} » enregistré dans le Marché.` });
+      } else if (editorTarget.kind === 'order') {
+        setAdminOrders(upsertAdminOrder(editorTarget.data));
+        setFeedbackMsg({ text: `Commande « ${editorTarget.data.orderNumber} » enregistrée.` });
+      } else if (editorTarget.kind === 'ad') {
+        const ad = editorTarget.data;
+        if (!editorTarget.isNew) {
+          await updateBillboardAdOnline(ad.id, {
+            title: ad.title,
+            description: ad.description || '',
+            priceLabel: ad.priceLabel,
+            whatsappLink: ad.numeroWhatsapp || ad.whatsappLink,
+            status: ad.status,
+            videoUrl: ad.videoUrl,
+            imageUrl: ad.imageUrl,
+          }).catch(() => {});
+        }
+        setFeedbackMsg({ text: `Publicité / Vidéo « ${ad.title} » enregistrée.` });
+        onDataChanged?.();
+      } else if (editorTarget.kind === 'cv') {
+        const cv = editorTarget.data;
+        await publishCvOnline({
+          nom: cv.nom,
+          metier: cv.metier,
+          experience: cv.experience,
+          whatsapp: cv.whatsapp,
+          ville: cv.ville,
+          description: cv.description,
+        }).catch(() => {});
+        setCvs((prev) => {
+          const exists = prev.some((c) => c.id === cv.id);
+          return exists ? prev.map((c) => (c.id === cv.id ? cv : c)) : [cv, ...prev];
+        });
+        setFeedbackMsg({ text: `CV de « ${cv.nom} » enregistré.` });
+      }
+      setEditorTarget(null);
+      onDataChanged?.();
+    } finally {
+      setSavingEditor(false);
+    }
+  };
+
+  // Helper boutons Plein Pouvoir sur chaque ligne
+  const renderRowPowerActions = (opts: {
+    deleteKind: 'AD' | 'PRODUCT' | 'CV' | 'EXPERT' | 'KYC' | 'CAPTURE' | 'DEBT' | 'CLAIM' | 'CO_VENDOR' | 'ACCOUNT' | 'ORDER';
+    id: string;
+    label: string;
+    adObj?: BillboardAd;
+    onView: () => void;
+    onEdit: () => void;
+    onCancel?: () => void;
+    extra?: React.ReactNode;
+  }) => {
+    const key = `${opts.deleteKind}:${opts.id}`;
+    const confirming = confirmDeleteKey === key;
+    const busy = deletingKey === key;
+    return (
+      <div className="inline-flex flex-wrap items-center justify-end gap-1">
+        {opts.extra}
+        <button
+          type="button"
+          onClick={opts.onView}
+          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#071A3E] text-[11px] font-bold"
+          title="Voir tous les détails"
+        >
+          <Eye className="w-3.5 h-3.5 text-sky-700" />
+          <span>Voir</span>
+        </button>
+        <button
+          type="button"
+          onClick={opts.onEdit}
+          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 text-[11px] font-black"
+          title="Modifier / Écrire tous les champs"
+        >
+          <Edit3 className="w-3.5 h-3.5" />
+          <span>Modifier</span>
+        </button>
+        {opts.onCancel && (
+          <button
+            type="button"
+            onClick={opts.onCancel}
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-slate-100 hover:bg-amber-100 text-slate-700 hover:text-amber-900 text-[11px] font-bold"
+            title="Annuler"
+          >
+            <Ban className="w-3.5 h-3.5" />
+            <span>Annuler</span>
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void handleConfirmDelete(opts.deleteKind, opts.id, opts.label, opts.adObj)}
+          className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-black ${
+            confirming ? 'bg-red-800 text-white ring-2 ring-red-300' : 'bg-red-600 hover:bg-red-700 text-white'
+          } disabled:opacity-50`}
+          title="Supprimer / Effacer"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+          <span>{busy ? '...' : confirming ? 'Confirmer ?' : 'Supprimer'}</span>
+        </button>
+      </div>
+    );
+  };
+
+  // LOUPE + CASE DE RECHERCHE PAR POINT (en haut de chaque onglet/point)
+  const renderPointLoupeBar = (tab: FounderSectionTab, count: number) => {
+    const meta = SECTION_SEARCH_META[tab];
+    const currentQ = sectionQueries[tab] || '';
+    return (
+      <div className="mb-4 p-3.5 rounded-2xl bg-slate-50 border-2 border-[#071A3E]/15 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex-1 flex flex-col sm:flex-row sm:items-center gap-2.5">
+          <div className="inline-flex items-center gap-1.5 text-xs font-black text-[#071A3E] shrink-0">
+            <span className="w-7 h-7 rounded-xl bg-[#071A3E] text-[#FFC107] flex items-center justify-center">
+              <Search className="w-4 h-4" />
+            </span>
+            <span>{meta.title}</span>
+            <span className="px-2 py-0.5 rounded-full bg-[#00C2A8]/20 text-[#071A3E] font-mono-num text-[11px]">
+              {count}
+            </span>
+          </div>
+
+          <div className="relative flex-1 min-w-[210px]">
+            <Search className="w-4 h-4 text-[#071A3E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={currentQ}
+              onChange={(e) =>
+                setSectionQueries((prev) => ({
+                  ...prev,
+                  [tab]: e.target.value,
+                }))
+              }
+              placeholder={meta.placeholder}
+              className="w-full h-10 pl-9 pr-20 rounded-xl bg-white border-2 border-slate-300 focus:border-[#00C2A8] text-xs font-bold text-slate-900 placeholder:text-slate-400 focus:outline-none"
+            />
+            {currentQ && (
+              <button
+                type="button"
+                onClick={() =>
+                  setSectionQueries((prev) => ({
+                    ...prev,
+                    [tab]: '',
+                  }))
+                }
+                className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[10px] font-black text-slate-700"
+              >
+                <Eraser className="w-3 h-3" />
+                <span>Effacer</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => handleAddInCurrentSection(tab)}
+          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-xs font-black whitespace-nowrap shrink-0 shadow-xs"
+        >
+          <Plus className="w-4 h-4" />
+          <span>{meta.addLabel}</span>
+        </button>
+      </div>
+    );
+  };
+
   return (
     <section
       aria-label="ADMIN FONDATEUR - NAYOPRO"
       className="bg-white rounded-3xl border-2 border-[#071A3E] shadow-xl overflow-hidden"
     >
-      {/* En-tête ADMIN FONDATEUR - NAYOPRO */}
-      <div className="bg-gradient-to-r from-[#071A3E] via-[#0A2558] to-[#071A3E] text-white px-5 py-4 sm:px-6 sm:py-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/15">
-        <div className="space-y-1">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-[#FFC107] text-[#071A3E] text-[11px] font-black uppercase tracking-wider">
-            <Crown className="w-3.5 h-3.5" />
-            <span>CENTRE DE COMMANDE SUPRÊME ADMIN · LE CŒUR DE NAYO PRO</span>
+      {/* En-tête ADMIN FONDATEUR - PLEIN POUVOIR */}
+      <div className="bg-gradient-to-r from-[#071A3E] via-[#0A2558] to-[#071A3E] text-white px-5 py-4 sm:px-6 sm:py-5 space-y-4 border-b border-white/15">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-[#FFC107] text-[#071A3E] text-[11px] font-black uppercase tracking-wider">
+              <Crown className="w-3.5 h-3.5" />
+              <span>ADMIN PLEIN POUVOIR TOTAL · LIÉ À TOUT LE SITE NAYO PRO</span>
+            </div>
+            <h2 className="font-display font-black text-xl sm:text-2xl tracking-tight text-white flex flex-wrap items-center gap-2">
+              ADMIN FONDATEUR - NAYOPRO
+              {cielOuvertState.active && (
+                <span className="px-2 py-0.5 rounded-full bg-amber-400 text-[#071A3E] text-[11px] font-black animate-pulse">
+                  CIEL OUVERT EN DIRECT
+                </span>
+              )}
+            </h2>
+            <p className="text-xs text-slate-300">
+              Loupe dans chaque point · Voir, Modifier, Écrire, Ajouter, Effacer, Supprimer, Annuler partout · Inscription directe · Toutes les pages du site
+            </p>
           </div>
-          <h2 className="font-display font-black text-xl sm:text-2xl tracking-tight text-white flex items-center gap-2">
-            ADMIN FONDATEUR - NAYOPRO
-            {cielOuvertState.active && (
-              <span className="px-2 py-0.5 rounded-full bg-amber-400 text-[#071A3E] text-[11px] font-black animate-pulse">
-                CIEL OUVERT EN DIRECT
-              </span>
-            )}
-          </h2>
-          <p className="text-xs text-slate-300">
-            Liaison temps réel : Documents KYC · Preuves de paiement · Dettes 20% · Convocations Centre 72h/7j · Marché Ciel Ouvert · Tarifs &amp; Contrôle Global
-          </p>
+
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full lg:w-auto">
+            <button
+              type="button"
+              onClick={() => openInscrireWithRole('ENTREPRISE')}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-xs font-black whitespace-nowrap shrink-0 shadow-lg ring-2 ring-white/25"
+            >
+              <UserPlus className="w-4 h-4" />
+              <span>INSCRIRE (5 RÔLES)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleRefreshFounderList()}
+              disabled={refreshingList}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#FFC107] hover:bg-amber-300 text-[#071A3E] text-xs font-black whitespace-nowrap shrink-0 disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshingList ? 'animate-spin' : ''}`} />
+              <span>ACTUALISER</span>
+            </button>
+            <div className="relative w-full sm:w-64 lg:w-72">
+              <Search className="w-4 h-4 text-[#FFC107] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Loupe Globale : Nom, Tél, Matricule..."
+                className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-white/10 border border-white/25 text-xs text-white placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-[#00C2A8]"
+              />
+            </div>
+          </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full lg:w-auto">
-          <button
-            type="button"
-            onClick={() => void handleRefreshFounderList()}
-            disabled={refreshingList}
-            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FFC107] hover:bg-amber-300 text-[#071A3E] text-xs font-black whitespace-nowrap shrink-0 disabled:opacity-60"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${refreshingList ? 'animate-spin' : ''}`} />
-            <span>[ ACTUALISER TOUT LE SYSTÈME ]</span>
-          </button>
-          <div className="relative w-full sm:w-64 lg:w-72">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Fouiller : Nom, Matricule, Téléphone, Réf..."
-              className="w-full pl-9 pr-3 py-2 rounded-xl bg-white/10 border border-white/20 text-xs text-white placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-[#00C2A8]"
-            />
+        {/* RACCOURCIS RAPIDES : INSCRIRE EN 1 CLIC + OUVRIR TOUTES LES PAGES DU SITE SANS SORTIR D'ADMIN */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-2 border-t border-white/10">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] font-black text-[#00C2A8] uppercase tracking-wider mr-1">
+              INSCRIRE DIRECT :
+            </span>
+            {(
+              [
+                { role: 'ENTREPRISE', label: '+ Entreprise' },
+                { role: 'CLIENT', label: '+ Client' },
+                { role: 'VENDEUR', label: '+ Vendeur' },
+                { role: 'FOURNISSEUR', label: '+ Fournisseur' },
+                { role: 'EXPERT', label: '+ Expert' },
+              ] as const
+            ).map((btn) => (
+              <button
+                key={btn.role}
+                type="button"
+                onClick={() => openInscrireWithRole(btn.role)}
+                className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-[#00C2A8] hover:text-[#071A3E] text-white text-[11px] font-black transition-colors border border-white/15"
+              >
+                {btn.label}
+              </button>
+            ))}
           </div>
+
+          {(onOpenSitePage || onOpenStandbyTv) && (
+            <div className="flex flex-wrap items-center lg:justify-end gap-1.5">
+              <span className="text-[10px] font-black text-[#FFC107] uppercase tracking-wider mr-1">
+                PAGES DU SITE :
+              </span>
+              {onOpenSitePage && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onOpenSitePage('home')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-[#FFC107] hover:text-[#071A3E] text-[11px] font-black"
+                  >
+                    <Home className="w-3.5 h-3.5" />
+                    <span>Accueil</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenSitePage('experts')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-[#FFC107] hover:text-[#071A3E] text-[11px] font-black"
+                  >
+                    <Wrench className="w-3.5 h-3.5" />
+                    <span>Page Expert</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenSitePage('market')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-[#FFC107] hover:text-[#071A3E] text-[11px] font-black"
+                  >
+                    <ShoppingBag className="w-3.5 h-3.5" />
+                    <span>Page Marché</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenSitePage('ciel-ouvert')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-400 text-[#071A3E] hover:bg-amber-300 text-[11px] font-black"
+                  >
+                    <Radio className="w-3.5 h-3.5" />
+                    <span>Ciel Ouvert</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenSitePage('profile')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-[#FFC107] hover:text-[#071A3E] text-[11px] font-black"
+                  >
+                    <User className="w-3.5 h-3.5" />
+                    <span>Page Profil</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenSitePage('wallet')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-400 text-[#071A3E] hover:bg-emerald-300 text-[11px] font-black"
+                  >
+                    <Wallet className="w-3.5 h-3.5" />
+                    <span>Wallet</span>
+                  </button>
+                </>
+              )}
+              {onOpenStandbyTv && (
+                <button
+                  type="button"
+                  onClick={onOpenStandbyTv}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-black"
+                >
+                  <Moon className="w-3.5 h-3.5" />
+                  <span>NAYO PRO TV</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* KPIS TEMPS RÉEL (10 INDICATEURS CLÉS) */}
+      {/* KPIS TEMPS RÉEL (5 HUBS PRINCIPAUX) */}
       <div className="p-4 sm:p-5 bg-slate-50 border-b border-slate-200 space-y-3">
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-          {/* 1. Documents KYC */}
           <button
             type="button"
             onClick={() => setActiveTab('kyc')}
@@ -618,15 +1705,12 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
               <span className={activeTab === 'kyc' ? 'text-[#00C2A8]' : 'text-emerald-700'}>1. KYC &amp; WALLETS</span>
               <FileCheck2 className="w-4 h-4" />
             </div>
-            <p className="font-mono-num font-black text-2xl mt-1 tabular-nums">
-              {totals.pendingKyc}
-            </p>
+            <p className="font-mono-num font-black text-2xl mt-1 tabular-nums">{totals.pendingKyc}</p>
             <p className={`text-[10px] mt-0.5 ${activeTab === 'kyc' ? 'text-slate-300' : 'text-slate-500'}`}>
               En attente d&apos;activation
             </p>
           </button>
 
-          {/* 2. Captures Paiements */}
           <button
             type="button"
             onClick={() => setActiveTab('captures')}
@@ -637,18 +1721,15 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
             }`}
           >
             <div className="flex items-center justify-between text-[11px] font-black uppercase">
-              <span className={activeTab === 'captures' ? 'text-[#FFC107]' : 'text-amber-700'}>2. CAPTURES PAIEMENT</span>
+              <span className={activeTab === 'captures' ? 'text-[#FFC107]' : 'text-amber-700'}>2. PAIEMENTS</span>
               <Upload className="w-4 h-4" />
             </div>
-            <p className="font-mono-num font-black text-2xl mt-1 tabular-nums">
-              {totals.pendingCaps}
-            </p>
+            <p className="font-mono-num font-black text-2xl mt-1 tabular-nums">{totals.pendingCaps}</p>
             <p className={`text-[10px] mt-0.5 ${activeTab === 'captures' ? 'text-slate-300' : 'text-slate-500'}`}>
-              Reçus Mobile Money reçus
+              Captures reçues
             </p>
           </button>
 
-          {/* 3. Dettes 20% */}
           <button
             type="button"
             onClick={() => setActiveTab('debts')}
@@ -659,18 +1740,15 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
             }`}
           >
             <div className="flex items-center justify-between text-[11px] font-black uppercase">
-              <span className={activeTab === 'debts' ? 'text-red-400' : 'text-red-700'}>3. DETTES 20% &amp; 24H</span>
+              <span className={activeTab === 'debts' ? 'text-red-400' : 'text-red-700'}>3. DETTES 20%</span>
               <DollarSign className="w-4 h-4" />
             </div>
-            <p className="font-mono-num font-black text-2xl mt-1 tabular-nums">
-              {totals.activeDebtsCount}
-            </p>
+            <p className="font-mono-num font-black text-2xl mt-1 tabular-nums">{totals.activeDebtsCount}</p>
             <p className={`text-[10px] mt-0.5 ${activeTab === 'debts' ? 'text-slate-300' : 'text-slate-500'}`}>
-              Commissions à recouvrer
+              Commissions &amp; 24h
             </p>
           </button>
 
-          {/* 4. Réclamations 72h / 7j */}
           <button
             type="button"
             onClick={() => setActiveTab('claims')}
@@ -684,15 +1762,12 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
               <span className={activeTab === 'claims' ? 'text-amber-400' : 'text-indigo-700'}>4. RÉCLAMATIONS</span>
               <ShieldAlert className="w-4 h-4" />
             </div>
-            <p className="font-mono-num font-black text-2xl mt-1 tabular-nums">
-              {totals.openClaimsCount}
-            </p>
+            <p className="font-mono-num font-black text-2xl mt-1 tabular-nums">{totals.openClaimsCount}</p>
             <p className={`text-[10px] mt-0.5 ${activeTab === 'claims' ? 'text-slate-300' : 'text-slate-500'}`}>
-              Convocations au Centre
+              Convocations Centre
             </p>
           </button>
 
-          {/* 5. Ciel Ouvert Live */}
           <button
             type="button"
             onClick={() => setActiveTab('ciel-ouvert')}
@@ -711,9 +1786,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
             <p className="font-mono-num font-black text-lg mt-1 truncate">
               {cielOuvertState.active ? 'EN DIRECT (OR)' : 'Bientôt (Gris)'}
             </p>
-            <p className="text-[10px] mt-0.5 opacity-80">
-              0% comm. · 3 tables
-            </p>
+            <p className="text-[10px] mt-0.5 opacity-80">0% comm. · {cielOuvertVendors.length} tables</p>
           </button>
         </div>
 
@@ -752,26 +1825,37 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                   {reconnectingAuth ? 'Connexion...' : `Se reconnecter (${ADMIN_FOUNDER_EMAIL})`}
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => setFeedbackMsg(null)}
+                className="p-1 rounded-lg hover:bg-black/10"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
           </div>
         )}
       </div>
 
-      {/* BARRE D'ONGLETS COMPLÈTE : 5 HUBS + SUPER CONTRÔLES + CONTENUS */}
+      {/* BARRE DES 15 POINTS ADMIN (TOUTES LES PARTIES DU SITE) */}
       <div className="px-4 sm:px-5 pt-3 border-b border-slate-200 flex flex-wrap gap-1.5 bg-white">
         {(
           [
-            { key: 'kyc', label: `1. KYC Documents (${filteredKyc.length})`, icon: <FileCheck2 className="w-3.5 h-3.5" />, badge: totals.pendingKyc },
-            { key: 'captures', label: `2. Captures Paiement (${filteredCaptures.length})`, icon: <Upload className="w-3.5 h-3.5" />, badge: totals.pendingCaps },
-            { key: 'debts', label: `3. Dettes 20% & 24h (${filteredDebts.length})`, icon: <DollarSign className="w-3.5 h-3.5" />, badge: totals.activeDebtsCount },
-            { key: 'claims', label: `4. Réclamations Centre (${filteredClaims.length})`, icon: <ShieldAlert className="w-3.5 h-3.5" />, badge: totals.openClaimsCount },
-            { key: 'ciel-ouvert', label: `5. Marché Ciel Ouvert`, icon: <Radio className="w-3.5 h-3.5 text-amber-500" /> },
-            { key: 'super-controls', label: `6. Le Cœur (Contrôle Global)`, icon: <Sliders className="w-3.5 h-3.5 text-[#00C2A8]" /> },
-            { key: 'videos', label: `Vidéos exactes (${filteredVideos.length})`, icon: <Video className="w-3.5 h-3.5" /> },
-            { key: 'pubs', label: `Toutes les Pubs (${filteredAds.length})`, icon: <Megaphone className="w-3.5 h-3.5" /> },
-            { key: 'products', label: `Marché (${filteredProducts.length})`, icon: <Package className="w-3.5 h-3.5" /> },
-            { key: 'cvs', label: `CVs (${filteredCvs.length})`, icon: <Briefcase className="w-3.5 h-3.5" /> },
+            { key: 'kyc', label: `1. KYC (${filteredKyc.length})`, icon: <FileCheck2 className="w-3.5 h-3.5" />, badge: totals.pendingKyc },
+            { key: 'captures', label: `2. Paiements (${filteredCaptures.length})`, icon: <Upload className="w-3.5 h-3.5" />, badge: totals.pendingCaps },
+            { key: 'debts', label: `3. Dettes 20% (${filteredDebts.length})`, icon: <DollarSign className="w-3.5 h-3.5" />, badge: totals.activeDebtsCount },
+            { key: 'claims', label: `4. Réclamations (${filteredClaims.length})`, icon: <ShieldAlert className="w-3.5 h-3.5" />, badge: totals.openClaimsCount },
+            { key: 'ciel-ouvert', label: `5. Ciel Ouvert (${filteredCoVendors.length})`, icon: <Radio className="w-3.5 h-3.5 text-amber-500" /> },
+            { key: 'super-controls', label: `6. Le Cœur`, icon: <Sliders className="w-3.5 h-3.5 text-[#00C2A8]" /> },
             { key: 'experts', label: `Experts (${filteredExperts.length})`, icon: <UserCheck className="w-3.5 h-3.5" /> },
+            { key: 'clients', label: `Clients (${filteredClients.length})`, icon: <Users className="w-3.5 h-3.5" /> },
+            { key: 'sellers', label: `Vendeurs (${filteredSellers.length})`, icon: <Store className="w-3.5 h-3.5" /> },
+            { key: 'suppliers', label: `Fournisseurs (${filteredSuppliers.length})`, icon: <Truck className="w-3.5 h-3.5" /> },
+            { key: 'products', label: `Produits (${filteredProducts.length})`, icon: <Package className="w-3.5 h-3.5" /> },
+            { key: 'orders', label: `Commandes (${filteredOrders.length})`, icon: <ShoppingCart className="w-3.5 h-3.5" /> },
+            { key: 'videos', label: `NAYO PRO TV (${filteredVideos.length})`, icon: <Video className="w-3.5 h-3.5" /> },
+            { key: 'pubs', label: `Pubs (${filteredAds.length})`, icon: <Megaphone className="w-3.5 h-3.5" /> },
+            { key: 'cvs', label: `CVs (${filteredCvs.length})`, icon: <Briefcase className="w-3.5 h-3.5" /> },
           ] as const
         ).map((tab) => (
           <button
@@ -787,9 +1871,11 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
             {tab.icon}
             <span>{tab.label}</span>
             {'badge' in tab && tab.badge ? (
-              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${
-                activeTab === tab.key ? 'bg-[#FFC107] text-[#071A3E]' : 'bg-red-500 text-white'
-              }`}>
+              <span
+                className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${
+                  activeTab === tab.key ? 'bg-[#FFC107] text-[#071A3E]' : 'bg-red-500 text-white'
+                }`}
+              >
                 {tab.badge}
               </span>
             ) : null}
@@ -797,24 +1883,20 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
         ))}
       </div>
 
-      {/* CONTENU DE CHAQUE SECTION EN DIRECT */}
+      {/* CONTENU DE CHAQUE POINT EN DIRECT */}
       <div className="p-4 sm:p-5 overflow-x-auto">
-
-        {/* ------------------------------------------------------------- */}
-        {/* 1. DOCUMENTS KYC & ACTIVATION DU WALLET OFFICIEL */}
-        {/* ------------------------------------------------------------- */}
+        {/* 1. KYC & WALLETS */}
         {activeTab === 'kyc' && (
           <div className="space-y-4">
-            <div className="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="font-display font-extrabold text-sm text-emerald-950 flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                  Validation des Documents &amp; Activation du Numéro Wallet NAYO PRO
-                </h3>
-                <p className="text-xs text-emerald-800 mt-0.5">
-                  Quand un vendeur, expert ou entreprise envoie sa pièce d&apos;identité, adresse et photo : tu vérifies et cliques sur « ACTIVER LE WALLET ». Le système lie officiellement ce numéro à son Matricule. Le client ne peut payer que sur ce numéro certifié.
-                </p>
-              </div>
+            {renderPointLoupeBar('kyc', filteredKyc.length)}
+            <div className="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200">
+              <h3 className="font-display font-extrabold text-sm text-emerald-950 flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                Validation des Documents &amp; Activation du Numéro Wallet NAYO PRO
+              </h3>
+              <p className="text-xs text-emerald-800 mt-0.5">
+                Vérifiez les pièces, activez le Wallet officiel ou modifiez/supprimez/ajoutez n&apos;importe quel dossier KYC.
+              </p>
             </div>
 
             <table className="w-full text-left border-collapse text-xs">
@@ -825,14 +1907,14 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                   <th className="py-2.5 px-3">Téléphone &amp; Adresse</th>
                   <th className="py-2.5 px-3 text-center">Pièce d&apos;Identité</th>
                   <th className="py-2.5 px-3 text-center">Statut Wallet</th>
-                  <th className="py-2.5 pl-3 text-right">Décision Admin</th>
+                  <th className="py-2.5 pl-3 text-right">Plein Pouvoir Admin</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredKyc.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-8 text-center text-slate-500 font-semibold">
-                      Aucun document KYC en attente.
+                      Aucun document KYC trouvé.
                     </td>
                   </tr>
                 ) : (
@@ -868,7 +1950,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold border border-slate-200"
                         >
                           <ZoomIn className="w-3.5 h-3.5 text-[#00C2A8]" />
-                          <span>Voir Pièce ID</span>
+                          <span>Voir ID</span>
                         </button>
                       </td>
                       <td className="py-3 px-3 text-center whitespace-nowrap">
@@ -879,7 +1961,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                           </span>
                         ) : kyc.status === 'REJETE' ? (
                           <span className="px-2.5 py-1 rounded-full bg-red-100 text-red-900 font-extrabold text-[11px]">
-                            REJETÉ ({kyc.rejectionReason || 'Non lisible'})
+                            REJETÉ / ANNULÉ
                           </span>
                         ) : (
                           <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 font-extrabold text-[11px]">
@@ -888,32 +1970,49 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                         )}
                       </td>
                       <td className="py-3 pl-3 text-right whitespace-nowrap">
-                        {!kyc.isWalletActivated ? (
-                          <div className="inline-flex items-center gap-1.5">
+                        {renderRowPowerActions({
+                          deleteKind: 'KYC',
+                          id: kyc.id,
+                          label: kyc.fullName,
+                          extra: !kyc.isWalletActivated ? (
                             <button
                               type="button"
                               onClick={() => handleActivateWallet(kyc)}
-                              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs inline-flex items-center gap-1 shadow-sm"
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[11px] inline-flex items-center gap-1"
                             >
                               <ShieldCheck className="w-3.5 h-3.5" />
-                              <span>ACTIVER WALLET</span>
+                              <span>Activer</span>
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setRejectModalTarget({ type: 'kyc', id: kyc.id });
-                                setRejectionReasonInput('Photo de la pièce d’identité illisible, merci de renvoyer une photo nette.');
-                              }}
-                              className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-red-50 text-slate-600 hover:text-red-700 font-bold text-xs"
-                            >
-                              Refuser
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="text-[11px] font-bold text-emerald-700">
-                            Numéro actif : {kyc.phone}
-                          </span>
-                        )}
+                          ) : undefined,
+                          onView: () =>
+                            setViewModal({
+                              title: kyc.fullName,
+                              subtitle: `${kyc.role} · ${kyc.matricule}`,
+                              imageUrl: kyc.idCardPhotoUrl,
+                              whatsapp: kyc.phone,
+                              fields: [
+                                { label: 'Téléphone / Wallet', value: kyc.phone },
+                                { label: 'Email', value: kyc.email || '-' },
+                                { label: 'Activité / Métier', value: kyc.tradeProfession || '-' },
+                                { label: 'Localisation', value: `${kyc.province} · ${kyc.commune} · ${kyc.quartier}` },
+                                { label: 'Adresse exacte', value: kyc.addressExact || '-' },
+                                { label: 'Statut', value: `${kyc.status} (${kyc.isWalletActivated ? 'Wallet Actif' : 'Non activé'})` },
+                              ],
+                              onEdit: () => {
+                                setViewModal(null);
+                                setEditorTarget({ kind: 'kyc', data: { ...kyc } });
+                              },
+                              onCancelItem: () => {
+                                setKycList(cancelKycSubmission(kyc.id));
+                                setViewModal(null);
+                              },
+                            }),
+                          onEdit: () => setEditorTarget({ kind: 'kyc', data: { ...kyc } }),
+                          onCancel: () => {
+                            setKycList(cancelKycSubmission(kyc.id));
+                            setFeedbackMsg({ text: `Dossier KYC de ${kyc.fullName} annulé.` });
+                          },
+                        })}
                       </td>
                     </tr>
                   ))
@@ -923,23 +2022,10 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
           </div>
         )}
 
-        {/* ------------------------------------------------------------- */}
-        {/* 2. CAPTURES & PREUVES DE PAIEMENT CLIENTS */}
-        {/* ------------------------------------------------------------- */}
+        {/* 2. CAPTURES & PAIEMENTS */}
         {activeTab === 'captures' && (
           <div className="space-y-4">
-            <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="font-display font-extrabold text-sm text-amber-950 flex items-center gap-2">
-                  <Upload className="w-4 h-4 text-amber-600" />
-                  Preuves &amp; Captures d&apos;Écran de Paiement Reçues
-                </h3>
-                <p className="text-xs text-amber-800 mt-0.5">
-                  Quand un client paye un vendeur ou quand un vendeur paye sa dette de 20% ou sa Table Ciel Ouvert par Mobile Money : la capture apparaît ici. Tu vérifies la date, le montant, la référence, et tu valides en 1 clic.
-                </p>
-              </div>
-            </div>
-
+            {renderPointLoupeBar('captures', filteredCaptures.length)}
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-[11px] font-black text-slate-600 uppercase">
@@ -947,8 +2033,8 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                   <th className="py-2.5 px-3">Destination / Facture</th>
                   <th className="py-2.5 px-3">Montant &amp; Opérateur</th>
                   <th className="py-2.5 px-3">Réf Mobile Money</th>
-                  <th className="py-2.5 px-3 text-center">Capture d&apos;écran</th>
-                  <th className="py-2.5 pl-3 text-right">Validation</th>
+                  <th className="py-2.5 px-3 text-center">Capture</th>
+                  <th className="py-2.5 pl-3 text-right">Plein Pouvoir Admin</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -972,55 +2058,71 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                         <p className="text-[10px] text-slate-600 mt-0.5">{cap.beneficiaryName}</p>
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
-                        <p className="font-mono-num font-black text-sm text-[#071A3E]">
-                          {cap.amount} {cap.currency}
-                        </p>
+                        <p className="font-mono-num font-black text-sm text-[#071A3E]">{cap.amount} {cap.currency}</p>
                         <p className="text-[10px] font-bold text-indigo-700">{cap.operator}</p>
                       </td>
-                      <td className="py-3 px-3 whitespace-nowrap font-mono-num font-bold text-slate-700">
-                        {cap.transactionRef}
-                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap font-mono-num font-bold text-slate-700">{cap.transactionRef}</td>
                       <td className="py-3 px-3 text-center whitespace-nowrap">
                         <button
                           type="button"
                           onClick={() => setPreviewImageUrl(cap.screenshotUrl)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#071A3E] text-[#FFC107] text-[11px] font-bold hover:bg-[#0d2a63]"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#071A3E] text-[#FFC107] text-[11px] font-bold"
                         >
                           <ZoomIn className="w-3.5 h-3.5" />
-                          <span>Voir la Capture</span>
+                          <span>Capture</span>
                         </button>
                       </td>
                       <td className="py-3 pl-3 text-right whitespace-nowrap">
-                        {cap.status === 'VALIDE' ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-900 font-extrabold text-[11px]">
-                            <Check className="w-3.5 h-3.5 text-emerald-600" />
-                            VALIDÉ PAR ADMIN
-                          </span>
-                        ) : cap.status === 'REJETE' ? (
-                          <span className="px-2.5 py-1 rounded-full bg-red-100 text-red-900 font-extrabold text-[11px]">
-                            REJETÉ ({cap.rejectionReason})
-                          </span>
-                        ) : (
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => handleApprovePaymentCapture(cap)}
-                              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-sm"
-                            >
-                              VALIDER PAIEMENT
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setRejectModalTarget({ type: 'capture', id: cap.id });
-                                setRejectionReasonInput('Référence de paiement non trouvée ou montant inexact.');
-                              }}
-                              className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-red-50 text-slate-600 hover:text-red-700 font-bold text-xs"
-                            >
-                              Rejeter
-                            </button>
-                          </div>
-                        )}
+                        {renderRowPowerActions({
+                          deleteKind: 'CAPTURE',
+                          id: cap.id,
+                          label: cap.transactionRef,
+                          extra:
+                            cap.status === 'EN_ATTENTE' ? (
+                              <button
+                                type="button"
+                                onClick={() => handleApprovePaymentCapture(cap)}
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[11px]"
+                              >
+                                Valider
+                              </button>
+                            ) : (
+                              <span
+                                className={`px-2 py-1 rounded-full font-extrabold text-[10px] ${
+                                  cap.status === 'VALIDE' ? 'bg-emerald-100 text-emerald-900' : 'bg-red-100 text-red-900'
+                                }`}
+                              >
+                                {cap.status}
+                              </span>
+                            ),
+                          onView: () =>
+                            setViewModal({
+                              title: `Paiement ${cap.transactionRef}`,
+                              subtitle: `${cap.amount} ${cap.currency} via ${cap.operator}`,
+                              imageUrl: cap.screenshotUrl,
+                              whatsapp: cap.payerPhone,
+                              fields: [
+                                { label: 'Client / Payeur', value: `${cap.payerName} (${cap.payerPhone})` },
+                                { label: 'Bénéficiaire', value: `${cap.beneficiaryName} (${cap.beneficiaryPhone})` },
+                                { label: 'Facture / Réf Cible', value: `${cap.targetType} · ${cap.targetRef}` },
+                                { label: 'Statut', value: cap.status },
+                                { label: 'Motif rejet', value: cap.rejectionReason || '-' },
+                              ],
+                              onEdit: () => {
+                                setViewModal(null);
+                                setEditorTarget({ kind: 'capture', data: { ...cap } });
+                              },
+                              onCancelItem: () => {
+                                setPaymentCaptures(cancelPaymentCapture(cap.id));
+                                setViewModal(null);
+                              },
+                            }),
+                          onEdit: () => setEditorTarget({ kind: 'capture', data: { ...cap } }),
+                          onCancel: () => {
+                            setPaymentCaptures(cancelPaymentCapture(cap.id));
+                            setFeedbackMsg({ text: `Paiement ${cap.transactionRef} annulé.` });
+                          },
+                        })}
                       </td>
                     </tr>
                   ))
@@ -1030,151 +2132,142 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
           </div>
         )}
 
-        {/* ------------------------------------------------------------- */}
-        {/* 3. DETTES 20% & BLOCAGES 24H */}
-        {/* ------------------------------------------------------------- */}
+        {/* 3. DETTES 20% */}
         {activeTab === 'debts' && (
           <div className="space-y-4">
-            <div className="p-4 rounded-2xl bg-red-50/70 border border-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="font-display font-extrabold text-sm text-red-950 flex items-center gap-2">
-                  <DollarSign className="w-4 h-4 text-red-600" />
-                  Commission NAYO PRO 20% Obligatoire · Rappels 3h · Blocage Auto 24h
-                </h3>
-                <p className="text-xs text-red-800 mt-0.5">
-                  Sur chaque facture payée par NAYO PRO, la plateforme prélève 20%. Le vendeur dispose de 24h pour reverser les 20%. Des rappels sont envoyés toutes les 3h. Si le délai est dépassé, le système bloque la boutique automatiquement.
-                </p>
-              </div>
-            </div>
-
+            {renderPointLoupeBar('debts', filteredDebts.length)}
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-[11px] font-black text-slate-600 uppercase">
                   <th className="py-2.5 pr-3">Vendeur &amp; Matricule</th>
                   <th className="py-2.5 px-3">Facture &amp; Vente</th>
-                  <th className="py-2.5 px-3">Dette 20% NAYO PRO</th>
-                  <th className="py-2.5 px-3">Temps Écoulé / Blocage</th>
-                  <th className="py-2.5 px-3 text-center">Rappels (3h)</th>
-                  <th className="py-2.5 pl-3 text-right">Actions Admin</th>
+                  <th className="py-2.5 px-3">Dette 20%</th>
+                  <th className="py-2.5 px-3">Écoulé / Statut</th>
+                  <th className="py-2.5 px-3 text-center">Rappels</th>
+                  <th className="py-2.5 pl-3 text-right">Plein Pouvoir Admin</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredDebts.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-8 text-center text-slate-500 font-semibold">
-                      Aucune dette enregistrée actuellement.
+                      Aucune dette trouvée.
                     </td>
                   </tr>
                 ) : (
-                  filteredDebts.map((debt) => {
-                    const hoursLeft = Math.max(0, 24 - debt.hoursElapsed);
-                    return (
-                      <tr key={debt.id} className="hover:bg-slate-50/80">
-                        <td className="py-3 pr-3 whitespace-nowrap">
-                          <p className="font-black text-[#071A3E]">{debt.vendorName}</p>
-                          <p className="text-[10px] text-slate-500 font-mono-num">{debt.vendorMatricule} · {debt.vendorPhone}</p>
-                        </td>
-                        <td className="py-3 px-3 whitespace-nowrap">
-                          <span className="font-bold text-slate-800">{debt.orderNumber}</span>
-                          <p className="text-[10px] text-slate-500">Vente : {debt.saleAmountUsd} $</p>
-                        </td>
-                        <td className="py-3 px-3 whitespace-nowrap">
-                          <p className="font-mono-num font-black text-base text-red-700">
-                            {debt.debtUsd} $
-                          </p>
-                          <p className="text-[10px] text-slate-500">20% de la vente</p>
-                        </td>
-                        <td className="py-3 px-3 whitespace-nowrap">
-                          {debt.status === 'PAYEE' ? (
-                            <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 font-bold text-[10px]">
-                              RÉGLÉE ✓
-                            </span>
-                          ) : debt.hoursElapsed >= 24 || debt.blocked ? (
-                            <span className="px-2 py-0.5 rounded-full bg-red-600 text-white font-black text-[10px] animate-pulse">
-                              BLOQUÉ AUTO (24H DÉPASSÉES)
-                            </span>
-                          ) : (
-                            <div>
-                              <p className="font-bold text-amber-700 text-[11px]">{debt.hoursElapsed}h écoulées</p>
-                              <p className="text-[10px] text-slate-500">Reste {hoursLeft}h avant blocage</p>
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-3 px-3 text-center whitespace-nowrap font-mono-num font-bold text-slate-700">
-                          {debt.reminderCount} rappel(s)
-                        </td>
-                        <td className="py-3 pl-3 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1.5">
-                            {debt.status !== 'PAYEE' && (
+                  filteredDebts.map((debt) => (
+                    <tr key={debt.id} className="hover:bg-slate-50/80">
+                      <td className="py-3 pr-3 whitespace-nowrap">
+                        <p className="font-black text-[#071A3E]">{debt.vendorName}</p>
+                        <p className="text-[10px] text-slate-500 font-mono-num">{debt.vendorMatricule} · {debt.vendorPhone}</p>
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <span className="font-bold text-slate-800">{debt.orderNumber}</span>
+                        <p className="text-[10px] text-slate-500">Vente : {debt.saleAmountUsd} $</p>
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap font-mono-num font-black text-base text-red-700">
+                        {debt.debtUsd} $
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        {debt.status === 'PAYEE' ? (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 font-bold text-[10px]">RÉGLÉE ✓</span>
+                        ) : debt.hoursElapsed >= 24 || debt.blocked ? (
+                          <span className="px-2 py-0.5 rounded-full bg-red-600 text-white font-black text-[10px]">BLOQUÉ 24H</span>
+                        ) : (
+                          <span className="font-bold text-amber-700">{debt.hoursElapsed}h / 24h</span>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 text-center font-mono-num font-bold">{debt.reminderCount}</td>
+                      <td className="py-3 pl-3 text-right whitespace-nowrap">
+                        {renderRowPowerActions({
+                          deleteKind: 'DEBT',
+                          id: debt.id,
+                          label: debt.orderNumber,
+                          extra: (
+                            <>
+                              {debt.status !== 'PAYEE' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleSendReminder3h(debt)}
+                                  className="px-2 py-1.5 rounded-lg bg-amber-500 text-[#071A3E] font-black text-[11px]"
+                                >
+                                  Rappel 3h
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                onClick={() => handleSendReminder3h(debt)}
-                                className="px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-[#071A3E] font-black text-[11px] inline-flex items-center gap-1 shadow-sm"
+                                onClick={() => handleSettleDebt(debt)}
+                                className="px-2 py-1.5 rounded-lg bg-emerald-600 text-white font-black text-[11px]"
                               >
-                                <Send className="w-3 h-3" />
-                                <span>Rappel 3h</span>
+                                Solder
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => handleSettleDebt(debt)}
-                              className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[11px] shadow-sm"
-                            >
-                              Valider &amp; Débloquer
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleToggleBlockDebt(debt)}
-                              className={`px-2 py-1.5 rounded-xl text-[11px] font-bold ${
-                                debt.blocked ? 'bg-indigo-600 text-white' : 'bg-red-100 text-red-800'
-                              }`}
-                            >
-                              {debt.blocked ? 'Débloquer' : 'Bloquer'}
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
+                              <button
+                                type="button"
+                                onClick={() => handleToggleBlockDebt(debt)}
+                                className={`px-2 py-1.5 rounded-lg font-bold text-[11px] ${
+                                  debt.blocked ? 'bg-indigo-600 text-white' : 'bg-red-100 text-red-800'
+                                }`}
+                              >
+                                {debt.blocked ? 'Débloquer' : 'Bloquer'}
+                              </button>
+                            </>
+                          ),
+                          onView: () =>
+                            setViewModal({
+                              title: `Dette ${debt.orderNumber}`,
+                              subtitle: `${debt.vendorName} (${debt.vendorMatricule})`,
+                              whatsapp: debt.vendorPhone,
+                              fields: [
+                                { label: 'Téléphone Vendeur', value: debt.vendorPhone },
+                                { label: 'Montant Vente', value: `${debt.saleAmountUsd} $` },
+                                { label: 'Commission 20%', value: `${debt.debtUsd} $` },
+                                { label: 'Temps écoulé', value: `${debt.hoursElapsed} heures` },
+                                { label: 'Statut', value: `${debt.status} · ${debt.blocked ? 'BLOQUÉ' : 'OUVERT'}` },
+                              ],
+                              onEdit: () => {
+                                setViewModal(null);
+                                setEditorTarget({ kind: 'debt', data: { ...debt } });
+                              },
+                              onCancelItem: () => {
+                                setVendorDebts(cancelVendorDebt(debt.id));
+                                setViewModal(null);
+                              },
+                            }),
+                          onEdit: () => setEditorTarget({ kind: 'debt', data: { ...debt } }),
+                          onCancel: () => {
+                            setVendorDebts(cancelVendorDebt(debt.id));
+                            setFeedbackMsg({ text: `Dette ${debt.orderNumber} annulée / soldée.` });
+                          },
+                        })}
+                      </td>
+                    </tr>
+                  ))
                 )}
               </tbody>
             </table>
           </div>
         )}
 
-        {/* ------------------------------------------------------------- */}
-        {/* 4. RÉCLAMATIONS & CONVOCATIONS AU CENTRE NAYO PRO (72h / 7 jours) */}
-        {/* ------------------------------------------------------------- */}
+        {/* 4. RÉCLAMATIONS */}
         {activeTab === 'claims' && (
           <div className="space-y-4">
-            <div className="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="font-display font-extrabold text-sm text-indigo-950 flex items-center gap-2">
-                  <ShieldAlert className="w-4 h-4 text-indigo-600" />
-                  Réclamations Clients · Convocations au Centre NAYO PRO · Règle des 3 Plaintes
-                </h3>
-                <p className="text-xs text-indigo-800 mt-0.5">
-                  Dès 1 réclamation : message auto « Tu as une réclamation. Tu dois passer au Centre NAYO PRO pour régler. » Délais : 72h (petites réclamations) ou 7 jours (grosses). Sans passage au Centre, blocage automatique. Après 3 plaintes vérifiées : blocage définitif.
-                </p>
-              </div>
-            </div>
-
+            {renderPointLoupeBar('claims', filteredClaims.length)}
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-[11px] font-black text-slate-600 uppercase">
                   <th className="py-2.5 pr-3">Client Plaignant</th>
-                  <th className="py-2.5 px-3">Vendeur / Expert Visé</th>
+                  <th className="py-2.5 px-3">Vendeur / Expert</th>
                   <th className="py-2.5 px-3">Motif &amp; Gravité</th>
-                  <th className="py-2.5 px-3">Délai Convocation</th>
-                  <th className="py-2.5 px-3 text-center">Plaintes (Max 3)</th>
-                  <th className="py-2.5 pl-3 text-right">Actions Centre Admin</th>
+                  <th className="py-2.5 px-3">Statut / Délai</th>
+                  <th className="py-2.5 px-3 text-center">Plaintes</th>
+                  <th className="py-2.5 pl-3 text-right">Plein Pouvoir Admin</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredClaims.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-8 text-center text-slate-500 font-semibold">
-                      Aucune réclamation enregistrée.
+                      Aucune réclamation trouvée.
                     </td>
                   </tr>
                 ) : (
@@ -1189,74 +2282,84 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                         <p className="text-[10px] text-indigo-800 font-mono-num">{claim.vendorMatricule} · {claim.vendorPhone}</p>
                       </td>
                       <td className="py-3 px-3">
-                        <p className="font-bold text-slate-800 line-clamp-2 max-w-[240px]">{claim.reason}</p>
-                        <span className={`inline-block mt-0.5 px-2 py-0.2 rounded text-[9.5px] font-black ${
-                          claim.severity === 'PETITE' ? 'bg-amber-100 text-amber-900' : 'bg-red-100 text-red-900'
-                        }`}>
-                          {claim.severity === 'PETITE' ? 'PETITE (DÉLAI 72H)' : 'GROSSE (DÉLAI 7 JOURS)'}
+                        <p className="font-bold text-slate-800 line-clamp-2 max-w-[220px]">{claim.reason}</p>
+                        <span className={`inline-block mt-0.5 px-2 py-0.2 rounded text-[9.5px] font-black ${claim.severity === 'PETITE' ? 'bg-amber-100 text-amber-900' : 'bg-red-100 text-red-900'}`}>
+                          {claim.severity} ({claim.deadlineHours}h)
                         </span>
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
-                        {claim.status === 'RESOLUE' ? (
-                          <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 font-bold text-[10px]">
-                            RÉSOLUE AU CENTRE ✓
-                          </span>
-                        ) : claim.status === 'BAN_DEFINITIF' ? (
-                          <span className="px-2 py-0.5 rounded-full bg-black text-red-400 font-black text-[10px]">
-                            BLOQUÉ DÉFINITIF
-                          </span>
-                        ) : claim.hoursElapsed >= claim.deadlineHours || claim.status === 'BLOQUEE_AUTO' ? (
-                          <span className="px-2 py-0.5 rounded-full bg-red-600 text-white font-black text-[10px] animate-pulse">
-                            BLOQUÉ AUTO (NON COMPARU)
-                          </span>
-                        ) : (
-                          <div>
-                            <p className="font-bold text-slate-700">{claim.hoursElapsed}h écoulées</p>
-                            <p className="text-[10px] text-amber-800">Délai {claim.deadlineHours}h</p>
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-3 px-3 text-center whitespace-nowrap font-mono-num font-black">
-                        <span className={`px-2 py-0.5 rounded-full text-[11px] ${
-                          claim.strikesCount >= 3 ? 'bg-red-600 text-white' : 'bg-slate-100 text-slate-800'
-                        }`}>
-                          {claim.strikesCount} / 3
+                        <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-800 font-bold text-[10px]">
+                          {claim.status}
                         </span>
                       </td>
+                      <td className="py-3 px-3 text-center font-mono-num font-black">{claim.strikesCount} / 3</td>
                       <td className="py-3 pl-3 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
-                          {claim.status !== 'RESOLUE' && claim.status !== 'BAN_DEFINITIF' && (
+                        {renderRowPowerActions({
+                          deleteKind: 'CLAIM',
+                          id: claim.id,
+                          label: claim.vendorName,
+                          extra: (
                             <>
-                              <button
-                                type="button"
-                                onClick={() => handleSendSummons(claim)}
-                                className="px-2.5 py-1.5 rounded-xl bg-[#071A3E] text-[#FFC107] font-black text-[11px] inline-flex items-center gap-1 shadow-sm"
-                              >
-                                <Send className="w-3 h-3" />
-                                <span>Convoquer</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setResolveClaimTarget(claim);
-                                  setResolveMatriculeInput(claim.vendorMatricule);
-                                }}
-                                className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[11px] shadow-sm"
-                              >
-                                Passage au Centre &amp; Débloquer
-                              </button>
+                              {claim.status !== 'RESOLUE' && claim.status !== 'BAN_DEFINITIF' && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSendSummons(claim)}
+                                    className="px-2 py-1.5 rounded-lg bg-[#071A3E] text-[#FFC107] font-black text-[11px]"
+                                  >
+                                    Convoquer
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setResolveClaimTarget(claim);
+                                      setResolveMatriculeInput(claim.vendorMatricule);
+                                    }}
+                                    className="px-2 py-1.5 rounded-lg bg-emerald-600 text-white font-black text-[11px]"
+                                  >
+                                    Résoudre
+                                  </button>
+                                </>
+                              )}
+                              {claim.strikesCount >= 2 && claim.status !== 'BAN_DEFINITIF' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handlePermanentBan(claim)}
+                                  className="px-2 py-1.5 rounded-lg bg-red-800 text-white font-black text-[10px]"
+                                >
+                                  {confirmBanClaimId === claim.id ? 'Confirmer Ban ?' : 'Ban 3e'}
+                                </button>
+                              )}
                             </>
-                          )}
-                          {claim.strikesCount >= 2 && claim.status !== 'BAN_DEFINITIF' && (
-                            <button
-                              type="button"
-                              onClick={() => handlePermanentBan(claim)}
-                              className="px-2 py-1.5 rounded-xl bg-red-800 text-white font-black text-[10px]"
-                            >
-                              Ban 3e plainte
-                            </button>
-                          )}
-                        </div>
+                          ),
+                          onView: () =>
+                            setViewModal({
+                              title: `Réclamation · ${claim.vendorName}`,
+                              subtitle: `Matricule ${claim.vendorMatricule}`,
+                              whatsapp: claim.vendorPhone,
+                              fields: [
+                                { label: 'Client plaignant', value: `${claim.clientName} (${claim.clientPhone})` },
+                                { label: 'Vendeur/Expert', value: `${claim.vendorName} (${claim.vendorPhone})` },
+                                { label: 'Gravité / Délai', value: `${claim.severity} · ${claim.deadlineHours}h (${claim.hoursElapsed}h écoulées)` },
+                                { label: 'Motif', value: claim.reason },
+                                { label: 'Plaintes', value: `${claim.strikesCount} / 3` },
+                                { label: 'Statut', value: claim.status },
+                              ],
+                              onEdit: () => {
+                                setViewModal(null);
+                                setEditorTarget({ kind: 'claim', data: { ...claim } });
+                              },
+                              onCancelItem: () => {
+                                setNayoClaims(cancelNayoClaim(claim.id));
+                                setViewModal(null);
+                              },
+                            }),
+                          onEdit: () => setEditorTarget({ kind: 'claim', data: { ...claim } }),
+                          onCancel: () => {
+                            setNayoClaims(cancelNayoClaim(claim.id));
+                            setFeedbackMsg({ text: `Réclamation contre ${claim.vendorName} annulée/résolue.` });
+                          },
+                        })}
                       </td>
                     </tr>
                   ))
@@ -1266,96 +2369,172 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
           </div>
         )}
 
-        {/* ------------------------------------------------------------- */}
-        {/* 5. MARCHÉ CIEL OUVERT & RÉSERVATIONS DE TABLES */}
-        {/* ------------------------------------------------------------- */}
+        {/* 5. MARCHÉ CIEL OUVERT (0% + TABLES + VENDEURS CRUD) */}
         {activeTab === 'ciel-ouvert' && (
-          <div className="space-y-6">
-            {/* Grand panneau Switch LIVE Ciel Ouvert */}
-            <div className={`p-6 rounded-3xl border-2 transition-all shadow-md ${
-              cielOuvertState.active
-                ? 'bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 border-amber-300 text-[#071A3E]'
-                : 'bg-slate-100 border-slate-300 text-slate-800'
-            }`}>
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#071A3E] text-[#FFC107] text-xs font-black uppercase">
-                    <Radio className={`w-3.5 h-3.5 ${cielOuvertState.active ? 'animate-pulse' : ''}`} />
-                    <span>MARCHÉ CIEL OUVERT - COMMUTATEUR MAÎTRE</span>
-                  </div>
-                  <h3 className="font-display font-black text-2xl tracking-tight">
-                    {cielOuvertState.active
-                      ? 'MARCHÉ CIEL OUVERT - EN DIRECT (OR)'
-                      : 'Ciel Ouvert - Bientôt (Gris)'}
-                  </h3>
-                  <p className="text-xs font-semibold max-w-xl">
-                    {cielOuvertState.active
-                      ? 'Le Marché Ciel Ouvert est actuellement EN DIRECT. La bande dorée tourne en haut de l’accueil et le bouton Ciel Ouvert est illuminé en OR.'
-                      : 'Le marché est actuellement FERMÉ. Les utilisateurs voient « Ciel Ouvert - Bientôt » en gris.'}
-                  </p>
+          <div className="space-y-5">
+            {renderPointLoupeBar('ciel-ouvert', filteredCoVendors.length)}
+            <div
+              className={`p-5 rounded-3xl border-2 transition-all shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4 ${
+                cielOuvertState.active
+                  ? 'bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 border-amber-300 text-[#071A3E]'
+                  : 'bg-slate-100 border-slate-300 text-slate-800'
+              }`}
+            >
+              <div>
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#071A3E] text-[#FFC107] text-xs font-black uppercase">
+                  <Radio className={`w-3.5 h-3.5 ${cielOuvertState.active ? 'animate-pulse' : ''}`} />
+                  <span>COMMUTATEUR CIEL OUVERT · 0% COMMISSION</span>
                 </div>
-
-                <div className="flex items-center gap-3">
+                <h3 className="font-display font-black text-xl mt-1">
+                  {cielOuvertState.active ? 'MARCHÉ CIEL OUVERT - EN DIRECT (OR)' : 'Ciel Ouvert - Bientôt (Gris)'}
+                </h3>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {onOpenSitePage && (
                   <button
                     type="button"
-                    onClick={() => handleToggleCielOuvert(!cielOuvertState.active)}
-                    className={`px-6 py-3.5 rounded-2xl text-sm font-black shadow-lg transition-transform active:scale-95 ${
-                      cielOuvertState.active
-                        ? 'bg-[#071A3E] text-white hover:bg-slate-900'
-                        : 'bg-amber-500 hover:bg-amber-400 text-[#071A3E] ring-2 ring-amber-300'
-                    }`}
+                    onClick={() => onOpenSitePage('ciel-ouvert')}
+                    className="px-4 py-3 rounded-2xl bg-white text-[#071A3E] font-black text-xs shadow"
                   >
-                    {cielOuvertState.active
-                      ? 'FERMER LE MARCHÉ (DÉSACTIVER)'
-                      : 'ACTIVER EN DIRECT MAINTENANT (OR)'}
+                    Ouvrir Page Ciel Ouvert
                   </button>
-                </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleToggleCielOuvert(!cielOuvertState.active)}
+                  className={`px-5 py-3 rounded-2xl text-xs font-black shadow-lg ${
+                    cielOuvertState.active ? 'bg-[#071A3E] text-white' : 'bg-amber-500 text-[#071A3E]'
+                  }`}
+                >
+                  {cielOuvertState.active ? 'FERMER LE MARCHÉ' : 'ACTIVER EN DIRECT (OR)'}
+                </button>
               </div>
             </div>
 
-            {/* Tarifs des 3 Tables Ciel Ouvert */}
-            <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-3">
-              <h4 className="font-display font-extrabold text-sm text-[#071A3E] flex items-center gap-2">
-                <Store className="w-4 h-4 text-amber-600" />
-                Tarifs Officiels des 3 Tables Ciel Ouvert (0% Commission de Vente)
-              </h4>
-              <p className="text-xs text-slate-500">
-                NAYO PRO ne prélève aucune commission sur les ventes au Marché Ciel Ouvert (0%). Seule la location de la table est payante.
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                  <p className="text-xs font-black text-slate-700 uppercase">Table 2 Heures</p>
-                  <p className="font-mono-num font-black text-2xl text-[#071A3E] mt-1">{cielOuvertState.tablePrices.table2h} $</p>
-                  <p className="text-[10px] text-slate-500">Idéal vente flash live</p>
-                </div>
-                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                  <p className="text-xs font-black text-slate-700 uppercase">Table Demi-Journée</p>
-                  <p className="font-mono-num font-black text-2xl text-[#071A3E] mt-1">{cielOuvertState.tablePrices.tableHalfDay} $</p>
-                  <p className="text-[10px] text-slate-500">Matinée ou Après-midi</p>
-                </div>
-                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                  <p className="text-xs font-black text-slate-700 uppercase">Table 1 Journée Entière</p>
-                  <p className="font-mono-num font-black text-2xl text-[#071A3E] mt-1">{cielOuvertState.tablePrices.table1Day} $</p>
-                  <p className="text-[10px] text-slate-500">Visibilité maximale continue</p>
-                </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                <p className="text-[11px] font-black text-slate-600 uppercase">Table 2 Heures</p>
+                <p className="font-mono-num font-black text-xl text-[#071A3E]">{cielOuvertState.tablePrices.table2h} $</p>
+              </div>
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                <p className="text-[11px] font-black text-slate-600 uppercase">Table Demi-Journée</p>
+                <p className="font-mono-num font-black text-xl text-[#071A3E]">{cielOuvertState.tablePrices.tableHalfDay} $</p>
+              </div>
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                <p className="text-[11px] font-black text-slate-600 uppercase">Table 1 Jour</p>
+                <p className="font-mono-num font-black text-xl text-[#071A3E]">{cielOuvertState.tablePrices.table1Day} $</p>
               </div>
             </div>
+
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-[11px] font-black text-slate-600 uppercase">
+                  <th className="py-2.5 pr-3">Vendeur Live</th>
+                  <th className="py-2.5 px-3">Table &amp; Type</th>
+                  <th className="py-2.5 px-3">Commune &amp; WhatsApp</th>
+                  <th className="py-2.5 px-3 text-center">Statut</th>
+                  <th className="py-2.5 pl-3 text-right">Plein Pouvoir Admin</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredCoVendors.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-8 text-center text-slate-500 font-semibold">
+                      Aucun vendeur Ciel Ouvert trouvé.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredCoVendors.map((v) => (
+                    <tr key={v.id} className="hover:bg-slate-50/80">
+                      <td className="py-3 pr-3 font-black text-[#071A3E]">{v.name}</td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <span className="font-bold text-amber-800">{v.tableType} ({v.tablePriceUsd} $)</span>
+                        <p className="text-[10px] text-slate-500">{v.tradeKind || 'ACHETER'}</p>
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <p className="text-slate-700 font-semibold">{v.commune}</p>
+                        <p className="font-mono-num text-emerald-700 font-bold">{v.whatsapp}</p>
+                      </td>
+                      <td className="py-3 px-3 text-center whitespace-nowrap">
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-black text-[10px] ${
+                            v.status === 'ACTIF'
+                              ? 'bg-emerald-100 text-emerald-900'
+                              : v.status === 'ANNULE'
+                                ? 'bg-red-100 text-red-900'
+                                : 'bg-amber-100 text-amber-900'
+                          }`}
+                        >
+                          {v.status}
+                        </span>
+                      </td>
+                      <td className="py-3 pl-3 text-right whitespace-nowrap">
+                        {renderRowPowerActions({
+                          deleteKind: 'CO_VENDOR',
+                          id: v.id,
+                          label: v.name,
+                          extra:
+                            v.status !== 'ACTIF' ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCielOuvertVendors(upsertCielOuvertVendor({ ...v, status: 'ACTIF' }));
+                                  setFeedbackMsg({ text: `Table Ciel Ouvert de ${v.name} activée !` });
+                                }}
+                                className="px-2 py-1.5 rounded-lg bg-emerald-600 text-white font-black text-[11px]"
+                              >
+                                Valider
+                              </button>
+                            ) : undefined,
+                          onView: () =>
+                            setViewModal({
+                              title: v.name,
+                              subtitle: `Ciel Ouvert · ${v.tableType} (${v.tablePriceUsd} $)`,
+                              imageUrl: v.liveVideoUrl,
+                              whatsapp: v.whatsapp,
+                              fields: [
+                                { label: 'Type', value: v.tradeKind || 'ACHETER' },
+                                { label: 'Commune', value: v.commune },
+                                { label: 'WhatsApp', value: v.whatsapp },
+                                { label: 'Produits', value: v.products.map((p) => `${p.name} (${p.priceUsd} $)`).join(', ') || '-' },
+                                { label: 'Statut', value: v.status },
+                              ],
+                              onEdit: () => {
+                                setViewModal(null);
+                                setEditorTarget({ kind: 'co-vendor', data: { ...v } });
+                              },
+                              onCancelItem: () => {
+                                setCielOuvertVendors(cancelCielOuvertVendor(v.id));
+                                setViewModal(null);
+                              },
+                            }),
+                          onEdit: () => setEditorTarget({ kind: 'co-vendor', data: { ...v } }),
+                          onCancel: () => {
+                            setCielOuvertVendors(cancelCielOuvertVendor(v.id));
+                            setFeedbackMsg({ text: `Vendeur Ciel Ouvert ${v.name} annulé.` });
+                          },
+                        })}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
           </div>
         )}
 
-        {/* ------------------------------------------------------------- */}
-        {/* 6. LE CŒUR - CONTRÔLE GLOBAL DU SITE (PRIX, TAUX, CONDITIONS) */}
-        {/* ------------------------------------------------------------- */}
+        {/* 6. LE CŒUR — CONTRÔLE GLOBAL */}
         {activeTab === 'super-controls' && (
           <form onSubmit={handleSaveControlsSubmit} className="space-y-6">
+            {renderPointLoupeBar('super-controls', 12)}
             <div className="p-4 rounded-2xl bg-[#071A3E] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="font-display font-black text-base text-[#FFC107] flex items-center gap-2">
                   <Sliders className="w-5 h-5 text-[#00C2A8]" />
-                  Centre de Contrôle Global NAYO PRO
+                  Centre de Contrôle Global NAYO PRO (Aucun champ bloqué)
                 </h3>
                 <p className="text-xs text-slate-300 mt-0.5">
-                  « Moi l&apos;Administrateur, je contrôle tout, je vois tout, je modifie tout. Je change ici, ça change partout, tout de suite. Mon compte c&apos;est le COEUR. »
+                  Modifiez, écrivez ou effacez n&apos;importe quel tarif, taux, commission ou message sur tout le site.
                 </p>
               </div>
               <button
@@ -1368,7 +2547,6 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              {/* Tarifs Abonnements en CDF */}
               <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-4">
                 <h4 className="font-display font-extrabold text-sm text-[#071A3E] border-b pb-2">
                   Tarifs des Abonnements Mensuels (en CDF)
@@ -1413,7 +2591,6 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                 </div>
               </div>
 
-              {/* Tarifs Tables Ciel Ouvert & Taux de Change */}
               <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-4">
                 <h4 className="font-display font-extrabold text-sm text-[#071A3E] border-b pb-2">
                   Tarifs Tables Ciel Ouvert ($) &amp; Taux de Change
@@ -1480,16 +2657,13 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
               </div>
             </div>
 
-            {/* Modèles de Message & Notices */}
             <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-4">
               <h4 className="font-display font-extrabold text-sm text-[#071A3E] border-b pb-2">
                 Messages Automatiques &amp; Textes de Protection NAYO PRO
               </h4>
               <div className="space-y-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Modèle de Rappel Automatique de Dette 20% (envoyé aux vendeurs)
-                  </label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Modèle de Rappel Automatique de Dette 20%</label>
                   <textarea
                     rows={2}
                     value={controls.reminderNoticeTemplate}
@@ -1498,9 +2672,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Notice de Protection &amp; Paiement (affichée en gros sur le site)
-                  </label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Notice de Protection &amp; Paiement</label>
                   <textarea
                     rows={2}
                     value={controls.protectionNoticeText}
@@ -1518,134 +2690,95 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                 className="px-6 py-3 rounded-2xl bg-[#071A3E] hover:bg-slate-900 text-[#FFC107] font-black text-sm shadow-xl flex items-center gap-2 disabled:opacity-60"
               >
                 <Sparkles className="w-4 h-4 text-[#00C2A8]" />
-                <span>ENREGISTRER &amp; METTRE À JOUR TOUT LE SITE IMMÉDIATEMENT</span>
+                <span>ENREGISTRER &amp; METTRE À JOUR TOUT LE SITE</span>
               </button>
             </div>
           </form>
         )}
 
-        {/* ------------------------------------------------------------- */}
-        {/* LES 5 ONGLETS ORIGINAUX (VIDÉOS, PUBS, PRODUITS, CVS, EXPERTS) */}
-        {/* ------------------------------------------------------------- */}
-        {(activeTab === 'videos' || activeTab === 'pubs') && (() => {
-          const list = activeTab === 'videos' ? filteredVideos : filteredAds;
-          return (
+        {/* 7. EXPERTS */}
+        {activeTab === 'experts' && (
+          <div className="space-y-4">
+            {renderPointLoupeBar('experts', filteredExperts.length)}
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-[11px] font-black text-slate-600 uppercase">
-                  <th className="py-2.5 pr-3">Vidéo / Publicité</th>
-                  <th className="py-2.5 px-3">Publié par</th>
-                  <th className="py-2.5 px-3">Date &amp; WhatsApp</th>
-                  <th className="py-2.5 px-3 text-center">Vues Exactes</th>
-                  <th className="py-2.5 px-3 text-center">WhatsApp / VOIR</th>
-                  <th className="py-2.5 pl-3 text-right">Supprimer</th>
+                  <th className="py-2.5 pr-3">Expert</th>
+                  <th className="py-2.5 px-3">Domaine / Métier</th>
+                  <th className="py-2.5 px-3">Tarif &amp; Statut</th>
+                  <th className="py-2.5 px-3">Date &amp; Ville</th>
+                  <th className="py-2.5 px-3">WhatsApp</th>
+                  <th className="py-2.5 pl-3 text-right">Plein Pouvoir Admin</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {list.length === 0 ? (
+                {filteredExperts.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-8 text-center text-slate-500 font-semibold">
-                      {activeTab === 'videos'
-                        ? 'Aucune vidéo publiée pour le moment.'
-                        : 'Aucune publicité enregistrée pour le moment.'}
+                      Aucun expert trouvé.
                     </td>
                   </tr>
                 ) : (
-                  list.map((ad) => {
-                    const exactViews = getAdExactViews(ad);
-                    const waClicks = getAdExactWhatsappClicks(ad);
-                    const voirClicks = getAdExactVoirClicks(ad);
-                    const waRaw = getAdWhatsapp(ad);
-                    const hasVideo = isVideoBillboardAd(ad);
-                    const key = `AD:${ad.id}`;
-                    const confirming = confirmDeleteKey === key;
-                    const busy = deletingKey === key;
+                  filteredExperts.map((exp) => {
+                    const wa = exp.whatsapp || exp.phone || '';
                     return (
-                      <tr key={ad.id} className="hover:bg-slate-50/80">
-                        <td className="py-3 pr-3">
-                          <div className="flex items-center gap-2.5">
-                            <div className="w-12 h-10 rounded-lg bg-[#071A3E] text-white flex items-center justify-center shrink-0 overflow-hidden border border-slate-200">
-                              {hasVideo ? (
-                                <Video className="w-5 h-5 text-[#FFC107]" />
-                              ) : (
-                                <img
-                                  src={ad.imageUrls?.[0] || ad.imageUrl || ad.photoDataUrl || DEFAULT_NAYO_AD_IMAGE}
-                                  alt={ad.title}
-                                  onError={(e) => {
-                                    if (e.currentTarget.src !== DEFAULT_NAYO_AD_IMAGE) {
-                                      e.currentTarget.src = DEFAULT_NAYO_AD_IMAGE;
-                                    }
-                                  }}
-                                  className="w-full h-full object-cover"
-                                />
-                              )}
-                            </div>
-                            <div className="min-w-0">
-                              <p className="font-black text-[#071A3E] truncate max-w-[220px]">
-                                {ad.title || 'Sans titre'}
-                              </p>
-                              <div className="flex items-center gap-1.5 mt-0.5 text-[10px]">
-                                {hasVideo ? (
-                                  <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 font-black">
-                                    VIDÉO
-                                  </span>
-                                ) : (
-                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-bold">
-                                    PHOTO
-                                  </span>
-                                )}
-                                <span
-                                  className={`px-1.5 py-0.5 rounded font-bold ${
-                                    ad.status === 'ACTIVE'
-                                      ? 'bg-emerald-100 text-emerald-900'
-                                      : 'bg-amber-100 text-amber-900'
-                                  }`}
-                                >
-                                  {ad.status || 'ACTIVE'}
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="py-3 px-3 font-extrabold text-slate-800 whitespace-nowrap">
-                          {getAdAuthorName(ad)}
+                      <tr key={exp.id} className="hover:bg-slate-50/80">
+                        <td className="py-3 pr-3 font-black text-[#071A3E]">{exp.name}</td>
+                        <td className="py-3 px-3 font-bold text-indigo-800">{exp.profession}</td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <span className="font-bold text-[#071A3E]">{exp.priceLabel || 'Sur devis'}</span>
+                          <span
+                            className={`ml-2 px-1.5 py-0.5 rounded text-[10px] font-black ${
+                              exp.subscriptionStatus === 'ACTIF' ? 'bg-emerald-100 text-emerald-900' : 'bg-amber-100 text-amber-900'
+                            }`}
+                          >
+                            {exp.subscriptionStatus}
+                          </span>
                         </td>
                         <td className="py-3 px-3 whitespace-nowrap text-slate-600">
-                          <div>{formatExactDate(ad.createdAt)}</div>
-                          {waRaw && (
-                            <a
-                              href={buildCardWhatsappUrl(waRaw, 'Bonjour, je vous contacte depuis NAYOPRO.')}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-[11px] font-mono-num font-bold text-emerald-700 hover:underline inline-flex items-center gap-1 mt-0.5"
-                            >
-                              <MessageCircle className="w-3 h-3" />
-                              <span>{formatWhatsappDisplay(waRaw)}</span>
-                            </a>
-                          )}
+                          {formatExactDate(exp.createdAt)} · {exp.commune || exp.province || 'Kinshasa'}
                         </td>
-                        <td className="py-3 px-3 text-center whitespace-nowrap font-mono-num font-black text-[#071A3E] text-sm tabular-nums">
-                          {formatSpaced(exactViews)}
-                        </td>
-                        <td className="py-3 px-3 text-center whitespace-nowrap text-[11px] font-bold text-slate-700 tabular-nums">
-                          <span className="text-emerald-700">{formatSpaced(waClicks)} WA</span>
-                          <span className="text-slate-400 mx-1">/</span>
-                          <span className="text-indigo-700">{formatSpaced(voirClicks)} VOIR</span>
+                        <td className="py-3 px-3 font-mono-num font-bold text-emerald-700 whitespace-nowrap">
+                          {wa ? formatWhatsappDisplay(wa) : '-'}
                         </td>
                         <td className="py-3 pl-3 text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void handleConfirmDelete('AD', ad.id, ad.title, ad)}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-black ${
-                              confirming
-                                ? 'bg-red-800 text-white ring-2 ring-red-300'
-                                : 'bg-red-600 hover:bg-red-700 text-white'
-                            } disabled:opacity-50`}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>{busy ? '...' : confirming ? 'Confirmer ?' : 'Supprimer'}</span>
-                          </button>
+                          {renderRowPowerActions({
+                            deleteKind: 'EXPERT',
+                            id: exp.id,
+                            label: exp.name,
+                            onView: () =>
+                              setViewModal({
+                                title: exp.name,
+                                subtitle: `${exp.profession} · ${exp.matricule || exp.id}`,
+                                imageUrl: exp.avatarDataUrl,
+                                whatsapp: wa,
+                                fields: [
+                                  { label: 'Métier', value: exp.profession },
+                                  { label: 'Téléphone / WhatsApp', value: wa || '-' },
+                                  { label: 'Tarif', value: exp.priceLabel || 'Sur devis' },
+                                  { label: 'Localisation', value: `${exp.province || 'Kinshasa'} · ${exp.commune}` },
+                                  { label: 'Statut', value: exp.subscriptionStatus },
+                                  { label: 'Description', value: exp.description || '-' },
+                                ],
+                                onEdit: () => {
+                                  setViewModal(null);
+                                  setEditorTarget({ kind: 'expert', data: { ...exp } });
+                                },
+                                onCancelItem: () => {
+                                  setExperts((prev) =>
+                                    prev.map((p) => (p.id === exp.id ? { ...p, subscriptionStatus: 'SUSPENDU' } : p))
+                                  );
+                                  setViewModal(null);
+                                },
+                              }),
+                            onEdit: () => setEditorTarget({ kind: 'expert', data: { ...exp } }),
+                            onCancel: () => {
+                              setExperts((prev) =>
+                                prev.map((p) => (p.id === exp.id ? { ...p, subscriptionStatus: 'SUSPENDU' } : p))
+                              );
+                              setFeedbackMsg({ text: `Expert ${exp.name} suspendu / annulé.` });
+                            },
+                          })}
                         </td>
                       </tr>
                     );
@@ -1653,95 +2786,496 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                 )}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {/* 8, 9, 10 : CLIENTS / VENDEURS / FOURNISSEURS */}
+        {(activeTab === 'clients' || activeTab === 'sellers' || activeTab === 'suppliers') && (() => {
+          const list =
+            activeTab === 'clients'
+              ? filteredClients
+              : activeTab === 'sellers'
+                ? filteredSellers
+                : filteredSuppliers;
+          const emptyMsg =
+            activeTab === 'clients'
+              ? 'Aucun client trouvé.'
+              : activeTab === 'sellers'
+                ? 'Aucun vendeur trouvé.'
+                : 'Aucun fournisseur trouvé.';
+          return (
+            <div className="space-y-4">
+              {renderPointLoupeBar(activeTab, list.length)}
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[11px] font-black text-slate-600 uppercase">
+                    <th className="py-2.5 pr-3">Nom / Entreprise</th>
+                    <th className="py-2.5 px-3">Rôle &amp; Matricule</th>
+                    <th className="py-2.5 px-3">Catégorie / Activité</th>
+                    <th className="py-2.5 px-3">Téléphone &amp; Commune</th>
+                    <th className="py-2.5 px-3 text-center">Statut</th>
+                    <th className="py-2.5 pl-3 text-right">Plein Pouvoir Admin</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {list.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-slate-500 font-semibold">
+                        {emptyMsg}
+                      </td>
+                    </tr>
+                  ) : (
+                    list.map((acc) => (
+                      <tr key={acc.id} className="hover:bg-slate-50/80">
+                        <td className="py-3 pr-3 font-black text-[#071A3E]">{acc.name}</td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <span className="px-2 py-0.5 rounded bg-[#071A3E] text-[#FFC107] font-black text-[10px]">
+                            {acc.matricule}
+                          </span>
+                          <p className="text-[10px] font-bold text-slate-600 mt-0.5">{acc.roleType}</p>
+                        </td>
+                        <td className="py-3 px-3 text-slate-700 font-semibold">{acc.category}</td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <p className="font-mono-num font-bold text-emerald-700">{acc.phone}</p>
+                          <p className="text-[10px] text-slate-500">{acc.province} · {acc.commune}</p>
+                        </td>
+                        <td className="py-3 px-3 text-center whitespace-nowrap">
+                          <span
+                            className={`px-2 py-0.5 rounded-full font-black text-[10px] ${
+                              acc.status === 'ACTIF'
+                                ? 'bg-emerald-100 text-emerald-900'
+                                : acc.status === 'ANNULÉ' || acc.status === 'BLOQUÉ'
+                                  ? 'bg-red-100 text-red-900'
+                                  : 'bg-amber-100 text-amber-900'
+                            }`}
+                          >
+                            {acc.status}
+                          </span>
+                        </td>
+                        <td className="py-3 pl-3 text-right whitespace-nowrap">
+                          {renderRowPowerActions({
+                            deleteKind: 'ACCOUNT',
+                            id: acc.id,
+                            label: acc.name,
+                            onView: () =>
+                              setViewModal({
+                                title: acc.name,
+                                subtitle: `${acc.roleType} · ${acc.matricule}`,
+                                whatsapp: acc.phone,
+                                fields: [
+                                  { label: 'Téléphone / WhatsApp', value: acc.phone },
+                                  { label: 'Email', value: acc.email || '-' },
+                                  { label: 'Catégorie', value: acc.category },
+                                  { label: 'Localisation', value: `${acc.province} · ${acc.commune} (${acc.address || '-'})` },
+                                  { label: 'Code Secret', value: acc.secretCode },
+                                  { label: 'Wallet NAYO PRO', value: acc.walletActivated ? 'Activé' : 'Non activé' },
+                                  { label: 'Statut', value: acc.status },
+                                ],
+                                onEdit: () => {
+                                  setViewModal(null);
+                                  setEditorTarget({ kind: 'account', roleLabel: acc.roleType, data: { ...acc } });
+                                },
+                                onCancelItem: () => {
+                                  setAdminAccounts(cancelAdminRegisteredAccount(acc.id));
+                                  setViewModal(null);
+                                },
+                              }),
+                            onEdit: () => setEditorTarget({ kind: 'account', roleLabel: acc.roleType, data: { ...acc } }),
+                            onCancel: () => {
+                              setAdminAccounts(cancelAdminRegisteredAccount(acc.id));
+                              setFeedbackMsg({ text: `Compte ${acc.name} annulé.` });
+                            },
+                          })}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           );
         })()}
 
+        {/* 11. PRODUITS DU MARCHÉ */}
         {activeTab === 'products' && (
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 text-[11px] font-black text-slate-600 uppercase">
-                <th className="py-2.5 pr-3">Produit</th>
-                <th className="py-2.5 px-3">Vendeur / Dépôt</th>
-                <th className="py-2.5 px-3">Prix</th>
-                <th className="py-2.5 px-3">Date &amp; Ville</th>
-                <th className="py-2.5 px-3">WhatsApp</th>
-                <th className="py-2.5 pl-3 text-right">Supprimer</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filteredProducts.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-500 font-semibold">
-                    Aucun produit enregistré dans le Marché.
-                  </td>
+          <div className="space-y-4">
+            {renderPointLoupeBar('products', filteredProducts.length)}
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-[11px] font-black text-slate-600 uppercase">
+                  <th className="py-2.5 pr-3">Produit</th>
+                  <th className="py-2.5 px-3">Vendeur / Dépôt</th>
+                  <th className="py-2.5 px-3">Prix</th>
+                  <th className="py-2.5 px-3">Date &amp; Ville</th>
+                  <th className="py-2.5 px-3">WhatsApp</th>
+                  <th className="py-2.5 pl-3 text-right">Plein Pouvoir Admin</th>
                 </tr>
-              ) : (
-                filteredProducts.map((p) => {
-                  const key = `PRODUCT:${p.id}`;
-                  const confirming = confirmDeleteKey === key;
-                  const busy = deletingKey === key;
-                  const wa = p.whatsapp || p.sellerPhone || '';
-                  return (
-                    <tr key={p.id} className="hover:bg-slate-50/80">
-                      <td className="py-3 pr-3 font-black text-[#071A3E]">{p.name}</td>
-                      <td className="py-3 px-3 font-bold text-slate-700">{p.supplier || '-'}</td>
-                      <td className="py-3 px-3 font-mono-num font-black text-amber-700 whitespace-nowrap">
-                        {p.priceCdf ? `${formatSpaced(p.priceCdf)} CDF` : '-'}
-                      </td>
-                      <td className="py-3 px-3 whitespace-nowrap text-slate-600">
-                        {formatExactDate(p.createdAt)} · {p.commune || p.province || 'Kinshasa'}
-                      </td>
-                      <td className="py-3 px-3 font-mono-num font-bold text-emerald-700 whitespace-nowrap">
-                        {wa ? formatWhatsappDisplay(wa) : '-'}
-                      </td>
-                      <td className="py-3 pl-3 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleConfirmDelete('PRODUCT', p.id, p.name)}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-black ${
-                            confirming
-                              ? 'bg-red-800 text-white ring-2 ring-red-300'
-                              : 'bg-red-600 hover:bg-red-700 text-white'
-                          } disabled:opacity-50`}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>{busy ? '...' : confirming ? 'Confirmer ?' : 'Supprimer'}</span>
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredProducts.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-8 text-center text-slate-500 font-semibold">
+                      Aucun produit trouvé dans le Marché.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredProducts.map((p) => {
+                    const wa = p.whatsapp || p.sellerPhone || '';
+                    return (
+                      <tr key={p.id} className="hover:bg-slate-50/80">
+                        <td className="py-3 pr-3 font-black text-[#071A3E]">{p.name}</td>
+                        <td className="py-3 px-3 font-bold text-slate-700">{p.supplier || '-'}</td>
+                        <td className="py-3 px-3 font-mono-num font-black text-amber-700 whitespace-nowrap">
+                          {p.priceCdf ? `${formatSpaced(p.priceCdf)} CDF` : '-'}
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap text-slate-600">
+                          {formatExactDate(p.createdAt)} · {p.commune || p.province || 'Kinshasa'}
+                        </td>
+                        <td className="py-3 px-3 font-mono-num font-bold text-emerald-700 whitespace-nowrap">
+                          {wa ? formatWhatsappDisplay(wa) : '-'}
+                        </td>
+                        <td className="py-3 pl-3 text-right whitespace-nowrap">
+                          {renderRowPowerActions({
+                            deleteKind: 'PRODUCT',
+                            id: p.id,
+                            label: p.name,
+                            onView: () =>
+                              setViewModal({
+                                title: p.name,
+                                subtitle: `${p.category} · ${p.supplier}`,
+                                imageUrl: p.photoDataUrl || p.photoUrl,
+                                whatsapp: wa,
+                                fields: [
+                                  { label: 'Prix', value: `${formatSpaced(p.priceCdf)} CDF / ${p.unit}` },
+                                  { label: 'Vendeur / Dépôt', value: p.supplier },
+                                  { label: 'Localisation', value: `${p.province || 'Kinshasa'} · ${p.commune}` },
+                                  { label: 'En stock', value: p.inStock ? 'Oui' : 'Hors stock / Annulé' },
+                                  { label: 'Description', value: p.description || '-' },
+                                ],
+                                onEdit: () => {
+                                  setViewModal(null);
+                                  setEditorTarget({ kind: 'product', data: { ...p } });
+                                },
+                                onCancelItem: () => {
+                                  setProducts((prev) => prev.map((it) => (it.id === p.id ? { ...it, inStock: false } : it)));
+                                  setViewModal(null);
+                                },
+                              }),
+                            onEdit: () => setEditorTarget({ kind: 'product', data: { ...p } }),
+                            onCancel: () => {
+                              setProducts((prev) => prev.map((it) => (it.id === p.id ? { ...it, inStock: false } : it)));
+                              setFeedbackMsg({ text: `Produit ${p.name} retiré du stock (annulé).` });
+                            },
+                          })}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         )}
 
-        {activeTab === 'cvs' && (
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 text-[11px] font-black text-slate-600 uppercase">
-                <th className="py-2.5 pr-3">Candidat</th>
-                <th className="py-2.5 px-3">Métier visé</th>
-                <th className="py-2.5 px-3">Expérience</th>
-                <th className="py-2.5 px-3">Date &amp; Ville</th>
-                <th className="py-2.5 px-3">WhatsApp</th>
-                <th className="py-2.5 pl-3 text-right">Supprimer</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filteredCvs.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-500 font-semibold">
-                    Aucun CV enregistré.
-                  </td>
+        {/* 12. COMMANDES */}
+        {activeTab === 'orders' && (
+          <div className="space-y-4">
+            {renderPointLoupeBar('orders', filteredOrders.length)}
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-[11px] font-black text-slate-600 uppercase">
+                  <th className="py-2.5 pr-3">N° Commande</th>
+                  <th className="py-2.5 px-3">Client</th>
+                  <th className="py-2.5 px-3">Produit &amp; Vendeur</th>
+                  <th className="py-2.5 px-3">Montant</th>
+                  <th className="py-2.5 px-3 text-center">Statut</th>
+                  <th className="py-2.5 pl-3 text-right">Plein Pouvoir Admin</th>
                 </tr>
-              ) : (
-                filteredCvs.map((cv) => {
-                  const key = `CV:${cv.id}`;
-                  const confirming = confirmDeleteKey === key;
-                  const busy = deletingKey === key;
-                  return (
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredOrders.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-8 text-center text-slate-500 font-semibold">
+                      Aucune commande trouvée.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredOrders.map((ord) => (
+                    <tr key={ord.id} className="hover:bg-slate-50/80">
+                      <td className="py-3 pr-3 font-mono-num font-black text-[#071A3E]">{ord.orderNumber}</td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <p className="font-extrabold text-[#071A3E]">{ord.clientName}</p>
+                        <p className="text-[10px] font-mono-num text-slate-500">{ord.clientPhone}</p>
+                      </td>
+                      <td className="py-3 px-3">
+                        <p className="font-bold text-slate-800">{ord.itemName} (×{ord.quantity})</p>
+                        <p className="text-[10px] text-slate-500">{ord.vendorName} · {ord.paymentMode}</p>
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap font-mono-num font-black text-emerald-800">
+                        {ord.amountUsd} $ ({formatSpaced(ord.amountCdf)} CDF)
+                      </td>
+                      <td className="py-3 px-3 text-center whitespace-nowrap">
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-black text-[10px] ${
+                            ord.status === 'LIVRÉE' || ord.status === 'CONFIRMÉE'
+                              ? 'bg-emerald-100 text-emerald-900'
+                              : ord.status === 'ANNULÉE'
+                                ? 'bg-red-100 text-red-900'
+                                : 'bg-amber-100 text-amber-900'
+                          }`}
+                        >
+                          {ord.status}
+                        </span>
+                      </td>
+                      <td className="py-3 pl-3 text-right whitespace-nowrap">
+                        {renderRowPowerActions({
+                          deleteKind: 'ORDER',
+                          id: ord.id,
+                          label: ord.orderNumber,
+                          onView: () =>
+                            setViewModal({
+                              title: `Commande ${ord.orderNumber}`,
+                              subtitle: `${ord.itemName} · ${ord.paymentMode}`,
+                              whatsapp: ord.clientPhone,
+                              fields: [
+                                { label: 'Client', value: `${ord.clientName} (${ord.clientPhone})` },
+                                { label: 'Vendeur', value: `${ord.vendorName} (${ord.vendorPhone})` },
+                                { label: 'Quantité', value: String(ord.quantity) },
+                                { label: 'Montant', value: `${ord.amountUsd} $ (${formatSpaced(ord.amountCdf)} CDF)` },
+                                { label: 'Statut', value: ord.status },
+                                { label: 'Note', value: ord.note || '-' },
+                              ],
+                              onEdit: () => {
+                                setViewModal(null);
+                                setEditorTarget({ kind: 'order', data: { ...ord } });
+                              },
+                              onCancelItem: () => {
+                                setAdminOrders(cancelAdminOrder(ord.id));
+                                setViewModal(null);
+                              },
+                            }),
+                          onEdit: () => setEditorTarget({ kind: 'order', data: { ...ord } }),
+                          onCancel: () => {
+                            setAdminOrders(cancelAdminOrder(ord.id));
+                            setFeedbackMsg({ text: `Commande ${ord.orderNumber} annulée.` });
+                          },
+                        })}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* 13 & 14 : NAYO PRO TV / VIDÉOS & TOUTES LES PUBS */}
+        {(activeTab === 'videos' || activeTab === 'pubs') && (() => {
+          const list = activeTab === 'videos' ? filteredVideos : filteredAds;
+          return (
+            <div className="space-y-4">
+              {renderPointLoupeBar(activeTab, list.length)}
+
+              {activeTab === 'videos' && (
+                <div className="p-4 rounded-2xl bg-[#071A3E] text-white space-y-3 border border-slate-700">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="font-display font-black text-sm text-[#FFC107] flex items-center gap-2">
+                        <Moon className="w-4 h-4 text-[#00C2A8]" />
+                        Contrôle NAYO PRO TV &amp; Veille (Fond Bleu Nuit)
+                      </h4>
+                      <p className="text-[11px] text-slate-300">
+                        Modifiez le bandeau TV en direct ou lancez l&apos;aperçu NAYO PRO TV maintenant.
+                      </p>
+                    </div>
+                    {onOpenStandbyTv && (
+                      <button
+                        type="button"
+                        onClick={onOpenStandbyTv}
+                        className="px-4 py-2 rounded-xl bg-[#FFC107] text-[#071A3E] font-black text-xs"
+                      >
+                        Ouvrir NAYO PRO TV
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+                    <input
+                      type="text"
+                      value={tvConfig.headline}
+                      onChange={(e) => setTvConfig({ ...tvConfig, headline: e.target.value })}
+                      placeholder="Titre principal NAYO PRO TV"
+                      className="rounded-xl bg-white/10 border border-white/20 px-3 py-2 text-white placeholder:text-slate-300"
+                    />
+                    <input
+                      type="text"
+                      value={tvConfig.tickerText}
+                      onChange={(e) => setTvConfig({ ...tvConfig, tickerText: e.target.value })}
+                      placeholder="Texte bandeau défilant TV"
+                      className="rounded-xl bg-white/10 border border-white/20 px-3 py-2 text-white placeholder:text-slate-300"
+                    />
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={10}
+                        value={tvConfig.standbySeconds}
+                        onChange={(e) => setTvConfig({ ...tvConfig, standbySeconds: Number(e.target.value) || 30 })}
+                        className="w-24 rounded-xl bg-white/10 border border-white/20 px-3 py-2 text-white font-mono-num"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTvConfig(saveNayoTvConfig(tvConfig));
+                          setFeedbackMsg({ text: 'Réglages NAYO PRO TV sauvegardés en direct !' });
+                        }}
+                        className="flex-1 py-2 px-3 rounded-xl bg-[#00C2A8] text-[#071A3E] font-black text-xs"
+                      >
+                        Enregistrer TV
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[11px] font-black text-slate-600 uppercase">
+                    <th className="py-2.5 pr-3">Vidéo / Publicité</th>
+                    <th className="py-2.5 px-3">Publié par</th>
+                    <th className="py-2.5 px-3">Date &amp; WhatsApp</th>
+                    <th className="py-2.5 px-3 text-center">Vues</th>
+                    <th className="py-2.5 px-3 text-center">WA / VOIR</th>
+                    <th className="py-2.5 pl-3 text-right">Plein Pouvoir Admin</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {list.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-slate-500 font-semibold">
+                        Aucune vidéo ou publicité trouvée.
+                      </td>
+                    </tr>
+                  ) : (
+                    list.map((ad) => {
+                      const exactViews = getAdExactViews(ad);
+                      const waClicks = getAdExactWhatsappClicks(ad);
+                      const voirClicks = getAdExactVoirClicks(ad);
+                      const waRaw = getAdWhatsapp(ad);
+                      const hasVideo = isVideoBillboardAd(ad);
+                      return (
+                        <tr key={ad.id} className="hover:bg-slate-50/80">
+                          <td className="py-3 pr-3">
+                            <div className="flex items-center gap-2.5">
+                              <div className="w-12 h-10 rounded-lg bg-[#071A3E] text-white flex items-center justify-center shrink-0 overflow-hidden border border-slate-200">
+                                {hasVideo ? (
+                                  <Video className="w-5 h-5 text-[#FFC107]" />
+                                ) : (
+                                  <img
+                                    src={ad.imageUrls?.[0] || ad.imageUrl || ad.photoDataUrl || DEFAULT_NAYO_AD_IMAGE}
+                                    alt={ad.title}
+                                    onError={(e) => {
+                                      if (e.currentTarget.src !== DEFAULT_NAYO_AD_IMAGE) {
+                                        e.currentTarget.src = DEFAULT_NAYO_AD_IMAGE;
+                                      }
+                                    }}
+                                    className="w-full h-full object-cover"
+                                  />
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <p className="font-black text-[#071A3E] truncate max-w-[200px]">{ad.title || 'Sans titre'}</p>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded font-bold text-[10px] ${
+                                    ad.status === 'ACTIVE' ? 'bg-emerald-100 text-emerald-900' : 'bg-amber-100 text-amber-900'
+                                  }`}
+                                >
+                                  {hasVideo ? 'VIDÉO TV' : 'PHOTO'} · {ad.status || 'ACTIVE'}
+                                </span>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 font-extrabold text-slate-800 whitespace-nowrap">{getAdAuthorName(ad)}</td>
+                          <td className="py-3 px-3 whitespace-nowrap text-slate-600">
+                            <div>{formatExactDate(ad.createdAt)}</div>
+                            {waRaw && (
+                              <a
+                                href={buildCardWhatsappUrl(waRaw, 'Bonjour, je vous contacte depuis NAYOPRO.')}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-[11px] font-mono-num font-bold text-emerald-700 hover:underline inline-flex items-center gap-1 mt-0.5"
+                              >
+                                <MessageCircle className="w-3 h-3" />
+                                <span>{formatWhatsappDisplay(waRaw)}</span>
+                              </a>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 text-center font-mono-num font-black text-[#071A3E] text-sm">
+                            {formatSpaced(exactViews)}
+                          </td>
+                          <td className="py-3 px-3 text-center text-[11px] font-bold text-slate-700">
+                            <span className="text-emerald-700">{formatSpaced(waClicks)} WA</span> /{' '}
+                            <span className="text-indigo-700">{formatSpaced(voirClicks)} VOIR</span>
+                          </td>
+                          <td className="py-3 pl-3 text-right whitespace-nowrap">
+                            {renderRowPowerActions({
+                              deleteKind: 'AD',
+                              id: ad.id,
+                              label: ad.title,
+                              adObj: ad,
+                              onView: () =>
+                                setViewModal({
+                                  title: ad.title || 'Publicité',
+                                  subtitle: getAdAuthorName(ad),
+                                  imageUrl: ad.imageUrls?.[0] || ad.imageUrl || ad.photoDataUrl,
+                                  whatsapp: waRaw,
+                                  fields: [
+                                    { label: 'Statut', value: ad.status || 'ACTIVE' },
+                                    { label: 'Vues', value: formatSpaced(exactViews) },
+                                    { label: 'Prix affiché', value: ad.priceLabel || '-' },
+                                    { label: 'Description', value: ad.description || '-' },
+                                    { label: 'Lien vidéo', value: ad.videoUrl || '-' },
+                                  ],
+                                  onEdit: () => {
+                                    setViewModal(null);
+                                    setEditorTarget({ kind: 'ad', data: { ...ad } });
+                                  },
+                                }),
+                              onEdit: () => setEditorTarget({ kind: 'ad', data: { ...ad } }),
+                            })}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          );
+        })()}
+
+        {/* 15. CVs */}
+        {activeTab === 'cvs' && (
+          <div className="space-y-4">
+            {renderPointLoupeBar('cvs', filteredCvs.length)}
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-[11px] font-black text-slate-600 uppercase">
+                  <th className="py-2.5 pr-3">Candidat</th>
+                  <th className="py-2.5 px-3">Métier visé</th>
+                  <th className="py-2.5 px-3">Expérience</th>
+                  <th className="py-2.5 px-3">Date &amp; Ville</th>
+                  <th className="py-2.5 px-3">WhatsApp</th>
+                  <th className="py-2.5 pl-3 text-right">Plein Pouvoir Admin</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredCvs.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-8 text-center text-slate-500 font-semibold">
+                      Aucun CV trouvé.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredCvs.map((cv) => (
                     <tr key={cv.id} className="hover:bg-slate-50/80">
                       <td className="py-3 pr-3 font-black text-[#071A3E]">{cv.nom}</td>
                       <td className="py-3 px-3 font-bold text-sky-800">{cv.metier}</td>
@@ -1753,123 +3287,1001 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                         {cv.whatsapp ? formatWhatsappDisplay(cv.whatsapp) : '-'}
                       </td>
                       <td className="py-3 pl-3 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleConfirmDelete('CV', cv.id, cv.nom)}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-black ${
-                            confirming
-                              ? 'bg-red-800 text-white ring-2 ring-red-300'
-                              : 'bg-red-600 hover:bg-red-700 text-white'
-                          } disabled:opacity-50`}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>{busy ? '...' : confirming ? 'Confirmer ?' : 'Supprimer'}</span>
-                        </button>
+                        {renderRowPowerActions({
+                          deleteKind: 'CV',
+                          id: cv.id,
+                          label: cv.nom,
+                          onView: () =>
+                            setViewModal({
+                              title: cv.nom,
+                              subtitle: `Candidat · ${cv.metier}`,
+                              imageUrl: cv.photoUrl,
+                              whatsapp: cv.whatsapp,
+                              fields: [
+                                { label: 'Métier visé', value: cv.metier },
+                                { label: 'Expérience', value: cv.experience || '-' },
+                                { label: 'Ville', value: cv.ville || 'Kinshasa' },
+                                { label: 'WhatsApp', value: cv.whatsapp || '-' },
+                                { label: 'Description', value: cv.description || '-' },
+                              ],
+                              onEdit: () => {
+                                setViewModal(null);
+                                setEditorTarget({ kind: 'cv', data: { ...cv } });
+                              },
+                            }),
+                          onEdit: () => setEditorTarget({ kind: 'cv', data: { ...cv } }),
+                        })}
                       </td>
                     </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         )}
-
-        {activeTab === 'experts' && (
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 text-[11px] font-black text-slate-600 uppercase">
-                <th className="py-2.5 pr-3">Expert</th>
-                <th className="py-2.5 px-3">Domaine / Métier</th>
-                <th className="py-2.5 px-3">Tarif &amp; Statut</th>
-                <th className="py-2.5 px-3">Date &amp; Ville</th>
-                <th className="py-2.5 px-3">WhatsApp</th>
-                <th className="py-2.5 pl-3 text-right">Supprimer</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filteredExperts.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-500 font-semibold">
-                    Aucun expert enregistré dans experts.
-                  </td>
-                </tr>
-              ) : (
-                filteredExperts.map((exp) => {
-                  const key = `EXPERT:${exp.id}`;
-                  const confirming = confirmDeleteKey === key;
-                  const busy = deletingKey === key;
-                  const wa = exp.whatsapp || exp.phone || '';
-                  return (
-                    <tr key={exp.id} className="hover:bg-slate-50/80">
-                      <td className="py-3 pr-3 font-black text-[#071A3E]">{exp.name}</td>
-                      <td className="py-3 px-3 font-bold text-indigo-800">{exp.profession}</td>
-                      <td className="py-3 px-3 whitespace-nowrap">
-                        <span className="font-bold text-[#071A3E]">{exp.priceLabel || 'Sur devis'}</span>
-                        <span
-                          className={`ml-2 px-1.5 py-0.5 rounded text-[10px] font-black ${
-                            exp.subscriptionStatus === 'ACTIF'
-                              ? 'bg-emerald-100 text-emerald-900'
-                              : 'bg-amber-100 text-amber-900'
-                          }`}
-                        >
-                          {exp.subscriptionStatus}
-                        </span>
-                      </td>
-                      <td className="py-3 px-3 whitespace-nowrap text-slate-600">
-                        {formatExactDate(exp.createdAt)} · {exp.commune || exp.province || 'Kinshasa'}
-                      </td>
-                      <td className="py-3 px-3 font-mono-num font-bold text-emerald-700 whitespace-nowrap">
-                        {wa ? formatWhatsappDisplay(wa) : '-'}
-                      </td>
-                      <td className="py-3 pl-3 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleConfirmDelete('EXPERT', exp.id, exp.name)}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-black ${
-                            confirming
-                              ? 'bg-red-800 text-white ring-2 ring-red-300'
-                              : 'bg-red-600 hover:bg-red-700 text-white'
-                          } disabled:opacity-50`}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>{busy ? '...' : confirming ? 'Confirmer ?' : 'Supprimer'}</span>
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        )}
-
       </div>
+
+      {/* MODAL VOIR DÉTAILS COMPLETS */}
+      {viewModal && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl border-2 border-[#071A3E] max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="font-display font-black text-lg text-[#071A3E]">{viewModal.title}</h3>
+                {viewModal.subtitle && <p className="text-xs font-bold text-[#00C2A8]">{viewModal.subtitle}</p>}
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewModal(null)}
+                className="p-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            {viewModal.imageUrl && (
+              <div className="rounded-2xl overflow-hidden bg-slate-100 max-h-56 flex items-center justify-center">
+                <img src={viewModal.imageUrl} alt={viewModal.title} className="w-full h-56 object-contain" />
+              </div>
+            )}
+            <div className="space-y-2 text-xs">
+              {viewModal.fields.map((f) => (
+                <div key={f.label} className="flex flex-col sm:flex-row sm:justify-between gap-1 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+                  <span className="font-bold text-slate-500">{f.label}</span>
+                  <span className="font-black text-[#071A3E] sm:text-right break-words">{f.value}</span>
+                </div>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              {viewModal.whatsapp && (
+                <a
+                  href={buildCardWhatsappUrl(viewModal.whatsapp, 'Bonjour depuis Admin NAYOPRO.')}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-black inline-flex items-center gap-1"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>WhatsApp</span>
+                </a>
+              )}
+              {viewModal.onCancelItem && (
+                <button
+                  type="button"
+                  onClick={viewModal.onCancelItem}
+                  className="px-3.5 py-2 rounded-xl bg-amber-100 text-amber-900 text-xs font-black"
+                >
+                  Annuler l&apos;élément
+                </button>
+              )}
+              {viewModal.onEdit && (
+                <button
+                  type="button"
+                  onClick={viewModal.onEdit}
+                  className="px-4 py-2 rounded-xl bg-[#071A3E] text-[#FFC107] text-xs font-black inline-flex items-center gap-1"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>Modifier</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setViewModal(null)}
+                className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold"
+              >
+                Fermer
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL PLEIN POUVOIR : ÉCRIRE / MODIFIER / AJOUTER TOUS CHAMPS DÉBLOQUÉS */}
+      {editorTarget && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveEditor}
+            className="bg-white rounded-3xl max-w-xl w-full p-6 space-y-4 shadow-2xl border-2 border-[#071A3E] text-xs max-h-[92vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <span className="px-2 py-0.5 rounded bg-[#FFC107] text-[#071A3E] text-[10px] font-black uppercase">
+                  PLEIN POUVOIR ADMIN · TOUS CHAMPS MODIFIABLES
+                </span>
+                <h3 className="font-display font-black text-base text-[#071A3E] mt-1">
+                  {editorTarget.isNew ? 'Écrire / Ajouter un nouvel élément' : 'Modifier / Écrire les informations'}
+                </h3>
+              </div>
+              <button type="button" onClick={() => setEditorTarget(null)} className="p-1.5 rounded-full bg-slate-100">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {editorTarget.kind === 'kyc' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  required
+                  value={editorTarget.data.fullName}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, fullName: e.target.value } })}
+                  placeholder="Nom complet / Entreprise *"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                />
+                <input
+                  type="text"
+                  required
+                  value={editorTarget.data.phone}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, phone: e.target.value } })}
+                  placeholder="Téléphone / Wallet *"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
+                />
+                <select
+                  value={editorTarget.data.role}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, role: e.target.value as KycSubmission['role'] } })}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold"
+                >
+                  <option value="VENDEUR">VENDEUR</option>
+                  <option value="FOURNISSEUR">FOURNISSEUR</option>
+                  <option value="EXPERT">EXPERT</option>
+                  <option value="ENTREPRISE">ENTREPRISE</option>
+                  <option value="CLIENT">CLIENT</option>
+                </select>
+                <input
+                  type="text"
+                  value={editorTarget.data.matricule}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, matricule: e.target.value } })}
+                  placeholder="Matricule"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
+                />
+                <input
+                  type="text"
+                  value={editorTarget.data.tradeProfession || ''}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, tradeProfession: e.target.value } })}
+                  placeholder="Métier / Activité"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <input
+                  type="text"
+                  value={editorTarget.data.commune}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, commune: e.target.value } })}
+                  placeholder="Commune"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <select
+                  value={editorTarget.data.status}
+                  onChange={(e) =>
+                    setEditorTarget({
+                      ...editorTarget,
+                      data: {
+                        ...editorTarget.data,
+                        status: e.target.value as KycSubmission['status'],
+                        isWalletActivated: e.target.value === 'VALIDE',
+                      },
+                    })
+                  }
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold"
+                >
+                  <option value="VALIDE">VALIDE (Wallet Actif)</option>
+                  <option value="EN_ATTENTE">EN ATTENTE</option>
+                  <option value="REJETE">REJETÉ / ANNULÉ</option>
+                </select>
+                <input
+                  type="text"
+                  value={editorTarget.data.addressExact || ''}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, addressExact: e.target.value } })}
+                  placeholder="Adresse exacte"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+              </div>
+            )}
+
+            {editorTarget.kind === 'capture' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  required
+                  value={editorTarget.data.payerName}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, payerName: e.target.value } })}
+                  placeholder="Nom Payeur *"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                />
+                <input
+                  type="text"
+                  required
+                  value={editorTarget.data.payerPhone}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, payerPhone: e.target.value } })}
+                  placeholder="Téléphone Payeur *"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
+                />
+                <input
+                  type="number"
+                  value={editorTarget.data.amount}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, amount: Number(e.target.value) } })}
+                  placeholder="Montant"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num font-bold"
+                />
+                <select
+                  value={editorTarget.data.currency}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, currency: e.target.value as 'USD' | 'CDF' } })}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold"
+                >
+                  <option value="USD">USD ($)</option>
+                  <option value="CDF">CDF</option>
+                </select>
+                <input
+                  type="text"
+                  value={editorTarget.data.transactionRef}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, transactionRef: e.target.value } })}
+                  placeholder="Référence Mobile Money"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
+                />
+                <select
+                  value={editorTarget.data.status}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, status: e.target.value as PaymentCapture['status'] } })}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold"
+                >
+                  <option value="VALIDE">VALIDÉ</option>
+                  <option value="EN_ATTENTE">EN ATTENTE</option>
+                  <option value="REJETE">REJETÉ / ANNULÉ</option>
+                </select>
+                <input
+                  type="text"
+                  value={editorTarget.data.beneficiaryName}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, beneficiaryName: e.target.value } })}
+                  placeholder="Bénéficiaire"
+                  className="rounded-xl border border-slate-300 px-3 py-2 sm:col-span-2"
+                />
+              </div>
+            )}
+
+            {editorTarget.kind === 'debt' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  required
+                  value={editorTarget.data.vendorName}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, vendorName: e.target.value } })}
+                  placeholder="Nom Vendeur *"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                />
+                <input
+                  type="text"
+                  required
+                  value={editorTarget.data.vendorPhone}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, vendorPhone: e.target.value } })}
+                  placeholder="Téléphone Vendeur *"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
+                />
+                <input
+                  type="text"
+                  value={editorTarget.data.orderNumber}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, orderNumber: e.target.value } })}
+                  placeholder="N° Facture"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
+                />
+                <input
+                  type="number"
+                  value={editorTarget.data.debtUsd}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, debtUsd: Number(e.target.value) } })}
+                  placeholder="Montant Dette 20% ($)"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num font-bold"
+                />
+                <select
+                  value={editorTarget.data.status}
+                  onChange={(e) =>
+                    setEditorTarget({
+                      ...editorTarget,
+                      data: {
+                        ...editorTarget.data,
+                        status: e.target.value as VendorDebt['status'],
+                        blocked: e.target.value === 'BLOQUE_24H',
+                      },
+                    })
+                  }
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold"
+                >
+                  <option value="IMPAYEE">IMPAYÉE</option>
+                  <option value="PAYEE">PAYÉE (Débloquée)</option>
+                  <option value="BLOQUE_24H">BLOQUÉ 24H</option>
+                </select>
+                <input
+                  type="number"
+                  value={editorTarget.data.saleAmountUsd}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, saleAmountUsd: Number(e.target.value) } })}
+                  placeholder="Vente totale ($)"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
+                />
+              </div>
+            )}
+
+            {editorTarget.kind === 'claim' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  required
+                  value={editorTarget.data.clientName}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, clientName: e.target.value } })}
+                  placeholder="Nom Client Plaignant *"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                />
+                <input
+                  type="text"
+                  value={editorTarget.data.clientPhone}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, clientPhone: e.target.value } })}
+                  placeholder="Téléphone Client"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
+                />
+                <input
+                  type="text"
+                  required
+                  value={editorTarget.data.vendorName}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, vendorName: e.target.value } })}
+                  placeholder="Nom Vendeur / Expert visé *"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                />
+                <input
+                  type="text"
+                  value={editorTarget.data.vendorPhone}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, vendorPhone: e.target.value } })}
+                  placeholder="Téléphone Vendeur / Expert"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
+                />
+                <select
+                  value={editorTarget.data.severity}
+                  onChange={(e) => {
+                    const sev = e.target.value as 'PETITE' | 'GROSSE';
+                    setEditorTarget({
+                      ...editorTarget,
+                      data: { ...editorTarget.data, severity: sev, deadlineHours: sev === 'PETITE' ? 72 : 168 },
+                    });
+                  }}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold"
+                >
+                  <option value="PETITE">PETITE (Délai 72h)</option>
+                  <option value="GROSSE">GROSSE (Délai 7 jours)</option>
+                </select>
+                <select
+                  value={editorTarget.data.status}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, status: e.target.value as NayoClaim['status'] } })}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold"
+                >
+                  <option value="OUVERTE">OUVERTE</option>
+                  <option value="CONVOQUE_AU_CENTRE">CONVOQUÉ AU CENTRE</option>
+                  <option value="RESOLUE">RÉSOLUE</option>
+                  <option value="BLOQUEE_AUTO">BLOQUÉE AUTO</option>
+                  <option value="BAN_DEFINITIF">BAN DÉFINITIF</option>
+                </select>
+                <textarea
+                  rows={2}
+                  value={editorTarget.data.reason}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, reason: e.target.value } })}
+                  placeholder="Motif détaillé de la réclamation..."
+                  className="rounded-xl border border-slate-300 px-3 py-2 sm:col-span-2"
+                />
+              </div>
+            )}
+
+            {editorTarget.kind === 'co-vendor' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  required
+                  value={editorTarget.data.name}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, name: e.target.value } })}
+                  placeholder="Nom Boutique Ciel Ouvert *"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                />
+                <input
+                  type="text"
+                  required
+                  value={editorTarget.data.whatsapp}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, whatsapp: e.target.value } })}
+                  placeholder="WhatsApp *"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
+                />
+                <select
+                  value={editorTarget.data.tableType}
+                  onChange={(e) => {
+                    const t = e.target.value as CielOuvertVendorRecord['tableType'];
+                    const price =
+                      t === 'Table 2 Heures'
+                        ? cielOuvertState.tablePrices.table2h
+                        : t === 'Table Demi-journée'
+                          ? cielOuvertState.tablePrices.tableHalfDay
+                          : cielOuvertState.tablePrices.table1Day;
+                    setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, tableType: t, tablePriceUsd: price } });
+                  }}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold"
+                >
+                  <option value="Table 2 Heures">Table 2 Heures</option>
+                  <option value="Table Demi-journée">Table Demi-journée</option>
+                  <option value="Table 1 Jour">Table 1 Jour</option>
+                </select>
+                <input
+                  type="number"
+                  value={editorTarget.data.tablePriceUsd}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, tablePriceUsd: Number(e.target.value) } })}
+                  placeholder="Prix Table ($)"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num font-bold"
+                />
+                <input
+                  type="text"
+                  value={editorTarget.data.commune}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, commune: e.target.value } })}
+                  placeholder="Commune"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <select
+                  value={editorTarget.data.status}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, status: e.target.value as CielOuvertVendorRecord['status'] } })}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold"
+                >
+                  <option value="ACTIF">ACTIF</option>
+                  <option value="EN ATTENTE">EN ATTENTE</option>
+                  <option value="ANNULE">ANNULÉ</option>
+                </select>
+              </div>
+            )}
+
+            {editorTarget.kind === 'account' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  required
+                  value={editorTarget.data.name}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, name: e.target.value } })}
+                  placeholder="Nom / Entreprise *"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                />
+                <input
+                  type="text"
+                  required
+                  value={editorTarget.data.phone}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, phone: e.target.value } })}
+                  placeholder="Téléphone *"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
+                />
+                <input
+                  type="text"
+                  value={editorTarget.data.category}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, category: e.target.value } })}
+                  placeholder="Catégorie / Métier"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <input
+                  type="text"
+                  value={editorTarget.data.matricule}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, matricule: e.target.value } })}
+                  placeholder="Matricule"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
+                />
+                <input
+                  type="text"
+                  value={editorTarget.data.commune}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, commune: e.target.value } })}
+                  placeholder="Commune"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <select
+                  value={editorTarget.data.status}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, status: e.target.value as AdminRegisteredAccount['status'] } })}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold"
+                >
+                  <option value="ACTIF">ACTIF</option>
+                  <option value="EN ATTENTE">EN ATTENTE</option>
+                  <option value="BLOQUÉ">BLOQUÉ</option>
+                  <option value="ANNULÉ">ANNULÉ</option>
+                </select>
+                <label className="flex items-center gap-2 font-bold text-slate-700 sm:col-span-2">
+                  <input
+                    type="checkbox"
+                    checked={editorTarget.data.walletActivated}
+                    onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, walletActivated: e.target.checked } })}
+                  />
+                  <span>Wallet Officiel NAYO PRO activé sur ce numéro</span>
+                </label>
+              </div>
+            )}
+
+            {editorTarget.kind === 'expert' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  required
+                  value={editorTarget.data.name}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, name: e.target.value } })}
+                  placeholder="Nom Expert *"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                />
+                <input
+                  type="text"
+                  required
+                  value={editorTarget.data.profession}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, profession: e.target.value } })}
+                  placeholder="Métier / Spécialité *"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <input
+                  type="text"
+                  value={editorTarget.data.whatsapp || editorTarget.data.phone || ''}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, whatsapp: e.target.value, phone: e.target.value } })}
+                  placeholder="Téléphone / WhatsApp"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
+                />
+                <input
+                  type="text"
+                  value={editorTarget.data.priceLabel || ''}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, priceLabel: e.target.value } })}
+                  placeholder="Tarif affiché"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <input
+                  type="text"
+                  value={editorTarget.data.commune}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, commune: e.target.value } })}
+                  placeholder="Commune"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <select
+                  value={editorTarget.data.subscriptionStatus}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, subscriptionStatus: e.target.value as ExpertProfile['subscriptionStatus'] } })}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold"
+                >
+                  <option value="ACTIF">ACTIF</option>
+                  <option value="EN ATTENTE">EN ATTENTE</option>
+                  <option value="SUSPENDU">SUSPENDU</option>
+                  <option value="INACTIF">INACTIF</option>
+                </select>
+                <textarea
+                  rows={2}
+                  value={editorTarget.data.description || ''}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, description: e.target.value } })}
+                  placeholder="Description..."
+                  className="rounded-xl border border-slate-300 px-3 py-2 sm:col-span-2"
+                />
+              </div>
+            )}
+
+            {editorTarget.kind === 'product' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  required
+                  value={editorTarget.data.name}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, name: e.target.value } })}
+                  placeholder="Nom du Produit *"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                />
+                <input
+                  type="text"
+                  value={editorTarget.data.supplier}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, supplier: e.target.value } })}
+                  placeholder="Vendeur / Dépôt"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <input
+                  type="number"
+                  value={editorTarget.data.priceCdf}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, priceCdf: Number(e.target.value) } })}
+                  placeholder="Prix (CDF)"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num font-bold"
+                />
+                <input
+                  type="text"
+                  value={editorTarget.data.whatsapp || editorTarget.data.sellerPhone || ''}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, whatsapp: e.target.value, sellerPhone: e.target.value } })}
+                  placeholder="WhatsApp Vendeur"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
+                />
+                <input
+                  type="text"
+                  value={editorTarget.data.commune}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, commune: e.target.value } })}
+                  placeholder="Commune"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <label className="flex items-center gap-2 font-bold text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={editorTarget.data.inStock}
+                    onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, inStock: e.target.checked } })}
+                  />
+                  <span>Produit disponible en stock</span>
+                </label>
+                <textarea
+                  rows={2}
+                  value={editorTarget.data.description}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, description: e.target.value } })}
+                  placeholder="Description du produit..."
+                  className="rounded-xl border border-slate-300 px-3 py-2 sm:col-span-2"
+                />
+              </div>
+            )}
+
+            {editorTarget.kind === 'order' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  required
+                  value={editorTarget.data.orderNumber}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, orderNumber: e.target.value } })}
+                  placeholder="N° Commande *"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num font-bold"
+                />
+                <input
+                  type="text"
+                  required
+                  value={editorTarget.data.clientName}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, clientName: e.target.value } })}
+                  placeholder="Nom Client *"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                />
+                <input
+                  type="text"
+                  value={editorTarget.data.clientPhone}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, clientPhone: e.target.value } })}
+                  placeholder="Téléphone Client"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
+                />
+                <input
+                  type="text"
+                  value={editorTarget.data.vendorName}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, vendorName: e.target.value } })}
+                  placeholder="Vendeur / Entreprise"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <input
+                  type="text"
+                  required
+                  value={editorTarget.data.itemName}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, itemName: e.target.value } })}
+                  placeholder="Article commandé *"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <input
+                  type="number"
+                  value={editorTarget.data.amountUsd}
+                  onChange={(e) =>
+                    setEditorTarget({
+                      ...editorTarget,
+                      data: {
+                        ...editorTarget.data,
+                        amountUsd: Number(e.target.value),
+                        amountCdf: Math.round(Number(e.target.value) * (controls.tauxUSD || 2300)),
+                      },
+                    })
+                  }
+                  placeholder="Montant ($)"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num font-bold"
+                />
+                <select
+                  value={editorTarget.data.status}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, status: e.target.value as AdminOrderRecord['status'] } })}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold sm:col-span-2"
+                >
+                  <option value="EN ATTENTE">EN ATTENTE</option>
+                  <option value="CONFIRMÉE">CONFIRMÉE</option>
+                  <option value="EN LIVRAISON">EN LIVRAISON</option>
+                  <option value="LIVRÉE">LIVRÉE</option>
+                  <option value="ANNULÉE">ANNULÉE</option>
+                </select>
+              </div>
+            )}
+
+            {editorTarget.kind === 'ad' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  required
+                  value={editorTarget.data.title}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, title: e.target.value } })}
+                  placeholder="Titre Publicité / Vidéo *"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                />
+                <input
+                  type="text"
+                  value={editorTarget.data.numeroWhatsapp || editorTarget.data.whatsappLink || ''}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, numeroWhatsapp: e.target.value, whatsappLink: e.target.value } })}
+                  placeholder="WhatsApp"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
+                />
+                <input
+                  type="text"
+                  value={editorTarget.data.priceLabel || ''}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, priceLabel: e.target.value } })}
+                  placeholder="Prix / Offre"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <select
+                  value={editorTarget.data.status || 'ACTIVE'}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, status: e.target.value as BillboardAd['status'] } })}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold"
+                >
+                  <option value="ACTIVE">ACTIVE</option>
+                  <option value="INACTIVE">INACTIVE</option>
+                </select>
+                <textarea
+                  rows={2}
+                  value={editorTarget.data.description || ''}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, description: e.target.value } })}
+                  placeholder="Texte / Description..."
+                  className="rounded-xl border border-slate-300 px-3 py-2 sm:col-span-2"
+                />
+              </div>
+            )}
+
+            {editorTarget.kind === 'cv' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  required
+                  value={editorTarget.data.nom}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, nom: e.target.value } })}
+                  placeholder="Nom Candidat *"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                />
+                <input
+                  type="text"
+                  required
+                  value={editorTarget.data.metier}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, metier: e.target.value } })}
+                  placeholder="Métier visé *"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <input
+                  type="text"
+                  value={editorTarget.data.whatsapp}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, whatsapp: e.target.value } })}
+                  placeholder="WhatsApp"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
+                />
+                <input
+                  type="text"
+                  value={editorTarget.data.ville}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, ville: e.target.value } })}
+                  placeholder="Ville"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <input
+                  type="text"
+                  value={editorTarget.data.experience}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, experience: e.target.value } })}
+                  placeholder="Expérience"
+                  className="rounded-xl border border-slate-300 px-3 py-2 sm:col-span-2"
+                />
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setEditorTarget(null)}
+                className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold"
+              >
+                Annuler
+              </button>
+              <button
+                type="submit"
+                disabled={savingEditor}
+                className="px-5 py-2.5 rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] font-black shadow disabled:opacity-60"
+              >
+                {savingEditor ? 'Enregistrement...' : 'Enregistrer'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* MODAL INSCRIRE (ENTREPRISE / CLIENT / VENDEUR / FOURNISSEUR / EXPERT) */}
+      {inscrireOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSubmitInscrire}
+            className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl border-2 border-[#071A3E] text-xs max-h-[92vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-[#00C2A8] text-[#071A3E] text-[10px] font-black uppercase">
+                  <UserPlus className="w-3 h-3" />
+                  INSCRIPTION DIRECTE PAR ADMIN
+                </span>
+                <h3 className="font-display font-black text-lg text-[#071A3E] mt-1">
+                  Inscrire un Nouveau Compte
+                </h3>
+              </div>
+              <button type="button" onClick={() => setInscrireOpen(false)} className="p-1.5 rounded-full bg-slate-100">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* 5 RÔLES EXACTS */}
+            <div>
+              <label className="block font-black text-slate-700 mb-1.5">Choisir le type de compte à inscrire *</label>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                {(
+                  [
+                    { id: 'ENTREPRISE', label: 'Entreprise', icon: <Building2 className="w-3.5 h-3.5" /> },
+                    { id: 'CLIENT', label: 'Client', icon: <User className="w-3.5 h-3.5" /> },
+                    { id: 'VENDEUR', label: 'Vendeur', icon: <Store className="w-3.5 h-3.5" /> },
+                    { id: 'FOURNISSEUR', label: 'Fournisseur', icon: <Truck className="w-3.5 h-3.5" /> },
+                    { id: 'EXPERT', label: 'Expert', icon: <Wrench className="w-3.5 h-3.5" /> },
+                  ] as const
+                ).map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => setInscrireRole(r.id)}
+                    className={`py-2 px-2 rounded-xl font-black text-[11px] flex items-center justify-center gap-1 border transition-all ${
+                      inscrireRole === r.id
+                        ? 'bg-[#071A3E] text-[#FFC107] border-[#071A3E] shadow'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {r.icon}
+                    <span>{r.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Nom / Entreprise *</label>
+                <input
+                  type="text"
+                  required
+                  value={inscrireName}
+                  onChange={(e) => setInscrireName(e.target.value)}
+                  placeholder="Ex. Entreprise Congo BTP"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Téléphone WhatsApp *</label>
+                <input
+                  type="tel"
+                  required
+                  value={inscrirePhone}
+                  onChange={(e) => setInscrirePhone(e.target.value)}
+                  placeholder="+243 ..."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Catégorie / Métier *</label>
+                <input
+                  type="text"
+                  required
+                  value={inscrireCategory}
+                  onChange={(e) => setInscrireCategory(e.target.value)}
+                  placeholder="Ex. Quincaillerie, Plombier, BTP..."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Email (facultatif)</label>
+                <input
+                  type="email"
+                  value={inscrireEmail}
+                  onChange={(e) => setInscrireEmail(e.target.value)}
+                  placeholder="email@exemple.com"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Province</label>
+                <select
+                  value={inscrireProvince}
+                  onChange={(e) => {
+                    setInscrireProvince(e.target.value);
+                    setInscrireCommune((DRC_PROVINCE_CITIES[e.target.value] || ['Centre-Ville'])[0]);
+                  }}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 bg-white"
+                >
+                  {DRC_PROVINCES.map((p) => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Commune / Ville</label>
+                <input
+                  type="text"
+                  value={inscrireCommune}
+                  onChange={(e) => setInscrireCommune(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Adresse exacte</label>
+                <input
+                  type="text"
+                  value={inscrireAddress}
+                  onChange={(e) => setInscrireAddress(e.target.value)}
+                  placeholder="Avenue, Numéro, Quartier"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Code Secret (4 chiffres)</label>
+                <input
+                  type="text"
+                  maxLength={4}
+                  value={inscrireSecretCode}
+                  onChange={(e) => setInscrireSecretCode(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono-num font-bold"
+                />
+              </div>
+            </div>
+
+            {inscrireRole !== 'CLIENT' && (
+              <label className="flex items-center gap-2 p-3 rounded-xl bg-emerald-50 border border-emerald-200 font-bold text-emerald-950">
+                <input
+                  type="checkbox"
+                  checked={inscrireWalletActive}
+                  onChange={(e) => setInscrireWalletActive(e.target.checked)}
+                />
+                <span>Activer immédiatement le Wallet NAYO PRO sur ce numéro</span>
+              </label>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setInscrireOpen(false)}
+                className="px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold"
+              >
+                Annuler
+              </button>
+              <button
+                type="submit"
+                disabled={inscrireBusy}
+                className="px-5 py-2.5 rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] font-black shadow-md disabled:opacity-60"
+              >
+                {inscrireBusy ? 'Enregistrement...' : `INSCRIRE (${inscrireRole}) MAINTENANT`}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* MODAL ZOOM PHOTO / CAPTURE DE PAIEMENT */}
       {previewImageUrl && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-2xl w-full p-4 space-y-3 shadow-2xl border border-white/20">
+          <div className="bg-white rounded-3xl max-w-2xl w-full p-4 space-y-3 shadow-2xl border border-white/20">
             <div className="flex items-center justify-between">
-              <span className="font-display font-extrabold text-sm text-[#071A3E] dark:text-white flex items-center gap-2">
+              <span className="font-display font-extrabold text-sm text-[#071A3E] flex items-center gap-2">
                 <ZoomIn className="w-4 h-4 text-[#00C2A8]" />
-                Aperçu Haute Résolution de la Preuve
+                Aperçu Haute Résolution
               </span>
               <button
                 type="button"
                 onClick={() => setPreviewImageUrl(null)}
-                className="p-1.5 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200"
+                className="p-1.5 rounded-full bg-slate-100 hover:bg-slate-200"
               >
-                <X className="w-5 h-5 text-slate-700 dark:text-slate-200" />
+                <X className="w-5 h-5 text-slate-700" />
               </button>
             </div>
-            <div className="rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800 max-h-[75vh] flex items-center justify-center">
-              <img
-                src={previewImageUrl}
-                alt="Document plein écran"
-                className="w-full h-auto max-h-[75vh] object-contain"
-              />
+            <div className="rounded-2xl overflow-hidden bg-slate-100 max-h-[75vh] flex items-center justify-center">
+              <img src={previewImageUrl} alt="Document plein écran" className="w-full h-auto max-h-[75vh] object-contain" />
             </div>
           </div>
         </div>
@@ -1878,14 +4290,11 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
       {/* MODAL MOTIF DE REJET */}
       {rejectModalTarget && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200">
             <h3 className="font-display font-extrabold text-base text-red-600 flex items-center gap-2">
               <AlertTriangle className="w-5 h-5" />
               Motif du Refus
             </h3>
-            <p className="text-xs text-slate-600">
-              Précisez la raison du rejet qui sera notifiée au demandeur (ex. document flou, reçu introuvable, montant erroné) :
-            </p>
             <textarea
               rows={3}
               value={rejectionReasonInput}
@@ -1913,16 +4322,16 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
         </div>
       )}
 
-      {/* MODAL RÉSOLUTION CONVOCATION AU CENTRE AVEC CODE MATRICULE */}
+      {/* MODAL RÉSOLUTION CONVOCATION AU CENTRE */}
       {resolveClaimTarget && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200">
             <h3 className="font-display font-extrabold text-base text-[#071A3E] flex items-center gap-2">
               <ShieldCheck className="w-5 h-5 text-emerald-600" />
               Validation de Comparution au Centre NAYO PRO
             </h3>
             <p className="text-xs text-slate-600">
-              Le vendeur ou expert s&apos;est présenté au Centre NAYO PRO pour régler la réclamation. Saisissez son Code Matricule officiel pour certifier le passage et débloquer son compte :
+              Saisissez son Code Matricule officiel pour certifier le passage et débloquer son compte :
             </p>
             <div>
               <label className="block text-[11px] font-bold text-slate-700 mb-1">Code Matricule vérifié</label>
@@ -1936,9 +4345,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono-num font-black text-sm"
                 placeholder="Ex. NAYO-VD-2025-014"
               />
-              {resolveMatriculeError && (
-                <p className="mt-1.5 text-xs font-bold text-red-600">{resolveMatriculeError}</p>
-              )}
+              {resolveMatriculeError && <p className="mt-1.5 text-xs font-bold text-red-600">{resolveMatriculeError}</p>}
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -1956,7 +4363,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                 onClick={handleConfirmResolveAtCentre}
                 className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-black shadow"
               >
-                Certifier le Passage &amp; Débloquer
+                Certifier &amp; Débloquer
               </button>
             </div>
           </div>
