@@ -3,6 +3,7 @@ import { MessageCircle } from 'lucide-react';
 
 interface TawkWindow extends Window {
   Tawk_API?: {
+    start?: (params?: Record<string, unknown>, callback?: () => void) => void;
     showWidget?: () => void;
     hideWidget?: () => void;
     maximize?: () => void;
@@ -11,6 +12,7 @@ interface TawkWindow extends Window {
   };
   __nayoOpenTawkPending?: boolean;
   __nayoTawkMaximized?: boolean;
+  __nayoTawkStarted?: boolean;
 }
 
 export const TawkChatButton: React.FC = () => {
@@ -20,15 +22,6 @@ export const TawkChatButton: React.FC = () => {
   });
 
   useEffect(() => {
-    const win = window as TawkWindow;
-    if (!win.__nayoTawkMaximized && win.Tawk_API?.hideWidget) {
-      try {
-        win.Tawk_API.hideWidget();
-      } catch {
-        // Ignore if widget is not yet initialized
-      }
-    }
-
     const onTawkState = (evt: Event) => {
       const detail = (evt as CustomEvent<{ open?: boolean }>).detail;
       setChatOpen(Boolean(detail?.open));
@@ -37,13 +30,6 @@ export const TawkChatButton: React.FC = () => {
     window.addEventListener('nayo-tawk-state', onTawkState);
     return () => {
       window.removeEventListener('nayo-tawk-state', onTawkState);
-      if (win.Tawk_API?.hideWidget) {
-        try {
-          win.Tawk_API.hideWidget();
-        } catch {
-          // Ignore cleanup errors
-        }
-      }
     };
   }, []);
 
@@ -52,7 +38,12 @@ export const TawkChatButton: React.FC = () => {
   const handleOpenTawk = () => {
     const win = window as TawkWindow;
     const api = win.Tawk_API;
-    if (api && (api.maximize || api.showWidget)) {
+    if (!api) {
+      win.__nayoOpenTawkPending = true;
+      return;
+    }
+
+    const openChat = () => {
       try {
         api.showWidget?.();
         if (api.maximize) {
@@ -64,6 +55,20 @@ export const TawkChatButton: React.FC = () => {
       } catch {
         win.__nayoOpenTawkPending = true;
       }
+    };
+
+    if (!win.__nayoTawkStarted && typeof api.start === 'function') {
+      win.__nayoTawkStarted = true;
+      try {
+        api.start({}, openChat);
+      } catch {
+        win.__nayoOpenTawkPending = true;
+      }
+      return;
+    }
+
+    if (api.maximize || api.showWidget) {
+      openChat();
     } else {
       win.__nayoOpenTawkPending = true;
     }

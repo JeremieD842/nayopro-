@@ -35,8 +35,10 @@
     <!--Start of Tawk.to Script-->
     <script type="text/javascript">
       var Tawk_API = Tawk_API || {}, Tawk_LoadStart = new Date();
+      Tawk_API.autoStart = false;
       window.__nayoOpenTawkPending = false;
       window.__nayoTawkMaximized = false;
+      window.__nayoTawkStarted = false;
       Tawk_API.customStyle = {
         visibility: {
           desktop: {
@@ -49,6 +51,20 @@
             xOffset: 14,
             yOffset: 80
           }
+        }
+      };
+      Tawk_API.onBeforeLoad = function () {
+        if (window.__nayoOpenTawkPending && typeof Tawk_API.start === 'function' && !window.__nayoTawkStarted) {
+          window.__nayoTawkStarted = true;
+          try {
+            Tawk_API.start({}, function () {
+              window.__nayoOpenTawkPending = false;
+              window.__nayoTawkMaximized = true;
+              if (typeof Tawk_API.showWidget === 'function') Tawk_API.showWidget();
+              if (typeof Tawk_API.maximize === 'function') Tawk_API.maximize();
+              window.dispatchEvent(new CustomEvent('nayo-tawk-state', { detail: { open: true } }));
+            });
+          } catch (e) {}
         }
       };
       Tawk_API.onLoad = function () {
