@@ -27,21 +27,21 @@ export const BILLBOARD_TOP_CITY_OPTIONS: string[] = [
   'Kinshasa',
   'Lubumbashi',
   'Goma',
-  'Matadi',
-  'Kolwezi',
-  'Bukavu',
   'Kisangani',
+  'Bukavu',
   'Mbuji-Mayi',
   'Kananga',
+  'Kolwezi',
+  'Likasi',
+  'Matadi',
+  'Bunia',
   'Boma',
   'Bandundu',
   'Kikwit',
   'Mbandaka',
   'Tshikapa',
   'Kindu',
-  'Bunia',
   'Uvira',
-  'Likasi',
   'Moanda',
   'Kalemie',
   'Isiro',
@@ -49,6 +49,11 @@ export const BILLBOARD_TOP_CITY_OPTIONS: string[] = [
   'Zongo',
   'Beni',
   'Butembo',
+  'Brazzaville',
+  'Pointe-Noire',
+  'Dolisie',
+  'Paris (France)',
+  'Bruxelles (Belgique)',
 ];
 
 export function resolveProvinceAndCountryFromCity(
@@ -64,24 +69,53 @@ export function resolveProvinceAndCountryFromCity(
     return { province: 'Kinshasa', pays: country || 'RDC', ville: 'Kinshasa' };
   }
 
-  // Check if input is a known DRC province
+  // Handle combined labels like "Lubumbashi - Ruashi", "Kinshasa - Bandal", "Brazzaville - Poto-Poto"
+  const parts = input.split(' - ').map((s) => s.trim()).filter(Boolean);
+  const baseToken = parts[0] || input;
+  const subToken = parts[1] || '';
+
+  const inferCountry = (resolvedProvince: string) => {
+    if (resolvedProvince === 'Congo-Brazzaville') return 'Congo Brazzaville';
+    if (resolvedProvince === 'International') return 'International';
+    return country || 'RDC';
+  };
+
+  // Check if input or baseToken is a known province/region
   const matchingProvince = DRC_PROVINCES.find(
-    (p) => p.toLowerCase() === input.toLowerCase() || p.toLowerCase().replace(/[^a-z]/g, '') === input.toLowerCase().replace(/[^a-z]/g, '')
+    (p) =>
+      p.toLowerCase() === input.toLowerCase() ||
+      p.toLowerCase() === baseToken.toLowerCase() ||
+      p.toLowerCase().replace(/[^a-z]/g, '') === input.toLowerCase().replace(/[^a-z]/g, '')
   );
   if (matchingProvince) {
-    return { province: matchingProvince, pays: country || 'RDC', ville: matchingProvince };
+    const defaultCity =
+      subToken && subToken.toLowerCase() !== 'rdc'
+        ? subToken
+        : DRC_PROVINCE_CITIES[matchingProvince]?.[0] || matchingProvince;
+    return {
+      province: matchingProvince,
+      pays: inferCountry(matchingProvince),
+      ville: defaultCity,
+    };
   }
 
-  // Check if input is a known city under a province
+  // Check if input or baseToken is a known city/commune under any region
   for (const [pName, cities] of Object.entries(DRC_PROVINCE_CITIES)) {
-    if (cities.some((c) => c.toLowerCase() === input.toLowerCase())) {
-      return { province: pName, pays: country || 'RDC', ville: input };
+    const exactMatch = cities.find(
+      (c) => c.toLowerCase() === input.toLowerCase() || c.toLowerCase() === baseToken.toLowerCase()
+    );
+    if (exactMatch) {
+      return {
+        province: pName,
+        pays: inferCountry(pName),
+        ville: cities.includes(input) ? input : exactMatch,
+      };
     }
   }
 
   return {
     province: prov || input || 'Kinshasa',
-    pays: country || 'RDC',
+    pays: inferCountry(prov || input || 'Kinshasa'),
     ville: input || prov || 'Kinshasa',
   };
 }

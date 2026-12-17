@@ -62,6 +62,7 @@ export interface VacantPost {
   category: StaffRole | 'COMMERCIAL';
   status: 'VIDE' | 'OCCUPE' | 'DESACTIVE';
   assignedAgentName?: string;
+  phone?: string;
 }
 
 const VACANT_POSTS_STORAGE_KEY = 'nayopro_admin_vacant_posts_v1';
@@ -158,8 +159,20 @@ export const AdminStaffAndBossPanel: React.FC<AdminStaffAndBossPanelProps> = ({
   const handleSaveEditPost = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingPost || !editingPost.title.trim()) return;
-    setVacantPosts((prev) => prev.map((p) => (p.id === editingPost.id ? { ...editingPost, title: editingPost.title.trim(), location: (editingPost.location || '').trim() } : p)));
-    showNotice(`Poste « ${editingPost.title.trim()} » modifié.`);
+    setVacantPosts((prev) =>
+      prev.map((p) =>
+        p.id === editingPost.id
+          ? {
+              ...editingPost,
+              title: editingPost.title.trim(),
+              location: (editingPost.location || '').trim(),
+              assignedAgentName: (editingPost.assignedAgentName || '').trim(),
+              phone: (editingPost.phone || '').trim(),
+            }
+          : p
+      )
+    );
+    showNotice(`Poste « ${editingPost.title.trim()} » modifié avec succès.`);
     setEditingPost(null);
   };
 
@@ -296,9 +309,9 @@ export const AdminStaffAndBossPanel: React.FC<AdminStaffAndBossPanelProps> = ({
         )}
 
         {editingPost && isBoss && (
-          <form onSubmit={handleSaveEditPost} className="p-4 rounded-2xl bg-amber-50 border-2 border-[#071A3E] grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-            <div className="sm:col-span-3 flex items-center justify-between">
-              <strong className="text-[#071A3E]">Modifier le Poste : {editingPost.title}</strong>
+          <form onSubmit={handleSaveEditPost} className="p-4 rounded-2xl bg-amber-50 border-2 border-[#071A3E] grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs">
+            <div className="sm:col-span-4 flex items-center justify-between">
+              <strong className="text-[#071A3E]">Modifier le Poste &amp; Agent : {editingPost.title}</strong>
               <button type="button" onClick={() => setEditingPost(null)}><X className="w-4 h-4" /></button>
             </div>
             <input
@@ -320,10 +333,17 @@ export const AdminStaffAndBossPanel: React.FC<AdminStaffAndBossPanelProps> = ({
               type="text"
               value={editingPost.assignedAgentName || ''}
               onChange={(e) => setEditingPost({ ...editingPost, assignedAgentName: e.target.value, status: e.target.value.trim() ? 'OCCUPE' : editingPost.status })}
-              placeholder="Nom de l'agent assigné"
+              placeholder="Nom de l'agent"
               className="rounded-xl border border-slate-300 bg-white px-3 py-2"
             />
-            <div className="sm:col-span-3 flex justify-end gap-2">
+            <input
+              type="text"
+              value={editingPost.phone || ''}
+              onChange={(e) => setEditingPost({ ...editingPost, phone: e.target.value })}
+              placeholder="Téléphone / WhatsApp"
+              className="rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono-num"
+            />
+            <div className="sm:col-span-4 flex justify-end gap-2">
               <button type="button" onClick={() => setEditingPost(null)} className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 font-bold">
                 Annuler
               </button>
@@ -365,9 +385,10 @@ export const AdminStaffAndBossPanel: React.FC<AdminStaffAndBossPanelProps> = ({
                   {post.title}
                 </h4>
                 {post.assignedAgentName && (
-                  <p className="text-xs text-emerald-800 dark:text-emerald-300 font-bold mt-1">
-                    Agent : {post.assignedAgentName}
-                  </p>
+                  <div className="text-xs text-emerald-800 dark:text-emerald-300 font-bold mt-1 space-y-0.5">
+                    <p>Agent : {post.assignedAgentName}</p>
+                    {post.phone && <p className="font-mono-num text-[11px] opacity-90">Tel : {post.phone}</p>}
+                  </div>
                 )}
               </div>
 

@@ -55,11 +55,16 @@ export const DrcLocationFields: React.FC<DrcLocationFieldsProps> = ({
     ? 'block text-[11px] font-semibold text-slate-600 mb-1'
     : 'block text-xs font-semibold text-slate-700 mb-1';
 
+  const 
+    drcProvincesOnly = DRC_PROVINCES.filter(
+      (p) => p !== 'Congo-Brazzaville' && p !== 'International'
+    );
+
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
       <div>
         <label className={labelClass}>
-          {provinceLabel || tx(lang, 'Province (RDC) *', 'Province (RDC) *', 'Province (DRC) *', 'Mkoa (DRC) *')}
+          {provinceLabel || tx(lang, 'Province / Pays *', 'Province / Ekolo *', 'Province / Country *', 'Mkoa / Nchi *')}
         </label>
         <select
           value={province}
@@ -68,14 +73,20 @@ export const DrcLocationFields: React.FC<DrcLocationFieldsProps> = ({
         >
           {includeAllOption && (
             <option value="all">
-              {tx(lang, 'Toutes les 26 Provinces (RDC)', 'Ba Provinces 26 nyonso (RDC)', 'All 26 Provinces (DRC)', 'Mikoa yote 26 (DRC)')}
+              {tx(lang, 'Toutes zones (26 Provinces RDC · Brazza · Monde)', 'Bisika nyonso (RDC 26 · Brazza · Monde)', 'All regions (26 DRC Provinces · Brazza · World)', 'Maeneo yote (Mikoa 26 DRC · Brazza · Dunia)')}
             </option>
           )}
-          {DRC_PROVINCES.map((prov) => (
-            <option key={prov} value={prov}>
-              {prov}
-            </option>
-          ))}
+          <optgroup label={tx(lang, 'RDC — 26 Provinces', 'RDC — Ba Provinces 26', 'DRC — 26 Provinces', 'DRC — Mikoa 26')}>
+            {drcProvincesOnly.map((prov) => (
+              <option key={prov} value={prov}>
+                {prov}
+              </option>
+            ))}
+          </optgroup>
+          <optgroup label={tx(lang, 'Congo-Brazzaville & International', 'Congo-Brazzaville & Mokili', 'Congo-Brazzaville & International', 'Kongo-Brazzaville & Kimataifa')}>
+            <option value="Congo-Brazzaville">Congo-Brazzaville</option>
+            <option value="International">International</option>
+          </optgroup>
         </select>
       </div>
 
@@ -90,7 +101,7 @@ export const DrcLocationFields: React.FC<DrcLocationFieldsProps> = ({
               required
               value={commune === 'all' ? '' : commune}
               onChange={(e) => onChangeCommune(e.target.value)}
-              placeholder={tx(lang, 'Entrez votre ville ou commune', 'Koma engumba to commune na yo', 'Enter your city or commune', 'Weka jiji au wilaya yako')}
+              placeholder={tx(lang, 'Entrez votre pays, ville ou commune', 'Koma ekolo, engumba to commune na yo', 'Enter your country, city or commune', 'Weka nchi, jiji au wilaya yako')}
               className={inputClass}
             />
             <button

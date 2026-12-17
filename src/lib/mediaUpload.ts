@@ -11,14 +11,14 @@ export const MAX_BILLBOARD_PHOTOS = 5;
 
 export const MAX_VIDEO_BYTES = 500 * 1024 * 1024; // 500 Mo
 export const COMPRESS_VIDEO_THRESHOLD_BYTES = 60 * 1024 * 1024; // 60 Mo
-export const MAX_VIDEO_DURATION_SECONDS = 120; // 2 minutes
+export const MAX_VIDEO_DURATION_SECONDS = 300; // 5 minutes
 
 export const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // 10 Mo
 export const MAX_AUDIO_DURATION_SECONDS = 60; // 60 secondes
 
 export const MAX_UPLOAD_RETRIES = 3;
 export const UPLOAD_FAILED_CONNECTION_MESSAGE = 'Échec upload - Vérifie ta connexion - Réessaie';
-export const MEDIA_UPLOAD_LIMIT_BANNER = 'Photo max 50 Mo • Vidéo max 500 Mo • 2 min max';
+export const MEDIA_UPLOAD_LIMIT_BANNER = 'Photo max 50 Mo • Vidéo max 500 Mo • 5 min max';
 export const MEDIA_ADDED_SUCCESS_MESSAGE = 'Média ajouté avec succès';
 export const EXPECTED_STORAGE_BUCKET = 'nayopro-gratuit.firebasestorage.app';
 export const STORAGE_BILLBOARD_FOLDER = 'panneau_publicitaire';
@@ -365,13 +365,13 @@ export function validateVideoFile(
   if (file.size > MAX_VIDEO_BYTES) {
     return {
       ok: false,
-      error: `Vidéo trop lourde, max 2 min / 500 Méga (${(file.size / (1024 * 1024)).toFixed(1)} Mo).`,
+      error: `Vidéo trop lourde, max 5 min / 500 Mo (${(file.size / (1024 * 1024)).toFixed(1)} Mo).`,
     };
   }
   if (typeof durationSeconds === 'number' && durationSeconds > MAX_VIDEO_DURATION_SECONDS) {
     return {
       ok: false,
-      error: `Vidéo trop longue, max 2 min / 500 Méga (${Math.round(durationSeconds)}s).`,
+      error: `Vidéo trop longue, max 5 min / 500 Mo (${Math.round(durationSeconds)}s).`,
     };
   }
   return { ok: true, mimeType: detected.mimeType, ext: detected.ext };
@@ -604,7 +604,7 @@ export async function compressVideoForUpload(
 
     const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
     if (dur > MAX_VIDEO_DURATION_SECONDS) {
-      throw new Error(`Vidéo trop longue (${Math.round(dur)}s, max 2 min).`);
+      throw new Error(`Vidéo trop longue (${Math.round(dur)}s, max 5 min).`);
     }
 
     const captureCapable = video as HTMLVideoElement & {

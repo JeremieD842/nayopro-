@@ -31,23 +31,44 @@ export const KINSHASA_COMMUNE_COORDS: Record<string, GeoPoint> = {
   'Ngiri-Ngiri': { lat: -4.3528, lng: 15.2964 },
   Masina: { lat: -4.3836, lng: 15.3914 },
   Ndjili: { lat: -4.3992, lng: 15.3742 },
+  Kalamu: { lat: -4.3492, lng: 15.3167 },
+  Matonge: { lat: -4.348, lng: 15.3165 },
+  Kimbanseke: { lat: -4.432, lng: 15.401 },
+  Kisenso: { lat: -4.421, lng: 15.343 },
+  Kinshasa: { lat: -4.325, lng: 15.311 },
+  Bumbu: { lat: -4.375, lng: 15.286 },
+  Makala: { lat: -4.386, lng: 15.284 },
+  Maluku: { lat: -4.063, lng: 15.55 },
+  Ngaba: { lat: -4.382, lng: 15.317 },
+  Nsele: { lat: -4.374, lng: 15.442 },
+  Selembao: { lat: -4.378, lng: 15.268 },
 };
 
 export const KINSHASA_NEIGHBORS: Record<string, string[]> = {
-  Gombe: ['Lingwala', 'Barumbu', 'Kintambo', 'Ngaliema', 'Kasa-Vubu'],
-  Lingwala: ['Gombe', 'Barumbu', 'Kasa-Vubu', 'Kintambo', 'Bandal'],
-  Barumbu: ['Gombe', 'Lingwala', 'Limete', 'Kasa-Vubu'],
+  Gombe: ['Lingwala', 'Barumbu', 'Kinshasa', 'Kintambo', 'Ngaliema', 'Kasa-Vubu'],
+  Lingwala: ['Gombe', 'Kinshasa', 'Barumbu', 'Kasa-Vubu', 'Kintambo', 'Bandal'],
+  Kinshasa: ['Gombe', 'Barumbu', 'Lingwala', 'Kasa-Vubu', 'Kalamu'],
+  Barumbu: ['Gombe', 'Kinshasa', 'Lingwala', 'Limete', 'Kasa-Vubu'],
   Kintambo: ['Gombe', 'Ngaliema', 'Bandal', 'Lingwala'],
-  Ngaliema: ['Kintambo', 'Bandal', 'Mont Ngafula', 'Gombe'],
-  Bandal: ['Kintambo', 'Ngaliema', 'Lingwala', 'Kasa-Vubu', 'Ngiri-Ngiri'],
-  'Kasa-Vubu': ['Lingwala', 'Bandal', 'Ngiri-Ngiri', 'Limete', 'Barumbu'],
-  'Ngiri-Ngiri': ['Bandal', 'Kasa-Vubu', 'Limete', 'Lemba'],
-  Limete: ['Barumbu', 'Kasa-Vubu', 'Matete', 'Lemba', 'Masina'],
-  Lemba: ['Limete', 'Matete', 'Ngiri-Ngiri', 'Mont Ngafula', 'Ndjili'],
-  Matete: ['Limete', 'Lemba', 'Ndjili', 'Masina'],
-  'Mont Ngafula': ['Ngaliema', 'Lemba'],
-  Masina: ['Limete', 'Matete', 'Ndjili'],
-  Ndjili: ['Matete', 'Lemba', 'Masina'],
+  Ngaliema: ['Kintambo', 'Bandal', 'Selembao', 'Mont Ngafula', 'Gombe'],
+  Bandal: ['Kintambo', 'Ngaliema', 'Lingwala', 'Kasa-Vubu', 'Ngiri-Ngiri', 'Bumbu'],
+  'Kasa-Vubu': ['Lingwala', 'Kinshasa', 'Bandal', 'Kalamu', 'Ngiri-Ngiri', 'Limete'],
+  Kalamu: ['Kasa-Vubu', 'Limete', 'Ngiri-Ngiri', 'Makala', 'Ngaba'],
+  'Ngiri-Ngiri': ['Bandal', 'Kasa-Vubu', 'Kalamu', 'Bumbu', 'Makala', 'Ngaba'],
+  Bumbu: ['Bandal', 'Ngiri-Ngiri', 'Selembao', 'Makala'],
+  Selembao: ['Ngaliema', 'Bumbu', 'Makala', 'Mont Ngafula'],
+  Makala: ['Ngiri-Ngiri', 'Kalamu', 'Ngaba', 'Bumbu', 'Selembao', 'Lemba'],
+  Ngaba: ['Kalamu', 'Makala', 'Lemba', 'Limete', 'Matete'],
+  Limete: ['Barumbu', 'Kasa-Vubu', 'Kalamu', 'Matete', 'Lemba', 'Masina'],
+  Lemba: ['Limete', 'Ngaba', 'Makala', 'Matete', 'Kisenso', 'Mont Ngafula', 'Ndjili'],
+  Matete: ['Limete', 'Lemba', 'Ngaba', 'Kisenso', 'Ndjili', 'Masina'],
+  Kisenso: ['Matete', 'Lemba', 'Ndjili', 'Mont Ngafula'],
+  'Mont Ngafula': ['Ngaliema', 'Selembao', 'Lemba', 'Kisenso'],
+  Masina: ['Limete', 'Matete', 'Ndjili', 'Kimbanseke', 'Nsele'],
+  Ndjili: ['Matete', 'Lemba', 'Kisenso', 'Masina', 'Kimbanseke'],
+  Kimbanseke: ['Masina', 'Ndjili', 'Nsele'],
+  Nsele: ['Masina', 'Kimbanseke', 'Maluku'],
+  Maluku: ['Nsele'],
 };
 
 export function getNeighboringCommunes(commune: string, province?: string): string[] {
@@ -93,6 +114,8 @@ export const DRC_PROVINCE_COORDS: Record<string, GeoPoint> = {
   'Haut-Katanga': { lat: -11.6609, lng: 27.4794 },
   Lualaba: { lat: -10.7148, lng: 25.4667 },
   Tanganyika: { lat: -5.9475, lng: 29.1947 },
+  'Congo-Brazzaville': { lat: -4.2634, lng: 15.2429 },
+  International: { lat: 48.8566, lng: 2.3522 },
 };
 
 export const DRC_CITY_COORDS: Record<string, GeoPoint> = {
@@ -102,11 +125,14 @@ export const DRC_CITY_COORDS: Record<string, GeoPoint> = {
   Moanda: { lat: -5.934, lng: 12.349 },
   'Mbanza-Ngungu': { lat: -5.2584, lng: 14.8584 },
   Kisantu: { lat: -5.134, lng: 15.095 },
+  Inkisi: { lat: -5.133, lng: 15.066 },
+  Kasangulu: { lat: -4.583, lng: 15.166 },
   Kenge: { lat: -4.8333, lng: 17.0333 },
   Bandundu: { lat: -3.3169, lng: 17.3806 },
   Kikwit: { lat: -5.041, lng: 18.8162 },
   Inongo: { lat: -1.95, lng: 18.2667 },
   Tshikapa: { lat: -6.4167, lng: 20.8 },
+  Ilebo: { lat: -4.331, lng: 20.586 },
   Kananga: { lat: -5.8962, lng: 22.4166 },
   'Mbuji-Mayi': { lat: -6.136, lng: 23.5898 },
   Kabinda: { lat: -6.1379, lng: 24.4818 },
@@ -116,11 +142,18 @@ export const DRC_CITY_COORDS: Record<string, GeoPoint> = {
   Kindu: { lat: -2.9437, lng: 25.9224 },
   Bukavu: { lat: -2.5083, lng: 28.8608 },
   Uvira: { lat: -3.3953, lng: 29.1378 },
+  Baraka: { lat: -4.104, lng: 29.094 },
+  Kamituga: { lat: -3.059, lng: 28.181 },
   Goma: { lat: -1.6771, lng: 29.2285 },
   Beni: { lat: 0.4911, lng: 29.4731 },
   Butembo: { lat: 0.1416, lng: 29.2912 },
+  Rutshuru: { lat: -1.183, lng: 29.449 },
   Bunia: { lat: 1.5644, lng: 30.2522 },
+  Aru: { lat: 2.866, lng: 30.85 },
+  Mahagi: { lat: 2.297, lng: 30.985 },
   Isiro: { lat: 2.7739, lng: 27.616 },
+  Watsa: { lat: 3.037, lng: 29.535 },
+  Durba: { lat: 3.128, lng: 29.566 },
   Buta: { lat: 2.7858, lng: 24.73 },
   Kisangani: { lat: 0.5153, lng: 25.191 },
   Boende: { lat: -0.2816, lng: 20.8805 },
@@ -129,11 +162,48 @@ export const DRC_CITY_COORDS: Record<string, GeoPoint> = {
   Bumba: { lat: 2.1877, lng: 22.4683 },
   Gbadolite: { lat: 4.279, lng: 21.0028 },
   Gemena: { lat: 3.2565, lng: 19.7723 },
+  Zongo: { lat: 4.348, lng: 18.601 },
   Kamina: { lat: -8.7386, lng: 24.9906 },
   Lubumbashi: { lat: -11.6609, lng: 27.4794 },
   Likasi: { lat: -10.983, lng: 26.733 },
+  Kipushi: { lat: -11.761, lng: 27.251 },
+  Kasumbalesa: { lat: -12.266, lng: 27.801 },
+  Kambove: { lat: -10.876, lng: 26.597 },
   Kolwezi: { lat: -10.7148, lng: 25.4667 },
+  Fungurume: { lat: -10.619, lng: 26.306 },
   Kalemie: { lat: -5.9475, lng: 29.1947 },
+  Kongolo: { lat: -5.385, lng: 27.001 },
+  Moba: { lat: -7.041, lng: 29.768 },
+  Brazzaville: { lat: -4.2634, lng: 15.2429 },
+  Kintélé: { lat: -4.148, lng: 15.324 },
+  'Pointe-Noire': { lat: -4.7761, lng: 11.8635 },
+  Dolisie: { lat: -4.1983, lng: 12.6666 },
+  Nkayi: { lat: -4.1819, lng: 13.2844 },
+  Ouesso: { lat: 1.6136, lng: 16.0517 },
+  Owando: { lat: -0.4819, lng: 15.8999 },
+  Oyo: { lat: -1.1603, lng: 15.97 },
+  Sibiti: { lat: -3.6819, lng: 13.3499 },
+  'Paris (France)': { lat: 48.8566, lng: 2.3522 },
+  'Lyon (France)': { lat: 45.764, lng: 4.8357 },
+  'Marseille (France)': { lat: 43.2965, lng: 5.3698 },
+  'Bruxelles (Belgique)': { lat: 50.8503, lng: 4.3517 },
+  'Montréal (Canada)': { lat: 45.5017, lng: -73.5673 },
+  'Washington / New York (USA)': { lat: 40.7128, lng: -74.006 },
+  'Londres (Royaume-Uni)': { lat: 51.5072, lng: -0.1276 },
+  'Genève (Suisse)': { lat: 46.2044, lng: 6.1432 },
+  'Luanda (Angola)': { lat: -8.839, lng: 13.2894 },
+  'Douala (Cameroun)': { lat: 4.0511, lng: 9.7679 },
+  'Yaoundé (Cameroun)': { lat: 3.848, lng: 11.5021 },
+  'Libreville (Gabon)': { lat: 0.4162, lng: 9.4673 },
+  "Abidjan (Côte d'Ivoire)": { lat: 5.3599, lng: -4.0083 },
+  'Dakar (Sénégal)': { lat: 14.7167, lng: -17.4677 },
+  'Kigali (Rwanda)': { lat: -1.9441, lng: 30.0619 },
+  'Bujumbura (Burundi)': { lat: -3.3614, lng: 29.3599 },
+  'Kampala (Ouganda)': { lat: 0.3476, lng: 32.5825 },
+  'Nairobi (Kenya)': { lat: -1.2921, lng: 36.8219 },
+  'Lusaka (Zambie)': { lat: -15.3875, lng: 28.3228 },
+  'Johannesburg (Afrique du Sud)': { lat: -26.2041, lng: 28.0473 },
+  'Dubaï (Émirats Arabes Unis)': { lat: 25.2048, lng: 55.2708 },
 };
 
 export function normalizeKinshasaPhone(raw: string): string {
@@ -141,13 +211,23 @@ export function normalizeKinshasaPhone(raw: string): string {
   if (!digits) return '';
   if (digits.startsWith('00243')) return `243${digits.slice(5)}`;
   if (digits.startsWith('243')) return digits;
+  if (digits.startsWith('00242')) return `242${digits.slice(5)}`;
+  if (digits.startsWith('242')) return digits;
   if (digits.startsWith('0') && digits.length >= 9) return `243${digits.slice(1)}`;
   if (digits.length === 9 && (digits.startsWith('8') || digits.startsWith('9'))) return `243${digits}`;
   return digits;
 }
 
 export function getCommuneCoords(commune?: string, province?: string): GeoPoint {
-  if (typeof commune === 'string' && DRC_CITY_COORDS[commune]) return DRC_CITY_COORDS[commune];
+  if (typeof commune === 'string' && commune.trim()) {
+    const c = commune.trim();
+    if (DRC_CITY_COORDS[c]) return DRC_CITY_COORDS[c];
+    const prefix = c.split(' - ')[0].trim();
+    if (prefix && DRC_CITY_COORDS[prefix]) return DRC_CITY_COORDS[prefix];
+    const lowerC = c.toLowerCase();
+    const matchedKey = Object.keys(DRC_CITY_COORDS).find((k) => k.toLowerCase() === lowerC);
+    if (matchedKey) return DRC_CITY_COORDS[matchedKey];
+  }
   if (typeof province === 'string' && DRC_PROVINCE_COORDS[province]) return DRC_PROVINCE_COORDS[province];
   return KINSHASA_CENTER;
 }
