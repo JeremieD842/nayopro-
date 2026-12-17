@@ -3,7 +3,7 @@ import { Smartphone, Wallet, CreditCard } from 'lucide-react';
 
 export const ORANGE_MONEY_LOGO_PATH = '/assets/aistudio/IMG_539d528e-d1a4-4c89-998f-0a86d47512aa_a0e1595c.png';
 export const MPESA_LOGO_PATH = '/assets/aistudio/IMG_fd09ada4-7b1a-4f4c-8ef5-400716a7bbb8_8ded92c5.png';
-export const AIRTEL_MONEY_LOGO_PATH = '/assets/aistudio/IMG_8275341f-9c27-4565-b748-be219c963ad7_3be365df.png';
+export const AIRTEL_MONEY_LOGO_PATH = '/assets/aistudio/IMG_049e2729-3b37-4ddb-a20a-c4750b7f7bbe_99394369.png';
 export const CASH_WALLET_LOGO_PATH = '/assets/aistudio/IMG-20261216-WA8171_586909a3.jpg';
 
 interface PaymentLogoProps {
@@ -40,7 +40,7 @@ export const PaymentLogo: React.FC<PaymentLogoProps> = ({ operator, className = 
       <img
         src={AIRTEL_MONEY_LOGO_PATH}
         alt="Airtel Money"
-        className={`${sizeClasses} ${className} object-contain rounded-md bg-white p-0.5 border border-yellow-300 shrink-0`}
+        className={`${sizeClasses} ${className} object-contain rounded-md bg-white p-0.5 border border-red-200 shrink-0`}
       />
     );
   }

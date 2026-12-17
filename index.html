@@ -31,6 +31,68 @@
   <body class="bg-[#F5F7FB] dark:bg-slate-950 text-slate-900 dark:text-slate-100 antialiased selection:bg-[#00C2A8]/20 selection:text-[#0A2A5E] transition-colors duration-200">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+
+    <!--Start of Tawk.to Script-->
+    <script type="text/javascript">
+      var Tawk_API = Tawk_API || {}, Tawk_LoadStart = new Date();
+      window.__nayoOpenTawkPending = false;
+      window.__nayoTawkMaximized = false;
+      Tawk_API.customStyle = {
+        visibility: {
+          desktop: {
+            position: 'br',
+            xOffset: 16,
+            yOffset: 80
+          },
+          mobile: {
+            position: 'br',
+            xOffset: 14,
+            yOffset: 80
+          }
+        }
+      };
+      Tawk_API.onLoad = function () {
+        try {
+          if (window.__nayoOpenTawkPending) {
+            window.__nayoOpenTawkPending = false;
+            window.__nayoTawkMaximized = true;
+            if (typeof Tawk_API.showWidget === 'function') Tawk_API.showWidget();
+            if (typeof Tawk_API.maximize === 'function') Tawk_API.maximize();
+          } else {
+            window.__nayoTawkMaximized = false;
+            if (typeof Tawk_API.hideWidget === 'function') Tawk_API.hideWidget();
+          }
+          window.dispatchEvent(new CustomEvent('nayo-tawk-state', { detail: { open: window.__nayoTawkMaximized } }));
+        } catch (e) {}
+      };
+      Tawk_API.onChatMaximized = function () {
+        window.__nayoTawkMaximized = true;
+        window.dispatchEvent(new CustomEvent('nayo-tawk-state', { detail: { open: true } }));
+      };
+      Tawk_API.onChatMinimized = function () {
+        window.__nayoTawkMaximized = false;
+        try {
+          if (typeof Tawk_API.hideWidget === 'function') Tawk_API.hideWidget();
+        } catch (e) {}
+        window.dispatchEvent(new CustomEvent('nayo-tawk-state', { detail: { open: false } }));
+      };
+      Tawk_API.onChatHidden = function () {
+        window.__nayoTawkMaximized = false;
+        try {
+          if (typeof Tawk_API.hideWidget === 'function') Tawk_API.hideWidget();
+        } catch (e) {}
+        window.dispatchEvent(new CustomEvent('nayo-tawk-state', { detail: { open: false } }));
+      };
+      (function(){
+        var s1 = document.createElement("script"), s0 = document.getElementsByTagName("script")[0];
+        s1.async = true;
+        s1.src = 'https://embed.tawk.to/6b22adbadb7be743c86967f3/1k9vnd8g2';
+        s1.charset = 'UTF-8';
+        s1.setAttribute('crossorigin','*');
+        s0.parentNode.insertBefore(s1,s0);
+      })();
+    </script>
+    <!--End of Tawk.to Script-->
   </body>
 </html>
 

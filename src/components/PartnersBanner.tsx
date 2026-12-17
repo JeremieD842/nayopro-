@@ -128,9 +128,9 @@ export const PartnersBanner: React.FC<PartnersBannerProps> = ({ partners, seamle
                       />
                     </div>
                   ) : partner.name.toLowerCase().includes('airtel') || partner.logoKey === 'airtel' ? (
-                    <div className="w-8 h-8 rounded-lg bg-white border border-yellow-300 p-0.5 flex items-center justify-center shrink-0 overflow-hidden">
+                    <div className="w-8 h-8 rounded-lg bg-white border border-red-200 p-0.5 flex items-center justify-center shrink-0 overflow-hidden">
                       <img
-                        src="/assets/aistudio/IMG_8275341f-9c27-4565-b748-be219c963ad7_3be365df.png"
+                        src="/assets/aistudio/IMG_049e2729-3b37-4ddb-a20a-c4750b7f7bbe_99394369.png"
                         alt="Airtel Money"
                         className="w-full h-full object-contain"
                       />

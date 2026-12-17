@@ -799,6 +799,7 @@ export const api = {
 
   queryAssistant: (payload: {
     message: string;
+    lang?: 'fr' | 'ln' | 'sw' | 'en';
     province?: string;
     commune?: string;
     savePendingDemand?: boolean;

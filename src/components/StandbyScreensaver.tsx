@@ -915,9 +915,9 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
                         />
                       ) : partner.name.toLowerCase().includes('airtel') || partner.logoKey === 'airtel' ? (
                         <img
-                          src="/assets/aistudio/IMG_8275341f-9c27-4565-b748-be219c963ad7_3be365df.png"
+                          src="/assets/aistudio/IMG_049e2729-3b37-4ddb-a20a-c4750b7f7bbe_99394369.png"
                           alt="Airtel Money"
-                          className="w-14 h-14 rounded-xl object-contain bg-white p-1 shrink-0 border border-yellow-300"
+                          className="w-14 h-14 rounded-xl object-contain bg-white p-1 shrink-0 border border-red-200"
                         />
                       ) : partner.name.toLowerCase().includes('orange') || partner.logoKey === 'orange' ? (
                         <img

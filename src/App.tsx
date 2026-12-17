@@ -23,7 +23,7 @@ import { CielOuvertMarketView } from './components/CielOuvertMarketView.tsx';
 import { HomeView } from './components/HomeView.tsx';
 import { JobsView } from './components/JobsView.tsx';
 import { MarketView } from './components/MarketView.tsx';
-import { NayoAssistantWidget } from './components/NayoAssistantWidget.tsx';
+import { TawkChatButton } from './components/TawkChatButton.tsx';
 import { NayoWalletDebtModule } from './components/NayoWalletDebtModule.tsx';
 import { AdminBottomBar, BottomNav, Footer, TopBar, type MainTab } from './components/NavigationShell.tsx';
 import { OrdersView } from './components/OrdersView.tsx';
@@ -2420,13 +2420,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       {!isLocked && <BottomNav activeTab={activeTab} onNavigate={navigateTo} />}
 
       {!isLocked && currentUser?.role !== 'ADMIN' && !isSecretAdminRoute && (
-        <NayoAssistantWidget
-          currentUser={currentUser}
-          userProvince={referenceProvince}
-          userCommune={referenceCommune}
-          onSelectProvider={handleSelectExpert}
-          onNavigateJobs={() => navigateTo('jobs')}
-        />
+        <TawkChatButton />
       )}
 
       {sharedModals}

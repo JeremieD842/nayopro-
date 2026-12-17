@@ -50,7 +50,7 @@ export const PaymentLogoSvg: React.FC<{ operator: PaymentOperator | string; clas
       <img
         src={AIRTEL_MONEY_LOGO_PATH}
         alt="Airtel Money"
-        className={`${className} object-contain rounded bg-white p-0.5 border border-yellow-300 shrink-0`}
+        className={`${className} object-contain rounded bg-white p-0.5 border border-red-200 shrink-0`}
       />
     );
   }
