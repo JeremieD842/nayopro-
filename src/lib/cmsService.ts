@@ -306,20 +306,20 @@ export async function uploadCmsPublicFile(
     throw new Error(safeCheck.reason || 'Format de fichier non autorisé pour le CMS public.');
   }
   const mime = inferMimeType(file);
-  if (mime.startsWith('image/') && file.size > 30 * 1024 * 1024) {
-    throw new Error('Image trop volumineuse (max 30 Mo).');
+  if (mime.startsWith('image/') && file.size > 50 * 1024 * 1024) {
+    throw new Error('Image trop volumineuse (max 50 Mo).');
   }
-  if (mime.startsWith('video/') && file.size > 150 * 1024 * 1024) {
-    throw new Error('Vidéo trop volumineuse (max 150 Mo).');
+  if (mime.startsWith('video/') && file.size > 500 * 1024 * 1024) {
+    throw new Error('Vidéo trop volumineuse (max 500 Mo).');
   }
   if (mime.startsWith('audio/') && file.size > 10 * 1024 * 1024) {
     throw new Error('Audio trop volumineux (max 10 Mo).');
   }
-  if (mime === 'application/pdf' && file.size > 30 * 1024 * 1024) {
-    throw new Error('PDF public trop volumineux (max 30 Mo).');
+  if (mime === 'application/pdf' && file.size > 50 * 1024 * 1024) {
+    throw new Error('PDF public trop volumineux (max 50 Mo).');
   }
-  if (file.size <= 0 || file.size > 150 * 1024 * 1024) {
-    throw new Error('Taille de fichier invalide (1 octet à 150 Mo max).');
+  if (file.size <= 0 || file.size > 500 * 1024 * 1024) {
+    throw new Error('Taille de fichier invalide (1 octet à 500 Mo max).');
   }
 
   const cleanId = contentId.replace(/[^a-zA-Z0-9_-]/g, '') || buildSafeCmsId('cms');
@@ -607,11 +607,11 @@ export async function uploadAdminPrivateFile(
     throw new Error(safeCheck.reason || 'Format non autorisé dans le coffre privé.');
   }
   const mimeType = inferMimeType(file);
-  if (file.size <= 0 || file.size > 100 * 1024 * 1024) {
-    throw new Error('Fichier confidentiel limité entre 1 octet et 100 Mo.');
+  if (file.size <= 0 || file.size > 500 * 1024 * 1024) {
+    throw new Error('Fichier confidentiel limité entre 1 octet et 500 Mo.');
   }
-  if (mimeType.startsWith('image/') && file.size > 30 * 1024 * 1024) {
-    throw new Error('Image confidentielle limitée à 30 Mo.');
+  if (mimeType.startsWith('image/') && file.size > 50 * 1024 * 1024) {
+    throw new Error('Image confidentielle limitée à 50 Mo.');
   }
 
   const cleanId = docId.replace(/[^a-zA-Z0-9_-]/g, '') || buildSafeCmsId('vault');

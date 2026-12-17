@@ -76,7 +76,9 @@ import {
   ClassifiedUploadError,
   classifyStorageUploadError,
   appendCacheBuster,
+  COMPRESS_VIDEO_THRESHOLD_BYTES,
   compressPhotoForBillboard,
+  compressVideoForUpload,
   computeAdExpirationIso,
   DEFAULT_NAYO_AD_IMAGE,
   detectMediaKindAndMime,
@@ -88,6 +90,7 @@ import {
   STORAGE_BILLBOARD_FOLDER,
   UploadCancelledError,
   validateAudioFile,
+  validatePhotoFile,
   validateVideoFile,
 } from './mediaUpload.ts';
 
@@ -503,8 +506,13 @@ export async function uploadBillboardMediaToStorage(
 
   let fileToUpload = file;
   let contentType = detected.mimeType;
+  let uploadOpts: UploadBillboardMediaOptions = opts;
 
   if (detected.kind === 'PHOTO') {
+    const pCheck = validatePhotoFile(file);
+    if (!pCheck.ok) {
+      throw new Error(pCheck.error);
+    }
     fileToUpload = await compressPhotoForBillboard(file);
     contentType = fileToUpload.type || detected.mimeType;
   } else if (detected.kind === 'AUDIO') {
@@ -519,6 +527,30 @@ export async function uploadBillboardMediaToStorage(
       throw new Error(check.error);
     }
     contentType = check.mimeType;
+    if (file.size >= COMPRESS_VIDEO_THRESHOLD_BYTES) {
+      opts.onStatusNotice?.(`Optimisation HD automatique de « ${file.name} »...`);
+      opts.onProgress?.(2);
+      const compressedRes = await compressVideoForUpload(file, {
+        signal: opts.signal,
+        onProgress: (pct) => {
+          const scaled = Math.min(25, Math.max(1, Math.round((pct / 100) * 25)));
+          opts.onProgress?.(scaled);
+        },
+      });
+      fileToUpload = compressedRes.file;
+      if (compressedRes.wasCompressed) {
+        opts.onStatusNotice?.(
+          `Vidéo optimisée (${(compressedRes.originalBytes / (1024 * 1024)).toFixed(1)} Mo → ${(compressedRes.finalBytes / (1024 * 1024)).toFixed(1)} Mo), envoi en cours...`
+        );
+      }
+      contentType = fileToUpload.type || check.mimeType;
+      uploadOpts = {
+        ...opts,
+        onProgress: opts.onProgress
+          ? (pct) => opts.onProgress?.(25 + Math.round((Math.max(0, Math.min(100, pct)) / 100) * 75))
+          : undefined,
+      };
+    }
   }
 
   if (opts.signal?.aborted) {
@@ -547,7 +579,7 @@ export async function uploadBillboardMediaToStorage(
         fileToUpload,
         detected.kind,
         contentType,
-        opts
+        uploadOpts
       );
       const validatedUrl = isHttpsStorageUrl(starterUrl);
       if (!validatedUrl) {
@@ -566,7 +598,7 @@ export async function uploadBillboardMediaToStorage(
   const configuredBucket = String(firebaseStorage.app.options.storageBucket || '').trim();
   if (configuredBucket !== EXPECTED_STORAGE_BUCKET) {
     if (getAuthToken()) {
-      const starterUrl = await uploadViaStarterServerFallback(fileToUpload, detected.kind, contentType, opts);
+      const starterUrl = await uploadViaStarterServerFallback(fileToUpload, detected.kind, contentType, uploadOpts);
       const validatedUrl = isHttpsStorageUrl(starterUrl);
       if (validatedUrl) return validatedUrl;
     }
@@ -591,9 +623,9 @@ export async function uploadBillboardMediaToStorage(
           cacheControl: 'public,max-age=86400',
         }),
       resolveUrl: (snapshot) => getDownloadURL(snapshot.ref),
-      onProgress: opts.onProgress,
-      onRetryAttempt: opts.onRetryAttempt,
-      signal: opts.signal,
+      onProgress: uploadOpts.onProgress,
+      onRetryAttempt: uploadOpts.onRetryAttempt,
+      signal: uploadOpts.signal,
       bucketName: EXPECTED_STORAGE_BUCKET,
       folderName: STORAGE_BILLBOARD_FOLDER,
     });
@@ -623,7 +655,7 @@ export async function uploadBillboardMediaToStorage(
         fileToUpload,
         detected.kind,
         contentType,
-        opts
+        uploadOpts
       );
       const validatedUrl = isHttpsStorageUrl(starterUrl);
       if (!validatedUrl) {
@@ -638,6 +670,114 @@ export async function uploadBillboardMediaToStorage(
     }
     throw classified;
   }
+}
+
+export async function uploadUserMediaToStorage(
+  file: File,
+  progressOrOptions?: ((pct: number) => void) | UploadBillboardMediaOptions
+): Promise<string> {
+  const opts: UploadBillboardMediaOptions =
+    typeof progressOrOptions === 'function'
+      ? { onProgress: progressOrOptions }
+      : progressOrOptions || {};
+
+  const detected = detectMediaKindAndMime(file);
+  if (!detected) {
+    throw new Error(
+      `Format refusé pour « ${file.name} ». Photo : JPG, PNG, WEBP · Vidéo : MP4, MOV, WEBM · Audio : MP3, WAV, OGG, WEBM.`
+    );
+  }
+
+  let fileToUpload = file;
+  let contentType = detected.mimeType;
+  let uploadOpts: UploadBillboardMediaOptions = opts;
+
+  if (detected.kind === 'PHOTO') {
+    const check = validatePhotoFile(file);
+    if (!check.ok) throw new Error(check.error);
+    opts.onProgress?.(10);
+    fileToUpload = await compressPhotoForBillboard(file);
+    contentType = fileToUpload.type || detected.mimeType;
+    if (!getAuthToken()) {
+      const inlineDataUrl = await fileToCompressedBannerUrl(fileToUpload, 240_000);
+      if (inlineDataUrl) {
+        opts.onProgress?.(100);
+        return inlineDataUrl;
+      }
+    }
+  } else if (detected.kind === 'AUDIO') {
+    const check = validateAudioFile(file);
+    if (!check.ok) throw new Error(check.error);
+    contentType = check.mimeType;
+  } else {
+    const check = validateVideoFile(file);
+    if (!check.ok) throw new Error(check.error);
+    contentType = check.mimeType;
+    if (file.size >= COMPRESS_VIDEO_THRESHOLD_BYTES) {
+      opts.onStatusNotice?.(`Compression HD automatique de « ${file.name} »...`);
+      opts.onProgress?.(2);
+      const compressedRes = await compressVideoForUpload(file, {
+        signal: opts.signal,
+        onProgress: (pct) => {
+          const scaled = Math.min(25, Math.max(1, Math.round((pct / 100) * 25)));
+          opts.onProgress?.(scaled);
+        },
+      });
+      fileToUpload = compressedRes.file;
+      if (compressedRes.wasCompressed) {
+        opts.onStatusNotice?.(
+          `Vidéo optimisée (${(compressedRes.originalBytes / (1024 * 1024)).toFixed(1)} Mo → ${(compressedRes.finalBytes / (1024 * 1024)).toFixed(1)} Mo), envoi en cours...`
+        );
+      }
+      contentType = fileToUpload.type || check.mimeType;
+      uploadOpts = {
+        ...opts,
+        onProgress: opts.onProgress
+          ? (pct) => opts.onProgress?.(25 + Math.round((Math.max(0, Math.min(100, pct)) / 100) * 75))
+          : undefined,
+      };
+    }
+  }
+
+  if (opts.signal?.aborted) {
+    throw new UploadCancelledError();
+  }
+
+  if (!getAuthToken()) {
+    throw new ClassifiedUploadError({
+      category: 'AUTH',
+      message: 'Connectez-vous à votre compte NAYO PRO avant de publier un média.',
+      isRetriable: false,
+      shouldFallbackToStarter: false,
+    });
+  }
+
+  opts.onStatusNotice?.(`Envoi sécurisé (${fileToUpload.name})...`);
+  const uploadedUrl = await runResumableChunkedHttpUpload({
+    file: fileToUpload,
+    fileName: fileToUpload.name,
+    mimeType: contentType,
+    kind: detected.kind,
+    initUpload: (meta) => api.initUserMediaUpload(meta),
+    sendChunk: (chunkParams) => api.sendUserMediaChunk(chunkParams).then(() => undefined),
+    completeUpload: (uploadId) => api.completeUserMediaUpload(uploadId),
+    abortUpload: (uploadId) => api.abortUserMediaUpload(uploadId).then(() => undefined),
+    onProgress: uploadOpts.onProgress,
+    onRetryAttempt: uploadOpts.onRetryAttempt,
+    signal: uploadOpts.signal,
+  });
+
+  const validated = isHttpsStorageUrl(uploadedUrl);
+  if (!validated) {
+    throw new ClassifiedUploadError({
+      category: 'BUCKET',
+      message: `Envoi média impossible (${uploadedUrl || 'vide'}).`,
+      isRetriable: false,
+      shouldFallbackToStarter: false,
+    });
+  }
+  opts.onProgress?.(100);
+  return validated;
 }
 
 interface StoredMediaItemMeta {
@@ -2525,12 +2665,14 @@ export async function publishProductDirectOnline(input: {
   vendeur: string;
   whatsapp: string;
   photoUrl?: string;
+  videoUrl?: string;
   category?: string;
   unit?: string;
   ville?: string;
 }): Promise<MaterialItem> {
   const safeId = toValidId(`prod_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, 'prod');
   const safePhoto = await shrinkImageDataUrlIfNeeded(input.photoUrl, 440_000);
+  const safeVideo = isUsableMediaUrl(input.videoUrl) || '';
   const cleanWhatsapp = (input.whatsapp || '').replace(/\s+/g, '').slice(0, 60);
   const cleanPrice = typeof input.prixCdf === 'number' && Number.isFinite(input.prixCdf) && input.prixCdf >= 0 ? Math.round(input.prixCdf) : 0;
   const cleanVille = (input.ville || 'Kinshasa').trim().slice(0, 80) || 'Kinshasa';
@@ -2546,6 +2688,7 @@ export async function publishProductDirectOnline(input: {
     whatsapp: cleanWhatsapp,
     photoUrl: safePhoto,
     photoDataUrl: safePhoto,
+    ...(safeVideo ? { videoUrl: safeVideo, videoDataUrl: safeVideo } : {}),
     province: cleanVille,
     commune: cleanVille,
     visualKey: 'ciment',

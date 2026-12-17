@@ -62,6 +62,7 @@ import {
   deleteMaterialOnline,
   deleteProviderOnline,
   fetchOnlineBillboardAds,
+  publishBillboardAdOnline,
   publishCvOnline,
   publishExpertDirectOnline,
   publishMaterialOnline,
@@ -70,8 +71,16 @@ import {
   subscribeAllProduitsMarcheOnline,
   subscribeCvsPaginated,
   updateBillboardAdOnline,
+  uploadBillboardMediaToStorage,
 } from '../lib/firestoreSync.ts';
-import { DEFAULT_NAYO_AD_IMAGE } from '../lib/mediaUpload.ts';
+import {
+  BILLBOARD_FILE_INPUT_ACCEPT,
+  DEFAULT_NAYO_AD_IMAGE,
+  MAX_VIDEO_DURATION_SECONDS,
+  PHOTO_ONLY_INPUT_ACCEPT,
+  validatePhotoFile,
+  validateVideoFile,
+} from '../lib/mediaUpload.ts';
 import {
   getAdExactViews,
   getAdExactVoirClicks,
@@ -214,6 +223,37 @@ function getAdWhatsapp(ad: BillboardAd): string {
   return (ad.numeroWhatsapp || ad.whatsappLink || '').trim();
 }
 
+async function probeVideoDurationSec(file: File): Promise<number> {
+  if (typeof document === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+    return 0;
+  }
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const v = document.createElement('video');
+    v.preload = 'metadata';
+    const done = (dur: number) => {
+      try {
+        v.removeAttribute('src');
+        v.load();
+      } catch {}
+      try {
+        URL.revokeObjectURL(objectUrl);
+      } catch {}
+      resolve(Number.isFinite(dur) ? dur : 0);
+    };
+    const timer = window.setTimeout(() => done(0), 5000);
+    v.onloadedmetadata = () => {
+      window.clearTimeout(timer);
+      done(v.duration || 0);
+    };
+    v.onerror = () => {
+      window.clearTimeout(timer);
+      done(0);
+    };
+    v.src = objectUrl;
+  });
+}
+
 const SECTION_SEARCH_META: Record<FounderSectionTab, { title: string; placeholder: string; addLabel: string }> = {
   kyc: {
     title: 'Loupe Point 1 — KYC & Wallets Officiels',
@@ -352,6 +392,9 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
   const [viewModal, setViewModal] = useState<ViewModalPayload | null>(null);
   const [editorTarget, setEditorTarget] = useState<EditorTarget | null>(null);
   const [savingEditor, setSavingEditor] = useState(false);
+  const [editorUploading, setEditorUploading] = useState(false);
+  const [editorUploadProgress, setEditorUploadProgress] = useState(0);
+  const [editorUploadLabel, setEditorUploadLabel] = useState('');
 
   // Bouton INSCRIRE (5 Rôles : Entreprise, Client, Vendeur, Fournisseur, Expert)
   const [inscrireOpen, setInscrireOpen] = useState(false);
@@ -1326,6 +1369,94 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
     }
   };
 
+  const handleEditorMediaUpload = async (file: File, expectedKind: 'PHOTO' | 'VIDEO') => {
+    if (!editorTarget) return;
+    if (expectedKind === 'PHOTO') {
+      const check = validatePhotoFile(file);
+      if (!check.ok) {
+        setFeedbackMsg({ text: check.error, isError: true });
+        return;
+      }
+    } else {
+      const dur = await probeVideoDurationSec(file);
+      const check = validateVideoFile(file, dur > 0 ? dur : undefined);
+      if (!check.ok) {
+        setFeedbackMsg({ text: check.error, isError: true });
+        return;
+      }
+      if (dur > MAX_VIDEO_DURATION_SECONDS) {
+        setFeedbackMsg({ text: 'Vidéo trop longue (max 2 minutes / 500 Mo).', isError: true });
+        return;
+      }
+    }
+
+    setEditorUploading(true);
+    setEditorUploadProgress(2);
+    setEditorUploadLabel(
+      expectedKind === 'VIDEO'
+        ? `Préparation & envoi vidéo (${(file.size / (1024 * 1024)).toFixed(1)} Mo)...`
+        : `Envoi photo (${(file.size / (1024 * 1024)).toFixed(1)} Mo)...`
+    );
+
+    try {
+      const url = await uploadBillboardMediaToStorage(file, {
+        onProgress: (pct) => setEditorUploadProgress(Math.max(2, Math.min(100, Math.round(pct)))),
+        onStatusNotice: (msg) => setEditorUploadLabel(msg),
+      });
+      setEditorTarget((prev) => {
+        if (!prev) return prev;
+        if (prev.kind === 'product') {
+          return expectedKind === 'VIDEO'
+            ? { ...prev, data: { ...prev.data, videoUrl: url, videoDataUrl: url } }
+            : { ...prev, data: { ...prev.data, photoUrl: url, photoDataUrl: url } };
+        }
+        if (prev.kind === 'ad') {
+          return expectedKind === 'VIDEO'
+            ? {
+                ...prev,
+                data: {
+                  ...prev.data,
+                  videoUrl: url,
+                  videoDataUrl: url,
+                  mediaType: 'VIDEO',
+                  mediaUrl: url,
+                },
+              }
+            : {
+                ...prev,
+                data: {
+                  ...prev.data,
+                  imageUrl: url,
+                  photoDataUrl: url,
+                  imageUrls: [url, ...(prev.data.imageUrls || []).filter((u) => u && u !== DEFAULT_NAYO_AD_IMAGE && u !== url)].slice(0, 5),
+                },
+              };
+        }
+        if (prev.kind === 'expert') {
+          return expectedKind === 'VIDEO'
+            ? { ...prev, data: { ...prev.data, verificationVideoDataUrl: url } }
+            : { ...prev, data: { ...prev.data, avatarDataUrl: url } };
+        }
+        if (prev.kind === 'cv' && expectedKind === 'PHOTO') {
+          return { ...prev, data: { ...prev.data, photoUrl: url } };
+        }
+        if (prev.kind === 'co-vendor') {
+          return { ...prev, data: { ...prev.data, liveVideoUrl: url } };
+        }
+        return prev;
+      });
+      setEditorUploadProgress(100);
+      setFeedbackMsg({ text: `${expectedKind === 'VIDEO' ? 'Vidéo (max 500 Mo)' : 'Photo (max 50 Mo)'} chargée avec succès !` });
+    } catch (err) {
+      setFeedbackMsg({
+        text: err instanceof Error ? err.message : "Échec de l'envoi du média.",
+        isError: true,
+      });
+    } finally {
+      setEditorUploading(false);
+    }
+  };
+
   // Sauvegarder depuis l'Éditeur Universel (plein pouvoir sur tous champs)
   const handleSaveEditor = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1348,9 +1479,24 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
         setCielOuvertVendors(upsertCielOuvertVendor(editorTarget.data));
         setFeedbackMsg({ text: `Vendeur Ciel Ouvert « ${editorTarget.data.name} » enregistré.` });
       } else if (editorTarget.kind === 'account') {
-        setAdminAccounts(upsertAdminRegisteredAccount(editorTarget.data));
+        const acc = editorTarget.data;
+        setAdminAccounts(upsertAdminRegisteredAccount(acc));
         setKycList(getKycSubmissions());
-        setFeedbackMsg({ text: `Fiche ${editorTarget.data.roleType} « ${editorTarget.data.name} » enregistrée.` });
+        if (!editorTarget.isNew && users.some((u) => u.id === acc.id)) {
+          await api
+            .adminUpdateUser(acc.id, {
+              name: acc.name,
+              phone: acc.phone,
+              email: acc.email,
+              province: acc.province,
+              commune: acc.commune,
+              accountCategory: acc.roleType,
+              suspended: acc.status === 'BLOQUÉ' || acc.status === 'ANNULÉ',
+              subscriptionStatus: acc.status === 'ACTIF' ? 'ACTIF' : acc.status === 'EN ATTENTE' ? 'EN ATTENTE' : 'INACTIF',
+            })
+            .catch(() => {});
+        }
+        setFeedbackMsg({ text: `Fiche ${acc.roleType} « ${acc.name} » enregistrée.` });
       } else if (editorTarget.kind === 'expert') {
         const exp = editorTarget.data;
         await publishProviderAndSubscriberOnline(exp, { requireGoogleAuth: false }).catch(async () => {
@@ -1364,6 +1510,24 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
             description: exp.description,
           }).catch(() => {});
         });
+        if (exp.userId && users.some((u) => u.id === exp.userId)) {
+          await api
+            .adminUpdateUser(exp.userId, {
+              name: exp.name,
+              phone: exp.whatsapp || exp.phone,
+              province: exp.province,
+              commune: exp.commune,
+              profession: exp.profession,
+              priceCdf: exp.priceCdf ?? null,
+              priceLabel: exp.priceLabel,
+              description: exp.description,
+              avatarDataUrl: exp.avatarDataUrl,
+              verificationVideoDataUrl: exp.verificationVideoDataUrl,
+              subscriptionStatus: exp.subscriptionStatus,
+              verified: exp.verified,
+            })
+            .catch(() => {});
+        }
         setExperts((prev) => {
           const exists = prev.some((p) => p.id === exp.id);
           return exists ? prev.map((p) => (p.id === exp.id ? exp : p)) : [exp, ...prev];
@@ -1372,6 +1536,43 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
       } else if (editorTarget.kind === 'product') {
         const mat = editorTarget.data;
         await publishMaterialOnline(mat, { requireGoogleAuth: false }).catch(() => {});
+        if (editorTarget.isNew) {
+          await api
+            .adminCreateMaterial({
+              name: mat.name,
+              category: mat.category,
+              unit: mat.unit,
+              priceCdf: mat.priceCdf,
+              supplier: mat.supplier,
+              sellerPhone: mat.whatsapp || mat.sellerPhone,
+              whatsapp: mat.whatsapp || mat.sellerPhone,
+              province: mat.province,
+              commune: mat.commune,
+              description: mat.description,
+              inStock: mat.inStock,
+              photoUrl: mat.photoDataUrl || mat.photoUrl,
+              videoUrl: mat.videoUrl,
+            })
+            .catch(() => {});
+        } else {
+          await api
+            .adminUpdateMaterial(mat.id, {
+              name: mat.name,
+              category: mat.category,
+              unit: mat.unit,
+              priceCdf: mat.priceCdf,
+              supplier: mat.supplier,
+              sellerPhone: mat.whatsapp || mat.sellerPhone,
+              whatsapp: mat.whatsapp || mat.sellerPhone,
+              province: mat.province,
+              commune: mat.commune,
+              description: mat.description,
+              inStock: mat.inStock,
+              photoUrl: mat.photoDataUrl || mat.photoUrl,
+              videoUrl: mat.videoUrl,
+            })
+            .catch(() => {});
+        }
         setProducts((prev) => {
           const exists = prev.some((p) => p.id === mat.id);
           return exists ? prev.map((p) => (p.id === mat.id ? mat : p)) : [mat, ...prev];
@@ -1382,16 +1583,70 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
         setFeedbackMsg({ text: `Commande « ${editorTarget.data.orderNumber} » enregistrée.` });
       } else if (editorTarget.kind === 'ad') {
         const ad = editorTarget.data;
-        if (!editorTarget.isNew) {
+        const resolvedStatus = ad.status || 'ACTIVE';
+        const resolvedMediaType = ad.videoUrl ? 'VIDEO' : ad.mediaType || 'PHOTO';
+        const resolvedPrimaryMedia = ad.videoUrl || ad.imageUrl || ad.photoDataUrl || DEFAULT_NAYO_AD_IMAGE;
+        if (editorTarget.isNew) {
+          await publishBillboardAdOnline(
+            {
+              ...ad,
+              status: resolvedStatus,
+              mediaType: resolvedMediaType,
+              mediaUrl: resolvedPrimaryMedia,
+            },
+            { requireGoogleAuth: false }
+          ).catch(() => {});
+          await api
+            .adminCreateAd({
+              adType: ad.adType || 'compte',
+              nomSociete: ad.nomSociete || ad.providerName || 'NAYOPRO',
+              numeroWhatsapp: ad.numeroWhatsapp || ad.whatsappLink || '+243821338794',
+              isFounderAd: ad.isFounderAd ?? true,
+              title: ad.title || 'Campagne NAYOPRO',
+              description: ad.description || '',
+              priceLabel: ad.priceLabel,
+              imageUrl: ad.imageUrl || ad.photoDataUrl || DEFAULT_NAYO_AD_IMAGE,
+              videoUrl: ad.videoUrl,
+              mediaType: resolvedMediaType,
+              mediaUrl: resolvedPrimaryMedia,
+              whatsappLink: ad.numeroWhatsapp || ad.whatsappLink,
+              targetScope: ad.targetScope || 'RDC',
+              targetProvince: ad.providerProvince || ad.targetProvince || 'Kinshasa',
+              targetCommune: ad.providerCommune || ad.targetCommune || 'Gombe',
+              durationDays: ad.durationDays || 30,
+              status: resolvedStatus === 'ACTIVE' ? 'ACTIVE' : 'EN PAUSE',
+            })
+            .catch(() => {});
+        } else {
           await updateBillboardAdOnline(ad.id, {
             title: ad.title,
             description: ad.description || '',
             priceLabel: ad.priceLabel,
             whatsappLink: ad.numeroWhatsapp || ad.whatsappLink,
-            status: ad.status,
+            targetProvince: ad.providerProvince || ad.targetProvince,
+            targetCommune: ad.providerCommune || ad.targetCommune,
+            status: resolvedStatus,
             videoUrl: ad.videoUrl,
             imageUrl: ad.imageUrl,
+            mediaType: resolvedMediaType,
           }).catch(() => {});
+          await api
+            .adminUpdateAd(ad.id, {
+              title: ad.title,
+              description: ad.description || '',
+              priceLabel: ad.priceLabel,
+              whatsappLink: ad.numeroWhatsapp || ad.whatsappLink,
+              numeroWhatsapp: ad.numeroWhatsapp || ad.whatsappLink,
+              nomSociete: ad.nomSociete || ad.providerName,
+              providerProvince: ad.providerProvince,
+              providerCommune: ad.providerCommune,
+              status: resolvedStatus,
+              videoUrl: ad.videoUrl,
+              imageUrl: ad.imageUrl,
+              mediaType: resolvedMediaType,
+              mediaUrl: resolvedPrimaryMedia,
+            })
+            .catch(() => {});
         }
         setFeedbackMsg({ text: `Publicité / Vidéo « ${ad.title} » enregistrée.` });
         onDataChanged?.();
@@ -1404,6 +1659,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
           whatsapp: cv.whatsapp,
           ville: cv.ville,
           description: cv.description,
+          photoUrl: cv.photoUrl,
         }).catch(() => {});
         setCvs((prev) => {
           const exists = prev.some((c) => c.id === cv.id);
@@ -1412,6 +1668,8 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
         setFeedbackMsg({ text: `CV de « ${cv.nom} » enregistré.` });
       }
       setEditorTarget(null);
+      setEditorUploadProgress(0);
+      setEditorUploadLabel('');
       onDataChanged?.();
     } finally {
       setSavingEditor(false);
@@ -2781,11 +3039,36 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                               }),
                             onEdit: () => setEditorTarget({ kind: 'expert', data: { ...exp } }),
                             onCancel: () => {
-                              setExperts((prev) =>
-                                prev.map((p) => (p.id === exp.id ? { ...p, subscriptionStatus: 'SUSPENDU' } : p))
-                              );
-                              setFeedbackMsg({ text: `Expert ${exp.name} suspendu / annulé.` });
+                              const nextExp: ExpertProfile = { ...exp, subscriptionStatus: 'SUSPENDU' };
+                              setExperts((prev) => prev.map((p) => (p.id === exp.id ? nextExp : p)));
+                              void publishProviderAndSubscriberOnline(nextExp, { requireGoogleAuth: false }).catch(() => {});
+                              void api.adminProviderAction(exp.id, 'SUSPENDRE').catch(() => {});
+                              setFeedbackMsg({ text: `Expert ${exp.name} suspendu / désactivé.` });
                             },
+                            extra: (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const activating = exp.subscriptionStatus !== 'ACTIF';
+                                  const nextExp: ExpertProfile = {
+                                    ...exp,
+                                    subscriptionStatus: activating ? 'ACTIF' : 'INACTIF',
+                                    verified: activating ? true : exp.verified,
+                                  };
+                                  setExperts((prev) => prev.map((p) => (p.id === exp.id ? nextExp : p)));
+                                  void publishProviderAndSubscriberOnline(nextExp, { requireGoogleAuth: false }).catch(() => {});
+                                  void api.adminProviderAction(exp.id, activating ? 'ACTIVER' : 'DESACTIVER').catch(() => {});
+                                  setFeedbackMsg({ text: `Expert ${exp.name} ${activating ? 'validé et activé' : 'désactivé'}.` });
+                                }}
+                                className={`px-2 py-1.5 rounded-lg text-[11px] font-black ${
+                                  exp.subscriptionStatus === 'ACTIF'
+                                    ? 'bg-slate-200 hover:bg-slate-300 text-slate-800'
+                                    : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                }`}
+                              >
+                                {exp.subscriptionStatus === 'ACTIF' ? 'Désactiver' : 'Valider'}
+                              </button>
+                            ),
                           })}
                         </td>
                       </tr>
@@ -2891,8 +3174,38 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                             onEdit: () => setEditorTarget({ kind: 'account', roleLabel: acc.roleType, data: { ...acc } }),
                             onCancel: () => {
                               setAdminAccounts(cancelAdminRegisteredAccount(acc.id));
-                              setFeedbackMsg({ text: `Compte ${acc.name} annulé.` });
+                              if (users.some((u) => u.id === acc.id)) {
+                                void api.adminBlockUser(acc.id, 'BLOCK', 'Bloqué par Administrateur').catch(() => {});
+                              }
+                              setFeedbackMsg({ text: `Compte ${acc.name} annulé / bloqué.` });
                             },
+                            extra: (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextStatus: AdminRegisteredAccount['status'] =
+                                    acc.status === 'ACTIF' ? 'BLOQUÉ' : 'ACTIF';
+                                  setAdminAccounts(upsertAdminRegisteredAccount({ ...acc, status: nextStatus }));
+                                  if (users.some((u) => u.id === acc.id)) {
+                                    if (nextStatus === 'ACTIF') {
+                                      void api.adminActivateUser(acc.id).catch(() => {});
+                                    } else {
+                                      void api.adminBlockUser(acc.id, 'BLOCK', 'Bloqué par Administrateur').catch(() => {});
+                                    }
+                                  }
+                                  setFeedbackMsg({
+                                    text: `Compte ${acc.name} ${nextStatus === 'ACTIF' ? 'activé / débloqué' : 'bloqué'}.`,
+                                  });
+                                }}
+                                className={`px-2 py-1.5 rounded-lg text-[11px] font-black ${
+                                  acc.status === 'ACTIF'
+                                    ? 'bg-orange-100 hover:bg-orange-200 text-orange-950'
+                                    : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                }`}
+                              >
+                                {acc.status === 'ACTIF' ? 'Bloquer' : 'Activer'}
+                              </button>
+                            ),
                           })}
                         </td>
                       </tr>
@@ -2971,9 +3284,32 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                               }),
                             onEdit: () => setEditorTarget({ kind: 'product', data: { ...p } }),
                             onCancel: () => {
-                              setProducts((prev) => prev.map((it) => (it.id === p.id ? { ...it, inStock: false } : it)));
-                              setFeedbackMsg({ text: `Produit ${p.name} retiré du stock (annulé).` });
+                              const nextMat = { ...p, inStock: false };
+                              setProducts((prev) => prev.map((it) => (it.id === p.id ? nextMat : it)));
+                              void publishMaterialOnline(nextMat, { requireGoogleAuth: false }).catch(() => {});
+                              void api.adminUpdateMaterial(p.id, { inStock: false }).catch(() => {});
+                              setFeedbackMsg({ text: `Produit ${p.name} retiré du stock.` });
                             },
+                            extra: (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextStock = !p.inStock;
+                                  const nextMat = { ...p, inStock: nextStock };
+                                  setProducts((prev) => prev.map((it) => (it.id === p.id ? nextMat : it)));
+                                  void publishMaterialOnline(nextMat, { requireGoogleAuth: false }).catch(() => {});
+                                  void api.adminUpdateMaterial(p.id, { inStock: nextStock }).catch(() => {});
+                                  setFeedbackMsg({ text: `Produit ${p.name} ${nextStock ? 'activé en stock' : 'désactivé'}.` });
+                                }}
+                                className={`px-2 py-1.5 rounded-lg text-[11px] font-black ${
+                                  p.inStock
+                                    ? 'bg-slate-200 hover:bg-slate-300 text-slate-800'
+                                    : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                }`}
+                              >
+                                {p.inStock ? 'Désactiver' : 'Activer'}
+                              </button>
+                            ),
                           })}
                         </td>
                       </tr>
@@ -3248,6 +3584,30 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                                   },
                                 }),
                               onEdit: () => setEditorTarget({ kind: 'ad', data: { ...ad } }),
+                              extra: (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const nextActive = ad.status !== 'ACTIVE';
+                                    const nextStatus = nextActive ? 'ACTIVE' : 'EN PAUSE';
+                                    void updateBillboardAdOnline(ad.id, {
+                                      title: ad.title,
+                                      description: ad.description || '',
+                                      status: nextStatus,
+                                    }).catch(() => {});
+                                    void api.adminAdAction(ad.id, nextActive ? 'ACTIVER' : 'PAUSER').catch(() => {});
+                                    setFeedbackMsg({ text: `Publicité « ${ad.title} » ${nextActive ? 'activée' : 'désactivée'}.` });
+                                    onDataChanged?.();
+                                  }}
+                                  className={`px-2 py-1.5 rounded-lg text-[11px] font-black ${
+                                    ad.status === 'ACTIVE'
+                                      ? 'bg-slate-200 hover:bg-slate-300 text-slate-800'
+                                      : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                  }`}
+                                >
+                                  {ad.status === 'ACTIVE' ? 'Désactiver' : 'Valider / Activer'}
+                                </button>
+                              ),
                             })}
                           </td>
                         </tr>
@@ -3788,11 +4148,33 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                   placeholder="Matricule"
                   className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
                 />
+                <select
+                  value={editorTarget.data.province || 'Kinshasa'}
+                  onChange={(e) => {
+                    const nextProv = e.target.value;
+                    const firstCity = (DRC_PROVINCE_CITIES[nextProv] || ['Centre-Ville'])[0];
+                    setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, province: nextProv, commune: firstCity } });
+                  }}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white"
+                >
+                  {DRC_PROVINCES.map((prov) => (
+                    <option key={prov} value={prov}>
+                      {prov}
+                    </option>
+                  ))}
+                </select>
                 <input
                   type="text"
                   value={editorTarget.data.commune}
                   onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, commune: e.target.value } })}
-                  placeholder="Commune"
+                  placeholder="Commune / Ville"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <input
+                  type="email"
+                  value={editorTarget.data.email || ''}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, email: e.target.value } })}
+                  placeholder="Email (optionnel)"
                   className="rounded-xl border border-slate-300 px-3 py-2"
                 />
                 <select
@@ -3831,7 +4213,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                   required
                   value={editorTarget.data.profession}
                   onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, profession: e.target.value } })}
-                  placeholder="Métier / Spécialité *"
+                  placeholder="Métier / Catégorie *"
                   className="rounded-xl border border-slate-300 px-3 py-2"
                 />
                 <input
@@ -3845,26 +4227,73 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                   type="text"
                   value={editorTarget.data.priceLabel || ''}
                   onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, priceLabel: e.target.value } })}
-                  placeholder="Tarif affiché"
+                  placeholder="Tarif / Prix affiché"
                   className="rounded-xl border border-slate-300 px-3 py-2"
                 />
+                <select
+                  value={editorTarget.data.province || 'Kinshasa'}
+                  onChange={(e) => {
+                    const nextProv = e.target.value;
+                    const firstCity = (DRC_PROVINCE_CITIES[nextProv] || ['Centre-Ville'])[0];
+                    setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, province: nextProv, commune: firstCity } });
+                  }}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white"
+                >
+                  {DRC_PROVINCES.map((prov) => (
+                    <option key={prov} value={prov}>
+                      {prov}
+                    </option>
+                  ))}
+                </select>
                 <input
                   type="text"
                   value={editorTarget.data.commune}
                   onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, commune: e.target.value } })}
-                  placeholder="Commune"
+                  placeholder="Commune / Ville"
                   className="rounded-xl border border-slate-300 px-3 py-2"
                 />
                 <select
                   value={editorTarget.data.subscriptionStatus}
                   onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, subscriptionStatus: e.target.value as ExpertProfile['subscriptionStatus'] } })}
-                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold"
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold sm:col-span-2"
                 >
                   <option value="ACTIF">ACTIF</option>
                   <option value="EN ATTENTE">EN ATTENTE</option>
                   <option value="SUSPENDU">SUSPENDU</option>
                   <option value="INACTIF">INACTIF</option>
                 </select>
+                <div className="sm:col-span-2 grid grid-cols-2 gap-2">
+                  <label className="flex items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-[#00C2A8] px-3 py-2 text-[11px] font-black text-[#071A3E] cursor-pointer hover:bg-emerald-50">
+                    <Upload className="w-3.5 h-3.5 text-[#00C2A8]" />
+                    <span>Photo (max 50 Mo)</span>
+                    <input
+                      type="file"
+                      accept={PHOTO_ONLY_INPUT_ACCEPT}
+                      disabled={editorUploading}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) void handleEditorMediaUpload(f, 'PHOTO');
+                        e.currentTarget.value = '';
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                  <label className="flex items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-amber-400 px-3 py-2 text-[11px] font-black text-[#071A3E] cursor-pointer hover:bg-amber-50">
+                    <Video className="w-3.5 h-3.5 text-amber-600" />
+                    <span>Vidéo (max 500 Mo / 2 min)</span>
+                    <input
+                      type="file"
+                      accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+                      disabled={editorUploading}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) void handleEditorMediaUpload(f, 'VIDEO');
+                        e.currentTarget.value = '';
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
                 <textarea
                   rows={2}
                   value={editorTarget.data.description || ''}
@@ -3887,6 +4316,13 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                 />
                 <input
                   type="text"
+                  value={editorTarget.data.category || ''}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, category: e.target.value } })}
+                  placeholder="Catégorie (ex: Matériaux, Boutique...)"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <input
+                  type="text"
                   value={editorTarget.data.supplier}
                   onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, supplier: e.target.value } })}
                   placeholder="Vendeur / Dépôt"
@@ -3906,11 +4342,26 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                   placeholder="WhatsApp Vendeur"
                   className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
                 />
+                <select
+                  value={editorTarget.data.province || 'Kinshasa'}
+                  onChange={(e) => {
+                    const nextProv = e.target.value;
+                    const firstCity = (DRC_PROVINCE_CITIES[nextProv] || ['Centre-Ville'])[0];
+                    setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, province: nextProv, commune: firstCity } });
+                  }}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white"
+                >
+                  {DRC_PROVINCES.map((prov) => (
+                    <option key={prov} value={prov}>
+                      {prov}
+                    </option>
+                  ))}
+                </select>
                 <input
                   type="text"
                   value={editorTarget.data.commune}
                   onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, commune: e.target.value } })}
-                  placeholder="Commune"
+                  placeholder="Commune / Ville"
                   className="rounded-xl border border-slate-300 px-3 py-2"
                 />
                 <label className="flex items-center gap-2 font-bold text-slate-700">
@@ -3921,6 +4372,48 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                   />
                   <span>Produit disponible en stock</span>
                 </label>
+                <div className="sm:col-span-2 grid grid-cols-2 gap-2">
+                  <label className="flex items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-[#00C2A8] px-3 py-2 text-[11px] font-black text-[#071A3E] cursor-pointer hover:bg-emerald-50">
+                    <Upload className="w-3.5 h-3.5 text-[#00C2A8]" />
+                    <span>Photo Produit (max 50 Mo)</span>
+                    <input
+                      type="file"
+                      accept={PHOTO_ONLY_INPUT_ACCEPT}
+                      disabled={editorUploading}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) void handleEditorMediaUpload(f, 'PHOTO');
+                        e.currentTarget.value = '';
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                  <label className="flex items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-amber-400 px-3 py-2 text-[11px] font-black text-[#071A3E] cursor-pointer hover:bg-amber-50">
+                    <Video className="w-3.5 h-3.5 text-amber-600" />
+                    <span>Vidéo Produit (max 500 Mo)</span>
+                    <input
+                      type="file"
+                      accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+                      disabled={editorUploading}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) void handleEditorMediaUpload(f, 'VIDEO');
+                        e.currentTarget.value = '';
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+                {(editorTarget.data.videoUrl || editorTarget.data.photoDataUrl || editorTarget.data.photoUrl) && (
+                  <div className="sm:col-span-2 flex flex-wrap gap-3 items-center text-[11px] font-bold text-emerald-700">
+                    {(editorTarget.data.photoDataUrl || editorTarget.data.photoUrl) && (
+                      <span>Photo prête ✓</span>
+                    )}
+                    {editorTarget.data.videoUrl && (
+                      <span>Vidéo prête ✓</span>
+                    )}
+                  </div>
+                )}
                 <textarea
                   rows={2}
                   value={editorTarget.data.description}
@@ -4013,6 +4506,18 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                 />
                 <input
                   type="text"
+                  value={editorTarget.data.nomSociete || editorTarget.data.providerName || ''}
+                  onChange={(e) =>
+                    setEditorTarget({
+                      ...editorTarget,
+                      data: { ...editorTarget.data, nomSociete: e.target.value, providerName: e.target.value },
+                    })
+                  }
+                  placeholder="Entreprise / Compte"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <input
+                  type="text"
                   value={editorTarget.data.numeroWhatsapp || editorTarget.data.whatsappLink || ''}
                   onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, numeroWhatsapp: e.target.value, whatsappLink: e.target.value } })}
                   placeholder="WhatsApp"
@@ -4026,13 +4531,97 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                   className="rounded-xl border border-slate-300 px-3 py-2"
                 />
                 <select
+                  value={editorTarget.data.providerProvince || 'Kinshasa'}
+                  onChange={(e) => {
+                    const nextProv = e.target.value;
+                    const firstCity = (DRC_PROVINCE_CITIES[nextProv] || ['Centre-Ville'])[0];
+                    setEditorTarget({
+                      ...editorTarget,
+                      data: {
+                        ...editorTarget.data,
+                        providerProvince: nextProv,
+                        targetProvince: nextProv,
+                        providerCommune: firstCity,
+                        targetCommune: firstCity,
+                      },
+                    });
+                  }}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white"
+                >
+                  {DRC_PROVINCES.map((prov) => (
+                    <option key={prov} value={prov}>
+                      {prov}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={editorTarget.data.providerCommune || ''}
+                  onChange={(e) =>
+                    setEditorTarget({
+                      ...editorTarget,
+                      data: { ...editorTarget.data, providerCommune: e.target.value, targetCommune: e.target.value },
+                    })
+                  }
+                  placeholder="Commune / Ville"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <select
                   value={editorTarget.data.status || 'ACTIVE'}
                   onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, status: e.target.value as BillboardAd['status'] } })}
                   className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold"
                 >
                   <option value="ACTIVE">ACTIVE</option>
+                  <option value="EN PAUSE">EN PAUSE</option>
                   <option value="INACTIVE">INACTIVE</option>
                 </select>
+                <select
+                  value={editorTarget.data.mediaType || 'PHOTO'}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, mediaType: e.target.value as 'PHOTO' | 'VIDEO' } })}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold"
+                >
+                  <option value="PHOTO">Format : PHOTO (max 50 Mo)</option>
+                  <option value="VIDEO">Format : VIDÉO (max 500 Mo / 2 min)</option>
+                </select>
+                <div className="sm:col-span-2 grid grid-cols-2 gap-2">
+                  <label className="flex items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-[#00C2A8] px-3 py-2 text-[11px] font-black text-[#071A3E] cursor-pointer hover:bg-emerald-50">
+                    <Upload className="w-3.5 h-3.5 text-[#00C2A8]" />
+                    <span>Charger Photo (50 Mo max)</span>
+                    <input
+                      type="file"
+                      accept={PHOTO_ONLY_INPUT_ACCEPT}
+                      disabled={editorUploading}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) void handleEditorMediaUpload(f, 'PHOTO');
+                        e.currentTarget.value = '';
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                  <label className="flex items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-amber-400 px-3 py-2 text-[11px] font-black text-[#071A3E] cursor-pointer hover:bg-amber-50">
+                    <Video className="w-3.5 h-3.5 text-amber-600" />
+                    <span>Charger Vidéo (500 Mo / 2 min)</span>
+                    <input
+                      type="file"
+                      accept={BILLBOARD_FILE_INPUT_ACCEPT}
+                      disabled={editorUploading}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) void handleEditorMediaUpload(f, f.type.startsWith('image/') ? 'PHOTO' : 'VIDEO');
+                        e.currentTarget.value = '';
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+                {editorTarget.data.videoUrl && (
+                  <video
+                    src={editorTarget.data.videoUrl}
+                    controls
+                    className="sm:col-span-2 w-full max-h-40 rounded-xl bg-black"
+                  />
+                )}
                 <textarea
                   rows={2}
                   value={editorTarget.data.description || ''}
@@ -4058,7 +4647,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                   required
                   value={editorTarget.data.metier}
                   onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, metier: e.target.value } })}
-                  placeholder="Métier visé *"
+                  placeholder="Métier / Poste visé *"
                   className="rounded-xl border border-slate-300 px-3 py-2"
                 />
                 <input
@@ -4072,7 +4661,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                   type="text"
                   value={editorTarget.data.ville}
                   onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, ville: e.target.value } })}
-                  placeholder="Ville"
+                  placeholder="Ville / Commune"
                   className="rounded-xl border border-slate-300 px-3 py-2"
                 />
                 <input
@@ -4082,23 +4671,64 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                   placeholder="Expérience"
                   className="rounded-xl border border-slate-300 px-3 py-2 sm:col-span-2"
                 />
+                <label className="sm:col-span-2 flex items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-[#00C2A8] px-3 py-2 text-[11px] font-black text-[#071A3E] cursor-pointer hover:bg-emerald-50">
+                  <Upload className="w-3.5 h-3.5 text-[#00C2A8]" />
+                  <span>Photo Candidat (max 50 Mo)</span>
+                  <input
+                    type="file"
+                    accept={PHOTO_ONLY_INPUT_ACCEPT}
+                    disabled={editorUploading}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleEditorMediaUpload(f, 'PHOTO');
+                      e.currentTarget.value = '';
+                    }}
+                    className="hidden"
+                  />
+                </label>
+                <textarea
+                  rows={2}
+                  value={editorTarget.data.description || ''}
+                  onChange={(e) => setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, description: e.target.value } })}
+                  placeholder="Description du profil..."
+                  className="rounded-xl border border-slate-300 px-3 py-2 sm:col-span-2"
+                />
+              </div>
+            )}
+
+            {(editorUploading || editorUploadProgress > 0) && (
+              <div className="p-3 rounded-xl bg-slate-50 border border-[#00C2A8]/40 space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] font-black text-[#071A3E]">
+                  <span className="truncate">{editorUploadLabel || 'Envoi en cours...'}</span>
+                  <span className="font-mono-num">{editorUploadProgress}%</span>
+                </div>
+                <div className="w-full h-2.5 rounded-full bg-slate-200 overflow-hidden">
+                  <div
+                    className="h-full bg-[#00C2A8] transition-all duration-200"
+                    style={{ width: `${Math.min(100, Math.max(0, editorUploadProgress))}%` }}
+                  />
+                </div>
               </div>
             )}
 
             <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
               <button
                 type="button"
-                onClick={() => setEditorTarget(null)}
+                onClick={() => {
+                  setEditorTarget(null);
+                  setEditorUploadProgress(0);
+                  setEditorUploadLabel('');
+                }}
                 className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold"
               >
                 Annuler
               </button>
               <button
                 type="submit"
-                disabled={savingEditor}
+                disabled={savingEditor || editorUploading}
                 className="px-5 py-2.5 rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] font-black shadow disabled:opacity-60"
               >
-                {savingEditor ? 'Enregistrement...' : 'Enregistrer'}
+                {savingEditor ? 'Enregistrement...' : editorUploading ? `Envoi ${editorUploadProgress}%...` : 'Enregistrer'}
               </button>
             </div>
           </form>

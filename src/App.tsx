@@ -352,6 +352,19 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   const [standbySubTier, setStandbySubTier] = useState<'A' | 'B' | 'C' | undefined>(undefined);
   const [selectedSubPlanId, setSelectedSubPlanId] = useState<'1J' | '4J' | '1S' | '1M' | undefined>(undefined);
   const [dismissedInactivityBanner, setDismissedInactivityBanner] = useState(false);
+  const [navAuthNotice, setNavAuthNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onGotoRegister = () => {
+      setNavAuthNotice(
+        "Inscris-toi d'abord en tant que client, puis choisis Abonnement, Achat ou Vendre."
+      );
+      setAuthDrawerMode('client');
+      setAuthDrawerOpen(true);
+    };
+    window.addEventListener('nayopro_goto_register', onGotoRegister);
+    return () => window.removeEventListener('nayopro_goto_register', onGotoRegister);
+  }, []);
 
   useEffect(() => {
     const syncCielOuvert = () => {
@@ -833,6 +846,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   useEffect(() => {
     const syncRouteUrl = () => {
       const nextPath = window.location.pathname;
+      const nextHash = (window.location.hash || '').toLowerCase();
       setCurrentPathname(nextPath);
       if (isHiddenAdminUrl(nextPath)) {
         setShowSplash(false);
@@ -851,6 +865,32 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       } else if (isClientSignupPathname(nextPath)) {
         setAuthInitialMode('client');
         setActiveTab('profile');
+      } else if (nextHash === '#experts') {
+        setActiveTab('experts');
+      } else if (nextHash === '#marche') {
+        setActiveTab('market');
+      } else if (nextHash === '#emploi') {
+        setActiveTab('jobs');
+      } else if (nextHash === '#entreprises') {
+        setActiveTab('companies');
+      } else if (nextHash === '#profil') {
+        setActiveTab('profile');
+      } else if (nextHash === '#abonnement' || nextHash === '#paiement') {
+        if (!currentUser) {
+          setNavAuthNotice("Tu n'es pas encore inscrit. Inscris-toi d'abord en tant que client, puis choisis Abonnement / Paiement.");
+          setAuthDrawerMode('client');
+          setAuthDrawerOpen(true);
+        } else {
+          setActiveTab('subscription');
+        }
+      } else if (nextHash === '#ciel-ouvert') {
+        if (!currentUser) {
+          setNavAuthNotice("Tu n'es pas encore inscrit. Inscris-toi d'abord en tant que client pour entrer au Marché Ciel Ouvert.");
+          setAuthDrawerMode('client');
+          setAuthDrawerOpen(true);
+        } else {
+          setActiveTab('ciel-ouvert');
+        }
       } else if (activeTab === 'conditions') {
         setActiveTab('home');
       }
@@ -861,7 +901,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       window.removeEventListener('hashchange', syncRouteUrl);
       window.removeEventListener('popstate', syncRouteUrl);
     };
-  }, [activeTab]);
+  }, [activeTab, currentUser]);
 
   // Inject/remove <meta name="robots" content="noindex, nofollow"> sur la porte secrète Admin
   useEffect(() => {
@@ -895,11 +935,16 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       return;
     }
     if ((tab === 'subscription' || tab === 'orders' || tab === 'ciel-ouvert') && !currentUser) {
-      window.alert("Tu n'es pas encore inscrit. Inscris-toi d'abord en tant que client, après tu pourras choisir Abonnement / Achat / Vendre.");
+      setNavAuthNotice(
+        "Tu n'es pas encore inscrit. Inscris-toi d'abord en tant que client, après tu pourras choisir Abonnement / Achat / Vendre."
+      );
+      setAuthDrawerMode('client');
+      setAuthDrawerOpen(true);
       setActiveTab('profile');
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
+    setNavAuthNotice(null);
     setActiveTab(tab);
     if (typeof window !== 'undefined' && currentUser?.role !== 'ADMIN') {
       if (tab === 'conditions' && !window.location.pathname.endsWith('/conditions-nayopro')) {
@@ -916,7 +961,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     } else {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
-  }, [currentUser?.role, inAdminClientMode]);
+  }, [currentUser, inAdminClientMode]);
 
   const handleScrollHomeSection = (sectionId: string) => {
     if (activeTab !== 'home') {
@@ -1968,6 +2013,38 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         <div className="bg-red-600 text-white px-4 py-3 text-center text-xs sm:text-sm font-black flex items-center justify-center gap-2 shadow-md">
           <ShieldAlert className="w-5 h-5 shrink-0" />
           <span>Compte Bloqué - Tentative de fraude</span>
+        </div>
+      )}
+
+      {navAuthNotice && !isLocked && (
+        <div className="bg-[#071A3E] text-white border-b-2 border-[#00C2A8] px-4 py-2.5 shadow-md">
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3 text-xs font-bold">
+            <span className="inline-flex items-center gap-2 text-[#FFC107]">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              {navAuthNotice}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthDrawerMode('client');
+                  setAuthDrawerOpen(true);
+                  setNavAuthNotice(null);
+                }}
+                className="px-3 py-1 rounded-lg bg-[#00C2A8] text-[#071A3E] font-black text-xs"
+              >
+                M&apos;inscrire Client
+              </button>
+              <button
+                type="button"
+                onClick={() => setNavAuthNotice(null)}
+                className="p-1 text-slate-300 hover:text-white"
+                aria-label="Fermer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

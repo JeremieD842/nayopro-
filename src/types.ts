@@ -312,6 +312,8 @@ export interface MaterialItem {
   cautionCdf?: number;
   photoDataUrl?: string;
   photoUrl?: string;
+  videoUrl?: string;
+  videoDataUrl?: string;
   visualKey: MaterialVisualKey;
   description: string;
   inStock: boolean;
@@ -1014,6 +1016,7 @@ export interface EspacePost {
   quantityLabel?: string;
   deliveryToday?: boolean;
   photoDataUrl?: string;
+  videoUrl?: string;
   likes: string[];
   comments: EspaceComment[];
   pinned?: boolean;

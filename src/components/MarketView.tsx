@@ -17,16 +17,28 @@ import {
   Store,
   Truck,
   Upload,
+  Video,
   Wallet,
   X,
 } from 'lucide-react';
 import { BRAND_INFO } from '../data/kinshasaData.ts';
 import { api, buildWhatsAppLink, getContactGoUrl } from '../lib/api.ts';
-import { publishProductDirectOnline, saveDemandeOnline } from '../lib/firestoreSync.ts';
+import {
+  publishProductDirectOnline,
+  saveDemandeOnline,
+  uploadUserMediaToStorage,
+} from '../lib/firestoreSync.ts';
 import { buildCardWhatsappUrl, formatPubDate, formatWhatsappDisplay } from '../lib/cardFormat.ts';
 import { MultiPrice, useCurrency } from '../lib/currency.tsx';
 import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/formValidation.ts';
 import { formatTranslation, tx, useLanguage } from '../lib/i18n.tsx';
+import {
+  MAX_VIDEO_DURATION_SECONDS,
+  MEDIA_UPLOAD_LIMIT_BANNER,
+  PHOTO_ONLY_INPUT_ACCEPT,
+  validatePhotoFile,
+  validateVideoFile,
+} from '../lib/mediaUpload.ts';
 import { BusyLabel, useActionLock } from '../lib/useActionLock.ts';
 import { compressImageFile } from '../lib/v5Assets.ts';
 import {
@@ -122,6 +134,10 @@ export const MarketView: React.FC<MarketViewProps> = ({
   const [sellWhatsapp, setSellWhatsapp] = useState(currentUser?.phone || '');
   const [sellVille, setSellVille] = useState(currentUser?.commune || currentUser?.province || 'Kinshasa');
   const [sellPhotoUrl, setSellPhotoUrl] = useState('');
+  const [sellVideoUrl, setSellVideoUrl] = useState('');
+  const [sellMediaUploading, setSellMediaUploading] = useState(false);
+  const [sellMediaProgress, setSellMediaProgress] = useState(0);
+  const [sellMediaStatus, setSellMediaStatus] = useState('');
   const [sellSaving, setSellSaving] = useState(false);
   const [sellError, setSellError] = useState<string | null>(null);
   const [sellSuccess, setSellSuccess] = useState<string | null>(null);
@@ -603,11 +619,80 @@ export const MarketView: React.FC<MarketViewProps> = ({
 
   const handleSellPhotoUpload = async (file: File | null) => {
     if (!file) return;
+    setSellError(null);
+    const check = validatePhotoFile(file);
+    if (!check.ok) {
+      setSellError(check.error);
+      return;
+    }
+    setSellMediaUploading(true);
+    setSellMediaProgress(5);
+    setSellMediaStatus(`Chargement photo (${(file.size / (1024 * 1024)).toFixed(1)} Mo)...`);
     try {
-      const compressed = await compressImageFile(file, 800, 0.8);
-      setSellPhotoUrl(compressed);
+      if (file.size <= 4_000_000) {
+        const compressed = await compressImageFile(file, 800, 0.8);
+        setSellPhotoUrl(compressed);
+        setSellMediaProgress(100);
+      } else {
+        const url = await uploadUserMediaToStorage(file, {
+          onProgress: (pct) => setSellMediaProgress(Math.max(5, Math.min(100, Math.round(pct)))),
+          onStatusNotice: (msg) => setSellMediaStatus(msg),
+        });
+        setSellPhotoUrl(url);
+        setSellMediaProgress(100);
+      }
     } catch {
-      setSellError(tx(lang, 'Impossible de lire la photo du produit.', 'Ekoki te kotanga photo.', 'Unable to read product photo.', 'Imeshindwa kusoma picha.'));
+      try {
+        const compressed = await compressImageFile(file, 800, 0.8);
+        setSellPhotoUrl(compressed);
+        setSellMediaProgress(100);
+      } catch {
+        setSellError(tx(lang, 'Impossible de lire la photo du produit.', 'Ekoki te kotanga photo.', 'Unable to read product photo.', 'Imeshindwa kusoma picha.'));
+      }
+    } finally {
+      setSellMediaUploading(false);
+    }
+  };
+
+  const handleSellVideoUpload = async (file: File | null) => {
+    if (!file) return;
+    setSellError(null);
+    const dur = await new Promise<number>((resolve) => {
+      const u = URL.createObjectURL(file);
+      const v = document.createElement('video');
+      v.preload = 'metadata';
+      const done = (d: number) => {
+        try { URL.revokeObjectURL(u); } catch {}
+        resolve(Number.isFinite(d) ? d : 0);
+      };
+      const tId = window.setTimeout(() => done(0), 5000);
+      v.onloadedmetadata = () => { window.clearTimeout(tId); done(v.duration || 0); };
+      v.onerror = () => { window.clearTimeout(tId); done(0); };
+      v.src = u;
+    });
+    const check = validateVideoFile(file, dur > 0 ? dur : undefined);
+    if (!check.ok) {
+      setSellError(check.error);
+      return;
+    }
+    if (dur > MAX_VIDEO_DURATION_SECONDS) {
+      setSellError('Vidéo trop longue (max 2 minutes / 500 Mo).');
+      return;
+    }
+    setSellMediaUploading(true);
+    setSellMediaProgress(2);
+    setSellMediaStatus(`Compression auto & envoi vidéo (${(file.size / (1024 * 1024)).toFixed(1)} Mo)...`);
+    try {
+      const url = await uploadUserMediaToStorage(file, {
+        onProgress: (pct) => setSellMediaProgress(Math.max(2, Math.min(100, Math.round(pct)))),
+        onStatusNotice: (msg) => setSellMediaStatus(msg),
+      });
+      setSellVideoUrl(url);
+      setSellMediaProgress(100);
+    } catch (err) {
+      setSellError(err instanceof Error ? err.message : "Échec de l'envoi vidéo.");
+    } finally {
+      setSellMediaUploading(false);
     }
   };
 
@@ -636,6 +721,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
         vendeur: sellVendeur.trim(),
         whatsapp: sellWhatsapp.trim(),
         photoUrl: sellPhotoUrl || undefined,
+        videoUrl: sellVideoUrl || undefined,
         ville: sellVille.trim() || 'Kinshasa',
       });
       setSellSuccess(
@@ -651,6 +737,9 @@ export const MarketView: React.FC<MarketViewProps> = ({
       setSellPrix('');
       setSellDescription('');
       setSellPhotoUrl('');
+      setSellVideoUrl('');
+      setSellMediaProgress(0);
+      setSellMediaStatus('');
       setShowSellModal(false);
       setMarketMainTab('acheter');
     } catch (err) {
@@ -1089,7 +1178,16 @@ export const MarketView: React.FC<MarketViewProps> = ({
                 >
                   <div>
                     {!lightMode &&
-                      (photoSrc && !failedProductPhotos[mat.id] ? (
+                      ((mat.videoUrl || mat.videoDataUrl) ? (
+                        <video
+                          src={mat.videoUrl || mat.videoDataUrl}
+                          poster={photoSrc || undefined}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          className="w-full h-40 object-cover rounded-xl border border-slate-100 dark:border-slate-800 bg-black"
+                        />
+                      ) : photoSrc && !failedProductPhotos[mat.id] ? (
                         <img
                           src={photoSrc}
                           alt={mat.name}
@@ -1896,7 +1994,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
               </div>
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
-                  {tx(lang, 'Photo du produit', 'Photo ya eloko', 'Product photo', 'Picha ya bidhaa')}
+                  {tx(lang, 'Photo du produit (max 50 Mo)', 'Photo ya eloko (max 50 Mo)', 'Product photo (max 50 MB)', 'Picha ya bidhaa (MB 50)')}
                 </label>
                 <label className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 flex items-center gap-2 cursor-pointer font-bold text-[#071A3E] dark:text-white">
                   <Upload className="w-4 h-4 text-[#00C2A8] shrink-0" />
@@ -1907,24 +2005,83 @@ export const MarketView: React.FC<MarketViewProps> = ({
                   </span>
                   <input
                     type="file"
-                    accept="image/*"
-                    onChange={(e) => void handleSellPhotoUpload(e.target.files?.[0] || null)}
+                    accept={PHOTO_ONLY_INPUT_ACCEPT}
+                    disabled={sellMediaUploading}
+                    onChange={(e) => {
+                      void handleSellPhotoUpload(e.target.files?.[0] || null);
+                      e.currentTarget.value = '';
+                    }}
                     className="hidden"
                   />
                 </label>
               </div>
+              <div className="sm:col-span-2">
+                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  {tx(lang, 'Vidéo produit (optionnel, max 500 Mo / 2 min)', 'Video ya eloko (max 500 Mo / 2 min)', 'Product video (optional, max 500 MB / 2 min)', 'Video ya bidhaa (MB 500 / dk 2)')}
+                </label>
+                <label className="w-full h-11 rounded-xl border border-dashed border-amber-400 bg-amber-50/50 dark:bg-slate-800 px-3 flex items-center gap-2 cursor-pointer font-bold text-[#071A3E] dark:text-white">
+                  <Video className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span className="truncate">
+                    {sellVideoUrl
+                      ? tx(lang, 'Vidéo prête ✓', 'Video ezali ✓', 'Video ready ✓', 'Video tayari ✓')
+                      : tx(lang, 'Ajouter une vidéo (compression auto)', 'Bakisa video', 'Add a video (auto-compress)', 'Ongeza video')}
+                  </span>
+                  <input
+                    type="file"
+                    accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+                    disabled={sellMediaUploading}
+                    onChange={(e) => {
+                      void handleSellVideoUpload(e.target.files?.[0] || null);
+                      e.currentTarget.value = '';
+                    }}
+                    className="hidden"
+                  />
+                </label>
+                <p className="mt-1 text-[11px] font-semibold text-slate-500">{MEDIA_UPLOAD_LIMIT_BANNER}</p>
+              </div>
             </div>
 
-            {sellPhotoUrl && (
-              <div className="flex items-center gap-3">
-                <img src={sellPhotoUrl} alt="Aperçu produit" className="w-16 h-16 rounded-xl object-cover border border-slate-200" />
-                <button
-                  type="button"
-                  onClick={() => setSellPhotoUrl('')}
-                  className="text-xs font-bold text-red-600 underline"
-                >
-                  {tx(lang, 'Retirer la photo', 'Longola photo', 'Remove photo', 'Ondoa picha')}
-                </button>
+            {(sellMediaUploading || sellMediaProgress > 0) && (
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-[#00C2A8]/50 space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-bold text-[#071A3E] dark:text-white">
+                  <span className="truncate">{sellMediaStatus || 'Envoi en cours...'}</span>
+                  <span className="font-mono-num">{sellMediaProgress}%</span>
+                </div>
+                <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                  <div
+                    className="h-full bg-[#00C2A8] transition-all duration-200"
+                    style={{ width: `${Math.min(100, Math.max(0, sellMediaProgress))}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {(sellPhotoUrl || sellVideoUrl) && (
+              <div className="flex flex-wrap items-center gap-3">
+                {sellPhotoUrl && (
+                  <div className="flex items-center gap-2">
+                    <img src={sellPhotoUrl} alt="Aperçu produit" className="w-16 h-16 rounded-xl object-cover border border-slate-200" />
+                    <button
+                      type="button"
+                      onClick={() => setSellPhotoUrl('')}
+                      className="text-xs font-bold text-red-600 underline"
+                    >
+                      {tx(lang, 'Retirer la photo', 'Longola photo', 'Remove photo', 'Ondoa picha')}
+                    </button>
+                  </div>
+                )}
+                {sellVideoUrl && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-emerald-700">Vidéo jointe ✓</span>
+                    <button
+                      type="button"
+                      onClick={() => setSellVideoUrl('')}
+                      className="text-xs font-bold text-red-600 underline"
+                    >
+                      Retirer vidéo
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1943,12 +2100,14 @@ export const MarketView: React.FC<MarketViewProps> = ({
 
             <button
               type="submit"
-              disabled={sellSaving}
+              disabled={sellSaving || sellMediaUploading}
               className="w-full min-h-[46px] rounded-xl bg-[#FFC107] hover:bg-amber-300 disabled:opacity-60 text-[#071A3E] font-black text-sm shadow-md"
             >
               {sellSaving
                 ? tx(lang, 'Publication en cours...', 'Ezali kobimisa...', 'Publishing...', 'Inachapisha...')
-                : tx(lang, 'Publier ce produit maintenant', 'Bimisa eloko sikoyo', 'Publish this product now', 'Chapisha bidhaa hii sasa')}
+                : sellMediaUploading
+                  ? `Chargement média ${sellMediaProgress}%...`
+                  : tx(lang, 'Publier ce produit maintenant', 'Bimisa eloko sikoyo', 'Publish this product now', 'Chapisha bidhaa hii sasa')}
             </button>
           </form>
         </div>

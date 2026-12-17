@@ -14,13 +14,22 @@ import {
   Send,
   ShieldCheck,
   Truck,
+  Video,
   X,
 } from 'lucide-react';
 import { DRC_PROVINCES, DRC_PROVINCE_CITIES } from '../data/kinshasaData.ts';
 import { api, getContactGoUrl } from '../lib/api.ts';
+import { uploadUserMediaToStorage } from '../lib/firestoreSync.ts';
 import { formatPriceInCurrency } from '../lib/currencyMath.ts';
 import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/formValidation.ts';
 import { tx, useLanguage } from '../lib/i18n.tsx';
+import {
+  MAX_VIDEO_DURATION_SECONDS,
+  MEDIA_UPLOAD_LIMIT_BANNER,
+  PHOTO_ONLY_INPUT_ACCEPT,
+  validatePhotoFile,
+  validateVideoFile,
+} from '../lib/mediaUpload.ts';
 import { detectMaliciousPayload, MAX_COMMENT_LENGTH, sanitizeUserInput } from '../lib/security.ts';
 import { BusyLabel, useActionLock } from '../lib/useActionLock.ts';
 import { compressImageFile } from '../lib/v5Assets.ts';
@@ -111,6 +120,10 @@ export const EspaceNayoView: React.FC<EspaceNayoViewProps> = ({
   const [quantityLabel, setQuantityLabel] = useState('');
   const [deliveryToday, setDeliveryToday] = useState(true);
   const [photoDataUrl, setPhotoDataUrl] = useState<string>('');
+  const [videoUrl, setVideoUrl] = useState<string>('');
+  const [mediaUploading, setMediaUploading] = useState(false);
+  const [mediaProgress, setMediaProgress] = useState(0);
+  const [mediaStatus, setMediaStatus] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -142,18 +155,80 @@ export const EspaceNayoView: React.FC<EspaceNayoViewProps> = ({
     });
   }, [posts, filterType, onlyMyProvince, onlyMyCommune, searchQuery, currentUser]);
 
-  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 4_000_000) {
-      setFeedback({ type: 'err', text: tx(lang, 'Photo trop lourde (max 4 Mo).', 'Fɔtɔ eleki monene (max 4 Mo).', 'Photo too large (max 4 MB).', 'Picha ni kubwa sana (isizidi MB 4).') });
+  const handleMediaUpload = async (file: File, kind: 'PHOTO' | 'VIDEO') => {
+    setFeedback(null);
+    if (kind === 'PHOTO') {
+      const check = validatePhotoFile(file);
+      if (!check.ok) {
+        setFeedback({ type: 'err', text: check.error });
+        return;
+      }
+      setMediaUploading(true);
+      setMediaProgress(5);
+      setMediaStatus(`Chargement photo (${(file.size / (1024 * 1024)).toFixed(1)} Mo)...`);
+      try {
+        if (file.size <= 4_000_000) {
+          const compressed = await compressImageFile(file, 1024, 0.78);
+          setPhotoDataUrl(compressed);
+          setMediaProgress(100);
+        } else {
+          const url = await uploadUserMediaToStorage(file, {
+            onProgress: (pct) => setMediaProgress(Math.max(5, Math.min(100, Math.round(pct)))),
+            onStatusNotice: (msg) => setMediaStatus(msg),
+          });
+          setPhotoDataUrl(url);
+          setMediaProgress(100);
+        }
+      } catch (err) {
+        setFeedback({
+          type: 'err',
+          text: err instanceof Error ? err.message : tx(lang, 'Impossible de traiter cette photo.', 'Ekoki te kosala na fɔtɔ oyo.', 'Unable to process this photo.', 'Imeshindwa kuchakata picha hii.'),
+        });
+      } finally {
+        setMediaUploading(false);
+      }
       return;
     }
+
+    const dur = await new Promise<number>((resolve) => {
+      const u = URL.createObjectURL(file);
+      const v = document.createElement('video');
+      v.preload = 'metadata';
+      const done = (d: number) => {
+        try { URL.revokeObjectURL(u); } catch {}
+        resolve(Number.isFinite(d) ? d : 0);
+      };
+      const tId = window.setTimeout(() => done(0), 5000);
+      v.onloadedmetadata = () => { window.clearTimeout(tId); done(v.duration || 0); };
+      v.onerror = () => { window.clearTimeout(tId); done(0); };
+      v.src = u;
+    });
+    const check = validateVideoFile(file, dur > 0 ? dur : undefined);
+    if (!check.ok) {
+      setFeedback({ type: 'err', text: check.error });
+      return;
+    }
+    if (dur > MAX_VIDEO_DURATION_SECONDS) {
+      setFeedback({ type: 'err', text: 'Vidéo trop longue (max 2 minutes / 500 Mo).' });
+      return;
+    }
+    setMediaUploading(true);
+    setMediaProgress(2);
+    setMediaStatus(`Compression auto & envoi vidéo (${(file.size / (1024 * 1024)).toFixed(1)} Mo)...`);
     try {
-      const compressed = await compressImageFile(file, 1024, 0.78);
-      setPhotoDataUrl(compressed);
-    } catch {
-      setFeedback({ type: 'err', text: tx(lang, 'Impossible de traiter cette photo.', 'Ekoki te kosala na fɔtɔ oyo.', 'Unable to process this photo.', 'Imeshindwa kuchakata picha hii.') });
+      const url = await uploadUserMediaToStorage(file, {
+        onProgress: (pct) => setMediaProgress(Math.max(2, Math.min(100, Math.round(pct)))),
+        onStatusNotice: (msg) => setMediaStatus(msg),
+      });
+      setVideoUrl(url);
+      setMediaProgress(100);
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : "Échec de l'envoi vidéo.",
+      });
+    } finally {
+      setMediaUploading(false);
     }
   };
 
@@ -191,6 +266,7 @@ export const EspaceNayoView: React.FC<EspaceNayoViewProps> = ({
           quantityLabel: postType === 'VENTE' ? quantityLabel.trim() || undefined : undefined,
           deliveryToday: postType === 'VENTE' ? deliveryToday : false,
           photoDataUrl: photoDataUrl || undefined,
+          videoUrl: videoUrl || undefined,
         });
         onPostCreated(res.post);
         setTitle('');
@@ -198,6 +274,9 @@ export const EspaceNayoView: React.FC<EspaceNayoViewProps> = ({
         setPriceCdf('');
         setQuantityLabel('');
         setPhotoDataUrl('');
+        setVideoUrl('');
+        setMediaProgress(0);
+        setMediaStatus('');
         setComposerOpen(false);
         setFeedback({ type: 'ok', text: tx(lang, 'Publication ajoutée dans Espace NAYO !', 'Lisakoli ebakisami na Espace NAYO !', 'Post added to Espace NAYO!', 'Chapisho limeongezwa kwenye Espace NAYO!') });
       } catch (err) {
@@ -504,7 +583,7 @@ export const EspaceNayoView: React.FC<EspaceNayoViewProps> = ({
             <FieldErrorText message={fieldErrors['espace-description']} />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <select
               value={province}
               onChange={(e) => {
@@ -533,10 +612,51 @@ export const EspaceNayoView: React.FC<EspaceNayoViewProps> = ({
             </select>
             <label className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 px-3 py-2 text-xs font-bold text-slate-700 cursor-pointer hover:bg-slate-50">
               <Camera className="w-4 h-4 text-[#00C2A8]" />
-              {photoDataUrl ? tx(lang, 'Photo ajoutée', 'Fɔtɔ ebakisami', 'Photo added', 'Picha imeongezwa') : tx(lang, 'Ajouter photo', 'Bakisa fɔtɔ', 'Add photo', 'Ongeza picha')}
-              <input type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
+              {photoDataUrl ? tx(lang, 'Photo ajoutée ✓', 'Fɔtɔ ebakisami ✓', 'Photo added ✓', 'Picha imeongezwa ✓') : tx(lang, 'Photo (50 Mo)', 'Fɔtɔ (50 Mo)', 'Photo (50 MB)', 'Picha (50 MB)')}
+              <input
+                type="file"
+                accept={PHOTO_ONLY_INPUT_ACCEPT}
+                disabled={mediaUploading}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleMediaUpload(f, 'PHOTO');
+                  e.currentTarget.value = '';
+                }}
+                className="hidden"
+              />
+            </label>
+            <label className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-amber-400 px-3 py-2 text-xs font-bold text-slate-700 cursor-pointer hover:bg-amber-50">
+              <Video className="w-4 h-4 text-amber-600" />
+              {videoUrl ? tx(lang, 'Vidéo ajoutée ✓', 'Video ebakisami ✓', 'Video added ✓', 'Video imeongezwa ✓') : tx(lang, 'Vidéo (500 Mo)', 'Video (500 Mo)', 'Video (500 MB)', 'Video (500 MB)')}
+              <input
+                type="file"
+                accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+                disabled={mediaUploading}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleMediaUpload(f, 'VIDEO');
+                  e.currentTarget.value = '';
+                }}
+                className="hidden"
+              />
             </label>
           </div>
+
+          {(mediaUploading || mediaProgress > 0) && (
+            <div className="p-3 rounded-xl bg-slate-50 border border-[#00C2A8]/50 space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-bold text-[#071A3E]">
+                <span className="truncate">{mediaStatus || 'Chargement média...'}</span>
+                <span className="font-mono-num">{mediaProgress}%</span>
+              </div>
+              <div className="w-full h-2.5 rounded-full bg-slate-200 overflow-hidden">
+                <div
+                  className="h-full bg-[#00C2A8] transition-all duration-200"
+                  style={{ width: `${Math.min(100, Math.max(0, mediaProgress))}%` }}
+                />
+              </div>
+            </div>
+          )}
+          <p className="text-[11px] font-bold text-slate-500">{MEDIA_UPLOAD_LIMIT_BANNER}</p>
 
           {postType === 'VENTE' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-emerald-50 border border-emerald-200 rounded-2xl p-3">
@@ -570,13 +690,13 @@ export const EspaceNayoView: React.FC<EspaceNayoViewProps> = ({
             </button>
             <button
               type="submit"
-              disabled={submitting || isLocked('espace-publish')}
+              disabled={submitting || mediaUploading || isLocked('espace-publish')}
               className="px-5 py-2.5 rounded-xl bg-[#00C2A8] hover:bg-[#00b098] text-[#071A3E] font-extrabold text-sm shadow disabled:opacity-60"
             >
               <BusyLabel
-                busy={submitting || isLocked('espace-publish')}
+                busy={submitting || mediaUploading || isLocked('espace-publish')}
                 label={tx(lang, 'Publier maintenant', 'Bimisa sikoyo', 'Publish now', 'Chapisha sasa')}
-                loadingText={tx(lang, 'Chargement...', 'Ezali kotyama...', 'Loading...', 'Inapakia...')}
+                loadingText={mediaUploading ? `${mediaProgress}%...` : tx(lang, 'Chargement...', 'Ezali kotyama...', 'Loading...', 'Inapakia...')}
               />
             </button>
           </div>
@@ -667,6 +787,16 @@ export const EspaceNayoView: React.FC<EspaceNayoViewProps> = ({
                     src={post.photoDataUrl}
                     alt={post.title}
                     className="w-full max-h-72 object-cover rounded-2xl border border-slate-100"
+                  />
+                )}
+
+                {post.videoUrl && (
+                  <video
+                    src={post.videoUrl}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    className="w-full max-h-80 rounded-2xl border border-slate-100 bg-black"
                   />
                 )}
 

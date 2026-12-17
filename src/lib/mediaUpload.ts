@@ -3,13 +3,14 @@
 
 export const DEFAULT_NAYO_AD_IMAGE = '/icon-512.png';
 
-export const MAX_PHOTO_BYTES = 30 * 1024 * 1024; // 30 Mo
+export const MAX_PHOTO_BYTES = 50 * 1024 * 1024; // 50 Mo
 export const COMPRESS_PHOTO_THRESHOLD_BYTES = 10 * 1024 * 1024; // 10 Mo
 export const PHOTO_MAX_WIDTH_PX = 1600;
 export const PHOTO_COMPRESSION_QUALITY = 0.85;
 export const MAX_BILLBOARD_PHOTOS = 5;
 
-export const MAX_VIDEO_BYTES = 150 * 1024 * 1024; // 150 Mo
+export const MAX_VIDEO_BYTES = 500 * 1024 * 1024; // 500 Mo
+export const COMPRESS_VIDEO_THRESHOLD_BYTES = 60 * 1024 * 1024; // 60 Mo
 export const MAX_VIDEO_DURATION_SECONDS = 120; // 2 minutes
 
 export const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // 10 Mo
@@ -17,7 +18,7 @@ export const MAX_AUDIO_DURATION_SECONDS = 60; // 60 secondes
 
 export const MAX_UPLOAD_RETRIES = 3;
 export const UPLOAD_FAILED_CONNECTION_MESSAGE = 'Échec upload - Vérifie ta connexion - Réessaie';
-export const MEDIA_UPLOAD_LIMIT_BANNER = 'Photo max 30 Mo • Vidéo max 150 Mo • 2 min max';
+export const MEDIA_UPLOAD_LIMIT_BANNER = 'Photo max 50 Mo • Vidéo max 500 Mo • 2 min max';
 export const MEDIA_ADDED_SUCCESS_MESSAGE = 'Média ajouté avec succès';
 export const EXPECTED_STORAGE_BUCKET = 'nayopro-gratuit.firebasestorage.app';
 export const STORAGE_BILLBOARD_FOLDER = 'panneau_publicitaire';
@@ -364,13 +365,13 @@ export function validateVideoFile(
   if (file.size > MAX_VIDEO_BYTES) {
     return {
       ok: false,
-      error: `Vidéo trop longue / trop lourde, max 2 min / 150 Méga (${(file.size / (1024 * 1024)).toFixed(1)} Mo).`,
+      error: `Vidéo trop lourde, max 2 min / 500 Méga (${(file.size / (1024 * 1024)).toFixed(1)} Mo).`,
     };
   }
   if (typeof durationSeconds === 'number' && durationSeconds > MAX_VIDEO_DURATION_SECONDS) {
     return {
       ok: false,
-      error: `Vidéo trop longue / trop lourde, max 2 min / 150 Méga (${Math.round(durationSeconds)}s).`,
+      error: `Vidéo trop longue, max 2 min / 500 Méga (${Math.round(durationSeconds)}s).`,
     };
   }
   return { ok: true, mimeType: detected.mimeType, ext: detected.ext };
@@ -512,6 +513,268 @@ export async function compressPhotoForBillboard(file: File): Promise<File> {
       canvas.width = 0;
       canvas.height = 0;
     }
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+export interface VideoCompressionOptions {
+  thresholdBytes?: number;
+  maxHeightPx?: number;
+  videoBitsPerSecond?: number;
+  onProgress?: (pct: number) => void;
+  signal?: AbortSignal;
+}
+
+export interface PreparedVideoResult {
+  file: File;
+  wasCompressed: boolean;
+  originalBytes: number;
+  finalBytes: number;
+}
+
+/**
+ * Compresse automatiquement les vidéos lourdes (> 60 Mo par défaut) dans le navigateur
+ * sans dégrader la netteté (720p ~1.6 Mbps VP9/VP8/MP4) tout en gardant un fallback
+ * sans perte vers le fichier original (jusqu'à 500 Mo) si l'encodage navigateur échoue
+ * ou ne réduit pas la taille.
+ */
+export async function compressVideoForUpload(
+  file: File,
+  options: VideoCompressionOptions = {}
+): Promise<PreparedVideoResult> {
+  const check = validateVideoFile(file);
+  if (!check.ok) {
+    throw new Error(check.error);
+  }
+  const threshold = options.thresholdBytes ?? COMPRESS_VIDEO_THRESHOLD_BYTES;
+  if (
+    file.size <= threshold ||
+    typeof document === 'undefined' ||
+    typeof MediaRecorder === 'undefined' ||
+    typeof URL === 'undefined' ||
+    typeof URL.createObjectURL !== 'function'
+  ) {
+    return {
+      file,
+      wasCompressed: false,
+      originalBytes: file.size,
+      finalBytes: file.size,
+    };
+  }
+
+  const mimeCandidates = [
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm',
+    'video/mp4',
+  ];
+  const chosenMime =
+    typeof MediaRecorder.isTypeSupported === 'function'
+      ? mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || ''
+      : '';
+  if (!chosenMime) {
+    return {
+      file,
+      wasCompressed: false,
+      originalBytes: file.size,
+      finalBytes: file.size,
+    };
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  const video = document.createElement('video');
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = 'auto';
+  video.crossOrigin = 'anonymous';
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(() => reject(new Error('Timeout chargement vidéo')), 15000);
+      video.onloadedmetadata = () => {
+        window.clearTimeout(timer);
+        resolve();
+      };
+      video.onerror = () => {
+        window.clearTimeout(timer);
+        reject(new Error('Décodage vidéo impossible'));
+      };
+      video.src = objectUrl;
+    });
+
+    const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+    if (dur > MAX_VIDEO_DURATION_SECONDS) {
+      throw new Error(`Vidéo trop longue (${Math.round(dur)}s, max 2 min).`);
+    }
+
+    const captureCapable = video as HTMLVideoElement & {
+      captureStream?: () => MediaStream;
+      mozCaptureStream?: () => MediaStream;
+    };
+    const streamFn = captureCapable.captureStream || captureCapable.mozCaptureStream;
+    if (typeof streamFn !== 'function') {
+      return {
+        file,
+        wasCompressed: false,
+        originalBytes: file.size,
+        finalBytes: file.size,
+      };
+    }
+
+    // Garder une compression rapide uniquement si le clip est <= 120s et navigateur supporte captureStream
+    const srcW = Math.max(1, video.videoWidth || 1280);
+    const srcH = Math.max(1, video.videoHeight || 720);
+    const maxH = options.maxHeightPx ?? 720;
+    const scale = srcH > maxH ? maxH / srcH : 1;
+    const targetW = Math.max(2, Math.round((srcW * scale) / 2) * 2);
+    const targetH = Math.max(2, Math.round((srcH * scale) / 2) * 2);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return { file, wasCompressed: false, originalBytes: file.size, finalBytes: file.size };
+    }
+
+    const sourceStream = streamFn.call(video);
+    const canvasStream = canvas.captureStream(24);
+    const tracks: MediaStreamTrack[] = [
+      ...canvasStream.getVideoTracks(),
+      ...sourceStream.getAudioTracks(),
+    ];
+    const combinedStream = new MediaStream(tracks);
+
+    const chunks: Blob[] = [];
+    const recorder = new MediaRecorder(combinedStream, {
+      mimeType: chosenMime,
+      videoBitsPerSecond: options.videoBitsPerSecond ?? 1_600_000,
+    });
+    recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+    };
+
+    const compressedBlob = await new Promise<Blob | null>((resolve) => {
+      let stopped = false;
+      let rafId = 0;
+
+      const finish = (result: Blob | null) => {
+        if (stopped) return;
+        stopped = true;
+        if (rafId) cancelAnimationFrame(rafId);
+        try {
+          if (recorder.state !== 'inactive') recorder.stop();
+        } catch {}
+        tracks.forEach((t) => {
+          try {
+            t.stop();
+          } catch {}
+        });
+        try {
+          video.pause();
+        } catch {}
+        resolve(result);
+      };
+
+      const onAbort = () => finish(null);
+      if (options.signal) {
+        if (options.signal.aborted) {
+          finish(null);
+          return;
+        }
+        options.signal.addEventListener('abort', onAbort, { once: true });
+      }
+
+      // Sécurité anti-blocage : si la compression prend plus de (durée + 20s) ou max 75s, fallback original
+      const maxTimeMs = Math.min(75_000, Math.max(25_000, Math.round((dur || 30) * 1200) + 15_000));
+      const watchdog = window.setTimeout(() => finish(null), maxTimeMs);
+
+      recorder.onstop = () => {
+        window.clearTimeout(watchdog);
+        if (options.signal) options.signal.removeEventListener('abort', onAbort);
+        const typeOut = chosenMime.split(';')[0] || 'video/webm';
+        const out = chunks.length > 0 ? new Blob(chunks, { type: typeOut }) : null;
+        finish(out);
+      };
+      recorder.onerror = () => {
+        window.clearTimeout(watchdog);
+        finish(null);
+      };
+
+      const drawFrame = () => {
+        if (stopped || video.paused || video.ended) return;
+        ctx.drawImage(video, 0, 0, targetW, targetH);
+        if (dur > 0 && options.onProgress) {
+          const pct = Math.min(99, Math.max(1, Math.round((video.currentTime / dur) * 100)));
+          options.onProgress(pct);
+        }
+        rafId = requestAnimationFrame(drawFrame);
+      };
+
+      video.onended = () => {
+        options.onProgress?.(100);
+        try {
+          if (recorder.state !== 'inactive') recorder.stop();
+        } catch {}
+      };
+
+      recorder.start(500);
+      video.currentTime = 0;
+      void video
+        .play()
+        .then(() => {
+          drawFrame();
+        })
+        .catch(() => {
+          window.clearTimeout(watchdog);
+          finish(null);
+        });
+    });
+
+    canvas.width = 0;
+    canvas.height = 0;
+
+    if (options.signal?.aborted) {
+      throw new UploadCancelledError();
+    }
+
+    if (!compressedBlob || compressedBlob.size <= 1024 || compressedBlob.size >= file.size * 0.95) {
+      return {
+        file,
+        wasCompressed: false,
+        originalBytes: file.size,
+        finalBytes: file.size,
+      };
+    }
+
+    const outMime = compressedBlob.type || (chosenMime.includes('mp4') ? 'video/mp4' : 'video/webm');
+    const outExt = outMime.includes('mp4') ? 'mp4' : 'webm';
+    const baseName = file.name.replace(/\.[^.]+$/, '') || 'video';
+    const compressedFile = new File([compressedBlob], `${baseName}_opt.${outExt}`, {
+      type: outMime,
+      lastModified: file.lastModified || Date.now(),
+    });
+    return {
+      file: compressedFile,
+      wasCompressed: true,
+      originalBytes: file.size,
+      finalBytes: compressedFile.size,
+    };
+  } catch (err) {
+    if (err instanceof UploadCancelledError) throw err;
+    if (err instanceof Error && /trop longue/i.test(err.message)) throw err;
+    return {
+      file,
+      wasCompressed: false,
+      originalBytes: file.size,
+      finalBytes: file.size,
+    };
+  } finally {
+    try {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    } catch {}
     URL.revokeObjectURL(objectUrl);
   }
 }
@@ -839,7 +1102,12 @@ export async function runResumableChunkedHttpUpload(
   });
 
   const uploadId = initRes.uploadId;
-  const defaultChunkSize = totalBytes <= 5 * 1024 * 1024 ? 512 * 1024 : 2 * 1024 * 1024;
+  const defaultChunkSize =
+    totalBytes <= 5 * 1024 * 1024
+      ? 512 * 1024
+      : totalBytes > 50 * 1024 * 1024
+        ? 4 * 1024 * 1024
+        : 2 * 1024 * 1024;
   const chunkSize = Math.max(64 * 1024, Math.min(4 * 1024 * 1024, initRes.chunkSizeHint || defaultChunkSize));
 
   const cleanupOnAbort = async () => {

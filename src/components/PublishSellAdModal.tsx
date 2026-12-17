@@ -1,8 +1,16 @@
 import React, { useState } from 'react';
-import { Store, Camera, X, Check } from 'lucide-react';
+import { Store, Camera, Video, X, Check } from 'lucide-react';
 import { useLanguage } from '../lib/i18n.tsx';
 import type { MaterialItem, CurrencyCode } from '../types.ts';
 import { compressImageFile } from '../lib/v5Assets.ts';
+import { uploadUserMediaToStorage } from '../lib/firestoreSync.ts';
+import {
+  MAX_VIDEO_DURATION_SECONDS,
+  MEDIA_UPLOAD_LIMIT_BANNER,
+  PHOTO_ONLY_INPUT_ACCEPT,
+  validatePhotoFile,
+  validateVideoFile,
+} from '../lib/mediaUpload.ts';
 
 interface PublishSellAdModalProps {
   onClose: () => void;
@@ -19,15 +27,90 @@ export function PublishSellAdModal({ onClose, onPublish, tauxUSD }: PublishSellA
   const [commune, setCommune] = useState('Gombe');
   const [description, setDescription] = useState('');
   const [photoDataUrl, setPhotoDataUrl] = useState<string>('');
+  const [videoUrl, setVideoUrl] = useState<string>('');
+  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadStatus, setUploadStatus] = useState('');
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setUploadError(null);
+    const check = validatePhotoFile(file);
+    if (!check.ok) {
+      setUploadError(check.error);
+      return;
+    }
+    setUploading(true);
+    setUploadProgress(5);
+    setUploadStatus(`Chargement photo (${(file.size / (1024 * 1024)).toFixed(1)} Mo)...`);
     try {
-      const compressed = await compressImageFile(file);
-      setPhotoDataUrl(compressed);
+      if (file.size <= 4_000_000) {
+        const compressed = await compressImageFile(file);
+        setPhotoDataUrl(compressed);
+        setUploadProgress(100);
+      } else {
+        const url = await uploadUserMediaToStorage(file, {
+          onProgress: (pct) => setUploadProgress(Math.max(5, Math.min(100, Math.round(pct)))),
+          onStatusNotice: (msg) => setUploadStatus(msg),
+        });
+        setPhotoDataUrl(url);
+        setUploadProgress(100);
+      }
     } catch {
-      // fallback
+      try {
+        const compressed = await compressImageFile(file);
+        setPhotoDataUrl(compressed);
+        setUploadProgress(100);
+      } catch (err) {
+        setUploadError(err instanceof Error ? err.message : 'Erreur chargement photo.');
+      }
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadError(null);
+    const dur = await new Promise<number>((resolve) => {
+      const u = URL.createObjectURL(file);
+      const v = document.createElement('video');
+      v.preload = 'metadata';
+      const done = (d: number) => {
+        try { URL.revokeObjectURL(u); } catch {}
+        resolve(Number.isFinite(d) ? d : 0);
+      };
+      const tId = window.setTimeout(() => done(0), 5000);
+      v.onloadedmetadata = () => { window.clearTimeout(tId); done(v.duration || 0); };
+      v.onerror = () => { window.clearTimeout(tId); done(0); };
+      v.src = u;
+    });
+    const check = validateVideoFile(file, dur > 0 ? dur : undefined);
+    if (!check.ok) {
+      setUploadError(check.error);
+      return;
+    }
+    if (dur > MAX_VIDEO_DURATION_SECONDS) {
+      setUploadError('Vidéo trop longue (max 2 minutes / 500 Mo).');
+      return;
+    }
+    setUploading(true);
+    setUploadProgress(2);
+    setUploadStatus(`Compression auto & envoi vidéo (${(file.size / (1024 * 1024)).toFixed(1)} Mo)...`);
+    try {
+      const url = await uploadUserMediaToStorage(file, {
+        onProgress: (pct) => setUploadProgress(Math.max(2, Math.min(100, Math.round(pct)))),
+        onStatusNotice: (msg) => setUploadStatus(msg),
+      });
+      setVideoUrl(url);
+      setUploadProgress(100);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Erreur chargement vidéo.');
+    } finally {
+      setUploading(false);
     }
   };
 
@@ -50,6 +133,7 @@ export function PublishSellAdModal({ onClose, onPublish, tauxUSD }: PublishSellA
       visualKey: 'ciment',
       description,
       photoDataUrl: photoDataUrl || 'https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&w=800&q=80',
+      ...(videoUrl ? { videoUrl, videoDataUrl: videoUrl } : {}),
       inStock: true,
       marketCategory: category === 'Matériaux' ? 'Matériaux' : category === 'Location' ? 'Location Grue' : 'Boutique',
     });
@@ -77,6 +161,12 @@ export function PublishSellAdModal({ onClose, onPublish, tauxUSD }: PublishSellA
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-4">
+          {uploadError && (
+            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-700">
+              {uploadError}
+            </div>
+          )}
+
           <div>
             <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Nom du produit / article</label>
             <input
@@ -151,15 +241,53 @@ export function PublishSellAdModal({ onClose, onPublish, tauxUSD }: PublishSellA
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Photo du produit</label>
-            <label className="flex items-center justify-center gap-2 p-4 border-2 border-dashed border-zinc-300 dark:border-zinc-700 rounded-2xl cursor-pointer hover:border-orange-500 transition-all bg-zinc-50 dark:bg-zinc-800/50">
-              <Camera className="w-5 h-5 text-orange-600" />
-              <span className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                {photoDataUrl ? 'Photo chargée avec succès ✓' : 'Ajouter une photo'}
-              </span>
-              <input type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
+          <div className="space-y-2">
+            <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400">
+              Photo (max 50 Mo) ou Vidéo (max 500 Mo / 2 min)
             </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex items-center justify-center gap-2 p-3 border-2 border-dashed border-zinc-300 dark:border-zinc-700 rounded-2xl cursor-pointer hover:border-orange-500 transition-all bg-zinc-50 dark:bg-zinc-800/50">
+                <Camera className="w-4 h-4 text-orange-600 shrink-0" />
+                <span className="text-xs font-bold text-zinc-700 dark:text-zinc-300 truncate">
+                  {photoDataUrl ? 'Photo prête ✓' : 'Photo (50 Mo)'}
+                </span>
+                <input
+                  type="file"
+                  accept={PHOTO_ONLY_INPUT_ACCEPT}
+                  disabled={uploading}
+                  onChange={handlePhotoUpload}
+                  className="hidden"
+                />
+              </label>
+              <label className="flex items-center justify-center gap-2 p-3 border-2 border-dashed border-amber-400 dark:border-amber-600 rounded-2xl cursor-pointer hover:border-amber-500 transition-all bg-zinc-50 dark:bg-zinc-800/50">
+                <Video className="w-4 h-4 text-amber-600 shrink-0" />
+                <span className="text-xs font-bold text-zinc-700 dark:text-zinc-300 truncate">
+                  {videoUrl ? 'Vidéo prête ✓' : 'Vidéo (500 Mo)'}
+                </span>
+                <input
+                  type="file"
+                  accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+                  disabled={uploading}
+                  onChange={handleVideoUpload}
+                  className="hidden"
+                />
+              </label>
+            </div>
+            {(uploading || uploadProgress > 0) && (
+              <div className="p-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-[#00C2A8]/50 space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-bold text-zinc-800 dark:text-zinc-200">
+                  <span className="truncate">{uploadStatus || 'Chargement...'}</span>
+                  <span className="font-mono-num">{uploadProgress}%</span>
+                </div>
+                <div className="w-full h-2 rounded-full bg-zinc-300 dark:bg-zinc-700 overflow-hidden">
+                  <div
+                    className="h-full bg-[#00C2A8] transition-all duration-200"
+                    style={{ width: `${Math.min(100, Math.max(0, uploadProgress))}%` }}
+                  />
+                </div>
+              </div>
+            )}
+            <p className="text-[11px] text-zinc-500 font-semibold">{MEDIA_UPLOAD_LIMIT_BANNER}</p>
           </div>
 
           <div className="pt-4 flex gap-3">
@@ -172,10 +300,11 @@ export function PublishSellAdModal({ onClose, onPublish, tauxUSD }: PublishSellA
             </button>
             <button
               type="submit"
-              className="flex-1 py-3.5 bg-orange-600 hover:bg-orange-500 text-white font-bold rounded-2xl shadow-lg flex items-center justify-center gap-2"
+              disabled={uploading}
+              className="flex-1 py-3.5 bg-orange-600 hover:bg-orange-500 disabled:opacity-60 text-white font-bold rounded-2xl shadow-lg flex items-center justify-center gap-2"
             >
               <Check className="w-5 h-5" />
-              PUBLIER L'ANNONCE
+              {uploading ? `Envoi ${uploadProgress}%...` : "PUBLIER L'ANNONCE"}
             </button>
           </div>
         </form>

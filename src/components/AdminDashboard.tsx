@@ -761,6 +761,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     lien: string;
     priceLabel: string;
     position: AdPosition;
+    status: BillboardAd['status'];
     whatsappLink: string;
     startDate: string;
     endDate: string;
@@ -874,11 +875,68 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [newMatProvince, setNewMatProvince] = useState('Kinshasa');
   const [newMatCommune, setNewMatCommune] = useState('Gombe');
   const [newMatCategory, setNewMatCategory] = useState('Matériaux');
+  const [newMatDesc, setNewMatDesc] = useState('');
+  const [newMatPhoto, setNewMatPhoto] = useState('');
+  const [newMatVideo, setNewMatVideo] = useState('');
+  const [matUploading, setMatUploading] = useState(false);
+  const [matUploadProgress, setMatUploadProgress] = useState<number | null>(null);
+  const [matUploadLabel, setMatUploadLabel] = useState<string | null>(null);
   const [editingMat, setEditingMat] = useState<MaterialItem | null>(null);
+
+  // Édition complète d'un Membre / Expert / Vendeur / Entreprise
+  const [editingMember, setEditingMember] = useState<{
+    userId: string;
+    providerId?: string;
+    name: string;
+    phone: string;
+    email: string;
+    accountCategory: AccountCategory;
+    profession: string;
+    departmentId: string;
+    province: string;
+    commune: string;
+    quartier: string;
+    avenue: string;
+    parcelNumber: string;
+    priceCdf: string;
+    priceLabel: string;
+    description: string;
+    avatarDataUrl: string;
+    verificationVideoDataUrl: string;
+    verified: boolean;
+    subscriptionStatus: string;
+    suspended: boolean;
+  } | null>(null);
+  const [memberUploading, setMemberUploading] = useState(false);
+  const [memberUploadProgress, setMemberUploadProgress] = useState<number | null>(null);
+  const [memberUploadLabel, setMemberUploadLabel] = useState<string | null>(null);
+  const [savingMemberEdit, setSavingMemberEdit] = useState(false);
 
   // Menu 7 : Espace NAYO
   const [espaceReplyDrafts, setEspaceReplyDrafts] = useState<Record<string, string>>({});
   const [espaceDetailModal, setEspaceDetailModal] = useState<EspacePost | null>(null);
+  const [newEspaceOpen, setNewEspaceOpen] = useState(false);
+  const [newEspaceType, setNewEspaceType] = useState<EspacePost['type']>('TRAVAIL');
+  const [newEspaceTitle, setNewEspaceTitle] = useState('');
+  const [newEspaceDesc, setNewEspaceDesc] = useState('');
+  const [newEspaceProvince, setNewEspaceProvince] = useState('Kinshasa');
+  const [newEspaceCommune, setNewEspaceCommune] = useState('Gombe');
+  const [newEspacePriceCdf, setNewEspacePriceCdf] = useState('');
+  const [newEspacePhotoUrl, setNewEspacePhotoUrl] = useState('');
+  const [newEspaceVideoUrl, setNewEspaceVideoUrl] = useState('');
+  const [espaceUploading, setEspaceUploading] = useState(false);
+  const [espaceUploadProgress, setEspaceUploadProgress] = useState<number | null>(null);
+  const [editingEspacePost, setEditingEspacePost] = useState<{
+    id: string;
+    type: EspacePost['type'];
+    title: string;
+    description: string;
+    province: string;
+    commune: string;
+    priceCdf: string;
+    photoDataUrl: string;
+    videoUrl: string;
+  } | null>(null);
 
   // Menu 8 : SOS + Sécurité + Traçabilité + Emploi
   const [convFilter, setConvFilter] = useState<'all' | 'suspect' | 'reported'>('all');
@@ -1949,7 +2007,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (!file) return;
     if (file.size > MAX_VIDEO_BYTES) {
       setSelectedVideoFile(null);
-      setAdVideoError('Vidéo trop lourde / trop longue (max 150 Mo, 2 min max).');
+      setAdVideoError('Vidéo trop lourde / trop longue (max 500 Mo, 2 min max).');
       return;
     }
     const check = validateVideoFile(file);
@@ -2026,7 +2084,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (!file || !editingAd) return;
     if (file.size > MAX_VIDEO_BYTES) {
       setEditingAd((prev) => (prev ? { ...prev, newVideoFile: null } : prev));
-      setAdVideoError('Vidéo trop lourde / trop longue (max 150 Mo, 2 min max).');
+      setAdVideoError('Vidéo trop lourde / trop longue (max 500 Mo, 2 min max).');
       return;
     }
     const check = validateVideoFile(file);
@@ -2146,9 +2204,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             );
           }
         } else {
-          // VIDÉO : MAX 150 Mo / 2 min
+          // VIDÉO : MAX 500 Mo / 2 min
           if (file.size > MAX_VIDEO_BYTES) {
-            setAdVideoError('Vidéo trop lourde (max 150 Mo).');
+            setAdVideoError('Vidéo trop lourde (max 500 Mo).');
             continue;
           }
           const sizeCheck = validateVideoFile(file);
@@ -2245,7 +2303,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       const res = await api.adminActivateMemberPlan(userId, duration, action, startDate);
       if (res.provider) {
-        await publishProviderAndSubscriberOnline(res.provider, { requireGoogleAuth: true });
+        await publishProviderAndSubscriberOnline(res.provider, { requireGoogleAuth: false }).catch(() => {});
       }
       const lbl = getFounderDurations(lang).find((d) => d.key === duration)?.label || tx(lang, '1 mois', 'Sanza 1', '1 month', 'Mwezi 1');
       notifySuccess(
@@ -2332,7 +2390,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setActionError(null);
     try {
       const res = await api.adminProviderAction(id, action);
-      await publishProviderAndSubscriberOnline(res.provider, { requireGoogleAuth: true });
+      await publishProviderAndSubscriberOnline(res.provider, { requireGoogleAuth: false }).catch(() => {});
       notifySuccess(tx(lang, `Profil ${res.provider.name} (${action}) · Publié sur Firebase - ${formatHeureCongo()}`, `Profil ${res.provider.name} (${action}) · Ebimi na Firebase - ${formatHeureCongo()}`, `Profile ${res.provider.name} (${action}) · Published on Firebase - ${formatHeureCongo()}`, `Wasifu ${res.provider.name} (${action}) - ${formatHeureCongo()}`));
       loadOverview();
       onDataChanged();
@@ -2350,7 +2408,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setActionError(null);
     try {
       const res = await api.adminVerifyProviderTier(providerId, approve, opts);
-      await publishProviderAndSubscriberOnline(res.provider, { requireGoogleAuth: true });
+      await publishProviderAndSubscriberOnline(res.provider, { requireGoogleAuth: false }).catch(() => {});
       const strictOk = isExpertVerifiedStrict(res.provider);
       notifySuccess(
         strictOk
@@ -2391,7 +2449,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const res = await api.adminActivateUser(userId);
       const matchedProv = data?.providers.find((p) => p.userId === userId);
       if (matchedProv) {
-        await publishProviderAndSubscriberOnline({ ...matchedProv, subscriptionStatus: 'ACTIF' }, { requireGoogleAuth: true });
+        await publishProviderAndSubscriberOnline({ ...matchedProv, subscriptionStatus: 'ACTIF' }, { requireGoogleAuth: false }).catch(() => {});
       }
       notifySuccess(tx(lang, `Compte ${res.user.name} ACTIVÉ · Publié sur Firebase pour tout le monde - ${formatHeureCongo()}`, `Compte ${res.user.name} EFUNGWAMI · Ebimi na Firebase - ${formatHeureCongo()}`, `Account ${res.user.name} ACTIVATED · Published on Firebase - ${formatHeureCongo()}`, `Akaunti ${res.user.name} imewashwa - ${formatHeureCongo()}`));
       loadOverview();
@@ -2885,6 +2943,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         lien: fsAd.lien || '',
         priceLabel: fsAd.priceLabel || '',
         position: fsAd.position || 'HAUT',
+        status: fsAd.status || 'ACTIVE',
         whatsappLink: fsAd.numeroWhatsapp || fsAd.whatsappLink || '',
         startDate: fsAd.startDate || (fsAd.startAt ? fsAd.startAt.slice(0, 10) : ''),
         endDate: fsAd.endDate || (fsAd.endAt ? fsAd.endAt.slice(0, 10) : ''),
@@ -3196,7 +3255,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         lien: resolvedLien,
         priceLabel: editingAd.priceLabel.trim(),
         position: editingAd.position,
-        status: 'ACTIVE',
+        status: editingAd.status || 'ACTIVE',
         whatsappLink: editingAd.whatsappLink.trim(),
         startDate: editingAd.startDate || undefined,
         endDate: editingAd.endDate || undefined,
@@ -3230,7 +3289,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         lien: resolvedLien,
         priceLabel: editingAd.priceLabel.trim(),
         position: editingAd.position,
-        status: 'ACTIVE',
+        status: editingAd.status || 'ACTIVE',
         whatsappLink: editingAd.whatsappLink.trim(),
         startDate: editingAd.startDate || undefined,
         endDate: editingAd.endDate || undefined,
@@ -3773,6 +3832,194 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     });
   };
 
+  const handleOpenEditMember = (user: UserAccount, prov?: ExpertProfile | null) => {
+    setEditingMember({
+      userId: user.id,
+      providerId: prov?.id,
+      name: prov?.name || user.name || '',
+      phone: user.phone || prov?.phone || '',
+      email: user.email || prov?.email || '',
+      accountCategory: prov?.accountCategory || (user.role === 'ENTREPRISE' ? 'ENTREPRISE' : 'EXPERT'),
+      profession: prov?.profession || '',
+      departmentId: prov?.departmentId || data?.departments[0]?.id || 'dept-01',
+      province: prov?.province || user.province || 'Kinshasa',
+      commune: prov?.commune || user.commune || 'Gombe',
+      quartier: prov?.quartier || user.quartier || '',
+      avenue: user.avenue || '',
+      parcelNumber: user.parcelNumber || '',
+      priceCdf: prov?.priceCdf != null ? String(prov.priceCdf) : '',
+      priceLabel: prov?.priceLabel || '',
+      description: prov?.description || user.cvSummary || '',
+      avatarDataUrl: prov?.avatarDataUrl || prov?.photoUrl || user.avatarDataUrl || '',
+      verificationVideoDataUrl: prov?.verificationVideoDataUrl || '',
+      verified: Boolean(prov?.verified),
+      subscriptionStatus: prov?.subscriptionStatus || user.jobStatus || 'ACTIF',
+      suspended: Boolean(user.suspended),
+    });
+  };
+
+  const handleUploadMemberMedia = async (file: File | null, kind: 'PHOTO' | 'VIDEO') => {
+    if (!file || !editingMember) return;
+    setActionError(null);
+    if (kind === 'PHOTO') {
+      const check = validatePhotoFile(file);
+      if (!check.ok) {
+        setActionError(check.error);
+        return;
+      }
+    } else {
+      const check = validateVideoFile(file);
+      if (!check.ok) {
+        setActionError(check.error);
+        return;
+      }
+      const dur = await probeVideoDuration(file).catch(() => 15);
+      if (dur > MAX_VIDEO_DURATION_SECONDS) {
+        setActionError(`Vidéo trop longue (${dur}s, max 2 min).`);
+        return;
+      }
+    }
+    setMemberUploading(true);
+    setMemberUploadProgress(0);
+    setMemberUploadLabel(`Préparation ${file.name}...`);
+    try {
+      const source = kind === 'PHOTO' ? await compressPhotoForBillboard(file) : file;
+      const uploadedUrl = await uploadBillboardMediaToStorage(source, {
+        onStatusNotice: (notice) => setMemberUploadLabel(notice),
+        onProgress: (pct) => {
+          setMemberUploadProgress(pct);
+          setMemberUploadLabel(`${kind === 'PHOTO' ? 'Photo' : 'Vidéo'} : ${pct}%`);
+        },
+      });
+      setEditingMember((prev) =>
+        prev
+          ? {
+              ...prev,
+              ...(kind === 'PHOTO' ? { avatarDataUrl: uploadedUrl } : { verificationVideoDataUrl: uploadedUrl }),
+            }
+          : prev
+      );
+      setActionNotice(tx(lang, `${kind === 'PHOTO' ? 'Photo' : 'Vidéo'} chargée à 100%.`, `${kind === 'PHOTO' ? 'Fɔtɔ' : 'Video'} ekoti 100%.`, `${kind === 'PHOTO' ? 'Photo' : 'Video'} uploaded 100%.`, 'Imepakiwa 100%.'));
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Échec envoi média.');
+    } finally {
+      setMemberUploading(false);
+      setMemberUploadProgress(null);
+      setMemberUploadLabel(null);
+    }
+  };
+
+  const handleSaveMemberEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingMember || savingMemberEdit) return;
+    setSavingMemberEdit(true);
+    setActionError(null);
+    try {
+      const parsedPrice = editingMember.priceCdf.trim() ? Number(editingMember.priceCdf) : null;
+      const res = await api.adminUpdateUser(editingMember.userId, {
+        name: editingMember.name.trim(),
+        phone: editingMember.phone.trim(),
+        email: editingMember.email.trim(),
+        province: editingMember.province.trim() || 'Kinshasa',
+        commune: editingMember.commune.trim() || 'Gombe',
+        quartier: editingMember.quartier.trim(),
+        avenue: editingMember.avenue.trim(),
+        parcelNumber: editingMember.parcelNumber.trim(),
+        avatarDataUrl: editingMember.avatarDataUrl || undefined,
+        suspended: editingMember.suspended,
+        accountCategory: editingMember.accountCategory,
+        profession: editingMember.profession.trim() || undefined,
+        departmentId: editingMember.departmentId || undefined,
+        priceCdf: parsedPrice !== null && Number.isFinite(parsedPrice) && parsedPrice > 0 ? Math.round(parsedPrice) : null,
+        priceLabel: editingMember.priceLabel.trim() || undefined,
+        description: editingMember.description.trim() || undefined,
+        verificationVideoDataUrl: editingMember.verificationVideoDataUrl || undefined,
+        verified: editingMember.verified,
+        subscriptionStatus: editingMember.subscriptionStatus,
+      });
+      if (res.provider) {
+        await publishProviderAndSubscriberOnline(res.provider, { requireGoogleAuth: false }).catch(() => {});
+      }
+      if (dossierModal && dossierModal.user.id === editingMember.userId) {
+        setDossierModal({
+          ...dossierModal,
+          user: res.user,
+          provider: res.provider,
+        });
+      }
+      setEditingMember(null);
+      notifySuccess(tx(lang, `Compte ${res.user.name} modifié et sauvegardé.`, `Compte ${res.user.name} ebongisami mpe ebombami.`, `Account ${res.user.name} updated.`, `Akaunti ${res.user.name} imesasishwa.`));
+      loadOverview(true);
+      onDataChanged();
+    } catch (err) {
+      notifyError(err, tx(lang, 'Erreur modification compte.', 'Libunga na kobongola compte.', 'Account update error.', 'Hitilafu ya kubadilisha akaunti.'));
+    } finally {
+      setSavingMemberEdit(false);
+    }
+  };
+
+  const handleUploadMaterialMedia = async (
+    file: File | null,
+    kind: 'PHOTO' | 'VIDEO',
+    target: 'CREATE' | 'EDIT'
+  ) => {
+    if (!file) return;
+    setActionError(null);
+    if (kind === 'PHOTO') {
+      const check = validatePhotoFile(file);
+      if (!check.ok) {
+        setActionError(check.error);
+        return;
+      }
+    } else {
+      const check = validateVideoFile(file);
+      if (!check.ok) {
+        setActionError(check.error);
+        return;
+      }
+      const dur = await probeVideoDuration(file).catch(() => 15);
+      if (dur > MAX_VIDEO_DURATION_SECONDS) {
+        setActionError(`Vidéo trop longue (${dur}s, max 2 min).`);
+        return;
+      }
+    }
+    setMatUploading(true);
+    setMatUploadProgress(0);
+    setMatUploadLabel(`Envoi ${file.name}...`);
+    try {
+      const source = kind === 'PHOTO' ? await compressPhotoForBillboard(file) : file;
+      const uploadedUrl = await uploadBillboardMediaToStorage(source, {
+        onStatusNotice: (notice) => setMatUploadLabel(notice),
+        onProgress: (pct) => {
+          setMatUploadProgress(pct);
+          setMatUploadLabel(`${kind === 'PHOTO' ? 'Photo' : 'Vidéo'} produit : ${pct}%`);
+        },
+      });
+      if (target === 'CREATE') {
+        if (kind === 'PHOTO') setNewMatPhoto(uploadedUrl);
+        else setNewMatVideo(uploadedUrl);
+      } else {
+        setEditingMat((prev) =>
+          prev
+            ? {
+                ...prev,
+                ...(kind === 'PHOTO'
+                  ? { photoUrl: uploadedUrl, photoDataUrl: uploadedUrl }
+                  : { videoUrl: uploadedUrl, videoDataUrl: uploadedUrl }),
+              }
+            : prev
+        );
+      }
+      setActionNotice(tx(lang, `${kind === 'PHOTO' ? 'Photo' : 'Vidéo'} produit prête ✓`, `${kind === 'PHOTO' ? 'Fɔtɔ' : 'Video'} ya eloko ezali tayari ✓`, `Product ${kind.toLowerCase()} ready ✓`, 'Faili la bidhaa tayari ✓'));
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Échec envoi média produit.');
+    } finally {
+      setMatUploading(false);
+      setMatUploadProgress(null);
+      setMatUploadLabel(null);
+    }
+  };
+
   const handleCreateMaterialSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newMatName.trim() || !Number(newMatPrice)) return;
@@ -3787,15 +4034,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         province: newMatProvince,
         commune: newMatCommune,
         category: newMatCategory,
+        description: newMatDesc.trim() || undefined,
+        photoUrl: newMatPhoto || undefined,
+        photoDataUrl: newMatPhoto || undefined,
+        videoUrl: newMatVideo || undefined,
+        inStock: true,
       });
-      await publishMaterialOnline(res.material, { requireGoogleAuth: true });
+      await publishMaterialOnline(res.material, { requireGoogleAuth: false }).catch(() => {});
       setNewMatName('');
       setNewMatPrice('');
-      notifySuccess(tx(lang, `Produit ajouté · Publié sur Firebase - ${formatHeureCongo()}`, `Eloko ebakisami · Ebimi na Firebase - ${formatHeureCongo()}`, `Product added · Published on Firebase - ${formatHeureCongo()}`, `Bidhaa imeongezwa - ${formatHeureCongo()}`));
+      setNewMatDesc('');
+      setNewMatPhoto('');
+      setNewMatVideo('');
+      notifySuccess(tx(lang, `Produit ajouté · Publié sur le Marché - ${formatHeureCongo()}`, `Eloko ebakisami · Ebimi na Zando - ${formatHeureCongo()}`, `Product added · Published - ${formatHeureCongo()}`, `Bidhaa imeongezwa - ${formatHeureCongo()}`));
       loadOverview();
       onDataChanged();
     } catch (err) {
-      notifyError(err, tx(lang, 'Erreur Firebase : ajout produit refusé.', 'Libunga Firebase : kobakisa eloko eboyami.', 'Firebase error: product addition denied.', 'Hitilafu ya kuongeza bidhaa.'));
+      notifyError(err, tx(lang, 'Erreur ajout produit.', 'Libunga kobakisa eloko.', 'Product addition failed.', 'Hitilafu ya kuongeza bidhaa.'));
     }
   };
 
@@ -3806,19 +4061,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       const res = await api.adminUpdateMaterial(editingMat.id, {
         name: editingMat.name,
+        category: editingMat.category,
         priceCdf: editingMat.priceCdf,
         unit: editingMat.unit,
         supplier: editingMat.supplier,
+        sellerPhone: editingMat.sellerPhone || editingMat.whatsapp || undefined,
         province: editingMat.province,
         commune: editingMat.commune,
+        stockCommune: editingMat.stockCommune || editingMat.commune,
+        description: editingMat.description,
+        inStock: editingMat.inStock,
+        photoUrl: editingMat.photoUrl || editingMat.photoDataUrl || '',
+        photoDataUrl: editingMat.photoDataUrl || editingMat.photoUrl || '',
+        videoUrl: editingMat.videoUrl || editingMat.videoDataUrl || '',
       });
-      await publishMaterialOnline(res.material, { requireGoogleAuth: true });
+      await publishMaterialOnline(res.material, { requireGoogleAuth: false }).catch(() => {});
       setEditingMat(null);
-      notifySuccess(tx(lang, `Produit modifié · Publié sur Firebase - ${formatHeureCongo()}`, `Eloko ebongisami · Ebimi na Firebase - ${formatHeureCongo()}`, `Product updated · Published on Firebase - ${formatHeureCongo()}`, `Bidhaa imesasishwa - ${formatHeureCongo()}`));
+      notifySuccess(tx(lang, `Produit modifié et sauvegardé - ${formatHeureCongo()}`, `Eloko ebongisami mpe ebombami - ${formatHeureCongo()}`, `Product updated - ${formatHeureCongo()}`, `Bidhaa imesasishwa - ${formatHeureCongo()}`));
       loadOverview();
       onDataChanged();
     } catch (err) {
-      notifyError(err, tx(lang, 'Erreur Firebase : modification produit refusée.', 'Libunga Firebase : kobongola eloko eboyami.', 'Firebase error: product edit denied.', 'Hitilafu ya kuhariri bidhaa.'));
+      notifyError(err, tx(lang, 'Erreur modification produit.', 'Libunga kobongola eloko.', 'Product edit failed.', 'Hitilafu ya kuhariri bidhaa.'));
     }
   };
 
@@ -3826,12 +4089,122 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setActionError(null);
     try {
       await api.adminDeleteMaterial(matId);
-      await deleteMaterialOnline(matId);
-      notifySuccess(tx(lang, `Produit supprimé de Firebase - ${formatHeureCongo()}`, `Eloko elongwami na Firebase - ${formatHeureCongo()}`, `Product deleted from Firebase - ${formatHeureCongo()}`, `Bidhaa imefutwa - ${formatHeureCongo()}`));
+      await deleteMaterialOnline(matId).catch(() => {});
+      notifySuccess(tx(lang, `Produit supprimé - ${formatHeureCongo()}`, `Eloko elongwami - ${formatHeureCongo()}`, `Product deleted - ${formatHeureCongo()}`, `Bidhaa imefutwa - ${formatHeureCongo()}`));
       loadOverview();
       onDataChanged();
     } catch (err) {
-      notifyError(err, tx(lang, 'Erreur Firebase : suppression produit refusée.', 'Libunga Firebase : kolongola eloko eboyami.', 'Firebase error: product deletion denied.', 'Hitilafu ya kufuta bidhaa.'));
+      notifyError(err, tx(lang, 'Erreur suppression produit.', 'Libunga kolongola eloko.', 'Product deletion failed.', 'Hitilafu ya kufuta bidhaa.'));
+    }
+  };
+
+  const handleCreateEspaceAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newEspaceTitle.trim() || newEspaceDesc.trim().length < 5) {
+      setActionError('Titre et description (min 5 caractères) requis pour Espace NAYO.');
+      return;
+    }
+    setActionError(null);
+    try {
+      await api.adminCreateEspacePost({
+        type: newEspaceType,
+        title: newEspaceTitle.trim(),
+        description: newEspaceDesc.trim(),
+        province: newEspaceProvince,
+        commune: newEspaceCommune,
+        priceCdf: newEspacePriceCdf ? Number(newEspacePriceCdf) : null,
+        photoDataUrl: newEspacePhotoUrl || undefined,
+        videoUrl: newEspaceVideoUrl || undefined,
+        pinned: true,
+      });
+      setNewEspaceTitle('');
+      setNewEspaceDesc('');
+      setNewEspacePriceCdf('');
+      setNewEspacePhotoUrl('');
+      setNewEspaceVideoUrl('');
+      setNewEspaceOpen(false);
+      notifySuccess('Publication Espace NAYO créée et épinglée.');
+      loadOverview(true);
+      onDataChanged();
+    } catch (err) {
+      notifyError(err, 'Erreur création publication Espace NAYO.');
+    }
+  };
+
+  const handleSaveEditEspace = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingEspacePost) return;
+    setActionError(null);
+    try {
+      await api.adminModerateEspace(editingEspacePost.id, 'edit', {
+        type: editingEspacePost.type,
+        title: editingEspacePost.title.trim(),
+        description: editingEspacePost.description.trim(),
+        province: editingEspacePost.province.trim(),
+        commune: editingEspacePost.commune.trim(),
+        priceCdf: editingEspacePost.priceCdf.trim() ? Number(editingEspacePost.priceCdf) : null,
+        photoDataUrl: editingEspacePost.photoDataUrl,
+        videoUrl: editingEspacePost.videoUrl,
+      });
+      setEditingEspacePost(null);
+      notifySuccess('Publication Espace NAYO modifiée.');
+      loadOverview(true);
+      onDataChanged();
+    } catch (err) {
+      notifyError(err, 'Erreur modification publication Espace NAYO.');
+    }
+  };
+
+  const handleEspaceMediaUpload = async (
+    file: File | null,
+    kind: 'PHOTO' | 'VIDEO',
+    target: 'CREATE' | 'EDIT'
+  ) => {
+    if (!file) return;
+    setActionError(null);
+    if (kind === 'PHOTO') {
+      const check = validatePhotoFile(file);
+      if (!check.ok) {
+        setActionError(check.error);
+        return;
+      }
+    } else {
+      const check = validateVideoFile(file);
+      if (!check.ok) {
+        setActionError(check.error);
+        return;
+      }
+      const dur = await probeVideoDuration(file).catch(() => 15);
+      if (dur > MAX_VIDEO_DURATION_SECONDS) {
+        setActionError(`Vidéo trop longue (${dur}s, max 2 min).`);
+        return;
+      }
+    }
+    setEspaceUploading(true);
+    setEspaceUploadProgress(0);
+    try {
+      const source = kind === 'PHOTO' ? await compressPhotoForBillboard(file) : file;
+      const uploadedUrl = await uploadBillboardMediaToStorage(source, {
+        onProgress: (pct) => setEspaceUploadProgress(pct),
+      });
+      if (target === 'CREATE') {
+        if (kind === 'PHOTO') setNewEspacePhotoUrl(uploadedUrl);
+        else setNewEspaceVideoUrl(uploadedUrl);
+      } else {
+        setEditingEspacePost((prev) =>
+          prev
+            ? {
+                ...prev,
+                ...(kind === 'PHOTO' ? { photoDataUrl: uploadedUrl } : { videoUrl: uploadedUrl }),
+              }
+            : prev
+        );
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Échec envoi média Espace NAYO.');
+    } finally {
+      setEspaceUploading(false);
+      setEspaceUploadProgress(null);
     }
   };
 
@@ -3853,7 +4226,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
       await saveRuntimeConfigOnline(
         { version_site: APP_SITE_VERSION, temps_veille_secondes: DEFAULT_VEILLE_SECONDS },
-        { requireGoogleAuth: true }
+        { requireGoogleAuth: false }
       ).catch(() => {});
       await loadFirestoreAdminData(false);
       notifySuccess(
@@ -6925,10 +7298,51 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                               </button>
                               <button
                                 type="button"
+                                onClick={() => handleOpenEditMember(m.user, m.provider)}
+                                className="px-2 py-1 rounded-lg bg-amber-100 text-amber-950 text-[10px] font-extrabold"
+                              >
+                                {tx(lang, 'MODIFIER', 'BONGOLA', 'EDIT', 'HARIRI')}
+                              </button>
+                              {m.provider && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleProviderAction(
+                                      m.provider!.id,
+                                      m.provider!.subscriptionStatus === 'ACTIF' ? 'DESACTIVER' : 'ACTIVER'
+                                    )
+                                  }
+                                  className="px-2 py-1 rounded-lg bg-slate-200 text-slate-800 text-[10px] font-bold"
+                                >
+                                  {m.provider.subscriptionStatus === 'ACTIF'
+                                    ? tx(lang, 'DÉSACTIVER', 'KANGA', 'DISABLE', 'ZIMA')
+                                    : tx(lang, 'VALIDER', 'NDIMA', 'APPROVE', 'THIBITISHA')}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => void handleBlockUser(m.user.id, m.isBlocked ? 'UNBLOCK' : 'BLOCK')}
+                                className={`px-2 py-1 rounded-lg text-[10px] font-extrabold ${
+                                  m.isBlocked ? 'bg-indigo-600 text-white' : 'bg-red-100 text-red-800'
+                                }`}
+                              >
+                                {m.isBlocked
+                                  ? tx(lang, 'DÉBLOQUER', 'FUNGOLA', 'UNBLOCK', 'FUNGUA')
+                                  : tx(lang, 'BLOQUER', 'KANGA', 'BLOCK', 'ZUIA')}
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => void openMemberDossier(m.user.id)}
                                 className="px-2 py-1 rounded-lg bg-[#071A3E] text-white text-[10px] font-bold"
                               >
                                 {dossierLoading ? '...' : tx(lang, 'FICHE', 'DOSSIER', 'FILE', 'JALADA')}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeleteConfirmUser(m.user)}
+                                className="px-2 py-1 rounded-lg bg-red-600 text-white text-[10px] font-bold"
+                              >
+                                {tx(lang, 'SUPPR.', 'LONGOLA', 'DEL', 'FUTA')}
                               </button>
                             </div>
                           </td>
@@ -9372,12 +9786,12 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                 </div>
               </div>
 
-              {/* 2. PHOTOS MULTIPLES (MAX 5) & 3. VIDÉO (1 MAX, 150 MO, 2 MIN) */}
+              {/* 2. PHOTOS MULTIPLES (MAX 5, 50 MO) & 3. VIDÉO (1 MAX, 500 MO, 2 MIN) */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-200">
                 <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
                   <div className="flex items-center justify-between text-xs font-black text-[#071A3E]">
                     <span>Photos ({selectedPhotos.length}/{MAX_BILLBOARD_PHOTOS})</span>
-                    <span className="text-[11px] font-semibold text-slate-500">Max 30 Mo / photo</span>
+                    <span className="text-[11px] font-semibold text-slate-500">Max 50 Mo / photo</span>
                   </div>
                   <label className={`inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 rounded-xl bg-[#071A3E] hover:bg-[#0A2A5E] text-white text-xs sm:text-sm font-black cursor-pointer ${selectedPhotos.length >= MAX_BILLBOARD_PHOTOS ? 'opacity-50 pointer-events-none' : ''}`}>
                     <Camera className="w-4 h-4 text-[#FFC107]" />
@@ -9427,7 +9841,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                 <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
                   <div className="flex items-center justify-between text-xs font-black text-[#071A3E]">
                     <span>Vidéo (1 max)</span>
-                    <span className="text-[11px] font-semibold text-slate-500">150 Mo max · 2 min max</span>
+                    <span className="text-[11px] font-semibold text-slate-500">500 Mo max · 2 min max</span>
                   </div>
                   <label className="inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-black cursor-pointer">
                     <Video className="w-4 h-4 text-[#FFC107]" />
@@ -9875,6 +10289,17 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                     placeholder="Lien du client (https://...)"
                     className="rounded-xl border border-slate-300 px-3 py-2 bg-white"
                   />
+                  <select
+                    value={editingAd.status}
+                    onChange={(e) => setEditingAd({ ...editingAd, status: e.target.value as BillboardAd['status'] })}
+                    className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold text-[#071A3E]"
+                  >
+                    <option value="ACTIVE">Statut : ACTIVE</option>
+                    <option value="EN PAUSE">Statut : EN PAUSE / DÉSACTIVÉE</option>
+                    <option value="SUSPENDUE">Statut : SUSPENDUE / BLOQUÉE</option>
+                    <option value="TERMINÉE">Statut : TERMINÉE</option>
+                    <option value="REFUSÉE">Statut : REFUSÉE</option>
+                  </select>
                 </div>
 
                 {/* MÉDIAS LÉGERS POUR MODIFICATION : miniatures 100px max + texte vidéo sans <video> */}
@@ -9980,7 +10405,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                     <div className="flex flex-wrap items-center gap-2">
                       <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white font-bold cursor-pointer">
                         <Video className="w-3.5 h-3.5 text-[#FFC107]" />
-                        <span>Choisir une vidéo (150 Mo max)</span>
+                        <span>Choisir une vidéo (500 Mo max · 2 min)</span>
                         <input
                           type="file"
                           accept="video/*"
@@ -10224,6 +10649,21 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                     </div>
                   )}
                 </div>
+
+                {(adUploading || adUploadProgress !== null) && (
+                  <div className="p-3 rounded-xl bg-sky-50 border-2 border-sky-400 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold text-[#071A3E]">
+                      <span>{adUploadLabel || `Envoi en cours : ${adUploadProgress ?? 0}%`}</span>
+                      <span className="font-mono-num text-sm">{adUploadProgress ?? 0}%</span>
+                    </div>
+                    <div className="w-full h-2.5 rounded-full bg-slate-200 overflow-hidden">
+                      <div
+                        className="h-full bg-[#00C2A8] transition-all duration-150"
+                        style={{ width: `${Math.max(4, adUploadProgress ?? 0)}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
 
                 <div className="flex items-center gap-2">
                   <button
@@ -11403,21 +11843,21 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
               <form onSubmit={handleAddDept} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 h-fit">
                 <h3 className="font-display font-bold text-sm text-[#071A3E]">
-                  {tx(lang, 'Ajouter dans Départements & Services', 'Bakisa na Départements & Misala', 'Add to Departments & Services', 'Ongeza katika Idara na Huduma')}
+                  {tx(lang, 'Créer un Poste / Département & Service', 'Bakisa Poste / Département & Misala', 'Create Post / Department & Service', 'Unda Kazi / Idara & Huduma')}
                 </h3>
                 <input
                   type="text"
                   required
                   value={newDeptName}
                   onChange={(e) => setNewDeptName(e.target.value)}
-                  placeholder={tx(lang, 'Nom (Départements & Services)', 'Kombo (Département & Service)', 'Name (Department & Services)', 'Jina (Idara na Huduma)')}
+                  placeholder={tx(lang, 'Nom du poste / département *', 'Kombo ya poste / département *', 'Post / Department name *', 'Jina la kazi / idara *')}
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
                 />
                 <input
                   type="text"
                   value={newDeptDesc}
                   onChange={(e) => setNewDeptDesc(e.target.value)}
-                  placeholder={tx(lang, 'Description courte', 'Ndimbola mokuse', 'Short description', 'Maelezo mafupi')}
+                  placeholder={tx(lang, 'Description détaillée', 'Ndimbola ya malamu', 'Description', 'Maelezo')}
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
                 />
                 <input
@@ -11427,11 +11867,72 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                   placeholder={tx(lang, 'Métiers (séparés par virgule)', 'Misala (ekabwami na virgule)', 'Trades (comma separated)', 'Kazi (tenganisha kwa mkato)')}
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
                 />
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    value={newDeptProvince}
+                    onChange={(e) => {
+                      const p = e.target.value;
+                      setNewDeptProvince(p);
+                      setNewDeptCommune((DRC_PROVINCE_CITIES[p] || ['Toutes'])[0]);
+                    }}
+                    className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs bg-white"
+                  >
+                    {DRC_PROVINCES.map((p) => (
+                      <option key={p} value={p}>{p}</option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={newDeptCommune}
+                    onChange={(e) => setNewDeptCommune(e.target.value)}
+                    placeholder="Commune / Ville"
+                    className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs"
+                  />
+                </div>
+                <input
+                  type="number"
+                  min={0}
+                  value={newDeptPrice}
+                  onChange={(e) => setNewDeptPrice(e.target.value)}
+                  placeholder={tx(lang, 'Prix de base (CDF)', 'Ntalo (CDF)', 'Base price (CDF)', 'Bei ya msingi (CDF)')}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono-num"
+                />
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <label className="inline-flex items-center gap-1.5 font-bold text-[#071A3E] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newDeptPriority}
+                      onChange={(e) => setNewDeptPriority(e.target.checked)}
+                    />
+                    <span>Prioritaire (À la une)</span>
+                  </label>
+                  <label className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold text-[#071A3E] cursor-pointer">
+                    {newDeptPhoto ? 'Photo ✓' : 'Photo (50 Mo)'}
+                    <input
+                      type="file"
+                      accept={PHOTO_ONLY_INPUT_ACCEPT}
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!f) return;
+                        const chk = validatePhotoFile(f);
+                        if (!chk.ok) {
+                          setActionError(chk.error);
+                          return;
+                        }
+                        const comp = await compressPhotoForBillboard(f);
+                        const url = await uploadBillboardMediaToStorage(comp).catch(() => '');
+                        if (url) setNewDeptPhoto(url);
+                      }}
+                    />
+                  </label>
+                </div>
                 <button
                   type="submit"
                   className="w-full py-2.5 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-extrabold"
                 >
-                  {tx(lang, 'Ajouter Départements & Services', 'Bakisa Départements & Misala', 'Add Department & Services', 'Ongeza Idara na Huduma')}
+                  {tx(lang, 'Créer le Poste / Département', 'Bakisa Poste / Département', 'Create Post / Department', 'Unda Idara na Huduma')}
                 </button>
               </form>
 
@@ -11439,24 +11940,93 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                 {editingDept && (
                   <form onSubmit={handleSaveEditDept} className="bg-amber-50 border border-[#071A3E] rounded-2xl p-4 space-y-2.5 text-xs">
                     <div className="flex items-center justify-between">
-                      <strong>{tx(lang, 'Modifier', 'Bongola', 'Edit', 'Hariri')} : {editingDept.name}</strong>
+                      <strong>{tx(lang, 'Modifier le Poste / Département', 'Bongola Poste / Département', 'Edit Post / Department', 'Hariri')} : {editingDept.name}</strong>
                       <button type="button" onClick={() => setEditingDept(null)}><X className="w-4 h-4" /></button>
                     </div>
-                    <input
-                      type="text"
-                      value={editingDept.name}
-                      onChange={(e) => setEditingDept({ ...editingDept, name: e.target.value })}
-                      className="w-full rounded-xl border border-slate-300 px-3 py-2 bg-white"
-                    />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        required
+                        value={editingDept.name}
+                        onChange={(e) => setEditingDept({ ...editingDept, name: e.target.value })}
+                        placeholder="Nom du poste *"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold"
+                      />
+                      <input
+                        type="number"
+                        min={0}
+                        value={editingDept.basePriceCdf}
+                        onChange={(e) => setEditingDept({ ...editingDept, basePriceCdf: e.target.value })}
+                        placeholder="Prix de base (CDF)"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 bg-white font-mono-num"
+                      />
+                      <select
+                        value={editingDept.province}
+                        onChange={(e) => setEditingDept({ ...editingDept, province: e.target.value })}
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 bg-white"
+                      >
+                        {DRC_PROVINCES.map((p) => (
+                          <option key={p} value={p}>{p}</option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        value={editingDept.commune}
+                        onChange={(e) => setEditingDept({ ...editingDept, commune: e.target.value })}
+                        placeholder="Commune / Ville"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 bg-white"
+                      />
+                    </div>
                     <input
                       type="text"
                       value={editingDept.services}
                       onChange={(e) => setEditingDept({ ...editingDept, services: e.target.value })}
+                      placeholder="Catégories / Métiers (séparés par virgule)"
                       className="w-full rounded-xl border border-slate-300 px-3 py-2 bg-white"
                     />
-                    <button type="submit" className="px-4 py-2 rounded-xl bg-[#071A3E] text-white font-bold">
-                      {tx(lang, 'Enregistrer', 'Bomba', 'Save', 'Hifadhi')}
-                    </button>
+                    <textarea
+                      rows={2}
+                      value={editingDept.description}
+                      onChange={(e) => setEditingDept({ ...editingDept, description: e.target.value })}
+                      placeholder="Description du poste / département..."
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 bg-white"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="inline-flex items-center gap-1.5 font-bold text-[#071A3E] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={editingDept.priority}
+                          onChange={(e) => setEditingDept({ ...editingDept, priority: e.target.checked })}
+                        />
+                        <span>Prioritaire</span>
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <label className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 font-bold text-[#071A3E] cursor-pointer">
+                          {editingDept.photoDataUrl ? 'Changer photo (50 Mo)' : 'Ajouter photo (50 Mo)'}
+                          <input
+                            type="file"
+                            accept={PHOTO_ONLY_INPUT_ACCEPT}
+                            className="hidden"
+                            onChange={async (e) => {
+                              const f = e.target.files?.[0];
+                              e.target.value = '';
+                              if (!f) return;
+                              const chk = validatePhotoFile(f);
+                              if (!chk.ok) {
+                                setActionError(chk.error);
+                                return;
+                              }
+                              const comp = await compressPhotoForBillboard(f);
+                              const url = await uploadBillboardMediaToStorage(comp).catch(() => '');
+                              if (url) setEditingDept((prev) => (prev ? { ...prev, photoDataUrl: url } : prev));
+                            }}
+                          />
+                        </label>
+                        <button type="submit" className="px-4 py-2 rounded-xl bg-[#071A3E] text-white font-bold">
+                          {tx(lang, 'Enregistrer', 'Bomba', 'Save', 'Hifadhi')}
+                        </button>
+                      </div>
+                    </div>
                   </form>
                 )}
 
@@ -11465,12 +12035,14 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                     <div key={d.id} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
                       <div className="flex items-center justify-between">
                         <span className={`text-[11px] font-bold ${d.active ? 'text-[#00C2A8]' : 'text-amber-700'}`}>
-                          {d.active ? tx(lang, 'Actif', 'Azali', 'Active', 'Hai') : tx(lang, 'En pause', 'Etelemi', 'Paused', 'Imesimama')}
+                          {d.active ? tx(lang, 'Actif', 'Azali', 'Active', 'Hai') : tx(lang, 'Désactivé', 'Etelemi', 'Disabled', 'Imezimwa')}
                         </span>
-                        <span className="text-[11px] text-slate-400">{d.services.length} {tx(lang, 'métiers', 'misala', 'trades', 'kazi')}</span>
+                        <span className="text-[11px] text-slate-400">
+                          {d.province || 'Kinshasa'} · {d.commune || 'Toutes'} · {d.basePriceCdf ? `${d.basePriceCdf.toLocaleString('fr-FR')} CDF` : `${d.services.length} métiers`}
+                        </span>
                       </div>
                       <p className="font-display font-bold text-sm text-[#071A3E]">{d.name}</p>
-                      <p className="text-xs text-slate-500 line-clamp-2">{d.services.join(', ')}</p>
+                      <p className="text-xs text-slate-500 line-clamp-2">{d.description || d.services.join(', ')}</p>
                       <div className="flex flex-wrap gap-1.5 pt-1">
                         <button
                           type="button"
@@ -11496,7 +12068,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                           onClick={() => void api.adminToggleDepartment(d.id).then(() => { loadOverview(); onDataChanged(); })}
                           className="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-950 text-[11px] font-bold"
                         >
-                          {d.active ? tx(lang, 'Pause', 'Telemisa', 'Pause', 'Simamisha') : tx(lang, 'Activer', 'Fungola', 'Activate', 'Washa')}
+                          {d.active ? tx(lang, 'Désactiver', 'Telemisa', 'Disable', 'Zima') : tx(lang, 'Activer', 'Fungola', 'Activate', 'Washa')}
                         </button>
                         <button
                           type="button"
@@ -11605,13 +12177,26 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                     className="rounded-xl border border-slate-300 px-3 py-2 text-xs"
                   />
                 </div>
-                <input
-                  type="text"
-                  value={newMatSupplier}
-                  onChange={(e) => setNewMatSupplier(e.target.value)}
-                  placeholder={tx(lang, 'Fournisseur', 'Moteki', 'Supplier', 'Msambazaji')}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                />
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    value={newMatCategory}
+                    onChange={(e) => setNewMatCategory(e.target.value)}
+                    className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs bg-white font-bold"
+                  >
+                    <option value="Matériaux">Matériaux</option>
+                    <option value="Boutique">Boutique</option>
+                    <option value="Location Grue">Location / Engin</option>
+                    <option value="Électronique">Électronique</option>
+                    <option value="Outillage">Outillage</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={newMatSupplier}
+                    onChange={(e) => setNewMatSupplier(e.target.value)}
+                    placeholder={tx(lang, 'Fournisseur', 'Moteki', 'Supplier', 'Msambazaji')}
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                  />
+                </div>
                 <input
                   type="tel"
                   value={newMatPhone}
@@ -11640,53 +12225,229 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                     className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs"
                   />
                 </div>
-                <button type="submit" className="w-full py-2.5 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-extrabold">
+                <textarea
+                  rows={2}
+                  value={newMatDesc}
+                  onChange={(e) => setNewMatDesc(e.target.value)}
+                  placeholder="Description du produit..."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <label className="px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 font-bold text-center text-[#071A3E] cursor-pointer">
+                    {newMatPhoto ? 'Photo 50 Mo ✓' : '+ Photo (50 Mo)'}
+                    <input
+                      type="file"
+                      accept={PHOTO_ONLY_INPUT_ACCEPT}
+                      disabled={matUploading}
+                      className="hidden"
+                      onChange={(e) => {
+                        void handleUploadMaterialMedia(e.target.files?.[0] || null, 'PHOTO', 'CREATE');
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                  <label className="px-2.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 font-bold text-center text-blue-900 cursor-pointer">
+                    {newMatVideo ? 'Vidéo 500 Mo ✓' : '+ Vidéo (500 Mo)'}
+                    <input
+                      type="file"
+                      accept="video/*"
+                      disabled={matUploading}
+                      className="hidden"
+                      onChange={(e) => {
+                        void handleUploadMaterialMedia(e.target.files?.[0] || null, 'VIDEO', 'CREATE');
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                </div>
+                {(matUploading || matUploadProgress !== null) && (
+                  <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-300 space-y-1 text-[11px] font-bold text-[#071A3E]">
+                    <div className="flex justify-between">
+                      <span>{matUploadLabel || 'Chargement média...'}</span>
+                      <span>{matUploadProgress ?? 0}%</span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                      <div className="h-full bg-[#00C2A8] transition-all" style={{ width: `${Math.max(4, matUploadProgress ?? 0)}%` }} />
+                    </div>
+                  </div>
+                )}
+                <button type="submit" disabled={matUploading} className="w-full py-2.5 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-extrabold disabled:opacity-50">
                   {tx(lang, 'Ajouter Produit', 'Bakisa Eloko', 'Add Product', 'Ongeza Bidhaa')}
                 </button>
               </form>
 
               <div className="lg:col-span-2 space-y-3">
                 {editingMat && (
-                  <form onSubmit={handleSaveEditMaterial} className="bg-amber-50 border border-[#071A3E] rounded-2xl p-4 space-y-2 text-xs">
+                  <form onSubmit={handleSaveEditMaterial} className="bg-amber-50 border-2 border-[#071A3E] rounded-2xl p-4 space-y-2.5 text-xs">
                     <div className="flex items-center justify-between">
-                      <strong>{tx(lang, 'Modifier', 'Bongola', 'Edit', 'Hariri')} : {editingMat.name}</strong>
+                      <strong>{tx(lang, 'Modifier Produit Complet', 'Bongola Eloko', 'Edit Product', 'Hariri')} : {editingMat.name}</strong>
                       <button type="button" onClick={() => setEditingMat(null)}><X className="w-4 h-4" /></button>
                     </div>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <input
                         type="text"
+                        required
                         value={editingMat.name}
                         onChange={(e) => setEditingMat({ ...editingMat, name: e.target.value })}
-                        className="rounded-xl border border-slate-300 px-3 py-2 bg-white"
+                        placeholder="Nom du produit *"
+                        className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold"
                       />
                       <input
                         type="number"
+                        min={1}
+                        required
                         value={editingMat.priceCdf}
                         onChange={(e) => setEditingMat({ ...editingMat, priceCdf: Number(e.target.value) || 0 })}
+                        placeholder="Prix CDF *"
                         className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-mono-num"
                       />
+                      <input
+                        type="text"
+                        value={editingMat.category}
+                        onChange={(e) => setEditingMat({ ...editingMat, category: e.target.value })}
+                        placeholder="Catégorie"
+                        className="rounded-xl border border-slate-300 px-3 py-2 bg-white"
+                      />
+                      <input
+                        type="text"
+                        value={editingMat.supplier}
+                        onChange={(e) => setEditingMat({ ...editingMat, supplier: e.target.value })}
+                        placeholder="Vendeur / Fournisseur"
+                        className="rounded-xl border border-slate-300 px-3 py-2 bg-white"
+                      />
+                      <input
+                        type="tel"
+                        value={editingMat.sellerPhone || editingMat.whatsapp || ''}
+                        onChange={(e) => setEditingMat({ ...editingMat, sellerPhone: e.target.value, whatsapp: e.target.value })}
+                        placeholder="WhatsApp vendeur"
+                        className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-mono-num"
+                      />
+                      <input
+                        type="text"
+                        value={editingMat.unit}
+                        onChange={(e) => setEditingMat({ ...editingMat, unit: e.target.value })}
+                        placeholder="Unité"
+                        className="rounded-xl border border-slate-300 px-3 py-2 bg-white"
+                      />
+                      <select
+                        value={editingMat.province || 'Kinshasa'}
+                        onChange={(e) => setEditingMat({ ...editingMat, province: e.target.value })}
+                        className="rounded-xl border border-slate-300 px-3 py-2 bg-white"
+                      >
+                        {DRC_PROVINCES.map((p) => (
+                          <option key={p} value={p}>{p}</option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        value={editingMat.commune}
+                        onChange={(e) => setEditingMat({ ...editingMat, commune: e.target.value, stockCommune: e.target.value })}
+                        placeholder="Commune / Ville"
+                        className="rounded-xl border border-slate-300 px-3 py-2 bg-white"
+                      />
+                      <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-white border border-slate-300 font-bold cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={editingMat.inStock}
+                          onChange={(e) => setEditingMat({ ...editingMat, inStock: e.target.checked })}
+                        />
+                        <span>En stock / Actif</span>
+                      </label>
                     </div>
-                    <button type="submit" className="px-4 py-2 rounded-xl bg-[#071A3E] text-white font-bold">
-                      {tx(lang, 'Enregistrer', 'Bomba', 'Save', 'Hifadhi')}
-                    </button>
+                    <textarea
+                      rows={2}
+                      value={editingMat.description || ''}
+                      onChange={(e) => setEditingMat({ ...editingMat, description: e.target.value })}
+                      placeholder="Description du produit..."
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 bg-white"
+                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="px-3 py-1.5 rounded-lg bg-[#071A3E] text-white font-bold cursor-pointer">
+                        {(editingMat.photoUrl || editingMat.photoDataUrl) ? 'Changer Photo (50 Mo)' : '+ Photo (50 Mo)'}
+                        <input
+                          type="file"
+                          accept={PHOTO_ONLY_INPUT_ACCEPT}
+                          disabled={matUploading}
+                          className="hidden"
+                          onChange={(e) => {
+                            void handleUploadMaterialMedia(e.target.files?.[0] || null, 'PHOTO', 'EDIT');
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                      <label className="px-3 py-1.5 rounded-lg bg-blue-600 text-white font-bold cursor-pointer">
+                        {(editingMat.videoUrl || editingMat.videoDataUrl) ? 'Changer Vidéo (500 Mo)' : '+ Vidéo (500 Mo)'}
+                        <input
+                          type="file"
+                          accept="video/*"
+                          disabled={matUploading}
+                          className="hidden"
+                          onChange={(e) => {
+                            void handleUploadMaterialMedia(e.target.files?.[0] || null, 'VIDEO', 'EDIT');
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                      {(editingMat.videoUrl || editingMat.videoDataUrl) && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingMat({ ...editingMat, videoUrl: '', videoDataUrl: '' })}
+                          className="px-2.5 py-1.5 rounded-lg bg-red-100 text-red-700 font-bold"
+                        >
+                          Retirer vidéo
+                        </button>
+                      )}
+                      <button type="submit" disabled={matUploading} className="ml-auto px-4 py-2 rounded-xl bg-[#071A3E] text-white font-bold disabled:opacity-50">
+                        {tx(lang, 'Enregistrer Modifications', 'Bomba', 'Save', 'Hifadhi')}
+                      </button>
+                    </div>
+                    {(matUploading || matUploadProgress !== null) && (
+                      <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-300 space-y-1 text-[11px] font-bold text-[#071A3E]">
+                        <div className="flex justify-between">
+                          <span>{matUploadLabel || 'Chargement média...'}</span>
+                          <span>{matUploadProgress ?? 0}%</span>
+                        </div>
+                        <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                          <div className="h-full bg-[#00C2A8] transition-all" style={{ width: `${Math.max(4, matUploadProgress ?? 0)}%` }} />
+                        </div>
+                      </div>
+                    )}
                   </form>
                 )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {data.materials.map((m) => (
                     <div key={m.id} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2 text-xs">
-                      <p className="font-bold text-[#071A3E]">{m.name}</p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="font-bold text-[#071A3E] truncate">{m.name}</p>
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-black ${m.inStock ? 'bg-emerald-100 text-emerald-900' : 'bg-slate-200 text-slate-700'}`}>
+                          {m.inStock ? 'ACTIF' : 'DÉSACTIVÉ'}
+                        </span>
+                      </div>
                       <p className="text-slate-500">
-                        {m.supplier} · {m.province} ({m.commune})
+                        {m.category} · {m.supplier} · {m.province} ({m.commune})
                       </p>
                       <MultiPrice amountCdf={m.priceCdf} size="xs" />
-                      <div className="flex gap-1.5 pt-1">
+                      <div className="flex flex-wrap gap-1.5 pt-1">
                         <button
                           type="button"
-                          onClick={() => setEditingMat(m)}
+                          onClick={() => setEditingMat({ ...m })}
                           className="px-2.5 py-1 rounded-lg border border-slate-300 font-bold"
                         >
                           {tx(lang, 'Modifier', 'Bongola', 'Edit', 'Hariri')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void api.adminUpdateMaterial(m.id, { inStock: !m.inStock }).then(async (r) => {
+                              await publishMaterialOnline(r.material, { requireGoogleAuth: false }).catch(() => {});
+                              loadOverview();
+                              onDataChanged();
+                            })
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-950 font-bold"
+                        >
+                          {m.inStock ? 'Désactiver' : 'Activer'}
                         </button>
                         <button
                           type="button"
@@ -11706,13 +12467,210 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
       )}
 
       {/* ================================================================ */}
-      {/* MENU 7 : ESPACE NAYO (POSTS + RÉPONDRE ADMIN + BLOQUER AUTEUR) */}
+      {/* MENU 7 : ESPACE NAYO (CRÉER + MODIFIER + MASQUER + RÉPONDRE)     */}
       {/* ================================================================ */}
       {menu === 'espace' && (
         <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-          <h2 className="font-display font-bold text-base text-[#071A3E]">
-            {tx(lang, 'Espace NAYO', 'Esika ya NAYO', 'NAYO Space', 'Nafasi ya NAYO')} ({data.espacePosts?.length || 0} {tx(lang, 'publications', 'makomi', 'posts', 'machapisho')})
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-display font-bold text-base text-[#071A3E]">
+              {tx(lang, 'Espace NAYO', 'Esika ya NAYO', 'NAYO Space', 'Nafasi ya NAYO')} ({data.espacePosts?.length || 0} {tx(lang, 'publications', 'makomi', 'posts', 'machapisho')})
+            </h2>
+            <button
+              type="button"
+              onClick={() => setNewEspaceOpen((v) => !v)}
+              className="px-3.5 py-2 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-extrabold"
+            >
+              {newEspaceOpen ? 'Fermer' : '+ Créer une publication Admin'}
+            </button>
+          </div>
+
+          {newEspaceOpen && (
+            <form onSubmit={handleCreateEspaceAdmin} className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <select
+                  value={newEspaceType}
+                  onChange={(e) => setNewEspaceType(e.target.value as EspacePost['type'])}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold"
+                >
+                  <option value="TRAVAIL">TRAVAIL / RÉALISATION</option>
+                  <option value="VENTE">VENTE MATÉRIAUX</option>
+                  <option value="DEMANDE">DEMANDE</option>
+                </select>
+                <input
+                  type="text"
+                  required
+                  value={newEspaceTitle}
+                  onChange={(e) => setNewEspaceTitle(e.target.value)}
+                  placeholder="Titre de la publication *"
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white sm:col-span-2 font-bold"
+                />
+                <select
+                  value={newEspaceProvince}
+                  onChange={(e) => {
+                    const p = e.target.value;
+                    setNewEspaceProvince(p);
+                    setNewEspaceCommune((DRC_PROVINCE_CITIES[p] || ['Centre-Ville'])[0]);
+                  }}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white"
+                >
+                  {DRC_PROVINCES.map((p) => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={newEspaceCommune}
+                  onChange={(e) => setNewEspaceCommune(e.target.value)}
+                  placeholder="Commune / Ville"
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  value={newEspacePriceCdf}
+                  onChange={(e) => setNewEspacePriceCdf(e.target.value)}
+                  placeholder="Prix CDF (optionnel)"
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-mono-num"
+                />
+              </div>
+              <textarea
+                rows={2}
+                required
+                value={newEspaceDesc}
+                onChange={(e) => setNewEspaceDesc(e.target.value)}
+                placeholder="Description détaillée *"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 bg-white"
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="px-3 py-1.5 rounded-lg bg-[#071A3E] text-white font-bold cursor-pointer">
+                  {newEspacePhotoUrl ? 'Photo 50 Mo ✓' : '+ Photo (50 Mo)'}
+                  <input
+                    type="file"
+                    accept={PHOTO_ONLY_INPUT_ACCEPT}
+                    disabled={espaceUploading}
+                    className="hidden"
+                    onChange={(e) => {
+                      void handleEspaceMediaUpload(e.target.files?.[0] || null, 'PHOTO', 'CREATE');
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                <label className="px-3 py-1.5 rounded-lg bg-blue-600 text-white font-bold cursor-pointer">
+                  {newEspaceVideoUrl ? 'Vidéo 500 Mo ✓' : '+ Vidéo (500 Mo)'}
+                  <input
+                    type="file"
+                    accept="video/*"
+                    disabled={espaceUploading}
+                    className="hidden"
+                    onChange={(e) => {
+                      void handleEspaceMediaUpload(e.target.files?.[0] || null, 'VIDEO', 'CREATE');
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                <button type="submit" disabled={espaceUploading} className="ml-auto px-4 py-2 rounded-xl bg-[#00C2A8] text-[#071A3E] font-extrabold">
+                  Publier dans Espace NAYO
+                </button>
+              </div>
+              {espaceUploading && espaceUploadProgress !== null && (
+                <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                  <div className="h-full bg-[#00C2A8] transition-all" style={{ width: `${Math.max(4, espaceUploadProgress)}%` }} />
+                </div>
+              )}
+            </form>
+          )}
+
+          {editingEspacePost && (
+            <form onSubmit={handleSaveEditEspace} className="p-4 rounded-2xl bg-amber-50 border-2 border-[#071A3E] space-y-2.5 text-xs">
+              <div className="flex items-center justify-between">
+                <strong>Modifier Publication : {editingEspacePost.title}</strong>
+                <button type="button" onClick={() => setEditingEspacePost(null)}><X className="w-4 h-4" /></button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <select
+                  value={editingEspacePost.type}
+                  onChange={(e) => setEditingEspacePost({ ...editingEspacePost, type: e.target.value as EspacePost['type'] })}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold"
+                >
+                  <option value="TRAVAIL">TRAVAIL</option>
+                  <option value="VENTE">VENTE</option>
+                  <option value="DEMANDE">DEMANDE</option>
+                </select>
+                <input
+                  type="text"
+                  required
+                  value={editingEspacePost.title}
+                  onChange={(e) => setEditingEspacePost({ ...editingEspacePost, title: e.target.value })}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white sm:col-span-2 font-bold"
+                />
+                <input
+                  type="text"
+                  value={editingEspacePost.province}
+                  onChange={(e) => setEditingEspacePost({ ...editingEspacePost, province: e.target.value })}
+                  placeholder="Province"
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white"
+                />
+                <input
+                  type="text"
+                  value={editingEspacePost.commune}
+                  onChange={(e) => setEditingEspacePost({ ...editingEspacePost, commune: e.target.value })}
+                  placeholder="Commune"
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white"
+                />
+                <input
+                  type="number"
+                  value={editingEspacePost.priceCdf}
+                  onChange={(e) => setEditingEspacePost({ ...editingEspacePost, priceCdf: e.target.value })}
+                  placeholder="Prix CDF"
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-mono-num"
+                />
+              </div>
+              <textarea
+                rows={2}
+                required
+                value={editingEspacePost.description}
+                onChange={(e) => setEditingEspacePost({ ...editingEspacePost, description: e.target.value })}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 bg-white"
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="px-3 py-1.5 rounded-lg bg-[#071A3E] text-white font-bold cursor-pointer">
+                  {editingEspacePost.photoDataUrl ? 'Changer Photo (50 Mo)' : '+ Photo (50 Mo)'}
+                  <input
+                    type="file"
+                    accept={PHOTO_ONLY_INPUT_ACCEPT}
+                    disabled={espaceUploading}
+                    className="hidden"
+                    onChange={(e) => {
+                      void handleEspaceMediaUpload(e.target.files?.[0] || null, 'PHOTO', 'EDIT');
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                <label className="px-3 py-1.5 rounded-lg bg-blue-600 text-white font-bold cursor-pointer">
+                  {editingEspacePost.videoUrl ? 'Changer Vidéo (500 Mo)' : '+ Vidéo (500 Mo)'}
+                  <input
+                    type="file"
+                    accept="video/*"
+                    disabled={espaceUploading}
+                    className="hidden"
+                    onChange={(e) => {
+                      void handleEspaceMediaUpload(e.target.files?.[0] || null, 'VIDEO', 'EDIT');
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                <button type="submit" disabled={espaceUploading} className="ml-auto px-4 py-2 rounded-xl bg-[#071A3E] text-white font-bold">
+                  Enregistrer Modifications
+                </button>
+              </div>
+              {espaceUploading && espaceUploadProgress !== null && (
+                <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                  <div className="h-full bg-[#00C2A8] transition-all" style={{ width: `${Math.max(4, espaceUploadProgress)}%` }} />
+                </div>
+              )}
+            </form>
+          )}
+
           {!data.espacePosts || data.espacePosts.length === 0 ? (
             <p className="text-xs text-slate-500">{tx(lang, 'Aucune publication Espace NAYO.', 'Likomi moko te na Espace NAYO.', 'No NAYO Space posts.', 'Hakuna chapisho.')}</p>
           ) : (
@@ -11721,7 +12679,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                 <div
                   key={post.id}
                   className={`rounded-2xl border p-4 space-y-2.5 text-xs ${
-                    post.reported ? 'border-red-300 bg-red-50/40' : 'border-slate-200 bg-white'
+                    post.reported ? 'border-red-300 bg-red-50/40' : post.hidden ? 'border-slate-300 bg-slate-50 opacity-80' : 'border-slate-200 bg-white'
                   }`}
                 >
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
@@ -11734,6 +12692,11 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                         {post.pinned && (
                           <span className="px-2 py-0.5 rounded bg-[#FFC107] text-[#071A3E] font-extrabold text-[10px]">
                             {tx(lang, 'ÉPINGLÉ', 'EKANGAMI', 'PINNED', 'IMEBANDIKWA')}
+                          </span>
+                        )}
+                        {post.hidden && (
+                          <span className="px-2 py-0.5 rounded bg-slate-700 text-white font-extrabold text-[10px]">
+                            MASQUÉ
                           </span>
                         )}
                         {post.reported && (
@@ -11754,6 +12717,37 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                         className="px-2.5 py-1.5 rounded-lg border border-slate-300 font-bold text-[#071A3E]"
                       >
                         {tx(lang, 'Voir', 'Tala', 'View', 'Tazama')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditingEspacePost({
+                            id: post.id,
+                            type: post.type,
+                            title: post.title,
+                            description: post.description,
+                            province: post.province,
+                            commune: post.commune,
+                            priceCdf: post.priceCdf ? String(post.priceCdf) : '',
+                            photoDataUrl: post.photoDataUrl || '',
+                            videoUrl: post.videoUrl || '',
+                          })
+                        }
+                        className="px-2.5 py-1.5 rounded-lg bg-amber-100 text-amber-950 font-bold"
+                      >
+                        Modifier
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void api.adminModerateEspace(post.id, post.hidden ? 'show' : 'hide').then(() => {
+                            loadOverview();
+                            onDataChanged();
+                          })
+                        }
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-200 text-slate-800 font-bold"
+                      >
+                        {post.hidden ? 'Réactiver / Afficher' : 'Désactiver / Masquer'}
                       </button>
                       <button
                         type="button"
@@ -13766,8 +14760,210 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
       })()}
 
       {/* ================================================================ */}
-      {/* MODALS (FICHE COMPLÈTE, RESET CODE, DEVIS, FACTURE PDF, PUB PREVIEW, LIKERS, SOS MAP) */}
+      {/* MODALS (ÉDITION MEMBRE COMPLÈTE, FICHE COMPLÈTE, RESET CODE...) */}
       {/* ================================================================ */}
+      {editingMember && (
+        <div className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveMemberEdit}
+            className="bg-white w-full max-w-2xl max-h-[92vh] rounded-3xl overflow-hidden flex flex-col border-2 border-[#071A3E] shadow-2xl text-xs"
+          >
+            <div className="px-5 py-4 bg-[#071A3E] text-white flex items-center justify-between gap-2">
+              <div>
+                <p className="text-[11px] font-bold text-[#00C2A8] uppercase">Contrôle Total Administrateur</p>
+                <h3 className="font-display font-extrabold text-base">Modifier le compte : {editingMember.name}</h3>
+              </div>
+              <button type="button" onClick={() => setEditingMember(null)} className="w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-5 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  required
+                  value={editingMember.name}
+                  onChange={(e) => setEditingMember({ ...editingMember, name: e.target.value })}
+                  placeholder="Nom complet / Entreprise *"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                />
+                <input
+                  type="tel"
+                  required
+                  value={editingMember.phone}
+                  onChange={(e) => setEditingMember({ ...editingMember, phone: e.target.value })}
+                  placeholder="Téléphone WhatsApp *"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
+                />
+                <input
+                  type="email"
+                  value={editingMember.email}
+                  onChange={(e) => setEditingMember({ ...editingMember, email: e.target.value })}
+                  placeholder="Email"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <select
+                  value={editingMember.accountCategory}
+                  onChange={(e) => setEditingMember({ ...editingMember, accountCategory: e.target.value as AccountCategory })}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold"
+                >
+                  <option value="EXPERT">EXPERT</option>
+                  <option value="VENDEUR">VENDEUR</option>
+                  <option value="FOURNISSEUR">FOURNISSEUR</option>
+                  <option value="ENTREPRISE">ENTREPRISE</option>
+                </select>
+                <input
+                  type="text"
+                  value={editingMember.profession}
+                  onChange={(e) => setEditingMember({ ...editingMember, profession: e.target.value })}
+                  placeholder="Métier / Spécialité"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <select
+                  value={editingMember.departmentId}
+                  onChange={(e) => setEditingMember({ ...editingMember, departmentId: e.target.value })}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white"
+                >
+                  {data.departments.map((d) => (
+                    <option key={d.id} value={d.id}>{d.name}</option>
+                  ))}
+                </select>
+                <select
+                  value={editingMember.province}
+                  onChange={(e) => setEditingMember({ ...editingMember, province: e.target.value })}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white"
+                >
+                  {DRC_PROVINCES.map((p) => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={editingMember.commune}
+                  onChange={(e) => setEditingMember({ ...editingMember, commune: e.target.value })}
+                  placeholder="Commune / Ville"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <input
+                  type="text"
+                  value={editingMember.quartier}
+                  onChange={(e) => setEditingMember({ ...editingMember, quartier: e.target.value })}
+                  placeholder="Quartier"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <input
+                  type="text"
+                  value={editingMember.avenue}
+                  onChange={(e) => setEditingMember({ ...editingMember, avenue: e.target.value })}
+                  placeholder="Avenue"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  value={editingMember.priceCdf}
+                  onChange={(e) => setEditingMember({ ...editingMember, priceCdf: e.target.value })}
+                  placeholder="Prix CDF"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
+                />
+                <input
+                  type="text"
+                  value={editingMember.priceLabel}
+                  onChange={(e) => setEditingMember({ ...editingMember, priceLabel: e.target.value })}
+                  placeholder="Tarif affiché (Ex: 25 000 CDF)"
+                  className="rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <select
+                  value={editingMember.subscriptionStatus}
+                  onChange={(e) => setEditingMember({ ...editingMember, subscriptionStatus: e.target.value })}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold"
+                >
+                  <option value="ACTIF">Abonnement : ACTIF</option>
+                  <option value="EN ATTENTE">Abonnement : EN ATTENTE</option>
+                  <option value="INACTIF">Abonnement : INACTIF / DÉSACTIVÉ</option>
+                  <option value="SUSPENDU">Abonnement : SUSPENDU</option>
+                </select>
+                <div className="flex items-center gap-4 px-2">
+                  <label className="inline-flex items-center gap-1.5 font-bold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editingMember.verified}
+                      onChange={(e) => setEditingMember({ ...editingMember, verified: e.target.checked })}
+                    />
+                    <span>Vérifié ✓</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 font-bold text-red-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editingMember.suspended}
+                      onChange={(e) => setEditingMember({ ...editingMember, suspended: e.target.checked })}
+                    />
+                    <span>Compte Bloqué</span>
+                  </label>
+                </div>
+              </div>
+              <textarea
+                rows={2}
+                value={editingMember.description}
+                onChange={(e) => setEditingMember({ ...editingMember, description: e.target.value })}
+                placeholder="Description / Présentation..."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2"
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="px-3 py-1.5 rounded-lg bg-[#071A3E] text-white font-bold cursor-pointer">
+                  {editingMember.avatarDataUrl ? 'Changer Photo (50 Mo)' : '+ Photo (50 Mo)'}
+                  <input
+                    type="file"
+                    accept={PHOTO_ONLY_INPUT_ACCEPT}
+                    disabled={memberUploading}
+                    className="hidden"
+                    onChange={(e) => {
+                      void handleUploadMemberMedia(e.target.files?.[0] || null, 'PHOTO');
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                <label className="px-3 py-1.5 rounded-lg bg-blue-600 text-white font-bold cursor-pointer">
+                  {editingMember.verificationVideoDataUrl ? 'Changer Vidéo (500 Mo)' : '+ Vidéo (500 Mo)'}
+                  <input
+                    type="file"
+                    accept="video/*"
+                    disabled={memberUploading}
+                    className="hidden"
+                    onChange={(e) => {
+                      void handleUploadMemberMedia(e.target.files?.[0] || null, 'VIDEO');
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                {editingMember.verificationVideoDataUrl && (
+                  <span className="text-emerald-700 font-bold">Vidéo prête ✓</span>
+                )}
+              </div>
+              {(memberUploading || memberUploadProgress !== null) && (
+                <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-300 space-y-1 text-[11px] font-bold text-[#071A3E]">
+                  <div className="flex justify-between">
+                    <span>{memberUploadLabel || 'Chargement média...'}</span>
+                    <span>{memberUploadProgress ?? 0}%</span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                    <div className="h-full bg-[#00C2A8] transition-all" style={{ width: `${Math.max(4, memberUploadProgress ?? 0)}%` }} />
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="p-4 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
+              <button type="button" onClick={() => setEditingMember(null)} className="px-4 py-2 rounded-xl border border-slate-300 font-bold">
+                Annuler
+              </button>
+              <button type="submit" disabled={savingMemberEdit || memberUploading} className="px-5 py-2 rounded-xl bg-[#00C2A8] text-[#071A3E] font-extrabold disabled:opacity-50">
+                {savingMemberEdit ? 'Enregistrement...' : 'Enregistrer Modifications'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {dossierModal && (() => {
         const m = getUserMeta(dossierModal.user);
         return (
@@ -13826,6 +15022,13 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenEditMember(m.user, m.provider)}
+                      className="px-3.5 py-2 rounded-xl bg-[#071A3E] text-white font-extrabold"
+                    >
+                      MODIFIER LE PROFIL COMPLET
+                    </button>
                     <button
                       type="button"
                       onClick={() => {

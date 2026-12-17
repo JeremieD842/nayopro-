@@ -25,6 +25,7 @@ import {
   Trash2,
   Truck,
   Upload,
+  Video,
   X,
 } from 'lucide-react';
 import {
@@ -42,6 +43,7 @@ import {
   formatHeureCongo,
   publishBillboardAdOnline,
   publishMaterialOnline,
+  uploadUserMediaToStorage,
   type BroadcastMessageRecord,
 } from '../lib/firestoreSync.ts';
 import {
@@ -61,10 +63,14 @@ import {
 import { BusyLabel, useActionLock } from '../lib/useActionLock.ts';
 import { compressImageFile } from '../lib/v5Assets.ts';
 import {
+  BILLBOARD_FILE_INPUT_ACCEPT,
   MAX_PHOTO_BYTES,
   MAX_VIDEO_BYTES,
+  MAX_VIDEO_DURATION_SECONDS,
   MEDIA_UPLOAD_LIMIT_BANNER,
   PHOTO_ONLY_INPUT_ACCEPT,
+  validatePhotoFile,
+  validateVideoFile,
 } from '../lib/mediaUpload.ts';
 import {
   MultiPrice,
@@ -195,6 +201,11 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
   const [adTxRef, setAdTxRef] = useState('');
   const [adPhotoDataUrl, setAdPhotoDataUrl] = useState<string | undefined>(undefined);
   const [adPhotoName, setAdPhotoName] = useState('');
+  const [adVideoUrl, setAdVideoUrl] = useState<string | undefined>(undefined);
+  const [adVideoName, setAdVideoName] = useState('');
+  const [adMediaUploading, setAdMediaUploading] = useState(false);
+  const [adMediaProgress, setAdMediaProgress] = useState(0);
+  const [adMediaStatus, setAdMediaStatus] = useState('');
   const [adProofName, setAdProofName] = useState('');
   const [adProofDataUrl, setAdProofDataUrl] = useState<string | undefined>(undefined);
   const [adSubmitting, setAdSubmitting] = useState(false);
@@ -792,7 +803,7 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
   };
 
   const handleReadFile = (file: File, cb: (dataUrl: string, name: string) => void) => {
-    const safeCheck = validateSafeUploadFileName(file.name, ['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif', 'bmp']);
+    const safeCheck = validateSafeUploadFileName(file.name, ['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif', 'bmp', 'mp4', 'mov', 'webm']);
     if (!safeCheck.valid) {
       setAdError(safeCheck.reason || 'Format de fichier interdit pour sécurité.');
       return;
@@ -802,12 +813,30 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
         setAdError(
           tx(
             lang,
-            `Photo trop lourde (max 30 Mo). ${MEDIA_UPLOAD_LIMIT_BANNER}`,
-            `Fɔtɔ eleki kilo (max 30 Mo). ${MEDIA_UPLOAD_LIMIT_BANNER}`,
-            `Photo too large (max 30 MB). ${MEDIA_UPLOAD_LIMIT_BANNER}`,
-            `Picha ni kubwa sana (kiwango cha juu MB 30).`
+            `Photo trop lourde (max 50 Mo). ${MEDIA_UPLOAD_LIMIT_BANNER}`,
+            `Fɔtɔ eleki kilo (max 50 Mo). ${MEDIA_UPLOAD_LIMIT_BANNER}`,
+            `Photo too large (max 50 MB). ${MEDIA_UPLOAD_LIMIT_BANNER}`,
+            `Picha ni kubwa sana (kiwango cha juu MB 50).`
           )
         );
+        return;
+      }
+      if (file.size > 4_000_000) {
+        setAdMediaUploading(true);
+        setAdMediaProgress(5);
+        setAdMediaStatus(`Envoi photo (${(file.size / (1024 * 1024)).toFixed(1)} Mo)...`);
+        void uploadUserMediaToStorage(file, {
+          onProgress: (pct) => setAdMediaProgress(Math.max(5, Math.min(100, Math.round(pct)))),
+          onStatusNotice: (msg) => setAdMediaStatus(msg),
+        })
+          .then((url) => {
+            setAdMediaProgress(100);
+            cb(url, file.name);
+          })
+          .catch((err) => {
+            setAdError(err instanceof Error ? err.message : 'Impossible de charger cette image.');
+          })
+          .finally(() => setAdMediaUploading(false));
         return;
       }
       void compressImageFile(file, 1024, 0.78)
@@ -821,15 +850,81 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
       setAdError(tx(lang, `Fichier trop volumineux (${MEDIA_UPLOAD_LIMIT_BANNER}).`, `Fichier eleki monene (${MEDIA_UPLOAD_LIMIT_BANNER}).`, `File too large (${MEDIA_UPLOAD_LIMIT_BANNER}).`, `Faili ni kubwa sana (${MEDIA_UPLOAD_LIMIT_BANNER}).`));
       return;
     }
-    if (file.size > 4_000_000) {
-      setAdError(tx(lang, 'Ce fichier direct dépasse la taille maximale du formulaire.', 'Fichier oyo eleki ndelo ya formulaire.', 'This direct file exceeds the form inline limit.', 'Faili hii ni kubwa kwa fomu hii.'));
-      return;
+    setAdMediaUploading(true);
+    setAdMediaProgress(2);
+    setAdMediaStatus(`Préparation & compression auto (${(file.size / (1024 * 1024)).toFixed(1)} Mo)...`);
+    void uploadUserMediaToStorage(file, {
+      onProgress: (pct) => setAdMediaProgress(Math.max(2, Math.min(100, Math.round(pct)))),
+      onStatusNotice: (msg) => setAdMediaStatus(msg),
+    })
+      .then((url) => {
+        setAdMediaProgress(100);
+        cb(url, file.name);
+      })
+      .catch((err) => {
+        setAdError(err instanceof Error ? err.message : "Échec de l'envoi vidéo.");
+      })
+      .finally(() => setAdMediaUploading(false));
+  };
+
+  const handleUploadAdMedia = async (file: File, kind: 'PHOTO' | 'VIDEO') => {
+    setAdError(null);
+    if (kind === 'PHOTO') {
+      const check = validatePhotoFile(file);
+      if (!check.ok) {
+        setAdError(check.error);
+        return;
+      }
+    } else {
+      const dur = await new Promise<number>((resolve) => {
+        const url = URL.createObjectURL(file);
+        const v = document.createElement('video');
+        v.preload = 'metadata';
+        const done = (d: number) => {
+          try { URL.revokeObjectURL(url); } catch {}
+          resolve(Number.isFinite(d) ? d : 0);
+        };
+        const tId = window.setTimeout(() => done(0), 5000);
+        v.onloadedmetadata = () => { window.clearTimeout(tId); done(v.duration || 0); };
+        v.onerror = () => { window.clearTimeout(tId); done(0); };
+        v.src = url;
+      });
+      const check = validateVideoFile(file, dur > 0 ? dur : undefined);
+      if (!check.ok) {
+        setAdError(check.error);
+        return;
+      }
+      if (dur > MAX_VIDEO_DURATION_SECONDS) {
+        setAdError('Vidéo trop longue (max 2 minutes / 500 Mo).');
+        return;
+      }
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') cb(reader.result, file.name);
-    };
-    reader.readAsDataURL(file);
+
+    setAdMediaUploading(true);
+    setAdMediaProgress(2);
+    setAdMediaStatus(
+      kind === 'VIDEO'
+        ? `Compression auto & envoi vidéo (${(file.size / (1024 * 1024)).toFixed(1)} Mo)...`
+        : `Envoi photo (${(file.size / (1024 * 1024)).toFixed(1)} Mo)...`
+    );
+    try {
+      const url = await uploadUserMediaToStorage(file, {
+        onProgress: (pct) => setAdMediaProgress(Math.max(2, Math.min(100, Math.round(pct)))),
+        onStatusNotice: (msg) => setAdMediaStatus(msg),
+      });
+      setAdMediaProgress(100);
+      if (kind === 'VIDEO') {
+        setAdVideoUrl(url);
+        setAdVideoName(file.name);
+      } else {
+        setAdPhotoDataUrl(url);
+        setAdPhotoName(file.name);
+      }
+    } catch (err) {
+      setAdError(err instanceof Error ? err.message : "Échec de l'envoi du média.");
+    } finally {
+      setAdMediaUploading(false);
+    }
   };
 
   const handleSubmitAd = async (e: React.FormEvent) => {
@@ -897,6 +992,9 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
           operator: adOperator,
           transactionRef: sanitizeUserInput(adTxRef, 80),
           photoDataUrl: adPhotoDataUrl,
+          videoUrl: adVideoUrl,
+          mediaType: adVideoUrl ? 'VIDEO' : 'PHOTO',
+          mediaUrl: adVideoUrl || adPhotoDataUrl,
           proofImageName: adProofName,
           proofDataUrl: adProofDataUrl,
         });
@@ -911,6 +1009,10 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
         setAdTxRef('');
         setAdPhotoDataUrl(undefined);
         setAdPhotoName('');
+        setAdVideoUrl(undefined);
+        setAdVideoName('');
+        setAdMediaProgress(0);
+        setAdMediaStatus('');
         setAdProofDataUrl(undefined);
         setAdProofName('');
         onDataChanged();
@@ -1747,31 +1849,68 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
                 <FieldErrorText message={fieldErrors.adTitle} />
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  {tx(lang, 'Photo', 'Fɔtɔ', 'Photo', 'Picha')}
-                </label>
-                <label className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-slate-300 px-3 py-2 bg-white text-xs cursor-pointer hover:border-[#00C2A8]">
-                  <span className="truncate text-slate-600">
-                    {adPhotoName || tx(lang, 'Choisir une photo', 'Pona fɔtɔ moko', 'Choose a photo', 'Chagua picha')}
-                  </span>
-                  <Upload className="w-4 h-4 text-[#00C2A8] shrink-0" />
-                  <input
-                    type="file"
-                    accept={PHOTO_ONLY_INPUT_ACCEPT}
-                    className="hidden"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) {
-                        handleReadFile(file, (url, n) => {
-                          setAdPhotoDataUrl(url);
-                          setAdPhotoName(n);
-                        });
-                      }
-                    }}
-                  />
-                </label>
-                <p className="mt-1 text-[11px] font-black text-[#071A3E]">
+              <div className="space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {tx(lang, 'Photo (max 50 Mo)', 'Fɔtɔ (max 50 Mo)', 'Photo (max 50 MB)', 'Picha (juu MB 50)')}
+                    </label>
+                    <label className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-slate-300 px-3 py-2 bg-white text-xs cursor-pointer hover:border-[#00C2A8]">
+                      <span className="truncate text-slate-600">
+                        {adPhotoName || tx(lang, 'Choisir une photo', 'Pona fɔtɔ moko', 'Choose a photo', 'Chagua picha')}
+                      </span>
+                      <Upload className="w-4 h-4 text-[#00C2A8] shrink-0" />
+                      <input
+                        type="file"
+                        accept={PHOTO_ONLY_INPUT_ACCEPT}
+                        disabled={adMediaUploading}
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) void handleUploadAdMedia(file, 'PHOTO');
+                          e.currentTarget.value = '';
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {tx(lang, 'Vidéo (max 500 Mo / 2 min)', 'Video (max 500 Mo / 2 min)', 'Video (max 500 MB / 2 min)', 'Video (MB 500 / dk 2)')}
+                    </label>
+                    <label className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-amber-400 px-3 py-2 bg-white text-xs cursor-pointer hover:border-[#071A3E]">
+                      <span className="truncate text-slate-600">
+                        {adVideoName || tx(lang, 'Choisir une vidéo', 'Pona video moko', 'Choose a video', 'Chagua video')}
+                      </span>
+                      <Video className="w-4 h-4 text-amber-600 shrink-0" />
+                      <input
+                        type="file"
+                        accept={BILLBOARD_FILE_INPUT_ACCEPT}
+                        disabled={adMediaUploading}
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) void handleUploadAdMedia(file, file.type.startsWith('image/') ? 'PHOTO' : 'VIDEO');
+                          e.currentTarget.value = '';
+                        }}
+                      />
+                    </label>
+                  </div>
+                </div>
+                {(adMediaUploading || adMediaProgress > 0) && (
+                  <div className="p-2.5 rounded-xl bg-white border border-[#00C2A8]/50 space-y-1">
+                    <div className="flex items-center justify-between text-[11px] font-bold text-[#071A3E]">
+                      <span className="truncate">{adMediaStatus || 'Envoi en cours...'}</span>
+                      <span className="font-mono-num">{adMediaProgress}%</span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                      <div
+                        className="h-full bg-[#00C2A8] transition-all duration-200"
+                        style={{ width: `${Math.min(100, Math.max(0, adMediaProgress))}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+                <p className="text-[11px] font-black text-[#071A3E]">
                   {MEDIA_UPLOAD_LIMIT_BANNER}
                 </p>
               </div>

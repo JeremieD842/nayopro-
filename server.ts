@@ -5359,7 +5359,9 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
     const priceCdf = Number.isFinite(rawPrice) && rawPrice > 0 ? Math.round(rawPrice) : null;
     const quantityLabel = sanitizeText(req.body?.quantityLabel, 80) || undefined;
     const deliveryToday = Boolean(req.body?.deliveryToday);
-    const photoDataUrl = isSafeAttachmentDataUrl(req.body?.photoDataUrl);
+    const photoDataUrl =
+      isSafeRemoteMediaUrl(req.body?.photoDataUrl) || isSafeAttachmentDataUrl(req.body?.photoDataUrl);
+    const videoUrl = isSafeRemoteMediaUrl(req.body?.videoUrl);
 
     if (!title || description.length < 5) {
       res.status(400).json({ error: 'Titre et description requis (min. 5 caractères).' });
@@ -5423,6 +5425,7 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
       quantityLabel,
       deliveryToday,
       photoDataUrl,
+      videoUrl,
       likes: [],
       comments,
       pinned: false,
@@ -6902,7 +6905,7 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
         : 'PHOTO';
 
     if (mediaType === 'VIDEO' && videoDurationSec && videoDurationSec > 120) {
-      res.status(400).json({ error: 'Vidéo trop longue. Photo max 30 Mo • Vidéo max 150 Mo • 2 min max.' });
+      res.status(400).json({ error: 'Vidéo trop longue. Photo max 50 Mo • Vidéo max 500 Mo • 2 min max.' });
       return;
     }
 
@@ -8833,9 +8836,21 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
     const commune = sanitizeText(req.body?.commune, 60) || 'Gombe';
     const sellerId = sanitizeText(req.body?.sellerId, 80) || db.providers.find((p) => p.accountCategory === 'VENDEUR')?.id || 'ven-1';
     const seller = db.providers.find((p) => p.id === sellerId);
-    const photoDataUrl = isSafeAttachmentDataUrl(req.body?.photoDataUrl);
+    const supplier = sanitizeText(req.body?.supplier, 100) || seller?.name || 'Dépôt Officiel NAYOpro';
+    const sellerPhone = sanitizeText(req.body?.sellerPhone || req.body?.whatsapp, 40) || seller?.phone || ADMIN_SUPPORT_PHONE;
+    const photoDataUrl =
+      isSafeRemoteMediaUrl(req.body?.photoUrl) ||
+      isSafeRemoteMediaUrl(req.body?.photoDataUrl) ||
+      isSafeAttachmentDataUrl(req.body?.photoDataUrl);
+    const videoUrl =
+      isSafeRemoteMediaUrl(req.body?.videoUrl) ||
+      isSafeRemoteMediaUrl(req.body?.videoDataUrl) ||
+      isSafeMediaDataUrl(req.body?.videoDataUrl);
     const description = sanitizeText(req.body?.description, 300) || `Disponible à ${commune} (${province}).`;
     const visualRaw = sanitizeText(req.body?.visualKey, 20) as MaterialVisualKey;
+    const mcRaw = sanitizeText(req.body?.marketCategory, 40);
+    const marketCategory: MaterialItem['marketCategory'] =
+      mcRaw === 'Location Grue' || mcRaw === 'Boutique' ? mcRaw : 'Matériaux';
     if (!name || priceCdf <= 0) {
       res.status(400).json({ error: 'Nom du produit et prix en CDF valides requis.' });
       return;
@@ -8847,15 +8862,21 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
       category,
       unit,
       priceCdf,
-      supplier: seller?.name || 'Dépôt Officiel NAYOpro',
-      sellerPhone: seller?.phone || ADMIN_SUPPORT_PHONE,
+      supplier,
+      sellerPhone,
+      whatsapp: sellerPhone,
       province,
       commune,
-      stockCommune: commune,
+      stockCommune: sanitizeText(req.body?.stockCommune, 60) || commune,
       photoDataUrl,
+      photoUrl: photoDataUrl,
+      videoUrl,
+      videoDataUrl: videoUrl,
       visualKey: visualRaw || 'ciment',
       description,
-      inStock: true,
+      inStock: typeof req.body?.inStock === 'boolean' ? req.body.inStock : true,
+      marketCategory,
+      createdAt: new Date().toISOString(),
     };
     db.materials.unshift(material);
     addAdminLog('Ajout Produit Catalogue', `${name} (${priceCdf.toLocaleString('fr-FR')} CDF)`);
@@ -8874,13 +8895,50 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
     if (typeof req.body?.category === 'string' && sanitizeText(req.body.category, 60)) mat.category = sanitizeText(req.body.category, 60);
     if (typeof req.body?.unit === 'string' && sanitizeText(req.body.unit, 40)) mat.unit = sanitizeText(req.body.unit, 40);
     if (Number(req.body?.priceCdf) > 0) mat.priceCdf = Math.round(Number(req.body.priceCdf));
+    if (typeof req.body?.supplier === 'string' && sanitizeText(req.body.supplier, 100)) mat.supplier = sanitizeText(req.body.supplier, 100);
+    if (typeof req.body?.sellerPhone === 'string' && sanitizeText(req.body.sellerPhone, 40)) {
+      mat.sellerPhone = sanitizeText(req.body.sellerPhone, 40);
+      mat.whatsapp = mat.sellerPhone;
+    }
     if (typeof req.body?.province === 'string' && sanitizeText(req.body.province, 60)) mat.province = sanitizeText(req.body.province, 60);
-    if (typeof req.body?.commune === 'string' && sanitizeText(req.body.commune, 60)) mat.commune = sanitizeText(req.body.commune, 60);
+    if (typeof req.body?.commune === 'string' && sanitizeText(req.body.commune, 60)) {
+      mat.commune = sanitizeText(req.body.commune, 60);
+      mat.stockCommune = mat.commune;
+    }
+    if (typeof req.body?.stockCommune === 'string' && sanitizeText(req.body.stockCommune, 60)) {
+      mat.stockCommune = sanitizeText(req.body.stockCommune, 60);
+    }
     if (typeof req.body?.description === 'string') mat.description = sanitizeText(req.body.description, 300);
     if (typeof req.body?.inStock === 'boolean') mat.inStock = req.body.inStock;
-    if (req.body?.photoDataUrl) {
-      const safe = isSafeAttachmentDataUrl(req.body.photoDataUrl);
-      if (safe) mat.photoDataUrl = safe;
+    if (typeof req.body?.marketCategory === 'string') {
+      const mc = sanitizeText(req.body.marketCategory, 40);
+      if (mc === 'Matériaux' || mc === 'Location Grue' || mc === 'Boutique') mat.marketCategory = mc;
+    }
+    if (req.body?.photoDataUrl === '' || req.body?.photoUrl === '') {
+      mat.photoDataUrl = undefined;
+      mat.photoUrl = undefined;
+    } else if (req.body?.photoDataUrl || req.body?.photoUrl) {
+      const safe =
+        isSafeRemoteMediaUrl(req.body.photoUrl) ||
+        isSafeRemoteMediaUrl(req.body.photoDataUrl) ||
+        isSafeAttachmentDataUrl(req.body.photoDataUrl);
+      if (safe) {
+        mat.photoDataUrl = safe;
+        mat.photoUrl = safe;
+      }
+    }
+    if (req.body?.videoUrl === '' || req.body?.videoDataUrl === '') {
+      mat.videoUrl = undefined;
+      mat.videoDataUrl = undefined;
+    } else if (req.body?.videoUrl || req.body?.videoDataUrl) {
+      const safeVid =
+        isSafeRemoteMediaUrl(req.body.videoUrl) ||
+        isSafeRemoteMediaUrl(req.body.videoDataUrl) ||
+        isSafeMediaDataUrl(req.body.videoDataUrl);
+      if (safeVid) {
+        mat.videoUrl = safeVid;
+        mat.videoDataUrl = safeVid;
+      }
     }
     addAdminLog('Modification Produit Catalogue', mat.name);
     saveDatabase();
@@ -9305,6 +9363,126 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
     res.json({ problemRequest: item, problemRequests: db.problemRequests, stats: computePlatformStats(), logs: db.adminLogs });
   });
 
+  app.patch('/api/admin/users/:id', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    const user = db.users.find((u) => u.id === req.params.id);
+    if (!user) {
+      res.status(404).json({ error: 'Membre introuvable.' });
+      return;
+    }
+    if (typeof req.body?.name === 'string' && sanitizeText(req.body.name, 100)) {
+      user.name = sanitizeText(req.body.name, 100);
+    }
+    if (typeof req.body?.phone === 'string' && sanitizeText(req.body.phone, 40)) {
+      user.phone = sanitizeText(req.body.phone, 40);
+    }
+    if (typeof req.body?.email === 'string') {
+      user.email = sanitizeText(req.body.email, 120);
+    }
+    if (typeof req.body?.province === 'string' && sanitizeText(req.body.province, 60)) {
+      user.province = sanitizeText(req.body.province, 60);
+    }
+    if (typeof req.body?.commune === 'string' && sanitizeText(req.body.commune, 60)) {
+      user.commune = sanitizeText(req.body.commune, 60);
+    }
+    if (typeof req.body?.quartier === 'string') user.quartier = sanitizeText(req.body.quartier, 80) || undefined;
+    if (typeof req.body?.avenue === 'string') user.avenue = sanitizeText(req.body.avenue, 80) || undefined;
+    if (typeof req.body?.parcelNumber === 'string') user.parcelNumber = sanitizeText(req.body.parcelNumber, 40) || undefined;
+    if (req.body?.avatarDataUrl === '') {
+      user.avatarDataUrl = undefined;
+    } else if (req.body?.avatarDataUrl) {
+      const safeAvatar =
+        isSafeRemoteMediaUrl(req.body.avatarDataUrl) || isSafeAttachmentDataUrl(req.body.avatarDataUrl);
+      if (safeAvatar) user.avatarDataUrl = safeAvatar;
+    }
+    if (typeof req.body?.suspended === 'boolean' && user.role !== 'ADMIN') {
+      user.suspended = req.body.suspended;
+      if (user.suspended) invalidateUserSessions(user);
+    }
+    if (typeof req.body?.jobStatus === 'string') {
+      const js = sanitizeText(req.body.jobStatus, 20).toUpperCase();
+      if (js === 'ACTIF' || js === 'EN ATTENTE') user.jobStatus = js;
+    }
+
+    const provider = user.providerId
+      ? db.providers.find((p) => p.id === user.providerId || p.userId === user.id) || null
+      : null;
+
+    if (provider) {
+      provider.name = user.name;
+      provider.phone = user.phone;
+      provider.whatsapp = user.phone;
+      if (user.email) provider.email = user.email;
+      if (user.province) provider.province = user.province;
+      if (user.commune) {
+        provider.commune = user.commune;
+        if (!provider.zones.includes(user.commune)) provider.zones.unshift(user.commune);
+      }
+      if (user.quartier !== undefined) provider.quartier = user.quartier;
+      if (user.avatarDataUrl) {
+        provider.avatarDataUrl = user.avatarDataUrl;
+        provider.photoUrl = user.avatarDataUrl;
+      }
+      if (typeof req.body?.profession === 'string' && sanitizeText(req.body.profession, 100)) {
+        provider.profession = sanitizeText(req.body.profession, 100);
+      }
+      if (typeof req.body?.departmentId === 'string' && sanitizeText(req.body.departmentId, 40)) {
+        provider.departmentId = sanitizeText(req.body.departmentId, 40);
+      }
+      if (typeof req.body?.accountCategory === 'string') {
+        const ac = sanitizeText(req.body.accountCategory, 20).toUpperCase();
+        if (ac === 'EXPERT' || ac === 'VENDEUR' || ac === 'FOURNISSEUR' || ac === 'ENTREPRISE') {
+          provider.accountCategory = ac;
+          provider.accountType = ac === 'ENTREPRISE' ? 'ENTREPRISE' : 'PRESTATAIRE';
+        }
+      }
+      if (req.body?.priceCdf === null) {
+        provider.priceCdf = null;
+      } else if (Number.isFinite(Number(req.body?.priceCdf)) && Number(req.body.priceCdf) >= 0) {
+        provider.priceCdf = Math.round(Number(req.body.priceCdf));
+      }
+      if (typeof req.body?.priceLabel === 'string') {
+        provider.priceLabel = sanitizeText(req.body.priceLabel, 80) || provider.priceLabel;
+      }
+      if (typeof req.body?.description === 'string') {
+        provider.description = sanitizeText(req.body.description, 600);
+      }
+      if (Array.isArray(req.body?.workPhotos)) {
+        provider.workPhotos = (req.body.workPhotos as unknown[])
+          .map((u) => isSafeRemoteMediaUrl(u) || isSafeAttachmentDataUrl(u))
+          .filter((u): u is string => Boolean(u))
+          .slice(0, 6);
+      }
+      if (req.body?.verificationVideoDataUrl === '') {
+        provider.verificationVideoDataUrl = undefined;
+      } else if (req.body?.verificationVideoDataUrl) {
+        const safeVid =
+          isSafeRemoteMediaUrl(req.body.verificationVideoDataUrl) ||
+          isSafeMediaDataUrl(req.body.verificationVideoDataUrl);
+        if (safeVid) provider.verificationVideoDataUrl = safeVid;
+      }
+      if (typeof req.body?.verified === 'boolean') {
+        provider.verified = req.body.verified;
+      }
+      if (typeof req.body?.subscriptionStatus === 'string') {
+        const st = sanitizeText(req.body.subscriptionStatus, 20).toUpperCase();
+        if (st === 'ACTIF' || st === 'INACTIF' || st === 'EN ATTENTE' || st === 'SUSPENDU') {
+          provider.subscriptionStatus = st;
+        }
+      }
+    }
+
+    addAdminLog('Modification Complète Membre', `${user.name} (${user.matricule || user.phone})`);
+    saveDatabase();
+    res.json({
+      user: sanitizeUserForAdmin(user),
+      provider,
+      securityAlerts: computeSecurityAlerts(),
+      stats: computePlatformStats(),
+      logs: db.adminLogs,
+    });
+  });
+
   app.delete('/api/admin/users/:id', requireAuth, requireRole('ADMIN'), (req, res) => {
     const db = getDb();
     const idx = db.users.findIndex((u) => u.id === req.params.id);
@@ -9360,6 +9538,52 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
     });
   });
 
+  app.post('/api/admin/espace', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    if (!Array.isArray(db.espacePosts)) db.espacePosts = [];
+    const typeRaw = sanitizeText(req.body?.type, 20).toUpperCase();
+    const type: EspacePost['type'] =
+      typeRaw === 'VENTE' || typeRaw === 'TRAVAIL' || typeRaw === 'DEMANDE'
+        ? (typeRaw as EspacePost['type'])
+        : 'TRAVAIL';
+    const title = sanitizeText(req.body?.title, 140);
+    const description = sanitizeText(req.body?.description, 800);
+    if (title.length < 3 || description.length < 5) {
+      res.status(400).json({ error: 'Titre (min 3 caractères) et description (min 5 caractères) requis.' });
+      return;
+    }
+    const province = sanitizeText(req.body?.province, 60) || 'Kinshasa';
+    const commune = sanitizeText(req.body?.commune, 60) || 'Gombe';
+    const priceCdf = Number(req.body?.priceCdf) > 0 ? Math.round(Number(req.body.priceCdf)) : null;
+    const photoDataUrl =
+      isSafeRemoteMediaUrl(req.body?.photoDataUrl) || isSafeAttachmentDataUrl(req.body?.photoDataUrl);
+    const videoUrl = isSafeRemoteMediaUrl(req.body?.videoUrl);
+    const post: EspacePost = {
+      id: `esp-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      type,
+      authorUserId: 'usr-admin-owner',
+      authorName: 'Administrateur NAYOpro',
+      authorRole: 'ADMIN',
+      authorMatricule: 'ADMIN-NAYO',
+      authorPhone: ADMIN_SUPPORT_PHONE,
+      province,
+      commune,
+      title,
+      description,
+      priceCdf,
+      photoDataUrl,
+      videoUrl,
+      pinned: typeof req.body?.pinned === 'boolean' ? req.body.pinned : true,
+      likes: [],
+      comments: [],
+      createdAt: new Date().toISOString(),
+    };
+    db.espacePosts.unshift(post);
+    addAdminLog('Création Publication Espace NAYO', post.title);
+    saveDatabase();
+    res.status(201).json({ post, espacePosts: db.espacePosts, logs: db.adminLogs });
+  });
+
   app.patch('/api/admin/espace/:id', requireAuth, requireRole('ADMIN'), (req, res) => {
     const db = getDb();
     const idx = db.espacePosts.findIndex((p) => p.id === req.params.id);
@@ -9384,6 +9608,39 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
     } else if (action === 'show') {
       post.hidden = false;
       addAdminLog('Affichage Publication Espace NAYO', post.title);
+    } else if (action === 'edit') {
+      if (typeof req.body?.title === 'string' && sanitizeText(req.body.title, 140)) {
+        post.title = sanitizeText(req.body.title, 140);
+      }
+      if (typeof req.body?.description === 'string' && sanitizeText(req.body.description, 800)) {
+        post.description = sanitizeText(req.body.description, 800);
+      }
+      if (typeof req.body?.type === 'string') {
+        const tRaw = sanitizeText(req.body.type, 20).toUpperCase();
+        if (tRaw === 'DEMANDE' || tRaw === 'VENTE' || tRaw === 'TRAVAIL') {
+          post.type = tRaw as EspacePostType;
+        }
+      }
+      if (typeof req.body?.province === 'string' && sanitizeText(req.body.province, 60)) {
+        post.province = sanitizeText(req.body.province, 60);
+      }
+      if (typeof req.body?.commune === 'string' && sanitizeText(req.body.commune, 60)) {
+        post.commune = sanitizeText(req.body.commune, 60);
+      }
+      if (req.body?.priceCdf === null) post.priceCdf = null;
+      else if (Number(req.body?.priceCdf) > 0) post.priceCdf = Math.round(Number(req.body.priceCdf));
+      if (req.body?.photoDataUrl === '') post.photoDataUrl = undefined;
+      else if (req.body?.photoDataUrl) {
+        const safeP =
+          isSafeRemoteMediaUrl(req.body.photoDataUrl) || isSafeAttachmentDataUrl(req.body.photoDataUrl);
+        if (safeP) post.photoDataUrl = safeP;
+      }
+      if (req.body?.videoUrl === '') post.videoUrl = undefined;
+      else if (req.body?.videoUrl) {
+        const safeV = isSafeRemoteMediaUrl(req.body.videoUrl);
+        if (safeV) post.videoUrl = safeV;
+      }
+      addAdminLog('Modification Publication Espace NAYO', post.title);
     } else {
       res.status(400).json({ error: 'Action modération invalide.' });
       return;
@@ -9656,13 +9913,13 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
     m4a: 'audio/mp4',
     aac: 'audio/aac',
   };
-  const MAX_STARTER_PHOTO_BYTES = 30 * 1024 * 1024;
-  const MAX_STARTER_VIDEO_BYTES = 150 * 1024 * 1024;
+  const MAX_STARTER_PHOTO_BYTES = 50 * 1024 * 1024;
+  const MAX_STARTER_VIDEO_BYTES = 500 * 1024 * 1024;
   const MAX_STARTER_AUDIO_BYTES = 10 * 1024 * 1024;
 
   interface PendingStarterMediaUpload {
     uploadId: string;
-    adminUserId: string;
+    ownerUserId: string;
     kind: 'PHOTO' | 'VIDEO' | 'AUDIO';
     ext: string;
     mimeType: string;
@@ -9687,7 +9944,7 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
     }
   };
 
-  app.post('/api/admin/media/upload/init', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res) => {
+  const handleStarterUploadInit = async (req: AuthenticatedRequest, res: Response) => {
     pruneStaleStarterUploads();
     const rawFileName = sanitizeText(req.body?.fileName, 160) || 'media.jpg';
     const kindRaw = sanitizeText(req.body?.kind, 12).toUpperCase();
@@ -9724,7 +9981,7 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
           : MAX_STARTER_PHOTO_BYTES;
     if (!Number.isFinite(totalBytes) || totalBytes <= 0 || totalBytes > maxBytes) {
       res.status(400).json({
-        error: `Taille invalide (${Math.round((Number(totalBytes) || 0) / (1024 * 1024))} Mo). Photo max 30 Mo • Vidéo max 150 Mo • Audio max 10 Mo.`,
+        error: `Taille invalide (${Math.round((Number(totalBytes) || 0) / (1024 * 1024))} Mo). Photo max 50 Mo • Vidéo max 500 Mo • Audio max 10 Mo.`,
       });
       return;
     }
@@ -9751,7 +10008,7 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
       await fs.promises.writeFile(tmpPath, Buffer.alloc(0));
       pendingStarterUploads.set(uploadId, {
         uploadId,
-        adminUserId: req.authUser!.id,
+        ownerUserId: req.authUser!.id,
         kind,
         ext,
         mimeType: resolvedMime,
@@ -9766,57 +10023,56 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
       res.json({
         uploadId,
         finalFileName,
-        chunkSizeHint: totalBytes <= 5 * 1024 * 1024 ? 512 * 1024 : 2 * 1024 * 1024,
+        chunkSizeHint:
+          totalBytes <= 5 * 1024 * 1024
+            ? 512 * 1024
+            : totalBytes > 50 * 1024 * 1024
+              ? 4 * 1024 * 1024
+              : 2 * 1024 * 1024,
       });
     } catch (err) {
       console.error('Starter upload init error:', err);
-      res.status(500).json({ error: "Impossible d'initialiser l'upload Starter sur le serveur." });
+      res.status(500).json({ error: "Impossible d'initialiser l'upload média sur le serveur." });
     }
-  });
+  };
 
-  app.post(
-    '/api/admin/media/upload/chunk',
-    requireAuth,
-    requireRole('ADMIN'),
-    express.raw({ type: 'application/octet-stream', limit: '5mb' }),
-    async (req: AuthenticatedRequest, res) => {
-      const uploadId = sanitizeText(req.headers['x-upload-id'], 80);
-      const offset = Number(req.headers['x-chunk-offset']);
-      const sess = pendingStarterUploads.get(uploadId);
+  const handleStarterUploadChunk = async (req: AuthenticatedRequest, res: Response) => {
+    const uploadId = sanitizeText(req.headers['x-upload-id'], 80);
+    const offset = Number(req.headers['x-chunk-offset']);
+    const sess = pendingStarterUploads.get(uploadId);
 
-      if (!sess || sess.adminUserId !== req.authUser?.id) {
-        res.status(404).json({ error: "Session d'upload introuvable ou expirée." });
-        return;
-      }
-      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
-        res.status(400).json({ error: 'Bloc média vide.' });
-        return;
-      }
-      if (!Number.isInteger(offset) || offset < 0 || offset + req.body.length > sess.maxBytes) {
-        res.status(400).json({ error: 'Décalage de bloc invalide ou limite 30 Mo / 150 Mo dépassée.' });
-        return;
-      }
+    if (!sess || sess.ownerUserId !== req.authUser?.id) {
+      res.status(404).json({ error: "Session d'upload introuvable ou expirée." });
+      return;
+    }
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+      res.status(400).json({ error: 'Bloc média vide.' });
+      return;
+    }
+    if (!Number.isInteger(offset) || offset < 0 || offset + req.body.length > sess.maxBytes) {
+      res.status(400).json({ error: 'Décalage de bloc invalide ou limite 50 Mo / 500 Mo dépassée.' });
+      return;
+    }
 
+    try {
+      const handle = await fs.promises.open(sess.tmpPath, 'r+');
       try {
-        const handle = await fs.promises.open(sess.tmpPath, 'r+');
-        try {
-          await handle.write(req.body, 0, req.body.length, offset);
-        } finally {
-          await handle.close();
-        }
-        sess.receivedEnd = Math.max(sess.receivedEnd, offset + req.body.length);
-        res.json({ ok: true, receivedBytes: sess.receivedEnd });
-      } catch (err) {
-        console.error('Starter upload chunk write error:', err);
-        res.status(500).json({ error: "Échec d'écriture d'un bloc média sur le serveur." });
+        await handle.write(req.body, 0, req.body.length, offset);
+      } finally {
+        await handle.close();
       }
+      sess.receivedEnd = Math.max(sess.receivedEnd, offset + req.body.length);
+      res.json({ ok: true, receivedBytes: sess.receivedEnd });
+    } catch (err) {
+      console.error('Starter upload chunk write error:', err);
+      res.status(500).json({ error: "Échec d'écriture d'un bloc média sur le serveur." });
     }
-  );
+  };
 
-  app.post('/api/admin/media/upload/complete', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res) => {
+  const handleStarterUploadComplete = async (req: AuthenticatedRequest, res: Response) => {
     const uploadId = sanitizeText(req.body?.uploadId, 80);
     const sess = pendingStarterUploads.get(uploadId);
-    if (!sess || sess.adminUserId !== req.authUser?.id) {
+    if (!sess || sess.ownerUserId !== req.authUser?.id) {
       res.status(404).json({ error: "Session d'upload introuvable." });
       return;
     }
@@ -9856,17 +10112,38 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
       console.error('Starter upload complete error:', err);
       res.status(500).json({ error: "Impossible de finaliser l'enregistrement du média." });
     }
-  });
+  };
 
-  app.delete('/api/admin/media/upload/:uploadId', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res) => {
+  const handleStarterUploadAbort = async (req: AuthenticatedRequest, res: Response) => {
     const uploadId = sanitizeText(req.params.uploadId, 80);
     const sess = pendingStarterUploads.get(uploadId);
-    if (sess && sess.adminUserId === req.authUser?.id) {
+    if (sess && sess.ownerUserId === req.authUser?.id) {
       pendingStarterUploads.delete(uploadId);
       await fs.promises.unlink(sess.tmpPath).catch(() => {});
     }
     res.json({ ok: true });
-  });
+  };
+
+  app.post('/api/admin/media/upload/init', requireAuth, requireRole('ADMIN'), handleStarterUploadInit);
+  app.post(
+    '/api/admin/media/upload/chunk',
+    requireAuth,
+    requireRole('ADMIN'),
+    express.raw({ type: 'application/octet-stream', limit: '6mb' }),
+    handleStarterUploadChunk
+  );
+  app.post('/api/admin/media/upload/complete', requireAuth, requireRole('ADMIN'), handleStarterUploadComplete);
+  app.delete('/api/admin/media/upload/:uploadId', requireAuth, requireRole('ADMIN'), handleStarterUploadAbort);
+
+  app.post('/api/media/upload/init', requireAuth, handleStarterUploadInit);
+  app.post(
+    '/api/media/upload/chunk',
+    requireAuth,
+    express.raw({ type: 'application/octet-stream', limit: '6mb' }),
+    handleStarterUploadChunk
+  );
+  app.post('/api/media/upload/complete', requireAuth, handleStarterUploadComplete);
+  app.delete('/api/media/upload/:uploadId', requireAuth, handleStarterUploadAbort);
 
   app.get('/media/panneau_publicitaire/:filename', async (req, res) => {
     const rawName = String(req.params.filename || '').trim();

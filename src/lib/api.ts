@@ -783,6 +783,7 @@ export const api = {
     quantityLabel?: string;
     deliveryToday?: boolean;
     photoDataUrl?: string;
+    videoUrl?: string;
   }) => request<{ post: EspacePost }>('/api/espace', { method: 'POST', body: JSON.stringify(payload) }),
   likeEspacePost: (id: string) =>
     request<{ post: EspacePost }>(`/api/espace/${encodeURIComponent(id)}/like`, { method: 'POST' }),
@@ -1122,6 +1123,42 @@ export const api = {
       `/api/admin/users/${encodeURIComponent(id)}/activate`,
       { method: 'POST' }
     ),
+  adminUpdateUser: (
+    id: string,
+    payload: {
+      name?: string;
+      phone?: string;
+      email?: string;
+      province?: string;
+      commune?: string;
+      quartier?: string;
+      avenue?: string;
+      parcelNumber?: string;
+      avatarDataUrl?: string;
+      suspended?: boolean;
+      jobStatus?: 'EN ATTENTE' | 'ACTIF';
+      accountCategory?: string;
+      profession?: string;
+      departmentId?: string;
+      priceCdf?: number | null;
+      priceLabel?: string;
+      description?: string;
+      workPhotos?: string[];
+      verificationVideoDataUrl?: string;
+      verified?: boolean;
+      subscriptionStatus?: string;
+    }
+  ) =>
+    request<{
+      user: UserAccount;
+      provider: ExpertProfile | null;
+      securityAlerts: AdminSecurityAlerts;
+      stats: PlatformStats;
+      logs: AdminLogEntry[];
+    }>(`/api/admin/users/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
   adminDeleteUser: (id: string) =>
     request<{ ok: boolean; securityAlerts: AdminSecurityAlerts; stats: PlatformStats; logs: AdminLogEntry[] }>(
       `/api/admin/users/${encodeURIComponent(id)}`,
@@ -1132,10 +1169,38 @@ export const api = {
       `/api/admin/conversations/${encodeURIComponent(id)}`,
       { method: 'DELETE' }
     ),
-  adminModerateEspace: (id: string, action: 'pin' | 'unpin' | 'hide' | 'show' | 'delete') =>
+  adminCreateEspacePost: (payload: {
+    type?: EspacePost['type'];
+    title: string;
+    description: string;
+    province?: string;
+    commune?: string;
+    priceCdf?: number | null;
+    photoDataUrl?: string;
+    videoUrl?: string;
+    pinned?: boolean;
+  }) =>
+    request<{ post: EspacePost; espacePosts: EspacePost[]; logs: AdminLogEntry[] }>(
+      '/api/admin/espace',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  adminModerateEspace: (
+    id: string,
+    action: 'pin' | 'unpin' | 'hide' | 'show' | 'delete' | 'edit',
+    payload?: {
+      type?: EspacePost['type'];
+      title?: string;
+      description?: string;
+      province?: string;
+      commune?: string;
+      priceCdf?: number | null;
+      photoDataUrl?: string;
+      videoUrl?: string;
+    }
+  ) =>
     request<{ ok: boolean; espacePosts: EspacePost[]; logs: AdminLogEntry[] }>(
       `/api/admin/espace/${encodeURIComponent(id)}`,
-      { method: 'PATCH', body: JSON.stringify({ action }) }
+      { method: 'PATCH', body: JSON.stringify({ action, ...(payload || {}) }) }
     ),
   adminUpdateSosStatus: (id: string, status: SosAlert['status']) =>
     request<{ alert: SosAlert; sosAlerts: SosAlert[]; stats: PlatformStats; logs: AdminLogEntry[] }>(
@@ -1529,22 +1594,34 @@ export const api = {
     if (memoryAuthToken) {
       headers.Authorization = `Bearer ${memoryAuthToken}`;
     }
-    const res = await fetch('/api/admin/media/upload/chunk', {
-      method: 'POST',
-      headers,
-      body: params.chunk,
-      signal: params.signal,
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const msg = (data as { error?: string }).error || `Erreur serveur (${res.status})`;
-      const err = new Error(msg) as Error & { httpStatus?: number; code?: string };
-      err.httpStatus = res.status;
-      if (res.status === 401) err.code = 'storage/unauthenticated';
-      else if (res.status === 403) err.code = 'storage/unauthorized';
-      throw err;
+    const timeoutController = new AbortController();
+    const timer = setTimeout(() => timeoutController.abort(), 45_000);
+    const onParentAbort = () => timeoutController.abort();
+    if (params.signal) {
+      if (params.signal.aborted) timeoutController.abort();
+      else params.signal.addEventListener('abort', onParentAbort, { once: true });
     }
-    return data as { ok: boolean; receivedBytes: number };
+    try {
+      const res = await fetch('/api/admin/media/upload/chunk', {
+        method: 'POST',
+        headers,
+        body: params.chunk,
+        signal: timeoutController.signal,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = (data as { error?: string }).error || `Erreur serveur (${res.status})`;
+        const err = new Error(msg) as Error & { httpStatus?: number; code?: string };
+        err.httpStatus = res.status;
+        if (res.status === 401) err.code = 'storage/unauthenticated';
+        else if (res.status === 403) err.code = 'storage/unauthorized';
+        throw err;
+      }
+      return data as { ok: boolean; receivedBytes: number };
+    } finally {
+      clearTimeout(timer);
+      if (params.signal) params.signal.removeEventListener('abort', onParentAbort);
+    }
   },
   adminCompleteBillboardMediaUpload: (uploadId: string) =>
     request<{ ok: boolean; url: string; relativeUrl: string; size: number; mimeType: string }>(
@@ -1553,6 +1630,68 @@ export const api = {
     ),
   adminAbortBillboardMediaUpload: (uploadId: string) =>
     request<{ ok: boolean }>(`/api/admin/media/upload/${encodeURIComponent(uploadId)}`, {
+      method: 'DELETE',
+    }),
+  initUserMediaUpload: (payload: {
+    fileName: string;
+    mimeType: string;
+    kind: 'PHOTO' | 'VIDEO' | 'AUDIO';
+    totalBytes: number;
+  }) =>
+    request<{ uploadId: string; finalFileName: string; chunkSizeHint: number }>(
+      '/api/media/upload/init',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  sendUserMediaChunk: async (params: {
+    uploadId: string;
+    offset: number;
+    chunk: Blob;
+    signal?: AbortSignal;
+  }): Promise<{ ok: boolean; receivedBytes: number }> => {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/octet-stream',
+      'x-upload-id': params.uploadId,
+      'x-chunk-offset': String(params.offset),
+    };
+    if (memoryAuthToken) {
+      headers.Authorization = `Bearer ${memoryAuthToken}`;
+    }
+    const timeoutController = new AbortController();
+    const timer = setTimeout(() => timeoutController.abort(), 45_000);
+    const onParentAbort = () => timeoutController.abort();
+    if (params.signal) {
+      if (params.signal.aborted) timeoutController.abort();
+      else params.signal.addEventListener('abort', onParentAbort, { once: true });
+    }
+    try {
+      const res = await fetch('/api/media/upload/chunk', {
+        method: 'POST',
+        headers,
+        body: params.chunk,
+        signal: timeoutController.signal,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = (data as { error?: string }).error || `Erreur serveur (${res.status})`;
+        const err = new Error(msg) as Error & { httpStatus?: number; code?: string };
+        err.httpStatus = res.status;
+        if (res.status === 401) err.code = 'storage/unauthenticated';
+        else if (res.status === 403) err.code = 'storage/unauthorized';
+        throw err;
+      }
+      return data as { ok: boolean; receivedBytes: number };
+    } finally {
+      clearTimeout(timer);
+      if (params.signal) params.signal.removeEventListener('abort', onParentAbort);
+    }
+  },
+  completeUserMediaUpload: (uploadId: string) =>
+    request<{ ok: boolean; url: string; relativeUrl: string; size: number; mimeType: string }>(
+      '/api/media/upload/complete',
+      { method: 'POST', body: JSON.stringify({ uploadId }) }
+    ),
+  abortUserMediaUpload: (uploadId: string) =>
+    request<{ ok: boolean }>(`/api/media/upload/${encodeURIComponent(uploadId)}`, {
       method: 'DELETE',
     }),
   recordPublicAdView: (id: string, payload?: any) =>

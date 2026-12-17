@@ -106,6 +106,8 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
   const [amountInput, setAmountInput] = useState('');
   const [copiedNumber, setCopiedNumber] = useState(false);
   const [submitSuccess, setSubmitSuccess] = useState(false);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   // Subtitle is strictly "Mobile Money" (not "Mobile Money RDC")
   const operators: Array<{ id: PaymentOperator; label: string; sub: string }> = [
@@ -131,6 +133,7 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
   };
 
   const handleOperatorClick = (opId: PaymentOperator) => {
+    setAuthNotice(null);
     if (onSelect) {
       onSelect(opId);
     }
@@ -142,8 +145,14 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
     const hasRegisteredUser = Boolean(storedUserRaw && storedUserRaw !== 'null');
 
     if (!hasRegisteredUser) {
-      window.alert(
-        "Tu n'es pas encore inscrit. Inscris-toi d'abord en tant que client, après tu pourras choisir Abonnement / Achat / Vendre."
+      setAuthNotice(
+        tx(
+          lang,
+          "Tu n'es pas encore inscrit. Inscris-toi d'abord en tant que client, après tu pourras choisir Abonnement / Achat / Vendre.",
+          "Okomami nanu te. Koma liboso lokola client, sima okoki kopona Abonnement / Kosomba / Koteka.",
+          "You are not registered yet. Sign up as a client first, then you can choose Subscription / Buy / Sell.",
+          "Hujajisajili bado. Jisajili kwanza kama mteja, kisha unaweza kuchagua Usajili / Nunua / Uza."
+        )
       );
       if (typeof window !== 'undefined') {
         window.location.hash = '#profil';
@@ -155,6 +164,7 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
     // User is registered, open Payment Case
     setActiveModalOp(opId);
     setSubmitSuccess(false);
+    setModalError(null);
     setRefInput('');
   };
 
@@ -170,6 +180,15 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
   return (
     <div className="space-y-3">
       {showPlans && <MonetizationTiersStrip />}
+
+      {authNotice && (
+        <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-bold flex items-center justify-between gap-2">
+          <span>{authNotice}</span>
+          <button type="button" onClick={() => setAuthNotice(null)} className="p-1 text-amber-800 hover:bg-amber-100 rounded">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       <div>
         <div className="text-xs font-extrabold uppercase tracking-wide text-slate-600 dark:text-slate-300 mb-2">
@@ -327,7 +346,10 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
                 <input
                   type="text"
                   value={refInput}
-                  onChange={(e) => setRefInput(e.target.value)}
+                  onChange={(e) => {
+                    setRefInput(e.target.value);
+                    if (modalError) setModalError(null);
+                  }}
                   placeholder={
                     activeModalOp === 'M-Pesa'
                       ? 'Ex. DL156RYIX6L'
@@ -340,6 +362,12 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
               </div>
             </div>
 
+            {modalError && (
+              <div className="p-3 rounded-xl bg-red-50 text-red-700 border border-red-200 text-xs font-bold">
+                {modalError}
+              </div>
+            )}
+
             {submitSuccess && (
               <div className="p-3 rounded-xl bg-emerald-50 text-emerald-900 border border-emerald-300 text-xs font-bold flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -351,9 +379,10 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
               type="button"
               onClick={() => {
                 if (!refInput.trim()) {
-                  window.alert('Veuillez saisir votre référence SMS de paiement.');
+                  setModalError('Veuillez saisir votre référence SMS de paiement.');
                   return;
                 }
+                setModalError(null);
                 setSubmitSuccess(true);
                 setTimeout(() => {
                   setActiveModalOp(null);
@@ -361,7 +390,7 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
               }}
               className="w-full py-3 rounded-2xl bg-[#00C2A8] text-[#071A3E] font-black text-xs hover:bg-[#00b098] cursor-pointer shadow-md inline-flex items-center justify-center gap-2"
             >
-              <span>Valider & Transmettre au Boss</span>
+              <span>Valider &amp; Transmettre au Boss</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>

@@ -393,9 +393,9 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
       setErrorMsg(
         tx(
           lang,
-          `L'image de capture doit faire maximum 30 Mo (${MEDIA_UPLOAD_LIMIT_BANNER}).`,
-          `Fɔtɔ ya elembo esengeli kozala na nse ya 30 Mo (${MEDIA_UPLOAD_LIMIT_BANNER}).`,
-          `Screenshot image must be under 30 MB (${MEDIA_UPLOAD_LIMIT_BANNER}).`
+          `L'image de capture doit faire maximum 50 Mo (${MEDIA_UPLOAD_LIMIT_BANNER}).`,
+          `Fɔtɔ ya elembo esengeli kozala na nse ya 50 Mo (${MEDIA_UPLOAD_LIMIT_BANNER}).`,
+          `Screenshot image must be under 50 MB (${MEDIA_UPLOAD_LIMIT_BANNER}).`
         )
       );
       return;

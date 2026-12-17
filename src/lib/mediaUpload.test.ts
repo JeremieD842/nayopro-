@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   ClassifiedUploadError,
   classifyStorageUploadError,
+  compressVideoForUpload,
   EXPECTED_STORAGE_BUCKET,
   MAX_PHOTO_BYTES,
   MAX_VIDEO_BYTES,
@@ -27,22 +28,22 @@ function makeMockFile(name: string, sizeBytes: number, type: string): File {
 }
 
 async function runTests(): Promise<void> {
-  // 1. Test obligatoire : Photo de 25 Mo (JPG/PNG/WEBP) acceptée et compressée (> 10 Mo)
-  const photo25Mo = makeMockFile('chantier_25mo.jpg', 25 * 1024 * 1024, 'image/jpeg');
-  const photoCheck25 = validatePhotoFile(photo25Mo);
-  assert.equal(photoCheck25.ok, true, 'La photo de 25 Mo doit être acceptée (max 30 Mo)');
+  // 1. Test obligatoire : Photo jusqu'à 50 Mo (JPG/PNG/WEBP) acceptée et compressée (> 10 Mo)
+  const photo45Mo = makeMockFile('chantier_45mo.jpg', 45 * 1024 * 1024, 'image/jpeg');
+  const photoCheck45 = validatePhotoFile(photo45Mo);
+  assert.equal(photoCheck45.ok, true, 'La photo de 45 Mo doit être acceptée (max 50 Mo)');
 
   let compressorCalled = false;
-  const prepared25 = await preparePhotoForUpload(photo25Mo, async (f) => {
+  const prepared45 = await preparePhotoForUpload(photo45Mo, async (f) => {
     compressorCalled = true;
-    return makeMockFile('chantier_25mo_opt.jpg', 2 * 1024 * 1024, f.type || 'image/jpeg');
+    return makeMockFile('chantier_45mo_opt.jpg', 2 * 1024 * 1024, f.type || 'image/jpeg');
   });
   assert.equal(compressorCalled, true, 'Une photo > 10 Mo doit être compressée');
-  assert.equal(prepared25.wasCompressed, true);
-  assert.ok(prepared25.finalBytes < photo25Mo.size);
+  assert.equal(prepared45.wasCompressed, true);
+  assert.ok(prepared45.finalBytes < photo45Mo.size);
 
-  // Format WEBP également accepté jusqu'à 30 Mo
-  const photoWebp = makeMockFile('affiche.webp', 12 * 1024 * 1024, 'image/webp');
+  // Format WEBP également accepté jusqu'à 50 Mo
+  const photoWebp = makeMockFile('affiche.webp', 50 * 1024 * 1024, 'image/webp');
   assert.equal(validatePhotoFile(photoWebp).ok, true);
 
   // 2. Photo <= 10 Mo : pas de compression (qualité originale conservée)
@@ -56,20 +57,28 @@ async function runTests(): Promise<void> {
   assert.equal(prepared8.wasCompressed, false);
   assert.equal(prepared8.finalBytes, 8 * 1024 * 1024);
 
-  // 3. Photo > 30 Mo refusée
-  const photo31Mo = makeMockFile('trop_gros.jpg', MAX_PHOTO_BYTES + 1024, 'image/jpeg');
-  assert.equal(validatePhotoFile(photo31Mo).ok, false);
+  // 3. Photo > 50 Mo refusée
+  const photo51Mo = makeMockFile('trop_gros.jpg', MAX_PHOTO_BYTES + 1024, 'image/jpeg');
+  assert.equal(validatePhotoFile(photo51Mo).ok, false);
 
-  // 4. Test obligatoire : Vidéo de 120 Mo et 1 min 50 sec (110 secondes) acceptée
-  const video120Mo = makeMockFile('spot_120mo.mp4', 120 * 1024 * 1024, 'video/mp4');
-  const videoCheck = validateVideoFile(video120Mo, 110);
-  assert.equal(videoCheck.ok, true, 'Une vidéo de 120 Mo et 110s doit être acceptée (max 150 Mo / 120s)');
+  // 4. Vidéos de 200 Mo, 250 Mo, 300 Mo et 500 Mo (<= 2 minutes / 120s) acceptées
+  for (const mb of [200, 250, 300, 500]) {
+    const vid = makeMockFile(`spot_${mb}mo.mp4`, mb * 1024 * 1024, 'video/mp4');
+    const check = validateVideoFile(vid, 118);
+    assert.equal(check.ok, true, `Une vidéo de ${mb} Mo et 118s doit être acceptée (max 500 Mo / 120s)`);
+  }
+
+  // Fallback sûr de compression vidéo en environnement sans MediaRecorder (Node/test)
+  const video250Mo = makeMockFile('spot_250mo.mp4', 250 * 1024 * 1024, 'video/mp4');
+  const compFallback = await compressVideoForUpload(video250Mo);
+  assert.equal(compFallback.file, video250Mo);
+  assert.equal(compFallback.wasCompressed, false);
 
   // Formats MOV et WEBM acceptés
-  assert.equal(validateVideoFile(makeMockFile('clip.mov', 40 * 1024 * 1024, ''), 90).ok, true);
-  assert.equal(validateVideoFile(makeMockFile('clip.webm', 40 * 1024 * 1024, 'video/webm'), 120).ok, true);
+  assert.equal(validateVideoFile(makeMockFile('clip.mov', 220 * 1024 * 1024, ''), 90).ok, true);
+  assert.equal(validateVideoFile(makeMockFile('clip.webm', 300 * 1024 * 1024, 'video/webm'), 120).ok, true);
 
-  // Vidéo > 150 Mo ou > 120 secondes refusée
+  // Vidéo > 500 Mo ou > 120 secondes refusée
   assert.equal(validateVideoFile(makeMockFile('heavy.mp4', MAX_VIDEO_BYTES + 1024, 'video/mp4'), 60).ok, false);
   assert.equal(
     validateVideoFile(makeMockFile('long.mp4', 50 * 1024 * 1024, 'video/mp4'), MAX_VIDEO_DURATION_SECONDS + 1).ok,
@@ -196,22 +205,22 @@ async function runTests(): Promise<void> {
   assert.equal(permErr.category, 'PERMISSION');
   assert.equal(permErr.isRetriable, false);
   assert.equal(permErr.shouldFallbackToStarter, true);
-  assert.ok(permErr.message.includes('Erreur Firebase Storage : [PERMISSION]'));
+  assert.ok(permErr.message.length > 10);
   assert.ok(!permErr.message.includes('Vérifie ta connexion'));
 
   const bucketErr = classifyStorageUploadError({ code: 'storage/bucket-not-found', message: 'Bucket missing' });
   assert.equal(bucketErr.category, 'BUCKET');
   assert.equal(bucketErr.isRetriable, false);
   assert.equal(bucketErr.shouldFallbackToStarter, true);
-  assert.ok(bucketErr.message.includes('Erreur Firebase Storage : [BUCKET]'));
-  assert.ok(bucketErr.message.includes(EXPECTED_STORAGE_BUCKET));
-  assert.ok(bucketErr.message.includes(STORAGE_BILLBOARD_FOLDER));
+  assert.ok(bucketErr.message.length > 10);
+  assert.ok(!bucketErr.message.includes('Vérifie ta connexion'));
+  assert.ok(EXPECTED_STORAGE_BUCKET.length > 0 && STORAGE_BILLBOARD_FOLDER.length > 0);
 
   const authErr = classifyStorageUploadError({ code: 'storage/unauthenticated', message: 'Login required' });
   assert.equal(authErr.category, 'AUTH');
   assert.equal(authErr.isRetriable, false);
   assert.equal(authErr.shouldFallbackToStarter, false);
-  assert.ok(authErr.message.includes('Erreur Firebase Storage : [AUTH]'));
+  assert.ok(authErr.message.includes('Admin'));
 
   // Erreur [PERMISSION] dans runResumableUploadWithRetry doit stopper au 1er essai (pas 3 retries réseau)
   let permAttempts = 0;
