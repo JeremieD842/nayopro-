@@ -402,11 +402,11 @@ export const PrivacyDrawerView: React.FC<{
       <div className="bg-[#071A3E] text-white rounded-3xl p-5 sm:p-6 flex items-center justify-between gap-3">
         <div>
           <p className="text-xs font-extrabold uppercase tracking-wider text-[#FFC107]">
-            {tx(lang, 'Protection & Données', 'Bobateli & Makambo', 'Data & Privacy Protection', 'Ulinzi wa Data & Faragha')}
+            www.nayopro.pro
           </p>
           <h1 className="font-display font-extrabold text-2xl flex items-center gap-2 mt-0.5">
             <ShieldCheck className="w-6 h-6 text-[#00C2A8]" />
-            {t.privacyTitle}
+            Politique de confidentialité - NAYOpro
           </h1>
         </div>
         <button
@@ -419,45 +419,30 @@ export const PrivacyDrawerView: React.FC<{
         </button>
       </div>
 
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-5 space-y-3 text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
-        <p className="flex items-start gap-2">
-          <CheckCircle2 className="w-4 h-4 text-[#00C2A8] shrink-0 mt-1" />
-          <span>
-            <strong>{tx(lang, 'Position limitée au quartier / commune :', 'Esika ekangami na kartiye / komini :', 'Location limited to neighborhood / district:', 'Mahali panapunguzwa kwa mtaa / wilaya:')}</strong>{' '}
-            {tx(
-              lang,
-              "votre adresse exacte et vos données personnelles ne sont jamais affichées publiquement sans votre demande de devis ou d'intervention.",
-              'adresi na yo ya solosolo elakisamaka te na bato nyonso soki osɛngi devis to mosala te.',
-              'your exact address and personal data are never shown publicly without your quote or service request.',
-              'anwani yako halisi na taarifa binafsi hazionyeshwi hadharani bila ombi lako la nukuu au huduma.'
-            )}
-          </span>
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-6 space-y-4 text-sm sm:text-base text-slate-800 dark:text-slate-200 leading-relaxed font-normal">
+        <p className="font-semibold text-slate-900 dark:text-white text-base">
+          Politique de confidentialité - NAYOpro
         </p>
-        <p className="flex items-start gap-2">
-          <CheckCircle2 className="w-4 h-4 text-[#00C2A8] shrink-0 mt-1" />
-          <span>
-            <strong>{tx(lang, 'Aucune carte bancaire requise :', 'Karte ya banki esengeli te :', 'No bank cards required:', 'Hakuna kadi ya benki inayohitajika:')}</strong>{' '}
-            {tx(
-              lang,
-              'Paiement en Francs Congolais uniquement par Mobile Money (Vodacom M-Pesa, Orange Money, Airtel Money) ou sur place.',
-              'Kofuta na Francs Congolais kaka na Mobile Money (Vodacom M-Pesa, Orange Money, Airtel Money) to na esika ya mosala.',
-              'Payment in Congolese Francs only via Mobile Money (Vodacom M-Pesa, Orange Money, Airtel Money) or on site.',
-              'Malipo kwa Faranga za Kongo pekee kupitia Mobile Money (Vodacom M-Pesa, Orange Money, Airtel Money) au papo hapo.'
-            )}
-          </span>
+        <p>
+          Chez NAYOpro, nous respectons votre vie privée.
         </p>
-        <p className="flex items-start gap-2">
-          <CheckCircle2 className="w-4 h-4 text-[#00C2A8] shrink-0 mt-1" />
-          <span>
-            <strong>{tx(lang, 'Vérification WhatsApp & SOS :', 'Botali WhatsApp & SOS :', 'WhatsApp Verification & SOS:', 'Uthibitishaji wa WhatsApp & SOS:')}</strong>{' '}
-            {tx(
-              lang,
-              'chaque compte est protégé par code secret personnel et contrôle anti-fraude NAYOPRO.',
-              'kɔnti nyonso ebatelami na kode ya sekele mpe botali ya bokɛngi NAYOPRO.',
-              'every account is protected by a personal secret PIN and NAYOPRO anti-fraud checks.',
-              'kila akaunti inalindwa kwa namba ya siri binafsi na ukaguzi wa kuzuia ulaghai wa NAYOPRO.'
-            )}
-          </span>
+        <p>
+          <strong>Données que nous collectons :</strong> Nom, numéro de téléphone et adresse e-mail lors de la création du compte. Adresse de livraison pour traiter vos commandes. Informations sur vos commandes et vos achats.
+        </p>
+        <p>
+          <strong>Utilisation des données :</strong> Vos données servent uniquement à traiter vos commandes, vous livrer, améliorer l'application et vous contacter en cas de besoin.
+        </p>
+        <p>
+          <strong>Partage :</strong> Nous ne vendons jamais vos données personnelles à des tiers.
+        </p>
+        <p>
+          <strong>Sécurité :</strong> Vos données sont protégées et conservées de manière sécurisée.
+        </p>
+        <p>
+          <strong>Contact :</strong> Pour toute question, contactez-nous via www.nayopro.pro ou par WhatsApp.
+        </p>
+        <p className="pt-2 text-xs text-slate-500 dark:text-slate-400 font-medium border-t border-slate-100 dark:border-slate-800">
+          Date de mise à jour : 18 décembre 2026. 
         </p>
       </div>
     </div>
