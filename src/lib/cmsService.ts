@@ -3,7 +3,6 @@ import {
   deleteDoc,
   doc,
   getDocs,
-  getDocsFromServer,
   limit,
   onSnapshot,
   query,
@@ -261,7 +260,7 @@ export async function fetchAdminCmsContents(): Promise<CmsPublicContent[]> {
   const path = CMS_COLLECTIONS.publicContents;
   try {
     const q = query(collection(firestoreDb, path), limit(200));
-    const snap = await getDocsFromServer(q).catch(() => getDocs(q));
+    const snap = await getDocs(q);
     return sortCmsPublicItems(snap.docs.map((d) => mapCmsDoc(d.id, d.data())));
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
@@ -547,7 +546,7 @@ export async function fetchAdminPrivateVault(): Promise<AdminPrivateVaultItem[]>
   const path = CMS_COLLECTIONS.privateVault;
   try {
     const q = query(collection(firestoreDb, path), limit(200));
-    const snap = await getDocsFromServer(q).catch(() => getDocs(q));
+    const snap = await getDocs(q);
     return sortVaultItems(snap.docs.map((d) => mapVaultDoc(d.id, d.data())));
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);

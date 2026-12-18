@@ -14,6 +14,9 @@ import {
   getDoc,
   getDocFromServer,
   getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   serverTimestamp,
   setDoc,
 } from 'firebase/firestore';
@@ -25,10 +28,42 @@ export const ADMIN_FOUNDER_UID = 'CBa2erbfivNE3Sdji5Zgc9ruerT2';
 
 export const firebaseApp = initializeApp(firebaseConfig);
 const configuredDatabaseId = (firebaseConfig.firestoreDatabaseId || '').trim();
-export const firestoreDb =
+const dbTarget =
   !configuredDatabaseId || configuredDatabaseId === '(default)'
-    ? getFirestore(firebaseApp)
-    : getFirestore(firebaseApp, configuredDatabaseId);
+    ? undefined
+    : configuredDatabaseId;
+
+function createFirestoreDb() {
+  if (typeof window !== 'undefined') {
+    try {
+      return initializeFirestore(
+        firebaseApp,
+        {
+          experimentalForceLongPolling: true,
+          ignoreUndefinedProperties: true,
+          localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+        },
+        dbTarget
+      );
+    } catch {
+      try {
+        return initializeFirestore(
+          firebaseApp,
+          {
+            experimentalForceLongPolling: true,
+            ignoreUndefinedProperties: true,
+          },
+          dbTarget
+        );
+      } catch {
+        return dbTarget ? getFirestore(firebaseApp, dbTarget) : getFirestore(firebaseApp);
+      }
+    }
+  }
+  return dbTarget ? getFirestore(firebaseApp, dbTarget) : getFirestore(firebaseApp);
+}
+
+export const firestoreDb = createFirestoreDb();
 export const firebaseAuth = getAuth(firebaseApp);
 setPersistence(firebaseAuth, browserLocalPersistence).catch(() => {});
 export const firebaseStorage = getStorage(firebaseApp);
@@ -116,19 +151,27 @@ export function handleFirestoreError(
   throw new Error("Action impossible, vérifiez votre connexion ou contactez l'Admin.");
 }
 
+let connectionTestPromise: Promise<boolean> | null = null;
+
 export async function testConnection(): Promise<boolean> {
-  if (!firebaseAuth.currentUser) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return false;
   }
-  try {
-    await getDocFromServer(doc(firestoreDb, 'test', 'connection'));
-    return true;
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Connexion Firebase hors ligne. Vérifiez votre configuration Firebase.');
+  if (connectionTestPromise) {
+    return connectionTestPromise;
+  }
+  connectionTestPromise = (async () => {
+    try {
+      await getDocFromServer(doc(firestoreDb, 'test', 'connection'));
+      return true;
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('the client is offline')) {
+        console.warn('Connexion Firebase hors ligne. Mode cache actif.');
+      }
+      return false;
     }
-    return false;
-  }
+  })();
+  return connectionTestPromise;
 }
 
 export function isFirebaseAdminSignedIn(user: User | null = firebaseAuth.currentUser): boolean {
@@ -144,7 +187,7 @@ export function isFirebaseAdminSignedIn(user: User | null = firebaseAuth.current
 async function ensureAdminRegistryDoc(user: User): Promise<void> {
   const adminDocRef = doc(firestoreDb, 'admins', user.uid);
   try {
-    const snap = await getDocFromServer(adminDocRef).catch(() => getDoc(adminDocRef));
+    const snap = await getDoc(adminDocRef);
     if (!snap.exists()) {
       await setDoc(adminDocRef, {
         uid: user.uid,

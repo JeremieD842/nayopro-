@@ -1,6 +1,6 @@
 {
   "adminCredentialHash": "8b89335a897c8770e1b85cbdddfaa288:36efc625f595df58cbf4497e53add7781d09e19e5ef36c54b5d2fba74afed5e5fd0684cd04195ac7bbd09bfa614c49eb278fa34dda6825e242cb17570ce19584",
-  "adminPinHash": "016e88bf3165e1ed8dc4269604db3a45:062802d115df2076379ebec742a8efab522cd1d90714d4ba8f308bce0ced86834565c38116e360caab78e1db8fa30dbdf48743e2a58717da9ef01ab5c3fbeb4e",
+  "adminPinHash": "9bf4776485e617f69e0c6b12bb42572d:4b8b1e1a60372b7b919de491cc3b37a21b4e19e932ba33ebbf54b98afae45c47ed3791a62f41df0d8476b7653c44bd8afb3733f3cdf270cf2ed86c66f3260274",
   "adminEmailOverride": null,
   "adminPhoneOverride": null,
   "adminIpSecurity": {},
@@ -501,6 +501,9 @@
       "phase": "Phase 1",
       "description": "Maçon, carreleur, peintre, menuisier, charpentier, génie civil, construction R+1 à R+5.",
       "services": [
+        "Coffreur & Ferrailleur chantier",
+        "Plâtrier & Faux-plafond",
+        "Étanchéité & Terrasse",
         "Peintre en bâtiment",
         "Charpentier / Couvreur",
         "Vitrier / Aluminium",
@@ -599,6 +602,9 @@
       "phase": "Phase 1",
       "description": "Frigoriste, climatisation, électroménager, serrurerie, soudure, sécurité électronique & caméras.",
       "services": [
+        "Réparateur groupe électrogène",
+        "Technicien ascenseur & portail",
+        "Réparateur machines à coudre & outils",
         "Climatisation / Frigoriste",
         "Soudeur / Ferronnier",
         "Informaticien / Dépannage téléphone",
@@ -676,6 +682,8 @@
       "phase": "Phase 2",
       "description": "Nettoyage bureaux/maisons, désinfection, jardinage, pressing, sécurité gardiennage.",
       "services": [
+        "Nettoyage après chantier",
+        "Entretien espaces verts & élagage",
         "Jardinier / Nettoyage",
         "Gardiennage / Sécurité",
         "Femme de ménage & Nettoyage complet",
@@ -698,6 +706,7 @@
       "phase": "Phase 1",
       "description": "Services à domicile (Nounou, Garde malade, Prof répétiteur, Aide personnes âgées) + meubles & déco.",
       "services": [
+        "Cuisinier à domicile",
         "Menuisier / Ébéniste",
         "Vitrier / Aluminium",
         "Baby-sitter / Nounou",
@@ -719,6 +728,9 @@
       "phase": "Phase 2",
       "description": "Coiffure, barbier, couture/mode ET Santé à domicile (Infirmier, Kiné, Garde malade, Médicaments).",
       "services": [
+        "Barbier & Soins homme",
+        "Tresses, Pose perruque & Extensions",
+        "Massage & Bien-être",
         "Coiffeur / Esthétique",
         "Couturier / Tailleur",
         "Infirmier à domicile",
@@ -759,6 +771,7 @@
       "phase": "Phase 2",
       "description": "Graphiste, community manager, publicité digitale, impression, photographe & vidéaste corporate.",
       "services": [
+        "Rédaction pub, Voix-off & Spots TV",
         "Photographe / Vidéaste",
         "Designer graphique & Logos",
         "Community Manager & Pub WhatsApp",
@@ -776,6 +789,8 @@
       "phase": "Phase 1",
       "description": "Coursier moto express, livraison documents/colis, dépôt banque, déménagement, chauffeur & fret RDC.",
       "services": [
+        "Chauffeur privé à la journée",
+        "Location véhicule utilitaire avec chauffeur",
         "Chauffeur / Livreur",
         "Déménagement / Manutention",
         "Coursier moto",
@@ -871,6 +886,7 @@
       "phase": "Phase 4",
       "description": "Traiteur, organisation mariages & conférences, décoration, DJ/sonorisation, guides & hébergement.",
       "services": [
+        "Hôtesses & Protocole événementiel",
         "Cuisinier / Traiteur",
         "Traiteur & Chef cuisinier",
         "Organisateur mariage & événement",
@@ -935,7 +951,7 @@
           "year": "2025"
         }
       ],
-      "subscriptionStatus": "ACTIF",
+      "subscriptionStatus": "EXPIRÉ",
       "subscriptionStartAt": "2026-11-18T08:02:58.831Z",
       "subscriptionEndAt": "2026-12-18T08:02:58.831Z",
       "createdAt": "2026-10-17T08:02:58.831Z",
@@ -1161,7 +1177,7 @@
           "year": "2026"
         }
       ],
-      "subscriptionStatus": "ACTIF",
+      "subscriptionStatus": "EXPIRÉ",
       "subscriptionStartAt": "2026-11-16T08:02:58.831Z",
       "subscriptionEndAt": "2026-12-16T08:02:58.831Z",
       "createdAt": "2026-10-13T08:02:58.831Z",
@@ -1170,7 +1186,8 @@
       "province": "Kinshasa",
       "matricule": "NAYO-EX-0005",
       "verificationTier": "VERIFIE",
-      "whatsappVerified": true
+      "whatsappVerified": true,
+      "dispoNow": false
     },
     {
       "id": "exp-6",
@@ -1408,7 +1425,7 @@
       "declaredRevenueCdf": 7800000,
       "avatarKey": "macon",
       "realizations": [],
-      "subscriptionStatus": "ACTIF",
+      "subscriptionStatus": "EXPIRÉ",
       "subscriptionStartAt": "2026-11-17T08:02:58.831Z",
       "subscriptionEndAt": "2026-12-17T08:02:58.831Z",
       "createdAt": "2026-09-27T08:02:58.831Z",
@@ -1419,7 +1436,8 @@
       "verificationTier": "VERIFIE",
       "photoUrl": "/src/assets/images/service_vendeur_sable_1795692852636.jpg",
       "idVerified": true,
-      "whatsappVerified": true
+      "whatsappVerified": true,
+      "dispoNow": false
     },
     {
       "id": "ven-pending-1",
@@ -2457,6 +2475,40 @@
   ],
   "billboardAds": [
     {
+      "id": "ad-patio-restaurant",
+      "providerId": "comp-patio",
+      "providerName": "Le Patio — Bon Restaurant & Terrasse",
+      "accountCategory": "ENTREPRISE",
+      "providerCommune": "Gombe",
+      "providerRating": 4.9,
+      "title": "PATIO Bon restaurant — Spécialités Grillades & Cadre VIP",
+      "description": "Venez déguster les meilleures grillades, poissons braisés et plats du chef au Patio. Cadre VIP climatisé et terrasse arborée en plein cœur de Gombe.",
+      "visualKey": "patio-restaurant",
+      "mediaType": "PHOTO",
+      "mediaUrl": "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1200&q=80",
+      "imageUrl": "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1200&q=80",
+      "photoDataUrl": "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1200&q=80",
+      "durationDays": 30,
+      "amountCdf": 30000,
+      "currency": "USD",
+      "paidAmount": 11,
+      "operator": "M-Pesa",
+      "transactionRef": "MP261125.1210.R709",
+      "proofImageName": "patio-restaurant-recu.jpg",
+      "status": "ACTIVE",
+      "startAt": "2026-11-25T08:02:58.832Z",
+      "endAt": "2026-12-25T08:02:58.832Z",
+      "targetBlock": "companies",
+      "createdAt": "2026-11-25T08:02:58.832Z",
+      "providerProvince": "Kinshasa",
+      "position": "HAUT",
+      "isFounderAd": false,
+      "likedBy": [],
+      "comments": [],
+      "likesCount": 0,
+      "linkedClientMatricule": "NAYO-EN-0002"
+    },
+    {
       "id": "ad-1",
       "providerId": "ven-1",
       "providerName": "Dépôt Central Limete Matériaux",
@@ -2588,6 +2640,7 @@
       "linkedProfession": "Excavatrice & Groupe électrogène"
     }
   ],
+  "deletedBillboardAdIds": [],
   "partners": [
     {
       "id": "part-vodacom",
@@ -3060,8 +3113,11 @@
     "eurToCdf": 3050
   },
   "visitorStats": {
-    "total": 0,
-    "dailyLog": {}
+    "total": 52,
+    "dailyLog": {
+      "2026-12-18": 52
+    }
   },
-  "broadcasts": []
+  "broadcasts": [],
+  "revokedAdminJtis": []
 }

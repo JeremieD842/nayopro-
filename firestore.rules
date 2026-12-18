@@ -616,8 +616,8 @@ service cloud.firestore {
         && isOptStr(data, 'priorityPhotoUrl', 650000)
         && isOptStr(data, 'priorityTitle', 200)
         && isOptStr(data, 'priorityLink', 500)
-        && (!data.keys().hasAny(['defaultLanguage']) || (data.defaultLanguage is string && data.defaultLanguage in ['fr', 'ln', 'en']))
-        && (!data.keys().hasAny(['enabledLanguages']) || (data.enabledLanguages is list && data.enabledLanguages.size() >= 1 && data.enabledLanguages.size() <= 3 && data.enabledLanguages.hasOnly(['fr', 'ln', 'en'])))
+        && (!data.keys().hasAny(['defaultLanguage']) || (data.defaultLanguage is string && data.defaultLanguage in ['fr', 'ln', 'en', 'sw', 'pt', 'es']))
+        && (!data.keys().hasAny(['enabledLanguages']) || (data.enabledLanguages is list && data.enabledLanguages.size() >= 1 && data.enabledLanguages.size() <= 6 && data.enabledLanguages.hasOnly(['fr', 'ln', 'en', 'sw', 'pt', 'es'])))
         && isOptStr(data, 'updatedAtIso', 64)
         && data.updatedAt is timestamp;
     }
@@ -1900,6 +1900,102 @@ service cloud.firestore {
           'tags', 'status', 'archivedAt', 'updatedAt'
         ]);
       allow delete: if isBootstrappedAdmin() && isValidId(docId);
+    }
+
+    function isValidIdentityVerification(data, verifId) {
+      return data.keys().hasAll(['id', 'fullName', 'accountType', 'idDocType', 'idDocPhotoUrl', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'userId', 'providerId', 'matricule', 'fullName', 'phone', 'email',
+          'accountType', 'province', 'commune', 'addressExact',
+          'idDocType', 'idDocPhotoUrl', 'diplomaDocUrl', 'diplomaAutoVerified',
+          'authenticity', 'status', 'validatedByName', 'validatedByRole',
+          'validatedAt', 'rejectionReason', 'submittedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == verifId && isValidId(data.id)
+        && isOptStr(data, 'userId', 128)
+        && isOptStr(data, 'providerId', 128)
+        && isOptStr(data, 'matricule', 60)
+        && data.fullName is string && data.fullName.size() > 0 && data.fullName.size() <= 160
+        && isOptStr(data, 'phone', 40)
+        && isOptStr(data, 'email', 160)
+        && data.accountType in ['EXPERT', 'VENDEUR', 'FOURNISSEUR', 'ENTREPRISE', 'EMPLOYE']
+        && isOptStr(data, 'province', 80)
+        && isOptStr(data, 'commune', 80)
+        && isOptStr(data, 'addressExact', 200)
+        && data.idDocType in ['CARTE_ELECTEUR', 'CARTE_IDENTITE', 'PASSEPORT', 'PERMIS_TRAVAIL', 'PERMIS_CONDUIRE']
+        && data.idDocPhotoUrl is string && data.idDocPhotoUrl.size() > 0 && data.idDocPhotoUrl.size() <= 650000
+        && isOptStr(data, 'diplomaDocUrl', 650000)
+        && isOptBool(data, 'diplomaAutoVerified')
+        && (!('authenticity' in data) || data.authenticity is map)
+        && data.status in ['EN_ATTENTE', 'VALIDE', 'REFUSE', 'NOUVELLE_PHOTO_DEMANDEE']
+        && isOptStr(data, 'validatedByName', 140)
+        && isOptStr(data, 'validatedByRole', 60)
+        && isOptStr(data, 'validatedAt', 64)
+        && isOptStr(data, 'rejectionReason', 300)
+        && isOptStr(data, 'submittedAt', 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 20. Hiérarchie 9 niveaux, Dossiers Employés, Codes, Rapports, Paiements & Alertes Patron
+    match /postes_nayopro/{postId} {
+      allow get: if isValidId(postId) && isBootstrappedAdmin();
+      allow list: if isBootstrappedAdmin();
+      allow create, update, delete: if isBootstrappedAdmin() && isValidId(postId);
+    }
+
+    match /dossiers_employes/{dossierId} {
+      allow get: if isValidId(dossierId) && isBootstrappedAdmin();
+      allow list: if isBootstrappedAdmin();
+      allow create, update, delete: if isBootstrappedAdmin() && isValidId(dossierId);
+    }
+
+    match /codes_acces_postes/{codeId} {
+      allow get: if isValidId(codeId) && isBootstrappedAdmin();
+      allow list: if isBootstrappedAdmin();
+      allow create, update, delete: if isBootstrappedAdmin() && isValidId(codeId);
+    }
+
+    match /rapports_hierarchie/{reportId} {
+      allow get: if isValidId(reportId) && isBootstrappedAdmin();
+      allow list: if isBootstrappedAdmin();
+      allow create, update, delete: if isBootstrappedAdmin() && isValidId(reportId);
+    }
+
+    match /paiements_employes/{paymentId} {
+      allow get: if isValidId(paymentId) && isBootstrappedAdmin();
+      allow list: if isBootstrappedAdmin();
+      allow create, update, delete: if isBootstrappedAdmin() && isValidId(paymentId);
+    }
+
+    match /alertes_securite_patron/{alertId} {
+      allow get: if isValidId(alertId) && isBootstrappedAdmin();
+      allow list: if isBootstrappedAdmin();
+      allow create, update, delete: if isBootstrappedAdmin() && isValidId(alertId);
+    }
+
+    match /autorisations_patron/{authId} {
+      allow get: if isValidId(authId) && isBootstrappedAdmin();
+      allow list: if isBootstrappedAdmin();
+      allow create, update, delete: if isBootstrappedAdmin() && isValidId(authId);
+    }
+
+    // 21. Vérifications d'Identité & Diplômes
+    match /verifications_identite/{verifId} {
+      allow get: if isValidId(verifId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(verifId)
+        && isValidIdentityVerification(incoming(), verifId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isBootstrappedAdmin() || incoming().status == 'EN_ATTENTE');
+      allow update: if isBootstrappedAdmin()
+        && isValidId(verifId)
+        && isValidIdentityVerification(incoming(), verifId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isBootstrappedAdmin() && isValidId(verifId);
     }
   }
 }

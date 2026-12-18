@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
+import { GoogleGenAI } from '@google/genai';
 import {
   ADMIN_SUPPORT_PHONE,
   CLIENT_PREVIEW_USER_ID,
@@ -43,6 +45,7 @@ import {
   type AdminIpSecurityRecord,
   type DatabaseState,
   type MatriculePrefix,
+  type StoredPostAccessCode,
   type StoredUser,
 } from './server/store.ts';
 import { ADMIN_SECRET_PATH_SHA256 } from './src/lib/security.ts';
@@ -97,6 +100,18 @@ import type {
   UrgentBroadcast,
   UserRole,
   WaitingDemand,
+  DocumentAuthenticityResult,
+  EmployeeActivityLog,
+  EmployeeDossier,
+  EmployeePaymentRecord,
+  HierarchyReportRecord,
+  IdentityDocumentType,
+  IdentityVerificationRecord,
+  PatronSecurityAlert,
+  StaffHierarchyLevel,
+  StaffPostRecord,
+  StaffPostScope,
+  StaffRoleCode,
 } from './src/types.ts';
 import { AD_PRICING, BRAND_INFO, DRC_PROVINCES, PROBLEM_PHOTO_DEPARTMENTS, isExpertVerifiedStrict } from './src/data/kinshasaData.ts';
 import {
@@ -240,11 +255,13 @@ const PORT = Number(process.env.PORT) || 3000;
 const TOKEN_TTL_MS = 1000 * 60 * 60 * 24; // 24 heures
 
 const ADMIN_IDLE_TIMEOUT_MS = 24 * 60 * 60 * 1000; // 24 heures de session Admin persistante
+const EMPLOYEE_IDLE_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes d'inactivité employé
 const CLIENT_PREVIEW_TTL_MS = 24 * 60 * 60 * 1000; // 24 heures d'aperçu Client isolé
 const IS_SERVERLESS_RUNTIME = Boolean(
   process.env.VERCEL || process.env.NOW_REGION || process.env.AWS_LAMBDA_FUNCTION_NAME
 );
 const adminSessionActivity = new Map<string, number>();
+const employeeSessionActivity = new Map<string, number>();
 
 let cachedDerivedSessionSecret: string | null = null;
 function getSessionSecret(): string {
@@ -430,6 +447,402 @@ function verifySessionToken(token: string): TokenPayload | null {
   } catch {
     return null;
   }
+}
+
+interface EmployeeTokenPayload {
+  kind: 'EMPLOYEE';
+  dossierId: string;
+  postId: string;
+  accessCodeId: string;
+  accessCode: string;
+  roleCode: StaffRoleCode;
+  hierarchyLevel: StaffHierarchyLevel;
+  cityOrCountry: string;
+  jti: string;
+  iat: number;
+  exp: number;
+}
+
+interface EmployeeAuthenticatedRequest extends Request {
+  employeeAuth?: {
+    dossierId: string;
+    postId: string;
+    accessCodeId: string;
+    accessCode: string;
+    employeeName: string;
+    roleCode: StaffRoleCode;
+    hierarchyLevel: StaffHierarchyLevel;
+    cityOrCountry: string;
+    jti: string;
+  };
+}
+
+function signEmployeeToken(params: {
+  dossierId: string;
+  postId: string;
+  accessCodeId: string;
+  accessCode: string;
+  roleCode: StaffRoleCode;
+  hierarchyLevel: StaffHierarchyLevel;
+  cityOrCountry: string;
+}): { token: string; jti: string } {
+  const now = Date.now();
+  const jti = crypto.randomBytes(12).toString('hex');
+  employeeSessionActivity.set(jti, now);
+  const payload: EmployeeTokenPayload = {
+    kind: 'EMPLOYEE',
+    dossierId: params.dossierId,
+    postId: params.postId,
+    accessCodeId: params.accessCodeId,
+    accessCode: params.accessCode,
+    roleCode: params.roleCode,
+    hierarchyLevel: params.hierarchyLevel,
+    cityOrCountry: params.cityOrCountry,
+    jti,
+    iat: now,
+    exp: now + EMPLOYEE_IDLE_TIMEOUT_MS,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
+  return { token: `${encoded}.${sig}`, jti };
+}
+
+function verifyEmployeeToken(token: string): EmployeeTokenPayload | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  if (!encoded || !sig) return null;
+  const expectedSig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expectedSig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as EmployeeTokenPayload;
+    if (parsed.kind !== 'EMPLOYEE' || !parsed.dossierId || !parsed.accessCodeId || typeof parsed.exp !== 'number') {
+      return null;
+    }
+    if (Date.now() > parsed.exp) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function recordPatronSecurityAlert(params: {
+  actorName: string;
+  actorRoleCode: string;
+  accessCode?: string;
+  attemptedAction: string;
+  severity?: 'CRITIQUE' | 'HAUTE';
+}): void {
+  const db = getDb();
+  const alert: PatronSecurityAlert = {
+    id: `sec-al-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    actorName: sanitizeText(params.actorName, 100) || 'Employé inconnu',
+    actorRoleCode: sanitizeText(params.actorRoleCode, 50) || 'EMPLOYE',
+    accessCode: params.accessCode ? sanitizeText(params.accessCode, 40) : undefined,
+    attemptedAction: sanitizeText(params.attemptedAction, 260),
+    severity: params.severity || 'CRITIQUE',
+    createdAt: new Date().toISOString(),
+    acknowledged: false,
+  };
+  db.patronSecurityAlerts.unshift(alert);
+  if (db.patronSecurityAlerts.length > 300) db.patronSecurityAlerts = db.patronSecurityAlerts.slice(0, 300);
+  db.adminLogs.unshift({
+    id: `log-sec-${Date.now()}`,
+    action: 'ALERTE SÉCURITÉ BOSS',
+    targetLabel: `${alert.actorName} (${alert.actorRoleCode}) : ${alert.attemptedAction}`,
+    adminName: 'Bouclier NAYOPRO',
+    createdAt: alert.createdAt,
+  });
+  saveDatabase();
+}
+
+function sanitizeAccessCodePublic(rec: StoredPostAccessCode): Omit<StoredPostAccessCode, 'passwordHash'> {
+  const { passwordHash: _omit, ...rest } = rec;
+  return rest;
+}
+
+function extractEmployeeTokenFromReq(req: Request): EmployeeTokenPayload | null {
+  const empHeader = typeof req.headers['x-employee-token'] === 'string' ? req.headers['x-employee-token'].trim() : '';
+  if (empHeader) {
+    return verifyEmployeeToken(empHeader);
+  }
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    return verifyEmployeeToken(authHeader.slice(7).trim());
+  }
+  return null;
+}
+
+function requireEmployeeAuth(req: EmployeeAuthenticatedRequest, res: Response, next: NextFunction): void {
+  const payload = extractEmployeeTokenFromReq(req);
+  if (!payload) {
+    res.status(401).json({ error: 'Session employé invalide ou expirée (30 min d’inactivité).' });
+    return;
+  }
+  const now = Date.now();
+  const lastActivity = employeeSessionActivity.get(payload.jti) ?? payload.iat;
+  if (!lastActivity || now - lastActivity > EMPLOYEE_IDLE_TIMEOUT_MS) {
+    employeeSessionActivity.delete(payload.jti);
+    res.status(401).json({ error: 'Déconnexion automatique après 30 minutes d’inactivité.' });
+    return;
+  }
+  const db = getDb();
+  const codeRec = db.postAccessCodes.find((c) => c.id === payload.accessCodeId);
+  const dossier = db.employeeDossiers.find((d) => d.id === payload.dossierId);
+  const post = db.staffPosts.find((p) => p.id === payload.postId);
+  if (!codeRec || codeRec.status !== 'ACTIF' || !dossier || dossier.status !== 'ACTIF' || !post || post.status === 'DESACTIVE') {
+    employeeSessionActivity.delete(payload.jti);
+    res.status(403).json({
+      error: 'Code d’accès révoqué ou poste désactivé par le Patron.',
+      code: 'EMPLOYEE_ACCESS_REVOKED',
+    });
+    return;
+  }
+  employeeSessionActivity.set(payload.jti, now);
+  req.employeeAuth = {
+    dossierId: dossier.id,
+    postId: post.id,
+    accessCodeId: codeRec.id,
+    accessCode: codeRec.accessCode,
+    employeeName: dossier.fullName,
+    roleCode: post.roleCode,
+    hierarchyLevel: post.hierarchyLevel,
+    cityOrCountry: post.cityOrCountry,
+    jti: payload.jti,
+  };
+  next();
+}
+
+const VALID_ID_DOC_TYPES: IdentityDocumentType[] = [
+  'CARTE_ELECTEUR',
+  'CARTE_IDENTITE',
+  'PASSEPORT',
+  'PERMIS_TRAVAIL',
+  'PERMIS_CONDUIRE',
+];
+
+function buildCityCodeFromPost(title: string, cityOrCountry: string, roleCode: StaffRoleCode): string {
+  const cleanCity = cityOrCountry
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Za-z]/g, '')
+    .toUpperCase();
+  if (roleCode === 'SECRETAIRE_GENERALE') return 'SEC';
+  if (roleCode === 'DIRECTEUR_ADJOINT') return 'DGA';
+  if (roleCode === 'COMPTABLE_FINANCIER') return 'CMP';
+  if (roleCode === 'DIRECTEUR_NATIONAL_RDC') return 'NAT';
+  if (roleCode === 'DIRECTEUR_INTERNATIONAL') return 'INT';
+  if (roleCode === 'DIRECTEUR_PROVINCIAL') return cleanCity.slice(0, 3) || 'PRV';
+  if (roleCode === 'MARKETING') return 'MKT';
+  if (roleCode === 'RECEPTIONNISTE') return 'RCP';
+  if (roleCode === 'AGENT_TERRAIN') return 'AGT';
+  if (cleanCity.length >= 3) return cleanCity.slice(0, 3);
+  const cleanTitle = title.replace(/[^A-Za-z]/g, '').toUpperCase();
+  return cleanTitle.slice(0, 3) || 'EMP';
+}
+
+function generateNextPostAccessCode(db: DatabaseState, post: StaffPostRecord): { accessCode: string; sequenceNumber: number } {
+  const cityPrefix = buildCityCodeFromPost(post.title, post.cityOrCountry, post.roleCode);
+  const existingForPost = db.postAccessCodes.filter((c) => c.postId === post.id);
+  const maxSeq = existingForPost.reduce((acc, item) => Math.max(acc, item.sequenceNumber || 0), 0);
+  const nextSeq = maxSeq + 1;
+  const seqLabel = String(nextSeq).padStart(3, '0');
+  return {
+    accessCode: `NAYO-${cityPrefix}-${seqLabel}`,
+    sequenceNumber: nextSeq,
+  };
+}
+
+function getNextTargetRoleForReport(roleCode: StaffRoleCode): StaffRoleCode {
+  switch (roleCode) {
+    case 'AGENT_TERRAIN':
+      return 'DELEGUE_COMMERCIAL';
+    case 'DELEGUE_COMMERCIAL':
+      return 'DIRECTEUR_PROVINCIAL';
+    case 'DIRECTEUR_PROVINCIAL':
+      return 'DIRECTEUR_NATIONAL_RDC';
+    case 'DIRECTEUR_NATIONAL_RDC':
+    case 'DIRECTEUR_INTERNATIONAL':
+      return 'DIRECTEUR_ADJOINT';
+    case 'DIRECTEUR_ADJOINT':
+    case 'COMPTABLE_FINANCIER':
+    case 'MARKETING':
+    case 'RECEPTIONNISTE':
+      return 'SECRETAIRE_GENERALE';
+    case 'SECRETAIRE_GENERALE':
+      return 'PATRON_FONDATEUR';
+    default:
+      return 'SECRETAIRE_GENERALE';
+  }
+}
+
+async function analyzeDocumentServerAuthenticity(
+  dataUrl: string,
+  docKind: 'IDENTITY' | 'DIPLOMA',
+  clientSignals: string[] = []
+): Promise<DocumentAuthenticityResult> {
+  const nowIso = new Date().toISOString();
+  const base64Match = dataUrl.match(/^data:(image\/[a-z0-9.+-]+|application\/pdf);base64,([A-Za-z0-9+/=]+)$/i);
+  if (!base64Match) {
+    return {
+      verdict: 'DOCUMENT_NON_AUTHENTIQUE',
+      confidence: 0.92,
+      message: 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL',
+      signals: ['FORMAT_INVALIDE', ...clientSignals],
+      checkedBy: 'CLIENT_HEURISTICS',
+      checkedAt: nowIso,
+    };
+  }
+  const mimeType = base64Match[1].toLowerCase();
+  const base64Payload = base64Match[2];
+  const rawBuffer = Buffer.from(base64Payload, 'base64');
+  const asciiProbe = rawBuffer.subarray(0, Math.min(rawBuffer.length, 65536)).toString('latin1').toLowerCase();
+
+  const suspiciousTokens = [
+    'photoshop',
+    'midjourney',
+    'dall-e',
+    'openai',
+    'chatgpt',
+    'stable diffusion',
+    'comfyui',
+    'canva',
+    'illustrator',
+    'gimp',
+    'c2pa',
+    'firefly',
+    'imagen',
+    'bing image',
+  ];
+  const foundSuspicious = suspiciousTokens.filter((tok) => asciiProbe.includes(tok));
+  if (foundSuspicious.length > 0) {
+    return {
+      verdict: 'DOCUMENT_NON_AUTHENTIQUE',
+      confidence: 0.95,
+      message: 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL',
+      signals: [...foundSuspicious.map((s) => `TAG_${s.toUpperCase()}`), ...clientSignals],
+      checkedBy: 'CLIENT_HEURISTICS',
+      checkedAt: nowIso,
+    };
+  }
+
+  // Inspection Gemini Vision via Interactions API si GEMINI_API_KEY est configurée et fichier image
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  if (geminiKey && mimeType.startsWith('image/') && rawBuffer.length > 1024 && rawBuffer.length <= 4_500_000) {
+    try {
+      const ai = new GoogleGenAI({
+        apiKey: geminiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+      const interaction = await ai.interactions.create({
+        model: 'gemini-4-hydrogen',
+        system_instruction:
+          'You are an anti-fraud document authenticity inspector. Distinguish genuine smartphone/camera photos of physical ID cards or diplomas (natural lighting, perspective, paper/plastic grain, real background) from AI-generated images, obvious digital mockups/Photoshop edits, flat blank computer templates, or synthetic illustrations. Be balanced: real imperfect phone photos of genuine cards must return DOCUMENT_AUTHENTIQUE.',
+        input: [
+          {
+            type: 'image',
+            mime_type: mimeType,
+            data: base64Payload,
+          },
+          {
+            type: 'text',
+            text: `Inspect this uploaded ${docKind === 'DIPLOMA' ? 'diploma/certificate' : 'identity document'} photo. Return JSON with verdict: DOCUMENT_AUTHENTIQUE if it looks like a real photo of a physical document; DOCUMENT_NON_AUTHENTIQUE if clearly AI-generated, digitally fabricated, blank, or edited screenshot; EN_ATTENTE_VERIFICATION_MANUELLE if blurry or uncertain.`,
+          },
+        ],
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              verdict: {
+                type: 'string',
+                enum: ['DOCUMENT_AUTHENTIQUE', 'DOCUMENT_NON_AUTHENTIQUE', 'EN_ATTENTE_VERIFICATION_MANUELLE'],
+              },
+              confidence: { type: 'number' },
+              reason: { type: 'string' },
+            },
+            required: ['verdict', 'confidence', 'reason'],
+          },
+        },
+        store: false,
+      });
+
+      const rawText = interaction.output_text || '';
+      const parsed = JSON.parse(rawText) as {
+        verdict?: DocumentAuthenticityResult['verdict'];
+        confidence?: number;
+        reason?: string;
+      };
+      if (
+        parsed.verdict === 'DOCUMENT_AUTHENTIQUE' ||
+        parsed.verdict === 'DOCUMENT_NON_AUTHENTIQUE' ||
+        parsed.verdict === 'EN_ATTENTE_VERIFICATION_MANUELLE'
+      ) {
+        return {
+          verdict: parsed.verdict,
+          confidence: typeof parsed.confidence === 'number' ? Math.max(0, Math.min(1, parsed.confidence)) : 0.8,
+          message:
+            parsed.verdict === 'DOCUMENT_NON_AUTHENTIQUE'
+              ? 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL'
+              : parsed.verdict === 'DOCUMENT_AUTHENTIQUE'
+                ? 'DOCUMENT AUTHENTIQUE'
+                : 'EN ATTENTE VÉRIFICATION MANUELLE',
+          signals: [...clientSignals, parsed.reason ? `AI:${parsed.reason.slice(0, 100)}` : 'GEMINI_CHECK'],
+          checkedBy: 'HYBRID',
+          checkedAt: nowIso,
+        };
+      }
+    } catch {
+      // fallback to deterministic heuristics if Gemini unavailable
+    }
+  }
+
+  // Fallback déterministe si Gemini indisponible ou fichier PDF
+  const hasRejectionClientSignal =
+    clientSignals.some((s) => s.startsWith('REJECT_') || s.startsWith('SYNTHETIC_') || s === 'SOFTWARE_EDITOR_EXIF_MARKER') ||
+    (clientSignals.includes('SUSPECT_FILENAME_AI_MARKER') && clientSignals.includes('LOW_RESOLUTION_THUMBNAIL'));
+  if (hasRejectionClientSignal) {
+    return {
+      verdict: 'DOCUMENT_NON_AUTHENTIQUE',
+      confidence: 0.86,
+      message: 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL',
+      signals: clientSignals,
+      checkedBy: 'CLIENT_HEURISTICS',
+      checkedAt: nowIso,
+    };
+  }
+  const hasCameraMetadata = asciiProbe.includes('exif') || asciiProbe.includes('jfif');
+  if (clientSignals.some((s) => s.startsWith('WARN_')) && !hasCameraMetadata) {
+    return {
+      verdict: 'EN_ATTENTE_VERIFICATION_MANUELLE',
+      confidence: 0.6,
+      message: 'EN ATTENTE VÉRIFICATION MANUELLE',
+      signals: clientSignals,
+      checkedBy: 'CLIENT_HEURISTICS',
+      checkedAt: nowIso,
+    };
+  }
+  if (mimeType === 'application/pdf') {
+    return {
+      verdict: 'EN_ATTENTE_VERIFICATION_MANUELLE',
+      confidence: 0.68,
+      message: 'EN ATTENTE VÉRIFICATION MANUELLE',
+      signals: ['PDF_UPLOAD', ...clientSignals],
+      checkedBy: 'CLIENT_HEURISTICS',
+      checkedAt: nowIso,
+    };
+  }
+  return {
+    verdict: 'DOCUMENT_AUTHENTIQUE',
+    confidence: hasCameraMetadata ? 0.88 : 0.76,
+    message: 'DOCUMENT AUTHENTIQUE',
+    signals: hasCameraMetadata ? ['CAMERA_METADATA_OK', ...clientSignals] : ['PHOTO_CHECKS_OK', ...clientSignals],
+    checkedBy: 'CLIENT_HEURISTICS',
+    checkedAt: nowIso,
+  };
 }
 
 // Limitation des tentatives de connexion (Rate Limiting anti brute-force & anti-abus)
@@ -639,12 +1052,34 @@ function escapeHtmlSafe(val: string): string {
 }
 
 function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+  const empAttempt = extractEmployeeTokenFromReq(req);
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    if (empAttempt) {
+      recordPatronSecurityAlert({
+        actorName: empAttempt.dossierId,
+        actorRoleCode: empAttempt.roleCode,
+        accessCode: empAttempt.accessCode,
+        attemptedAction: `Tentative d'accès route protégée ${req.method} ${req.path}`,
+      });
+      res.status(403).json({ error: 'VUE BOSS - NON AUTORISÉE', code: 'BOSS_VIEW_FORBIDDEN' });
+      return;
+    }
     res.status(401).json({ error: 'Authentification requise.' });
     return;
   }
   const token = authHeader.slice(7).trim();
+  const empDirect = verifyEmployeeToken(token);
+  if (empDirect) {
+    recordPatronSecurityAlert({
+      actorName: empDirect.dossierId,
+      actorRoleCode: empDirect.roleCode,
+      accessCode: empDirect.accessCode,
+      attemptedAction: `Tentative d'accès non autorisé route ${req.method} ${req.path}`,
+    });
+    res.status(403).json({ error: 'VUE BOSS - NON AUTORISÉE', code: 'BOSS_VIEW_FORBIDDEN' });
+    return;
+  }
   const payload = verifySessionToken(token);
   if (!payload) {
     res.status(401).json({ error: 'Session expirée ou invalide. Veuillez vous reconnecter.' });
@@ -786,8 +1221,10 @@ function optionalAuth(req: AuthenticatedRequest, _res: Response, next: NextFunct
   next();
 }
 
-export async function createApp(options: { includeFrontend?: boolean } = {}): Promise<express.Express> {
-  const { includeFrontend = true } = options;
+export async function createApp(
+  options: { includeFrontend?: boolean; httpServer?: http.Server } = {}
+): Promise<express.Express> {
+  const { includeFrontend = true, httpServer } = options;
   const app = express();
   const trustProxyEnv = process.env.TRUST_PROXY?.trim();
   if (trustProxyEnv === 'false' || trustProxyEnv === '0') {
@@ -1869,7 +2306,26 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
               : 'Expert Indépendant');
       const departmentId = sanitizeText(req.body?.departmentId, 60) || inferDepartmentId(profession, db.departments);
       const providerId = `${cat === 'ENTREPRISE' ? 'comp' : cat === 'VENDEUR' ? 'ven' : cat === 'FOURNISSEUR' ? 'fou' : 'exp'}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
-      provider = {
+      const idDocTypeRaw = sanitizeText(req.body?.idDocType, 40).toUpperCase() as IdentityDocumentType;
+      const idDocType: IdentityDocumentType = VALID_ID_DOC_TYPES.includes(idDocTypeRaw)
+        ? idDocTypeRaw
+        : 'CARTE_ELECTEUR';
+      const idDocPhotoUrl = isSafeAttachmentDataUrl(req.body?.idDocPhotoUrl) || isSafeRemoteMediaUrl(req.body?.idDocPhotoUrl);
+      const diplomaDocUrl = isSafeAttachmentDataUrl(req.body?.diplomaDocUrl) || isSafeRemoteMediaUrl(req.body?.diplomaDocUrl);
+      const clientAuthVerdict = req.body?.documentAuthenticity as DocumentAuthenticityResult | undefined;
+      if (idDocPhotoUrl && clientAuthVerdict?.verdict === 'DOCUMENT_NON_AUTHENTIQUE') {
+        res.status(400).json({
+          error: 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL',
+        });
+        return;
+      }
+      const diplomaAuthentic = Boolean(
+        cat === 'EXPERT' &&
+          diplomaDocUrl &&
+          req.body?.diplomaAuthenticity?.verdict !== 'DOCUMENT_NON_AUTHENTIQUE'
+      );
+
+      const createdProvider: ExpertProfile = {
         id: providerId,
         userId,
         accountType: role,
@@ -1893,10 +2349,12 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
         priceCdf: null,
         priceLabel: 'Prix sur devis',
         description: sanitizeText(req.body?.description, 400) || `${profession} disponible à ${commune} (${province}).`,
-        verified: false,
+        verified: diplomaAuthentic,
         idVerified: false,
         whatsappVerified,
-        verificationTier: 'NIVEAU_1',
+        verificationTier: diplomaAuthentic ? 'NIVEAU_2' : 'NIVEAU_1',
+        idDocumentDataUrl: idDocPhotoUrl || undefined,
+        regulatedCertDataUrl: diplomaDocUrl || undefined,
         availability: 'Disponible',
         rating: 0,
         reviewCount: 0,
@@ -1911,7 +2369,37 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
         subscriptionEndAt: null,
         createdAt: now,
       };
-      db.providers.unshift(provider);
+      provider = createdProvider;
+      db.providers.unshift(createdProvider);
+      if (idDocPhotoUrl) {
+        db.identityVerifications.unshift({
+          id: `idv-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+          userId,
+          providerId: createdProvider.id,
+          matricule,
+          fullName: name,
+          phone,
+          accountType: cat,
+          province,
+          commune,
+          addressExact: [quartier, avenue, parcelNumber].filter(Boolean).join(', ') || commune,
+          idDocType,
+          idDocPhotoUrl,
+          diplomaDocUrl: diplomaDocUrl || undefined,
+          diplomaAutoVerified: diplomaAuthentic,
+          authenticity: clientAuthVerdict || {
+            verdict: 'EN_ATTENTE_VERIFICATION_MANUELLE',
+            confidence: 0.75,
+            message: 'EN ATTENTE VÉRIFICATION MANUELLE',
+            signals: ['SIGNUP_UPLOAD'],
+            checkedBy: 'CLIENT_HEURISTICS',
+            checkedAt: now,
+          },
+          status: 'EN_ATTENTE',
+          submittedAt: now,
+          updatedAt: now,
+        });
+      }
     }
 
     const newUser: StoredUser = {
@@ -2443,6 +2931,25 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
       accountCategory === 'ENTREPRISE' ? 'comp' : accountCategory === 'VENDEUR' ? 'ven' : 'exp'
     }-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
 
+    const idDocTypeRaw = sanitizeText(req.body?.idDocType, 40).toUpperCase() as IdentityDocumentType;
+    const idDocType: IdentityDocumentType = VALID_ID_DOC_TYPES.includes(idDocTypeRaw)
+      ? idDocTypeRaw
+      : 'CARTE_ELECTEUR';
+    const idDocPhotoUrl = isSafeAttachmentDataUrl(req.body?.idDocPhotoUrl) || isSafeRemoteMediaUrl(req.body?.idDocPhotoUrl);
+    const diplomaDocUrl = isSafeAttachmentDataUrl(req.body?.diplomaDocUrl) || isSafeRemoteMediaUrl(req.body?.diplomaDocUrl);
+    const clientAuthVerdict = req.body?.documentAuthenticity as DocumentAuthenticityResult | undefined;
+    if (idDocPhotoUrl && clientAuthVerdict?.verdict === 'DOCUMENT_NON_AUTHENTIQUE') {
+      res.status(400).json({
+        error: 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL',
+      });
+      return;
+    }
+    const diplomaAuthentic = Boolean(
+      accountCategory === 'EXPERT' &&
+        diplomaDocUrl &&
+        req.body?.diplomaAuthenticity?.verdict !== 'DOCUMENT_NON_AUTHENTIQUE'
+    );
+
     const provider: ExpertProfile = {
       id: providerId,
       userId: user.id,
@@ -2467,7 +2974,11 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
           ? `${numericPrice.toLocaleString('fr-FR')} CDF`
           : 'Prix sur devis'),
       description,
-      verified: false,
+      verified: diplomaAuthentic,
+      idVerified: false,
+      verificationTier: diplomaAuthentic ? 'NIVEAU_2' : 'NIVEAU_1',
+      idDocumentDataUrl: idDocPhotoUrl || undefined,
+      regulatedCertDataUrl: diplomaDocUrl || undefined,
       availability: 'Disponible',
       rating: 0,
       reviewCount: 0,
@@ -2509,6 +3020,35 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
     };
 
     db.providers.unshift(provider);
+    if (idDocPhotoUrl) {
+      db.identityVerifications.unshift({
+        id: `idv-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+        userId: user.id,
+        providerId: provider.id,
+        matricule,
+        fullName: displayName,
+        phone: user.phone,
+        accountType: accountCategory,
+        province,
+        commune,
+        addressExact: quartier || commune,
+        idDocType,
+        idDocPhotoUrl,
+        diplomaDocUrl: diplomaDocUrl || undefined,
+        diplomaAutoVerified: diplomaAuthentic,
+        authenticity: clientAuthVerdict || {
+          verdict: 'EN_ATTENTE_VERIFICATION_MANUELLE',
+          confidence: 0.75,
+          message: 'EN ATTENTE VÉRIFICATION MANUELLE',
+          signals: ['UPGRADE_UPLOAD'],
+          checkedBy: 'CLIENT_HEURISTICS',
+          checkedAt: now,
+        },
+        status: 'EN_ATTENTE',
+        submittedAt: now,
+        updatedAt: now,
+      });
+    }
     user.role = nextRole;
     user.name = displayName;
     user.province = province;
@@ -10213,6 +10753,1039 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
     }
   });
 
+  // ---------------------------------------------------------------------------
+  // ANTI-IA / DETECTION FAUX DOCUMENTS, HIERARCHIE 9 NIVEAUX, CODES D'ACCES & VERIFICATION IDENTITE
+  // ---------------------------------------------------------------------------
+  app.post('/api/documents/analyze-authenticity', async (req, res) => {
+    const ip = getClientIp(req);
+    const rate = checkPublicActionRateLimit(`docauth:${ip}`, 40, 10 * 60 * 1000);
+    if (!rate.allowed) {
+      res.status(429).json({ error: 'Trop de vérifications. Veuillez patienter un instant.' });
+      return;
+    }
+    const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl.trim() : '';
+    const docKind = req.body?.docKind === 'DIPLOMA' ? 'DIPLOMA' : 'IDENTITY';
+    const clientSignals = Array.isArray(req.body?.clientSignals)
+      ? req.body.clientSignals.map((s: unknown) => sanitizeText(s, 60)).filter(Boolean)
+      : [];
+    if (!dataUrl || dataUrl.length > 5_200_000) {
+      res.status(400).json({ error: 'Document manquant ou trop volumineux.' });
+      return;
+    }
+    const result = await analyzeDocumentServerAuthenticity(dataUrl, docKind, clientSignals);
+    res.json(result);
+  });
+
+  app.post('/api/identity-verifications/submit', optionalAuth, (req: AuthenticatedRequest, res) => {
+    const ip = getClientIp(req);
+    const rate = checkPublicActionRateLimit(`idv:${ip}`, 20, 10 * 60 * 1000);
+    if (!rate.allowed) {
+      res.status(429).json({ error: 'Trop de soumissions. Patientez.' });
+      return;
+    }
+    const db = getDb();
+    const idDocPhotoUrl = isSafeAttachmentDataUrl(req.body?.idDocPhotoUrl) || isSafeRemoteMediaUrl(req.body?.idDocPhotoUrl);
+    if (!idDocPhotoUrl) {
+      res.status(400).json({ error: "Photo de pièce d'identité requise." });
+      return;
+    }
+    const authResult = req.body?.authenticity as DocumentAuthenticityResult | undefined;
+    if (authResult?.verdict === 'DOCUMENT_NON_AUTHENTIQUE') {
+      res.status(400).json({
+        error: 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL',
+      });
+      return;
+    }
+    const idDocTypeRaw = sanitizeText(req.body?.idDocType, 40).toUpperCase() as IdentityDocumentType;
+    const idDocType: IdentityDocumentType = VALID_ID_DOC_TYPES.includes(idDocTypeRaw)
+      ? idDocTypeRaw
+      : 'CARTE_ELECTEUR';
+    const accountTypeRaw = sanitizeText(req.body?.accountType, 20).toUpperCase();
+    const accountType: IdentityVerificationRecord['accountType'] =
+      accountTypeRaw === 'VENDEUR' ||
+      accountTypeRaw === 'FOURNISSEUR' ||
+      accountTypeRaw === 'ENTREPRISE' ||
+      accountTypeRaw === 'EMPLOYE'
+        ? accountTypeRaw
+        : 'EXPERT';
+    const now = new Date().toISOString();
+    const rec: IdentityVerificationRecord = {
+      id: `idv-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      userId: sanitizeText(req.body?.userId, 80) || req.authUser?.id || undefined,
+      providerId: sanitizeText(req.body?.providerId, 80) || undefined,
+      matricule: sanitizeText(req.body?.matricule, 40) || undefined,
+      fullName: sanitizeText(req.body?.fullName, 120) || 'Membre NAYOPRO',
+      phone: sanitizeText(req.body?.phone, 40) || '',
+      email: sanitizeText(req.body?.email, 120) || undefined,
+      accountType,
+      province: sanitizeText(req.body?.province, 60) || 'Kinshasa',
+      commune: sanitizeText(req.body?.commune, 60) || 'Gombe',
+      addressExact: sanitizeText(req.body?.addressExact, 160) || undefined,
+      idDocType,
+      idDocPhotoUrl,
+      diplomaDocUrl: isSafeAttachmentDataUrl(req.body?.diplomaDocUrl) || isSafeRemoteMediaUrl(req.body?.diplomaDocUrl),
+      diplomaAutoVerified: Boolean(req.body?.diplomaAutoVerified),
+      authenticity: authResult || {
+        verdict: 'DOCUMENT_AUTHENTIQUE',
+        confidence: 0.8,
+        message: 'DOCUMENT AUTHENTIQUE',
+        signals: ['VERIFIED_ON_SUBMIT'],
+        checkedBy: 'CLIENT_HEURISTICS',
+        checkedAt: now,
+      },
+      status: 'EN_ATTENTE',
+      submittedAt: now,
+      updatedAt: now,
+    };
+    db.identityVerifications.unshift(rec);
+    saveDatabase();
+    res.status(201).json({ record: rec });
+  });
+
+  // Authentification Employé (Code d'accès du Poste + Mot de passe fixé par le Patron)
+  app.post('/api/employee/login', (req, res) => {
+    const ip = getClientIp(req);
+    const rateKey = `emp:${ip}`;
+    const limit = checkAuthRateLimit(rateKey);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
+      res.status(429).json({ error: 'Trop de tentatives. Réessayez plus tard.' });
+      return;
+    }
+    const accessCodeRaw = sanitizeText(req.body?.accessCode, 40).toUpperCase().replace(/\s+/g, '');
+    const passwordRaw = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!accessCodeRaw || !passwordRaw) {
+      res.status(400).json({ error: "Veuillez saisir votre Code d'Accès et votre mot de passe." });
+      return;
+    }
+    const db = getDb();
+    const codeRec = db.postAccessCodes.find((c) => c.accessCode.toUpperCase() === accessCodeRaw);
+    if (!codeRec) {
+      recordAuthFailure(rateKey);
+      res.status(401).json({ error: "Code d'Accès inconnu." });
+      return;
+    }
+    if (codeRec.status !== 'ACTIF') {
+      recordPatronSecurityAlert({
+        actorName: codeRec.employeeName,
+        actorRoleCode: codeRec.roleCode,
+        accessCode: codeRec.accessCode,
+        attemptedAction: `Tentative de connexion avec un Code d'Accès ${codeRec.status}`,
+      });
+      res.status(403).json({
+        error: "Code d'Accès bloqué ou révoqué par le Patron NAYOPRO.",
+        code: 'EMPLOYEE_ACCESS_REVOKED',
+      });
+      return;
+    }
+    if (!verifyPassword(passwordRaw, codeRec.passwordHash)) {
+      recordAuthFailure(rateKey);
+      res.status(401).json({ error: 'Mot de passe employé incorrect.' });
+      return;
+    }
+    const dossier = db.employeeDossiers.find((d) => d.id === codeRec.dossierId);
+    const post = db.staffPosts.find((p) => p.id === codeRec.postId);
+    if (!dossier || dossier.status !== 'ACTIF' || !post || post.status === 'DESACTIVE') {
+      res.status(403).json({ error: 'Compte employé ou poste suspendu par le Patron.' });
+      return;
+    }
+    clearAuthFailures(rateKey);
+    const now = new Date().toISOString();
+    codeRec.lastLoginAt = now;
+    db.employeeActivityLogs.unshift({
+      id: `elog-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      accessCode: codeRec.accessCode,
+      dossierId: dossier.id,
+      employeeName: dossier.fullName,
+      roleCode: post.roleCode,
+      cityOrCountry: post.cityOrCountry,
+      actionType: 'CONNEXION',
+      detail: `Connexion réussie au poste ${post.title} (${post.cityOrCountry})`,
+      createdAt: now,
+    });
+    if (db.employeeActivityLogs.length > 500) {
+      db.employeeActivityLogs = db.employeeActivityLogs.slice(0, 500);
+    }
+    saveDatabase();
+
+    const { token } = signEmployeeToken({
+      dossierId: dossier.id,
+      postId: post.id,
+      accessCodeId: codeRec.id,
+      accessCode: codeRec.accessCode,
+      roleCode: post.roleCode,
+      hierarchyLevel: post.hierarchyLevel,
+      cityOrCountry: post.cityOrCountry,
+    });
+    res.json({
+      token,
+      session: {
+        dossierId: dossier.id,
+        postId: post.id,
+        postTitle: post.title,
+        employeeName: dossier.fullName,
+        roleCode: post.roleCode,
+        hierarchyLevel: post.hierarchyLevel,
+        cityOrCountry: post.cityOrCountry,
+        accessCode: codeRec.accessCode,
+        phone: dossier.phone,
+        delegatedAuth: db.patronDelegatedAuth,
+        loginAt: now,
+      },
+    });
+  });
+
+  app.post('/api/employee/logout', (req, res) => {
+    const payload = extractEmployeeTokenFromReq(req);
+    if (payload) {
+      employeeSessionActivity.delete(payload.jti);
+      const db = getDb();
+      const dossier = db.employeeDossiers.find((d) => d.id === payload.dossierId);
+      db.employeeActivityLogs.unshift({
+        id: `elog-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+        accessCode: payload.accessCode,
+        dossierId: payload.dossierId,
+        employeeName: dossier?.fullName || payload.accessCode,
+        roleCode: payload.roleCode,
+        cityOrCountry: payload.cityOrCountry,
+        actionType: 'DECONNEXION',
+        detail: sanitizeText(req.body?.reason, 120) || 'Déconnexion session employé',
+        createdAt: new Date().toISOString(),
+      });
+      saveDatabase();
+    }
+    res.json({ ok: true });
+  });
+
+  app.get('/api/employee/workspace', requireEmployeeAuth, (req: EmployeeAuthenticatedRequest, res) => {
+    const emp = req.employeeAuth!;
+    const db = getDb();
+    const post = db.staffPosts.find((p) => p.id === emp.postId)!;
+    const dossier = db.employeeDossiers.find((d) => d.id === emp.dossierId)!;
+    const del = db.patronDelegatedAuth;
+
+    const myReports = db.hierarchyReports.filter((r) => r.authorDossierId === emp.dossierId);
+    let inboxReports: HierarchyReportRecord[] = [];
+    if (emp.roleCode === 'DIRECTEUR_ADJOINT') {
+      inboxReports = db.hierarchyReports.filter(
+        (r) =>
+          r.authorRoleCode === 'DIRECTEUR_NATIONAL_RDC' ||
+          r.authorRoleCode === 'DIRECTEUR_INTERNATIONAL' ||
+          r.targetRoleCode === 'DIRECTEUR_ADJOINT'
+      );
+    } else if (emp.roleCode === 'SECRETAIRE_GENERALE') {
+      inboxReports = db.hierarchyReports.filter((r) => r.authorRoleCode !== 'SECRETAIRE_GENERALE');
+    } else if (emp.roleCode === 'DIRECTEUR_NATIONAL_RDC') {
+      inboxReports = db.hierarchyReports.filter((r) => r.authorRoleCode === 'DIRECTEUR_PROVINCIAL');
+    } else if (emp.roleCode === 'DIRECTEUR_INTERNATIONAL') {
+      inboxReports = db.hierarchyReports.filter(
+        (r) =>
+          r.authorRoleCode === 'DELEGUE_COMMERCIAL' &&
+          !/kinshasa|lubumbashi|goma|matadi|kisangani|mbuji|bukavu/i.test(r.cityOrCountry)
+      );
+    } else if (emp.roleCode === 'DIRECTEUR_PROVINCIAL') {
+      inboxReports = db.hierarchyReports.filter((r) => r.authorRoleCode === 'DELEGUE_COMMERCIAL');
+    } else if (emp.roleCode === 'DELEGUE_COMMERCIAL') {
+      inboxReports = db.hierarchyReports.filter((r) => r.authorRoleCode === 'AGENT_TERRAIN');
+    }
+
+    // Données strictement cloisonnées par poste (jamais de mot de passe, code site, ou coffre Patron)
+    const cityNorm = normalizeSearchStr(emp.cityOrCountry);
+    const cityExperts =
+      emp.roleCode === 'DELEGUE_COMMERCIAL'
+        ? db.providers
+            .filter(
+              (p) =>
+                normalizeSearchStr(p.commune).includes(cityNorm) ||
+                normalizeSearchStr(p.province || '').includes(cityNorm) ||
+                cityNorm.includes(normalizeSearchStr(p.commune))
+            )
+            .slice(0, 60)
+            .map((p) => sanitizePublicProvider(p))
+        : [];
+
+    const accountantFinances =
+      emp.roleCode === 'COMPTABLE_FINANCIER'
+        ? {
+            recentPayments: db.payments.slice(0, 80).map((pay) => ({
+              id: pay.id,
+              providerName: pay.providerName,
+              matricule: pay.matricule,
+              operator: pay.operator,
+              amountCdf: pay.amountCdf,
+              status: pay.status,
+              transactionRef: pay.transactionRef,
+              createdAt: pay.createdAt,
+            })),
+            employeePayouts: db.employeePayments.slice(0, 50),
+          }
+        : null;
+
+    const marketingData =
+      emp.roleCode === 'MARKETING'
+        ? {
+            ads: db.billboardAds.slice(0, 50).map((ad) => ({
+              id: ad.id,
+              title: ad.title,
+              status: ad.status,
+              vues_totales: ad.vues_totales ?? ad.vues ?? 0,
+              actions_click: ad.actions_click ?? ad.clics_voir ?? 0,
+              mediaType: ad.mediaType,
+              photoDataUrl: ad.photoDataUrl,
+              imageUrl: ad.imageUrl,
+            })),
+          }
+        : null;
+
+    const receptionistData =
+      emp.roleCode === 'RECEPTIONNISTE'
+        ? {
+            recentCalls: db.callLogs.slice(0, 40),
+            recentMessages: db.contactMessages.slice(0, 40),
+          }
+        : null;
+
+    let identityQueue: IdentityVerificationRecord[] = [];
+    if (
+      (emp.roleCode === 'DIRECTEUR_ADJOINT' && del.directeurAdjointCanValidateIds) ||
+      (emp.roleCode === 'SECRETAIRE_GENERALE' && del.secretaireCanPrepareIdList)
+    ) {
+      identityQueue = db.identityVerifications.slice(0, 120);
+    } else if (emp.roleCode === 'DELEGUE_COMMERCIAL' && del.delegueCanVerifyCityIds) {
+      identityQueue = db.identityVerifications.filter(
+        (idv) =>
+          normalizeSearchStr(idv.commune).includes(cityNorm) ||
+          normalizeSearchStr(idv.province).includes(cityNorm) ||
+          cityNorm.includes(normalizeSearchStr(idv.commune))
+      );
+    }
+
+    res.json({
+      session: {
+        dossierId: dossier.id,
+        postId: post.id,
+        postTitle: post.title,
+        employeeName: dossier.fullName,
+        roleCode: post.roleCode,
+        hierarchyLevel: post.hierarchyLevel,
+        cityOrCountry: post.cityOrCountry,
+        accessCode: emp.accessCode,
+        phone: dossier.phone,
+        delegatedAuth: del,
+      },
+      post: {
+        id: post.id,
+        title: post.title,
+        roleCode: post.roleCode,
+        hierarchyLevel: post.hierarchyLevel,
+        scope: post.scope,
+        cityOrCountry: post.cityOrCountry,
+        description: post.description,
+      },
+      myReports,
+      inboxReports,
+      cityExperts,
+      accountantFinances,
+      marketingData,
+      receptionistData,
+      identityQueue,
+      mySalaryPayments: db.employeePayments.filter((p) => p.dossierId === emp.dossierId),
+    });
+  });
+
+  app.post('/api/employee/activity', requireEmployeeAuth, (req: EmployeeAuthenticatedRequest, res) => {
+    const emp = req.employeeAuth!;
+    const db = getDb();
+    const actionTypeRaw = sanitizeText(req.body?.actionType, 30).toUpperCase();
+    const actionType: EmployeeActivityLog['actionType'] =
+      actionTypeRaw === 'ENVOI_RAPPORT' || actionTypeRaw === 'ACTION_METIER' || actionTypeRaw === 'TENTATIVE_BLOQUEE'
+        ? actionTypeRaw
+        : 'CLIC';
+    db.employeeActivityLogs.unshift({
+      id: `elog-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      accessCode: emp.accessCode,
+      dossierId: emp.dossierId,
+      employeeName: emp.employeeName,
+      roleCode: emp.roleCode,
+      cityOrCountry: emp.cityOrCountry,
+      actionType,
+      detail: sanitizeText(req.body?.detail, 240) || 'Action interface employé',
+      createdAt: new Date().toISOString(),
+    });
+    if (db.employeeActivityLogs.length > 500) {
+      db.employeeActivityLogs = db.employeeActivityLogs.slice(0, 500);
+    }
+    saveDatabase();
+    res.json({ ok: true });
+  });
+
+  app.post('/api/employee/security-breach', requireEmployeeAuth, (req: EmployeeAuthenticatedRequest, res) => {
+    const emp = req.employeeAuth!;
+    const attemptedAction = sanitizeText(req.body?.attemptedAction, 240) || 'Tentative d’ouverture Vue Boss / Code du site / Paramètres';
+    recordPatronSecurityAlert({
+      actorName: emp.employeeName,
+      actorRoleCode: emp.roleCode,
+      accessCode: emp.accessCode,
+      attemptedAction,
+      severity: 'CRITIQUE',
+    });
+    const db = getDb();
+    db.employeeActivityLogs.unshift({
+      id: `elog-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      accessCode: emp.accessCode,
+      dossierId: emp.dossierId,
+      employeeName: emp.employeeName,
+      roleCode: emp.roleCode,
+      cityOrCountry: emp.cityOrCountry,
+      actionType: 'TENTATIVE_BLOQUEE',
+      detail: attemptedAction,
+      createdAt: new Date().toISOString(),
+    });
+    saveDatabase();
+    res.status(403).json({
+      error: 'VUE BOSS - NON AUTORISÉE',
+      alertSentToPatron: true,
+    });
+  });
+
+  app.post('/api/employee/reports', requireEmployeeAuth, (req: EmployeeAuthenticatedRequest, res) => {
+    const emp = req.employeeAuth!;
+    const title = sanitizeText(req.body?.title, 140);
+    const summary = sanitizeText(req.body?.summary, 2000);
+    if (!title || !summary) {
+      res.status(400).json({ error: 'Titre et résumé du rapport journalier requis.' });
+      return;
+    }
+    const db = getDb();
+    const now = new Date().toISOString();
+    const targetRoleCode = getNextTargetRoleForReport(emp.roleCode);
+    const report: HierarchyReportRecord = {
+      id: `hrep-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      authorDossierId: emp.dossierId,
+      authorName: emp.employeeName,
+      authorRoleCode: emp.roleCode,
+      authorLevel: emp.hierarchyLevel,
+      cityOrCountry: emp.cityOrCountry,
+      targetRoleCode,
+      title,
+      summary,
+      metrics: req.body?.metrics && typeof req.body.metrics === 'object' ? req.body.metrics : undefined,
+      photoProofDataUrl: isSafeAttachmentDataUrl(req.body?.photoProofDataUrl),
+      status: 'SOUMIS',
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.hierarchyReports.unshift(report);
+    db.employeeActivityLogs.unshift({
+      id: `elog-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      accessCode: emp.accessCode,
+      dossierId: emp.dossierId,
+      employeeName: emp.employeeName,
+      roleCode: emp.roleCode,
+      cityOrCountry: emp.cityOrCountry,
+      actionType: 'ENVOI_RAPPORT',
+      detail: `Rapport journalier envoyé vers ${targetRoleCode} : ${title}`,
+      createdAt: now,
+    });
+    saveDatabase();
+    res.status(201).json({ report });
+  });
+
+  app.post('/api/employee/reports/consolidate', requireEmployeeAuth, (req: EmployeeAuthenticatedRequest, res) => {
+    const emp = req.employeeAuth!;
+    if (emp.roleCode !== 'SECRETAIRE_GENERALE') {
+      recordPatronSecurityAlert({
+        actorName: emp.employeeName,
+        actorRoleCode: emp.roleCode,
+        accessCode: emp.accessCode,
+        attemptedAction: 'Tentative de consolidation rapport Patron sans rôle Secrétaire Générale',
+      });
+      res.status(403).json({ error: 'Réservé uniquement à la Secrétaire Générale.' });
+      return;
+    }
+    const reportIds = Array.isArray(req.body?.reportIds)
+      ? req.body.reportIds.map((id: unknown) => sanitizeText(id, 80)).filter(Boolean)
+      : [];
+    const title = sanitizeText(req.body?.title, 160) || `Rapport Journalier Consolidé — ${new Date().toLocaleDateString('fr-FR')}`;
+    const summary = sanitizeText(req.body?.summary, 4000);
+    if (!summary) {
+      res.status(400).json({ error: 'Résumé consolidé requis pour le Patron.' });
+      return;
+    }
+    const db = getDb();
+    const now = new Date().toISOString();
+    for (const r of db.hierarchyReports) {
+      if (reportIds.includes(r.id) && r.status === 'SOUMIS') {
+        r.status = 'VU_SUPERVISEUR';
+        r.updatedAt = now;
+      }
+    }
+    const consolidated: HierarchyReportRecord = {
+      id: `hrep-patron-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      authorDossierId: emp.dossierId,
+      authorName: emp.employeeName,
+      authorRoleCode: 'SECRETAIRE_GENERALE',
+      authorLevel: 3,
+      cityOrCountry: emp.cityOrCountry,
+      targetRoleCode: 'PATRON_FONDATEUR',
+      title,
+      summary,
+      consolidatedReportIds: reportIds,
+      status: 'CONSOLIDE_SECRETAIRE',
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.hierarchyReports.unshift(consolidated);
+    saveDatabase();
+    res.status(201).json({ report: consolidated });
+  });
+
+  app.post('/api/employee/marketing/ad', requireEmployeeAuth, (req: EmployeeAuthenticatedRequest, res) => {
+    const emp = req.employeeAuth!;
+    if (emp.roleCode !== 'MARKETING') {
+      res.status(403).json({ error: 'Action réservée au poste Marketing.' });
+      return;
+    }
+    const title = sanitizeText(req.body?.title, 140);
+    const photoUrl = isSafeAttachmentDataUrl(req.body?.photoDataUrl) || isSafeRemoteMediaUrl(req.body?.photoDataUrl);
+    if (!title || !photoUrl) {
+      res.status(400).json({ error: 'Titre et photo requis.' });
+      return;
+    }
+    const db = getDb();
+    const now = new Date().toISOString();
+    const ad: BillboardAd = {
+      id: `ad-mkt-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      title,
+      description: sanitizeText(req.body?.description, 400) || `Campagne publiée par ${emp.employeeName} (Marketing)`,
+      photoDataUrl: photoUrl,
+      imageUrl: photoUrl,
+      mediaUrl: photoUrl,
+      mediaType: 'PHOTO',
+      position: 'HAUT',
+      durationDays: 7,
+      targetScope: 'RDC',
+      targetProvince: 'Kinshasa',
+      status: 'ACTIVE',
+      isFounderAd: false,
+      providerId: `emp-${emp.dossierId}`,
+      providerName: emp.employeeName,
+      accountCategory: 'ENTREPRISE',
+      providerCommune: emp.cityOrCountry || 'Kinshasa',
+      providerRating: 5,
+      targetBlock: 'experts',
+      visualKey: 'marketing-custom',
+      amountCdf: 0,
+      operator: 'M-Pesa',
+      transactionRef: `MKT-${Date.now()}`,
+      startAt: now,
+      endAt: null,
+      vues_totales: 0,
+      actions_click: 0,
+      createdAt: now,
+    };
+    db.billboardAds.unshift(ad);
+    saveDatabase();
+    res.status(201).json({ ad });
+  });
+
+  app.post('/api/employee/identity-verifications/:id/decision', requireEmployeeAuth, (req: EmployeeAuthenticatedRequest, res) => {
+    const emp = req.employeeAuth!;
+    const db = getDb();
+    const del = db.patronDelegatedAuth;
+    const rec = db.identityVerifications.find((r) => r.id === req.params.id);
+    if (!rec) {
+      res.status(404).json({ error: 'Dossier identité introuvable.' });
+      return;
+    }
+    const action = sanitizeText(req.body?.decision, 30).toUpperCase();
+    if (action === 'SUPPRIMER' || action === 'DELETE') {
+      recordPatronSecurityAlert({
+        actorName: emp.employeeName,
+        actorRoleCode: emp.roleCode,
+        accessCode: emp.accessCode,
+        attemptedAction: `Tentative de suppression document identité (${rec.fullName})`,
+      });
+      res.status(403).json({ error: 'Interdit : aucun employé ne peut supprimer un document stocké.' });
+      return;
+    }
+    const empDossier = db.employeeDossiers.find((d) => d.id === emp.dossierId);
+    if (empDossier && rec.phone && empDossier.phone && normalizeKinshasaPhone(rec.phone) === normalizeKinshasaPhone(empDossier.phone)) {
+      recordPatronSecurityAlert({
+        actorName: emp.employeeName,
+        actorRoleCode: emp.roleCode,
+        accessCode: emp.accessCode,
+        attemptedAction: 'Tentative d’auto-validation de sa propre identité',
+      });
+      res.status(403).json({ error: 'Auto-validation interdite.' });
+      return;
+    }
+    const allowedDga = emp.roleCode === 'DIRECTEUR_ADJOINT' && del.directeurAdjointCanValidateIds;
+    const allowedSec = emp.roleCode === 'SECRETAIRE_GENERALE' && del.secretaireCanPrepareIdList;
+    const allowedDelegue =
+      emp.roleCode === 'DELEGUE_COMMERCIAL' &&
+      del.delegueCanVerifyCityIds &&
+      (normalizeSearchStr(rec.commune).includes(normalizeSearchStr(emp.cityOrCountry)) ||
+        normalizeSearchStr(emp.cityOrCountry).includes(normalizeSearchStr(rec.commune)));
+
+    if (!allowedDga && !allowedSec && !allowedDelegue) {
+      recordPatronSecurityAlert({
+        actorName: emp.employeeName,
+        actorRoleCode: emp.roleCode,
+        accessCode: emp.accessCode,
+        attemptedAction: `Tentative validation identité sans autorisation Patron (${rec.fullName})`,
+      });
+      res.status(403).json({ error: 'Autorisation du Patron requise pour valider cette identité.' });
+      return;
+    }
+    if (action !== 'VALIDE' && action !== 'REFUSE' && action !== 'NOUVELLE_PHOTO_DEMANDEE') {
+      res.status(400).json({ error: 'Décision invalide.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    rec.status = action;
+    rec.validatedByName = emp.employeeName;
+    rec.validatedByRole = emp.roleCode;
+    rec.validatedAt = now;
+    rec.rejectionReason = action === 'VALIDE' ? undefined : sanitizeText(req.body?.reason, 200);
+    rec.updatedAt = now;
+
+    if (rec.providerId) {
+      const prov = db.providers.find((p) => p.id === rec.providerId);
+      if (prov) {
+        prov.idVerified = action === 'VALIDE';
+        if (action === 'VALIDE' && prov.diplomaAutoVerified !== false) {
+          prov.verificationTier = prov.verified ? 'NIVEAU_2' : prov.verificationTier;
+        }
+      }
+    }
+    saveDatabase();
+    res.json({ record: rec });
+  });
+
+  // ---------------------------------------------------------------------------
+  // ROUTES EXCLUSIVES PATRON NAYOPRO (FULL POWER)
+  // ---------------------------------------------------------------------------
+  app.get('/api/admin/hierarchy/overview', requireAuth, requireRole('ADMIN'), (_req, res) => {
+    const db = getDb();
+    res.json({
+      posts: db.staffPosts,
+      dossiers: db.employeeDossiers,
+      accessCodes: db.postAccessCodes.map(sanitizeAccessCodePublic),
+      activityLogs: db.employeeActivityLogs.slice(0, 200),
+      reports: db.hierarchyReports,
+      payments: db.employeePayments,
+      identityVerifications: db.identityVerifications,
+      delegatedAuth: db.patronDelegatedAuth,
+      securityAlerts: db.patronSecurityAlerts,
+    });
+  });
+
+  app.post('/api/admin/hierarchy/posts', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const title = sanitizeText(req.body?.title, 120);
+    const roleCode = sanitizeText(req.body?.roleCode, 40).toUpperCase() as StaffRoleCode;
+    const scopeRaw = sanitizeText(req.body?.scope, 30).toUpperCase() as StaffPostScope;
+    const scope: StaffPostScope =
+      scopeRaw === 'NATIONAL' || scopeRaw === 'INTERNATIONAL' || scopeRaw === 'PROVINCIAL' ? scopeRaw : 'VILLE';
+    const cityOrCountry = sanitizeText(req.body?.cityOrCountry, 120) || 'Kinshasa';
+    const salaryCdf = Math.max(0, Number(req.body?.salaryCdf) || 0);
+    const slotsCount = Math.max(1, Math.min(200, Number(req.body?.slotsCount) || 1));
+    const description = sanitizeText(req.body?.description, 500) || '';
+    const levelMap: Record<StaffRoleCode, StaffHierarchyLevel> = {
+      PATRON_FONDATEUR: 1,
+      DIRECTEUR_ADJOINT: 2,
+      SECRETAIRE_GENERALE: 3,
+      DIRECTEUR_INTERNATIONAL: 4,
+      DIRECTEUR_NATIONAL_RDC: 5,
+      DIRECTEUR_PROVINCIAL: 6,
+      DELEGUE_COMMERCIAL: 7,
+      COMPTABLE_FINANCIER: 8,
+      MARKETING: 9,
+      RECEPTIONNISTE: 9,
+      AGENT_TERRAIN: 9,
+    };
+    const safeRole: StaffRoleCode = levelMap[roleCode] ? roleCode : 'DELEGUE_COMMERCIAL';
+    if (!title) {
+      res.status(400).json({ error: 'Nom du poste requis.' });
+      return;
+    }
+    const db = getDb();
+    const now = new Date().toISOString();
+    const post: StaffPostRecord = {
+      id: `vp-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      title,
+      roleCode: safeRole,
+      hierarchyLevel: levelMap[safeRole],
+      scope,
+      cityOrCountry,
+      salaryCdf,
+      description,
+      slotsCount,
+      status: 'VIDE',
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.staffPosts.unshift(post);
+    addAdminLog('CRÉATION POSTE HIÉRARCHIQUE', `${post.title} (${post.cityOrCountry})`);
+    saveDatabase();
+    res.status(201).json({ post, posts: db.staffPosts });
+  });
+
+  app.patch('/api/admin/hierarchy/posts/:id', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    const post = db.staffPosts.find((p) => p.id === req.params.id);
+    if (!post) {
+      res.status(404).json({ error: 'Poste introuvable.' });
+      return;
+    }
+    if (typeof req.body?.title === 'string' && req.body.title.trim()) post.title = sanitizeText(req.body.title, 120);
+    if (typeof req.body?.cityOrCountry === 'string') post.cityOrCountry = sanitizeText(req.body.cityOrCountry, 120) || post.cityOrCountry;
+    if (req.body?.salaryCdf !== undefined) post.salaryCdf = Math.max(0, Number(req.body.salaryCdf) || 0);
+    if (typeof req.body?.description === 'string') post.description = sanitizeText(req.body.description, 500);
+    if (req.body?.slotsCount !== undefined) post.slotsCount = Math.max(1, Math.min(200, Number(req.body.slotsCount) || 1));
+    if (req.body?.scope === 'NATIONAL' || req.body?.scope === 'INTERNATIONAL' || req.body?.scope === 'PROVINCIAL' || req.body?.scope === 'VILLE') {
+      post.scope = req.body.scope;
+    }
+    if (req.body?.status === 'VIDE' || req.body?.status === 'OCCUPE' || req.body?.status === 'DESACTIVE') {
+      post.status = req.body.status;
+    }
+    post.updatedAt = new Date().toISOString();
+    addAdminLog('MODIFICATION POSTE', `${post.title} (${post.status})`);
+    saveDatabase();
+    res.json({ post, posts: db.staffPosts });
+  });
+
+  app.delete('/api/admin/hierarchy/posts/:id', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    const idx = db.staffPosts.findIndex((p) => p.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Poste introuvable.' });
+      return;
+    }
+    const [removed] = db.staffPosts.splice(idx, 1);
+    for (const code of db.postAccessCodes) {
+      if (code.postId === removed.id && code.status === 'ACTIF') {
+        code.status = 'REVOQUE';
+        code.revokedAt = new Date().toISOString();
+        code.revokedReason = 'Poste supprimé par le Patron';
+      }
+    }
+    addAdminLog('SUPPRESSION POSTE', removed.title);
+    saveDatabase();
+    res.json({ ok: true, posts: db.staffPosts });
+  });
+
+  app.post('/api/admin/hierarchy/hire', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    const postId = sanitizeText(req.body?.postId, 80);
+    const post = db.staffPosts.find((p) => p.id === postId);
+    if (!post) {
+      res.status(404).json({ error: 'Poste introuvable.' });
+      return;
+    }
+    const fullName = sanitizeText(req.body?.fullName, 120);
+    const phone = sanitizeText(req.body?.phone, 40) || undefined;
+    const addressCommune = sanitizeText(req.body?.addressCommune, 140);
+    const idDocumentDataUrl = isSafeAttachmentDataUrl(req.body?.idDocumentDataUrl) || isSafeRemoteMediaUrl(req.body?.idDocumentDataUrl);
+    const cvFileDataUrl = isSafeAttachmentDataUrl(req.body?.cvFileDataUrl) || isSafeRemoteMediaUrl(req.body?.cvFileDataUrl);
+    const cvFileName = sanitizeText(req.body?.cvFileName, 140) || 'CV_Employe.pdf';
+    const educationLevel = sanitizeText(req.body?.educationLevel, 100);
+    const careerDocsDataUrl = isSafeAttachmentDataUrl(req.body?.careerDocsDataUrl) || isSafeRemoteMediaUrl(req.body?.careerDocsDataUrl);
+    const careerDocsName = sanitizeText(req.body?.careerDocsName, 140) || undefined;
+    const bankAccountNumber = sanitizeText(req.body?.bankAccountNumber, 80) || undefined;
+    const employeePassword = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
+
+    if (!fullName || !addressCommune || !idDocumentDataUrl || !educationLevel) {
+      res.status(400).json({ error: "Veuillez remplir Nom complet, Adresse/Commune, Pièce d'identité et Niveau d'études." });
+      return;
+    }
+    if (!cvFileDataUrl) {
+      res.status(400).json({ error: 'CV OBLIGATOIRE : Impossible d’engager un employé sans CV.' });
+      return;
+    }
+    if (employeePassword.length < 4) {
+      res.status(400).json({ error: 'Veuillez définir un mot de passe employé (min. 4 caractères).' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    // Révoquer ancien code du poste s'il existait
+    for (const oldCode of db.postAccessCodes) {
+      if (oldCode.postId === post.id && oldCode.status === 'ACTIF') {
+        oldCode.status = 'REMPLACE';
+        oldCode.revokedAt = now;
+        oldCode.revokedReason = 'Nouvel engagement sur ce poste';
+      }
+    }
+
+    const dossierId = `dos-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+    const dossier: EmployeeDossier = {
+      id: dossierId,
+      postId: post.id,
+      postTitle: post.title,
+      roleCode: post.roleCode,
+      hierarchyLevel: post.hierarchyLevel,
+      cityOrCountry: post.cityOrCountry,
+      fullName,
+      phone,
+      addressCommune,
+      idDocumentDataUrl,
+      cvFileDataUrl,
+      cvFileName,
+      educationLevel,
+      careerDocsDataUrl,
+      careerDocsName,
+      bankAccountNumber,
+      status: 'ACTIF',
+      hiredAt: now,
+      updatedAt: now,
+    };
+    db.employeeDossiers.unshift(dossier);
+
+    const { accessCode, sequenceNumber } = generateNextPostAccessCode(db, post);
+    const codeRec: StoredPostAccessCode = {
+      id: `pac-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      postId: post.id,
+      postTitle: post.title,
+      dossierId,
+      employeeName: fullName,
+      roleCode: post.roleCode,
+      hierarchyLevel: post.hierarchyLevel,
+      cityOrCountry: post.cityOrCountry,
+      accessCode,
+      sequenceNumber,
+      status: 'ACTIF',
+      passwordHash: hashPassword(employeePassword),
+      createdAt: now,
+    };
+    db.postAccessCodes.unshift(codeRec);
+
+    post.status = 'OCCUPE';
+    post.assignedDossierId = dossierId;
+    post.assignedEmployeeName = fullName;
+    post.assignedEmployeePhone = phone;
+    post.currentAccessCode = accessCode;
+    post.updatedAt = now;
+
+    addAdminLog('EMBAUCHE + CODE ACCÈS', `${fullName} -> ${post.title} (${accessCode})`);
+    saveDatabase();
+
+    res.status(201).json({
+      dossier,
+      post,
+      accessCode: sanitizeAccessCodePublic(codeRec),
+      generatedCodePlain: accessCode,
+    });
+  });
+
+  app.post('/api/admin/hierarchy/access-codes/:id/revoke', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    const codeRec = db.postAccessCodes.find((c) => c.id === req.params.id);
+    if (!codeRec) {
+      res.status(404).json({ error: "Code d'accès introuvable." });
+      return;
+    }
+    const now = new Date().toISOString();
+    codeRec.status = 'REVOQUE';
+    codeRec.revokedAt = now;
+    codeRec.revokedReason = sanitizeText(req.body?.reason, 160) || 'Bloqué / Révoqué par le Patron';
+    const dossier = db.employeeDossiers.find((d) => d.id === codeRec.dossierId);
+    if (dossier) {
+      dossier.status = 'BLOQUE';
+      dossier.updatedAt = now;
+    }
+    const post = db.staffPosts.find((p) => p.id === codeRec.postId);
+    if (post && post.currentAccessCode === codeRec.accessCode) {
+      post.status = 'VIDE';
+      post.updatedAt = now;
+    }
+    addAdminLog('RÉVOCATION CODE ACCÈS', `${codeRec.accessCode} (${codeRec.employeeName})`);
+    saveDatabase();
+    res.json({ accessCode: sanitizeAccessCodePublic(codeRec), accessCodes: db.postAccessCodes.map(sanitizeAccessCodePublic), posts: db.staffPosts });
+  });
+
+  app.post('/api/admin/hierarchy/access-codes/rotate', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    const postId = sanitizeText(req.body?.postId, 80);
+    const dossierId = sanitizeText(req.body?.dossierId, 80);
+    const newPassword = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
+    const post = db.staffPosts.find((p) => p.id === postId);
+    const dossier = db.employeeDossiers.find((d) => d.id === dossierId);
+    if (!post || !dossier) {
+      res.status(404).json({ error: 'Poste ou dossier employé introuvable.' });
+      return;
+    }
+    if (newPassword.length < 4) {
+      res.status(400).json({ error: 'Mot de passe requis (min. 4 caractères) pour le nouveau code.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    for (const oldCode of db.postAccessCodes) {
+      if (oldCode.postId === post.id && oldCode.status === 'ACTIF') {
+        oldCode.status = 'REMPLACE';
+        oldCode.revokedAt = now;
+        oldCode.revokedReason = 'Remplacé par un nouveau code du Patron';
+      }
+    }
+    dossier.status = 'ACTIF';
+    dossier.updatedAt = now;
+    const { accessCode, sequenceNumber } = generateNextPostAccessCode(db, post);
+    const nextCode: StoredPostAccessCode = {
+      id: `pac-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      postId: post.id,
+      postTitle: post.title,
+      dossierId: dossier.id,
+      employeeName: dossier.fullName,
+      roleCode: post.roleCode,
+      hierarchyLevel: post.hierarchyLevel,
+      cityOrCountry: post.cityOrCountry,
+      accessCode,
+      sequenceNumber,
+      status: 'ACTIF',
+      passwordHash: hashPassword(newPassword),
+      createdAt: now,
+    };
+    db.postAccessCodes.unshift(nextCode);
+    post.status = 'OCCUPE';
+    post.currentAccessCode = accessCode;
+    post.updatedAt = now;
+    addAdminLog('GÉNÉRATION NOUVEAU CODE', `${post.title} -> ${accessCode}`);
+    saveDatabase();
+    res.status(201).json({
+      accessCode: sanitizeAccessCodePublic(nextCode),
+      accessCodes: db.postAccessCodes.map(sanitizeAccessCodePublic),
+      posts: db.staffPosts,
+    });
+  });
+
+  app.post('/api/admin/hierarchy/payments', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    const dossierId = sanitizeText(req.body?.dossierId, 80);
+    const dossier = db.employeeDossiers.find((d) => d.id === dossierId);
+    if (!dossier) {
+      res.status(404).json({ error: 'Dossier employé introuvable.' });
+      return;
+    }
+    const amountCdf = Math.max(0, Number(req.body?.amountCdf) || 0);
+    const amountUsd = req.body?.amountUsd ? Math.max(0, Number(req.body.amountUsd)) : undefined;
+    const paymentDate = sanitizeText(req.body?.paymentDate, 40) || new Date().toISOString().slice(0, 10);
+    const motif = sanitizeText(req.body?.motif, 160) || 'Salaire mensuel';
+    const mode = req.body?.mode === 'Banque' ? 'Banque' : 'Mobile Money';
+    const proofOrReference = sanitizeText(req.body?.proofOrReference, 200);
+    if (amountCdf <= 0 && (!amountUsd || amountUsd <= 0)) {
+      res.status(400).json({ error: 'Montant valide requis.' });
+      return;
+    }
+    if (!proofOrReference) {
+      res.status(400).json({ error: 'Preuve / Référence de paiement requise.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const payment: EmployeePaymentRecord = {
+      id: `epay-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      dossierId: dossier.id,
+      employeeName: dossier.fullName,
+      postTitle: dossier.postTitle,
+      amountCdf,
+      amountUsd,
+      paymentDate,
+      motif,
+      mode,
+      proofOrReference,
+      paidByPatronName: 'Patron NAYOPRO',
+      createdAt: now,
+    };
+    db.employeePayments.unshift(payment);
+    addAdminLog('PAIEMENT EMPLOYÉ', `${dossier.fullName} · ${amountCdf.toLocaleString('fr-FR')} CDF (${mode} - ${proofOrReference})`);
+    saveDatabase();
+    res.status(201).json({ payment, payments: db.employeePayments });
+  });
+
+  app.post('/api/admin/hierarchy/reports/:id/decision', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    const rep = db.hierarchyReports.find((r) => r.id === req.params.id);
+    if (!rep) {
+      res.status(404).json({ error: 'Rapport introuvable.' });
+      return;
+    }
+    const statusRaw = req.body?.decision === 'REJETE_PATRON' ? 'REJETE_PATRON' : 'VALIDE_PATRON';
+    const now = new Date().toISOString();
+    rep.status = statusRaw;
+    rep.patronFeedback = sanitizeText(req.body?.feedback, 400) || undefined;
+    rep.validatedByPatronAt = now;
+    rep.updatedAt = now;
+    addAdminLog('VALIDATION RAPPORT', `${rep.title} -> ${statusRaw}`);
+    saveDatabase();
+    res.json({ report: rep, reports: db.hierarchyReports });
+  });
+
+  app.patch('/api/admin/hierarchy/delegated-auth', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    const current = db.patronDelegatedAuth;
+    db.patronDelegatedAuth = {
+      directeurAdjointCanValidateIds:
+        typeof req.body?.directeurAdjointCanValidateIds === 'boolean'
+          ? req.body.directeurAdjointCanValidateIds
+          : current.directeurAdjointCanValidateIds,
+      secretaireCanPrepareIdList:
+        typeof req.body?.secretaireCanPrepareIdList === 'boolean'
+          ? req.body.secretaireCanPrepareIdList
+          : current.secretaireCanPrepareIdList,
+      delegueCanVerifyCityIds:
+        typeof req.body?.delegueCanVerifyCityIds === 'boolean'
+          ? req.body.delegueCanVerifyCityIds
+          : current.delegueCanVerifyCityIds,
+      updatedAt: new Date().toISOString(),
+    };
+    addAdminLog('AUTORISATIONS DÉLÉGUÉES PATRON', JSON.stringify(db.patronDelegatedAuth));
+    saveDatabase();
+    res.json({ delegatedAuth: db.patronDelegatedAuth });
+  });
+
+  app.post('/api/admin/hierarchy/identity-verifications/:id/decision', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    const rec = db.identityVerifications.find((r) => r.id === req.params.id);
+    if (!rec) {
+      res.status(404).json({ error: 'Dossier identité introuvable.' });
+      return;
+    }
+    const action = sanitizeText(req.body?.decision, 40).toUpperCase();
+    if (action !== 'VALIDE' && action !== 'REFUSE' && action !== 'NOUVELLE_PHOTO_DEMANDEE') {
+      res.status(400).json({ error: 'Décision invalide.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    rec.status = action;
+    rec.validatedByName = 'Patron NAYOPRO (Fondateur)';
+    rec.validatedByRole = 'PATRON_FONDATEUR';
+    rec.validatedAt = now;
+    rec.rejectionReason = action === 'VALIDE' ? undefined : sanitizeText(req.body?.reason, 240);
+    rec.updatedAt = now;
+
+    if (rec.providerId) {
+      const prov = db.providers.find((p) => p.id === rec.providerId);
+      if (prov) {
+        prov.idVerified = action === 'VALIDE';
+        if (action === 'VALIDE') {
+          prov.verificationTier = prov.verified ? 'NIVEAU_2' : 'NIVEAU_1';
+        }
+      }
+    }
+    addAdminLog('VÉRIFICATION IDENTITÉ', `${rec.fullName} (${rec.idDocType}) -> ${action}`);
+    saveDatabase();
+    res.json({ record: rec, identityVerifications: db.identityVerifications });
+  });
+
+  app.post('/api/admin/hierarchy/security-alerts/:id/ack', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    const alert = db.patronSecurityAlerts.find((a) => a.id === req.params.id);
+    if (alert) {
+      alert.acknowledged = true;
+      saveDatabase();
+    }
+    res.json({ ok: true, securityAlerts: db.patronSecurityAlerts });
+  });
+
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'Route API introuvable.' });
   });
@@ -10222,7 +11795,12 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
     if (process.env.NODE_ENV !== 'production') {
       const { createServer: createViteServer } = await import('vite');
       const vite = await createViteServer({
-        server: { middlewareMode: true },
+        server: {
+          middlewareMode: true,
+          hmr: false,
+          ...(httpServer ? { ws: { server: httpServer } } : {}),
+          allowedHosts: true,
+        },
         appType: 'spa',
       });
       app.use(vite.middlewares);
@@ -10294,8 +11872,10 @@ export async function createApp(options: { includeFrontend?: boolean } = {}): Pr
 
 async function startServer(): Promise<void> {
   const includeFrontend = process.env.INCLUDE_FRONTEND !== 'false';
-  const app = await createApp({ includeFrontend });
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = http.createServer();
+  const app = await createApp({ includeFrontend, httpServer });
+  httpServer.on('request', app);
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`NAYOpro serveur actif sur http://0.0.0.0:${PORT}`);
   });
 }

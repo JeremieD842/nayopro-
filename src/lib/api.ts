@@ -12,6 +12,7 @@ import type {
   AdminNotificationChannelsConfig,
   AdminNotificationItem,
   AdminSecurityAlerts,
+  AppLanguage,
   AssistantMetrics,
   BillboardAd,
   BlockedAttemptRecord,
@@ -62,15 +63,35 @@ import type {
   ReclamationRecord,
   PaiementRecu,
   BillboardZonePricing,
+  DocumentAuthenticityResult,
+  EmployeeActivityLog,
+  EmployeeDossier,
+  EmployeePaymentRecord,
+  EmployeeSessionProfile,
+  HierarchyReportRecord,
+  IdentityDocumentType,
+  IdentityVerificationRecord,
+  PatronDelegatedAuth,
+  PatronSecurityAlert,
+  PostAccessCodeRecord,
+  StaffPostRecord,
+  StaffPostScope,
+  StaffRoleCode,
 } from '../types.ts';
 
 export const ADMIN_SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 heures
+export const EMPLOYEE_IDLE_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes d'inactivité
 const ADMIN_TOKEN_STORAGE_KEY = 'nayopro_admin_session_token_v1';
 const ADMIN_USER_STORAGE_KEY = 'nayopro_admin_session_user_v1';
 const ADMIN_EXPIRES_STORAGE_KEY = 'nayopro_admin_session_expires_v1';
 
+const EMPLOYEE_TOKEN_STORAGE_KEY = 'nayopro_employee_session_token_v1';
+const EMPLOYEE_PROFILE_STORAGE_KEY = 'nayopro_employee_session_profile_v1';
+const EMPLOYEE_LAST_ACTIVE_STORAGE_KEY = 'nayopro_employee_session_last_active_v1';
+
 // Jeton actif en mémoire JS, synchronisé avec la session Admin persistée (24h)
 let memoryAuthToken: string | null = null;
+let memoryEmployeeToken: string | null = null;
 
 function sanitizeUserForStorage(user: UserAccount): UserAccount {
   const copy = { ...user } as UserAccount & Record<string, unknown>;
@@ -160,6 +181,75 @@ export function getAuthToken(): string | null {
   return memoryAuthToken;
 }
 
+export function clearSavedEmployeeSession(): void {
+  memoryEmployeeToken = null;
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(EMPLOYEE_TOKEN_STORAGE_KEY);
+    window.localStorage.removeItem(EMPLOYEE_PROFILE_STORAGE_KEY);
+    window.localStorage.removeItem(EMPLOYEE_LAST_ACTIVE_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function saveEmployeeSession(token: string, profile: EmployeeSessionProfile): void {
+  if (!token || !profile?.dossierId) return;
+  memoryEmployeeToken = token;
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(EMPLOYEE_TOKEN_STORAGE_KEY, token);
+    window.localStorage.setItem(EMPLOYEE_PROFILE_STORAGE_KEY, JSON.stringify(profile));
+    window.localStorage.setItem(EMPLOYEE_LAST_ACTIVE_STORAGE_KEY, String(Date.now()));
+  } catch {
+    // ignore
+  }
+}
+
+export function touchEmployeeSessionActivity(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (window.localStorage.getItem(EMPLOYEE_TOKEN_STORAGE_KEY)) {
+      window.localStorage.setItem(EMPLOYEE_LAST_ACTIVE_STORAGE_KEY, String(Date.now()));
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function getSavedEmployeeSession(): { token: string; profile: EmployeeSessionProfile; lastActiveAt: number } | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const token = window.localStorage.getItem(EMPLOYEE_TOKEN_STORAGE_KEY) || '';
+    const profileRaw = window.localStorage.getItem(EMPLOYEE_PROFILE_STORAGE_KEY) || '';
+    const lastActiveAt = Number(window.localStorage.getItem(EMPLOYEE_LAST_ACTIVE_STORAGE_KEY) || '0');
+    if (!token || !profileRaw || !Number.isFinite(lastActiveAt) || Date.now() - lastActiveAt > EMPLOYEE_IDLE_TIMEOUT_MS) {
+      if (token || profileRaw || lastActiveAt) {
+        clearSavedEmployeeSession();
+      }
+      return null;
+    }
+    const parsedProfile = JSON.parse(profileRaw) as EmployeeSessionProfile;
+    if (!parsedProfile || !parsedProfile.dossierId || !parsedProfile.roleCode) {
+      clearSavedEmployeeSession();
+      return null;
+    }
+    memoryEmployeeToken = token;
+    return { token, profile: parsedProfile, lastActiveAt };
+  } catch {
+    clearSavedEmployeeSession();
+    return null;
+  }
+}
+
+export function setEmployeeAuthToken(token: string | null): void {
+  memoryEmployeeToken = token;
+}
+
+export function getEmployeeAuthToken(): string | null {
+  return memoryEmployeeToken;
+}
+
 export function formatCdf(amount: number): string {
   return `${amount.toLocaleString('fr-FR')} CDF`;
 }
@@ -199,7 +289,14 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   if (!headers.has('Content-Type') && options.body) {
     headers.set('Content-Type', 'application/json');
   }
-  if (!headers.has('Authorization') && memoryAuthToken) {
+  const isEmployeePath = path.startsWith('/api/employee/');
+  if (isEmployeePath) {
+    const empToken = memoryEmployeeToken || getSavedEmployeeSession()?.token || null;
+    if (empToken && !headers.has('x-employee-token')) {
+      headers.set('x-employee-token', empToken);
+      touchEmployeeSessionActivity();
+    }
+  } else if (!headers.has('Authorization') && memoryAuthToken) {
     headers.set('Authorization', `Bearer ${memoryAuthToken}`);
   }
 
@@ -211,6 +308,9 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (isEmployeePath && res.status === 401) {
+      clearSavedEmployeeSession();
+    }
     const err = new Error((data as { error?: string }).error || `Erreur serveur (${res.status})`) as Error & {
       status?: number;
       blockTier?: '30m' | '24h';
@@ -800,7 +900,7 @@ export const api = {
 
   queryAssistant: (payload: {
     message: string;
-    lang?: 'fr' | 'ln' | 'sw' | 'en';
+    lang?: AppLanguage;
     province?: string;
     commune?: string;
     savePendingDemand?: boolean;
@@ -1790,4 +1890,250 @@ export const api = {
       adminBackups: [],
       adminInsights: [],
     })),
+
+  // =========================================================================
+  // ANTI-IA / AUTHENTICITE DOCUMENTS, HIERARCHIE 9 NIVEAUX, EMPLOYES & IDENTITES
+  // =========================================================================
+  analyzeDocumentAuthenticity: (payload: {
+    dataUrl: string;
+    docKind?: 'IDENTITY' | 'DIPLOMA';
+    clientSignals?: string[];
+  }) =>
+    request<DocumentAuthenticityResult>('/api/documents/analyze-authenticity', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  submitIdentityVerification: (payload: {
+    userId?: string;
+    providerId?: string;
+    matricule?: string;
+    fullName: string;
+    phone: string;
+    email?: string;
+    accountType: IdentityVerificationRecord['accountType'];
+    province: string;
+    commune: string;
+    addressExact?: string;
+    idDocType: IdentityDocumentType;
+    idDocPhotoUrl: string;
+    diplomaDocUrl?: string;
+    diplomaAutoVerified?: boolean;
+    authenticity?: DocumentAuthenticityResult;
+  }) =>
+    request<{ record: IdentityVerificationRecord }>('/api/identity-verifications/submit', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  employeeLogin: (accessCode: string, password: string) =>
+    request<{ token: string; session: EmployeeSessionProfile }>('/api/employee/login', {
+      method: 'POST',
+      body: JSON.stringify({ accessCode, password }),
+    }),
+
+  employeeLogout: (reason?: string) =>
+    request<{ ok: boolean }>('/api/employee/logout', {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+
+  getEmployeeWorkspace: () =>
+    request<{
+      session: EmployeeSessionProfile;
+      post: Partial<StaffPostRecord>;
+      myReports: HierarchyReportRecord[];
+      inboxReports: HierarchyReportRecord[];
+      cityExperts: ExpertProfile[];
+      accountantFinances: {
+        recentPayments: Array<Partial<SubscriptionPayment>>;
+        employeePayouts: EmployeePaymentRecord[];
+      } | null;
+      marketingData: {
+        ads: Array<Partial<BillboardAd>>;
+      } | null;
+      receptionistData: {
+        recentCalls: CallTraceEntry[];
+        recentMessages: ContactMessageRecord[];
+      } | null;
+      identityQueue: IdentityVerificationRecord[];
+      mySalaryPayments: EmployeePaymentRecord[];
+    }>('/api/employee/workspace'),
+
+  logEmployeeActivity: (actionType: EmployeeActivityLog['actionType'], detail: string) =>
+    request<{ ok: boolean }>('/api/employee/activity', {
+      method: 'POST',
+      body: JSON.stringify({ actionType, detail }),
+    }).catch(() => ({ ok: false })),
+
+  reportEmployeeSecurityBreach: (attemptedAction: string) =>
+    request<{ error: string; alertSentToPatron: boolean }>('/api/employee/security-breach', {
+      method: 'POST',
+      body: JSON.stringify({ attemptedAction }),
+    }),
+
+  submitEmployeeReport: (payload: {
+    title: string;
+    summary: string;
+    metrics?: HierarchyReportRecord['metrics'];
+    photoProofDataUrl?: string;
+  }) =>
+    request<{ report: HierarchyReportRecord }>('/api/employee/reports', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  consolidateEmployeeReports: (payload: {
+    title: string;
+    summary: string;
+    reportIds: string[];
+  }) =>
+    request<{ report: HierarchyReportRecord }>('/api/employee/reports/consolidate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  publishMarketingAd: (payload: { title: string; description?: string; photoDataUrl: string }) =>
+    request<{ ad: BillboardAd }>('/api/employee/marketing/ad', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  employeeDecideIdentity: (
+    id: string,
+    decision: 'VALIDE' | 'REFUSE' | 'NOUVELLE_PHOTO_DEMANDEE',
+    reason?: string
+  ) =>
+    request<{ record: IdentityVerificationRecord }>(
+      `/api/employee/identity-verifications/${encodeURIComponent(id)}/decision`,
+      { method: 'POST', body: JSON.stringify({ decision, reason }) }
+    ),
+
+  adminHierarchyOverview: () =>
+    request<{
+      posts: StaffPostRecord[];
+      dossiers: EmployeeDossier[];
+      accessCodes: PostAccessCodeRecord[];
+      activityLogs: EmployeeActivityLog[];
+      reports: HierarchyReportRecord[];
+      payments: EmployeePaymentRecord[];
+      identityVerifications: IdentityVerificationRecord[];
+      delegatedAuth: PatronDelegatedAuth;
+      securityAlerts: PatronSecurityAlert[];
+    }>('/api/admin/hierarchy/overview'),
+
+  adminCreateStaffPost: (payload: {
+    title: string;
+    roleCode: StaffRoleCode;
+    scope: StaffPostScope;
+    cityOrCountry: string;
+    salaryCdf: number;
+    description: string;
+    slotsCount: number;
+  }) =>
+    request<{ post: StaffPostRecord; posts: StaffPostRecord[] }>('/api/admin/hierarchy/posts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  adminUpdateStaffPost: (
+    id: string,
+    payload: Partial<Pick<StaffPostRecord, 'title' | 'scope' | 'cityOrCountry' | 'salaryCdf' | 'description' | 'slotsCount' | 'status'>>
+  ) =>
+    request<{ post: StaffPostRecord; posts: StaffPostRecord[] }>(
+      `/api/admin/hierarchy/posts/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) }
+    ),
+
+  adminDeleteStaffPost: (id: string) =>
+    request<{ ok: boolean; posts: StaffPostRecord[] }>(
+      `/api/admin/hierarchy/posts/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+
+  adminHireEmployee: (payload: {
+    postId: string;
+    fullName: string;
+    phone?: string;
+    addressCommune: string;
+    idDocumentDataUrl: string;
+    cvFileDataUrl: string;
+    cvFileName: string;
+    educationLevel: string;
+    careerDocsDataUrl?: string;
+    careerDocsName?: string;
+    bankAccountNumber?: string;
+    password: string;
+  }) =>
+    request<{
+      dossier: EmployeeDossier;
+      post: StaffPostRecord;
+      accessCode: PostAccessCodeRecord;
+      generatedCodePlain: string;
+    }>('/api/admin/hierarchy/hire', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  adminRevokeAccessCode: (id: string, reason?: string) =>
+    request<{
+      accessCode: PostAccessCodeRecord;
+      accessCodes: PostAccessCodeRecord[];
+      posts: StaffPostRecord[];
+    }>(`/api/admin/hierarchy/access-codes/${encodeURIComponent(id)}/revoke`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+
+  adminRotateAccessCode: (payload: { postId: string; dossierId: string; password: string }) =>
+    request<{
+      accessCode: PostAccessCodeRecord;
+      accessCodes: PostAccessCodeRecord[];
+      posts: StaffPostRecord[];
+    }>('/api/admin/hierarchy/access-codes/rotate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  adminPayEmployee: (payload: {
+    dossierId: string;
+    amountCdf: number;
+    amountUsd?: number;
+    paymentDate: string;
+    motif: string;
+    mode: 'Mobile Money' | 'Banque';
+    proofOrReference: string;
+  }) =>
+    request<{ payment: EmployeePaymentRecord; payments: EmployeePaymentRecord[] }>(
+      '/api/admin/hierarchy/payments',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  adminDecideHierarchyReport: (id: string, decision: 'VALIDE_PATRON' | 'REJETE_PATRON', feedback?: string) =>
+    request<{ report: HierarchyReportRecord; reports: HierarchyReportRecord[] }>(
+      `/api/admin/hierarchy/reports/${encodeURIComponent(id)}/decision`,
+      { method: 'POST', body: JSON.stringify({ decision, feedback }) }
+    ),
+
+  adminUpdateDelegatedAuth: (patch: Partial<PatronDelegatedAuth>) =>
+    request<{ delegatedAuth: PatronDelegatedAuth }>('/api/admin/hierarchy/delegated-auth', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  adminDecideIdentityVerification: (
+    id: string,
+    decision: 'VALIDE' | 'REFUSE' | 'NOUVELLE_PHOTO_DEMANDEE',
+    reason?: string
+  ) =>
+    request<{ record: IdentityVerificationRecord; identityVerifications: IdentityVerificationRecord[] }>(
+      `/api/admin/hierarchy/identity-verifications/${encodeURIComponent(id)}/decision`,
+      { method: 'POST', body: JSON.stringify({ decision, reason }) }
+    ),
+
+  adminAckSecurityAlert: (id: string) =>
+    request<{ ok: boolean; securityAlerts: PatronSecurityAlert[] }>(
+      `/api/admin/hierarchy/security-alerts/${encodeURIComponent(id)}/ack`,
+      { method: 'POST' }
+    ),
 };

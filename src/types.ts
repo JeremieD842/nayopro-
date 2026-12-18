@@ -1,7 +1,7 @@
 export type CurrencyCode = 'CDF' | 'USD' | 'EUR';
 
-export type AppLanguage = 'fr' | 'ln' | 'sw' | 'en';
-export type SiteLanguage = 'fr' | 'ln' | 'en';
+export type AppLanguage = 'fr' | 'en' | 'ln' | 'sw' | 'pt' | 'es';
+export type SiteLanguage = 'fr' | 'en' | 'ln' | 'sw' | 'pt' | 'es';
 
 export type CatalogPhase = 'Phase 1' | 'Phase 2' | 'Phase 3' | 'Phase 4';
 
@@ -185,6 +185,9 @@ export interface UserAccount {
   providerId?: string;
   companyId?: string;
   adminVisibleCode?: string;
+  idDocumentDataUrl?: string;
+  diplomaDocUrl?: string;
+  diplomaVerified?: boolean;
 }
 
 export interface IndustrialSubcategory {
@@ -219,7 +222,7 @@ export interface ExpertRealization {
   afterPhotoDataUrl?: string;
 }
 
-export type VerificationTier = 'NIVEAU_1' | 'SOUMIS' | 'VERIFIE';
+export type VerificationTier = 'NIVEAU_1' | 'NIVEAU_2' | 'SOUMIS' | 'VERIFIE';
 
 export interface ExpertProfile {
   id: string;
@@ -254,6 +257,9 @@ export interface ExpertProfile {
   avis?: string;
   verified: boolean;
   idVerified?: boolean;
+  idDocType?: IdentityDocumentType;
+  diplomaDocUrl?: string;
+  diplomaAutoVerified?: boolean;
   whatsappVerified?: boolean;
   verificationTier?: VerificationTier;
   workPhotos?: string[];
@@ -580,6 +586,7 @@ export interface SubscriptionPayment {
   id: string;
   providerId: string;
   userId?: string;
+  matricule?: string;
   providerName: string;
   accountType: 'CLIENT' | 'PRESTATAIRE' | 'ENTREPRISE';
   accountCategory: AccountCategory;
@@ -1429,5 +1436,219 @@ export interface AdminPrivateVaultItem {
   createdAt?: string;
   updatedAt?: string;
 }
+
+// ---------------------------------------------------------------------------
+// HIERARCHIE NAYOPRO (9 NIVEAUX), POSTES, CODES D'ACCES, RAPPORTS & PAIEMENTS
+// ---------------------------------------------------------------------------
+export type StaffHierarchyLevel = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+
+export type StaffRoleCode =
+  | 'PATRON_FONDATEUR'
+  | 'DIRECTEUR_ADJOINT'
+  | 'SECRETAIRE_GENERALE'
+  | 'DIRECTEUR_INTERNATIONAL'
+  | 'DIRECTEUR_NATIONAL_RDC'
+  | 'DIRECTEUR_PROVINCIAL'
+  | 'DELEGUE_COMMERCIAL'
+  | 'COMPTABLE_FINANCIER'
+  | 'MARKETING'
+  | 'RECEPTIONNISTE'
+  | 'AGENT_TERRAIN';
+
+export type StaffPostScope = 'NATIONAL' | 'INTERNATIONAL' | 'PROVINCIAL' | 'VILLE';
+
+export interface StaffPostRecord {
+  id: string;
+  title: string;
+  roleCode: StaffRoleCode;
+  hierarchyLevel: StaffHierarchyLevel;
+  scope: StaffPostScope;
+  cityOrCountry: string;
+  salaryCdf: number;
+  salaryUsd?: number;
+  description: string;
+  slotsCount: number;
+  status: 'VIDE' | 'OCCUPE' | 'DESACTIVE';
+  assignedDossierId?: string;
+  assignedEmployeeName?: string;
+  assignedEmployeePhone?: string;
+  currentAccessCode?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EmployeeDossier {
+  id: string;
+  postId: string;
+  postTitle: string;
+  roleCode: StaffRoleCode;
+  hierarchyLevel: StaffHierarchyLevel;
+  cityOrCountry: string;
+  fullName: string;
+  phone?: string;
+  addressCommune: string;
+  idDocumentDataUrl: string;
+  cvFileDataUrl: string;
+  cvFileName: string;
+  educationLevel: string;
+  careerDocsDataUrl?: string;
+  careerDocsName?: string;
+  bankAccountNumber?: string;
+  status: 'ACTIF' | 'BLOQUE' | 'REVOQUE';
+  hiredAt: string;
+  updatedAt: string;
+}
+
+export interface PostAccessCodeRecord {
+  id: string;
+  postId: string;
+  postTitle: string;
+  dossierId: string;
+  employeeName: string;
+  roleCode: StaffRoleCode;
+  hierarchyLevel: StaffHierarchyLevel;
+  cityOrCountry: string;
+  accessCode: string;
+  sequenceNumber: number;
+  status: 'ACTIF' | 'REVOQUE' | 'REMPLACE';
+  lastLoginAt?: string;
+  revokedAt?: string;
+  revokedReason?: string;
+  createdAt: string;
+}
+
+export interface EmployeeActivityLog {
+  id: string;
+  accessCode: string;
+  dossierId: string;
+  employeeName: string;
+  roleCode: StaffRoleCode;
+  cityOrCountry: string;
+  actionType: 'CONNEXION' | 'CLIC' | 'ENVOI_RAPPORT' | 'DECONNEXION' | 'ACTION_METIER' | 'TENTATIVE_BLOQUEE';
+  detail: string;
+  createdAt: string;
+}
+
+export interface HierarchyReportRecord {
+  id: string;
+  authorDossierId: string;
+  authorName: string;
+  authorRoleCode: StaffRoleCode;
+  authorLevel: StaffHierarchyLevel;
+  cityOrCountry: string;
+  targetRoleCode: StaffRoleCode;
+  title: string;
+  summary: string;
+  metrics?: {
+    clientsCount?: number;
+    expertsTracked?: number;
+    subscriptionsSold?: number;
+    cashInCdf?: number;
+    cashOutCdf?: number;
+    missionsDone?: number;
+  };
+  photoProofDataUrl?: string;
+  consolidatedReportIds?: string[];
+  status: 'SOUMIS' | 'VU_SUPERVISEUR' | 'CONSOLIDE_SECRETAIRE' | 'VALIDE_PATRON' | 'REJETE_PATRON';
+  patronFeedback?: string;
+  validatedByPatronAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EmployeePaymentRecord {
+  id: string;
+  dossierId: string;
+  employeeName: string;
+  postTitle: string;
+  amountCdf: number;
+  amountUsd?: number;
+  paymentDate: string;
+  motif: string;
+  mode: 'Mobile Money' | 'Banque';
+  proofOrReference: string;
+  paidByPatronName: string;
+  createdAt: string;
+}
+
+export type IdentityDocumentType =
+  | 'CARTE_ELECTEUR'
+  | 'CARTE_IDENTITE'
+  | 'PASSEPORT'
+  | 'PERMIS_TRAVAIL'
+  | 'PERMIS_CONDUIRE';
+
+export type DocumentAuthenticityVerdict =
+  | 'DOCUMENT_AUTHENTIQUE'
+  | 'DOCUMENT_NON_AUTHENTIQUE'
+  | 'EN_ATTENTE_VERIFICATION_MANUELLE';
+
+export interface DocumentAuthenticityResult {
+  verdict: DocumentAuthenticityVerdict;
+  confidence: number;
+  message: string;
+  signals: string[];
+  checkedBy: 'CLIENT_HEURISTICS' | 'GEMINI_VISION' | 'HYBRID';
+  checkedAt: string;
+}
+
+export interface IdentityVerificationRecord {
+  id: string;
+  userId?: string;
+  providerId?: string;
+  matricule?: string;
+  fullName: string;
+  phone: string;
+  email?: string;
+  accountType: 'EXPERT' | 'VENDEUR' | 'FOURNISSEUR' | 'ENTREPRISE' | 'EMPLOYE';
+  province: string;
+  commune: string;
+  addressExact?: string;
+  idDocType: IdentityDocumentType;
+  idDocPhotoUrl: string;
+  diplomaDocUrl?: string;
+  diplomaAutoVerified?: boolean;
+  authenticity: DocumentAuthenticityResult;
+  status: 'EN_ATTENTE' | 'VALIDE' | 'REFUSE' | 'NOUVELLE_PHOTO_DEMANDEE';
+  validatedByName?: string;
+  validatedByRole?: string;
+  validatedAt?: string;
+  rejectionReason?: string;
+  submittedAt: string;
+  updatedAt: string;
+}
+
+export interface PatronDelegatedAuth {
+  directeurAdjointCanValidateIds: boolean;
+  secretaireCanPrepareIdList: boolean;
+  delegueCanVerifyCityIds: boolean;
+  updatedAt: string;
+}
+
+export interface PatronSecurityAlert {
+  id: string;
+  actorName: string;
+  actorRoleCode: string;
+  accessCode?: string;
+  attemptedAction: string;
+  severity: 'CRITIQUE' | 'HAUTE';
+  createdAt: string;
+  acknowledged: boolean;
+}
+
+export interface EmployeeSessionProfile {
+  dossierId: string;
+  postId: string;
+  postTitle: string;
+  employeeName: string;
+  roleCode: StaffRoleCode;
+  hierarchyLevel: StaffHierarchyLevel;
+  cityOrCountry: string;
+  accessCode: string;
+  phone?: string;
+  delegatedAuth: PatronDelegatedAuth;
+  loginAt: string;
+}
+
 
 

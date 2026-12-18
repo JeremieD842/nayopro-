@@ -97,7 +97,10 @@ export const TopBar: React.FC<TopBarProps> = ({
 }) => {
   const { isInstalled, isIOS, install } = usePWAInstall();
   const { lang, setLang, t, tr, enabledLanguages, lightMode, setLightMode, darkMode, setDarkMode, weakConnection } = useLanguage();
-  const visibleLangs = SITE_LANGUAGES.filter((opt) => enabledLanguages.includes(opt.code));
+  const visibleLangs =
+    enabledLanguages && enabledLanguages.length > 0
+      ? SITE_LANGUAGES.filter((opt) => enabledLanguages.includes(opt.code))
+      : SITE_LANGUAGES;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [showInstallModal, setShowInstallModal] = useState(false);
   const [showCityModal, setShowCityModal] = useState(false);
@@ -177,12 +180,12 @@ export const TopBar: React.FC<TopBarProps> = ({
             </button>
           </div>
 
-          {/* DROITE : Sélecteur Langue (Drapeau FR | LN | EN) + Bouton S'inscrire / Profil */}
+          {/* DROITE : Sélecteur Langue (Drapeau FR | EN | LN | SW | PT | ES) + Bouton S'inscrire / Profil */}
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <div
               role="group"
               aria-label={t.drawerLanguage}
-              className="inline-flex items-center bg-slate-100 border border-slate-200 rounded-xl p-0.5 gap-0.5"
+              className="inline-flex items-center bg-slate-100 border border-slate-200 rounded-xl p-0.5 gap-0.5 max-w-[46vw] sm:max-w-none overflow-x-auto no-scrollbar"
             >
               {visibleLangs.map((opt) => {
                 const active = lang === opt.code;

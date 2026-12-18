@@ -640,6 +640,254 @@ const DICTIONARIES: Record<AppLanguage, Dictionary> = {
     aboutTitle: 'About NAYOPRO',
     settingsTitle: 'App Settings',
   },
+  pt: {
+    heroTitleFr: 'Procura um especialista de confiança perto de si?',
+    heroTitleLn: 'Profissionais verificados e rápidos na RDC',
+    heroSub: 'Especialistas verificados, materiais e empregos em Kinshasa e em toda a RDC.',
+    ctaSearch: 'PROCURO UM ESPECIALISTA',
+    ctaSell: 'QUERO VENDER',
+    ctaJob: 'PROCURO EMPREGO',
+    ctaRegister: 'REGISTAR-ME - É GRÁTIS',
+    ctaCode: 'ENTRAR COM O MEU CÓDIGO',
+    voiceWelcome: 'Bem-vindo ao NAYOPRO! Toque no botão verde para encontrar um especialista verificado perto de si.',
+    listenBtn: 'Ouvir Áudio',
+    voiceSearchBtn: 'Falar (Micro)',
+    photoSearchBtn: 'Foto do problema',
+    callHelpBtn: 'Ligar NAYOPRO',
+    mapTitle: 'Mapa NAYOPRO - Encontre um especialista perto de si',
+    callNormalBtn: 'Ligar',
+    whatsappBtn: 'WhatsApp',
+    likeBtn: 'GOSTO',
+    commentBtn: 'COMENTAR',
+    reportBtn: 'Denunciar',
+    seeAllAdsBtn: 'VER TODOS OS ANÚNCIOS',
+    seeVideoBtn: 'VER VÍDEO',
+    seeHighQualityBtn: 'VER EM ALTA QUALIDADE',
+    searchPlaceholder: 'Canalizador, Eletricista, Areia, Cimento...',
+    searchKinshasaPlaceholder: 'O que procura em Kinshasa?',
+    searchBtn: 'Pesquisar',
+    deptsTitle: 'Departamentos & Serviços',
+    deptsAndServicesTitle: 'Departamentos & Serviços',
+    deptsAdminTitle: 'Gerir Departamentos & Serviços',
+    chooseDeptTitle: 'Escolha um Departamento & Serviço',
+    chooseServiceTitle: 'Escolha um Serviço',
+    slogan: 'EXPERIÊNCIA SEM FRONTEIRAS',
+    lightModeLabel: 'Modo Leve',
+    lightModeActive: 'Modo Leve ATIVO',
+    darkModeLabel: 'Modo Escuro',
+    darkModeActive: 'Modo Escuro ATIVO',
+    weakConnBanner: 'Ligação lenta - Modo Leve 2G ativo',
+    loginBtn: 'ENTRAR',
+    registerBtn: 'REGISTAR',
+    conditionsBtn: 'Condições',
+    partnersTickerTitle: 'NOSSOS PARCEIROS',
+    partnersSectionTitle: 'NOSSOS PARCEIROS',
+    billboardHeaderTitle: 'PAINEL PUBLICITÁRIO NAYOPRO - Os Nossos Especialistas e Ofertas',
+    problemModalTitle: 'MOSTRE O SEU PROBLEMA EM FOTO - Enviaremos o especialista certo',
+    problemPhotoStepBtn: '+ TIRAR FOTO / ESCOLHER FOTO',
+    problemDescPlaceholder: 'Descreva o problema em 1 frase (ex: O cano partiu-se na cozinha)',
+    problemDeptLabel: 'Escolha 1 em Departamentos & Serviços',
+    problemCommuneLabel: 'A sua Comuna / Cidade',
+    problemWhatsappLabel: 'O seu Número WhatsApp',
+    problemSubmitBtn: 'ENVIAR O MEU PROBLEMA',
+    problemSuccessPrefix: 'Obrigado, o seu problema foi enviado. Um especialista irá contactá-lo pelo WhatsApp em breve.',
+    acceptTermsLabel: 'Li e aceito os Termos e Condições NAYOPRO',
+    acceptTermsRequired: 'Por favor marque « Li e aceito os Termos e Condições NAYOPRO » antes de continuar.',
+    backHomeBtn: 'VOLTAR AO INÍCIO',
+    comingSoonJoin: 'Em breve disponível, registe-se agora',
+    navHome: 'Início',
+    navExperts: 'Especialistas',
+    navMarket: 'Mercado',
+    navProfile: 'Meu Perfil',
+    drawerProfile: 'Meu Perfil',
+    drawerEspace: 'Espaço NAYOPRO',
+    drawerLoginCode: 'Entrar / Já tenho o meu código',
+    drawerDeptsServices: 'Departamentos & Serviços',
+    drawerLanguage: 'Idioma',
+    drawerLightMode: 'Modo Leve',
+    drawerDarkMode: 'Modo Escuro',
+    drawerSettings: 'Definições',
+    drawerHelp: 'Ajuda',
+    drawerConditions: 'Condições',
+    drawerContact: 'Contacto',
+    drawerAbout: 'Sobre a NAYOPRO',
+    drawerCallNayo: 'Ligar NAYOPRO',
+    installAppBtn: 'Instalar Aplicação',
+    installAppSubtitle: 'PWA rápida <2s mesmo em 2G',
+    trustBarText: '500+ Especialistas Verificados | 1.200+ Clientes Satisfeitos | Kinshasa - Gombe, Bandal, Matonge, Kintambo',
+    howItWorksTitle: 'COMO FUNCIONA',
+    howStep1Title: '1. Pesquisar',
+    howStep1Desc: 'Digite uma profissão ou escolha em Departamentos & Serviços.',
+    howStep2Title: '2. Ligar ou WhatsApp',
+    howStep2Desc: 'Contacte diretamente um especialista verificado na sua comuna.',
+    howStep3Title: '3. Serviço & Pagamento',
+    howStep3Desc: 'Trabalho concluído no local, pagamento seguro após aprovação.',
+    featuredExpertsTitle: 'ESPECIALISTAS EM DESTAQUE',
+    seeAllExpertsBtn: 'Ver todos os Especialistas',
+    featuredMarketTitle: 'MERCADO',
+    seeAllMarketBtn: 'Ver todo o Mercado',
+    addReserveBtn: 'Adicionar / Reservar',
+    testimonialsTitle: 'TESTEMUNHOS',
+    verifiedBadgeLabel: 'Verificado',
+    busyBadgeLabel: 'Ocupado',
+    availableBadgeLabel: 'Disponível',
+    footerSettings: 'Definições',
+    footerConditions: 'Condições',
+    footerPrivacy: 'Privacidade',
+    footerCopyright: '© NAYOPRO 2026 Kinshasa',
+    marketTitle: 'Mercado NAYOPRO Kinshasa',
+    marketTabMaterials: 'Materiais',
+    marketTabCrane: 'Aluguer de Grua',
+    marketTabShop: 'Loja',
+    proGreeting: 'Olá',
+    proMetricRequests: 'Pedidos',
+    proMetricClients: 'Clientes',
+    proMetricEarnings: 'Ganhos',
+    proAvailableToggleOn: 'Estou Disponível',
+    proAvailableToggleOff: 'Ocupado (Offline)',
+    profileRequests: 'Meus Pedidos',
+    profileEarnings: 'Meus Ganhos',
+    profileFavorites: 'Favoritos',
+    profileMyShop: 'Minha Loja',
+    profilePhone: 'Telefone',
+    profileQuartier: 'Bairro',
+    profileVerifiedPendingHint: 'Selo Verificado requer foto real + Documento ID autenticado + WhatsApp verificado.',
+    paymentMethodsTitle: 'Métodos de pagamento aceites',
+    planFreeLabel: 'Grátis — Registo & pesquisa',
+    planExpertLabel: 'Pack Especialista : 5.000 Fc / mês',
+    planShopLabel: 'Pack Loja : 10.000 Fc / mês',
+    planPartnerWeekLabel: 'Banner Parceiros : 50.000 Fc / semana',
+    planPartnerMonthLabel: 'Banner Parceiros : 150.000 Fc / mês',
+    planCommissionLabel: '0% comissão · Pagamento apenas em Francos Congoleses.',
+    privacyTitle: 'Privacidade & Proteção de Dados',
+    helpTitle: 'Centro de Ajuda NAYOPRO Kinshasa',
+    aboutTitle: 'Sobre a NAYOPRO',
+    settingsTitle: 'Definições da Aplicação',
+  },
+  es: {
+    heroTitleFr: '¿Buscas un experto de confianza cerca de ti?',
+    heroTitleLn: 'Profesionales verificados y rápidos en RDC',
+    heroSub: 'Expertos verificados, materiales y empleos en Kinshasa y en toda la RDC.',
+    ctaSearch: 'BUSCO UN EXPERTO',
+    ctaSell: 'QUIERO VENDER',
+    ctaJob: 'BUSCO EMPLEO',
+    ctaRegister: 'REGISTRARME - ES GRATIS',
+    ctaCode: 'ENTRAR CON MI CÓDIGO',
+    voiceWelcome: '¡Bienvenido a NAYOPRO! Toca el botón verde para encontrar un experto verificado cerca de ti.',
+    listenBtn: 'Escuchar Audio',
+    voiceSearchBtn: 'Hablar (Micrófono)',
+    photoSearchBtn: 'Foto del problema',
+    callHelpBtn: 'Llamar a NAYOPRO',
+    mapTitle: 'Mapa NAYOPRO - Encuentra un experto cerca de ti',
+    callNormalBtn: 'Llamar',
+    whatsappBtn: 'WhatsApp',
+    likeBtn: 'ME GUSTA',
+    commentBtn: 'COMENTAR',
+    reportBtn: 'Reportar',
+    seeAllAdsBtn: 'VER TODOS LOS ANUNCIOS',
+    seeVideoBtn: 'VER VIDEO',
+    seeHighQualityBtn: 'VER EN ALTA CALIDAD',
+    searchPlaceholder: 'Fontanero, Electricista, Arena, Cemento...',
+    searchKinshasaPlaceholder: '¿Qué buscas en Kinshasa?',
+    searchBtn: 'Buscar',
+    deptsTitle: 'Departamentos & Servicios',
+    deptsAndServicesTitle: 'Departamentos & Servicios',
+    deptsAdminTitle: 'Gestionar Departamentos & Servicios',
+    chooseDeptTitle: 'Elige un Departamento & Servicio',
+    chooseServiceTitle: 'Elige un Servicio',
+    slogan: 'EXPERIENCIA SIN FRONTERAS',
+    lightModeLabel: 'Modo Ligero',
+    lightModeActive: 'Modo Ligero ACTIVO',
+    darkModeLabel: 'Modo Oscuro',
+    darkModeActive: 'Modo Oscuro ACTIVO',
+    weakConnBanner: 'Conexión lenta - Modo Ligero 2G activo',
+    loginBtn: 'INICIAR SESIÓN',
+    registerBtn: 'REGISTRARSE',
+    conditionsBtn: 'Condiciones',
+    partnersTickerTitle: 'NUESTROS SOCIOS',
+    partnersSectionTitle: 'NUESTROS SOCIOS',
+    billboardHeaderTitle: 'PANEL PUBLICITARIO NAYOPRO - Nuestros Expertos y Ofertas',
+    problemModalTitle: 'MUESTRA TU PROBLEMA EN FOTO - Te enviaremos al experto indicado',
+    problemPhotoStepBtn: '+ TOMAR FOTO / ELEGIR FOTO',
+    problemDescPlaceholder: 'Escribe tu problema en 1 frase (ej: Se rompió una tubería en mi cocina)',
+    problemDeptLabel: 'Elige 1 en Departamentos & Servicios',
+    problemCommuneLabel: 'Tu Comuna / Ciudad',
+    problemWhatsappLabel: 'Tu Número de WhatsApp',
+    problemSubmitBtn: 'ENVIAR MI PROBLEMA',
+    problemSuccessPrefix: 'Gracias, tu problema fue enviado. Un experto te contactará por WhatsApp en unos minutos.',
+    acceptTermsLabel: 'He leído y acepto los Términos y Condiciones de NAYOPRO',
+    acceptTermsRequired: 'Marca obligatoriamente « He leído y acepto los Términos y Condiciones de NAYOPRO » antes de continuar.',
+    backHomeBtn: 'VOLVER AL INICIO',
+    comingSoonJoin: 'Próximamente disponible, regístrate ahora',
+    navHome: 'Inicio',
+    navExperts: 'Expertos',
+    navMarket: 'Mercado',
+    navProfile: 'Mi Perfil',
+    drawerProfile: 'Mi Perfil',
+    drawerEspace: 'Espacio NAYOPRO',
+    drawerLoginCode: 'Iniciar Sesión / Ya tengo mi código',
+    drawerDeptsServices: 'Departamentos & Servicios',
+    drawerLanguage: 'Idioma',
+    drawerLightMode: 'Modo Ligero',
+    drawerDarkMode: 'Modo Oscuro',
+    drawerSettings: 'Ajustes',
+    drawerHelp: 'Ayuda',
+    drawerConditions: 'Condiciones',
+    drawerContact: 'Contacto',
+    drawerAbout: 'Acerca de NAYOPRO',
+    drawerCallNayo: 'Llamar a NAYOPRO',
+    installAppBtn: 'Instalar Aplicación',
+    installAppSubtitle: 'PWA rápida <2s incluso en 2G',
+    trustBarText: '500+ Expertos Verificados | 1.200+ Clientes Satisfechos | Kinshasa - Gombe, Bandal, Matonge, Kintambo',
+    howItWorksTitle: 'CÓMO FUNCIONA',
+    howStep1Title: '1. Buscar',
+    howStep1Desc: 'Escribe un oficio o elige en Departamentos & Servicios.',
+    howStep2Title: '2. Llamar o WhatsApp',
+    howStep2Desc: 'Contacta directamente con un experto verificado en tu comuna.',
+    howStep3Title: '3. Servicio & Pago',
+    howStep3Desc: 'Trabajo completado en el lugar, pago seguro tras tu aprobación.',
+    featuredExpertsTitle: 'EXPERTOS DESTACADOS',
+    seeAllExpertsBtn: 'Ver todos los Expertos',
+    featuredMarketTitle: 'MERCADO',
+    seeAllMarketBtn: 'Ver todo el Mercado',
+    addReserveBtn: 'Añadir / Reservar',
+    testimonialsTitle: 'TESTIMONIOS',
+    verifiedBadgeLabel: 'Verificado',
+    busyBadgeLabel: 'Ocupado',
+    availableBadgeLabel: 'Disponible',
+    footerSettings: 'Ajustes',
+    footerConditions: 'Condiciones',
+    footerPrivacy: 'Privacidad',
+    footerCopyright: '© NAYOPRO 2026 Kinshasa',
+    marketTitle: 'Mercado NAYOPRO Kinshasa',
+    marketTabMaterials: 'Materiales',
+    marketTabCrane: 'Alquiler de Grúa',
+    marketTabShop: 'Tienda',
+    proGreeting: 'Hola',
+    proMetricRequests: 'Solicitudes',
+    proMetricClients: 'Clientes',
+    proMetricEarnings: 'Ganancias',
+    proAvailableToggleOn: 'Estoy Disponible',
+    proAvailableToggleOff: 'Ocupado (Desconectado)',
+    profileRequests: 'Mis Solicitudes',
+    profileEarnings: 'Mis Ganancias',
+    profileFavorites: 'Favoritos',
+    profileMyShop: 'Mi Tienda',
+    profilePhone: 'Teléfono',
+    profileQuartier: 'Barrio',
+    profileVerifiedPendingHint: 'La insignia Verificado requiere foto real + Documento de identidad + WhatsApp verificado.',
+    paymentMethodsTitle: 'Métodos de pago aceptados',
+    planFreeLabel: 'Gratis — Registro & búsqueda',
+    planExpertLabel: 'Pack Experto : 5.000 Fc / mes',
+    planShopLabel: 'Pack Tienda : 10.000 Fc / mes',
+    planPartnerWeekLabel: 'Banner Socios : 50.000 Fc / semana',
+    planPartnerMonthLabel: 'Banner Socios : 150.000 Fc / mes',
+    planCommissionLabel: '0% comisión · Pago solo en Francos Congoleños.',
+    privacyTitle: 'Privacidad & Protección de Datos',
+    helpTitle: 'Centro de Ayuda NAYOPRO Kinshasa',
+    aboutTitle: 'Acerca de NAYOPRO',
+    settingsTitle: 'Ajustes de la Aplicación',
+  },
 };
 
 export interface ConditionsTranslation {
@@ -840,6 +1088,62 @@ export const CONDITIONS_ARTICLES: Record<AppLanguage, ConditionsTranslation> = {
       { num: 19, title: 'ARTICLE 19 - WALLET + 20% DEBT', body: "Wallet = Vendor phone number activated by Admin, tied to identity and Member ID. Client takes activated number, pays, sends real screenshot with exact date, system verifies, rejects fake AI screenshot. 20% mandatory = Debt in their account. Dedicated space to pay debt with screenshot proof, system clears debt if authentic. Reminder after 6 hours, every 3 hours up to 24h, then automatic blocking if unpaid. Unblocking at Center with Member ID." },
     ],
   },
+  pt: {
+    title: 'TERMOS E CONDIÇÕES DE UTILIZAÇÃO — NAYOPRO',
+    subtitle: "L'EXPERTISE SANS FRONTIÈRES",
+    updated: 'Última atualização: Novembro de 2026 — Kinshasa, República Democrática do Congo',
+    intro: 'Leia atentamente os 19 artigos abaixo antes de se registar, publicar, encomendar ou pedir orçamento.',
+    closing: 'AO MARCAR « ACEITO », CONFIRMA QUE LEU, COMPREENDEU E ACEITOU TODOS ESTES TERMOS.',
+    articles: [
+      { num: 1, title: 'ARTIGO 1 - O QUE É O NAYOPRO?', body: 'O NAYOPRO liga Clientes, Especialistas verificados, Vendedores, Fornecedores, Empresas e Candidatos a Emprego como intermediário de confiança.' },
+      { num: 2, title: 'ARTIGO 2 - REGISTO E VERIFICAÇÃO', body: 'Todo utilizador profissional (Especialista, Vendedor, Fornecedor, Empresa) deve fornecer documento de identidade autêntico, endereço, telefone e foto real.' },
+      { num: 3, title: 'ARTIGO 3 - PROTEÇÃO DO CLIENTE', body: 'Pagamentos realizados através da NAYOPRO garantem rastreabilidade e proteção ao cliente.' },
+      { num: 4, title: 'ARTIGO 4 - ESPECIALISTA', body: 'O Especialista fornece documento de identidade, morada, profissão e foto. Diplomas e certificados autênticos recebem o selo Verificado.' },
+      { num: 5, title: 'ARTIGO 5 - VENDEDOR, FORNECEDOR, EMPRESA', body: 'É obrigatória a apresentação de documento de identidade autêntico e documentos corporativos válidos para ativação comercial.' },
+      { num: 6, title: 'ARTIGO 6 - CANDIDATO / CV', body: 'Os candidatos devem enviar CVs e certificados verdadeiros; documentos falsificados ou gerados por IA são recusados automaticamente.' },
+      { num: 7, title: 'ARTIGO 7 - ORÇAMENTOS E FATURAS', body: 'Orçamentos e faturas rastreados com pagamento Mobile Money ou bancário verificado.' },
+      { num: 8, title: 'ARTIGO 8 - PAINEL PUBLICITÁRIO', body: 'Anúncios aprovados pela Direção com media autêntica.' },
+      { num: 9, title: 'ARTIGO 9 - ESPAÇO NAYO', body: 'Espaço reservado a pedidos de serviços, vendas e publicações profissionais respeitosas.' },
+      { num: 10, title: 'ARTIGO 10 - SOS & SEGURANÇA', body: 'O botão SOS destina-se apenas a emergências reais.' },
+      { num: 11, title: 'ARTIGO 11 - PROIBIÇÕES', body: 'É estritamente proibido tentar aceder às vistas de Administração ou código do site sem autorização.' },
+      { num: 12, title: 'ARTIGO 12 - SANÇÕES', body: 'A NAYOPRO pode bloquear ou suspender qualquer conta que viole a segurança ou apresente documentos falsos.' },
+      { num: 13, title: 'ARTIGO 13 - PRIVACIDADE', body: 'Os seus dados e documentos são guardados de forma segura e nunca são vendidos a terceiros.' },
+      { num: 14, title: 'ARTIGO 14 - RESPONSABILIDADE', body: 'A NAYOPRO atua na verificação de identidade e na mediação de serviços com registo documental.' },
+      { num: 15, title: 'ARTIGO 15 - ALTERAÇÕES', body: 'Estes termos podem ser atualizados a qualquer momento.' },
+      { num: 16, title: 'ARTIGO 16 - LEI APLICÁVEL', body: 'Regido pelas leis da República Democrática do Congo.' },
+      { num: 17, title: 'ARTIGO 17 - MERCADO CIEL OUVERT', body: 'Mercado aberto com gestão de bancas e 0% de comissão de intermediação.' },
+      { num: 18, title: 'ARTIGO 18 - NAYO PRO TV / STANDBY', body: 'Apresentação contínua de anúncios, produtos e especialistas em modo ecrã de espera.' },
+      { num: 19, title: 'ARTIGO 19 - CARTEIRA & RECIBOS', body: 'Todos os comprovativos são verificados contra adulterações por IA antes da validação.' },
+    ],
+  },
+  es: {
+    title: 'TÉRMINOS Y CONDICIONES DE USO — NAYOPRO',
+    subtitle: "L'EXPERTISE SANS FRONTIÈRES",
+    updated: 'Última actualización: Noviembre 2026 — Kinshasa, República Democrática del Congo',
+    intro: 'Lea atentamente los 19 artículos siguientes antes de registrarse, publicar, pedir o solicitar presupuesto.',
+    closing: 'AL MARCAR « ACEPTO », CONFIRMA QUE HA LEÍDO, COMPRENDIDO Y ACEPTADO TODOS ESTOS TÉRMINOS.',
+    articles: [
+      { num: 1, title: 'ARTÍCULO 1 - ¿QUÉ ES NAYOPRO?', body: 'NAYOPRO conecta a Clientes, Expertos verificados, Vendedores, Proveedores, Empresas y Candidatos de Empleo como intermediario de confianza.' },
+      { num: 2, title: 'ARTÍCULO 2 - REGISTRO Y VERIFICACIÓN', body: 'Todo usuario profesional (Experto, Vendedor, Proveedor, Empresa) debe presentar un documento de identidad auténtico, dirección, teléfono y foto real.' },
+      { num: 3, title: 'ARTÍCULO 3 - PROTECCIÓN AL CLIENTE', body: 'Los pagos realizados a través de NAYOPRO garantizan trazabilidad y protección al cliente.' },
+      { num: 4, title: 'ARTÍCULO 4 - EL EXPERTO', body: 'El Experto aporta documento de identidad, dirección, oficio y foto. Los diplomas auténticos reciben la insignia Verificado.' },
+      { num: 5, title: 'ARTÍCULO 5 - VENDEDOR, PROVEEDOR, EMPRESA', body: 'Se exige documento de identidad auténtico y documentación legal vigente para activar cuentas comerciales.' },
+      { num: 6, title: 'ARTÍCULO 6 - CANDIDATO / CV', body: 'Los candidatos deben enviar CV y certificados reales; los documentos falsos o generados por IA son rechazados automáticamente.' },
+      { num: 7, title: 'ARTÍCULO 7 - PRESUPUESTOS Y FACTURAS', body: 'Presupuestos y facturas trazables con pago Mobile Money o bancario verificado.' },
+      { num: 8, title: 'ARTÍCULO 8 - PANEL PUBLICITARIO', body: 'Anuncios aprobados por la Dirección con contenido auténtico.' },
+      { num: 9, title: 'ARTÍCULO 9 - ESPACIO NAYO', body: 'Espacio para solicitar servicios, vender y mostrar trabajos reales.' },
+      { num: 10, title: 'ARTÍCULO 10 - SOS Y SEGURIDAD', body: 'El botón SOS está reservado exclusivamente a emergencias reales.' },
+      { num: 11, title: 'ARTÍCULO 11 - PROHIBICIONES', body: 'Queda estrictamente prohibido intentar acceder a las vistas de Administración o al código del sitio sin autorización.' },
+      { num: 12, title: 'ARTÍCULO 12 - SANCIONES', body: 'NAYOPRO puede suspender o bloquear cualquier cuenta que incumpla estas normas o presente documentos falsificados.' },
+      { num: 13, title: 'ARTÍCULO 13 - PRIVACIDAD', body: 'Tus documentos y datos se almacenan de forma segura y nunca se venden a terceros.' },
+      { num: 14, title: 'ARTÍCULO 14 - RESPONSABILIDAD', body: 'NAYOPRO realiza verificaciones de identidad y conservación de pruebas en cada operación.' },
+      { num: 15, title: 'ARTÍCULO 15 - MODIFICACIONES', body: 'Estas condiciones pueden actualizarse en cualquier momento.' },
+      { num: 16, title: 'ARTÍCULO 16 - LEY APLICABLE', body: 'Regido por las leyes de la República Democrática del Congo.' },
+      { num: 17, title: 'ARTÍCULO 17 - MERCADO CIEL OUVERT', body: 'Mercado abierto con gestión de puestos y 0% de comisión.' },
+      { num: 18, title: 'ARTÍCULO 18 - NAYO PRO TV / ESPERA', body: 'Exhibición continua de anuncios, expertos y productos en modo espera.' },
+      { num: 19, title: 'ARTÍCULO 19 - BILLETERA Y COMPROBANTES', body: 'Todo comprobante es analizado contra falsificaciones por IA antes de su validación.' },
+    ],
+  },
 };
 
 function detectWeakNetwork(): boolean {
@@ -876,7 +1180,7 @@ const LanguageContext = createContext<LanguageContextValue>({
   t: DICTIONARIES.fr,
   tr: translations.fr,
   defaultLanguage: 'fr',
-  enabledLanguages: ['fr', 'ln', 'en'],
+  enabledLanguages: ['fr', 'en', 'ln', 'sw', 'pt', 'es'],
   syncAdminLanguageConfig: () => {},
   lightMode: false,
   setLightMode: () => {},
@@ -887,8 +1191,8 @@ const LanguageContext = createContext<LanguageContextValue>({
 
 const LANG_COOKIE_NAME = 'nayopro_lang';
 const USER_LANG_STORAGE_KEY = 'nayopro_user_lang_choice';
-const VALID_LANGS: AppLanguage[] = ['fr', 'ln', 'sw', 'en'];
-const SITE_LANG_CODES: SiteLanguage[] = ['fr', 'ln', 'en'];
+const VALID_LANGS: AppLanguage[] = ['fr', 'en', 'ln', 'sw', 'pt', 'es'];
+const SITE_LANG_CODES: SiteLanguage[] = ['fr', 'en', 'ln', 'sw', 'pt', 'es'];
 
 function hasExplicitUserLangChoice(): AppLanguage | null {
   try {
@@ -932,7 +1236,15 @@ function writeCookieLang(lang: AppLanguage): void {
   document.cookie = `${LANG_COOKIE_NAME}=${encodeURIComponent(lang)}; max-age=31536000; path=/; SameSite=Lax`;
 }
 
-export function tx(lang: AppLanguage, fr: string, ln: string, en: string, sw?: string): string {
+export function tx(
+  lang: AppLanguage,
+  fr: string,
+  ln: string,
+  en: string,
+  sw?: string,
+  pt?: string,
+  es?: string
+): string {
   switch (lang) {
     case 'ln':
       return ln;
@@ -940,6 +1252,10 @@ export function tx(lang: AppLanguage, fr: string, ln: string, en: string, sw?: s
       return en;
     case 'sw':
       return sw || en;
+    case 'pt':
+      return pt || en;
+    case 'es':
+      return es || en;
     default:
       return fr;
   }
@@ -947,15 +1263,17 @@ export function tx(lang: AppLanguage, fr: string, ln: string, en: string, sw?: s
 
 export const LANGUAGE_LABELS: Record<AppLanguage, string> = {
   fr: 'Français',
-  ln: 'Lingala',
-  sw: 'Swahili',
   en: 'English',
+  ln: 'Lingala',
+  sw: 'Kiswahili',
+  pt: 'Português',
+  es: 'Español',
 };
 
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [lang, setLangState] = useState<AppLanguage>(() => readCookieLang());
   const [defaultLanguage, setDefaultLanguage] = useState<SiteLanguage>('fr');
-  const [enabledLanguages, setEnabledLanguages] = useState<SiteLanguage[]>(['fr', 'ln', 'en']);
+  const [enabledLanguages, setEnabledLanguages] = useState<SiteLanguage[]>(['fr', 'en', 'ln', 'sw', 'pt', 'es']);
   const [lightMode, setLightModeState] = useState<boolean>(() => detectWeakNetwork());
   const [darkMode, setDarkModeState] = useState<boolean>(false);
   const [weakConnection, setWeakConnection] = useState<boolean>(() => detectWeakNetwork());
@@ -1005,13 +1323,16 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         rawDefault && SITE_LANG_CODES.includes(rawDefault) ? rawDefault : 'fr';
       const cleaned = Array.isArray(rawEnabled)
         ? Array.from(new Set(rawEnabled.filter((c): c is SiteLanguage => SITE_LANG_CODES.includes(c))))
-        : (['fr', 'ln', 'en'] as SiteLanguage[]);
-      const nextEnabled: SiteLanguage[] =
+        : (['fr', 'en', 'ln', 'sw', 'pt', 'es'] as SiteLanguage[]);
+      const mergedList =
         cleaned.length === 0
-          ? [nextDefault]
-          : cleaned.includes(nextDefault)
-            ? cleaned
-            : [nextDefault, ...cleaned].slice(0, 3);
+          ? [...SITE_LANG_CODES]
+          : cleaned.length <= 3 && !cleaned.includes('sw') && !cleaned.includes('pt') && !cleaned.includes('es')
+            ? [...SITE_LANG_CODES]
+            : cleaned;
+      const nextEnabled: SiteLanguage[] = mergedList.includes(nextDefault)
+        ? mergedList
+        : [nextDefault, ...mergedList].slice(0, 6);
 
       setDefaultLanguage(nextDefault);
       setEnabledLanguages(nextEnabled);
@@ -1022,8 +1343,9 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           writeCookieLang(nextDefault);
           return nextDefault;
         }
-        const effectiveSiteLang: SiteLanguage | null =
-          current === 'fr' || current === 'ln' || current === 'en' ? current : null;
+        const effectiveSiteLang: SiteLanguage | null = SITE_LANG_CODES.includes(current)
+          ? current
+          : null;
         if (!effectiveSiteLang || !nextEnabled.includes(effectiveSiteLang)) {
           writeCookieLang(nextDefault);
           writeUserLangChoice(nextDefault);

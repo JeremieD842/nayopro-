@@ -23,6 +23,7 @@ import {
   isStandbyActive,
   normalizeClientLink,
   notifyAudioWillPlay,
+  resolveAdVisualImage,
   stopActiveAdAudio,
   subscribeStandbyActive,
 } from '../lib/mediaUpload.ts';
@@ -62,7 +63,7 @@ function hasAdWhatsapp(ad: BillboardAd | undefined): boolean {
   return digits.length >= 8;
 }
 
-function resolveBillboardHref(ad: BillboardAd | undefined, lang: 'fr' | 'ln' | 'en' | 'sw'): string {
+function resolveBillboardHref(ad: BillboardAd | undefined, lang: 'fr' | 'ln' | 'en' | 'sw' | 'pt' | 'es'): string {
   if (!ad) {
     return `https://wa.me/${BRAND_INFO.phoneRaw}?text=${encodeURIComponent(
       tx(
@@ -70,7 +71,9 @@ function resolveBillboardHref(ad: BillboardAd | undefined, lang: 'fr' | 'ln' | '
         'Bonjour NAYOPRO, je souhaite publier une campagne sur le Panneau Publicitaire.',
         'Mbote NAYOPRO, nalingi kobimisa campagne na Panneau Publicitaire.',
         'Hello NAYOPRO, I want to publish a campaign on the Billboard.',
-        'Habari NAYOPRO, nataka kuchapisha kampeni kwenye Bango la Matangazo.'
+        'Habari NAYOPRO, nataka kuchapisha kampeni kwenye Bango la Matangazo.',
+        'Olá NAYOPRO, gostaria de publicar uma campanha no Painel Publicitário.',
+        'Hola NAYOPRO, quiero publicar una campaña en el Panel Publicitario.'
       )
     )}`;
   }
@@ -87,7 +90,9 @@ function resolveBillboardHref(ad: BillboardAd | undefined, lang: 'fr' | 'ln' | '
         `Bonjour, je vous contacte suite à votre publicité « ${ad.title} » sur NAYOPRO.`,
         `Mbote, nabengi yo mpo na publicité « ${ad.title} » na NAYOPRO.`,
         `Hello, I am contacting you regarding your ad "${ad.title}" on NAYOPRO.`,
-        `Habari, nawasiliana nawe kuhusu tangazo lako "${ad.title}" kwenye NAYOPRO.`
+        `Habari, nawasiliana nawe kuhusu tangazo lako "${ad.title}" kwenye NAYOPRO.`,
+        `Olá, contacto-o relativamente ao seu anúncio « ${ad.title} » no NAYOPRO.`,
+        `Hola, te contacto por tu anuncio « ${ad.title} » en NAYOPRO.`
       )
     )}`;
   }
@@ -97,7 +102,9 @@ function resolveBillboardHref(ad: BillboardAd | undefined, lang: 'fr' | 'ln' | '
       `Bonjour NAYOPRO, je souhaite plus d'informations sur la campagne « ${ad.title} ».`,
       `Mbote NAYOPRO, nalingi koyeba makambo mingi mpo na campagne « ${ad.title} ».`,
       `Hello NAYOPRO, I would like more details about the campaign "${ad.title}".`,
-      `Habari NAYOPRO, nahitaji maelezo zaidi kuhusu kampeni "${ad.title}".`
+      `Habari NAYOPRO, nahitaji maelezo zaidi kuhusu kampeni "${ad.title}".`,
+      `Olá NAYOPRO, gostaria de obter mais informações sobre a campanha « ${ad.title} ».`,
+      `Hola NAYOPRO, quiero más información sobre la campaña « ${ad.title} ».`
     )
   )}`;
 }
@@ -150,6 +157,12 @@ function collectRawPhotoUrls(ad: BillboardAd, brokenUrls?: Record<string, true>)
       pushSrc(topSrc);
     }
   }
+  if (out.length === 0) {
+    const visual = resolveAdVisualImage(ad);
+    if (visual && !brokenUrls?.[visual]) {
+      out.push(visual);
+    }
+  }
   return out;
 }
 
@@ -187,7 +200,7 @@ function getCampaignBannerMedias(ad: BillboardAd, brokenUrls?: Record<string, tr
       dataUrl: videoSrc,
       ...(videoSrc.startsWith('http') || videoSrc.startsWith('/media/') ? { mediaUrl: videoSrc } : {}),
       durationSec: ad.videoDurationSec,
-      posterUrl: realPhotos[0] || undefined,
+      posterUrl: realPhotos[0] || resolveAdVisualImage(ad),
     });
   }
 
@@ -201,11 +214,12 @@ function getCampaignBannerMedias(ad: BillboardAd, brokenUrls?: Record<string, tr
   });
 
   if (items.length === 0) {
+    const visual = resolveAdVisualImage(ad);
     items.push({
-      id: `${ad.id}-default`,
+      id: `${ad.id}-visual`,
       type: 'PHOTO',
-      dataUrl: DEFAULT_NAYO_AD_IMAGE,
-      mediaUrl: DEFAULT_NAYO_AD_IMAGE,
+      dataUrl: visual,
+      mediaUrl: visual,
     });
   }
 
@@ -793,7 +807,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                   className="relative w-full h-full bg-black flex items-center justify-center overflow-hidden select-none"
                   videoClassName="w-full h-full max-h-full object-contain bg-black"
                 />
-              ) : activeMediaSrc && activeMediaSrc !== DEFAULT_NAYO_AD_IMAGE ? (
+              ) : (
                 <button
                   type="button"
                   onClick={(e) => {
@@ -804,25 +818,20 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                   aria-label={tx(lang, 'Voir la publicité en grand', 'Tala pub ya monene', 'View ad fullscreen', 'Tazama tangazo kwa ukubwa kamili')}
                 >
                   <img
-                    key={`${current.id}-${activeMedia.id}`}
-                    src={activeMediaSrc}
+                    key={`${current.id}-${activeMedia?.id || 'visual'}`}
+                    src={
+                      activeMediaSrc && activeMediaSrc !== DEFAULT_NAYO_AD_IMAGE && !brokenMediaUrls[activeMediaSrc]
+                        ? activeMediaSrc
+                        : resolveAdVisualImage(current)
+                    }
                     alt={current.title}
                     loading="lazy"
                     referrerPolicy="no-referrer"
-                    onError={() => markMediaBroken(activeMediaSrc)}
+                    onError={() => {
+                      if (activeMediaSrc) markMediaBroken(activeMediaSrc);
+                    }}
                     className="max-h-full max-w-full w-auto h-auto mx-auto object-contain"
                   />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => openFullscreenViewer(current, safeMediaIdx)}
-                  className="w-full h-full bg-slate-700/80 border border-slate-500/50 flex flex-col items-center justify-center gap-1.5 text-slate-200 cursor-pointer px-4"
-                >
-                  <Megaphone className="w-6 h-6 text-slate-300" />
-                  <span className="text-xs font-bold">
-                    {tx(lang, 'Photo en attente', 'Photo ezali kozela', 'Photo pending', 'Picha inasubiri')}
-                  </span>
                 </button>
               )}
             </div>

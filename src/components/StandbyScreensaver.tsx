@@ -35,6 +35,7 @@ import {
   DEFAULT_NAYO_AD_IMAGE,
   normalizeClientLink,
   notifyAudioWillPlay,
+  resolveAdVisualImage,
   setStandbyActive,
   stopActiveAdAudio,
 } from '../lib/mediaUpload.ts';
@@ -773,10 +774,13 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
                       )}
                     </>
                   ) : (
-                    <div className="w-full h-full bg-slate-800 flex flex-col items-center justify-center gap-2 text-slate-300">
-                      <Megaphone className="w-10 h-10 text-slate-400" />
-                      <span className="text-sm font-bold">Photo en attente</span>
-                    </div>
+                    <img
+                      src={resolveAdVisualImage(currentSlide.ad)}
+                      alt={currentSlide.ad.title}
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-contain bg-[#041026]"
+                    />
                   )}
 
                   <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-transparent pointer-events-none" />

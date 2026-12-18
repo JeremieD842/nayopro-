@@ -283,6 +283,7 @@ import { AdminSecurityBansPanel } from './AdminSecurityBansPanel.tsx';
 import { BillboardPanel } from './BillboardPanel.tsx';
 import { ExpertAvatar } from './BrandVisuals.tsx';
 import { AdminCmsVaultPanel } from './AdminCmsVaultPanel.tsx';
+import { AdminStaffAndBossPanel } from './AdminStaffAndBossPanel.tsx';
 import { FounderAdminPanel, type AdminEmbeddedSitePage } from './FounderAdminPanel.tsx';
 import type { AdminAccountRoleType } from '../lib/adminLiveBridge.ts';
 import { getAdExactViews, getAdExactVoirClicks, getAdExactWhatsappClicks } from '../lib/pubViews.ts';
@@ -320,7 +321,9 @@ type AdminMenu =
   | 'settings'
   | 'countries'
   | 'cms-public'
-  | 'private-vault';
+  | 'private-vault'
+  | 'hierarchy-staff'
+  | 'identity-checks';
 
 type MemberTab = 'TOUS' | 'CLIENTS' | 'EXPERTS' | 'VENDEURS' | 'FOURNISSEURS' | 'POSTULANTS' | 'ENTREPRISES';
 type MemberDateFilter = 'ALL' | 'TODAY' | 'YESTERDAY' | 'WEEK';
@@ -397,6 +400,8 @@ const ADMIN_I18N: Record<
       'cms-public': '18. CMS Public (Site)',
       'private-vault': '19. Coffre Privé Admin',
       countries: '20. Gestion des Pays',
+      'hierarchy-staff': '21. Hiérarchie & Employés',
+      'identity-checks': '22. VÉRIFICATION IDENTITÉ',
     },
     dateFilters: { TODAY: "AUJOURD'HUI", YESTERDAY: 'HIER', WEEK: 'CETTE SEMAINE', ALL: 'TOUT' },
     subTabs: {
@@ -437,6 +442,8 @@ const ADMIN_I18N: Record<
       'cms-public': '18. CMS Public (Site)',
       'private-vault': '19. Coffre Privé Admin',
       countries: '20. Bokambi Bikolo',
+      'hierarchy-staff': '21. Basali & Bokambi',
+      'identity-checks': '22. Botali Identité',
     },
     dateFilters: { TODAY: 'LELO', YESTERDAY: 'LOBI', WEEK: 'POSO OYO', ALL: 'NYONSO' },
     subTabs: {
@@ -477,6 +484,8 @@ const ADMIN_I18N: Record<
       'cms-public': '18. CMS Public (Tovuti)',
       'private-vault': '19. Hifadhi ya Siri Admin',
       countries: '20. Usimamizi wa Nchi',
+      'hierarchy-staff': '21. Wafanyakazi & Vyeo',
+      'identity-checks': '22. UTHIBITISHO WA KITAMBULISHO',
     },
     dateFilters: { TODAY: 'LEO', YESTERDAY: 'JANA', WEEK: 'WIKI HII', ALL: 'ZOTE' },
     subTabs: {
@@ -517,6 +526,8 @@ const ADMIN_I18N: Record<
       'cms-public': '18. Public CMS (Live)',
       'private-vault': '19. Private Admin Vault',
       countries: '20. Country Management',
+      'hierarchy-staff': '21. Hierarchy & Staff',
+      'identity-checks': '22. IDENTITY VERIFICATION',
     },
     dateFilters: { TODAY: 'TODAY', YESTERDAY: 'YESTERDAY', WEEK: 'THIS WEEK', ALL: 'ALL' },
     subTabs: {
@@ -525,6 +536,90 @@ const ADMIN_I18N: Record<
       EXPIRING_3D: 'EXPIRING IN 3 DAYS',
       EXPIRED: 'EXPIRED',
       BLOCKED: 'BLOCKED',
+    },
+  },
+  pt: {
+    badge: 'CONTA ADMINISTRADOR NAYOPRO · CONTROLO TOTAL 100%',
+    title: 'Centro de Controlo do Administrador NAYOPRO',
+    subtitle: 'Membros · Subscrições · Fotos de Problemas · Parceiros · Anúncios · Segurança · Definições',
+    refresh: 'Atualizar',
+    logout: 'Sair',
+    searchPlaceholder: 'Pesquisar tudo: Nome, WhatsApp, Matrícula (NAYO-CL / EX / VD / FO / EN / CV / DEV / FAC), Bairro...',
+    menus: {
+      dashboard: '1. Painel Geral',
+      founder: 'ADMIN FUNDADOR - NAYOPRO',
+      pricing: 'PREÇOS + TAXAS',
+      members: '2. Membros & Rascunhos',
+      subscriptions: '3. Subscrições',
+      quotes: '4. Orçamentos',
+      invoices: '5. Faturas & Pagamentos',
+      'orders-market': '6. Encomendas Materiais',
+      machinery: '7. Aluguer de Máquinas',
+      ads: '8. Painel Publicitário',
+      partenaires: '9. Gestão de Parceiros',
+      'demandes-photo': '10. Pedidos por Foto',
+      posters: '11. Cartazes HD',
+      catalogue: '12. Departamentos & Serviços',
+      espace: '13. Espaço NAYO',
+      security: '14. SOS + Segurança',
+      assistant: '15. Assistente + Relatório',
+      settings: '16. Definições do Site',
+      visitors: '17. Visitas ao Site',
+      'cms-public': '18. CMS Público (Site)',
+      'private-vault': '19. Cofre Privado Admin',
+      countries: '20. Gestão de Países',
+      'hierarchy-staff': '21. Hierarquia & Equipa',
+      'identity-checks': '22. VERIFICAÇÃO IDENTIDADE',
+    },
+    dateFilters: { TODAY: 'HOJE', YESTERDAY: 'ONTEM', WEEK: 'ESTA SEMANA', ALL: 'TUDO' },
+    subTabs: {
+      ACTIFS: 'ATIVOS',
+      EN_ATTENTE: 'PENDENTES',
+      EXPIRING_3D: 'EXPIRAM EM 3 DIAS',
+      EXPIRED: 'EXPIRADOS',
+      BLOCKED: 'BLOQUEADOS',
+    },
+  },
+  es: {
+    badge: 'CUENTA ADMINISTRADOR NAYOPRO · CONTROL TOTAL 100%',
+    title: 'Centro de Control Administrador NAYOPRO',
+    subtitle: 'Miembros · Suscripciones · Fotos de Problemas · Socios · Anuncios · Seguridad · Ajustes',
+    refresh: 'Actualizar',
+    logout: 'Cerrar sesión',
+    searchPlaceholder: 'Buscar todo: Nombre, WhatsApp, Matrícula (NAYO-CL / EX / VD / FO / EN / CV / DEV / FAC), Barrio...',
+    menus: {
+      dashboard: '1. Panel Principal',
+      founder: 'ADMIN FUNDADOR - NAYOPRO',
+      pricing: 'PRECIOS + TASAS',
+      members: '2. Miembros & Borradores',
+      subscriptions: '3. Suscripciones',
+      quotes: '4. Presupuestos',
+      invoices: '5. Facturas & Pagos',
+      'orders-market': '6. Pedidos de Materiales',
+      machinery: '7. Alquiler Maquinaria',
+      ads: '8. Panel Publicitario',
+      partenaires: '9. Gestión de Socios',
+      'demandes-photo': '10. Solicitudes Foto',
+      posters: '11. Carteles HD',
+      catalogue: '12. Departamentos & Servicios',
+      espace: '13. Espacio NAYO',
+      security: '14. SOS + Seguridad',
+      assistant: '15. Asistente + Informe',
+      settings: '16. Ajustes del Sitio',
+      visitors: '17. Visitas del Sitio',
+      'cms-public': '18. CMS Público (Sitio)',
+      'private-vault': '19. Bóveda Privada Admin',
+      countries: '20. Gestión de Países',
+      'hierarchy-staff': '21. Jerarquía & Personal',
+      'identity-checks': '22. VERIFICACIÓN IDENTIDAD',
+    },
+    dateFilters: { TODAY: 'HOY', YESTERDAY: 'AYER', WEEK: 'ESTA SEMANA', ALL: 'TODO' },
+    subTabs: {
+      ACTIFS: 'ACTIVOS',
+      EN_ATTENTE: 'PENDIENTES',
+      EXPIRING_3D: 'EXPIRAN EN 3 DÍAS',
+      EXPIRED: 'EXPIRADOS',
+      BLOCKED: 'BLOQUEADOS',
     },
   },
 };
@@ -979,7 +1074,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [paymentDecisionBusyId, setPaymentDecisionBusyId] = useState<string | null>(null);
   const [defaultLanguageInput, setDefaultLanguageInput] = useState<SiteLanguage>(defaultLanguage || 'fr');
   const [enabledLanguagesInput, setEnabledLanguagesInput] = useState<SiteLanguage[]>(
-    enabledLanguages && enabledLanguages.length > 0 ? enabledLanguages : ['fr', 'ln', 'en']
+    enabledLanguages && enabledLanguages.length > 0 ? enabledLanguages : ['fr', 'en', 'ln', 'sw', 'pt', 'es']
   );
   const [savingLanguageSettings, setSavingLanguageSettings] = useState(false);
 
@@ -5782,6 +5877,8 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
     { id: 'cms-public', label: tr.menus['cms-public'], icon: <Sparkles className="w-4 h-4 text-[#00C2A8]" /> },
     { id: 'private-vault', label: tr.menus['private-vault'], icon: <Lock className="w-4 h-4 text-amber-500" /> },
     { id: 'countries', label: tr.menus.countries, icon: <Globe className="w-4 h-4 text-[#071A3E]" />, badge: blockedCountryCodes.length },
+    { id: 'hierarchy-staff', label: tr.menus['hierarchy-staff'], icon: <Users className="w-4 h-4 text-[#00C2A8]" /> },
+    { id: 'identity-checks', label: tr.menus['identity-checks'], icon: <FileCheck2 className="w-4 h-4 text-[#FFC107]" /> },
   ];
 
   const reportWhatsappSummary = dailyReport
@@ -5828,6 +5925,26 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
           >
             <Crown className="w-3.5 h-3.5" />
             <span>Admin Fondateur</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMenu('hierarchy-staff')}
+            className={`px-3 py-1.5 rounded-xl transition-colors font-black flex items-center gap-1 ${
+              menu === 'hierarchy-staff' ? 'bg-[#00C2A8] text-[#071A3E]' : 'bg-white/10 text-white hover:bg-white/20'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span>Employés</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMenu('identity-checks')}
+            className={`px-3 py-1.5 rounded-xl transition-colors font-black flex items-center gap-1 ${
+              menu === 'identity-checks' ? 'bg-[#FFC107] text-[#071A3E]' : 'bg-white/10 text-[#FFC107] hover:bg-white/20'
+            }`}
+          >
+            <FileCheck2 className="w-3.5 h-3.5" />
+            <span>Identités</span>
           </button>
           <button
             type="button"
@@ -14605,6 +14722,22 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
 
       {menu === 'cms-public' && <AdminCmsVaultPanel initialTab="cms" />}
       {menu === 'private-vault' && <AdminCmsVaultPanel initialTab="vault" />}
+      {menu === 'hierarchy-staff' && (
+        <AdminStaffAndBossPanel
+          initialSection="POSTES"
+          ads={mergedAdminAds}
+          users={data?.users || []}
+          providers={data?.providers || []}
+        />
+      )}
+      {menu === 'identity-checks' && (
+        <AdminStaffAndBossPanel
+          initialSection="IDENTITES"
+          ads={mergedAdminAds}
+          users={data?.users || []}
+          providers={data?.providers || []}
+        />
+      )}
 
       {menu === 'countries' && (() => {
         const q = countrySearchQuery.trim().toLowerCase();

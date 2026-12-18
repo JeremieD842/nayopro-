@@ -39,11 +39,12 @@ import {
   findCountryByCode,
   WORLD_COUNTRIES,
 } from '../data/worldCountries.ts';
-import { api, buildWhatsAppLink, getAuthToken } from '../lib/api.ts';
+import { api, buildWhatsAppLink, getAuthToken, saveEmployeeSession } from '../lib/api.ts';
 import {
   loginUserWithWhatsappAndSecretCode,
   registerUserWithWhatsappThenFirestore,
 } from '../lib/authRegistration.ts';
+import { verifyDocumentAuthenticity } from '../lib/documentAuthenticity.ts';
 import {
   fetchBlockedCountriesOnline,
   fetchBroadcastsOnline,
@@ -62,7 +63,10 @@ import { BusyLabel, useActionLock } from '../lib/useActionLock.ts';
 import { compressImageFile } from '../lib/v5Assets.ts';
 import type {
   DepartmentItem,
+  DocumentAuthenticityResult,
+  EmployeeSessionProfile,
   ExpertProfile,
+  IdentityDocumentType,
   RegistrationAccountType,
   UserAccount,
 } from '../types.ts';
@@ -71,6 +75,64 @@ import { DrcLocationFields } from './DrcLocationFields.tsx';
 import { MatriculeCard } from './MatriculeCard.tsx';
 import { ProviderCompanyDashboard } from './ProviderCompanyDashboard.tsx';
 import { SubscriptionStatusWidget } from './SubscriptionStatusWidget.tsx';
+
+const ID_DOCUMENT_OPTIONS: Array<{ value: IdentityDocumentType; label: Record<string, string> }> = [
+  {
+    value: 'CARTE_ELECTEUR',
+    label: {
+      fr: "Carte d'Électeur",
+      en: 'Voter Card',
+      ln: 'Carte ya Électeur',
+      sw: 'Kadi ya Mpiga Kura',
+      pt: 'Cartão de Eleitor',
+      es: 'Tarjeta de Elector',
+    },
+  },
+  {
+    value: 'CARTE_IDENTITE',
+    label: {
+      fr: "Carte d'Identité Nationale",
+      en: 'National ID Card',
+      ln: 'Carte ya Identité Nationale',
+      sw: 'Kitambulisho cha Taifa',
+      pt: 'Bilhete de Identidade Nacional',
+      es: 'Documento Nacional de Identidad',
+    },
+  },
+  {
+    value: 'PASSEPORT',
+    label: {
+      fr: 'Passeport',
+      en: 'Passport',
+      ln: 'Passeport',
+      sw: 'Pasipoti',
+      pt: 'Passaporte',
+      es: 'Pasaporte',
+    },
+  },
+  {
+    value: 'PERMIS_TRAVAIL',
+    label: {
+      fr: 'Permis de Travail',
+      en: 'Work Permit',
+      ln: 'Mokanda ya Mosala',
+      sw: 'Kibali cha Kazi',
+      pt: 'Autorização de Trabalho',
+      es: 'Permiso de Trabajo',
+    },
+  },
+  {
+    value: 'PERMIS_CONDUIRE',
+    label: {
+      fr: 'Permis de Conduire',
+      en: 'Driver License',
+      ln: 'Permis de Conduire',
+      sw: 'Leseni ya Udereva',
+      pt: 'Carta de Condução',
+      es: 'Licencia de Conducir',
+    },
+  },
+];
 
 export type UpgradeMode = 'expert' | 'seller' | 'company' | 'supplier' | null;
 
@@ -93,6 +155,7 @@ interface ProfileAuthViewProps {
   onOpenConditions?: () => void;
   onOpenSettings?: () => void;
   onDataChanged: () => void;
+  onEmployeeLogin?: (session: EmployeeSessionProfile) => void;
   globalMessage?: { title: string; subtitle: string; enabled: boolean };
 }
 
@@ -115,6 +178,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
   onOpenConditions,
   onOpenSettings,
   onDataChanged,
+  onEmployeeLogin,
   globalMessage,
 }) => {
   const { lang, setLang, enabledLanguages, lightMode, setLightMode, darkMode, setDarkMode, t } = useLanguage();
@@ -161,14 +225,28 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
     firestoreNotice?: string;
   } | null>(null);
 
-  // Connexion : Matricule + Code Secret 4 chiffres (ou fallback Téléphone + Mot de passe)
-  const [loginMethod, setLoginMethod] = useState<'code' | 'password'>('code');
+  // Documents d'identité & Diplôme (Points 10, 11, 12)
+  const [regAddressExact, setRegAddressExact] = useState('');
+  const [regIdDocType, setRegIdDocType] = useState<IdentityDocumentType | ''>('');
+  const [regIdDocPhotoUrl, setRegIdDocPhotoUrl] = useState('');
+  const [regIdScanBusy, setRegIdScanBusy] = useState(false);
+  const [regIdAuthResult, setRegIdAuthResult] = useState<DocumentAuthenticityResult | null>(null);
+  const [regDiplomaDocUrl, setRegDiplomaDocUrl] = useState('');
+  const [regDiplomaFileName, setRegDiplomaFileName] = useState('');
+  const [regDiplomaScanBusy, setRegDiplomaScanBusy] = useState(false);
+  const [regDiplomaAuthResult, setRegDiplomaAuthResult] = useState<DocumentAuthenticityResult | null>(null);
+
+  // Connexion : Matricule + Code Secret 4 chiffres (ou fallback Téléphone + Mot de passe, ou Code d'Accès Employé)
+  const [loginMethod, setLoginMethod] = useState<'code' | 'password' | 'employee'>('code');
   const [loginMatricule, setLoginMatricule] = useState('');
   const [loginSecretCode, setLoginSecretCode] = useState('');
   const [showLoginSecret, setShowLoginSecret] = useState(false);
   const [loginPhone, setLoginPhone] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [empAccessCode, setEmpAccessCode] = useState('');
+  const [empPassword, setEmpPassword] = useState('');
+  const [showEmpPassword, setShowEmpPassword] = useState(false);
 
   // Mot de passe / Code Secret oublié (WhatsApp OTP)
   const [showForgotSecret, setShowForgotSecret] = useState(false);
@@ -194,7 +272,14 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
   const [upProductsSummary, setUpProductsSummary] = useState('');
   const [upCommercialOffer, setUpCommercialOffer] = useState('');
   const [upExactAddress, setUpExactAddress] = useState('');
+  const [upIdDocType, setUpIdDocType] = useState<IdentityDocumentType | ''>('');
   const [upIdCardPhotoUrl, setUpIdCardPhotoUrl] = useState('');
+  const [upIdScanBusy, setUpIdScanBusy] = useState(false);
+  const [upIdAuthResult, setUpIdAuthResult] = useState<DocumentAuthenticityResult | null>(null);
+  const [upDiplomaDocUrl, setUpDiplomaDocUrl] = useState('');
+  const [upDiplomaFileName, setUpDiplomaFileName] = useState('');
+  const [upDiplomaScanBusy, setUpDiplomaScanBusy] = useState(false);
+  const [upDiplomaAuthResult, setUpDiplomaAuthResult] = useState<DocumentAuthenticityResult | null>(null);
   const [upSelfiePhotoUrl, setUpSelfiePhotoUrl] = useState(currentUser?.avatarDataUrl || '');
   const [upExtraRoles, setUpExtraRoles] = useState<string[]>(() => {
     if (!currentUser?.id || typeof localStorage === 'undefined') return ['CLIENT'];
@@ -427,9 +512,49 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
       nextErrs.upQuartier = tx(lang, 'Veuillez indiquer votre quartier.', 'Lakisa quartier na yo.', 'Please indicate your neighborhood.', 'Tafadhali taja mtaa wako.');
       if (!firstId) firstId = 'up-quartier';
     }
+    if (!upExactAddress.trim() || upExactAddress.trim().length < 4) {
+      nextErrs.upExactAddress = tx(
+        lang,
+        'Veuillez saisir votre adresse complète exacte.',
+        'Koma adresse na yo ya solo.',
+        'Please enter your complete residential address.',
+        'Tafadhali weka anwani yako kamili.',
+        'Introduza o seu endereço completo.',
+        'Introduce tu dirección completa.'
+      );
+      if (!firstId) firstId = 'up-exact-address';
+    }
+    if (!upIdDocType) {
+      nextErrs.upIdDocType = tx(
+        lang,
+        "Cochez obligatoirement le type de pièce d'identité (Carte d'Électeur, Passeport, etc.).",
+        'Pona lolenge ya mokanda ya identité.',
+        'Please select one identity document type.',
+        'Chagua aina ya kitambulisho kimoja.',
+        'Selecione o tipo de documento de identidade.',
+        'Selecciona un tipo de documento de identidad.'
+      );
+      if (!firstId) firstId = 'up-id-doc-type';
+    }
     if (!upIdCardPhotoUrl) {
-      nextErrs.upIdCard = 'Pièce d’identité obligatoire avant activation du rôle Vendeur / Expert.';
+      nextErrs.upIdCard = tx(
+        lang,
+        "Photo de la pièce d'identité obligatoire avant activation.",
+        "Fɔtɔ ya mokanda ya identité esengeli liboso ya kopelisa.",
+        'Identity document photo is required before activation.',
+        'Picha ya kitambulisho inahitajika kabla ya kuwasha akaunti.',
+        'Foto do documento de identidade obrigatória antes da ativação.',
+        'Foto del documento de identidad obligatoria antes de activar.'
+      );
       if (!firstId) firstId = 'up-id-card';
+    }
+    if (upIdAuthResult?.verdict === 'DOCUMENT_NON_AUTHENTIQUE') {
+      nextErrs.upIdCard = 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL';
+      if (!firstId) firstId = 'up-id-card';
+    }
+    if (upgradeMode === 'expert' && upDiplomaDocUrl && upDiplomaAuthResult?.verdict === 'DOCUMENT_NON_AUTHENTIQUE') {
+      nextErrs.upDiploma = 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL';
+      if (!firstId) firstId = 'up-diploma';
     }
     if (!upSelfiePhotoUrl && !currentUser.avatarDataUrl) {
       nextErrs.upSelfie = 'Photo officielle obligatoire avant vérification par l’Admin.';
@@ -460,17 +585,23 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
           province: upProvince,
           commune: upCommune,
           quartier: upQuartier,
+          addressExact: upExactAddress.trim(),
           gpsLat: gpsCoords?.lat,
           gpsLng: gpsCoords?.lng,
           profession: upProfession,
           departmentId: upDepartmentId,
           priceCdf: Number.isFinite(parsedCdf) && parsedCdf > 0 ? parsedCdf : undefined,
-          priceLabel: Number.isFinite(parsedCdf) && parsedCdf > 0 ? `${parsedCdf} CDF` : tx(lang, 'Prix à débattre', 'Ntalo ya kosolola', 'Price negotiable', 'Bei ya mazungumzo'),
+          priceLabel: Number.isFinite(parsedCdf) && parsedCdf > 0 ? `${parsedCdf} CDF` : tx(lang, 'Prix à débattre', 'Ntalo ya kosolola', 'Price negotiable', 'Bei ya mazungumzo', 'Preço a combinar', 'Precio a convenir'),
           description: upDescription,
           activities: upActivities,
           servicesList: upServicesList,
           productsSummary: upProductsSummary,
           commercialOffer: upCommercialOffer,
+          idDocType: upIdDocType || 'CARTE_ELECTEUR',
+          idDocPhotoUrl: upIdCardPhotoUrl,
+          documentAuthenticity: upIdAuthResult || undefined,
+          diplomaDocUrl: upgradeMode === 'expert' ? upDiplomaDocUrl || undefined : undefined,
+          diplomaAuthenticity: upgradeMode === 'expert' ? upDiplomaAuthResult || undefined : undefined,
         });
 
         if (res.provider) {
@@ -1264,15 +1395,29 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Là où vous habitez / Adresse exacte *
+                {tx(
+                  lang,
+                  'Adresse complète exacte (Quartier, Avenue, N°) *',
+                  'Adresse mobimba ya solo (Quartier, Balabala, Nimero) *',
+                  'Complete residential address (Neighborhood, Avenue, No.) *',
+                  'Anwani kamili (Mtaa, Barabara, Namba) *',
+                  'Endereço completo exato (Bairro, Avenida, N.º) *',
+                  'Dirección completa exacta (Barrio, Avenida, N.°) *'
+                )}
               </label>
               <input
+                id="up-exact-address"
                 type="text"
+                required
                 value={upExactAddress}
-                onChange={(e) => setUpExactAddress(e.target.value)}
+                onChange={(e) => {
+                  setUpExactAddress(e.target.value);
+                  if (fieldErrors.upExactAddress) setFieldErrors((prev) => ({ ...prev, upExactAddress: '' }));
+                }}
                 placeholder="Ex: Avenue Kasa-Vubu n°24, Réf. Rond-Point..."
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                className={fieldErrorClass(Boolean(fieldErrors.upExactAddress), 'w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm')}
               />
+              <FieldErrorText message={fieldErrors.upExactAddress} />
             </div>
 
             {/* RÔLES MULTIPLES COCHABLES SUR CE MÊME COMPTE */}
@@ -1304,67 +1449,228 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
               </div>
             </div>
 
-            {/* DOCUMENTS OBLIGATOIRES AVANT ACTIVATION ADMIN */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-2xl bg-amber-50/70 border border-amber-300">
-              <div id="up-id-card">
-                <label className="block text-xs font-extrabold text-[#0A2A5E] mb-1">
-                  Pièce d’identité (Carte d’électeur / Passeport) *
-                </label>
-                <label className="w-full h-11 rounded-xl border border-dashed border-[#0A2A5E] bg-white px-3 flex items-center justify-center gap-2 cursor-pointer text-xs font-bold text-[#0A2A5E]">
-                  <Camera className="w-4 h-4 text-[#00C2A8]" />
-                  <span>{upIdCardPhotoUrl ? 'Pièce d’identité chargée ✓' : 'Importer la pièce d’identité'}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={async (ev) => {
-                      const file = ev.target.files?.[0];
-                      if (!file) return;
-                      try {
-                        const url = await compressImageFile(file, 900, 0.78);
-                        setUpIdCardPhotoUrl(url);
-                        setFieldErrors((prev) => ({ ...prev, upIdCard: '' }));
-                      } catch {
-                        setErrorMsg('Impossible de lire la pièce d’identité.');
-                      }
-                    }}
-                  />
-                </label>
-                {upIdCardPhotoUrl && (
-                  <img src={upIdCardPhotoUrl} alt="Pièce d'identité" className="mt-2 h-16 w-24 object-cover rounded-lg border border-slate-200" />
-                )}
-                <FieldErrorText message={fieldErrors.upIdCard} />
+            {/* DOCUMENTS OBLIGATOIRES + SCAN ANTI-IA AVANT ACTIVATION ADMIN */}
+            <div className="space-y-4 p-4 rounded-2xl bg-amber-50/70 border border-amber-300">
+              <div id="up-id-doc-type" className="space-y-2">
+                <p className="text-xs font-extrabold text-[#0A2A5E]">
+                  {tx(
+                    lang,
+                    "Type de document d'identité officiel (cochez 1 choix obligatoire) *",
+                    'Lolenge ya mokanda ya identité (pona 1 esengeli) *',
+                    'Official Identity Document Type (select 1 required) *',
+                    'Aina ya kitambulisho rasmi (chagua 1 lazima) *',
+                    'Tipo de documento de identidade oficial (marque 1 obrigatório) *',
+                    'Tipo de documento de identidad oficial (marca 1 obligatorio) *'
+                  )}
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {ID_DOCUMENT_OPTIONS.map((opt) => {
+                    const checked = upIdDocType === opt.value;
+                    return (
+                      <label
+                        key={opt.value}
+                        className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                          checked
+                            ? 'bg-[#071A3E] text-[#FFC107] border-[#071A3E]'
+                            : 'bg-white text-slate-700 border-slate-300 hover:border-[#00C2A8]'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(ev) => {
+                            setUpIdDocType(ev.target.checked ? opt.value : '');
+                            if (fieldErrors.upIdDocType) setFieldErrors((prev) => ({ ...prev, upIdDocType: '' }));
+                          }}
+                          className="accent-[#00C2A8] w-4 h-4 shrink-0"
+                        />
+                        <span>{opt.label[lang] || opt.label.fr}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <FieldErrorText message={fieldErrors.upIdDocType} />
               </div>
 
-              <div id="up-selfie">
-                <label className="block text-xs font-extrabold text-[#0A2A5E] mb-1">
-                  Photo personnelle / Boutique *
-                </label>
-                <label className="w-full h-11 rounded-xl border border-dashed border-[#0A2A5E] bg-white px-3 flex items-center justify-center gap-2 cursor-pointer text-xs font-bold text-[#0A2A5E]">
-                  <Camera className="w-4 h-4 text-[#00C2A8]" />
-                  <span>{upSelfiePhotoUrl ? 'Photo chargée ✓' : 'Importer votre photo'}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={async (ev) => {
-                      const file = ev.target.files?.[0];
-                      if (!file) return;
-                      try {
-                        const url = await compressImageFile(file, 720, 0.75);
-                        setUpSelfiePhotoUrl(url);
-                        setFieldErrors((prev) => ({ ...prev, upSelfie: '' }));
-                      } catch {
-                        setErrorMsg('Impossible de lire votre photo.');
-                      }
-                    }}
-                  />
-                </label>
-                {upSelfiePhotoUrl && (
-                  <img src={upSelfiePhotoUrl} alt="Photo" className="mt-2 h-16 w-16 object-cover rounded-lg border border-slate-200" />
-                )}
-                <FieldErrorText message={fieldErrors.upSelfie} />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div id="up-id-card">
+                  <label className="block text-xs font-extrabold text-[#0A2A5E] mb-1">
+                    {tx(
+                      lang,
+                      "Photo originale du document d'identité *",
+                      'Fɔtɔ ya solo ya mokanda ya identité *',
+                      'Original photo of identity document *',
+                      'Picha halisi ya kitambulisho *',
+                      'Foto original do documento de identidade *',
+                      'Foto original del documento de identidad *'
+                    )}
+                  </label>
+                  <label className="w-full h-11 rounded-xl border border-dashed border-[#0A2A5E] bg-white px-3 flex items-center justify-center gap-2 cursor-pointer text-xs font-bold text-[#0A2A5E]">
+                    <Camera className="w-4 h-4 text-[#00C2A8]" />
+                    <span>
+                      {upIdScanBusy
+                        ? 'Analyse Anti-IA...'
+                        : upIdCardPhotoUrl
+                          ? 'Document chargé ✓'
+                          : 'Importer / Prendre photo'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (ev) => {
+                        const file = ev.target.files?.[0];
+                        if (!file) return;
+                        setUpIdScanBusy(true);
+                        try {
+                          const url = await compressImageFile(file, 1080, 0.82);
+                          setUpIdCardPhotoUrl(url);
+                          const authRes = await verifyDocumentAuthenticity(url, 'IDENTITY', file.name);
+                          setUpIdAuthResult(authRes);
+                          if (authRes.verdict === 'DOCUMENT_NON_AUTHENTIQUE') {
+                            setFieldErrors((prev) => ({
+                              ...prev,
+                              upIdCard: 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL',
+                            }));
+                          } else {
+                            setFieldErrors((prev) => ({ ...prev, upIdCard: '' }));
+                          }
+                        } catch {
+                          setErrorMsg('Impossible de lire la pièce d’identité.');
+                        } finally {
+                          setUpIdScanBusy(false);
+                          ev.target.value = '';
+                        }
+                      }}
+                    />
+                  </label>
+                  {upIdCardPhotoUrl && (
+                    <div className="mt-2 flex items-center gap-2">
+                      <img src={upIdCardPhotoUrl} alt="Pièce d'identité" className="h-14 w-20 object-cover rounded-lg border border-slate-200" />
+                      {upIdAuthResult && (
+                        <span
+                          className={`px-2.5 py-1 rounded-lg text-[10.5px] font-black leading-tight ${
+                            upIdAuthResult.verdict === 'DOCUMENT_AUTHENTIQUE'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : upIdAuthResult.verdict === 'DOCUMENT_NON_AUTHENTIQUE'
+                                ? 'bg-red-100 text-red-700'
+                                : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {upIdAuthResult.verdict === 'DOCUMENT_NON_AUTHENTIQUE'
+                            ? 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL'
+                            : upIdAuthResult.verdict === 'DOCUMENT_AUTHENTIQUE'
+                              ? `✓ DOCUMENT AUTHENTIQUE (${upIdAuthResult.confidence}%)`
+                              : `EN ATTENTE VÉRIFICATION MANUELLE (${upIdAuthResult.confidence}%)`}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  <FieldErrorText message={fieldErrors.upIdCard} />
+                </div>
+
+                <div id="up-selfie">
+                  <label className="block text-xs font-extrabold text-[#0A2A5E] mb-1">
+                    {tx(lang, 'Photo personnelle / Boutique *', 'Fɔtɔ na yo / Butiki *', 'Personal / Shop Photo *', 'Picha yako / Duka *', 'Foto pessoal / Loja *', 'Foto personal / Tienda *')}
+                  </label>
+                  <label className="w-full h-11 rounded-xl border border-dashed border-[#0A2A5E] bg-white px-3 flex items-center justify-center gap-2 cursor-pointer text-xs font-bold text-[#0A2A5E]">
+                    <Camera className="w-4 h-4 text-[#00C2A8]" />
+                    <span>{upSelfiePhotoUrl ? 'Photo chargée ✓' : 'Importer votre photo'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (ev) => {
+                        const file = ev.target.files?.[0];
+                        if (!file) return;
+                        try {
+                          const url = await compressImageFile(file, 720, 0.75);
+                          setUpSelfiePhotoUrl(url);
+                          setFieldErrors((prev) => ({ ...prev, upSelfie: '' }));
+                        } catch {
+                          setErrorMsg('Impossible de lire votre photo.');
+                        }
+                      }}
+                    />
+                  </label>
+                  {upSelfiePhotoUrl && (
+                    <img src={upSelfiePhotoUrl} alt="Photo" className="mt-2 h-14 w-14 object-cover rounded-lg border border-slate-200" />
+                  )}
+                  <FieldErrorText message={fieldErrors.upSelfie} />
+                </div>
               </div>
+
+              {upgradeMode === 'expert' && (
+                <div id="up-diploma" className="p-3 rounded-xl bg-white border border-sky-200 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-extrabold text-[#0A2A5E]">
+                      {tx(
+                        lang,
+                        "Diplôme / Attestation / Certificat d'expérience (Facultatif — active le badge [✓ VÉRIFIÉ])",
+                        'Diplôme / Certificat ya mosala (Soki olingi — epesaka badge [✓ VÉRIFIÉ])',
+                        'Diploma / Experience Certificate (Optional — unlocks [✓ VÉRIFIÉ] badge)',
+                        'Shahada / Cheti cha uzoefu (Hiari — huwasha beji [✓ VÉRIFIÉ])',
+                        'Diploma / Certificado (Opcional — ativa selo [✓ VÉRIFIÉ])',
+                        'Diploma / Certificado (Opcional — activa insignia [✓ VÉRIFIÉ])'
+                      )}
+                    </label>
+                    {upDiplomaDocUrl && upDiplomaAuthResult?.verdict !== 'DOCUMENT_NON_AUTHENTIQUE' && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-100 text-sky-800 text-[11px] font-black">
+                        [✓ VÉRIFIÉ]
+                      </span>
+                    )}
+                  </div>
+                  <label className="w-full h-10 rounded-xl border border-dashed border-sky-400 bg-sky-50/40 px-3 flex items-center justify-center gap-2 cursor-pointer text-xs font-bold text-[#0A2A5E]">
+                    <FileText className="w-4 h-4 text-sky-600" />
+                    <span>
+                      {upDiplomaScanBusy
+                        ? 'Vérification du diplôme...'
+                        : upDiplomaFileName || 'Importer diplôme ou attestation (Photo / PDF)'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*,.pdf"
+                      className="hidden"
+                      onChange={async (ev) => {
+                        const file = ev.target.files?.[0];
+                        if (!file) return;
+                        setUpDiplomaScanBusy(true);
+                        setUpDiplomaFileName(file.name);
+                        try {
+                          let url = '';
+                          if (file.type.startsWith('image/')) {
+                            url = await compressImageFile(file, 1080, 0.82);
+                          } else {
+                            url = await new Promise<string>((resolve, reject) => {
+                              const reader = new FileReader();
+                              reader.onload = () => resolve(String(reader.result || ''));
+                              reader.onerror = () => reject(new Error('read error'));
+                              reader.readAsDataURL(file);
+                            });
+                          }
+                          setUpDiplomaDocUrl(url);
+                          const resAuth = await verifyDocumentAuthenticity(url, 'DIPLOMA', file.name);
+                          setUpDiplomaAuthResult(resAuth);
+                          if (resAuth.verdict === 'DOCUMENT_NON_AUTHENTIQUE') {
+                            setFieldErrors((prev) => ({
+                              ...prev,
+                              upDiploma: 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL',
+                            }));
+                          } else {
+                            setFieldErrors((prev) => ({ ...prev, upDiploma: '' }));
+                          }
+                        } catch {
+                          setErrorMsg('Impossible de lire le certificat.');
+                        } finally {
+                          setUpDiplomaScanBusy(false);
+                          ev.target.value = '';
+                        }
+                      }}
+                    />
+                  </label>
+                  <FieldErrorText message={fieldErrors.upDiploma} />
+                </div>
+              )}
             </div>
 
             <div>
@@ -1461,12 +1767,58 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
           if (!firstId) firstId = 'reg-email';
         }
       }
-      if (
-        (accountType === 'EXPERT' || accountType === 'VENDEUR' || accountType === 'FOURNISSEUR' || accountType === 'ENTREPRISE') &&
-        !regProfession.trim()
-      ) {
+      const isProSignup =
+        accountType === 'EXPERT' ||
+        accountType === 'VENDEUR' ||
+        accountType === 'FOURNISSEUR' ||
+        accountType === 'ENTREPRISE';
+      if (isProSignup && !regProfession.trim()) {
         nextErrs.regProfession = tx(lang, 'Veuillez renseigner votre métier ou domaine d’activité.', 'Lakisa mosala to makambo osalaka.', 'Please specify your trade or business field.', 'Tafadhali taja kazi au sekta yako.');
         if (!firstId) firstId = 'reg-profession';
+      }
+      if (isProSignup && !regAddressExact.trim() && !avenue.trim() && !quartier.trim()) {
+        nextErrs.regAddressExact = tx(
+          lang,
+          'Adresse complète obligatoire pour les comptes Expert, Vendeur, Fournisseur et Entreprise.',
+          'Adresse mobimba esengeli mpo na Expert, Vendeur, Fournisseur mpe Entreprise.',
+          'Complete address is required for Expert, Seller, Supplier and Company accounts.',
+          'Anwani kamili inahitajika kwa Mtaalamu, Muuzaji, Msambazaji na Kampuni.',
+          'Endereço completo obrigatório para Especialista, Vendedor, Fornecedor e Empresa.',
+          'Dirección completa obligatoria para Experto, Vendedor, Proveedor y Empresa.'
+        );
+        if (!firstId) firstId = 'reg-address-exact';
+      }
+      if (isProSignup && !regIdDocType) {
+        nextErrs.regIdDocType = tx(
+          lang,
+          "Cochez obligatoirement 1 type de pièce d'identité.",
+          'Pona lolenge 1 ya mokanda ya identité.',
+          'Select 1 identity document type.',
+          'Chagua aina 1 ya kitambulisho.',
+          'Marque 1 tipo de documento de identidade.',
+          'Marca 1 tipo de documento de identidad.'
+        );
+        if (!firstId) firstId = 'reg-id-doc-type';
+      }
+      if (isProSignup && !regIdDocPhotoUrl) {
+        nextErrs.regIdDocPhoto = tx(
+          lang,
+          "Photo obligatoire de votre pièce d'identité.",
+          "Fɔtɔ ya mokanda ya identité esengeli.",
+          'Photo of your identity document is required.',
+          'Picha ya kitambulisho chako inahitajika.',
+          'Foto do seu documento de identidade obrigatória.',
+          'Foto de tu documento de identidad obligatoria.'
+        );
+        if (!firstId) firstId = 'reg-id-doc-photo';
+      }
+      if (isProSignup && regIdAuthResult?.verdict === 'DOCUMENT_NON_AUTHENTIQUE') {
+        nextErrs.regIdDocPhoto = 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL';
+        if (!firstId) firstId = 'reg-id-doc-photo';
+      }
+      if (accountType === 'EXPERT' && regDiplomaDocUrl && regDiplomaAuthResult?.verdict === 'DOCUMENT_NON_AUTHENTIQUE') {
+        nextErrs.regDiplomaDoc = 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL';
+        if (!firstId) firstId = 'reg-diploma-doc';
       }
       if (accountType === 'ENTREPRISE' && regCompanyCategory === 'VENTE' && !regCompanyPrice.trim()) {
         nextErrs.regCompanyPrice = tx(lang, 'Pour une entreprise en catégorie Vente (Produits), le prix est obligatoire.', 'Mpo na entreprise ya botekisi biloko, talo esengeli.', 'For a Sales (Products) company, price is required.', 'Kwa kampuni ya Mauzo (Bidhaa), bei inahitajika.');
@@ -1490,6 +1842,8 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
       await runLocked('auth-submit', async () => {
         setLoading(true);
         try {
+          const resolvedAddressExact =
+            regAddressExact.trim() || [quartier.trim(), avenue.trim(), parcelNumber.trim()].filter(Boolean).join(', ');
           const res = await registerUserWithWhatsappThenFirestore({
             accountType,
             name: name.trim(),
@@ -1501,6 +1855,12 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             quartier: quartier.trim() || undefined,
             avenue: avenue.trim() || undefined,
             parcelNumber: parcelNumber.trim() || undefined,
+            addressExact: resolvedAddressExact || undefined,
+            idDocType: isProSignup && regIdDocType ? regIdDocType : undefined,
+            idDocPhotoUrl: isProSignup ? regIdDocPhotoUrl : undefined,
+            authenticity: isProSignup && regIdAuthResult ? regIdAuthResult : undefined,
+            diplomaDocUrl: accountType === 'EXPERT' && regDiplomaDocUrl ? regDiplomaDocUrl : undefined,
+            diplomaAuthenticity: accountType === 'EXPERT' && regDiplomaAuthResult ? regDiplomaAuthResult : undefined,
             avatarDataUrl: avatarDataUrl || undefined,
             secretCode: secretCode.trim(),
             otpVerified: false,
@@ -1638,6 +1998,59 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
     }
 
     if (mode === 'login') {
+      if (loginMethod === 'employee') {
+        const nextErrs: Record<string, string> = {};
+        let firstId = '';
+        if (!empAccessCode.trim()) {
+          nextErrs.empAccessCode = tx(
+            lang,
+            "Entrez votre Code d'Accès employé (ex: NAYO-LUB-001).",
+            'Koma Code ya Accès na yo (ndakisa: NAYO-LUB-001).',
+            'Enter your employee Access Code (e.g. NAYO-LUB-001).',
+            'Weka Msimbo wako wa Kazi (mf. NAYO-LUB-001).',
+            'Introduza o seu Código de Acesso de colaborador (ex: NAYO-LUB-001).',
+            'Introduce tu Código de Acceso de empleado (ej: NAYO-LUB-001).'
+          );
+          firstId = 'login-emp-code';
+        }
+        if (!empPassword.trim()) {
+          nextErrs.empPassword = tx(
+            lang,
+            'Entrez votre mot de passe employé.',
+            'Koma mot de passe na yo.',
+            'Enter your employee password.',
+            'Weka nenosiri lako la kazi.',
+            'Introduza a sua palavra-passe de colaborador.',
+            'Introduce tu contraseña de empleado.'
+          );
+          if (!firstId) firstId = 'login-emp-password';
+        }
+        if (firstId) {
+          setFieldErrors(nextErrs);
+          setErrorMsg(Object.values(nextErrs)[0]);
+          focusAndShakeField(firstId);
+          return;
+        }
+        setFieldErrors({});
+        await runLocked('auth-submit', async () => {
+          setLoading(true);
+          try {
+            const res = await api.employeeLogin(empAccessCode.trim().toUpperCase(), empPassword);
+            saveEmployeeSession(res.token, res.session);
+            onEmployeeLogin?.(res.session);
+          } catch (err) {
+            setErrorMsg(
+              err instanceof Error
+                ? err.message
+                : tx(lang, "Code d'accès ou mot de passe employé invalide.", 'Code to mot de passe ya mosali ezali malamu te.', 'Invalid employee access code or password.', 'Msimbo au nenosiri la mfanyakazi si sahihi.')
+            );
+          } finally {
+            setLoading(false);
+          }
+        });
+        return;
+      }
+
       const nextErrs: Record<string, string> = {};
       let firstId = '';
       if (loginMethod === 'code' || loginMethod === 'password') {
@@ -2382,6 +2795,224 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                           : tx(lang, 'Partager ma position GPS', 'Kabola esika nazali (GPS)', 'Share GPS location', 'Shiriki mahali pa GPS')}
                       </button>
                     </div>
+
+                    {/* DOCUMENT D'IDENTITÉ + ADRESSE OBLIGATOIRES + SCAN ANTI-IA (POINTS 10, 11, 12) */}
+                    <div className="p-3.5 rounded-2xl bg-amber-50/80 border border-amber-300 space-y-3 mt-2">
+                      <div>
+                        <label className="block text-xs font-extrabold text-[#0A2A5E] mb-1">
+                          {tx(
+                            lang,
+                            'Adresse complète exacte (Quartier, Avenue, N°) *',
+                            'Adresse mobimba ya solo (Quartier, Balabala, N°) *',
+                            'Complete residential address (Neighborhood, Street, No.) *',
+                            'Anwani kamili (Mtaa, Barabara, Namba) *',
+                            'Endereço completo exato (Bairro, Avenida, N.º) *',
+                            'Dirección completa exacta (Barrio, Avenida, N.°) *'
+                          )}
+                        </label>
+                        <input
+                          id="reg-address-exact"
+                          type="text"
+                          value={regAddressExact}
+                          onChange={(e) => {
+                            setRegAddressExact(e.target.value);
+                            if (fieldErrors.regAddressExact) setFieldErrors((prev) => ({ ...prev, regAddressExact: '' }));
+                          }}
+                          placeholder="Ex. Q/Matonge, Av. Kasa-Vubu N°24"
+                          className={fieldErrorClass(Boolean(fieldErrors.regAddressExact), 'w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm')}
+                        />
+                        <FieldErrorText message={fieldErrors.regAddressExact} />
+                      </div>
+
+                      <div id="reg-id-doc-type" className="space-y-1.5">
+                        <p className="text-xs font-extrabold text-[#0A2A5E]">
+                          {tx(
+                            lang,
+                            "Type de pièce d'identité (cochez 1 choix obligatoire) *",
+                            'Lolenge ya mokanda ya identité (pona 1 esengeli) *',
+                            'Identity Document Type (check 1 required) *',
+                            'Aina ya kitambulisho (chagua 1 lazima) *',
+                            'Tipo de documento de identidade (marque 1 obrigatório) *',
+                            'Tipo de documento de identidad (marca 1 obligatorio) *'
+                          )}
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          {ID_DOCUMENT_OPTIONS.map((opt) => {
+                            const checked = regIdDocType === opt.value;
+                            return (
+                              <label
+                                key={opt.value}
+                                className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                                  checked
+                                    ? 'bg-[#071A3E] text-[#FFC107] border-[#071A3E]'
+                                    : 'bg-white text-slate-700 border-slate-300'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(ev) => {
+                                    setRegIdDocType(ev.target.checked ? opt.value : '');
+                                    if (fieldErrors.regIdDocType) setFieldErrors((prev) => ({ ...prev, regIdDocType: '' }));
+                                  }}
+                                  className="accent-[#00C2A8] w-4 h-4 shrink-0"
+                                />
+                                <span>{opt.label[lang] || opt.label.fr}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                        <FieldErrorText message={fieldErrors.regIdDocType} />
+                      </div>
+
+                      <div id="reg-id-doc-photo" className="space-y-1.5">
+                        <label className="block text-xs font-extrabold text-[#0A2A5E]">
+                          {tx(
+                            lang,
+                            "Photo réelle du document d'identité original *",
+                            'Fɔtɔ ya solo ya mokanda ya identité *',
+                            'Real photo of original identity document *',
+                            'Picha halisi ya kitambulisho chako *',
+                            'Foto real do documento de identidade original *',
+                            'Foto real del documento de identidad original *'
+                          )}
+                        </label>
+                        <label className="w-full h-11 rounded-xl border border-dashed border-[#0A2A5E] bg-white px-3 flex items-center justify-center gap-2 cursor-pointer text-xs font-bold text-[#0A2A5E]">
+                          <Camera className="w-4 h-4 text-[#00C2A8]" />
+                          <span>
+                            {regIdScanBusy
+                              ? 'Vérification Anti-IA en cours...'
+                              : regIdDocPhotoUrl
+                                ? 'Document importé ✓'
+                                : "Prendre / Importer photo de la pièce d'identité"}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={async (ev) => {
+                              const file = ev.target.files?.[0];
+                              if (!file) return;
+                              setRegIdScanBusy(true);
+                              try {
+                                const url = await compressImageFile(file, 1080, 0.82);
+                                setRegIdDocPhotoUrl(url);
+                                const resAuth = await verifyDocumentAuthenticity(url, 'IDENTITY', file.name);
+                                setRegIdAuthResult(resAuth);
+                                if (resAuth.verdict === 'DOCUMENT_NON_AUTHENTIQUE') {
+                                  setFieldErrors((prev) => ({
+                                    ...prev,
+                                    regIdDocPhoto: 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL',
+                                  }));
+                                } else {
+                                  setFieldErrors((prev) => ({ ...prev, regIdDocPhoto: '' }));
+                                }
+                              } catch {
+                                setErrorMsg("Impossible de lire la photo du document d'identité.");
+                              } finally {
+                                setRegIdScanBusy(false);
+                                ev.target.value = '';
+                              }
+                            }}
+                          />
+                        </label>
+                        {regIdDocPhotoUrl && (
+                          <div className="flex items-center gap-2 pt-1">
+                            <img src={regIdDocPhotoUrl} alt="Pièce ID" className="h-14 w-20 object-cover rounded-lg border border-slate-200" />
+                            {regIdAuthResult && (
+                              <span
+                                className={`px-2.5 py-1 rounded-lg text-[10.5px] font-black leading-tight ${
+                                  regIdAuthResult.verdict === 'DOCUMENT_AUTHENTIQUE'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : regIdAuthResult.verdict === 'DOCUMENT_NON_AUTHENTIQUE'
+                                      ? 'bg-red-100 text-red-700'
+                                      : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
+                                {regIdAuthResult.verdict === 'DOCUMENT_NON_AUTHENTIQUE'
+                                  ? 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL'
+                                  : regIdAuthResult.verdict === 'DOCUMENT_AUTHENTIQUE'
+                                    ? `✓ DOCUMENT AUTHENTIQUE (${regIdAuthResult.confidence}%)`
+                                    : `EN ATTENTE VÉRIFICATION MANUELLE (${regIdAuthResult.confidence}%)`}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        <FieldErrorText message={fieldErrors.regIdDocPhoto} />
+                      </div>
+
+                      {accountType === 'EXPERT' && (
+                        <div id="reg-diploma-doc" className="p-3 rounded-xl bg-white border border-sky-200 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="text-xs font-extrabold text-[#0A2A5E]">
+                              {tx(
+                                lang,
+                                'Diplôme / Attestation / Certificat (Facultatif — active [✓ VÉRIFIÉ])',
+                                'Diplôme / Certificat (Soki olingi — epesaka [✓ VÉRIFIÉ])',
+                                'Diploma / Certificate (Optional — unlocks [✓ VÉRIFIÉ] badge)',
+                                'Shahada / Cheti (Hiari — huwasha [✓ VÉRIFIÉ])',
+                                'Diploma / Certificado (Opcional — ativa [✓ VÉRIFIÉ])',
+                                'Diploma / Certificado (Opcional — activa [✓ VÉRIFIÉ])'
+                              )}
+                            </label>
+                            {regDiplomaDocUrl && regDiplomaAuthResult?.verdict !== 'DOCUMENT_NON_AUTHENTIQUE' && (
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-sky-100 text-sky-800 text-[11px] font-black">
+                                [✓ VÉRIFIÉ]
+                              </span>
+                            )}
+                          </div>
+                          <label className="w-full h-10 rounded-xl border border-dashed border-sky-400 bg-sky-50/40 px-3 flex items-center justify-center gap-2 cursor-pointer text-xs font-bold text-[#0A2A5E]">
+                            <FileText className="w-4 h-4 text-sky-600" />
+                            <span>
+                              {regDiplomaScanBusy
+                                ? 'Analyse du certificat...'
+                                : regDiplomaFileName || 'Importer diplôme ou certificat (Optionnel)'}
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/*,.pdf"
+                              className="hidden"
+                              onChange={async (ev) => {
+                                const file = ev.target.files?.[0];
+                                if (!file) return;
+                                setRegDiplomaScanBusy(true);
+                                setRegDiplomaFileName(file.name);
+                                try {
+                                  let url = '';
+                                  if (file.type.startsWith('image/')) {
+                                    url = await compressImageFile(file, 1080, 0.82);
+                                  } else {
+                                    url = await new Promise<string>((resolve, reject) => {
+                                      const r = new FileReader();
+                                      r.onload = () => resolve(String(r.result || ''));
+                                      r.onerror = () => reject(new Error('read error'));
+                                      r.readAsDataURL(file);
+                                    });
+                                  }
+                                  setRegDiplomaDocUrl(url);
+                                  const resAuth = await verifyDocumentAuthenticity(url, 'DIPLOMA', file.name);
+                                  setRegDiplomaAuthResult(resAuth);
+                                  if (resAuth.verdict === 'DOCUMENT_NON_AUTHENTIQUE') {
+                                    setFieldErrors((prev) => ({
+                                      ...prev,
+                                      regDiplomaDoc: 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL',
+                                    }));
+                                  } else {
+                                    setFieldErrors((prev) => ({ ...prev, regDiplomaDoc: '' }));
+                                  }
+                                } catch {
+                                  setErrorMsg('Impossible de lire le certificat.');
+                                } finally {
+                                  setRegDiplomaScanBusy(false);
+                                  ev.target.value = '';
+                                }
+                              }}
+                            />
+                          </label>
+                          <FieldErrorText message={fieldErrors.regDiplomaDoc} />
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -2469,28 +3100,108 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
 
             {mode === 'login' && (
               <>
-                <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 text-xs font-bold">
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 text-[11px] sm:text-xs font-bold">
                   <button
                     type="button"
-                    onClick={() => setLoginMethod('code')}
-                    className={`py-2 rounded-lg transition-colors ${
+                    onClick={() => {
+                      setLoginMethod('code');
+                      setErrorMsg(null);
+                    }}
+                    className={`py-2 px-1 rounded-lg transition-colors truncate ${
                       loginMethod === 'code' ? 'bg-white text-[#071A3E] shadow-sm' : 'text-slate-600'
                     }`}
                   >
-                    {tx(lang, 'Matricule + Code Secret', 'Matricule + Code ya sekele', 'ID + Secret Code', 'Nambari + Neno la siri')}
+                    {tx(lang, 'Matricule + Code', 'Matricule + Code', 'ID + Code', 'Nambari + Siri', 'ID + Código', 'ID + Código')}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setLoginMethod('password')}
-                    className={`py-2 rounded-lg transition-colors ${
+                    onClick={() => {
+                      setLoginMethod('password');
+                      setErrorMsg(null);
+                    }}
+                    className={`py-2 px-1 rounded-lg transition-colors truncate ${
                       loginMethod === 'password' ? 'bg-white text-[#071A3E] shadow-sm' : 'text-slate-600'
                     }`}
                   >
-                    {tx(lang, 'Téléphone + Code Secret (4 chiffres)', 'Telefone + Code Secret (ba chiffres 4)', 'Phone + 4-digit Secret Code', 'Simu + Nambari ya Siri (tarakimu 4)')}
+                    {tx(lang, 'Téléphone + 4 chiffres', 'Telefone + 4 chiffres', 'Phone + 4 digits', 'Simu + Tarakimu 4', 'Tel + 4 dígitos', 'Tel + 4 dígitos')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLoginMethod('employee');
+                      setErrorMsg(null);
+                    }}
+                    className={`py-2 px-1 rounded-lg transition-colors truncate ${
+                      loginMethod === 'employee'
+                        ? 'bg-[#071A3E] text-[#FFC107] shadow-sm'
+                        : 'text-[#071A3E] hover:bg-white/70'
+                    }`}
+                  >
+                    {tx(lang, "Code d'Accès Employé", 'Code ya Mosali', 'Staff Access Code', 'Msimbo wa Kazi', 'Código de Colaborador', 'Código de Empleado')}
                   </button>
                 </div>
 
-                {loginMethod === 'code' ? (
+                {loginMethod === 'employee' ? (
+                  <>
+                    <div className="p-3 rounded-xl bg-[#071A3E]/5 border border-[#071A3E]/15 text-[11px] font-semibold text-[#071A3E]">
+                      {tx(
+                        lang,
+                        "Espace Personnel NAYOPRO · Saisissez le Code d'Accès et le mot de passe attribués par le Patron.",
+                        "Esika ya Basali NAYOPRO · Koma Code ya Accès mpe mot de passe oyo Patron apesi yo.",
+                        'NAYOPRO Staff Space · Enter the Access Code and password issued by the Boss.',
+                        'Nafasi ya Wafanyakazi NAYOPRO · Weka Msimbo wa Kazi na nenosiri ulilopewa na Bosi.',
+                        'Espaço de Colaborador NAYOPRO · Introduza o Código de Acesso e a palavra-passe atribuídos pelo Patrão.',
+                        'Espacio de Empleado NAYOPRO · Introduce el Código de Acceso y contraseña asignados por el Patrón.'
+                      )}
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {tx(lang, "Code d'Accès Employé *", 'Code ya Accès Employé *', 'Employee Access Code *', 'Msimbo wa Kazi *', 'Código de Acesso de Colaborador *', 'Código de Acceso de Empleado *')}
+                      </label>
+                      <input
+                        id="login-emp-code"
+                        type="text"
+                        required
+                        value={empAccessCode}
+                        onChange={(e) => {
+                          setEmpAccessCode(e.target.value.toUpperCase());
+                          if (fieldErrors.empAccessCode) setFieldErrors((prev) => ({ ...prev, empAccessCode: '' }));
+                        }}
+                        placeholder="Ex. NAYO-LUB-001"
+                        className={fieldErrorClass(Boolean(fieldErrors.empAccessCode), 'w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono-num uppercase')}
+                      />
+                      <FieldErrorText message={fieldErrors.empAccessCode} />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {tx(lang, 'Mot de passe employé *', 'Mot de passe ya mosali *', 'Employee password *', 'Nenosiri la mfanyakazi *', 'Palavra-passe de colaborador *', 'Contraseña de empleado *')}
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="login-emp-password"
+                          type={showEmpPassword ? 'text' : 'password'}
+                          required
+                          value={empPassword}
+                          onChange={(e) => {
+                            setEmpPassword(e.target.value);
+                            if (fieldErrors.empPassword) setFieldErrors((prev) => ({ ...prev, empPassword: '' }));
+                          }}
+                          placeholder="••••••••"
+                          className={fieldErrorClass(Boolean(fieldErrors.empPassword), 'w-full rounded-xl border border-slate-300 pl-3.5 pr-11 py-2.5 text-sm')}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowEmpPassword((v) => !v)}
+                          aria-label={showEmpPassword ? tx(lang, 'Masquer', 'Bomba', 'Hide', 'Ficha') : tx(lang, 'Voir', 'Tala', 'Show', 'Onyesha')}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-500"
+                        >
+                          {showEmpPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+                      <FieldErrorText message={fieldErrors.empPassword} />
+                    </div>
+                  </>
+                ) : loginMethod === 'code' ? (
                   <>
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -2601,7 +3312,11 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                 >
                   <BusyLabel
                     busy={loading || isLocked('auth-submit')}
-                    label={tx(lang, 'ENTRER DANS NAYOPRO', 'KOTA NA NAYOPRO', 'SIGN IN TO NAYOPRO', 'INGIA NAYOPRO')}
+                    label={
+                      loginMethod === 'employee'
+                        ? tx(lang, 'OUVRIR MON ESPACE EMPLOYÉ', 'FUNGOLA ESIKA YA MOSALI', 'OPEN MY STAFF WORKSPACE', 'FUNGUA KAZI YANGU', 'ABRIR ESPAÇO DE COLABORADOR', 'ABRIR ESPACIO DE EMPLEADO')
+                        : tx(lang, 'ENTRER DANS NAYOPRO', 'KOTA NA NAYOPRO', 'SIGN IN TO NAYOPRO', 'INGIA NAYOPRO')
+                    }
                     loadingText={tx(lang, 'Connexion...', 'Ezali kokota...', 'Signing in...', 'Inaingia...')}
                   />
                 </button>

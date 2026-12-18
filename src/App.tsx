@@ -29,6 +29,7 @@ import { AdminBottomBar, BottomNav, Footer, TopBar, type MainTab } from './compo
 import { OrdersView } from './components/OrdersView.tsx';
 import { ProblemPhotoModal } from './components/ProblemPhotoModal.tsx';
 import { ProfileAuthView, type UpgradeMode } from './components/ProfileAuthView.tsx';
+import { EmployeeWorkspaceView } from './components/EmployeeWorkspaceView.tsx';
 import { ProviderCompanyDashboard } from './components/ProviderCompanyDashboard.tsx';
 import { QuoteFlowModal } from './components/QuoteFlowModal.tsx';
 import { SosModal } from './components/SosModal.tsx';
@@ -53,13 +54,17 @@ import {
   ADMIN_SESSION_TTL_MS,
   api,
   clearSavedAdminSession,
+  clearSavedEmployeeSession,
   getAuthToken,
   getSavedAdminSession,
+  getSavedEmployeeSession,
   refreshSavedAdminSessionToken,
   saveAdminSession,
   setAuthToken,
+  setEmployeeAuthToken,
 } from './lib/api.ts';
-import { firebaseAuth, isFirebaseAdminSignedIn, signOutFirebaseAdmin } from './lib/firebase.ts';
+import { firebaseAuth, isFirebaseAdminSignedIn, signOutFirebaseAdmin, testConnection } from './lib/firebase.ts';
+import { DEFAULT_NAYO_AD_IMAGE, resolveAdVisualImage } from './lib/mediaUpload.ts';
 import {
   CurrencyProvider,
   DEFAULT_EXCHANGE_RATES,
@@ -123,6 +128,7 @@ import type {
   ConversationThread,
   CvItem,
   DepartmentItem,
+  EmployeeSessionProfile,
   EspacePost,
   ExchangeRates,
   ExpertProfile,
@@ -239,8 +245,50 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   const [partners, setPartners] = useState<PartnerItem[]>(INITIAL_PARTNERS);
   const [billboardAds, setBillboardAds] = useState<BillboardAd[]>(() => {
     const deleted = getLocallyDeletedAdIds();
-    return INITIAL_BILLBOARD_ADS.filter((a) => a.status === 'ACTIVE' && !deleted.has(a.id));
+    let initialList = INITIAL_BILLBOARD_ADS;
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('nayopro_persisted_billboard_ads_v1') : null;
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const byId = new Map<string, BillboardAd>();
+          INITIAL_BILLBOARD_ADS.forEach((a) => byId.set(a.id, a));
+          parsed.forEach((a: BillboardAd) => {
+            if (a && a.id) {
+              const existing = byId.get(a.id);
+              const visual = resolveAdVisualImage(a);
+              byId.set(a.id, {
+                ...a,
+                imageUrl: a.imageUrl && a.imageUrl !== DEFAULT_NAYO_AD_IMAGE ? a.imageUrl : (existing?.imageUrl || visual),
+                photoDataUrl: a.photoDataUrl && a.photoDataUrl !== DEFAULT_NAYO_AD_IMAGE ? a.photoDataUrl : (existing?.photoDataUrl || visual),
+                mediaUrl: a.mediaUrl && a.mediaUrl !== DEFAULT_NAYO_AD_IMAGE ? a.mediaUrl : (existing?.mediaUrl || visual),
+              });
+            }
+          });
+          initialList = Array.from(byId.values());
+        }
+      }
+    } catch {}
+    return initialList
+      .filter((a) => a.status === 'ACTIVE' && !deleted.has(a.id))
+      .map((a) => {
+        const visual = resolveAdVisualImage(a);
+        return {
+          ...a,
+          imageUrl: a.imageUrl && a.imageUrl !== DEFAULT_NAYO_AD_IMAGE ? a.imageUrl : visual,
+          photoDataUrl: a.photoDataUrl && a.photoDataUrl !== DEFAULT_NAYO_AD_IMAGE ? a.photoDataUrl : visual,
+          mediaUrl: a.mediaUrl && a.mediaUrl !== DEFAULT_NAYO_AD_IMAGE ? a.mediaUrl : visual,
+        };
+      });
   });
+
+  useEffect(() => {
+    try {
+      if (typeof localStorage !== 'undefined' && billboardAds.length > 0) {
+        localStorage.setItem('nayopro_persisted_billboard_ads_v1', JSON.stringify(billboardAds));
+      }
+    } catch {}
+  }, [billboardAds]);
   const [cvs, setCvs] = useState<CvItem[]>([]);
   const [adsLimit, setAdsLimit] = useState(20);
   const [expertsLimit, setExpertsLimit] = useState(20);
@@ -336,6 +384,14 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     if (!restored) return null;
     setAuthToken(restored.token);
     return restored.user;
+  });
+  const [employeeSession, setEmployeeSession] = useState<EmployeeSessionProfile | null>(() => {
+    if (typeof window === 'undefined') return null;
+    if (isHiddenAdminUrl(window.location.pathname)) return null;
+    const savedEmp = getSavedEmployeeSession();
+    if (!savedEmp) return null;
+    setEmployeeAuthToken(savedEmp.token);
+    return savedEmp.profile;
   });
   const [currentProvider, setCurrentProvider] = useState<ExpertProfile | null>(null);
   const [authInitialMode, setAuthInitialMode] = useState<'client' | 'login' | 'devenir' | 'entreprise'>(() => {
@@ -666,6 +722,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   }, [onRatesUpdated]);
 
   useEffect(() => {
+    void testConnection();
     const unsubscribeAuth = onAuthStateChanged(firebaseAuth, (user) => {
       setFirebaseAuthReady(Boolean(user));
     });
@@ -1824,6 +1881,11 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                   onOpenConditions={() => void handleEnterAdminClientMode({ tab: 'conditions' })}
                   onOpenSettings={() => void handleEnterAdminClientMode({ tab: 'settings' })}
                   onDataChanged={() => void fetchBootstrap()}
+                  onEmployeeLogin={(session) => {
+                    setEmployeeSession(session);
+                    setAdminEmbeddedPage(null);
+                    setActiveTab('profile');
+                  }}
                   globalMessage={globalMessage}
                 />
               )}
@@ -2399,33 +2461,48 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
             )}
 
             {activeTab === 'profile' && (
-              <ProfileAuthView
-                departments={departments}
-                currentUser={currentUser}
-                initialAuthMode={authInitialMode}
-                initialUpgradeMode={upgradeMode}
-                onAuthenticated={handleAuthenticated}
-                onUserUpdated={setCurrentUser}
-                onLogout={handleLogout}
-                onOpenSubscription={() => navigateTo('subscription')}
-                onViewPublicProfile={handleSelectExpert}
-                onOpenJobs={() => {
-                  setSelectedJob(null);
-                  navigateTo('jobs');
-                }}
-                onOpenJobsPublish={() => navigateTo('jobs')}
-                onOpenOrders={() => navigateTo('orders')}
-                onOpenEspace={() => navigateTo('espace')}
-                onOpenConversations={() => {
-                  setActiveConversation(null);
-                  setShowConversations(true);
-                }}
-                onOpenSos={() => handleOpenSos({ service: tr.app_profile_intervention })}
-                onOpenConditions={() => navigateTo('conditions')}
-                onOpenSettings={() => navigateTo('settings')}
-                onDataChanged={() => void fetchBootstrap()}
-                globalMessage={globalMessage}
-              />
+              employeeSession ? (
+                <EmployeeWorkspaceView
+                  session={employeeSession}
+                  onLogout={() => {
+                    clearSavedEmployeeSession();
+                    setEmployeeSession(null);
+                    navigateTo('home');
+                  }}
+                />
+              ) : (
+                <ProfileAuthView
+                  departments={departments}
+                  currentUser={currentUser}
+                  initialAuthMode={authInitialMode}
+                  initialUpgradeMode={upgradeMode}
+                  onAuthenticated={handleAuthenticated}
+                  onUserUpdated={setCurrentUser}
+                  onLogout={handleLogout}
+                  onOpenSubscription={() => navigateTo('subscription')}
+                  onViewPublicProfile={handleSelectExpert}
+                  onOpenJobs={() => {
+                    setSelectedJob(null);
+                    navigateTo('jobs');
+                  }}
+                  onOpenJobsPublish={() => navigateTo('jobs')}
+                  onOpenOrders={() => navigateTo('orders')}
+                  onOpenEspace={() => navigateTo('espace')}
+                  onOpenConversations={() => {
+                    setActiveConversation(null);
+                    setShowConversations(true);
+                  }}
+                  onOpenSos={() => handleOpenSos({ service: tr.app_profile_intervention })}
+                  onOpenConditions={() => navigateTo('conditions')}
+                  onOpenSettings={() => navigateTo('settings')}
+                  onDataChanged={() => void fetchBootstrap()}
+                  onEmployeeLogin={(session) => {
+                    setEmployeeSession(session);
+                    setActiveTab('profile');
+                  }}
+                  globalMessage={globalMessage}
+                />
+              )
             )}
 
             {activeTab === 'settings' && (

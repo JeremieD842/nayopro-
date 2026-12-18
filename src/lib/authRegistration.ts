@@ -11,11 +11,14 @@ import { api, type AuthResponse } from './api.ts';
 import { firestoreDb } from './firebase.ts';
 import type {
   AccountCategory,
+  DocumentAuthenticityResult,
   ExpertProfile,
+  IdentityDocumentType,
   RegistrationAccountType,
   UserAccount,
   UserRole,
 } from '../types.ts';
+import { upsertAdminRegisteredAccount } from './adminLiveBridge.ts';
 
 export interface WhatsappRegistrationInput {
   accountType: RegistrationAccountType;
@@ -44,6 +47,12 @@ export interface WhatsappRegistrationInput {
   commercialOffer?: string;
   priceCdf?: number;
   websiteUrl?: string;
+  addressExact?: string;
+  idDocType?: IdentityDocumentType;
+  idDocPhotoUrl?: string;
+  authenticity?: DocumentAuthenticityResult;
+  diplomaDocUrl?: string;
+  diplomaAuthenticity?: DocumentAuthenticityResult;
 }
 
 function buildLocalMatricule(accountType: RegistrationAccountType): string {
@@ -95,6 +104,34 @@ export async function registerUserWithWhatsappThenFirestore(
   }
   if (!input.conditionsAccepted) {
     throw new Error('Veuillez accepter les Conditions NAYOPRO.');
+  }
+
+  const isProType =
+    input.accountType === 'EXPERT' ||
+    input.accountType === 'VENDEUR' ||
+    input.accountType === 'FOURNISSEUR' ||
+    input.accountType === 'ENTREPRISE';
+
+  if (isProType) {
+    if (!input.idDocType || !input.idDocPhotoUrl) {
+      throw new Error(
+        "Pièce d'identité obligatoire : sélectionnez un type de pièce et importez la photo pour activer votre compte."
+      );
+    }
+    if (input.authenticity?.verdict === 'DOCUMENT_NON_AUTHENTIQUE') {
+      throw new Error(
+        'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL'
+      );
+    }
+    if (
+      input.accountType === 'EXPERT' &&
+      input.diplomaDocUrl &&
+      input.diplomaAuthenticity?.verdict === 'DOCUMENT_NON_AUTHENTIQUE'
+    ) {
+      throw new Error(
+        'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL'
+      );
+    }
   }
 
   // Vérification unicité : 1 WhatsApp = 1 compte, 1 Email = 1 compte
@@ -212,10 +249,18 @@ export async function registerUserWithWhatsappThenFirestore(
           : 'Prix sur devis',
       websiteUrl: input.websiteUrl?.trim() || undefined,
       description: input.description?.trim() || `${cleanName} — ${cleanCommune} (${cleanProvince})`,
-      verified: false,
+      verified:
+        accountCategory === 'EXPERT' &&
+        Boolean(input.diplomaDocUrl) &&
+        input.diplomaAuthenticity?.verdict !== 'DOCUMENT_NON_AUTHENTIQUE',
       idVerified: false,
       whatsappVerified: Boolean(input.otpVerified),
-      verificationTier: 'NIVEAU_1',
+      verificationTier:
+        accountCategory === 'EXPERT' &&
+        Boolean(input.diplomaDocUrl) &&
+        input.diplomaAuthenticity?.verdict !== 'DOCUMENT_NON_AUTHENTIQUE'
+          ? 'NIVEAU_2'
+          : 'NIVEAU_1',
       availability: 'Disponible',
       rating: 0,
       reviewCount: 0,
@@ -225,6 +270,13 @@ export async function registerUserWithWhatsappThenFirestore(
       avatarKey: accountCategory === 'EXPERT' ? 'plombier' : 'entreprise',
       avatarDataUrl: input.avatarDataUrl || undefined,
       realizations: [],
+      idDocumentDataUrl: input.idDocPhotoUrl,
+      idDocType: input.idDocType,
+      diplomaDocUrl: input.diplomaDocUrl,
+      diplomaAutoVerified:
+        accountCategory === 'EXPERT' &&
+        Boolean(input.diplomaDocUrl) &&
+        input.diplomaAuthenticity?.verdict !== 'DOCUMENT_NON_AUTHENTIQUE',
       subscriptionStatus: 'EN ATTENTE',
       subscriptionStartAt: null,
       subscriptionEndAt: null,
@@ -265,6 +317,63 @@ export async function registerUserWithWhatsappThenFirestore(
     lastActiveAt: nowIso,
     createdAt: nowIso,
   };
+
+  try {
+    const roleTypeAdmin =
+      input.accountType === 'ENTREPRISE'
+        ? 'ENTREPRISE'
+        : input.accountType === 'EXPERT'
+          ? 'EXPERT'
+          : input.accountType === 'VENDEUR'
+            ? 'VENDEUR'
+            : input.accountType === 'FOURNISSEUR'
+              ? 'FOURNISSEUR'
+              : 'CLIENT';
+    upsertAdminRegisteredAccount({
+      id: userId,
+      roleType: roleTypeAdmin,
+      name: cleanName,
+      phone: cleanPhone,
+      email: cleanEmail,
+      category: input.accountType,
+      province: cleanProvince,
+      commune: cleanCommune,
+      matricule: localMatricule,
+      secretCode: cleanSecretCode,
+      status: 'ACTIF',
+      walletActivated: true,
+      createdAt: nowIso,
+    });
+  } catch {}
+
+  // Soumettre le dossier de vérification d'identité au serveur NAYOpro pour visibilité immédiate côté Patron
+  if (isProType && input.idDocPhotoUrl && input.idDocType) {
+    api
+      .submitIdentityVerification({
+        userId,
+        providerId: fallbackProvider?.id,
+        matricule: localMatricule,
+        fullName: cleanName,
+        phone: cleanPhone,
+        email: cleanEmail || undefined,
+        accountType: input.accountType as 'EXPERT' | 'VENDEUR' | 'FOURNISSEUR' | 'ENTREPRISE',
+        province: cleanProvince,
+        commune: cleanCommune,
+        addressExact:
+          input.addressExact?.trim() ||
+          [input.quartier, input.avenue, input.parcelNumber].filter(Boolean).join(', ') ||
+          undefined,
+        idDocType: input.idDocType,
+        idDocPhotoUrl: input.idDocPhotoUrl,
+        diplomaDocUrl: input.diplomaDocUrl,
+        diplomaAutoVerified:
+          input.accountType === 'EXPERT' &&
+          Boolean(input.diplomaDocUrl) &&
+          input.diplomaAuthenticity?.verdict !== 'DOCUMENT_NON_AUTHENTIQUE',
+        authenticity: input.authenticity,
+      })
+      .catch(() => {});
+  }
 
   return {
     token,

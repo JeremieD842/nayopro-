@@ -3,9 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
-  getDocFromServer,
   getDocs,
-  getDocsFromServer,
   increment,
   limit,
   onSnapshot,
@@ -49,6 +47,13 @@ import type {
   PaiementRecu,
   ReclamationRecord,
   BillboardZonePricing,
+  StaffPostRecord,
+  EmployeeDossier,
+  HierarchyReportRecord,
+  EmployeePaymentRecord,
+  IdentityVerificationRecord,
+  PatronDelegatedAuth,
+  PatronSecurityAlert,
 } from '../types.ts';
 
 export const APP_SITE_VERSION = 'v3 - 30s veille';
@@ -123,6 +128,14 @@ export const COLLECTIONS = {
   tentativesBloquees: 'tentatives_bloquees',
   paiementsRecus: 'paiements_recus',
   reclamations: 'reclamations',
+  postesNayopro: 'postes_nayopro',
+  dossiersEmployes: 'dossiers_employes',
+  codesAccesPostes: 'codes_acces_postes',
+  rapportsHierarchie: 'rapports_hierarchie',
+  paiementsEmployes: 'paiements_employes',
+  verificationsIdentite: 'verifications_identite',
+  alertesSecuritePatron: 'alertes_securite_patron',
+  autorisationsPatron: 'autorisations_patron',
 } as const;
 
 export function formatHeureCongo(date: Date = new Date()): string {
@@ -289,7 +302,7 @@ async function upsertDocWithServerTimestamps(
   const docRef = doc(firestoreDb, collectionName, safeId);
   const path = `${collectionName}/${safeId}`;
   try {
-    const existingSnap = await getDocFromServer(docRef).catch(() => getDoc(docRef));
+    const existingSnap = await getDoc(docRef);
     if (existingSnap.exists()) {
       const { id: _ignoreId, createdAt: _ignoreCreated, ...updatePatch } = payload;
       const existingData = existingSnap.data() || {};
@@ -322,7 +335,7 @@ async function markCatalogSynced(patch: Partial<SystemCatalogMeta>): Promise<voi
       subscribersSynced: false,
       companiesSynced: false,
     };
-    const snap = await getDocFromServer(metaRef).catch(() => null);
+    const snap = await getDoc(metaRef).catch(() => null);
     if (snap && snap.exists()) {
       const d = snap.data() as Partial<SystemCatalogMeta>;
       base = {
@@ -347,7 +360,7 @@ async function markCatalogSynced(patch: Partial<SystemCatalogMeta>): Promise<voi
 export async function fetchSystemCatalogMeta(): Promise<SystemCatalogMeta> {
   const metaRef = doc(firestoreDb, COLLECTIONS.meta, 'catalog_sync');
   try {
-    const snap = await getDocFromServer(metaRef).catch(() => getDoc(metaRef));
+    const snap = await getDoc(metaRef);
     if (!snap.exists()) {
       return {
         adsSynced: false,
@@ -793,7 +806,7 @@ interface StoredMediaItemMeta {
 async function deleteAdChunksForCampaign(campaignId: string): Promise<void> {
   try {
     const q = query(collection(firestoreDb, COLLECTIONS.chunks), where('campaignId', '==', campaignId));
-    const snap = await getDocsFromServer(q).catch(() => getDocs(q));
+    const snap = await getDocs(q);
     await Promise.all(
       snap.docs.map((d) =>
         deleteDoc(d.ref).catch((err) => {
@@ -1073,7 +1086,7 @@ export async function fetchBillboardAdByIdOnline(adId: string): Promise<Billboar
   for (const colName of [COLLECTIONS.publicites, 'panneau_publicitaire', 'campagnes_publicitaires'] as const) {
     const refDoc = doc(firestoreDb, colName, exactId);
     try {
-      const snap = await getDocFromServer(refDoc).catch(() => getDoc(refDoc));
+      const snap = await getDoc(refDoc);
       if (snap.exists()) {
         return await hydrateBillboardAdFromDoc((snap.data() || {}) as Record<string, unknown>, snap.id);
       }
@@ -1132,9 +1145,9 @@ export async function updateBillboardAdOnline(
   const campagneLegacyRef = doc(firestoreDb, 'campagnes_publicitaires', exactId);
 
   const [pubSnap, panneauLegacySnap, campagneLegacySnap] = await Promise.all([
-    getDocFromServer(pubRef).catch(() => getDoc(pubRef)).catch(() => null),
-    getDocFromServer(panneauLegacyRef).catch(() => getDoc(panneauLegacyRef)).catch(() => null),
-    getDocFromServer(campagneLegacyRef).catch(() => getDoc(campagneLegacyRef)).catch(() => null),
+    getDoc(pubRef).catch(() => null),
+    getDoc(panneauLegacyRef).catch(() => null),
+    getDoc(campagneLegacyRef).catch(() => null),
   ]);
 
   const activeSnap =
@@ -1332,7 +1345,7 @@ export async function updateBillboardAdOnline(
   }
 
   await markCatalogSynced({ adsSynced: true }).catch(() => {});
-  const updatedSnap = await getDocFromServer(pubRef).catch(() => getDoc(pubRef)).catch(() => null);
+  const updatedSnap = await getDoc(pubRef).catch(() => null);
   if (updatedSnap && updatedSnap.exists()) {
     return await hydrateBillboardAdFromDoc((updatedSnap.data() || {}) as Record<string, unknown>, updatedSnap.id);
   }
@@ -1353,7 +1366,7 @@ export async function extendBillboardAdDurationOnline(
   const safeNombre = Math.max(1, Math.min(999, Math.round(Number(nombre) || 1)));
   const nextExpirationIso = computeAdExpirationIso(now, safeNombre, unite);
   const pubRef = doc(firestoreDb, COLLECTIONS.publicites, exactId);
-  const existingSnap = await getDocFromServer(pubRef).catch(() => getDoc(pubRef)).catch(() => null);
+  const existingSnap = await getDoc(pubRef).catch(() => null);
 
   if (!existingSnap || !existingSnap.exists()) {
     const legacySnap = await getDoc(doc(firestoreDb, 'panneau_publicitaire', exactId)).catch(() => null);
@@ -1390,7 +1403,7 @@ export async function extendBillboardAdDurationOnline(
     updatedAt: serverTimestamp(),
   });
   await markCatalogSynced({ adsSynced: true }).catch(() => {});
-  const updatedSnap = await getDocFromServer(pubRef).catch(() => getDoc(pubRef)).catch(() => null);
+  const updatedSnap = await getDoc(pubRef).catch(() => null);
   if (updatedSnap && updatedSnap.exists()) {
     return await hydrateBillboardAdFromDoc((updatedSnap.data() || {}) as Record<string, unknown>, updatedSnap.id);
   }
@@ -1420,9 +1433,9 @@ export async function updateBillboardAdStatusOnline(ad: BillboardAd): Promise<{ 
     return { publishedAtIso: res.publishedAtIso };
   }
   const [existingPub, existingPanneau, existingCampagne] = await Promise.all([
-    getDocFromServer(pubRef).catch(() => null),
-    getDocFromServer(panneauLegacyRef).catch(() => null),
-    getDocFromServer(campagneLegacyRef).catch(() => null),
+    getDoc(pubRef).catch(() => null),
+    getDoc(panneauLegacyRef).catch(() => null),
+    getDoc(campagneLegacyRef).catch(() => null),
   ]);
   if (!existingPub || !existingPub.exists()) {
     const res = await publishBillboardAdOnline(ad, { requireGoogleAuth: false });
@@ -1523,7 +1536,7 @@ export async function deleteBillboardAdOnline(adId: string): Promise<void> {
   const docsToInspect = await Promise.all(
     targetCollections.map(async (colName) => {
       const refDoc = doc(firestoreDb, colName, safeAdId);
-      const snap = await getDocFromServer(refDoc).catch(() => getDoc(refDoc)).catch(() => null);
+      const snap = await getDoc(refDoc).catch(() => null);
       return { colName, refDoc, snap };
     })
   );
@@ -1557,7 +1570,7 @@ export async function deleteBillboardAdOnline(adId: string): Promise<void> {
   }
 
   for (const colName of targetCollections) {
-    const verifySnap = await getDocFromServer(doc(firestoreDb, colName, safeAdId)).catch(() => null);
+    const verifySnap = await getDoc(doc(firestoreDb, colName, safeAdId)).catch(() => null);
     if (verifySnap && verifySnap.exists()) {
       throw new Error("Suppression impossible : cette publicité est encore présente en ligne.");
     }
@@ -1612,7 +1625,7 @@ async function hydrateBillboardAdFromDoc(raw: Record<string, unknown>, id: strin
           chunkIndices.map(async (idx) => {
             const chunkId = toValidId(`${id}__${item.mediaId}__${idx}`, 'chunk');
             try {
-              const snap = await getDocFromServer(doc(firestoreDb, COLLECTIONS.chunks, chunkId)).catch(() => getDoc(doc(firestoreDb, COLLECTIONS.chunks, chunkId)));
+              const snap = await getDoc(doc(firestoreDb, COLLECTIONS.chunks, chunkId));
               return snap.exists() ? String(snap.data()?.chunkData || '') : '';
             } catch {
               return '';
@@ -1854,7 +1867,7 @@ export async function fetchOnlineBillboardAds(adminMode = false): Promise<Billbo
   try {
     const q = query(collection(firestoreDb, COLLECTIONS.publicites));
     const [snap, bannersDocs] = await Promise.all([
-      getDocsFromServer(q).catch(() => getDocs(q)).catch(() => null),
+      getDocs(q).catch(() => null),
       fetchBannersOnline(adminMode).catch(() => [] as BannerDocItem[]),
     ]);
 
@@ -1931,6 +1944,12 @@ export function subscribeOnlineBillboardAds(
         });
     },
     (err) => {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'unavailable') {
+        console.warn('Firestore publicites listener temporarily offline:', err);
+        if (onError) onError(err instanceof Error ? err : new Error(String(err)));
+        return;
+      }
       try {
         handleFirestoreError(err, OperationType.LIST, COLLECTIONS.publicites);
       } catch (wrapped) {
@@ -2088,7 +2107,7 @@ export async function fetchBannersOnline(adminMode = false): Promise<BannerDocIt
     const q = adminMode
       ? query(collection(firestoreDb, COLLECTIONS.banners))
       : query(collection(firestoreDb, COLLECTIONS.banners), where('active', '==', true));
-    const snap = await getDocsFromServer(q).catch(() => getDocs(q));
+    const snap = await getDocs(q);
     return snap.docs
       .map((d) => bannerFromDoc(d.data() as Record<string, unknown>, d.id))
       .sort((a, b) => (a.order || 1) - (b.order || 1) || Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''));
@@ -2196,8 +2215,8 @@ export async function fetchOnlinePartners(adminMode = false): Promise<PartnerIte
       : query(collection(firestoreDb, COLLECTIONS.partenaires), where('status', '==', 'ACTIF'));
 
     const [partnersSnap, partenairesSnap] = await Promise.all([
-      getDocsFromServer(qPartners).catch(() => getDocs(qPartners)).catch(() => null),
-      getDocsFromServer(qPartenaires).catch(() => getDocs(qPartenaires)).catch(() => null),
+      getDocs(qPartners).catch(() => null),
+      getDocs(qPartenaires).catch(() => null),
     ]);
 
     const merged = new Map<string, PartnerItem>();
@@ -2561,7 +2580,7 @@ export async function fetchOnlineProviders(adminMode = false): Promise<ExpertPro
     const q = adminMode
       ? query(collection(firestoreDb, path))
       : query(collection(firestoreDb, path), where('subscriptionStatus', '==', 'ACTIF'));
-    const snap = await getDocsFromServer(q).catch(() => getDocs(q));
+    const snap = await getDocs(q);
     return snap.docs.map((d) => providerFromDoc(d.data() as Record<string, unknown>, d.id));
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -2579,7 +2598,7 @@ export async function fetchOnlineSubscribers(adminMode = false): Promise<PublicS
     const q = adminMode
       ? query(collection(firestoreDb, path))
       : query(collection(firestoreDb, path), where('subscriptionStatus', '==', 'ACTIF'));
-    const snap = await getDocsFromServer(q).catch(() => getDocs(q));
+    const snap = await getDocs(q);
     return snap.docs.map((d) => {
       const raw = d.data() as Record<string, unknown>;
       return {
@@ -2863,7 +2882,7 @@ export async function fetchOnlineMaterials(adminMode = false): Promise<MaterialI
     const q = adminMode
       ? query(collection(firestoreDb, path))
       : query(collection(firestoreDb, path), where('inStock', '==', true));
-    const snap = await getDocsFromServer(q).catch(() => getDocs(q));
+    const snap = await getDocs(q);
     return snap.docs.map((d) => materialFromDoc(d.data() as Record<string, unknown>, d.id));
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -3060,7 +3079,7 @@ export async function fetchOnlineEntreprises(adminMode = false): Promise<ExpertP
     const q = adminMode
       ? query(collection(firestoreDb, path))
       : query(collection(firestoreDb, path), where('subscriptionStatus', '==', 'ACTIF'));
-    const snap = await getDocsFromServer(q).catch(() => getDocs(q));
+    const snap = await getDocs(q);
     return snap.docs.map((d) => {
       const raw = d.data() as Record<string, unknown>;
       const safeRating = safeFiniteNumber(raw.rating, 5);
@@ -3151,7 +3170,7 @@ export async function fetchAdminDemandesOnline(): Promise<FirestoreDemandeRecord
   const path = COLLECTIONS.demandes;
   try {
     const q = query(collection(firestoreDb, path));
-    const snap = await getDocsFromServer(q).catch(() => getDocs(q));
+    const snap = await getDocs(q);
     return snap.docs
       .map((docSnap) => {
         const d = docSnap.data() as Record<string, unknown>;
@@ -3197,7 +3216,7 @@ export async function updateDemandeStatusOnline(
   const safeId = toValidId(demandeId, 'dem');
   const docRef = doc(firestoreDb, COLLECTIONS.demandes, safeId);
   try {
-    const snap = await getDocFromServer(docRef).catch(() => getDoc(docRef));
+    const snap = await getDoc(docRef);
     if (snap.exists()) {
       await updateDoc(docRef, {
         status,
@@ -3253,7 +3272,7 @@ export async function updateAlerteSosStatusOnline(
   const safeId = toValidId(alerteId, 'sos');
   const docRef = doc(firestoreDb, COLLECTIONS.alertesSos, safeId);
   try {
-    const snap = await getDocFromServer(docRef).catch(() => getDoc(docRef));
+    const snap = await getDoc(docRef);
     if (snap.exists()) {
       await updateDoc(docRef, {
         status,
@@ -3279,7 +3298,7 @@ export async function fetchAdminSosAlertsOnline(): Promise<Array<{
   await ensureAdminFirebaseSession();
   const path = COLLECTIONS.alertesSos;
   try {
-    const snap = await getDocsFromServer(collection(firestoreDb, path)).catch(() => getDocs(collection(firestoreDb, path)));
+    const snap = await getDocs(collection(firestoreDb, path));
     return snap.docs
       .map((d) => {
         const raw = d.data() as Record<string, unknown>;
@@ -3310,7 +3329,7 @@ export async function fetchAdminCandidatsOnline(): Promise<JobApplication[]> {
   await ensureAdminFirebaseSession();
   const path = COLLECTIONS.candidats;
   try {
-    const snap = await getDocsFromServer(collection(firestoreDb, path)).catch(() => getDocs(collection(firestoreDb, path)));
+    const snap = await getDocs(collection(firestoreDb, path));
     return snap.docs.map((d) => {
       const raw = d.data() as Record<string, unknown>;
       return {
@@ -3565,7 +3584,7 @@ export async function saveExchangeRatesOnline(
 export async function fetchExchangeRatesOnline(): Promise<ExchangeRates | null> {
   try {
     const refDoc = doc(firestoreDb, COLLECTIONS.parametres, 'taux');
-    const snap = await getDocFromServer(refDoc).catch(() => getDoc(refDoc));
+    const snap = await getDoc(refDoc);
     if (!snap.exists()) return null;
     const d = snap.data() as Record<string, unknown>;
     const usdToCdf = Number(d.usdToCdf);
@@ -3608,20 +3627,20 @@ export function subscribeExchangeRatesOnline(
   );
 }
 
-const ALLOWED_SITE_LANGS = ['fr', 'ln', 'en'] as const;
+const ALLOWED_SITE_LANGS = ['fr', 'ln', 'en', 'sw', 'pt', 'es'] as const;
 type ValidSiteLang = (typeof ALLOWED_SITE_LANGS)[number];
 
 function normalizeSiteLanguage(val: unknown): ValidSiteLang {
-  return val === 'ln' || val === 'en' ? val : 'fr';
+  return ALLOWED_SITE_LANGS.includes(val as ValidSiteLang) ? (val as ValidSiteLang) : 'fr';
 }
 
 function normalizeEnabledLanguages(val: unknown, fallbackDefault: ValidSiteLang): ValidSiteLang[] {
   const arr = Array.isArray(val)
-    ? Array.from(new Set(val.filter((x): x is ValidSiteLang => x === 'fr' || x === 'ln' || x === 'en')))
-    : (['fr', 'ln', 'en'] as ValidSiteLang[]);
-  if (arr.length === 0) return [fallbackDefault];
+    ? Array.from(new Set(val.filter((x): x is ValidSiteLang => ALLOWED_SITE_LANGS.includes(x as ValidSiteLang))))
+    : ([...ALLOWED_SITE_LANGS] as ValidSiteLang[]);
+  if (arr.length === 0) return [...ALLOWED_SITE_LANGS];
   if (!arr.includes(fallbackDefault)) {
-    return [fallbackDefault, ...arr].slice(0, 3);
+    return [fallbackDefault, ...arr].slice(0, 6);
   }
   return arr;
 }
@@ -3765,7 +3784,7 @@ function appSettingsFromDoc(d: Record<string, unknown>): AppSettingsConfig | nul
 export async function fetchAppSettingsDocOnline(): Promise<AppSettingsConfig | null> {
   try {
     const refDoc = doc(firestoreDb, COLLECTIONS.settings, 'app');
-    const snap = await getDocFromServer(refDoc).catch(() => getDoc(refDoc));
+    const snap = await getDoc(refDoc);
     if (!snap.exists()) return null;
     return appSettingsFromDoc(snap.data() as Record<string, unknown>);
   } catch {
@@ -3837,7 +3856,7 @@ export async function saveSiteSettingsOnline(
 export async function fetchSiteSettingsOnline(): Promise<Partial<SiteSettings> | null> {
   try {
     const refDoc = doc(firestoreDb, COLLECTIONS.parametres, 'site_settings');
-    const snap = await getDocFromServer(refDoc).catch(() => getDoc(refDoc));
+    const snap = await getDoc(refDoc);
     if (!snap.exists()) return null;
     const d = snap.data() as Record<string, unknown>;
     return {
@@ -3977,7 +3996,7 @@ export async function saveRuntimeConfigOnline(
 export async function fetchRuntimeConfigOnline(): Promise<RuntimeVersionConfig | null> {
   try {
     const refDoc = doc(firestoreDb, COLLECTIONS.parametres, 'config');
-    const snap = await getDocFromServer(refDoc).catch(() => getDoc(refDoc));
+    const snap = await getDoc(refDoc);
     if (!snap.exists()) return null;
     return runtimeConfigFromDoc(snap.data() as Record<string, unknown>);
   } catch {
@@ -4061,7 +4080,7 @@ function normalizeDepartmentsList(rawItems: unknown[]): DepartmentItem[] {
 export async function fetchDepartmentsOnline(): Promise<DepartmentItem[] | null> {
   try {
     const refDoc = doc(firestoreDb, COLLECTIONS.parametres, 'departments');
-    const snap = await getDocFromServer(refDoc).catch(() => getDoc(refDoc));
+    const snap = await getDoc(refDoc);
     if (!snap.exists()) return null;
     const d = snap.data() as Record<string, unknown>;
     if (!Array.isArray(d.items) || d.items.length === 0) return null;
@@ -4198,7 +4217,7 @@ export async function recordVisitorVisit(): Promise<void> {
 export async function fetchVisitorStats(): Promise<VisitorStats> {
   try {
     const statsRef = doc(firestoreDb, COLLECTIONS.meta, 'visitor_stats');
-    const snap = await getDocFromServer(statsRef).catch(() => getDoc(statsRef));
+    const snap = await getDoc(statsRef);
     if (snap.exists()) {
       const d = snap.data() as Record<string, unknown>;
       const rawDaily = (d.dailyLog && typeof d.dailyLog === 'object' ? d.dailyLog : {}) as Record<string, number>;
@@ -4228,7 +4247,7 @@ export async function fetchBroadcastsOnline(): Promise<BroadcastMessageRecord[]>
   if (!firebaseAuth.currentUser) return [];
   try {
     const q = query(collection(firestoreDb, COLLECTIONS.broadcasts));
-    const snap = await getDocsFromServer(q).catch(() => getDocs(q));
+    const snap = await getDocs(q);
     const list: BroadcastMessageRecord[] = [];
     snap.forEach((docSnap) => {
       const r = docSnap.data() as Record<string, unknown>;
@@ -4248,12 +4267,8 @@ export async function fetchBroadcastsOnline(): Promise<BroadcastMessageRecord[]>
 export async function fetchOnlineUtilisateursForAdmin(): Promise<UserAccount[]> {
   try {
     const [utilSnap, usersSnap] = await Promise.all([
-      getDocsFromServer(query(collection(firestoreDb, COLLECTIONS.utilisateurs)))
-        .catch(() => getDocs(query(collection(firestoreDb, COLLECTIONS.utilisateurs))))
-        .catch(() => null),
-      getDocsFromServer(query(collection(firestoreDb, 'users')))
-        .catch(() => getDocs(query(collection(firestoreDb, 'users'))))
-        .catch(() => null),
+      getDocs(query(collection(firestoreDb, COLLECTIONS.utilisateurs))).catch(() => null),
+      getDocs(query(collection(firestoreDb, 'users'))).catch(() => null),
     ]);
 
     const byKey = new Map<string, UserAccount>();
@@ -4358,7 +4373,7 @@ export async function recoverUserByPhoneOnline(phoneQuery: string): Promise<User
     const cleaned = phoneQuery.trim().replace(/[^\d+]/g, '');
     if (!cleaned || cleaned.length < 5) return null;
     const q = query(collection(firestoreDb, COLLECTIONS.utilisateurs));
-    const snap = await getDocsFromServer(q).catch(() => getDocs(q));
+    const snap = await getDocs(q);
     let found: UserAccount | null = null;
     snap.forEach((docSnap) => {
       const r = docSnap.data() as Record<string, unknown>;
@@ -4457,7 +4472,7 @@ export async function savePricingRatesOnline(
 export async function fetchPricingRatesOnline(): Promise<PricingRatesParamRecord | null> {
   try {
     const refDoc = doc(firestoreDb, COLLECTIONS.parametres, 'pricing_rates');
-    const snap = await getDocFromServer(refDoc).catch(() => getDoc(refDoc));
+    const snap = await getDoc(refDoc);
     if (!snap.exists()) return null;
     return parsePricingRatesDoc(snap.data() as Record<string, unknown>);
   } catch {
@@ -4532,7 +4547,7 @@ export async function saveGlobalMessageOnline(
 export async function fetchGlobalMessageOnline(): Promise<GlobalMessageRecord | null> {
   try {
     const refDoc = doc(firestoreDb, COLLECTIONS.parametres, 'global_message');
-    const snap = await getDocFromServer(refDoc).catch(() => getDoc(refDoc));
+    const snap = await getDoc(refDoc);
     if (!snap.exists()) return null;
     return parseGlobalMessageDoc(snap.data() as Record<string, unknown>);
   } catch {
@@ -4599,7 +4614,7 @@ export async function saveBlockedCountriesOnline(
 export async function fetchBlockedCountriesOnline(): Promise<string[]> {
   try {
     const refDoc = doc(firestoreDb, COLLECTIONS.parametres, 'pays_bloques');
-    const snap = await getDocFromServer(refDoc).catch(() => getDoc(refDoc));
+    const snap = await getDoc(refDoc);
     if (!snap.exists()) return [];
     return parseBlockedCountriesDoc(snap.data() as Record<string, unknown>);
   } catch {
@@ -4635,7 +4650,7 @@ export const DEFAULT_PUB_ZONE_PRICING: BillboardZonePricing = {
 export async function fetchPubZonePricingOnline(): Promise<BillboardZonePricing> {
   try {
     const refDoc = doc(firestoreDb, COLLECTIONS.parametres, 'pub_zone_pricing');
-    const snap = await getDocFromServer(refDoc).catch(() => getDoc(refDoc));
+    const snap = await getDoc(refDoc);
     if (!snap.exists()) return DEFAULT_PUB_ZONE_PRICING;
     const d = snap.data() as Record<string, unknown>;
     return {
@@ -4780,7 +4795,7 @@ export async function savePaymentNumbersOnline(
 export async function fetchPaymentNumbersOnline(): Promise<PaymentNumberEntry[] | null> {
   try {
     const refDoc = doc(firestoreDb, COLLECTIONS.parametres, 'payment_numbers');
-    const snap = await getDocFromServer(refDoc).catch(() => getDoc(refDoc));
+    const snap = await getDoc(refDoc);
     if (!snap.exists()) return null;
     const d = snap.data() as Record<string, unknown>;
     return sanitizePaymentNumbers(d.items);
@@ -4824,7 +4839,7 @@ export async function checkReferenceUsedOnline(rawRef: string): Promise<Referenc
   const refKey = toValidId(normalizedRef, 'ref');
   const docRef = doc(firestoreDb, COLLECTIONS.referencesUtilisees, refKey);
   try {
-    const snap = await getDocFromServer(docRef).catch(() => getDoc(docRef));
+    const snap = await getDoc(docRef);
     if (!snap.exists()) {
       return { used: false, normalizedRef };
     }
@@ -4992,7 +5007,7 @@ export async function updateAbonnementDecisionOnline(
   const safeId = toValidId(aboId, 'abo');
   const docRef = doc(firestoreDb, COLLECTIONS.abonnements, safeId);
   try {
-    const snap = await getDocFromServer(docRef).catch(() => getDoc(docRef));
+    const snap = await getDoc(docRef);
     if (!snap.exists()) return;
     await updateDoc(
       docRef,
@@ -5010,7 +5025,7 @@ export async function fetchAbonnementsOnline(): Promise<SubscriptionPayment[]> {
   await ensureAdminFirebaseSession();
   const path = COLLECTIONS.abonnements;
   try {
-    const snap = await getDocsFromServer(collection(firestoreDb, path)).catch(() => getDocs(collection(firestoreDb, path)));
+    const snap = await getDocs(collection(firestoreDb, path));
     return snap.docs
       .map((d) => abonnementFromDoc(d.data() as Record<string, unknown>, d.id))
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
@@ -5053,7 +5068,7 @@ export async function lookupReferenceOnline(
   try {
     await ensureAdminFirebaseSession();
     const norm = normalizeRefKey(rawRef);
-    const snap = await getDocsFromServer(collection(firestoreDb, COLLECTIONS.abonnements)).catch(() => getDocs(collection(firestoreDb, COLLECTIONS.abonnements)));
+    const snap = await getDocs(collection(firestoreDb, COLLECTIONS.abonnements));
     matchingAbonnements = snap.docs
       .map((d) => abonnementFromDoc(d.data() as Record<string, unknown>, d.id))
       .filter((p) => normalizeRefKey(p.transactionRef) === norm);
@@ -5123,7 +5138,7 @@ export async function markBlockedAttemptReviewedOnline(attemptId: string): Promi
   const safeId = toValidId(attemptId, 'blk');
   const docRef = doc(firestoreDb, COLLECTIONS.tentativesBloquees, safeId);
   try {
-    const snap = await getDocFromServer(docRef).catch(() => getDoc(docRef));
+    const snap = await getDoc(docRef);
     if (!snap.exists()) return;
     await updateDoc(docRef, {
       reviewed: true,
@@ -5137,7 +5152,7 @@ export async function markBlockedAttemptReviewedOnline(attemptId: string): Promi
 export async function fetchPaiementsRecusOnline(): Promise<PaiementRecu[]> {
   await ensureAdminFirebaseSession();
   try {
-    const snap = await getDocsFromServer(collection(firestoreDb, COLLECTIONS.paiementsRecus)).catch(() => getDocs(collection(firestoreDb, COLLECTIONS.paiementsRecus)));
+    const snap = await getDocs(collection(firestoreDb, COLLECTIONS.paiementsRecus));
     return snap.docs
       .map((d) => {
         const data = d.data() as Record<string, unknown>;
@@ -5205,7 +5220,7 @@ export async function savePaiementRecuOnline(item: PaiementRecu): Promise<void> 
 export async function fetchReclamationsOnline(): Promise<ReclamationRecord[]> {
   await ensureAdminFirebaseSession();
   try {
-    const snap = await getDocsFromServer(collection(firestoreDb, COLLECTIONS.reclamations)).catch(() => getDocs(collection(firestoreDb, COLLECTIONS.reclamations)));
+    const snap = await getDocs(collection(firestoreDb, COLLECTIONS.reclamations));
     return snap.docs
       .map((d) => {
         const data = d.data() as Record<string, unknown>;
@@ -5289,6 +5304,99 @@ export async function verifyFirebaseCollectionsReadyOnline(): Promise<boolean> {
   } catch (err) {
     console.warn('verifyFirebaseCollectionsReadyOnline notice:', err);
     return false;
+  }
+}
+
+export async function saveIdentityVerificationOnline(
+  record: IdentityVerificationRecord
+): Promise<void> {
+  const safeId = toValidId(record.id, 'idv');
+  try {
+    const shrunkId = await shrinkImageDataUrlIfNeeded(record.idDocPhotoUrl, 450_000);
+    const shrunkDip = record.diplomaDocUrl ? await shrinkImageDataUrlIfNeeded(record.diplomaDocUrl, 450_000) : undefined;
+    await createPublicDocWithServerTimestamps(COLLECTIONS.verificationsIdentite, safeId, {
+      ...record,
+      id: safeId,
+      idDocPhotoUrl: shrunkId || record.idDocPhotoUrl.slice(0, 450_000),
+      ...(shrunkDip ? { diplomaDocUrl: shrunkDip } : {}),
+    });
+  } catch (err) {
+    console.warn('saveIdentityVerificationOnline notice:', err);
+  }
+}
+
+export async function syncBossHierarchyRecordsOnline(params: {
+  posts?: StaffPostRecord[];
+  dossiers?: EmployeeDossier[];
+  reports?: HierarchyReportRecord[];
+  payments?: EmployeePaymentRecord[];
+  delegatedAuth?: PatronDelegatedAuth;
+  securityAlerts?: PatronSecurityAlert[];
+}): Promise<void> {
+  if (!isFirebaseAdminSignedIn()) return;
+  try {
+    if (params.delegatedAuth) {
+      await upsertDocWithServerTimestamps(COLLECTIONS.autorisationsPatron, 'default', {
+        ...params.delegatedAuth,
+        id: 'default',
+      });
+    }
+    if (Array.isArray(params.posts)) {
+      for (const post of params.posts.slice(0, 40)) {
+        await upsertDocWithServerTimestamps(COLLECTIONS.postesNayopro, post.id, { ...post });
+      }
+    }
+    if (Array.isArray(params.dossiers)) {
+      for (const dos of params.dossiers.slice(0, 40)) {
+        await upsertDocWithServerTimestamps(COLLECTIONS.dossiersEmployes, dos.id, {
+          id: dos.id,
+          postId: dos.postId,
+          fullName: dos.fullName,
+          roleCode: dos.roleCode,
+          educationLevel: dos.educationLevel,
+          status: dos.status,
+        });
+      }
+    }
+    if (Array.isArray(params.reports)) {
+      for (const rep of params.reports.slice(0, 40)) {
+        await upsertDocWithServerTimestamps(COLLECTIONS.rapportsHierarchie, rep.id, {
+          id: rep.id,
+          authorDossierId: rep.authorDossierId,
+          authorRoleCode: rep.authorRoleCode,
+          targetRoleCode: rep.targetRoleCode,
+          title: rep.title,
+          summary: rep.summary.slice(0, 3500),
+          status: rep.status,
+        });
+      }
+    }
+    if (Array.isArray(params.payments)) {
+      for (const pay of params.payments.slice(0, 40)) {
+        await upsertDocWithServerTimestamps(COLLECTIONS.paiementsEmployes, pay.id, {
+          id: pay.id,
+          dossierId: pay.dossierId,
+          amountCdf: pay.amountCdf,
+          motif: pay.motif,
+          mode: pay.mode,
+          proofOrReference: pay.proofOrReference,
+        });
+      }
+    }
+    if (Array.isArray(params.securityAlerts)) {
+      for (const al of params.securityAlerts.slice(0, 30)) {
+        await upsertDocWithServerTimestamps(COLLECTIONS.alertesSecuritePatron, al.id, {
+          id: al.id,
+          actorName: al.actorName,
+          actorRoleCode: al.actorRoleCode,
+          attemptedAction: al.attemptedAction,
+          severity: al.severity,
+          acknowledged: al.acknowledged,
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('syncBossHierarchyRecordsOnline notice:', err);
   }
 }
 

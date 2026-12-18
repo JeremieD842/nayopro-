@@ -30,6 +30,7 @@ import {
   isExpertVerifiedStrict,
 } from '../src/data/kinshasaData.ts';
 import { DEFAULT_EXCHANGE_RATES, convertFromCdf } from '../src/lib/currencyMath.ts';
+import { resolveAdVisualImage } from '../src/lib/mediaUpload.ts';
 import type {
   AdminDailySeriesPoint,
   AdminLogEntry,
@@ -72,7 +73,20 @@ import type {
   UrgentBroadcast,
   UserAccount,
   WaitingDemand,
+  StaffPostRecord,
+  EmployeeDossier,
+  PostAccessCodeRecord,
+  EmployeeActivityLog,
+  HierarchyReportRecord,
+  EmployeePaymentRecord,
+  IdentityVerificationRecord,
+  PatronDelegatedAuth,
+  PatronSecurityAlert,
 } from '../src/types.ts';
+
+export interface StoredPostAccessCode extends PostAccessCodeRecord {
+  passwordHash: string;
+}
 
 export interface StoredUser extends UserAccount {
   passwordHash: string;
@@ -156,7 +170,187 @@ export interface DatabaseState {
   exchangeRates: ExchangeRates;
   visitorStats: { total: number; dailyLog: Record<string, number> };
   broadcasts: Array<{ id: string; message: string; sender: string; createdAt: string }>;
+  staffPosts: StaffPostRecord[];
+  employeeDossiers: EmployeeDossier[];
+  postAccessCodes: StoredPostAccessCode[];
+  employeeActivityLogs: EmployeeActivityLog[];
+  hierarchyReports: HierarchyReportRecord[];
+  employeePayments: EmployeePaymentRecord[];
+  identityVerifications: IdentityVerificationRecord[];
+  patronDelegatedAuth: PatronDelegatedAuth;
+  patronSecurityAlerts: PatronSecurityAlert[];
 }
+
+export const INITIAL_STAFF_POSTS: StaffPostRecord[] = [
+  {
+    id: 'vp-dga',
+    title: 'Directeur Adjoint / DGA',
+    roleCode: 'DIRECTEUR_ADJOINT',
+    hierarchyLevel: 2,
+    scope: 'NATIONAL',
+    cityOrCountry: 'Kinshasa HQ',
+    salaryCdf: 2500000,
+    description: 'Supervise les Directeurs Nationaux & Internationaux et valide les missions sans accès bancaire Patron ni code du site.',
+    slotsCount: 1,
+    status: 'VIDE',
+    createdAt: '2026-01-10T08:00:00.000Z',
+    updatedAt: '2026-01-10T08:00:00.000Z',
+  },
+  {
+    id: 'vp-sec',
+    title: 'Secrétaire Générale',
+    roleCode: 'SECRETAIRE_GENERALE',
+    hierarchyLevel: 3,
+    scope: 'NATIONAL',
+    cityOrCountry: 'Kinshasa HQ',
+    salaryCdf: 1800000,
+    description: 'Reçoit tous les rapports journaliers, les regroupe en 1 seul Rapport Journalier clair pour le Patron.',
+    slotsCount: 1,
+    status: 'VIDE',
+    createdAt: '2026-01-10T08:00:00.000Z',
+    updatedAt: '2026-01-10T08:00:00.000Z',
+  },
+  {
+    id: 'vp-int',
+    title: 'Directeur International',
+    roleCode: 'DIRECTEUR_INTERNATIONAL',
+    hierarchyLevel: 4,
+    scope: 'INTERNATIONAL',
+    cityOrCountry: 'Congo Brazzaville / Angola / France / Belgique / USA',
+    salaryCdf: 2200000,
+    description: 'Gère la croissance et les délégués NAYOPRO à l’international hors RDC.',
+    slotsCount: 1,
+    status: 'VIDE',
+    createdAt: '2026-01-10T08:00:00.000Z',
+    updatedAt: '2026-01-10T08:00:00.000Z',
+  },
+  {
+    id: 'vp-nat',
+    title: 'Directeur National RDC',
+    roleCode: 'DIRECTEUR_NATIONAL_RDC',
+    hierarchyLevel: 5,
+    scope: 'NATIONAL',
+    cityOrCountry: '26 Provinces RDC',
+    salaryCdf: 2100000,
+    description: 'Supervise les Directeurs Provinciaux sur les 26 provinces de la RDC.',
+    slotsCount: 1,
+    status: 'VIDE',
+    createdAt: '2026-01-10T08:00:00.000Z',
+    updatedAt: '2026-01-10T08:00:00.000Z',
+  },
+  {
+    id: 'vp-prov-kat',
+    title: 'Directeur Provincial Haut-Katanga',
+    roleCode: 'DIRECTEUR_PROVINCIAL',
+    hierarchyLevel: 6,
+    scope: 'PROVINCIAL',
+    cityOrCountry: 'Haut-Katanga',
+    salaryCdf: 1500000,
+    description: 'Coordone les Délégués Commerciaux et opérations de la province.',
+    slotsCount: 1,
+    status: 'VIDE',
+    createdAt: '2026-01-10T08:00:00.000Z',
+    updatedAt: '2026-01-10T08:00:00.000Z',
+  },
+  {
+    id: 'vp-1',
+    title: 'Délégué Commercial Lubumbashi',
+    roleCode: 'DELEGUE_COMMERCIAL',
+    hierarchyLevel: 7,
+    scope: 'VILLE',
+    cityOrCountry: 'Lubumbashi',
+    salaryCdf: 1100000,
+    description: 'Vend les abonnements, suit les experts de Lubumbashi et envoie le rapport journalier.',
+    slotsCount: 1,
+    status: 'VIDE',
+    createdAt: '2026-01-10T08:00:00.000Z',
+    updatedAt: '2026-01-10T08:00:00.000Z',
+  },
+  {
+    id: 'vp-2',
+    title: 'Délégué Commercial Goma',
+    roleCode: 'DELEGUE_COMMERCIAL',
+    hierarchyLevel: 7,
+    scope: 'VILLE',
+    cityOrCountry: 'Goma',
+    salaryCdf: 1100000,
+    description: 'Vend les abonnements, suit les experts de Goma et envoie le rapport journalier.',
+    slotsCount: 1,
+    status: 'VIDE',
+    createdAt: '2026-01-10T08:00:00.000Z',
+    updatedAt: '2026-01-10T08:00:00.000Z',
+  },
+  {
+    id: 'vp-3',
+    title: 'Délégué Commercial Matadi',
+    roleCode: 'DELEGUE_COMMERCIAL',
+    hierarchyLevel: 7,
+    scope: 'VILLE',
+    cityOrCountry: 'Matadi',
+    salaryCdf: 1050000,
+    description: 'Vend les abonnements, suit les experts de Matadi et envoie le rapport journalier.',
+    slotsCount: 1,
+    status: 'VIDE',
+    createdAt: '2026-01-10T08:00:00.000Z',
+    updatedAt: '2026-01-10T08:00:00.000Z',
+  },
+  {
+    id: 'vp-comp',
+    title: 'Comptable / Financier Kinshasa HQ',
+    roleCode: 'COMPTABLE_FINANCIER',
+    hierarchyLevel: 8,
+    scope: 'VILLE',
+    cityOrCountry: 'Kinshasa HQ',
+    salaryCdf: 1600000,
+    description: 'Suit uniquement les entrées/sorties et preuves financières, envoie le rapport financier chaque soir à la Secrétaire.',
+    slotsCount: 1,
+    status: 'VIDE',
+    createdAt: '2026-01-10T08:00:00.000Z',
+    updatedAt: '2026-01-10T08:00:00.000Z',
+  },
+  {
+    id: 'vp-4',
+    title: 'Chargé de Marketing',
+    roleCode: 'MARKETING',
+    hierarchyLevel: 9,
+    scope: 'VILLE',
+    cityOrCountry: 'Kinshasa HQ',
+    salaryCdf: 950000,
+    description: 'Publie les affiches/publicités panneau, suit les vues et envoie le rapport marketing.',
+    slotsCount: 1,
+    status: 'VIDE',
+    createdAt: '2026-01-10T08:00:00.000Z',
+    updatedAt: '2026-01-10T08:00:00.000Z',
+  },
+  {
+    id: 'vp-6',
+    title: 'Réceptionniste 2',
+    roleCode: 'RECEPTIONNISTE',
+    hierarchyLevel: 9,
+    scope: 'VILLE',
+    cityOrCountry: 'Kinshasa Accueil',
+    salaryCdf: 750000,
+    description: 'Enregistre les visiteurs, appels entrants et clients au centre.',
+    slotsCount: 2,
+    status: 'VIDE',
+    createdAt: '2026-01-10T08:00:00.000Z',
+    updatedAt: '2026-01-10T08:00:00.000Z',
+  },
+  {
+    id: 'vp-ter',
+    title: 'Agent de Terrain',
+    roleCode: 'AGENT_TERRAIN',
+    hierarchyLevel: 9,
+    scope: 'VILLE',
+    cityOrCountry: 'Kinshasa Terrain',
+    salaryCdf: 700000,
+    description: 'Accomplit les missions terrain quotidiennes avec preuve photo et envoi au Délégué.',
+    slotsCount: 5,
+    status: 'VIDE',
+    createdAt: '2026-01-10T08:00:00.000Z',
+    updatedAt: '2026-01-10T08:00:00.000Z',
+  },
+];
 
 const INITIAL_MACHINERY_FLEET: MachineryItem[] = [
   {
@@ -1112,6 +1306,20 @@ function createInitialState(): DatabaseState {
     exchangeRates: structuredClone(DEFAULT_EXCHANGE_RATES),
     visitorStats: { total: 0, dailyLog: {} },
     broadcasts: [],
+    staffPosts: structuredClone(INITIAL_STAFF_POSTS),
+    employeeDossiers: [],
+    postAccessCodes: [],
+    employeeActivityLogs: [],
+    hierarchyReports: [],
+    employeePayments: [],
+    identityVerifications: [],
+    patronDelegatedAuth: {
+      directeurAdjointCanValidateIds: false,
+      secretaireCanPrepareIdList: true,
+      delegueCanVerifyCityIds: false,
+      updatedAt: new Date().toISOString(),
+    },
+    patronSecurityAlerts: [],
   };
   syncMatriculesAndProvinces(state, true);
   return state;
@@ -1284,6 +1492,26 @@ function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
           }
         : { total: 0, dailyLog: {} },
     broadcasts: Array.isArray(parsed.broadcasts) ? parsed.broadcasts : [],
+    staffPosts:
+      Array.isArray(parsed.staffPosts) && parsed.staffPosts.length > 0
+        ? parsed.staffPosts
+        : structuredClone(INITIAL_STAFF_POSTS),
+    employeeDossiers: Array.isArray(parsed.employeeDossiers) ? parsed.employeeDossiers : [],
+    postAccessCodes: Array.isArray(parsed.postAccessCodes) ? parsed.postAccessCodes : [],
+    employeeActivityLogs: Array.isArray(parsed.employeeActivityLogs) ? parsed.employeeActivityLogs : [],
+    hierarchyReports: Array.isArray(parsed.hierarchyReports) ? parsed.hierarchyReports : [],
+    employeePayments: Array.isArray(parsed.employeePayments) ? parsed.employeePayments : [],
+    identityVerifications: Array.isArray(parsed.identityVerifications) ? parsed.identityVerifications : [],
+    patronDelegatedAuth:
+      parsed.patronDelegatedAuth && typeof parsed.patronDelegatedAuth === 'object'
+        ? {
+            directeurAdjointCanValidateIds: Boolean(parsed.patronDelegatedAuth.directeurAdjointCanValidateIds),
+            secretaireCanPrepareIdList: parsed.patronDelegatedAuth.secretaireCanPrepareIdList !== false,
+            delegueCanVerifyCityIds: Boolean(parsed.patronDelegatedAuth.delegueCanVerifyCityIds),
+            updatedAt: parsed.patronDelegatedAuth.updatedAt || new Date().toISOString(),
+          }
+        : initial.patronDelegatedAuth,
+    patronSecurityAlerts: Array.isArray(parsed.patronSecurityAlerts) ? parsed.patronSecurityAlerts : [],
   };
 
   let reencryptedLegacy = false;
@@ -1480,7 +1708,8 @@ function normalizeAdMediaItems(ad: BillboardAd): BillboardAd['mediaItems'] {
   if (out.length === 0) {
     const fallbackUrl =
       (ad.mediaUrl && ad.mediaUrl.trim()) ||
-      'https://images.unsplash.com/photo-1541888946425-d0fbb18f86f7?auto=format&fit=crop&w=1200&q=80';
+      (ad.imageUrl && ad.imageUrl.trim()) ||
+      resolveAdVisualImage(ad);
     const isVid = ad.mediaType === 'VIDEO' || /\.(mp4|webm|mov)(\?|$)/i.test(fallbackUrl);
     out.push({
       id: `${ad.id}-m-fallback`,
@@ -1503,7 +1732,8 @@ export function resolveBillboardAds(state: DatabaseState, publicOnly: boolean): 
     const comments = Array.isArray(ad.comments) ? ad.comments : [];
     const mediaItems = normalizeAdMediaItems(ad);
     const primaryMedia = mediaItems && mediaItems.length > 0 ? mediaItems[0] : undefined;
-    const primaryUrl = ad.mediaUrl || primaryMedia?.mediaUrl || primaryMedia?.dataUrl || ad.videoDataUrl || ad.photoDataUrl;
+    const visualFallback = resolveAdVisualImage(ad);
+    const primaryUrl = ad.mediaUrl || primaryMedia?.mediaUrl || primaryMedia?.dataUrl || ad.videoDataUrl || ad.photoDataUrl || visualFallback;
     const effectiveStatut: 'actif' | 'inactif' = ad.status === 'ACTIVE' ? 'actif' : 'inactif';
 
     if (isExternal) {

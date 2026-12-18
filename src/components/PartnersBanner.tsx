@@ -10,7 +10,7 @@ interface PartnersBannerProps {
   seamlessTop?: boolean;
 }
 
-function resolvePartnerHref(partner: PartnerItem, lang: 'fr' | 'ln' | 'en' | 'sw'): string {
+function resolvePartnerHref(partner: PartnerItem, lang: 'fr' | 'ln' | 'en' | 'sw' | 'pt' | 'es'): string {
   const rawWa = (partner.whatsappUrl || partner.whatsapp || '').trim();
   const safeWaUrl = sanitizeSafeHttpUrl(rawWa);
   if (safeWaUrl) {
@@ -25,7 +25,9 @@ function resolvePartnerHref(partner: PartnerItem, lang: 'fr' | 'ln' | 'en' | 'sw
         `Bonjour ${partner.name}, je viens depuis la bannière Partenaires NAYOPRO.`,
         `Mbote ${partner.name}, nawuti na bannière ya Baninga NAYOPRO.`,
         `Hello ${partner.name}, I am reaching out from the NAYOPRO Partners banner.`,
-        `Habari ${partner.name}, nawasiliana kutoka kwenye bango la Washirika wa NAYOPRO.`
+        `Habari ${partner.name}, nawasiliana kutoka kwenye bango la Washirika wa NAYOPRO.`,
+        `Olá ${partner.name}, venho através do banner de Parceiros NAYOPRO.`,
+        `Hola ${partner.name}, te escribo desde el banner de Socios NAYOPRO.`
       )
     )}`;
   }

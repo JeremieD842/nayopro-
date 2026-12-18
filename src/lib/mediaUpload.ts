@@ -3,22 +3,123 @@
 
 export const DEFAULT_NAYO_AD_IMAGE = '/icon-512.png';
 
-export const MAX_PHOTO_BYTES = 50 * 1024 * 1024; // 50 Mo
+export function resolveAdVisualImage(
+  ad?: {
+    title?: string;
+    description?: string;
+    nomSociete?: string;
+    providerName?: string;
+    visualKey?: string;
+  } | null
+): string {
+  if (!ad) return 'https://images.unsplash.com/photo-1541888946425-d0fbb18f064f?auto=format&fit=crop&w=1200&q=80';
+  const text = `${ad.title || ''} ${ad.description || ''} ${ad.nomSociete || ''} ${ad.providerName || ''} ${ad.visualKey || ''}`.toLowerCase();
+
+  if (
+    text.includes('patio') ||
+    text.includes('restaurant') ||
+    text.includes('grill') ||
+    text.includes('café') ||
+    text.includes('cafe') ||
+    text.includes('terrasse') ||
+    text.includes('repas') ||
+    text.includes('food') ||
+    text.includes('menu') ||
+    text.includes('cuisine') ||
+    text.includes('bar') ||
+    text.includes('traiteur') ||
+    text.includes('buffet')
+  ) {
+    return 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1200&q=80';
+  }
+  if (
+    text.includes('solaire') ||
+    text.includes('panneau') ||
+    text.includes('batterie') ||
+    text.includes('onduleur') ||
+    text.includes('électric') ||
+    text.includes('elec') ||
+    text.includes('snel') ||
+    text.includes('énergie')
+  ) {
+    return 'https://images.unsplash.com/photo-1509391366360-2e959784a276?auto=format&fit=crop&w=1200&q=80';
+  }
+  if (
+    text.includes('bâtiment') ||
+    text.includes('batiment') ||
+    text.includes('construction') ||
+    text.includes('maçon') ||
+    text.includes('architecture') ||
+    text.includes('chantier') ||
+    text.includes('immeuble') ||
+    text.includes('clé en main')
+  ) {
+    return 'https://images.unsplash.com/photo-1503387762-592deb58ef4e?auto=format&fit=crop&w=1200&q=80';
+  }
+  if (
+    text.includes('ciment') ||
+    text.includes('fer') ||
+    text.includes('béton') ||
+    text.includes('beton') ||
+    text.includes('matériaux') ||
+    text.includes('materia') ||
+    text.includes('sable') ||
+    text.includes('gravier') ||
+    text.includes('tôle')
+  ) {
+    return 'https://images.unsplash.com/photo-1541888946425-d0fbb18f064f?auto=format&fit=crop&w=1200&q=80';
+  }
+  if (
+    text.includes('engin') ||
+    text.includes('grue') ||
+    text.includes('excavatrice') ||
+    text.includes('camion') ||
+    text.includes('location') ||
+    text.includes('groupe') ||
+    text.includes('matériel')
+  ) {
+    return 'https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&w=1200&q=80';
+  }
+  if (
+    text.includes('auto') ||
+    text.includes('voiture') ||
+    text.includes('moto') ||
+    text.includes('garage') ||
+    text.includes('véhicule') ||
+    text.includes('transport')
+  ) {
+    return 'https://images.unsplash.com/photo-1486006920555-c77dce18193b?auto=format&fit=crop&w=1200&q=80';
+  }
+  if (
+    text.includes('mode') ||
+    text.includes('boutique') ||
+    text.includes('habits') ||
+    text.includes('vêtement') ||
+    text.includes('chaussure') ||
+    text.includes('électronique') ||
+    text.includes('téléphone')
+  ) {
+    return 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?auto=format&fit=crop&w=1200&q=80';
+  }
+  return 'https://images.unsplash.com/photo-1541888946425-d0fbb18f064f?auto=format&fit=crop&w=1200&q=80';
+}
+
+export const MAX_PHOTO_BYTES = 100 * 1024 * 1024; // 100 Mo pour documents, CVs, factures et photos
 export const COMPRESS_PHOTO_THRESHOLD_BYTES = 10 * 1024 * 1024; // 10 Mo
 export const PHOTO_MAX_WIDTH_PX = 1600;
 export const PHOTO_COMPRESSION_QUALITY = 0.85;
-export const MAX_BILLBOARD_PHOTOS = 5;
+export const MAX_BILLBOARD_PHOTOS = 10;
 
 export const MAX_VIDEO_BYTES = 500 * 1024 * 1024; // 500 Mo
 export const COMPRESS_VIDEO_THRESHOLD_BYTES = 60 * 1024 * 1024; // 60 Mo
 export const MAX_VIDEO_DURATION_SECONDS = 300; // 5 minutes
 
-export const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // 10 Mo
-export const MAX_AUDIO_DURATION_SECONDS = 60; // 60 secondes
+export const MAX_AUDIO_BYTES = 20 * 1024 * 1024; // 20 Mo
+export const MAX_AUDIO_DURATION_SECONDS = 120; // 120 secondes
 
 export const MAX_UPLOAD_RETRIES = 3;
 export const UPLOAD_FAILED_CONNECTION_MESSAGE = 'Échec upload - Vérifie ta connexion - Réessaie';
-export const MEDIA_UPLOAD_LIMIT_BANNER = 'Photo max 50 Mo • Vidéo max 500 Mo • 5 min max';
+export const MEDIA_UPLOAD_LIMIT_BANNER = 'Document/Photo max 100 Mo • Vidéo max 500 Mo • 5 min max';
 export const MEDIA_ADDED_SUCCESS_MESSAGE = 'Média ajouté avec succès';
 export const EXPECTED_STORAGE_BUCKET = 'nayopro-gratuit.firebasestorage.app';
 export const STORAGE_BILLBOARD_FOLDER = 'panneau_publicitaire';

@@ -590,8 +590,8 @@
         "priorityPhotoUrl": { "type": "string", "maxLength": 650000 },
         "priorityTitle": { "type": "string", "maxLength": 200 },
         "priorityLink": { "type": "string", "maxLength": 500 },
-        "defaultLanguage": { "type": "string", "enum": ["fr", "ln", "en"] },
-        "enabledLanguages": { "type": "array", "description": "Active languages enabled by Admin (fr, ln, en)." },
+        "defaultLanguage": { "type": "string", "enum": ["fr", "ln", "en", "sw", "pt", "es"] },
+        "enabledLanguages": { "type": "array", "description": "Active languages enabled by Admin (fr, ln, en, sw, pt, es)." },
         "updatedAtIso": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -930,6 +930,139 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "nom", "metier", "experience", "whatsapp", "ville", "createdAt", "updatedAt"]
+    },
+    "StaffPost": {
+      "title": "StaffPost",
+      "description": "9-level hierarchical NAYOPRO role post managed exclusively by Patron.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "roleCode": { "type": "string", "maxLength": 60 },
+        "hierarchyLevel": { "type": "number" },
+        "scope": { "type": "string", "enum": ["NATIONAL", "INTERNATIONAL", "PROVINCIAL", "VILLE"] },
+        "cityOrCountry": { "type": "string", "maxLength": 120 },
+        "salaryCdf": { "type": "number" },
+        "description": { "type": "string", "maxLength": 600 },
+        "slotsCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["VIDE", "OCCUPE", "DESACTIVE"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "roleCode", "hierarchyLevel", "status", "createdAt", "updatedAt"]
+    },
+    "EmployeeDossier": {
+      "title": "EmployeeDossier",
+      "description": "Pre-hire employee HR dossier with mandatory CV and ID.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postId": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "maxLength": 140 },
+        "roleCode": { "type": "string", "maxLength": 60 },
+        "educationLevel": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "enum": ["ACTIF", "BLOQUE", "REVOQUE"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "postId", "fullName", "roleCode", "status", "createdAt", "updatedAt"]
+    },
+    "PostAccessCode": {
+      "title": "PostAccessCode",
+      "description": "Role-bound access code assigned to an active employee post.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postId": { "type": "string", "maxLength": 128 },
+        "accessCode": { "type": "string", "maxLength": 60 },
+        "status": { "type": "string", "enum": ["ACTIF", "REVOQUE", "REMPLACE"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "postId", "accessCode", "status", "createdAt", "updatedAt"]
+    },
+    "HierarchyReport": {
+      "title": "HierarchyReport",
+      "description": "Daily operational report escalated up the 9-level chain.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorDossierId": { "type": "string", "maxLength": 128 },
+        "authorRoleCode": { "type": "string", "maxLength": 60 },
+        "targetRoleCode": { "type": "string", "maxLength": 60 },
+        "title": { "type": "string", "maxLength": 160 },
+        "summary": { "type": "string", "maxLength": 4000 },
+        "status": { "type": "string", "enum": ["SOUMIS", "VU_SUPERVISEUR", "CONSOLIDE_SECRETAIRE", "VALIDE_PATRON", "REJETE_PATRON"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorDossierId", "authorRoleCode", "title", "status", "createdAt", "updatedAt"]
+    },
+    "EmployeePayment": {
+      "title": "EmployeePayment",
+      "description": "Patron traced salary/commission payment record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dossierId": { "type": "string", "maxLength": 128 },
+        "amountCdf": { "type": "number" },
+        "motif": { "type": "string", "maxLength": 180 },
+        "mode": { "type": "string", "enum": ["Mobile Money", "Banque"] },
+        "proofOrReference": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "dossierId", "amountCdf", "mode", "proofOrReference", "createdAt", "updatedAt"]
+    },
+    "IdentityVerification": {
+      "title": "IdentityVerification",
+      "description": "Identity & diploma verification record with anti-AI authenticity verdict.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "accountType": { "type": "string", "enum": ["EXPERT", "VENDEUR", "FOURNISSEUR", "ENTREPRISE", "EMPLOYE"] },
+        "province": { "type": "string", "maxLength": 80 },
+        "commune": { "type": "string", "maxLength": 80 },
+        "idDocType": { "type": "string", "enum": ["CARTE_ELECTEUR", "CARTE_IDENTITE", "PASSEPORT", "PERMIS_TRAVAIL", "PERMIS_CONDUIRE"] },
+        "idDocPhotoUrl": { "type": "string", "maxLength": 650000 },
+        "diplomaDocUrl": { "type": "string", "maxLength": 650000 },
+        "diplomaAutoVerified": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["EN_ATTENTE", "VALIDE", "REFUSE", "NOUVELLE_PHOTO_DEMANDEE"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fullName", "accountType", "idDocType", "idDocPhotoUrl", "status", "createdAt", "updatedAt"]
+    },
+    "PatronSecurityAlert": {
+      "title": "PatronSecurityAlert",
+      "description": "Real-time Boss security alert when an employee triggers a restricted check.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "maxLength": 140 },
+        "actorRoleCode": { "type": "string", "maxLength": 60 },
+        "attemptedAction": { "type": "string", "maxLength": 300 },
+        "severity": { "type": "string", "enum": ["CRITIQUE", "HAUTE"] },
+        "acknowledged": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorName", "attemptedAction", "severity", "createdAt", "updatedAt"]
+    },
+    "PatronDelegatedAuth": {
+      "title": "PatronDelegatedAuth",
+      "description": "Patron delegation toggles controlling identity verification permissions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "directeurAdjointCanValidateIds": { "type": "boolean" },
+        "secretaireCanPrepareIdList": { "type": "boolean" },
+        "delegueCanVerifyCityIds": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "directeurAdjointCanValidateIds", "secretaireCanPrepareIdList", "delegueCanVerifyCityIds", "updatedAt"]
     }
   },
   "firestore": {
@@ -1072,6 +1205,38 @@
     "/admin_private_vault/{docId}": {
       "schema": { "$ref": "#/entities/AdminPrivateVaultItem" },
       "description": "CMS Phase 1 private Founder/Admin vault documents and confidential metadata. Zero access for visitors, clients, or providers; no permanent download URLs stored."
+    },
+    "/postes_nayopro/{postId}": {
+      "schema": { "$ref": "#/entities/StaffPost" },
+      "description": "Hierarchical 9-level posts created and managed exclusively by Patron."
+    },
+    "/dossiers_employes/{dossierId}": {
+      "schema": { "$ref": "#/entities/EmployeeDossier" },
+      "description": "Pre-hire employee HR dossiers with mandatory CVs."
+    },
+    "/codes_acces_postes/{codeId}": {
+      "schema": { "$ref": "#/entities/PostAccessCode" },
+      "description": "Role-bound access codes for employee login."
+    },
+    "/rapports_hierarchie/{reportId}": {
+      "schema": { "$ref": "#/entities/HierarchyReport" },
+      "description": "Daily operational reports flowing up the NAYOPRO hierarchy."
+    },
+    "/paiements_employes/{paymentId}": {
+      "schema": { "$ref": "#/entities/EmployeePayment" },
+      "description": "Patron traced salary & allowance payments."
+    },
+    "/verifications_identite/{verifId}": {
+      "schema": { "$ref": "#/entities/IdentityVerification" },
+      "description": "Mandatory identity & diploma verification records with Anti-AI status."
+    },
+    "/alertes_securite_patron/{alertId}": {
+      "schema": { "$ref": "#/entities/PatronSecurityAlert" },
+      "description": "Boss-only security alerts for unauthorized access attempts."
+    },
+    "/autorisations_patron/{authId}": {
+      "schema": { "$ref": "#/entities/PatronDelegatedAuth" },
+      "description": "Patron delegation permissions for identity verification."
     }
   }
 }

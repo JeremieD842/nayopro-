@@ -2121,7 +2121,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
             { key: 'videos', label: `NAYO PRO TV (${filteredVideos.length})`, icon: <Video className="w-3.5 h-3.5" /> },
             { key: 'pubs', label: `Pubs (${filteredAds.length})`, icon: <Megaphone className="w-3.5 h-3.5" /> },
             { key: 'cvs', label: `CVs (${filteredCvs.length})`, icon: <Briefcase className="w-3.5 h-3.5" /> },
-            { key: 'staff-boss', label: `👥 Équipe & Postes`, icon: <Users className="w-3.5 h-3.5 text-[#FFC107]" /> },
+            { key: 'staff-boss', label: `👥 Équipe, Codes & Identités`, icon: <Users className="w-3.5 h-3.5 text-[#FFC107]" /> },
           ] as const
         ).map((tab) => (
           <button
@@ -3691,7 +3691,13 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
         {/* STAFF & BOSS FULL POWER PANEL */}
         {activeTab === 'staff-boss' && (
           <div className="space-y-4">
-            <AdminStaffAndBossPanel onBossAction={() => {}} />
+            <AdminStaffAndBossPanel
+              ads={ads}
+              users={users}
+              providers={providers}
+              cvs={cvs}
+              onBossAction={() => {}}
+            />
           </div>
         )}
       </div>

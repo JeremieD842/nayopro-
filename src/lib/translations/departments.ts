@@ -333,44 +333,87 @@ const TRANSVERSAL_TRANSLATIONS: Record<string, Lang4> = {
   'Opportunités': { ln: 'Ba Opportunités', en: 'Opportunities', sw: 'Fursa' },
 };
 
+const TRANSVERSAL_PT: Record<string, string> = {
+  'Acheter': 'Comprar',
+  'Vendre': 'Vender',
+  'Louer': 'Alugar',
+  'Réserver': 'Reservar',
+  'Trouver un expert': 'Encontrar um especialista',
+  'Demander un devis': 'Pedir orçamento',
+  'Trouver un fournisseur': 'Encontrar fornecedor',
+  'Trouver un partenaire': 'Encontrar parceiro',
+  'Recruter': 'Recrutar',
+  'Publier un CV': 'Publicar CV',
+  'Sous-traiter': 'Subcontratar',
+  'Opportunités': 'Oportunidades',
+};
+
+const TRANSVERSAL_ES: Record<string, string> = {
+  'Acheter': 'Comprar',
+  'Vendre': 'Vender',
+  'Louer': 'Alquilar',
+  'Réserver': 'Reservar',
+  'Trouver un expert': 'Encontrar un experto',
+  'Demander un devis': 'Solicitar presupuesto',
+  'Trouver un fournisseur': 'Encontrar proveedor',
+  'Trouver un partenaire': 'Encontrar socio',
+  'Recruter': 'Reclutar',
+  'Publier un CV': 'Publicar CV',
+  'Sous-traiter': 'Subcontratar',
+  'Opportunités': 'Oportunidades',
+};
+
 export function getLocalizedDeptName(dept: Pick<DepartmentItem, 'id' | 'name'>, lang: AppLanguage): string {
   const safeName = typeof dept?.name === 'string' ? dept.name : '';
   const safeId = typeof dept?.id === 'string' ? dept.id : '';
   if (lang === 'fr') return safeName;
-  return DEPT_TRANSLATIONS[safeId]?.name[lang] || safeName;
+  if (lang === 'ln' || lang === 'en' || lang === 'sw') {
+    return DEPT_TRANSLATIONS[safeId]?.name[lang] || safeName;
+  }
+  return DEPT_TRANSLATIONS[safeId]?.name.en || safeName;
 }
 
 export function getLocalizedDeptDesc(dept: Pick<DepartmentItem, 'id' | 'description'>, lang: AppLanguage): string {
   const safeDesc = typeof dept?.description === 'string' ? dept.description : '';
   const safeId = typeof dept?.id === 'string' ? dept.id : '';
   if (lang === 'fr') return safeDesc;
-  return DEPT_TRANSLATIONS[safeId]?.desc[lang] || safeDesc;
+  if (lang === 'ln' || lang === 'en' || lang === 'sw') {
+    return DEPT_TRANSLATIONS[safeId]?.desc[lang] || safeDesc;
+  }
+  return DEPT_TRANSLATIONS[safeId]?.desc.en || safeDesc;
 }
 
 export function getLocalizedService(service: string, lang: AppLanguage): string {
   const safeService = typeof service === 'string' ? service : String(service || '');
   if (lang === 'fr') return safeService;
-  return SERVICE_TRANSLATIONS[safeService]?.[lang] || SERVICE_TRANSLATIONS[safeService.trim()]?.[lang] || safeService;
+  const fallbackKey: 'ln' | 'en' | 'sw' = lang === 'ln' || lang === 'sw' || lang === 'en' ? lang : 'en';
+  return (
+    SERVICE_TRANSLATIONS[safeService]?.[fallbackKey] ||
+    SERVICE_TRANSLATIONS[safeService.trim()]?.[fallbackKey] ||
+    safeService
+  );
 }
 
 export function getLocalizedTransversalAction(action: string, lang: AppLanguage): string {
   const safeAction = typeof action === 'string' ? action : String(action || '');
   if (lang === 'fr') return safeAction;
+  if (lang === 'pt') return TRANSVERSAL_PT[safeAction] || TRANSVERSAL_TRANSLATIONS[safeAction]?.en || safeAction;
+  if (lang === 'es') return TRANSVERSAL_ES[safeAction] || TRANSVERSAL_TRANSLATIONS[safeAction]?.en || safeAction;
   return TRANSVERSAL_TRANSLATIONS[safeAction]?.[lang] || safeAction;
 }
 
 export function getLocalizedProblemDeptLabel(id: string, fallbackFr: string, lang: AppLanguage): string {
   if (lang === 'fr') return fallbackFr;
-  const map: Record<string, Lang4> = {
-    plomberie: { ln: 'Plomberie (Mayi)', en: 'Plumbing', sw: 'Bomba la Maji' },
-    electricite: { ln: 'Courant / Électricité', en: 'Electricity', sw: 'Umeme' },
-    mecanique: { ln: 'Mécanique', en: 'Mechanics', sw: 'Ufundi Magari' },
-    coiffure: { ln: 'Kokata suki / Kitoko', en: 'Hair & Beauty', sw: 'Saluni / Urembo' },
-    construction: { ln: 'Botongi / Maçonnerie', en: 'Construction / Masonry', sw: 'Ujenzi / Uashi' },
-    menage: { ln: 'Bopeto / Ménage', en: 'Cleaning / Housekeeping', sw: 'Usafi wa Nyumba' },
-    informatique: { ln: 'Téléphone / Informatique', en: 'Phone / IT', sw: 'Simu / Kompyuta' },
-    transport: { ln: 'Transport / Komema biloko', en: 'Transport / Delivery', sw: 'Usafiri / Usambazaji' },
-    autre: { ln: 'Mosusu', en: 'Other', sw: 'Nyingine' },
+  const map: Record<string, Lang4 & { pt: string; es: string }> = {
+    plomberie: { ln: 'Plomberie (Mayi)', en: 'Plumbing', sw: 'Bomba la Maji', pt: 'Canalização', es: 'Fontanería' },
+    electricite: { ln: 'Courant / Électricité', en: 'Electricity', sw: 'Umeme', pt: 'Eletricidade', es: 'Electricidad' },
+    mecanique: { ln: 'Mécanique', en: 'Mechanics', sw: 'Ufundi Magari', pt: 'Mecânica', es: 'Mecánica' },
+    coiffure: { ln: 'Kokata suki / Kitoko', en: 'Hair & Beauty', sw: 'Saluni / Urembo', pt: 'Cabelo & Beleza', es: 'Peluquería & Belleza' },
+    construction: { ln: 'Botongi / Maçonnerie', en: 'Construction / Masonry', sw: 'Ujenzi / Uashi', pt: 'Construção / Alvenaria', es: 'Construcción / Albañilería' },
+    menage: { ln: 'Bopeto / Ménage', en: 'Cleaning / Housekeeping', sw: 'Usafi wa Nyumba', pt: 'Limpeza / Doméstica', es: 'Limpieza / Hogar' },
+    informatique: { ln: 'Téléphone / Informatique', en: 'Phone / IT', sw: 'Simu / Kompyuta', pt: 'Telemóvel / Informática', es: 'Teléfono / Informática' },
+    transport: { ln: 'Transport / Komema biloko', en: 'Transport / Delivery', sw: 'Usafiri / Usambazaji', pt: 'Transporte / Entregas', es: 'Transporte / Envíos' },
+    autre: { ln: 'Mosusu', en: 'Other', sw: 'Nyingine', pt: 'Outro', es: 'Otro' },
   };
   return map[id]?.[lang] || fallbackFr;
 }
