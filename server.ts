@@ -5392,7 +5392,7 @@ export async function createApp(
     saveDatabase();
     res.status(201).json({
       ad,
-      message: 'Votre demande de publicité est en attente de validation. Contact : nayopro2@gmail.com',
+      message: 'Votre demande de publicité est en attente de validation. Contact : contact@nayopro.pro',
     });
   });
 

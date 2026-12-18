@@ -28,7 +28,7 @@ export const BRAND_INFO = {
   website: 'https://www.nayopro.pro',
   founder: 'Jérémie DIMBELE LUKAU',
   city: 'RDC (26 Provinces) · Brazzaville · International',
-  email: 'nayopro2@gmail.com',
+  email: 'contact@nayopro.pro',
   phoneDisplay: '+243 821 338 794',
   phoneRaw: '243821338794',
 } as const;
