@@ -12,13 +12,13 @@ import {
 import {
   doc,
   getDoc,
-  getDocFromServer,
   getFirestore,
   initializeFirestore,
   persistentLocalCache,
   persistentMultipleTabManager,
   serverTimestamp,
   setDoc,
+  setLogLevel,
 } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -36,6 +36,7 @@ const dbTarget =
 function createFirestoreDb() {
   if (typeof window !== 'undefined') {
     try {
+      setLogLevel('error');
       return initializeFirestore(
         firebaseApp,
         {
@@ -162,7 +163,7 @@ export async function testConnection(): Promise<boolean> {
   }
   connectionTestPromise = (async () => {
     try {
-      await getDocFromServer(doc(firestoreDb, 'test', 'connection'));
+      await getDoc(doc(firestoreDb, 'test', 'connection'));
       return true;
     } catch (error) {
       if (error instanceof Error && error.message.includes('the client is offline')) {
