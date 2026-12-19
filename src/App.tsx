@@ -64,7 +64,6 @@ import {
   setEmployeeAuthToken,
 } from './lib/api.ts';
 import { firebaseAuth, isFirebaseAdminSignedIn, signOutFirebaseAdmin, testConnection } from './lib/firebase.ts';
-import { DEFAULT_NAYO_AD_IMAGE, resolveAdVisualImage } from './lib/mediaUpload.ts';
 import {
   CurrencyProvider,
   DEFAULT_EXCHANGE_RATES,
@@ -252,42 +251,22 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('nayopro_persisted_billboard_ads_v1') : null;
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const byId = new Map<string, BillboardAd>();
-          INITIAL_BILLBOARD_ADS.forEach((a) => byId.set(a.id, a));
-          parsed.forEach((a: BillboardAd) => {
-            if (a && a.id) {
-              const existing = byId.get(a.id);
-              const visual = resolveAdVisualImage(a);
-              byId.set(a.id, {
-                ...a,
-                imageUrl: a.imageUrl && a.imageUrl !== DEFAULT_NAYO_AD_IMAGE ? a.imageUrl : (existing?.imageUrl || visual),
-                photoDataUrl: a.photoDataUrl && a.photoDataUrl !== DEFAULT_NAYO_AD_IMAGE ? a.photoDataUrl : (existing?.photoDataUrl || visual),
-                mediaUrl: a.mediaUrl && a.mediaUrl !== DEFAULT_NAYO_AD_IMAGE ? a.mediaUrl : (existing?.mediaUrl || visual),
-              });
-            }
-          });
-          initialList = Array.from(byId.values());
+        if (Array.isArray(parsed)) {
+          initialList = parsed.filter((a: BillboardAd) => Boolean(a && a.id));
         }
       }
     } catch {}
-    return initialList
-      .filter((a) => a.status === 'ACTIVE' && !deleted.has(a.id))
-      .map((a) => {
-        const visual = resolveAdVisualImage(a);
-        return {
-          ...a,
-          imageUrl: a.imageUrl && a.imageUrl !== DEFAULT_NAYO_AD_IMAGE ? a.imageUrl : visual,
-          photoDataUrl: a.photoDataUrl && a.photoDataUrl !== DEFAULT_NAYO_AD_IMAGE ? a.photoDataUrl : visual,
-          mediaUrl: a.mediaUrl && a.mediaUrl !== DEFAULT_NAYO_AD_IMAGE ? a.mediaUrl : visual,
-        };
-      });
+    return initialList.filter((a) => !deleted.has(a.id));
   });
 
   useEffect(() => {
     try {
-      if (typeof localStorage !== 'undefined' && billboardAds.length > 0) {
-        localStorage.setItem('nayopro_persisted_billboard_ads_v1', JSON.stringify(billboardAds));
+      if (typeof localStorage !== 'undefined') {
+        if (billboardAds.length > 0) {
+          localStorage.setItem('nayopro_persisted_billboard_ads_v1', JSON.stringify(billboardAds));
+        } else if (firestoreAdsLiveRef.current) {
+          localStorage.removeItem('nayopro_persisted_billboard_ads_v1');
+        }
       }
     } catch {}
   }, [billboardAds]);
@@ -692,24 +671,16 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       const deletedAdSet = getLocallyDeletedAdIds();
       if (online && (online.meta.adsSynced || online.billboardAds.length > 0)) {
         firestoreAdsLiveRef.current = true;
-        const mergedAdsMap = new Map<string, BillboardAd>();
-        for (const a of (Array.isArray(online.billboardAds) ? online.billboardAds : [])) {
-          if (a && a.id && !deletedAdSet.has(a.id)) mergedAdsMap.set(a.id, a);
-        }
-        for (const a of (Array.isArray(data?.billboardAds) ? data.billboardAds : [])) {
-          if (!a || !a.id || deletedAdSet.has(a.id)) continue;
-          const prev = mergedAdsMap.get(a.id);
-          if (!prev) {
-            mergedAdsMap.set(a.id, a);
-          } else {
-            const srvTs = Date.parse(a.updatedAt || a.publishedAt || a.dateCreation || a.createdAt || '') || 0;
-            const fsTs = Date.parse(prev.updatedAt || prev.publishedAt || prev.dateCreation || prev.createdAt || '') || 0;
-            if (srvTs >= fsTs) mergedAdsMap.set(a.id, a);
-          }
-        }
-        setBillboardAds(Array.from(mergedAdsMap.values()));
+        const nextAds = (Array.isArray(online.billboardAds) ? online.billboardAds : [])
+          .filter((a) => a && a.id && !deletedAdSet.has(a.id))
+          .sort((a, b) => {
+            const bTime = Date.parse(b.dateCreation || b.createdAt || b.startAt || '') || 0;
+            const aTime = Date.parse(a.dateCreation || a.createdAt || a.startAt || '') || 0;
+            return bTime - aTime;
+          });
+        setBillboardAds(nextAds);
       } else if (!firestoreAdsLiveRef.current && Array.isArray(data?.billboardAds)) {
-        setBillboardAds(data.billboardAds.filter((a) => !deletedAdSet.has(a.id)));
+        setBillboardAds(data.billboardAds.filter((a) => a && a.id && !deletedAdSet.has(a.id)));
       }
 
       if (online && (online.meta.partnersSynced || online.partners.length > 0)) {
@@ -776,6 +747,8 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   }, []);
 
   // Écouteurs temps réel paginés (20 éléments par défaut + chargement incrémental +20)
+  // Source de vérité unique Firestore : toute publication, modification, blocage ou suppression
+  // se répercute immédiatement sur Accueil + TV + Admin + téléphone/ordinateur sans actualiser.
   useEffect(() => {
     if (!firestoreReachable) return;
     const unsubscribeAds = subscribeOnlineBillboardAds(
@@ -783,28 +756,19 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         firestoreAdsLiveRef.current = true;
         onlineFlagsRef.current.adsSynced = true;
         const deletedAdSet = getLocallyDeletedAdIds();
-        setBillboardAds((prev) => {
-          const merged = new Map<string, BillboardAd>();
-          for (const a of (Array.isArray(prev) ? prev : [])) {
-            if (a && a.id && !deletedAdSet.has(a.id)) merged.set(a.id, a);
+        const authoritative = new Map<string, BillboardAd>();
+        for (const a of (Array.isArray(ads) ? ads : [])) {
+          if (a && a.id && !deletedAdSet.has(a.id)) {
+            authoritative.set(a.id, a);
           }
-          for (const a of (Array.isArray(ads) ? ads : [])) {
-            if (!a || !a.id || deletedAdSet.has(a.id)) continue;
-            const existing = merged.get(a.id);
-            if (!existing) {
-              merged.set(a.id, a);
-            } else {
-              const fsTs = Date.parse(a.updatedAt || a.publishedAt || a.dateCreation || a.createdAt || '') || 0;
-              const prevTs = Date.parse(existing.updatedAt || existing.publishedAt || existing.dateCreation || existing.createdAt || '') || 0;
-              if (fsTs >= prevTs) merged.set(a.id, a);
-            }
-          }
-          return Array.from(merged.values()).sort((a, b) => {
+        }
+        setBillboardAds(
+          Array.from(authoritative.values()).sort((a, b) => {
             const bTime = Date.parse(b.dateCreation || b.createdAt || b.startAt || '') || 0;
             const aTime = Date.parse(a.dateCreation || a.createdAt || a.startAt || '') || 0;
             return bTime - aTime;
-          });
-        });
+          })
+        );
       },
       undefined,
       adsLimit

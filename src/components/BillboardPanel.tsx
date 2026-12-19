@@ -19,14 +19,17 @@ import { deleteBillboardAdOnline, markAdIdLocallyDeleted, recordPubActionOnline 
 import { formatViewsCountFr } from '../lib/geoZone.ts';
 import { useLanguage, tx } from '../lib/i18n.tsx';
 import {
-  DEFAULT_NAYO_AD_IMAGE,
   isStandbyActive,
   normalizeClientLink,
   notifyAudioWillPlay,
-  resolveAdVisualImage,
   stopActiveAdAudio,
   subscribeStandbyActive,
 } from '../lib/mediaUpload.ts';
+import {
+  computeNextSlideIndex,
+  getMediaDisplayDurationMs,
+  pauseVideoElementHard,
+} from '../lib/billboardRules.ts';
 import { buildCardWhatsappUrl, formatPubDate, formatWhatsappDisplay } from '../lib/cardFormat.ts';
 import { getAdExactViews, hasViewedAdToday, tryRecordAdViewAfter3s } from '../lib/pubViews.ts';
 import { NetflixVideoPlayer } from './NetflixVideoPlayer.tsx';
@@ -133,7 +136,7 @@ function collectRawPhotoUrls(ad: BillboardAd, brokenUrls?: Record<string, true>)
   const out: string[] = [];
   const pushSrc = (raw?: string) => {
     const src = getUsableMediaSrc(raw);
-    if (!src || src === DEFAULT_NAYO_AD_IMAGE || brokenUrls?.[src] || seen.has(src)) return;
+    if (!src || brokenUrls?.[src] || seen.has(src)) return;
     seen.add(src);
     out.push(src);
   };
@@ -155,12 +158,6 @@ function collectRawPhotoUrls(ad: BillboardAd, brokenUrls?: Record<string, true>)
     const isVid = ad.mediaType === 'VIDEO' || /\.(mp4|webm|mov)(\?|$)/i.test(topSrc);
     if (!isVid) {
       pushSrc(topSrc);
-    }
-  }
-  if (out.length === 0) {
-    const visual = resolveAdVisualImage(ad);
-    if (visual && !brokenUrls?.[visual]) {
-      out.push(visual);
     }
   }
   return out;
@@ -200,7 +197,7 @@ function getCampaignBannerMedias(ad: BillboardAd, brokenUrls?: Record<string, tr
       dataUrl: videoSrc,
       ...(videoSrc.startsWith('http') || videoSrc.startsWith('/media/') ? { mediaUrl: videoSrc } : {}),
       durationSec: ad.videoDurationSec,
-      posterUrl: realPhotos[0] || resolveAdVisualImage(ad),
+      ...(realPhotos[0] ? { posterUrl: realPhotos[0] } : {}),
     });
   }
 
@@ -212,16 +209,6 @@ function getCampaignBannerMedias(ad: BillboardAd, brokenUrls?: Record<string, tr
       ...(src.startsWith('http') || src.startsWith('/media/') || src.startsWith('/icon') || src.startsWith('/assets/') ? { mediaUrl: src } : {}),
     });
   });
-
-  if (items.length === 0) {
-    const visual = resolveAdVisualImage(ad);
-    items.push({
-      id: `${ad.id}-visual`,
-      type: 'PHOTO',
-      dataUrl: visual,
-      mediaUrl: visual,
-    });
-  }
 
   return items;
 }
@@ -256,8 +243,17 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
   const [isPanelVideoScrubbing, setIsPanelVideoScrubbing] = useState<boolean>(false);
   const sectionRef = useRef<HTMLElement | null>(null);
   const adAudioRef = useRef<HTMLAudioElement | null>(null);
+  const panelVideoRef = useRef<HTMLVideoElement | null>(null);
+  const rotationTimerRef = useRef<number | null>(null);
   const panelControlsTimerRef = useRef<number | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const clearRotationTimer = useCallback(() => {
+    if (rotationTimerRef.current !== null) {
+      window.clearTimeout(rotationTimerRef.current);
+      rotationTimerRef.current = null;
+    }
+  }, []);
 
   const revealPanelControlsFor3s = useCallback(() => {
     setPanelControlsVisible(true);
@@ -285,7 +281,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
   }, []);
 
   const markMediaBroken = useCallback((url?: string) => {
-    if (!url || url === DEFAULT_NAYO_AD_IMAGE) return;
+    if (!url) return;
     setBrokenMediaUrls((prev) => (prev[url] ? prev : { ...prev, [url]: true }));
   }, []);
 
@@ -303,7 +299,10 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
           st === 'ARCHIVÉE' ||
           st === 'INACTIVE' ||
           st === 'EN PAUSE' ||
-          st === 'SUSPENDUE'
+          st === 'SUSPENDUE' ||
+          st === 'BLOQUÉE' ||
+          st === 'BLOQUEE' ||
+          st === 'BLOCKED'
         ) {
           return false;
         }
@@ -333,14 +332,17 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
   const isFirstMediaInPanel = safeCampaignIdx === 0 && safeMediaIdx === 0;
 
   const advanceNext = useCallback(() => {
+    clearRotationTimer();
+    pauseVideoElementHard(panelVideoRef.current);
     if (activeCampaigns.length === 0) return;
     if (currentMedias.length > 0 && safeMediaIdx + 1 < currentMedias.length) {
       setMediaIndex(safeMediaIdx + 1);
       return;
     }
-    setCampaignIndex((prev) => (prev + 1) % activeCampaigns.length);
+    if (activeCampaigns.length <= 1) return;
+    setCampaignIndex((prev) => computeNextSlideIndex(prev, activeCampaigns.length));
     setMediaIndex(0);
-  }, [activeCampaigns.length, currentMedias.length, safeMediaIdx]);
+  }, [activeCampaigns.length, clearRotationTimer, currentMedias.length, safeMediaIdx]);
 
   const advancePrev = useCallback(() => {
     if (activeCampaigns.length === 0) return;
@@ -431,49 +433,60 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
     }
   }, [current?.id, currentVideoSrc, currentAudioSrc, sonAutorise, viewerAd, standbyOpen, startAudioOnce, stopPanelAudio]);
 
-  // Rotation automatique des slides / campagnes :
-  // - Photo : 10 secondes puis passe automatiquement à la pub suivante
-  // - Vidéo : joue en entièreté et passe via onEnded (jamais coupée prématurément si pause/scrubbing)
+  // Règle unique du patron :
+  // - Photo : 5 secondes pile puis saut net à la suivante
+  // - Vidéo : 10 secondes pile puis pause nette + clearTimeout + saut à (index + 1) % total
+  // - Un seul timer actif à la fois (toujours clearTimeout avant d'en créer un nouveau)
+  const currentId = current?.id || '';
+  const activeMediaId = activeMedia?.id || '';
+  const activeMediaIsVideo = activeMedia?.type === 'VIDEO' || Boolean(currentVideoSrc);
+  const isAudioOnlyAuto = !currentVideoSrc && Boolean(currentAudioSrc) && sonAutorise;
+
   useEffect(() => {
-    if (!current || viewerAd || standbyOpen) return;
-    const isAudioOnlyAuto = !currentVideoSrc && Boolean(currentAudioSrc) && sonAutorise;
+    clearRotationTimer();
+    if (!currentId || viewerAd || standbyOpen) return;
+
     if (totalMediaAcrossCampaigns <= 1) {
       if (isAudioOnlyAuto) {
-        const stopTimer = window.setTimeout(() => {
+        rotationTimerRef.current = window.setTimeout(() => {
+          clearRotationTimer();
           stopPanelAudio();
-        }, 10_000);
-        return () => window.clearTimeout(stopTimer);
+        }, getMediaDisplayDurationMs(true));
       }
-      return;
+      return () => clearRotationTimer();
     }
-    const isVideo = activeMedia?.type === 'VIDEO' || Boolean(currentVideoSrc);
-    const rotationDelay = isVideo ? 10_000 : 5_000;
-    const timer = window.setTimeout(() => {
+
+    const rotationDelay = getMediaDisplayDurationMs(activeMediaIsVideo);
+    rotationTimerRef.current = window.setTimeout(() => {
+      clearRotationTimer();
+      pauseVideoElementHard(panelVideoRef.current);
       stopPanelAudio();
       advanceNext();
     }, rotationDelay);
-    return () => window.clearTimeout(timer);
+
+    return () => clearRotationTimer();
   }, [
-    current,
-    activeMedia?.id,
-    activeMedia?.type,
-    currentVideoSrc,
-    currentAudioSrc,
-    sonAutorise,
+    currentId,
+    activeMediaId,
+    activeMediaIsVideo,
+    isAudioOnlyAuto,
     totalMediaAcrossCampaigns,
-    advanceNext,
     viewerAd,
     standbyOpen,
+    safeCampaignIdx,
+    safeMediaIdx,
+    clearRotationTimer,
     stopPanelAudio,
-    isPanelVideoPaused,
-    isPanelVideoScrubbing,
+    advanceNext,
   ]);
 
   useEffect(() => {
     return () => {
+      clearRotationTimer();
+      pauseVideoElementHard(panelVideoRef.current);
       stopPanelAudio();
     };
-  }, [stopPanelAudio]);
+  }, [clearRotationTimer, stopPanelAudio]);
 
   // Détection de visibilité réelle à l'écran (Anti-triche > 2 secondes)
   useEffect(() => {
@@ -737,7 +750,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
               onTouchEnd={handleStageTouchEnd}
               className="relative w-full h-[210px] sm:h-[260px] bg-black flex items-center justify-center overflow-hidden touch-pan-y"
             >
-              {totalMediaAcrossCampaigns > 1 && activeMedia.type !== 'VIDEO' && (
+              {totalMediaAcrossCampaigns > 1 && activeMedia?.type !== 'VIDEO' && (
                 <>
                   <button
                     type="button"
@@ -772,7 +785,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                 </>
               )}
 
-              {activeMedia.type === 'VIDEO' ? (
+              {activeMedia?.type === 'VIDEO' && activeMediaSrc ? (
                 <NetflixVideoPlayer
                   src={activeMediaSrc}
                   poster={activeMedia.posterUrl}
@@ -807,11 +820,12 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                     }
                   }}
                   pausedByHost={Boolean(viewerAd) || standbyOpen}
+                  externalVideoRef={panelVideoRef}
                   initialShowControls={true}
                   className="relative w-full h-full bg-black flex items-center justify-center overflow-hidden select-none"
                   videoClassName="w-full h-full max-h-full object-contain bg-black"
                 />
-              ) : (
+              ) : activeMediaSrc && !brokenMediaUrls[activeMediaSrc] ? (
                 <button
                   type="button"
                   onClick={(e) => {
@@ -822,12 +836,8 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                   aria-label={tx(lang, 'Voir la publicité en grand', 'Tala pub ya monene', 'View ad fullscreen', 'Tazama tangazo kwa ukubwa kamili')}
                 >
                   <img
-                    key={`${current.id}-${activeMedia?.id || 'visual'}`}
-                    src={
-                      activeMediaSrc && activeMediaSrc !== DEFAULT_NAYO_AD_IMAGE && !brokenMediaUrls[activeMediaSrc]
-                        ? activeMediaSrc
-                        : resolveAdVisualImage(current)
-                    }
+                    key={`${current.id}-${activeMedia?.id || 'media'}`}
+                    src={activeMediaSrc}
                     alt={current.title}
                     loading="lazy"
                     referrerPolicy="no-referrer"
@@ -837,6 +847,8 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                     className="max-h-full max-w-full w-auto h-auto mx-auto object-contain"
                   />
                 </button>
+              ) : (
+                <div className="w-full h-full bg-[#071A3E]" aria-hidden="true" />
               )}
             </div>
 
@@ -1088,10 +1100,8 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                     <img
                       src={src}
                       alt={viewerAd.title}
-                      onError={(e) => {
-                        if (e.currentTarget.src !== DEFAULT_NAYO_AD_IMAGE) {
-                          e.currentTarget.src = DEFAULT_NAYO_AD_IMAGE;
-                        }
+                      onError={() => {
+                        markMediaBroken(src);
                       }}
                       className="block max-w-full max-h-full w-auto h-auto mx-auto object-contain rounded-lg p-3"
                     />

@@ -177,6 +177,7 @@ import {
   type ClientVerificationSnapshot,
   type VisitorStats,
 } from '../lib/firestoreSync.ts';
+import { useFirestoreSync } from '../hooks/useFirestoreSync.ts';
 import {
   BILLBOARD_COUNTRY_OPTIONS,
   BILLBOARD_PROVINCE_OPTIONS,
@@ -781,6 +782,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Menu 8 : Panneau Publicitaire Unifié (1 seul formulaire, max 5 photos 100px, vidéo 500Mo/5min, son/voix, durée, anti-doublon)
   const [firestoreBillboardAds, setFirestoreBillboardAds] = useState<BillboardAd[]>([]);
+  const [firestoreAdsSynced, setFirestoreAdsSynced] = useState<boolean>(false);
   const [selectedPhotos, setSelectedPhotos] = useState<Array<{ id: string; file: File; previewUrl: string }>>([]);
   const [selectedPhotoFile, setSelectedPhotoFile] = useState<File | null>(null);
   const [selectedPhotoPreviewUrl, setSelectedPhotoPreviewUrl] = useState<string>('');
@@ -848,6 +850,113 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [adUploadLabel, setAdUploadLabel] = useState<string | null>(null);
   const [adUploadSuccessMsg, setAdUploadSuccessMsg] = useState<string | null>(null);
   const [firebaseAdminConnected, setFirebaseAdminConnected] = useState<boolean>(() => isFirebaseAdminSignedIn());
+  // Synchronisation temps réel unique (ref-counted onSnapshot, auto-unsubscribe)
+  // pour Clients, Produits, Commandes et Points dès que l'admin est connecté.
+  const liveClientsSync = useFirestoreSync('utilisateurs', { enabled: firebaseAdminConnected, limitCount: 250 });
+  const liveProduitsSync = useFirestoreSync('produits_marche', { enabled: firebaseAdminConnected, limitCount: 250 });
+  const liveCommandesSync = useFirestoreSync('commandes', { enabled: firebaseAdminConnected, limitCount: 250 });
+  const livePointsSync = useFirestoreSync('points', { enabled: firebaseAdminConnected, limitCount: 250 });
+
+  useEffect(() => {
+    if (!firebaseAdminConnected || !liveClientsSync.lastSyncedAt || liveClientsSync.data.length === 0) return;
+    setData((prev) => {
+      if (!prev) return prev;
+      const byId = new Map<string, UserAccount>();
+      for (const u of (prev.users || [])) {
+        if (u?.id) byId.set(u.id, u);
+      }
+      for (const docItem of liveClientsSync.data) {
+        if (!docItem?.id) continue;
+        const existing = byId.get(docItem.id);
+        const rawSuspended =
+          typeof docItem.suspended === 'boolean'
+            ? docItem.suspended
+            : typeof docItem.suspendu === 'boolean'
+              ? docItem.suspendu
+              : typeof docItem.blocked === 'boolean'
+                ? docItem.blocked
+                : typeof docItem.statut === 'string' && /BLOQU|BLOCK|SUSPEND/i.test(docItem.statut)
+                  ? true
+                  : typeof docItem.status === 'string' && /BLOQU|BLOCK|SUSPEND/i.test(docItem.status)
+                    ? true
+                    : typeof docItem.active === 'boolean'
+                      ? !docItem.active
+                      : existing?.suspended;
+        if (existing) {
+          byId.set(docItem.id, {
+            ...existing,
+            ...(typeof rawSuspended === 'boolean'
+              ? { suspended: rawSuspended, suspendu: rawSuspended }
+              : {}),
+            ...(typeof docItem.name === 'string' && docItem.name.trim() ? { name: docItem.name } : {}),
+            ...(typeof docItem.nom === 'string' && docItem.nom.trim() ? { name: docItem.nom } : {}),
+            ...(typeof docItem.phone === 'string' && docItem.phone.trim() ? { phone: docItem.phone } : {}),
+            ...(typeof docItem.email === 'string' && docItem.email.trim() ? { email: docItem.email } : {}),
+          });
+        }
+      }
+      return { ...prev, users: Array.from(byId.values()) };
+    });
+  }, [firebaseAdminConnected, liveClientsSync.lastSyncedAt, liveClientsSync.data]);
+
+  useEffect(() => {
+    if (!firebaseAdminConnected || !liveProduitsSync.lastSyncedAt || liveProduitsSync.data.length === 0) return;
+    setData((prev) => {
+      if (!prev) return prev;
+      const byId = new Map<string, MaterialItem>();
+      for (const m of (prev.materials || [])) {
+        if (m?.id) byId.set(m.id, m);
+      }
+      for (const docItem of liveProduitsSync.data) {
+        if (!docItem?.id) continue;
+        const existing = byId.get(docItem.id);
+        if (existing) {
+          byId.set(docItem.id, {
+            ...existing,
+            ...(typeof docItem.name === 'string' && docItem.name.trim() ? { name: docItem.name } : {}),
+            ...(typeof docItem.inStock === 'boolean' ? { inStock: docItem.inStock } : {}),
+            ...(typeof docItem.priceCdf === 'number' ? { priceCdf: docItem.priceCdf } : {}),
+            ...(typeof docItem.unit === 'string' ? { unit: docItem.unit } : {}),
+          });
+        }
+      }
+      return { ...prev, materials: Array.from(byId.values()) };
+    });
+  }, [firebaseAdminConnected, liveProduitsSync.lastSyncedAt, liveProduitsSync.data]);
+
+  useEffect(() => {
+    if (!firebaseAdminConnected || !liveCommandesSync.lastSyncedAt || liveCommandesSync.data.length === 0) return;
+    setData((prev) => {
+      if (!prev) return prev;
+      const byId = new Map<string, MaterialOrder>();
+      for (const ord of (prev.materialOrders || [])) {
+        if (ord?.id) byId.set(ord.id, ord);
+      }
+      for (const docItem of liveCommandesSync.data) {
+        if (!docItem?.id) continue;
+        const existing = byId.get(docItem.id);
+        const realStatus =
+          typeof docItem.status === 'string'
+            ? docItem.status
+            : typeof docItem.statut === 'string'
+              ? docItem.statut
+              : undefined;
+        if (existing) {
+          byId.set(docItem.id, {
+            ...existing,
+            ...(realStatus ? { status: realStatus as MaterialOrder['status'] } : {}),
+          });
+        }
+      }
+      return { ...prev, materialOrders: Array.from(byId.values()) };
+    });
+  }, [firebaseAdminConnected, liveCommandesSync.lastSyncedAt, liveCommandesSync.data]);
+
+  useEffect(() => {
+    if (!firebaseAdminConnected || !livePointsSync.lastSyncedAt) return;
+    // Hook maintenu actif sur la collection points via le registre partagé.
+  }, [firebaseAdminConnected, livePointsSync.lastSyncedAt]);
+
   const adUploadAbortRef = useRef<AbortController | null>(null);
   const [adPosition, setAdPosition] = useState<AdPosition>('HAUT');
   const [adDuration, setAdDuration] = useState<AdPlanDays>(30);
@@ -1543,6 +1652,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           setFirestoreReclamations(Array.isArray(items) ? items : []);
         }),
         subscribeOnlineBillboardAds((ads) => {
+          setFirestoreAdsSynced(true);
           setFirestoreBillboardAds(Array.isArray(ads) ? ads : []);
         }, undefined, 500),
         subscribeBlockedCountriesOnline((codes) => {
@@ -5788,31 +5898,25 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
     const serverDeleted = Array.isArray(data?.deletedBillboardAdIds) ? data.deletedBillboardAdIds : [];
     for (const id of serverDeleted) deletedIds.add(id);
     const byId = new Map<string, BillboardAd>();
-    const putByFreshness = (ad: BillboardAd) => {
-      if (!ad || !ad.id || deletedIds.has(ad.id)) return;
-      const existing = byId.get(ad.id);
-      if (!existing) {
-        byId.set(ad.id, ad);
-        return;
+    if (firestoreAdsSynced) {
+      for (const ad of (Array.isArray(firestoreBillboardAds) ? firestoreBillboardAds : [])) {
+        if (ad && ad.id && !deletedIds.has(ad.id)) {
+          byId.set(ad.id, ad);
+        }
       }
-      const nextTs = Date.parse(ad.updatedAt || ad.publishedAt || ad.dateCreation || ad.createdAt || '') || 0;
-      const prevTs = Date.parse(existing.updatedAt || existing.publishedAt || existing.dateCreation || existing.createdAt || '') || 0;
-      if (nextTs >= prevTs) {
-        byId.set(ad.id, ad);
+    } else {
+      for (const ad of (Array.isArray(data?.billboardAds) ? data.billboardAds : [])) {
+        if (ad && ad.id && !deletedIds.has(ad.id)) {
+          byId.set(ad.id, ad);
+        }
       }
-    };
-    for (const ad of (Array.isArray(firestoreBillboardAds) ? firestoreBillboardAds : [])) {
-      putByFreshness(ad);
-    }
-    for (const ad of (Array.isArray(data?.billboardAds) ? data.billboardAds : [])) {
-      putByFreshness(ad);
     }
     return Array.from(byId.values()).sort((a, b) => {
       const bTime = Date.parse(b.dateCreation || b.createdAt || b.startAt || '') || 0;
       const aTime = Date.parse(a.dateCreation || a.createdAt || a.startAt || '') || 0;
       return bTime - aTime;
     });
-  }, [data?.billboardAds, data?.deletedBillboardAdIds, firestoreBillboardAds]);
+  }, [data?.billboardAds, data?.deletedBillboardAdIds, firestoreAdsSynced, firestoreBillboardAds]);
 
   if (loading && (!serverVerifiedAdmin || !data)) {
     return (

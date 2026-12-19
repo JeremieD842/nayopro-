@@ -78,6 +78,7 @@ import {
   subscribeFirebaseAdminAuth,
   waitForFirebaseAuthReady,
 } from './firebase.ts';
+import { subscribeFirestoreCollectionShared } from '../hooks/useFirestoreSync.ts';
 
 function hasAdminWriteSession(): boolean {
   return Boolean(isFirebaseAdminSignedIn() || getAuthToken());
@@ -2002,13 +2003,18 @@ export function subscribeOnlineBillboardAds(
   onError?: (err: Error) => void,
   limitCount = 20
 ): () => void {
+  let disposed = false;
   let bannerAds: BillboardAd[] = [];
   let pubAds: BillboardAd[] = [];
   let legacyPanneauAds: BillboardAd[] = [];
   let legacyCampagneAds: BillboardAd[] = [];
   const safeLimit = Math.max(20, Math.min(500, limitCount || 20));
+  let panneauSeq = 0;
+  let campagneSeq = 0;
+  let pubSeq = 0;
 
   const emitMerged = () => {
+    if (disposed) return;
     const deletedSet = getLocallyDeletedAdIds();
     const byId = new Map<string, BillboardAd>();
     for (const ad of mergeDualAdLists(legacyPanneauAds, legacyCampagneAds)) {
@@ -2030,56 +2036,64 @@ export function subscribeOnlineBillboardAds(
   };
 
   const unsubBanners = subscribeBannersOnline((banners) => {
+    if (disposed) return;
     bannerAds = (Array.isArray(banners) ? banners : []).map(bannerDocToBillboardAd);
     emitMerged();
   });
 
-  const unsubLegacyPanneau = onSnapshot(
-    query(collection(firestoreDb, 'panneau_publicitaire'), limit(safeLimit)),
-    (snap) => {
+  const unsubLegacyPanneau = subscribeFirestoreCollectionShared(
+    'panneau_publicitaire',
+    { limitCount: safeLimit },
+    (payload) => {
+      const seq = ++panneauSeq;
       void Promise.all(
-        (snap?.docs || []).map((d) => hydrateBillboardAdFromDoc((d.data() || {}) as Record<string, unknown>, d.id))
+        payload.docs.map((d) => hydrateBillboardAdFromDoc(d, d.id))
       )
         .then((ads) => {
+          if (disposed || seq !== panneauSeq) return;
           legacyPanneauAds = Array.isArray(ads) ? ads : [];
           emitMerged();
         })
         .catch(() => {});
-    },
-    () => {}
+    }
   );
 
-  const unsubLegacyCampagnes = onSnapshot(
-    query(collection(firestoreDb, 'campagnes_publicitaires'), limit(safeLimit)),
-    (snap) => {
+  const unsubLegacyCampagnes = subscribeFirestoreCollectionShared(
+    'campagnes_publicitaires',
+    { limitCount: safeLimit },
+    (payload) => {
+      const seq = ++campagneSeq;
       void Promise.all(
-        (snap?.docs || []).map((d) => hydrateBillboardAdFromDoc((d.data() || {}) as Record<string, unknown>, d.id))
+        payload.docs.map((d) => hydrateBillboardAdFromDoc(d, d.id))
       )
         .then((ads) => {
+          if (disposed || seq !== campagneSeq) return;
           legacyCampagneAds = Array.isArray(ads) ? ads : [];
           emitMerged();
         })
         .catch(() => {});
-    },
-    () => {}
+    }
   );
 
-  const unsubPubs = onSnapshot(
-    query(collection(firestoreDb, COLLECTIONS.publicites), orderBy('createdAt', 'desc'), limit(safeLimit)),
-    (snap) => {
-      const docs = snap?.docs || [];
+  const unsubPubs = subscribeFirestoreCollectionShared(
+    COLLECTIONS.publicites,
+    { orderByField: 'createdAt', orderDirection: 'desc', limitCount: safeLimit },
+    (payload) => {
+      const seq = ++pubSeq;
       void Promise.all(
-        docs.map((d) => hydrateBillboardAdFromDoc((d.data() || {}) as Record<string, unknown>, d.id))
+        payload.docs.map((d) => hydrateBillboardAdFromDoc(d, d.id))
       )
         .then((ads) => {
+          if (disposed || seq !== pubSeq) return;
           pubAds = Array.isArray(ads) ? ads : [];
           emitMerged();
         })
         .catch((err) => {
-          if (onError) onError(err instanceof Error ? err : new Error(String(err)));
+          if (!disposed && onError) onError(err instanceof Error ? err : new Error(String(err)));
         });
     },
     (err) => {
+      if (disposed) return;
       const code = (err as { code?: string })?.code || '';
       if (code === 'unavailable') {
         console.warn('Firestore publicites listener temporarily offline:', err);
@@ -2095,6 +2109,7 @@ export function subscribeOnlineBillboardAds(
   );
 
   return () => {
+    disposed = true;
     unsubBanners();
     unsubLegacyPanneau();
     unsubLegacyCampagnes();
@@ -2273,12 +2288,12 @@ export async function fetchBannersOnline(adminMode = false): Promise<BannerDocIt
 export function subscribeBannersOnline(
   onBanners: (banners: BannerDocItem[]) => void
 ): () => void {
-  const q = query(collection(firestoreDb, COLLECTIONS.banners), where('active', '==', true));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list = snap.docs
-        .map((d) => bannerFromDoc(d.data() as Record<string, unknown>, d.id))
+  return subscribeFirestoreCollectionShared(
+    COLLECTIONS.banners,
+    { whereClauses: [{ field: 'active', op: '==', value: true }], limitCount: 100 },
+    (payload) => {
+      const list = payload.docs
+        .map((d) => bannerFromDoc(d, d.id))
         .sort((a, b) => (a.order || 1) - (b.order || 1) || Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''));
       onBanners(list);
     },
@@ -2407,18 +2422,20 @@ export function subscribePartnersCollectionOnline(
     for (const p of colPartners) byId.set(p.id, p);
     onPartners(Array.from(byId.values()).sort((a, b) => a.order - b.order));
   };
-  const unsub1 = onSnapshot(
-    query(collection(firestoreDb, COLLECTIONS.partners), where('active', '==', true)),
-    (snap) => {
-      colPartners = snap.docs.map((d) => partnerFromDoc(d.data() as Record<string, unknown>, d.id));
+  const unsub1 = subscribeFirestoreCollectionShared(
+    COLLECTIONS.partners,
+    { whereClauses: [{ field: 'active', op: '==', value: true }], limitCount: 100 },
+    (payload) => {
+      colPartners = payload.docs.map((d) => partnerFromDoc(d, d.id));
       emitMerged();
     },
     (err) => console.warn('Firestore partners listener notice:', err)
   );
-  const unsub2 = onSnapshot(
-    query(collection(firestoreDb, COLLECTIONS.partenaires), where('status', '==', 'ACTIF')),
-    (snap) => {
-      colPartenaires = snap.docs.map((d) => partnerFromDoc(d.data() as Record<string, unknown>, d.id));
+  const unsub2 = subscribeFirestoreCollectionShared(
+    COLLECTIONS.partenaires,
+    { whereClauses: [{ field: 'status', op: '==', value: 'ACTIF' }], limitCount: 100 },
+    (payload) => {
+      colPartenaires = payload.docs.map((d) => partnerFromDoc(d, d.id));
       emitMerged();
     },
     (err) => console.warn('Firestore partenaires listener notice:', err)
@@ -2702,18 +2719,19 @@ export function subscribeExpertsPaginated(
   onError?: (err: Error) => void
 ): () => void {
   const safeLimit = Math.max(20, Math.min(500, limitCount || 20));
-  return onSnapshot(
-    query(collection(firestoreDb, COLLECTIONS.experts), orderBy('createdAt', 'desc'), limit(safeLimit)),
-    (snap) => {
+  return subscribeFirestoreCollectionShared(
+    COLLECTIONS.experts,
+    { orderByField: 'createdAt', orderDirection: 'desc', limitCount: safeLimit },
+    (payload) => {
       onUpdate(
-        snap.docs
-          .map((d) => providerFromDoc(d.data() as Record<string, unknown>, d.id))
+        payload.docs
+          .map((d) => providerFromDoc(d, d.id))
           .filter((p) => p.subscriptionStatus === 'ACTIF')
       );
     },
     (err) => {
       console.warn('Firestore experts listener notice:', err);
-      if (onError) onError(err instanceof Error ? err : new Error(String(err)));
+      if (onError) onError(err);
     }
   );
 }
@@ -2723,10 +2741,11 @@ export function subscribeAllExpertsOnline(
   limitCount = 500
 ): () => void {
   const safeLimit = Math.max(20, Math.min(500, limitCount || 500));
-  return onSnapshot(
-    query(collection(firestoreDb, COLLECTIONS.experts), orderBy('createdAt', 'desc'), limit(safeLimit)),
-    (snap) => {
-      onUpdate(snap.docs.map((d) => providerFromDoc(d.data() as Record<string, unknown>, d.id)));
+  return subscribeFirestoreCollectionShared(
+    COLLECTIONS.experts,
+    { orderByField: 'createdAt', orderDirection: 'desc', limitCount: safeLimit },
+    (payload) => {
+      onUpdate(payload.docs.map((d) => providerFromDoc(d, d.id)));
     },
     (err) => {
       console.warn('Firestore admin experts listener notice:', err);
@@ -2887,18 +2906,19 @@ export function subscribeProduitsMarchePaginated(
   onError?: (err: Error) => void
 ): () => void {
   const safeLimit = Math.max(20, Math.min(500, limitCount || 20));
-  return onSnapshot(
-    query(collection(firestoreDb, COLLECTIONS.produits), orderBy('createdAt', 'desc'), limit(safeLimit)),
-    (snap) => {
+  return subscribeFirestoreCollectionShared(
+    COLLECTIONS.produits,
+    { orderByField: 'createdAt', orderDirection: 'desc', limitCount: safeLimit },
+    (payload) => {
       onUpdate(
-        snap.docs
-          .map((d) => materialFromDoc(d.data() as Record<string, unknown>, d.id))
+        payload.docs
+          .map((d) => materialFromDoc(d, d.id))
           .filter((m) => m.inStock)
       );
     },
     (err) => {
       console.warn('Firestore produits_marche listener notice:', err);
-      if (onError) onError(err instanceof Error ? err : new Error(String(err)));
+      if (onError) onError(err);
     }
   );
 }
@@ -2908,10 +2928,11 @@ export function subscribeAllProduitsMarcheOnline(
   limitCount = 500
 ): () => void {
   const safeLimit = Math.max(20, Math.min(500, limitCount || 500));
-  return onSnapshot(
-    query(collection(firestoreDb, COLLECTIONS.produits), orderBy('createdAt', 'desc'), limit(safeLimit)),
-    (snap) => {
-      onUpdate(snap.docs.map((d) => materialFromDoc(d.data() as Record<string, unknown>, d.id)));
+  return subscribeFirestoreCollectionShared(
+    COLLECTIONS.produits,
+    { orderByField: 'createdAt', orderDirection: 'desc', limitCount: safeLimit },
+    (payload) => {
+      onUpdate(payload.docs.map((d) => materialFromDoc(d, d.id)));
     },
     (err) => {
       console.warn('Firestore admin produits_marche listener notice:', err);
@@ -3011,14 +3032,15 @@ export function subscribeCvsPaginated(
   onError?: (err: Error) => void
 ): () => void {
   const safeLimit = Math.max(20, Math.min(500, limitCount || 20));
-  return onSnapshot(
-    query(collection(firestoreDb, COLLECTIONS.cvs), orderBy('createdAt', 'desc'), limit(safeLimit)),
-    (snap) => {
-      onUpdate(snap.docs.map((d) => cvFromDoc(d.data() as Record<string, unknown>, d.id)));
+  return subscribeFirestoreCollectionShared(
+    COLLECTIONS.cvs,
+    { orderByField: 'createdAt', orderDirection: 'desc', limitCount: safeLimit },
+    (payload) => {
+      onUpdate(payload.docs.map((d) => cvFromDoc(d, d.id)));
     },
     (err) => {
       console.warn('Firestore cvs listener notice:', err);
-      if (onError) onError(err instanceof Error ? err : new Error(String(err)));
+      if (onError) onError(err);
     }
   );
 }
@@ -5291,12 +5313,12 @@ export async function fetchAbonnementsOnline(): Promise<SubscriptionPayment[]> {
 export function subscribeAbonnementsOnline(
   onList: (payments: SubscriptionPayment[]) => void
 ): () => void {
-  const q = query(collection(firestoreDb, COLLECTIONS.abonnements));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list = snap.docs
-        .map((d) => abonnementFromDoc(d.data() as Record<string, unknown>, d.id))
+  return subscribeFirestoreCollectionShared(
+    COLLECTIONS.abonnements,
+    { limitCount: 250 },
+    (payload) => {
+      const list = payload.docs
+        .map((d) => abonnementFromDoc(d, d.id))
         .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
       onList(list);
     },
@@ -5369,12 +5391,12 @@ function blockedAttemptFromDoc(d: Record<string, unknown>, id: string): BlockedA
 export function subscribeBlockedAttemptsOnline(
   onList: (attempts: BlockedAttemptRecord[]) => void
 ): () => void {
-  const q = query(collection(firestoreDb, COLLECTIONS.tentativesBloquees));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list = snap.docs
-        .map((d) => blockedAttemptFromDoc(d.data() as Record<string, unknown>, d.id))
+  return subscribeFirestoreCollectionShared(
+    COLLECTIONS.tentativesBloquees,
+    { limitCount: 250 },
+    (payload) => {
+      const list = payload.docs
+        .map((d) => blockedAttemptFromDoc(d, d.id))
         .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
       onList(list);
     },
@@ -5435,13 +5457,13 @@ export async function fetchPaiementsRecusOnline(): Promise<PaiementRecu[]> {
 }
 
 export function subscribePaiementsRecusOnline(onList: (items: PaiementRecu[]) => void): () => void {
-  const q = query(collection(firestoreDb, COLLECTIONS.paiementsRecus));
-  return onSnapshot(q, (snap) => {
-    const list = snap.docs
-      .map((d) => {
-        const data = d.data() as Record<string, unknown>;
-        return {
-          id: d.id,
+  return subscribeFirestoreCollectionShared(
+    COLLECTIONS.paiementsRecus,
+    { limitCount: 250 },
+    (payload) => {
+      const list = payload.docs
+        .map((data) => ({
+          id: data.id,
           operator: String(data.operator || 'M-Pesa'),
           transactionRef: String(data.transactionRef || ''),
           amountCdf: Number(data.amountCdf) || 0,
@@ -5452,13 +5474,14 @@ export function subscribePaiementsRecusOnline(onList: (items: PaiementRecu[]) =>
           rawSmsText: data.rawSmsText ? String(data.rawSmsText) : undefined,
           source: (data.source as any) || 'SMS_WEBHOOK',
           createdAt: timestampToIso(data.createdAt),
-        };
-      })
-      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-    onList(list);
-  }, (err) => {
-    console.warn('paiements_recus snapshot notice:', err);
-  });
+        }))
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+      onList(list);
+    },
+    (err) => {
+      console.warn('paiements_recus snapshot notice:', err);
+    }
+  );
 }
 
 export async function savePaiementRecuOnline(item: PaiementRecu): Promise<void> {
@@ -5518,13 +5541,13 @@ export async function saveReclamationOnline(rec: ReclamationRecord): Promise<voi
 }
 
 export function subscribeReclamationsOnline(onList: (items: ReclamationRecord[]) => void): () => void {
-  const q = query(collection(firestoreDb, COLLECTIONS.reclamations));
-  return onSnapshot(q, (snap) => {
-    const list = snap.docs
-      .map((d) => {
-        const data = d.data() as Record<string, unknown>;
-        return {
-          id: d.id,
+  return subscribeFirestoreCollectionShared(
+    COLLECTIONS.reclamations,
+    { limitCount: 250 },
+    (payload) => {
+      const list = payload.docs
+        .map((data) => ({
+          id: data.id,
           providerId: String(data.providerId || ''),
           providerName: String(data.providerName || ''),
           providerPhone: data.providerPhone ? String(data.providerPhone) : undefined,
@@ -5540,13 +5563,14 @@ export function subscribeReclamationsOnline(onList: (items: ReclamationRecord[])
           approved: Boolean(data.approved),
           createdAt: timestampToIso(data.createdAt),
           updatedAt: data.updatedAt ? timestampToIso(data.updatedAt) : undefined,
-        };
-      })
-      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-    onList(list);
-  }, (err) => {
-    console.warn('reclamations snapshot notice:', err);
-  });
+        }))
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+      onList(list);
+    },
+    (err) => {
+      console.warn('reclamations snapshot notice:', err);
+    }
+  );
 }
 
 export async function verifyFirebaseCollectionsReadyOnline(): Promise<boolean> {

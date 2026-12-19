@@ -219,11 +219,28 @@ export const PremiumBillboard: React.FC<PremiumBillboardProps> = ({
 
   useEffect(() => {
     if (slides.length <= 1 || isPaused || openCommentsAdId || reportingAdId || showAllAdsModal) return;
-    const timer = window.setInterval(() => {
+    const activeSlide = slides[activeIndex % slides.length];
+    const hasVideo =
+      activeSlide?.kind === 'paid-ad' &&
+      Boolean(
+        activeSlide.ad.videoUrl ||
+          activeSlide.ad.videoDataUrl ||
+          activeSlide.ad.mediaItems?.some((m) => m.type === 'VIDEO')
+      );
+    const delayMs = hasVideo ? 10_000 : 5_000;
+    const timer = window.setTimeout(() => {
+      if (videoRef.current && !videoRef.current.paused) {
+        try {
+          videoRef.current.pause();
+        } catch {
+          // ignore
+        }
+        clearActiveVideoIfMatches(videoRef.current);
+      }
       setActiveIndex((prev) => (prev + 1) % slides.length);
-    }, 6500);
-    return () => window.clearInterval(timer);
-  }, [slides.length, isPaused, openCommentsAdId, reportingAdId, showAllAdsModal]);
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [activeIndex, slides.length, isPaused, openCommentsAdId, reportingAdId, showAllAdsModal]);
 
   if (slides.length === 0) return null;
 

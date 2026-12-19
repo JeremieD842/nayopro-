@@ -32,13 +32,15 @@ import { formatViewsCountFr } from '../lib/geoZone.ts';
 import { tx, useLanguage } from '../lib/i18n.tsx';
 import {
   clearActiveVideoIfMatches,
-  DEFAULT_NAYO_AD_IMAGE,
   normalizeClientLink,
   notifyAudioWillPlay,
-  resolveAdVisualImage,
   setStandbyActive,
   stopActiveAdAudio,
 } from '../lib/mediaUpload.ts';
+import {
+  computeNextSlideIndex,
+  getMediaDisplayDurationMs,
+} from '../lib/billboardRules.ts';
 import { getAdExactViews, hasViewedAdToday, tryRecordAdViewAfter3s } from '../lib/pubViews.ts';
 import { getFourPlanPrice, SUBSCRIPTION_PLANS, type SubscriptionPlanId } from '../lib/subscriptionSystem.ts';
 import type {
@@ -93,7 +95,7 @@ function extractStandbyAdPhotos(ad: BillboardAd): string[] {
   const out: string[] = [];
   const push = (val?: string) => {
     const src = getUsableMediaSrc(val);
-    if (!src || src === DEFAULT_NAYO_AD_IMAGE || seen.has(src)) return;
+    if (!src || seen.has(src)) return;
     seen.add(src);
     out.push(src);
   };
@@ -116,7 +118,7 @@ function extractStandbyAdPhotos(ad: BillboardAd): string[] {
   if (topUrl && ad.mediaType !== 'VIDEO' && !/\.(mp4|webm|mov)(\?|$)/i.test(topUrl)) {
     push(topUrl);
   }
-  return out.length > 0 ? out : [DEFAULT_NAYO_AD_IMAGE];
+  return out;
 }
 
 function extractStandbyAdVideo(ad: BillboardAd): string {
@@ -186,7 +188,15 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
   const openedAtRef = useRef<number>(0);
   const standbyVideoRef = useRef<HTMLVideoElement | null>(null);
   const standbyAudioRef = useRef<HTMLAudioElement | null>(null);
+  const tvRotationTimerRef = useRef<number | null>(null);
   const tvSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const clearTvRotationTimer = useCallback(() => {
+    if (tvRotationTimerRef.current !== null) {
+      window.clearTimeout(tvRotationTimerRef.current);
+      tvRotationTimerRef.current = null;
+    }
+  }, []);
 
   const stopStandbyVideo = useCallback(() => {
     const vid = standbyVideoRef.current;
@@ -294,7 +304,10 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
           st === 'ARCHIVÉE' ||
           st === 'INACTIVE' ||
           st === 'EN PAUSE' ||
-          st === 'SUSPENDUE'
+          st === 'SUSPENDUE' ||
+          st === 'BLOQUÉE' ||
+          st === 'BLOQUEE' ||
+          st === 'BLOCKED'
         ) {
           return false;
         }
@@ -429,14 +442,16 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
       : '';
 
   const goTvNext = useCallback(() => {
+    clearTvRotationTimer();
     if (slides.length <= 1) return;
     stopAllStandbyMedia();
     setIsTvVideoPaused(false);
     setIsTvVideoScrubbing(false);
-    setSlideIndex((prev) => (prev + 1) % Math.max(1, slides.length));
-  }, [slides.length, stopAllStandbyMedia]);
+    setSlideIndex((prev) => computeNextSlideIndex(prev, slides.length));
+  }, [clearTvRotationTimer, slides.length, stopAllStandbyMedia]);
 
   const goTvPrev = useCallback(() => {
+    clearTvRotationTimer();
     if (slides.length <= 1) return;
     const cur = slideIndex % slides.length;
     if (cur <= 0) {
@@ -447,20 +462,38 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
     setIsTvVideoPaused(false);
     setIsTvVideoScrubbing(false);
     setSlideIndex(cur - 1);
-  }, [slideIndex, slides.length, stopAllStandbyMedia]);
+  }, [clearTvRotationTimer, slideIndex, slides.length, stopAllStandbyMedia]);
 
-  // Défilement TV : 5 secondes par photo/écran, 10 secondes pour les vidéos en aperçu ; pour une vidéo, laisse jouer en entièreté (avance sur onEnded)
+  // Règle unique du patron sur NAYO Pro TV :
+  // - Photo / écran : 5 secondes pile puis saut net à la suivante
+  // - Vidéo : 10 secondes pile puis pause nette + clearTimeout + saut à (index + 1) % total
+  // - Un seul timer actif à la fois (toujours clearTimeout avant d'en créer un nouveau)
+  const currentSlideId = currentSlide?.id || '';
+  const isCurrentSlideVideo = currentSlide?.kind === 'AD' && Boolean(activeSlideVideoUrl);
+
   useEffect(() => {
-    if (!isOpen || slides.length <= 1) return;
-    if (activeSlideVideoUrl || isTvVideoPaused || isTvVideoScrubbing) return;
-    const isSlideVideo = currentSlide?.kind === 'AD' && Boolean(activeSlideVideoUrl);
-    const slideDuration = isSlideVideo ? 10_000 : 5_000;
-    const timer = window.setTimeout(() => {
+    clearTvRotationTimer();
+    if (!isOpen || !currentSlideId || slides.length <= 1) {
+      return () => clearTvRotationTimer();
+    }
+    const slideDuration = getMediaDisplayDurationMs(isCurrentSlideVideo);
+    tvRotationTimerRef.current = window.setTimeout(() => {
+      clearTvRotationTimer();
       stopAllStandbyMedia();
-      setSlideIndex((prev) => (prev + 1) % Math.max(1, slides.length));
+      setIsTvVideoPaused(false);
+      setIsTvVideoScrubbing(false);
+      setSlideIndex((prev) => computeNextSlideIndex(prev, slides.length));
     }, slideDuration);
-    return () => window.clearTimeout(timer);
-  }, [isOpen, slideIndex, slides.length, activeSlideVideoUrl, isTvVideoPaused, isTvVideoScrubbing, stopAllStandbyMedia, currentSlide]);
+    return () => clearTvRotationTimer();
+  }, [
+    isOpen,
+    safeSlideIndex,
+    currentSlideId,
+    isCurrentSlideVideo,
+    slides.length,
+    clearTvRotationTimer,
+    stopAllStandbyMedia,
+  ]);
 
   const activeSlideAudioUrl = currentSlide?.kind === 'AD' ? currentSlide.audioUrl || '' : '';
 
@@ -689,11 +722,11 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
 
         {currentSlide.kind === 'AD' && (
           <div className="w-full max-w-5xl mx-auto h-full max-h-[68vh] rounded-3xl overflow-hidden border-2 border-[#FFC107]/60 bg-[#071A3E] shadow-2xl relative flex items-center justify-center">
-            {currentSlide.ad && currentSlide.photos && currentSlide.photos.length > 0 ? (() => {
-              const photos = currentSlide.photos;
-              const safePhotoIdx = adPhotoIdx % photos.length;
-              const activePhotoSrc = photos[safePhotoIdx] || DEFAULT_NAYO_AD_IMAGE;
-              const posterUrl = photos[0] && photos[0] !== DEFAULT_NAYO_AD_IMAGE ? photos[0] : undefined;
+            {currentSlide.ad ? (() => {
+              const photos = Array.isArray(currentSlide.photos) ? currentSlide.photos : [];
+              const safePhotoIdx = photos.length > 0 ? adPhotoIdx % photos.length : 0;
+              const activePhotoSrc = photos.length > 0 ? (photos[safePhotoIdx] || '') : '';
+              const posterUrl = photos[0] || undefined;
               const hasAudio = Boolean(currentSlide.audioUrl);
               const isPlayingThisAudio = hasAudio && playingAudioSrc === currentSlide.audioUrl;
               const clientLink = currentSlide.clientLink || '';
@@ -728,7 +761,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
                       className="relative w-full h-full bg-black flex items-center justify-center overflow-hidden select-none"
                       videoClassName="w-full h-full object-contain bg-black"
                     />
-                  ) : activePhotoSrc && activePhotoSrc !== DEFAULT_NAYO_AD_IMAGE ? (
+                  ) : activePhotoSrc && !brokenVideoUrls[activePhotoSrc] ? (
                     <>
                       <img
                         src={activePhotoSrc}
@@ -774,13 +807,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
                       )}
                     </>
                   ) : (
-                    <img
-                      src={resolveAdVisualImage(currentSlide.ad)}
-                      alt={currentSlide.ad.title}
-                      loading="lazy"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-contain bg-[#041026]"
-                    />
+                    <div className="w-full h-full bg-[#041026]" aria-hidden="true" />
                   )}
 
                   <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-transparent pointer-events-none" />
