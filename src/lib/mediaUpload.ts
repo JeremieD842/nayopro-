@@ -284,9 +284,14 @@ export function classifyStorageUploadError(
     ) ||
     (rawCode === 'storage/retry-limit-exceeded' && isOnline && bytesTransferred === 0)
   ) {
+    const hasReadableServerMsg =
+      rawMsg &&
+      !rawCode.startsWith('storage/') &&
+      !/^\s*\{/.test(rawMsg) &&
+      !/firebase|bucket-not-found|project-not-found|cors|preflight|an unknown error occurred/i.test(rawMsg);
     return new ClassifiedUploadError({
       category: 'BUCKET',
-      message: 'Envoi média temporairement bloqué, réessayez.',
+      message: hasReadableServerMsg ? rawMsg : 'Stockage média principal indisponible, réessayez.',
       isRetriable: false,
       shouldFallbackToStarter: true,
       rawCode,

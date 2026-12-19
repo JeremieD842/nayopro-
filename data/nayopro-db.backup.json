@@ -1,6 +1,6 @@
 {
   "adminCredentialHash": "a6ba78adbde1ea7c2c3c79667f86576b:89e9bf7301f7cd3ba73bf725784d02fe9cd5e33970b1485a3c81a44f7641f65a74ebf718a0e7a5dddcf6635d7afc1bbd2fbf8f39716983ddbb5ed0dc0d923db1",
-  "adminPinHash": "6a61bd038d1089f7732a01f3ddcd7c67:13ea05d58ce7a1adffda597862ea8c506ea565f9d14b1a7ded0c8191f7321d2baa5144b9bd41383cfcdedd0283281ef61a606018098f6b5d89e85f1dd7e92bd8",
+  "adminPinHash": "b0de7b51956053beada4554c9435e8d4:b3d1a1f9f813016399564dd2bb62db735da1c45e8ab7ded43d0e04474ed8b23dbbf8cc4c846a7d54c914af4061852e7b0ed1ea83c2391cd9224c5729656143e1",
   "adminEmailOverride": null,
   "adminPhoneOverride": null,
   "adminIpSecurity": {},
@@ -61,7 +61,7 @@
       "province": "Kinshasa",
       "commune": "Gombe",
       "suspended": false,
-      "lastActiveAt": "2026-12-19T14:59:02.487Z",
+      "lastActiveAt": "2026-12-12T21:14:52.359Z",
       "createdAt": "2026-11-26T08:02:58.985Z",
       "passwordHash": "a6ba78adbde1ea7c2c3c79667f86576b:89e9bf7301f7cd3ba73bf725784d02fe9cd5e33970b1485a3c81a44f7641f65a74ebf718a0e7a5dddcf6635d7afc1bbd2fbf8f39716983ddbb5ed0dc0d923db1",
       "warned55At": null,
@@ -2439,20 +2439,6 @@
   ],
   "adminLogs": [
     {
-      "id": "log-1797692342488-09b3",
-      "adminName": "Jérémie DIMBELE LUKAU (Admin)",
-      "action": "Publication Pub (PATIO)",
-      "targetLabel": "Test Spot 4m50s + Photo",
-      "createdAt": "2026-12-19T14:59:02.488Z"
-    },
-    {
-      "id": "log-1797692342417-6b1d",
-      "adminName": "Jérémie DIMBELE LUKAU (Admin)",
-      "action": "Publication Pub (Mcc)",
-      "targetLabel": "Test Mcc 2m03s",
-      "createdAt": "2026-12-19T14:59:02.417Z"
-    },
-    {
       "id": "log-1797110090355-47ee",
       "adminName": "Jérémie DIMBELE LUKAU (Admin)",
       "action": "Connexion Admin Fondateur sécurisée",
@@ -2489,144 +2475,6 @@
     }
   ],
   "billboardAds": [
-    {
-      "id": "ad-1797692342488-e8d5",
-      "adType": "externe",
-      "type": "externe",
-      "nomSociete": "PATIO",
-      "numeroWhatsapp": "",
-      "dateCreation": "2026-12-19T14:59:02.488Z",
-      "statut": "actif",
-      "providerId": "externe-direct",
-      "providerName": "PATIO",
-      "accountCategory": "ENTREPRISE",
-      "providerProvince": "Kinshasa",
-      "providerCommune": "Kinshasa",
-      "providerRating": 5,
-      "title": "Test Spot 4m50s + Photo",
-      "description": "",
-      "imageUrl": "/media/panneau_publicitaire/1797692342456_872c9ed7_Cover.png",
-      "imageUrls": [
-        "/media/panneau_publicitaire/1797692342456_872c9ed7_Cover.png"
-      ],
-      "videoUrl": "/media/panneau_publicitaire/1797692342432_8772267b_Spot_4m50s.mp4",
-      "sonType": "vide",
-      "aExpiration": false,
-      "dureeNombre": 7,
-      "dureeUnite": "Jours",
-      "datePublication": "2026-12-19T14:59:02.488Z",
-      "dateExpiration": "",
-      "mediaUrl": "/media/panneau_publicitaire/1797692342432_8772267b_Spot_4m50s.mp4",
-      "photoDataUrl": "/media/panneau_publicitaire/1797692342456_872c9ed7_Cover.png",
-      "videoDataUrl": "/media/panneau_publicitaire/1797692342432_8772267b_Spot_4m50s.mp4",
-      "mediaItems": [
-        {
-          "id": "med-v-2",
-          "type": "VIDEO",
-          "dataUrl": "/media/panneau_publicitaire/1797692342432_8772267b_Spot_4m50s.mp4",
-          "mediaUrl": "/media/panneau_publicitaire/1797692342432_8772267b_Spot_4m50s.mp4",
-          "durationSec": 290
-        },
-        {
-          "id": "med-p-2",
-          "type": "PHOTO",
-          "dataUrl": "/media/panneau_publicitaire/1797692342456_872c9ed7_Cover.png",
-          "mediaUrl": "/media/panneau_publicitaire/1797692342456_872c9ed7_Cover.png"
-        }
-      ],
-      "mediaType": "VIDEO",
-      "videoDurationSec": 290,
-      "position": "HAUT",
-      "isFounderAd": false,
-      "linkedDispoNow": false,
-      "hasContact": false,
-      "targetScope": "RDC",
-      "targetProvince": "Kinshasa",
-      "pinnedTop": false,
-      "visualKey": "batiment",
-      "durationDays": 30,
-      "amountCdf": 0,
-      "currency": "CDF",
-      "paidAmount": 0,
-      "operator": "M-Pesa",
-      "transactionRef": "EXTERNE-DIRECT",
-      "status": "ACTIVE",
-      "startAt": "2026-12-19T14:59:02.488Z",
-      "endAt": "2027-01-18T14:59:02.488Z",
-      "startDate": "2026-12-19",
-      "endDate": "2027-01-18",
-      "targetBlock": "experts",
-      "likedBy": [],
-      "likesCount": 0,
-      "comments": [],
-      "createdAt": "2026-12-19T14:59:02.488Z"
-    },
-    {
-      "id": "ad-1797692342416-4f96",
-      "adType": "externe",
-      "type": "externe",
-      "nomSociete": "Mcc",
-      "numeroWhatsapp": "",
-      "dateCreation": "2026-12-19T14:59:02.416Z",
-      "statut": "actif",
-      "providerId": "externe-direct",
-      "providerName": "Mcc",
-      "accountCategory": "ENTREPRISE",
-      "providerProvince": "Kinshasa",
-      "providerCommune": "Kinshasa",
-      "providerRating": 5,
-      "title": "Test Mcc 2m03s",
-      "description": "",
-      "imageUrl": "/icon-512.png",
-      "imageUrls": [
-        "/icon-512.png"
-      ],
-      "videoUrl": "/media/panneau_publicitaire/1797692342378_f688aa70_Mcc_2m03s.mp4",
-      "sonType": "vide",
-      "aExpiration": false,
-      "dureeNombre": 7,
-      "dureeUnite": "Jours",
-      "datePublication": "2026-12-19T14:59:02.416Z",
-      "dateExpiration": "",
-      "mediaUrl": "/media/panneau_publicitaire/1797692342378_f688aa70_Mcc_2m03s.mp4",
-      "photoDataUrl": "/icon-512.png",
-      "videoDataUrl": "/media/panneau_publicitaire/1797692342378_f688aa70_Mcc_2m03s.mp4",
-      "mediaItems": [
-        {
-          "id": "med-v-1",
-          "type": "VIDEO",
-          "dataUrl": "/media/panneau_publicitaire/1797692342378_f688aa70_Mcc_2m03s.mp4",
-          "mediaUrl": "/media/panneau_publicitaire/1797692342378_f688aa70_Mcc_2m03s.mp4",
-          "durationSec": 123
-        }
-      ],
-      "mediaType": "VIDEO",
-      "videoDurationSec": 123,
-      "position": "HAUT",
-      "isFounderAd": false,
-      "linkedDispoNow": false,
-      "hasContact": false,
-      "targetScope": "RDC",
-      "targetProvince": "Kinshasa",
-      "pinnedTop": false,
-      "visualKey": "batiment",
-      "durationDays": 30,
-      "amountCdf": 0,
-      "currency": "CDF",
-      "paidAmount": 0,
-      "operator": "M-Pesa",
-      "transactionRef": "EXTERNE-DIRECT",
-      "status": "ACTIVE",
-      "startAt": "2026-12-19T14:59:02.416Z",
-      "endAt": "2027-01-18T14:59:02.416Z",
-      "startDate": "2026-12-19",
-      "endDate": "2027-01-18",
-      "targetBlock": "experts",
-      "likedBy": [],
-      "likesCount": 0,
-      "comments": [],
-      "createdAt": "2026-12-19T14:59:02.416Z"
-    },
     {
       "id": "ad-patio-restaurant",
       "providerId": "comp-patio",
@@ -3274,10 +3122,10 @@
     "eurToCdf": 3050
   },
   "visitorStats": {
-    "total": 60,
+    "total": 63,
     "dailyLog": {
       "2026-12-18": 52,
-      "2026-12-19": 8
+      "2026-12-19": 11
     }
   },
   "broadcasts": [],

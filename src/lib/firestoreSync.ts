@@ -577,8 +577,43 @@ export async function uploadBillboardMediaToStorage(
 
   await waitForFirebaseAuthReady();
 
-  // Ne jamais ouvrir de popup Google ni déconnecter la session pendant un upload média.
-  // Pour les photos sans Firebase Auth, stocker une image compressée dans Firestore pour garantir l'affichage public partout.
+  // Utiliser en priorité l'envoi sécurisé serveur quand la session Admin est active
+  // (évite le blocage 404 sur le bucket Firebase Storage absent nayopro-gratuit.firebasestorage.app).
+  if (getAuthToken()) {
+    try {
+      const starterUrl = await uploadViaStarterServerFallback(
+        fileToUpload,
+        detected.kind,
+        contentType,
+        uploadOpts
+      );
+      const validatedUrl = isHttpsStorageUrl(starterUrl);
+      if (validatedUrl) {
+        opts.onProgress?.(100);
+        return validatedUrl;
+      }
+    } catch (starterErr) {
+      if (starterErr instanceof UploadCancelledError || opts.signal?.aborted) {
+        throw new UploadCancelledError();
+      }
+      if (!isFirebaseAdminSignedIn()) {
+        if (detected.kind === 'PHOTO') {
+          try {
+            opts.onProgress?.(80);
+            const inlineDataUrl = await fileToCompressedBannerUrl(fileToUpload, 240_000);
+            if (inlineDataUrl) {
+              opts.onProgress?.(100);
+              return inlineDataUrl;
+            }
+          } catch {
+            // laisser remonter l'erreur réelle ci-dessous
+          }
+        }
+        throw starterErr;
+      }
+    }
+  }
+
   if (!isFirebaseAdminSignedIn()) {
     if (detected.kind === 'PHOTO') {
       try {
@@ -589,26 +624,8 @@ export async function uploadBillboardMediaToStorage(
           return inlineDataUrl;
         }
       } catch {
-        // Fallback serveur Starter ci-dessous si la compression échoue
+        // fallback auth check ci-dessous
       }
-    }
-    if (getAuthToken()) {
-      const starterUrl = await uploadViaStarterServerFallback(
-        fileToUpload,
-        detected.kind,
-        contentType,
-        uploadOpts
-      );
-      const validatedUrl = isHttpsStorageUrl(starterUrl);
-      if (!validatedUrl) {
-        throw new ClassifiedUploadError({
-          category: 'BUCKET',
-          message: `Envoi média impossible (${starterUrl || 'vide'}).`,
-          isRetriable: false,
-          shouldFallbackToStarter: false,
-        });
-      }
-      return validatedUrl;
     }
     await verifyAdminUploadAuth();
   }
@@ -685,6 +702,26 @@ export async function uploadBillboardMediaToStorage(
         });
       }
       return validatedUrl;
+    }
+    if (detected.kind === 'PHOTO' && classified.category === 'BUCKET') {
+      try {
+        opts.onProgress?.(80);
+        const inlineDataUrl = await fileToCompressedBannerUrl(fileToUpload, 240_000);
+        if (inlineDataUrl) {
+          opts.onProgress?.(100);
+          return inlineDataUrl;
+        }
+      } catch {
+        // laisser remonter le message clair ci-dessous
+      }
+    }
+    if (classified.category === 'BUCKET' && !getAuthToken()) {
+      throw new ClassifiedUploadError({
+        category: 'AUTH',
+        message: 'Reconnectez-vous en Administrateur (Code + mot de passe) pour envoyer ce média.',
+        isRetriable: false,
+        shouldFallbackToStarter: false,
+      });
     }
     throw classified;
   }

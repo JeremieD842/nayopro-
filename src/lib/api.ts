@@ -313,11 +313,16 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     }
     const err = new Error((data as { error?: string }).error || `Erreur serveur (${res.status})`) as Error & {
       status?: number;
+      httpStatus?: number;
+      code?: string;
       blockTier?: '30m' | '24h';
       lockedUntil?: number;
       bannedUntil?: number;
     };
     err.status = res.status;
+    err.httpStatus = res.status;
+    if (res.status === 401) err.code = 'storage/unauthenticated';
+    else if (res.status === 403) err.code = 'storage/unauthorized';
     if (typeof (data as { blockTier?: unknown }).blockTier === 'string') {
       err.blockTier = (data as { blockTier: '30m' | '24h' }).blockTier;
     }

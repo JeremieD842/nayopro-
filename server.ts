@@ -1280,7 +1280,7 @@ export async function createApp(
   const standardJsonParser = express.json({ limit: '2mb' });
   const largeJsonParser = express.json({ limit: '60mb' });
   app.use((req, res, next) => {
-    if (req.path === '/api/admin/media/upload/chunk') {
+    if (req.path === '/api/admin/media/upload/chunk' || req.path === '/api/media/upload/chunk') {
       next();
       return;
     }
@@ -10656,11 +10656,57 @@ export async function createApp(
 
   const pendingStarterUploads = new Map<string, PendingStarterMediaUpload>();
 
+  const getStarterMetaPath = (uploadId: string): string | null => {
+    const safeId = sanitizeText(uploadId, 80);
+    if (!safeId || !/^[a-zA-Z0-9-]+$/.test(safeId)) return null;
+    const metaPath = path.resolve(BILLBOARD_TMP_DIR, `${safeId}.json`);
+    return metaPath.startsWith(BILLBOARD_TMP_DIR + path.sep) ? metaPath : null;
+  };
+
+  const savePendingUploadSession = async (sess: PendingStarterMediaUpload): Promise<void> => {
+    pendingStarterUploads.set(sess.uploadId, sess);
+    const metaPath = getStarterMetaPath(sess.uploadId);
+    if (metaPath) {
+      await fs.promises.writeFile(metaPath, JSON.stringify(sess), 'utf8').catch(() => {});
+    }
+  };
+
+  const loadPendingUploadSession = async (uploadId: string): Promise<PendingStarterMediaUpload | null> => {
+    const cached = pendingStarterUploads.get(uploadId);
+    if (cached) return cached;
+    const metaPath = getStarterMetaPath(uploadId);
+    if (!metaPath) return null;
+    try {
+      const raw = await fs.promises.readFile(metaPath, 'utf8');
+      const parsed = JSON.parse(raw) as PendingStarterMediaUpload;
+      if (
+        !parsed ||
+        !parsed.uploadId ||
+        !parsed.tmpPath?.startsWith(BILLBOARD_TMP_DIR + path.sep) ||
+        !parsed.finalPath?.startsWith(BILLBOARD_MEDIA_DIR + path.sep)
+      ) {
+        return null;
+      }
+      pendingStarterUploads.set(parsed.uploadId, parsed);
+      return parsed;
+    } catch {
+      return null;
+    }
+  };
+
+  const deletePendingUploadSession = async (uploadId: string): Promise<void> => {
+    pendingStarterUploads.delete(uploadId);
+    const metaPath = getStarterMetaPath(uploadId);
+    if (metaPath) {
+      await fs.promises.unlink(metaPath).catch(() => {});
+    }
+  };
+
   const pruneStaleStarterUploads = () => {
     const cutoff = Date.now() - 2 * 60 * 60 * 1000;
     for (const [id, sess] of pendingStarterUploads.entries()) {
       if (sess.createdAtMs < cutoff) {
-        pendingStarterUploads.delete(id);
+        void deletePendingUploadSession(id);
         fs.promises.unlink(sess.tmpPath).catch(() => {});
       }
     }
@@ -10728,7 +10774,7 @@ export async function createApp(
 
     try {
       await fs.promises.writeFile(tmpPath, Buffer.alloc(0));
-      pendingStarterUploads.set(uploadId, {
+      await savePendingUploadSession({
         uploadId,
         ownerUserId: req.authUser!.id,
         kind,
@@ -10761,7 +10807,7 @@ export async function createApp(
   const handleStarterUploadChunk = async (req: AuthenticatedRequest, res: Response) => {
     const uploadId = sanitizeText(req.headers['x-upload-id'], 80);
     const offset = Number(req.headers['x-chunk-offset']);
-    const sess = pendingStarterUploads.get(uploadId);
+    const sess = await loadPendingUploadSession(uploadId);
 
     if (!sess || sess.ownerUserId !== req.authUser?.id) {
       res.status(404).json({ error: "Session d'upload introuvable ou expirée." });
@@ -10784,6 +10830,7 @@ export async function createApp(
         await handle.close();
       }
       sess.receivedEnd = Math.max(sess.receivedEnd, offset + req.body.length);
+      await savePendingUploadSession(sess);
       res.json({ ok: true, receivedBytes: sess.receivedEnd });
     } catch (err) {
       console.error('Starter upload chunk write error:', err);
@@ -10793,7 +10840,7 @@ export async function createApp(
 
   const handleStarterUploadComplete = async (req: AuthenticatedRequest, res: Response) => {
     const uploadId = sanitizeText(req.body?.uploadId, 80);
-    const sess = pendingStarterUploads.get(uploadId);
+    const sess = await loadPendingUploadSession(uploadId);
     if (!sess || sess.ownerUserId !== req.authUser?.id) {
       res.status(404).json({ error: "Session d'upload introuvable." });
       return;
@@ -10813,7 +10860,7 @@ export async function createApp(
         return;
       }
       await fs.promises.rename(sess.tmpPath, sess.finalPath);
-      pendingStarterUploads.delete(uploadId);
+      await deletePendingUploadSession(uploadId);
 
       const relativeUrl = `/media/panneau_publicitaire/${sess.finalFileName}`;
       const trustedOrigin = resolveTrustedPublicOrigin(req);
@@ -10838,9 +10885,9 @@ export async function createApp(
 
   const handleStarterUploadAbort = async (req: AuthenticatedRequest, res: Response) => {
     const uploadId = sanitizeText(req.params.uploadId, 80);
-    const sess = pendingStarterUploads.get(uploadId);
+    const sess = await loadPendingUploadSession(uploadId);
     if (sess && sess.ownerUserId === req.authUser?.id) {
-      pendingStarterUploads.delete(uploadId);
+      await deletePendingUploadSession(uploadId);
       await fs.promises.unlink(sess.tmpPath).catch(() => {});
     }
     res.json({ ok: true });
