@@ -783,7 +783,28 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         firestoreAdsLiveRef.current = true;
         onlineFlagsRef.current.adsSynced = true;
         const deletedAdSet = getLocallyDeletedAdIds();
-        setBillboardAds((Array.isArray(ads) ? ads : []).filter((a) => !deletedAdSet.has(a.id)));
+        setBillboardAds((prev) => {
+          const merged = new Map<string, BillboardAd>();
+          for (const a of (Array.isArray(prev) ? prev : [])) {
+            if (a && a.id && !deletedAdSet.has(a.id)) merged.set(a.id, a);
+          }
+          for (const a of (Array.isArray(ads) ? ads : [])) {
+            if (!a || !a.id || deletedAdSet.has(a.id)) continue;
+            const existing = merged.get(a.id);
+            if (!existing) {
+              merged.set(a.id, a);
+            } else {
+              const fsTs = Date.parse(a.updatedAt || a.publishedAt || a.dateCreation || a.createdAt || '') || 0;
+              const prevTs = Date.parse(existing.updatedAt || existing.publishedAt || existing.dateCreation || existing.createdAt || '') || 0;
+              if (fsTs >= prevTs) merged.set(a.id, a);
+            }
+          }
+          return Array.from(merged.values()).sort((a, b) => {
+            const bTime = Date.parse(b.dateCreation || b.createdAt || b.startAt || '') || 0;
+            const aTime = Date.parse(a.dateCreation || a.createdAt || a.startAt || '') || 0;
+            return bTime - aTime;
+          });
+        });
       },
       undefined,
       adsLimit

@@ -61,7 +61,7 @@
       "province": "Kinshasa",
       "commune": "Gombe",
       "suspended": false,
-      "lastActiveAt": "2026-12-19T11:33:26.381Z",
+      "lastActiveAt": "2026-12-19T14:30:47.411Z",
       "createdAt": "2026-11-26T08:02:58.985Z",
       "passwordHash": "a6ba78adbde1ea7c2c3c79667f86576b:89e9bf7301f7cd3ba73bf725784d02fe9cd5e33970b1485a3c81a44f7641f65a74ebf718a0e7a5dddcf6635d7afc1bbd2fbf8f39716983ddbb5ed0dc0d923db1",
       "warned55At": null,
@@ -2439,32 +2439,11 @@
   ],
   "adminLogs": [
     {
-      "id": "log-1797680006381-9cd0",
+      "id": "log-1797690647414-97bd",
       "adminName": "Jérémie DIMBELE LUKAU (Admin)",
-      "action": "Suppression Publicité Panneau",
-      "targetLabel": "TEST PAUSE",
-      "createdAt": "2026-12-19T11:33:26.381Z"
-    },
-    {
-      "id": "log-1797680006372-dd69",
-      "adminName": "Jérémie DIMBELE LUKAU (Admin)",
-      "action": "Activation Pub Panneau (7j)",
-      "targetLabel": "TEST PAUSE — NAYO",
-      "createdAt": "2026-12-19T11:33:26.372Z"
-    },
-    {
-      "id": "log-1797680006363-37fb",
-      "adminName": "Jérémie DIMBELE LUKAU (Admin)",
-      "action": "Mise en Pause Pub Panneau",
-      "targetLabel": "TEST PAUSE — NAYO",
-      "createdAt": "2026-12-19T11:33:26.363Z"
-    },
-    {
-      "id": "log-1797680006337-7b48",
-      "adminName": "Jérémie DIMBELE LUKAU (Admin)",
-      "action": "Publication Pub (NAYO)",
-      "targetLabel": "TEST PAUSE",
-      "createdAt": "2026-12-19T11:33:26.337Z"
+      "action": "Publication Pub (Mcc)",
+      "targetLabel": "Mcc",
+      "createdAt": "2026-12-19T14:30:47.414Z"
     },
     {
       "id": "log-1797110090355-47ee",
@@ -2503,6 +2482,72 @@
     }
   ],
   "billboardAds": [
+    {
+      "id": "ad-1797690647413-3395",
+      "adType": "externe",
+      "type": "externe",
+      "nomSociete": "Mcc",
+      "numeroWhatsapp": "",
+      "dateCreation": "2026-12-19T14:30:47.413Z",
+      "statut": "actif",
+      "providerId": "externe-direct",
+      "providerName": "Mcc",
+      "accountCategory": "ENTREPRISE",
+      "providerProvince": "Kinshasa",
+      "providerCommune": "Kinshasa",
+      "providerRating": 5,
+      "title": "Mcc",
+      "description": "Test 2min03s",
+      "imageUrl": "/icon-512.png",
+      "imageUrls": [
+        "/icon-512.png"
+      ],
+      "videoUrl": "/media/panneau_publicitaire/1797690647371_f44642ca_Mcc_test_2m03s.mp4",
+      "sonType": "vide",
+      "aExpiration": false,
+      "dureeNombre": 7,
+      "dureeUnite": "Jours",
+      "datePublication": "2026-12-19T14:30:47.413Z",
+      "dateExpiration": "",
+      "mediaUrl": "/media/panneau_publicitaire/1797690647371_f44642ca_Mcc_test_2m03s.mp4",
+      "photoDataUrl": "/icon-512.png",
+      "videoDataUrl": "/media/panneau_publicitaire/1797690647371_f44642ca_Mcc_test_2m03s.mp4",
+      "mediaItems": [
+        {
+          "id": "med-v-test",
+          "type": "VIDEO",
+          "dataUrl": "/media/panneau_publicitaire/1797690647371_f44642ca_Mcc_test_2m03s.mp4",
+          "mediaUrl": "/media/panneau_publicitaire/1797690647371_f44642ca_Mcc_test_2m03s.mp4",
+          "durationSec": 123
+        }
+      ],
+      "mediaType": "VIDEO",
+      "videoDurationSec": 123,
+      "position": "HAUT",
+      "isFounderAd": false,
+      "linkedDispoNow": false,
+      "hasContact": false,
+      "targetScope": "RDC",
+      "targetProvince": "Kinshasa",
+      "pinnedTop": true,
+      "visualKey": "batiment",
+      "durationDays": 30,
+      "amountCdf": 0,
+      "currency": "CDF",
+      "paidAmount": 0,
+      "operator": "M-Pesa",
+      "transactionRef": "EXTERNE-DIRECT",
+      "status": "ACTIVE",
+      "startAt": "2026-12-19T14:30:47.413Z",
+      "endAt": "2027-01-18T14:30:47.413Z",
+      "startDate": "2026-12-19",
+      "endDate": "2027-01-18",
+      "targetBlock": "experts",
+      "likedBy": [],
+      "likesCount": 0,
+      "comments": [],
+      "createdAt": "2026-12-19T14:30:47.413Z"
+    },
     {
       "id": "ad-patio-restaurant",
       "providerId": "comp-patio",
@@ -2669,9 +2714,7 @@
       "linkedProfession": "Excavatrice & Groupe électrogène"
     }
   ],
-  "deletedBillboardAdIds": [
-    "ad-1797680006337-4a9f"
-  ],
+  "deletedBillboardAdIds": [],
   "partners": [
     {
       "id": "part-vodacom",
@@ -3152,10 +3195,10 @@
     "eurToCdf": 3050
   },
   "visitorStats": {
-    "total": 61,
+    "total": 60,
     "dailyLog": {
       "2026-12-18": 52,
-      "2026-12-19": 9
+      "2026-12-19": 8
     }
   },
   "broadcasts": [],

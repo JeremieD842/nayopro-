@@ -2858,6 +2858,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         : '';
 
       const finalMediaItems: AdMediaItem[] = [];
+      if (finalVideoUrl) {
+        finalMediaItems.push({
+          id: `med-v-${Date.now()}`,
+          type: 'VIDEO',
+          dataUrl: finalVideoUrl,
+          mediaUrl: finalVideoUrl,
+          durationSec: selectedVideoDurationSec,
+        });
+      }
       finalImageUrls.forEach((imgUrl, idx) => {
         if (uploadedRealPhoto || finalMediaItems.length === 0) {
           finalMediaItems.push({
@@ -2868,15 +2877,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           });
         }
       });
-      if (finalVideoUrl) {
-        finalMediaItems.push({
-          id: `med-v-${Date.now()}`,
-          type: 'VIDEO',
-          dataUrl: finalVideoUrl,
-          mediaUrl: finalVideoUrl,
-          durationSec: selectedVideoDurationSec,
-        });
-      }
       if (finalMediaItems.length === 0) {
         finalMediaItems.push({
           id: `med-p-def-${Date.now()}`,
@@ -3382,14 +3382,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setAdUploadLabel(null);
 
       const finalMediaItems: AdMediaItem[] = [];
-      resolvedImageUrls.forEach((imgUrl, idx) => {
-        finalMediaItems.push({
-          id: `${editingAd.id}-img-${idx}`,
-          type: 'PHOTO',
-          mediaUrl: isHttpsStorageUrl(imgUrl) || undefined,
-          dataUrl: imgUrl,
-        });
-      });
       if (finalVideoUrl) {
         finalMediaItems.push({
           id: `${editingAd.id}-vid`,
@@ -3399,6 +3391,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           durationSec: editingAd.newVideoDurationSec,
         });
       }
+      resolvedImageUrls.forEach((imgUrl, idx) => {
+        if (nextImageUrls.length > 0 || finalMediaItems.length === 0) {
+          finalMediaItems.push({
+            id: `${editingAd.id}-img-${idx}`,
+            type: 'PHOTO',
+            mediaUrl: isHttpsStorageUrl(imgUrl) || undefined,
+            dataUrl: imgUrl,
+          });
+        }
+      });
 
       const finalMediaType: AdMediaType =
         finalVideoUrl && nextImageUrls.length === 0 ? 'VIDEO' : 'PHOTO';

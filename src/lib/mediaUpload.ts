@@ -851,7 +851,7 @@ export async function compressVideoForUpload(
     const outMime = compressedBlob.type || (chosenMime.includes('mp4') ? 'video/mp4' : 'video/webm');
     const outExt = outMime.includes('mp4') ? 'mp4' : 'webm';
     const baseName = file.name.replace(/\.[^.]+$/, '') || 'video';
-    const compressedFile = new File([compressedBlob], `${baseName}_opt.${outExt}`, {
+    const compressedFile = new File([compressedBlob], `${baseName}.${outExt}`, {
       type: outMime,
       lastModified: file.lastModified || Date.now(),
     });

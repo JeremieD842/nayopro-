@@ -7490,7 +7490,7 @@ export async function createApp(
           const safeVid = remoteUrl || isSafeMediaDataUrl(entry?.dataUrl);
           if (!safeVid) continue;
           const dur = Number(entry?.durationSec);
-          if (Number.isFinite(dur) && dur > 120) continue;
+          if (Number.isFinite(dur) && dur > 300) continue;
           items.push({
             id: sanitizeText(entry?.id, 40) || `med-v-${Date.now()}-${i}`,
             type: 'VIDEO',
@@ -7622,8 +7622,8 @@ export async function createApp(
         ? 'VIDEO'
         : 'PHOTO';
 
-    if (mediaType === 'VIDEO' && videoDurationSec && videoDurationSec > 120) {
-      res.status(400).json({ error: 'Vidéo trop longue. Photo max 50 Mo • Vidéo max 500 Mo • 2 min max.' });
+    if (mediaType === 'VIDEO' && videoDurationSec && videoDurationSec > 300) {
+      res.status(400).json({ error: 'Vidéo trop longue. Photo max 50 Mo • Vidéo max 500 Mo • 5 min max.' });
       return;
     }
 

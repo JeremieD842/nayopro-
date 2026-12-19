@@ -1978,20 +1978,25 @@ function mergeDualAdLists(panneauAds: BillboardAd[] = [], campagnesAds: Billboar
 
 export async function fetchOnlineBillboardAds(adminMode = false): Promise<BillboardAd[]> {
   try {
-    const q = query(collection(firestoreDb, COLLECTIONS.publicites));
-    const [snap, bannersDocs] = await Promise.all([
-      getDocs(q).catch(() => null),
+    const [snap, panneauSnap, campagnesSnap, bannersDocs] = await Promise.all([
+      getDocs(query(collection(firestoreDb, COLLECTIONS.publicites))).catch(() => null),
+      getDocs(query(collection(firestoreDb, 'panneau_publicitaire'))).catch(() => null),
+      getDocs(query(collection(firestoreDb, 'campagnes_publicitaires'))).catch(() => null),
       fetchBannersOnline(adminMode).catch(() => [] as BannerDocItem[]),
     ]);
 
-    const docs = snap?.docs || [];
-    const adList = await Promise.all(
-      docs.map((d) => hydrateBillboardAdFromDoc((d.data() || {}) as Record<string, unknown>, d.id))
-    );
+    const [adList, panneauAds, campagnesAds] = await Promise.all([
+      Promise.all((snap?.docs || []).map((d) => hydrateBillboardAdFromDoc((d.data() || {}) as Record<string, unknown>, d.id))),
+      Promise.all((panneauSnap?.docs || []).map((d) => hydrateBillboardAdFromDoc((d.data() || {}) as Record<string, unknown>, d.id))),
+      Promise.all((campagnesSnap?.docs || []).map((d) => hydrateBillboardAdFromDoc((d.data() || {}) as Record<string, unknown>, d.id))),
+    ]);
 
     const deletedSet = getLocallyDeletedAdIds();
     const bannerAds = (Array.isArray(bannersDocs) ? bannersDocs : []).map(bannerDocToBillboardAd);
     const byId = new Map<string, BillboardAd>();
+    for (const ad of mergeDualAdLists(panneauAds, campagnesAds)) {
+      if (!deletedSet.has(ad.id)) byId.set(ad.id, ad);
+    }
     for (const ad of adList) {
       if (!deletedSet.has(ad.id)) byId.set(ad.id, ad);
     }
@@ -2016,11 +2021,16 @@ export function subscribeOnlineBillboardAds(
 ): () => void {
   let bannerAds: BillboardAd[] = [];
   let pubAds: BillboardAd[] = [];
+  let legacyPanneauAds: BillboardAd[] = [];
+  let legacyCampagneAds: BillboardAd[] = [];
   const safeLimit = Math.max(20, Math.min(500, limitCount || 20));
 
   const emitMerged = () => {
     const deletedSet = getLocallyDeletedAdIds();
     const byId = new Map<string, BillboardAd>();
+    for (const ad of mergeDualAdLists(legacyPanneauAds, legacyCampagneAds)) {
+      if (ad && ad.id && !deletedSet.has(ad.id)) byId.set(ad.id, ad);
+    }
     for (const ad of (pubAds || [])) {
       if (ad && ad.id && !deletedSet.has(ad.id)) byId.set(ad.id, ad);
     }
@@ -2040,6 +2050,36 @@ export function subscribeOnlineBillboardAds(
     bannerAds = (Array.isArray(banners) ? banners : []).map(bannerDocToBillboardAd);
     emitMerged();
   });
+
+  const unsubLegacyPanneau = onSnapshot(
+    query(collection(firestoreDb, 'panneau_publicitaire'), limit(safeLimit)),
+    (snap) => {
+      void Promise.all(
+        (snap?.docs || []).map((d) => hydrateBillboardAdFromDoc((d.data() || {}) as Record<string, unknown>, d.id))
+      )
+        .then((ads) => {
+          legacyPanneauAds = Array.isArray(ads) ? ads : [];
+          emitMerged();
+        })
+        .catch(() => {});
+    },
+    () => {}
+  );
+
+  const unsubLegacyCampagnes = onSnapshot(
+    query(collection(firestoreDb, 'campagnes_publicitaires'), limit(safeLimit)),
+    (snap) => {
+      void Promise.all(
+        (snap?.docs || []).map((d) => hydrateBillboardAdFromDoc((d.data() || {}) as Record<string, unknown>, d.id))
+      )
+        .then((ads) => {
+          legacyCampagneAds = Array.isArray(ads) ? ads : [];
+          emitMerged();
+        })
+        .catch(() => {});
+    },
+    () => {}
+  );
 
   const unsubPubs = onSnapshot(
     query(collection(firestoreDb, COLLECTIONS.publicites), orderBy('createdAt', 'desc'), limit(safeLimit)),
@@ -2073,6 +2113,8 @@ export function subscribeOnlineBillboardAds(
 
   return () => {
     unsubBanners();
+    unsubLegacyPanneau();
+    unsubLegacyCampagnes();
     unsubPubs();
   };
 }
