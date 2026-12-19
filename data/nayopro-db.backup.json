@@ -1,6 +1,6 @@
 {
   "adminCredentialHash": "a6ba78adbde1ea7c2c3c79667f86576b:89e9bf7301f7cd3ba73bf725784d02fe9cd5e33970b1485a3c81a44f7641f65a74ebf718a0e7a5dddcf6635d7afc1bbd2fbf8f39716983ddbb5ed0dc0d923db1",
-  "adminPinHash": "b0de7b51956053beada4554c9435e8d4:b3d1a1f9f813016399564dd2bb62db735da1c45e8ab7ded43d0e04474ed8b23dbbf8cc4c846a7d54c914af4061852e7b0ed1ea83c2391cd9224c5729656143e1",
+  "adminPinHash": "827ebf5854ca6aea8c7e2664441c3236:dd0222fe2ffd48f3fef38769c29b5afd5e412e1dd0d8eca72947f0bc8f41340d4aa470cdcc1430a5fcc46fad52e2ac9320e2f408c14164b84705cc07fce26efe",
   "adminEmailOverride": null,
   "adminPhoneOverride": null,
   "adminIpSecurity": {},
@@ -3122,10 +3122,10 @@
     "eurToCdf": 3050
   },
   "visitorStats": {
-    "total": 63,
+    "total": 66,
     "dailyLog": {
       "2026-12-18": 52,
-      "2026-12-19": 11
+      "2026-12-19": 14
     }
   },
   "broadcasts": [],

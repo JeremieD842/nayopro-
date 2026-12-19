@@ -577,153 +577,85 @@ export async function uploadBillboardMediaToStorage(
 
   await waitForFirebaseAuthReady();
 
-  // Utiliser en priorité l'envoi sécurisé serveur quand la session Admin est active
-  // (évite le blocage 404 sur le bucket Firebase Storage absent nayopro-gratuit.firebasestorage.app).
-  if (getAuthToken()) {
-    try {
-      const starterUrl = await uploadViaStarterServerFallback(
-        fileToUpload,
-        detected.kind,
-        contentType,
-        uploadOpts
-      );
-      const validatedUrl = isHttpsStorageUrl(starterUrl);
-      if (validatedUrl) {
-        opts.onProgress?.(100);
-        return validatedUrl;
-      }
-    } catch (starterErr) {
-      if (starterErr instanceof UploadCancelledError || opts.signal?.aborted) {
-        throw new UploadCancelledError();
-      }
-      if (!isFirebaseAdminSignedIn()) {
-        if (detected.kind === 'PHOTO') {
-          try {
-            opts.onProgress?.(80);
-            const inlineDataUrl = await fileToCompressedBannerUrl(fileToUpload, 240_000);
-            if (inlineDataUrl) {
-              opts.onProgress?.(100);
-              return inlineDataUrl;
-            }
-          } catch {
-            // laisser remonter l'erreur réelle ci-dessous
-          }
-        }
-        throw starterErr;
-      }
-    }
-  }
-
-  if (!isFirebaseAdminSignedIn()) {
-    if (detected.kind === 'PHOTO') {
-      try {
-        opts.onProgress?.(45);
-        const inlineDataUrl = await fileToCompressedBannerUrl(fileToUpload, 240_000);
-        if (inlineDataUrl) {
-          opts.onProgress?.(100);
-          return inlineDataUrl;
-        }
-      } catch {
-        // fallback auth check ci-dessous
-      }
-    }
-    await verifyAdminUploadAuth();
-  }
-
-  const configuredBucket = String(firebaseStorage.app.options.storageBucket || '').trim();
-  if (configuredBucket !== EXPECTED_STORAGE_BUCKET) {
-    if (getAuthToken()) {
-      const starterUrl = await uploadViaStarterServerFallback(fileToUpload, detected.kind, contentType, uploadOpts);
-      const validatedUrl = isHttpsStorageUrl(starterUrl);
-      if (validatedUrl) return validatedUrl;
-    }
+  // Stockage gratuit Cloudinary (100 % sans carte bancaire, zéro Blaze, zéro /tmp Vercel).
+  if (!getAuthToken()) {
     throw new ClassifiedUploadError({
-      category: 'BUCKET',
-      message: `Erreur Firebase Storage : [BUCKET] Bucket configuré incorrect (${configuredBucket || 'vide'}).`,
+      category: 'AUTH',
+      message: 'Connectez-vous en Administrateur (Code + mot de passe) pour envoyer ce média.',
       isRetriable: false,
-      shouldFallbackToStarter: true,
+      shouldFallbackToStarter: false,
     });
   }
 
-  const resolvedExt = (fileToUpload.name.split('.').pop() || detected.ext).toLowerCase().replace(/[^a-z0-9]/g, '');
-  const safeBase = fileToUpload.name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'media';
-  const storagePath = `${STORAGE_BILLBOARD_FOLDER}/${Date.now()}_${Math.random().toString(36).slice(2, 7)}_${safeBase}${resolvedExt ? `.${resolvedExt}` : ''}`;
-  const storageRef = ref(firebaseStorage, `gs://${EXPECTED_STORAGE_BUCKET}/${storagePath}`);
+  // Cloudinary gratuit accepte jusqu'à 10 Mo par image : double compression sûre si une photo dépasse 9,5 Mo.
+  if (detected.kind === 'PHOTO' && fileToUpload.size > 9.5 * 1024 * 1024) {
+    try {
+      const compactDataUrl = await fileToCompressedBannerUrl(fileToUpload, 8_000_000);
+      if (compactDataUrl.startsWith('data:')) {
+        const compactBlob = await fetch(compactDataUrl).then((r) => r.blob());
+        const baseName = fileToUpload.name.replace(/\.[^.]+$/, '') || 'photo';
+        fileToUpload = new File([compactBlob], `${baseName}.jpg`, {
+          type: 'image/jpeg',
+          lastModified: fileToUpload.lastModified || Date.now(),
+        });
+        contentType = 'image/jpeg';
+      }
+    } catch {
+      // laisser Cloudinary valider / remonter la vraie taille
+    }
+  }
 
   try {
-    const downloadUrl = await runResumableUploadWithRetry({
-      createTask: () =>
-        uploadBytesResumable(storageRef, fileToUpload, {
-          contentType,
-          cacheControl: 'public,max-age=86400',
-        }),
-      resolveUrl: (snapshot) => getDownloadURL(snapshot.ref),
-      onProgress: uploadOpts.onProgress,
-      onRetryAttempt: uploadOpts.onRetryAttempt,
-      signal: uploadOpts.signal,
-      bucketName: EXPECTED_STORAGE_BUCKET,
-      folderName: STORAGE_BILLBOARD_FOLDER,
+    uploadOpts.onStatusNotice?.(`Préparation de l'envoi Cloudinary (${fileToUpload.name})...`);
+    const signed = await api.adminSignCloudinaryMediaUpload({
+      fileName: fileToUpload.name,
+      mimeType: contentType,
+      kind: detected.kind,
+      totalBytes: fileToUpload.size,
     });
-
-    const safeHttps = isHttpsStorageUrl(downloadUrl);
-    if (!safeHttps) {
+    uploadOpts.onStatusNotice?.(`Envoi vers Cloudinary (${fileToUpload.name})...`);
+    const uploadedUrl = await api.uploadFileToCloudinarySignedUrl({
+      signed,
+      file: fileToUpload,
+      fileName: fileToUpload.name,
+      onProgress: uploadOpts.onProgress,
+      signal: uploadOpts.signal,
+    });
+    const safeUrl = isHttpsStorageUrl(uploadedUrl);
+    if (!safeUrl) {
       throw new ClassifiedUploadError({
         category: 'BUCKET',
-        message: `Erreur Firebase Storage : [BUCKET] URL Storage invalide retournée.`,
-        isRetriable: false,
-        shouldFallbackToStarter: true,
-      });
-    }
-    opts.onProgress?.(100);
-    return safeHttps;
-  } catch (err) {
-    if (err instanceof UploadCancelledError || opts.signal?.aborted) {
-      throw new UploadCancelledError();
-    }
-    const classified = classifyStorageUploadError(err, {
-      bucketName: EXPECTED_STORAGE_BUCKET,
-      folderName: STORAGE_BILLBOARD_FOLDER,
-    });
-    if (getAuthToken() && (classified.shouldFallbackToStarter || classified.category !== 'CANCELLED')) {
-      console.warn(`${classified.message} -> Fallback upload Starter AI Studio activé.`);
-      const starterUrl = await uploadViaStarterServerFallback(
-        fileToUpload,
-        detected.kind,
-        contentType,
-        uploadOpts
-      );
-      const validatedUrl = isHttpsStorageUrl(starterUrl);
-      if (!validatedUrl) {
-        throw new ClassifiedUploadError({
-          category: 'BUCKET',
-          message: `URL média Starter invalide (${starterUrl || 'vide'}).`,
-          isRetriable: false,
-          shouldFallbackToStarter: false,
-        });
-      }
-      return validatedUrl;
-    }
-    if (detected.kind === 'PHOTO' && classified.category === 'BUCKET') {
-      try {
-        opts.onProgress?.(80);
-        const inlineDataUrl = await fileToCompressedBannerUrl(fileToUpload, 240_000);
-        if (inlineDataUrl) {
-          opts.onProgress?.(100);
-          return inlineDataUrl;
-        }
-      } catch {
-        // laisser remonter le message clair ci-dessous
-      }
-    }
-    if (classified.category === 'BUCKET' && !getAuthToken()) {
-      throw new ClassifiedUploadError({
-        category: 'AUTH',
-        message: 'Reconnectez-vous en Administrateur (Code + mot de passe) pour envoyer ce média.',
+        message: 'URL publique Cloudinary invalide retournée.',
         isRetriable: false,
         shouldFallbackToStarter: false,
       });
     }
-    throw classified;
+    opts.onProgress?.(100);
+    return safeUrl;
+  } catch (err) {
+    if (err instanceof UploadCancelledError || opts.signal?.aborted) {
+      throw new UploadCancelledError();
+    }
+    if (err instanceof Error && err.message === 'Upload annulé.') {
+      throw new UploadCancelledError();
+    }
+    const rawMsg = err instanceof Error ? err.message : String(err || '');
+    const httpStatus = (err as { httpStatus?: number; status?: number })?.httpStatus
+      ?? (err as { status?: number })?.status;
+    if (httpStatus === 401) {
+      throw new ClassifiedUploadError({
+        category: 'AUTH',
+        message: 'Session Administrateur expirée. Reconnectez-vous pour envoyer ce média.',
+        isRetriable: false,
+        shouldFallbackToStarter: false,
+      });
+    }
+    throw new ClassifiedUploadError({
+      category: httpStatus === 503 || httpStatus === 404 ? 'BUCKET' : 'UNKNOWN',
+      message: rawMsg || 'Envoi vers Cloudinary impossible.',
+      isRetriable: false,
+      shouldFallbackToStarter: false,
+    });
   }
 }
 
@@ -1551,7 +1483,9 @@ function collectStorageUrlsFromAdDoc(raw: Record<string, unknown> | undefined): 
     if (
       trimmed.startsWith('https://firebasestorage.googleapis.com/') ||
       trimmed.startsWith('https://storage.googleapis.com/') ||
-      trimmed.startsWith('gs://')
+      trimmed.startsWith('gs://') ||
+      /^https:\/\/[a-z0-9-]+\.supabase\.co\/storage\/v1\/object\/public\//i.test(trimmed) ||
+      /^https:\/\/res\.cloudinary\.com\//i.test(trimmed)
     ) {
       urls.add(trimmed);
     }
@@ -1582,6 +1516,18 @@ async function deleteStorageObjectsByUrls(urls: string[]): Promise<void> {
       const clean = (rawUrl || '').trim().split('?v=')[0];
       if (!clean) return;
       try {
+        if (/^https:\/\/res\.cloudinary\.com\//i.test(clean)) {
+          if (getAuthToken()) {
+            await api.adminDeleteCloudinaryMedia({ url: clean });
+          }
+          return;
+        }
+        if (/^https:\/\/[a-z0-9-]+\.supabase\.co\/storage\/v1\/object\/public\//i.test(clean)) {
+          if (getAuthToken()) {
+            await api.adminDeleteSupabaseMedia({ url: clean });
+          }
+          return;
+        }
         const storageRef = ref(firebaseStorage, clean);
         await deleteObject(storageRef);
       } catch (err) {

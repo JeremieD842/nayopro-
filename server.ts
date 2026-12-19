@@ -8029,6 +8029,8 @@ export async function createApp(
     if (idx !== -1) {
       const [removed] = db.billboardAds.splice(idx, 1);
       addAdminLog('Suppression Publicité Panneau', removed.title);
+      void cleanupAdSupabaseMedia(removed);
+      void cleanupAdCloudinaryMedia(removed);
     } else if (targetId) {
       addAdminLog('Suppression Publicité Panneau', targetId);
     }
@@ -10914,6 +10916,506 @@ export async function createApp(
   app.post('/api/media/upload/complete', requireAuth, handleStarterUploadComplete);
   app.delete('/api/media/upload/:uploadId', requireAuth, handleStarterUploadAbort);
 
+  // =========================================================================
+  // SUPABASE STORAGE (Plan gratuit sans carte, zéro /tmp, suppression Admin uniquement)
+  // =========================================================================
+  const MAX_SUPABASE_PHOTO_BYTES = 50 * 1024 * 1024;
+  const MAX_SUPABASE_VIDEO_BYTES = 500 * 1024 * 1024;
+  const MAX_SUPABASE_AUDIO_BYTES = 20 * 1024 * 1024;
+
+  function getSupabaseStorageConfig(): { url: string; serviceKey: string; bucket: string } | null {
+    const rawUrl = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+    const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+    const rawBucket = (process.env.SUPABASE_STORAGE_BUCKET || 'panneau_publicitaire').trim();
+    if (!rawUrl || !serviceKey) return null;
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'https:' || !/^[a-z0-9-]+\.supabase\.co$/i.test(parsed.hostname)) {
+        return null;
+      }
+      const bucket = /^[a-zA-Z0-9._-]{1,63}$/.test(rawBucket) ? rawBucket : 'panneau_publicitaire';
+      return { url: `${parsed.protocol}//${parsed.host}`, serviceKey, bucket };
+    } catch {
+      return null;
+    }
+  }
+
+  function normalizeSupabaseObjectPath(rawPath: string): string | null {
+    const cleaned = String(rawPath || '').trim().replace(/^\/+/, '').split('?')[0];
+    if (!cleaned || cleaned.includes('..') || cleaned.includes('\\')) return null;
+    if (!/^panneau_publicitaire\/[a-zA-Z0-9._-]+\.(jpg|jpeg|png|webp|mp4|mov|webm|mp3|wav|ogg|m4a|aac)$/i.test(cleaned)) {
+      return null;
+    }
+    return cleaned;
+  }
+
+  function extractSupabaseObjectPathFromUrl(rawUrl: string, expectedOrigin: string, expectedBucket: string): string | null {
+    const trimmed = String(rawUrl || '').trim().split('?')[0];
+    if (!trimmed) return null;
+    try {
+      const parsed = new URL(trimmed);
+      if (`${parsed.protocol}//${parsed.host}` !== expectedOrigin) return null;
+      const prefix = `/storage/v1/object/public/${expectedBucket}/`;
+      if (!parsed.pathname.startsWith(prefix)) return null;
+      const rel = decodeURIComponent(parsed.pathname.slice(prefix.length));
+      return normalizeSupabaseObjectPath(rel);
+    } catch {
+      return null;
+    }
+  }
+
+  async function deleteSupabaseObjectByPath(objectPath: string): Promise<{ ok: boolean; status: number }> {
+    const cfg = getSupabaseStorageConfig();
+    if (!cfg) return { ok: false, status: 503 };
+    const safePath = normalizeSupabaseObjectPath(objectPath);
+    if (!safePath) return { ok: false, status: 400 };
+    const encodedPath = safePath.split('/').map(encodeURIComponent).join('/');
+    const resp = await fetch(`${cfg.url}/storage/v1/object/${encodeURIComponent(cfg.bucket)}/${encodedPath}`, {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${cfg.serviceKey}`,
+        apikey: cfg.serviceKey,
+      },
+    });
+    if (resp.ok || resp.status === 404) return { ok: true, status: resp.status };
+    return { ok: false, status: resp.status };
+  }
+
+  async function cleanupAdSupabaseMedia(ad: BillboardAd | undefined): Promise<void> {
+    if (!ad) return;
+    const cfg = getSupabaseStorageConfig();
+    if (!cfg) return;
+    const candidates = new Set<string>();
+    const maybeCollect = (v: unknown) => {
+      if (typeof v !== 'string') return;
+      const objPath = extractSupabaseObjectPathFromUrl(v, cfg.url, cfg.bucket);
+      if (objPath) candidates.add(objPath);
+    };
+    maybeCollect(ad.mediaUrl);
+    maybeCollect(ad.imageUrl);
+    maybeCollect(ad.videoUrl);
+    maybeCollect(ad.audioUrl);
+    if (Array.isArray(ad.imageUrls)) ad.imageUrls.forEach(maybeCollect);
+    if (Array.isArray(ad.mediaItems)) {
+      ad.mediaItems.forEach((m) => {
+        maybeCollect(m?.mediaUrl);
+        maybeCollect(m?.dataUrl);
+      });
+    }
+    for (const objPath of candidates) {
+      await deleteSupabaseObjectByPath(objPath).catch(() => {});
+    }
+  }
+
+  app.post('/api/admin/media/supabase/sign-upload', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res: Response) => {
+    const cfg = getSupabaseStorageConfig();
+    if (!cfg) {
+      res.status(503).json({
+        notConfigured: true,
+        error: "Supabase Storage n'est pas encore configuré (ajoutez SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY dans les variables serveur).",
+      });
+      return;
+    }
+
+    const rawFileName = sanitizeText(req.body?.fileName, 160) || 'media.jpg';
+    const kindRaw = sanitizeText(req.body?.kind, 12).toUpperCase();
+    const kind: 'PHOTO' | 'VIDEO' | 'AUDIO' =
+      kindRaw === 'VIDEO' ? 'VIDEO' : kindRaw === 'AUDIO' ? 'AUDIO' : 'PHOTO';
+    const totalBytes = Number(req.body?.totalBytes);
+    const extMatch = rawFileName.toLowerCase().match(/\.([a-z0-9]+)$/);
+    const ext = extMatch ? extMatch[1] : '';
+    const allowedMap =
+      kind === 'VIDEO'
+        ? BILLBOARD_VIDEO_EXT_MIME
+        : kind === 'AUDIO'
+          ? BILLBOARD_AUDIO_EXT_MIME
+          : BILLBOARD_PHOTO_EXT_MIME;
+    const resolvedMime = allowedMap[ext];
+    if (!resolvedMime) {
+      res.status(400).json({
+        error:
+          kind === 'VIDEO'
+            ? 'Format vidéo non supporté (MP4, MOV, WEBM requis).'
+            : kind === 'AUDIO'
+              ? 'Format audio non supporté (MP3, WAV, OGG, M4A, WEBM requis).'
+              : 'Format photo non supporté (JPG, PNG, WEBP requis).',
+      });
+      return;
+    }
+
+    const maxBytes =
+      kind === 'VIDEO'
+        ? MAX_SUPABASE_VIDEO_BYTES
+        : kind === 'AUDIO'
+          ? MAX_SUPABASE_AUDIO_BYTES
+          : MAX_SUPABASE_PHOTO_BYTES;
+    if (!Number.isFinite(totalBytes) || totalBytes <= 0 || totalBytes > maxBytes) {
+      const sizeMb = Math.round((Number(totalBytes) || 0) / (1024 * 1024));
+      res.status(400).json({
+        error:
+          kind === 'VIDEO'
+            ? `Fichier trop lourd (${sizeMb} Mo, max 500 Mo / 5 min max).`
+            : kind === 'AUDIO'
+              ? `Audio trop lourd (${sizeMb} Mo, max 20 Mo).`
+              : `Fichier trop lourd (${sizeMb} Mo, max 50 Mo).`,
+      });
+      return;
+    }
+
+    const baseName =
+      rawFileName
+        .replace(/\.[^.]+$/, '')
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .slice(0, 48) || 'media';
+    const objectPath = `panneau_publicitaire/${Date.now()}_${crypto.randomBytes(4).toString('hex')}_${baseName}.${ext}`;
+    const safePath = normalizeSupabaseObjectPath(objectPath);
+    if (!safePath) {
+      res.status(400).json({ error: 'Chemin média invalide.' });
+      return;
+    }
+
+    try {
+      const encodedPath = safePath.split('/').map(encodeURIComponent).join('/');
+      const signResp = await fetch(
+        `${cfg.url}/storage/v1/object/upload/sign/${encodeURIComponent(cfg.bucket)}/${encodedPath}`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${cfg.serviceKey}`,
+            apikey: cfg.serviceKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({}),
+        }
+      );
+      const signData = (await signResp.json().catch(() => ({}))) as { url?: string; token?: string; message?: string; error?: string };
+      if (!signResp.ok || !signData.url) {
+        const rawErr = String(signData.message || signData.error || `Erreur Supabase (${signResp.status})`);
+        const friendlyErr = /exceeded|size|too large|413/i.test(rawErr)
+          ? 'Fichier trop lourd pour le plan gratuit Supabase (max 50 Mo par fichier).'
+          : /bucket/i.test(rawErr)
+            ? `Bucket Supabase "${cfg.bucket}" introuvable. Créez-le en mode Public dans Supabase Storage.`
+            : rawErr;
+        res.status(signResp.status >= 400 && signResp.status < 600 ? signResp.status : 502).json({
+          error: friendlyErr,
+        });
+        return;
+      }
+
+      const signedUrl = signData.url.startsWith('http')
+        ? signData.url
+        : `${cfg.url}/storage/v1${signData.url.startsWith('/') ? '' : '/'}${signData.url}`;
+      const publicUrl = `${cfg.url}/storage/v1/object/public/${encodeURIComponent(cfg.bucket)}/${encodedPath}`;
+
+      res.json({
+        ok: true,
+        signedUrl,
+        token: signData.token || '',
+        objectPath: safePath,
+        publicUrl,
+        mimeType: resolvedMime,
+        bucket: cfg.bucket,
+      });
+    } catch (err) {
+      console.error('Supabase sign-upload error:', err);
+      res.status(502).json({ error: 'Connexion vers Supabase Storage impossible. Vérifiez SUPABASE_URL et votre réseau.' });
+    }
+  });
+
+  app.delete('/api/admin/media/supabase/object', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res: Response) => {
+    const cfg = getSupabaseStorageConfig();
+    if (!cfg) {
+      res.status(503).json({
+        notConfigured: true,
+        error: "Supabase Storage n'est pas encore configuré.",
+      });
+      return;
+    }
+
+    const rawPath = typeof req.body?.objectPath === 'string' ? req.body.objectPath : '';
+    const rawUrl = typeof req.body?.url === 'string' ? req.body.url : '';
+    const safePath = rawPath
+      ? normalizeSupabaseObjectPath(rawPath)
+      : extractSupabaseObjectPathFromUrl(rawUrl, cfg.url, cfg.bucket);
+
+    if (!safePath) {
+      res.status(400).json({ error: 'Chemin média Supabase invalide.' });
+      return;
+    }
+
+    try {
+      const result = await deleteSupabaseObjectByPath(safePath);
+      if (!result.ok) {
+        res.status(result.status >= 400 && result.status < 600 ? result.status : 502).json({
+          error: `Suppression Supabase échouée (${result.status}).`,
+        });
+        return;
+      }
+      res.json({ ok: true, deletedPath: safePath });
+    } catch (err) {
+      console.error('Supabase delete object error:', err);
+      res.status(502).json({ error: 'Impossible de supprimer le fichier sur Supabase Storage.' });
+    }
+  });
+
+  // =========================================================================
+  // CLOUDINARY GRATUIT (Sans carte bancaire, zéro Blaze, zéro /tmp, suppression Admin uniquement)
+  // =========================================================================
+  function getCloudinaryConfig(): { cloudName: string; apiKey: string; apiSecret: string; folder: string } | null {
+    let cloudName = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
+    let apiKey = (process.env.CLOUDINARY_API_KEY || '').trim();
+    let apiSecret = (process.env.CLOUDINARY_API_SECRET || '').trim();
+    const rawCloudinaryUrl = (process.env.CLOUDINARY_URL || '').trim();
+    if (rawCloudinaryUrl && (!cloudName || !apiKey || !apiSecret)) {
+      try {
+        const parsed = new URL(rawCloudinaryUrl);
+        if (parsed.protocol === 'cloudinary:') {
+          const uKey = decodeURIComponent(parsed.username || '').trim();
+          const uSecret = decodeURIComponent(parsed.password || '').trim();
+          const uCloud = (parsed.hostname || '').trim();
+          if (uKey && uSecret && uCloud) {
+            apiKey = apiKey || uKey;
+            apiSecret = apiSecret || uSecret;
+            cloudName = cloudName || uCloud;
+          }
+        }
+      } catch {
+        // ignore invalid CLOUDINARY_URL format
+      }
+    }
+    const rawFolder = (process.env.CLOUDINARY_FOLDER || 'panneau_publicitaire').trim();
+    if (!cloudName || !apiKey || !apiSecret) return null;
+    if (/^(TON_API_KEY|TON_API_SECRET|YOUR_API_KEY|YOUR_API_SECRET|API_KEY|API_SECRET)$/i.test(apiKey) ||
+        /^(TON_API_KEY|TON_API_SECRET|YOUR_API_KEY|YOUR_API_SECRET|API_KEY|API_SECRET)$/i.test(apiSecret)) {
+      return null;
+    }
+    if (!/^[a-zA-Z0-9_-]{2,80}$/.test(cloudName)) return null;
+    const folder = /^[a-zA-Z0-9_-]{1,64}$/.test(rawFolder) ? rawFolder : 'panneau_publicitaire';
+    return { cloudName, apiKey, apiSecret, folder };
+  }
+
+  function signCloudinaryParams(params: Record<string, string | number>, apiSecret: string): string {
+    const serialized = Object.keys(params)
+      .filter((k) => params[k] !== undefined && params[k] !== null && String(params[k]) !== '')
+      .sort()
+      .map((k) => `${k}=${params[k]}`)
+      .join('&');
+    return crypto.createHash('sha1').update(`${serialized}${apiSecret}`).digest('hex');
+  }
+
+  function isAllowedCloudinaryPublicId(publicId: string, folder: string): boolean {
+    if (!publicId || publicId.includes('..') || publicId.includes('\\')) return false;
+    const escapedFolder = folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`^${escapedFolder}/[a-zA-Z0-9._-]+$`).test(publicId);
+  }
+
+  function extractCloudinaryAssetFromUrl(
+    rawUrl: string,
+    cloudName: string,
+    folder: string
+  ): { resourceType: 'image' | 'video' | 'raw'; publicId: string } | null {
+    const trimmed = String(rawUrl || '').trim().split('?')[0];
+    if (!trimmed) return null;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'res.cloudinary.com') return null;
+      const escapedCloud = cloudName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const match = parsed.pathname.match(
+        new RegExp(`^/${escapedCloud}/(image|video|raw)/upload/(?:v\\d+/)?(.+)$`, 'i')
+      );
+      if (!match) return null;
+      const resourceType = match[1].toLowerCase() as 'image' | 'video' | 'raw';
+      const withoutExt = decodeURIComponent(match[2]).replace(/\.[a-z0-9]{1,8}$/i, '');
+      if (!isAllowedCloudinaryPublicId(withoutExt, folder)) return null;
+      return { resourceType, publicId: withoutExt };
+    } catch {
+      return null;
+    }
+  }
+
+  async function destroyCloudinaryAsset(
+    resourceType: 'image' | 'video' | 'raw',
+    publicId: string
+  ): Promise<{ ok: boolean; status: number }> {
+    const cfg = getCloudinaryConfig();
+    if (!cfg) return { ok: false, status: 503 };
+    if (!isAllowedCloudinaryPublicId(publicId, cfg.folder)) return { ok: false, status: 400 };
+    const timestamp = Math.floor(Date.now() / 1000);
+    const params = { invalidate: 'true', public_id: publicId, timestamp };
+    const signature = signCloudinaryParams(params, cfg.apiSecret);
+    const body = new URLSearchParams({
+      public_id: publicId,
+      invalidate: 'true',
+      timestamp: String(timestamp),
+      api_key: cfg.apiKey,
+      signature,
+    });
+    const resp = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/${resourceType}/destroy`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString(),
+    });
+    return { ok: resp.ok, status: resp.status };
+  }
+
+  async function cleanupAdCloudinaryMedia(ad: BillboardAd | undefined): Promise<void> {
+    if (!ad) return;
+    const cfg = getCloudinaryConfig();
+    if (!cfg) return;
+    const seen = new Set<string>();
+    const targets: Array<{ resourceType: 'image' | 'video' | 'raw'; publicId: string }> = [];
+    const maybeCollect = (v: unknown) => {
+      if (typeof v !== 'string') return;
+      const asset = extractCloudinaryAssetFromUrl(v, cfg.cloudName, cfg.folder);
+      if (!asset) return;
+      const key = `${asset.resourceType}:${asset.publicId}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        targets.push(asset);
+      }
+    };
+    maybeCollect(ad.mediaUrl);
+    maybeCollect(ad.imageUrl);
+    maybeCollect(ad.videoUrl);
+    maybeCollect(ad.audioUrl);
+    if (Array.isArray(ad.imageUrls)) ad.imageUrls.forEach(maybeCollect);
+    if (Array.isArray(ad.mediaItems)) {
+      ad.mediaItems.forEach((m) => {
+        maybeCollect(m?.mediaUrl);
+        maybeCollect(m?.dataUrl);
+      });
+    }
+    for (const target of targets) {
+      await destroyCloudinaryAsset(target.resourceType, target.publicId).catch(() => {});
+    }
+  }
+
+  app.post('/api/admin/media/cloudinary/sign-upload', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res: Response) => {
+    const cfg = getCloudinaryConfig();
+    if (!cfg) {
+      res.status(503).json({
+        notConfigured: true,
+        error: "Cloudinary n'est pas encore configuré (ajoutez CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY et CLOUDINARY_API_SECRET dans les variables serveur).",
+      });
+      return;
+    }
+
+    const rawFileName = sanitizeText(req.body?.fileName, 160) || 'media.jpg';
+    const kindRaw = sanitizeText(req.body?.kind, 12).toUpperCase();
+    const kind: 'PHOTO' | 'VIDEO' | 'AUDIO' =
+      kindRaw === 'VIDEO' ? 'VIDEO' : kindRaw === 'AUDIO' ? 'AUDIO' : 'PHOTO';
+    const totalBytes = Number(req.body?.totalBytes);
+    const extMatch = rawFileName.toLowerCase().match(/\.([a-z0-9]+)$/);
+    const ext = extMatch ? extMatch[1] : '';
+    const allowedMap =
+      kind === 'VIDEO'
+        ? BILLBOARD_VIDEO_EXT_MIME
+        : kind === 'AUDIO'
+          ? BILLBOARD_AUDIO_EXT_MIME
+          : BILLBOARD_PHOTO_EXT_MIME;
+    const resolvedMime = allowedMap[ext];
+    if (!resolvedMime) {
+      res.status(400).json({
+        error:
+          kind === 'VIDEO'
+            ? 'Format vidéo non supporté (MP4, MOV, WEBM requis).'
+            : kind === 'AUDIO'
+              ? 'Format audio non supporté (MP3, WAV, OGG, M4A, WEBM requis).'
+              : 'Format photo non supporté (JPG, PNG, WEBP requis).',
+      });
+      return;
+    }
+
+    const maxBytes =
+      kind === 'VIDEO'
+        ? MAX_SUPABASE_VIDEO_BYTES
+        : kind === 'AUDIO'
+          ? MAX_SUPABASE_AUDIO_BYTES
+          : MAX_SUPABASE_PHOTO_BYTES;
+    if (!Number.isFinite(totalBytes) || totalBytes <= 0 || totalBytes > maxBytes) {
+      const sizeMb = Math.round((Number(totalBytes) || 0) / (1024 * 1024));
+      res.status(400).json({
+        error:
+          kind === 'VIDEO'
+            ? `Fichier trop lourd (${sizeMb} Mo, max 500 Mo / 5 min max).`
+            : kind === 'AUDIO'
+              ? `Audio trop lourd (${sizeMb} Mo, max 20 Mo).`
+              : `Fichier trop lourd (${sizeMb} Mo, max 50 Mo).`,
+      });
+      return;
+    }
+
+    const baseName =
+      rawFileName
+        .replace(/\.[^.]+$/, '')
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .slice(0, 48) || 'media';
+    const resourceType: 'image' | 'video' = kind === 'PHOTO' ? 'image' : 'video';
+    const publicId = `${cfg.folder}/${Date.now()}_${crypto.randomBytes(4).toString('hex')}_${baseName}`;
+    if (!isAllowedCloudinaryPublicId(publicId, cfg.folder)) {
+      res.status(400).json({ error: 'Identifiant média invalide.' });
+      return;
+    }
+    const timestamp = Math.floor(Date.now() / 1000);
+    const signature = signCloudinaryParams({ public_id: publicId, timestamp }, cfg.apiSecret);
+    const uploadUrl = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/${resourceType}/upload`;
+
+    res.json({
+      ok: true,
+      uploadUrl,
+      cloudName: cfg.cloudName,
+      apiKey: cfg.apiKey,
+      timestamp,
+      signature,
+      publicId,
+      folder: cfg.folder,
+      resourceType,
+      mimeType: resolvedMime,
+    });
+  });
+
+  app.delete('/api/admin/media/cloudinary/asset', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res: Response) => {
+    const cfg = getCloudinaryConfig();
+    if (!cfg) {
+      res.status(503).json({
+        notConfigured: true,
+        error: "Cloudinary n'est pas encore configuré.",
+      });
+      return;
+    }
+
+    const rawUrl = typeof req.body?.url === 'string' ? req.body.url : '';
+    const rawPublicId = typeof req.body?.publicId === 'string' ? req.body.publicId.trim() : '';
+    const rawType = typeof req.body?.resourceType === 'string' ? req.body.resourceType.toLowerCase() : 'image';
+    const parsedAsset = rawUrl
+      ? extractCloudinaryAssetFromUrl(rawUrl, cfg.cloudName, cfg.folder)
+      : rawPublicId && isAllowedCloudinaryPublicId(rawPublicId, cfg.folder)
+        ? {
+            resourceType: (rawType === 'video' ? 'video' : rawType === 'raw' ? 'raw' : 'image') as 'image' | 'video' | 'raw',
+            publicId: rawPublicId,
+          }
+        : null;
+
+    if (!parsedAsset) {
+      res.status(400).json({ error: 'Référence média Cloudinary invalide.' });
+      return;
+    }
+
+    try {
+      const result = await destroyCloudinaryAsset(parsedAsset.resourceType, parsedAsset.publicId);
+      if (!result.ok) {
+        res.status(result.status >= 400 && result.status < 600 ? result.status : 502).json({
+          error: `Suppression Cloudinary échouée (${result.status}).`,
+        });
+        return;
+      }
+      res.json({ ok: true, deletedPublicId: parsedAsset.publicId });
+    } catch (err) {
+      console.error('Cloudinary destroy error:', err);
+      res.status(502).json({ error: 'Impossible de supprimer le fichier sur Cloudinary.' });
+    }
+  });
+
   app.get('/media/panneau_publicitaire/:filename', async (req, res) => {
     const rawName = String(req.params.filename || '').trim();
     if (!/^[a-zA-Z0-9._-]+$/.test(rawName)) {
@@ -12027,7 +12529,6 @@ export async function createApp(
         server: {
           middlewareMode: true,
           hmr: false,
-          ...(httpServer ? { ws: { server: httpServer } } : {}),
           allowedHosts: true,
         },
         appType: 'spa',
