@@ -1,6 +1,6 @@
 {
-  "adminCredentialHash": "8b89335a897c8770e1b85cbdddfaa288:36efc625f595df58cbf4497e53add7781d09e19e5ef36c54b5d2fba74afed5e5fd0684cd04195ac7bbd09bfa614c49eb278fa34dda6825e242cb17570ce19584",
-  "adminPinHash": "9bf4776485e617f69e0c6b12bb42572d:4b8b1e1a60372b7b919de491cc3b37a21b4e19e932ba33ebbf54b98afae45c47ed3791a62f41df0d8476b7653c44bd8afb3733f3cdf270cf2ed86c66f3260274",
+  "adminCredentialHash": "a6ba78adbde1ea7c2c3c79667f86576b:89e9bf7301f7cd3ba73bf725784d02fe9cd5e33970b1485a3c81a44f7641f65a74ebf718a0e7a5dddcf6635d7afc1bbd2fbf8f39716983ddbb5ed0dc0d923db1",
+  "adminPinHash": "154e9bf0052531ecbf06402d7c23052b:0e29f40415d8ea5227bf6739121f0f78e36cc207eb84cec35ad59a74999be1c1b3cb7ea6a0ebbcd0953b2a2846f43c1fd2b902a876100a3b176a71f68e31f6f5",
   "adminEmailOverride": null,
   "adminPhoneOverride": null,
   "adminIpSecurity": {},
@@ -57,13 +57,13 @@
       "role": "ADMIN",
       "name": "Jérémie DIMBELE LUKAU",
       "email": "dimbelejeremie50@gmail.com",
-      "phone": "+243 821 338 794",
+      "phone": "+243821338794",
       "province": "Kinshasa",
       "commune": "Gombe",
       "suspended": false,
       "lastActiveAt": "2026-12-12T21:14:52.359Z",
       "createdAt": "2026-11-26T08:02:58.985Z",
-      "passwordHash": "8b89335a897c8770e1b85cbdddfaa288:36efc625f595df58cbf4497e53add7781d09e19e5ef36c54b5d2fba74afed5e5fd0684cd04195ac7bbd09bfa614c49eb278fa34dda6825e242cb17570ce19584",
+      "passwordHash": "a6ba78adbde1ea7c2c3c79667f86576b:89e9bf7301f7cd3ba73bf725784d02fe9cd5e33970b1485a3c81a44f7641f65a74ebf718a0e7a5dddcf6635d7afc1bbd2fbf8f39716983ddbb5ed0dc0d923db1",
       "warned55At": null,
       "conditionsAccepted": true,
       "conditionsAcceptedAt": "2026-11-26T08:02:58.985Z",
@@ -1334,7 +1334,7 @@
           "year": "2026"
         }
       ],
-      "subscriptionStatus": "ACTIF",
+      "subscriptionStatus": "EXPIRÉ",
       "subscriptionStartAt": "2026-11-19T08:02:58.831Z",
       "subscriptionEndAt": "2026-12-19T08:02:58.831Z",
       "createdAt": "2026-10-19T08:02:58.831Z",
@@ -1345,7 +1345,8 @@
       "verificationTier": "VERIFIE",
       "photoUrl": "/src/assets/images/service_vendeur_sable_1795692852636.jpg",
       "idVerified": true,
-      "whatsappVerified": true
+      "whatsappVerified": true,
+      "dispoNow": false
     },
     {
       "id": "ven-1",
@@ -3005,8 +3006,8 @@
   "sosAlerts": [],
   "cvLogs": [],
   "assistantMetrics": {
-    "totalConversations": 14,
-    "helpedCount": 11,
+    "totalConversations": 20,
+    "helpedCount": 17,
     "pendingDemandsCreated": 1,
     "voiceSearchCount": 3,
     "photoSearchCount": 1,
@@ -3022,7 +3023,7 @@
       }
     ],
     "uxFeedbackNotes": [],
-    "lastUsedAt": "2026-11-26T08:02:59.891Z"
+    "lastUsedAt": "2026-12-19T11:08:15.702Z"
   },
   "subscriptionConfig": {
     "monthlyPriceCdf": 20000,
@@ -3113,11 +3114,195 @@
     "eurToCdf": 3050
   },
   "visitorStats": {
-    "total": 52,
+    "total": 57,
     "dailyLog": {
-      "2026-12-18": 52
+      "2026-12-18": 52,
+      "2026-12-19": 5
     }
   },
   "broadcasts": [],
+  "staffPosts": [
+    {
+      "id": "vp-dga",
+      "title": "Directeur Adjoint / DGA",
+      "roleCode": "DIRECTEUR_ADJOINT",
+      "hierarchyLevel": 2,
+      "scope": "NATIONAL",
+      "cityOrCountry": "Kinshasa HQ",
+      "salaryCdf": 2500000,
+      "description": "Supervise les Directeurs Nationaux & Internationaux et valide les missions sans accès bancaire Patron ni code du site.",
+      "slotsCount": 1,
+      "status": "VIDE",
+      "createdAt": "2026-01-10T08:00:00.000Z",
+      "updatedAt": "2026-01-10T08:00:00.000Z"
+    },
+    {
+      "id": "vp-sec",
+      "title": "Secrétaire Générale",
+      "roleCode": "SECRETAIRE_GENERALE",
+      "hierarchyLevel": 3,
+      "scope": "NATIONAL",
+      "cityOrCountry": "Kinshasa HQ",
+      "salaryCdf": 1800000,
+      "description": "Reçoit tous les rapports journaliers, les regroupe en 1 seul Rapport Journalier clair pour le Patron.",
+      "slotsCount": 1,
+      "status": "VIDE",
+      "createdAt": "2026-01-10T08:00:00.000Z",
+      "updatedAt": "2026-01-10T08:00:00.000Z"
+    },
+    {
+      "id": "vp-int",
+      "title": "Directeur International",
+      "roleCode": "DIRECTEUR_INTERNATIONAL",
+      "hierarchyLevel": 4,
+      "scope": "INTERNATIONAL",
+      "cityOrCountry": "Congo Brazzaville / Angola / France / Belgique / USA",
+      "salaryCdf": 2200000,
+      "description": "Gère la croissance et les délégués NAYOPRO à l’international hors RDC.",
+      "slotsCount": 1,
+      "status": "VIDE",
+      "createdAt": "2026-01-10T08:00:00.000Z",
+      "updatedAt": "2026-01-10T08:00:00.000Z"
+    },
+    {
+      "id": "vp-nat",
+      "title": "Directeur National RDC",
+      "roleCode": "DIRECTEUR_NATIONAL_RDC",
+      "hierarchyLevel": 5,
+      "scope": "NATIONAL",
+      "cityOrCountry": "26 Provinces RDC",
+      "salaryCdf": 2100000,
+      "description": "Supervise les Directeurs Provinciaux sur les 26 provinces de la RDC.",
+      "slotsCount": 1,
+      "status": "VIDE",
+      "createdAt": "2026-01-10T08:00:00.000Z",
+      "updatedAt": "2026-01-10T08:00:00.000Z"
+    },
+    {
+      "id": "vp-prov-kat",
+      "title": "Directeur Provincial Haut-Katanga",
+      "roleCode": "DIRECTEUR_PROVINCIAL",
+      "hierarchyLevel": 6,
+      "scope": "PROVINCIAL",
+      "cityOrCountry": "Haut-Katanga",
+      "salaryCdf": 1500000,
+      "description": "Coordone les Délégués Commerciaux et opérations de la province.",
+      "slotsCount": 1,
+      "status": "VIDE",
+      "createdAt": "2026-01-10T08:00:00.000Z",
+      "updatedAt": "2026-01-10T08:00:00.000Z"
+    },
+    {
+      "id": "vp-1",
+      "title": "Délégué Commercial Lubumbashi",
+      "roleCode": "DELEGUE_COMMERCIAL",
+      "hierarchyLevel": 7,
+      "scope": "VILLE",
+      "cityOrCountry": "Lubumbashi",
+      "salaryCdf": 1100000,
+      "description": "Vend les abonnements, suit les experts de Lubumbashi et envoie le rapport journalier.",
+      "slotsCount": 1,
+      "status": "VIDE",
+      "createdAt": "2026-01-10T08:00:00.000Z",
+      "updatedAt": "2026-01-10T08:00:00.000Z"
+    },
+    {
+      "id": "vp-2",
+      "title": "Délégué Commercial Goma",
+      "roleCode": "DELEGUE_COMMERCIAL",
+      "hierarchyLevel": 7,
+      "scope": "VILLE",
+      "cityOrCountry": "Goma",
+      "salaryCdf": 1100000,
+      "description": "Vend les abonnements, suit les experts de Goma et envoie le rapport journalier.",
+      "slotsCount": 1,
+      "status": "VIDE",
+      "createdAt": "2026-01-10T08:00:00.000Z",
+      "updatedAt": "2026-01-10T08:00:00.000Z"
+    },
+    {
+      "id": "vp-3",
+      "title": "Délégué Commercial Matadi",
+      "roleCode": "DELEGUE_COMMERCIAL",
+      "hierarchyLevel": 7,
+      "scope": "VILLE",
+      "cityOrCountry": "Matadi",
+      "salaryCdf": 1050000,
+      "description": "Vend les abonnements, suit les experts de Matadi et envoie le rapport journalier.",
+      "slotsCount": 1,
+      "status": "VIDE",
+      "createdAt": "2026-01-10T08:00:00.000Z",
+      "updatedAt": "2026-01-10T08:00:00.000Z"
+    },
+    {
+      "id": "vp-comp",
+      "title": "Comptable / Financier Kinshasa HQ",
+      "roleCode": "COMPTABLE_FINANCIER",
+      "hierarchyLevel": 8,
+      "scope": "VILLE",
+      "cityOrCountry": "Kinshasa HQ",
+      "salaryCdf": 1600000,
+      "description": "Suit uniquement les entrées/sorties et preuves financières, envoie le rapport financier chaque soir à la Secrétaire.",
+      "slotsCount": 1,
+      "status": "VIDE",
+      "createdAt": "2026-01-10T08:00:00.000Z",
+      "updatedAt": "2026-01-10T08:00:00.000Z"
+    },
+    {
+      "id": "vp-4",
+      "title": "Chargé de Marketing",
+      "roleCode": "MARKETING",
+      "hierarchyLevel": 9,
+      "scope": "VILLE",
+      "cityOrCountry": "Kinshasa HQ",
+      "salaryCdf": 950000,
+      "description": "Publie les affiches/publicités panneau, suit les vues et envoie le rapport marketing.",
+      "slotsCount": 1,
+      "status": "VIDE",
+      "createdAt": "2026-01-10T08:00:00.000Z",
+      "updatedAt": "2026-01-10T08:00:00.000Z"
+    },
+    {
+      "id": "vp-6",
+      "title": "Réceptionniste 2",
+      "roleCode": "RECEPTIONNISTE",
+      "hierarchyLevel": 9,
+      "scope": "VILLE",
+      "cityOrCountry": "Kinshasa Accueil",
+      "salaryCdf": 750000,
+      "description": "Enregistre les visiteurs, appels entrants et clients au centre.",
+      "slotsCount": 2,
+      "status": "VIDE",
+      "createdAt": "2026-01-10T08:00:00.000Z",
+      "updatedAt": "2026-01-10T08:00:00.000Z"
+    },
+    {
+      "id": "vp-ter",
+      "title": "Agent de Terrain",
+      "roleCode": "AGENT_TERRAIN",
+      "hierarchyLevel": 9,
+      "scope": "VILLE",
+      "cityOrCountry": "Kinshasa Terrain",
+      "salaryCdf": 700000,
+      "description": "Accomplit les missions terrain quotidiennes avec preuve photo et envoi au Délégué.",
+      "slotsCount": 5,
+      "status": "VIDE",
+      "createdAt": "2026-01-10T08:00:00.000Z",
+      "updatedAt": "2026-01-10T08:00:00.000Z"
+    }
+  ],
+  "employeeDossiers": [],
+  "postAccessCodes": [],
+  "employeeActivityLogs": [],
+  "hierarchyReports": [],
+  "employeePayments": [],
+  "identityVerifications": [],
+  "patronDelegatedAuth": {
+    "directeurAdjointCanValidateIds": false,
+    "secretaireCanPrepareIdList": true,
+    "delegueCanVerifyCityIds": false,
+    "updatedAt": "2026-12-19T10:57:33.484Z"
+  },
+  "patronSecurityAlerts": [],
   "revokedAdminJtis": []
 }

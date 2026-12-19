@@ -13,9 +13,9 @@ import {
 } from 'lucide-react';
 import type { AdMediaItem, BillboardAd, VisitorGeoZone } from '../types.ts';
 import { BRAND_INFO } from '../data/kinshasaData.ts';
-import { api } from '../lib/api.ts';
+import { api, getAuthToken } from '../lib/api.ts';
 import { ADMIN_FOUNDER_EMAIL, ensureAdminFirebaseSession, firebaseAuth } from '../lib/firebase.ts';
-import { deleteBillboardAdOnline, recordPubActionOnline } from '../lib/firestoreSync.ts';
+import { deleteBillboardAdOnline, markAdIdLocallyDeleted, recordPubActionOnline } from '../lib/firestoreSync.ts';
 import { formatViewsCountFr } from '../lib/geoZone.ts';
 import { useLanguage, tx } from '../lib/i18n.tsx';
 import {
@@ -553,6 +553,10 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
       try {
         if (onDeleteAd) {
           await onDeleteAd(ad);
+        } else if (getAuthToken()) {
+          await api.adminDeleteAd(ad.id).catch(() => null);
+          markAdIdLocallyDeleted(ad.id);
+          await deleteBillboardAdOnline(ad.id).catch(() => null);
         } else {
           await deleteBillboardAdOnline(ad.id);
         }
@@ -561,12 +565,13 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
         }
       } catch (err) {
         const rawMessage = err instanceof Error ? err.message : String(err);
-        const cleanMessage = /^\s*\{/.test(rawMessage) || /insufficient permissions/i.test(rawMessage)
+        const isTech = /^\s*\{/.test(rawMessage) || /insufficient permissions|permission-denied|auth\//i.test(rawMessage);
+        const cleanMessage = isTech
           ? "Action impossible, vérifiez votre connexion ou contactez l'Admin."
           : rawMessage.replace(/^\[[^\]]+\]\s*/, '').trim() || 'Suppression impossible.';
         setDeleteError({
           message: cleanMessage,
-          needsAuth: !firebaseAuth.currentUser,
+          needsAuth: !getAuthToken() && !firebaseAuth.currentUser,
         });
       } finally {
         setDeletingAdId(null);
@@ -581,11 +586,10 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
     try {
       await ensureAdminFirebaseSession({ interactive: true });
       setDeleteError(null);
-    } catch (err) {
-      const rawMessage = err instanceof Error ? err.message : String(err);
+    } catch {
       setDeleteError({
-        message: rawMessage.replace(/^\[[^\]]+\]\s*/, '').trim() || 'Connexion annulée, réessayez.',
-        needsAuth: !firebaseAuth.currentUser,
+        message: 'Connexion annulée, réessayez.',
+        needsAuth: !getAuthToken() && !firebaseAuth.currentUser,
       });
     } finally {
       setReconnectingAuth(false);

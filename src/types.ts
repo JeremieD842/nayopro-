@@ -927,6 +927,7 @@ export interface BillboardAd {
   province_secrete?: string;
   ville_secrete?: string;
   pays_secret?: string;
+  updatedAt?: string;
   createdAt: string;
 }
 

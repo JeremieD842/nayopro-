@@ -340,6 +340,7 @@ export interface PublicBootstrapResponse {
   jobs: JobOffer[];
   reviews: Review[];
   billboardAds: BillboardAd[];
+  deletedBillboardAdIds?: string[];
   espacePosts: EspacePost[];
   partners?: PartnerItem[];
   subscriptionConfig: SubscriptionConfig;
@@ -419,6 +420,7 @@ export interface AdminOverviewResponse {
   users: UserAccount[];
   logs: AdminLogEntry[];
   billboardAds: BillboardAd[];
+  deletedBillboardAdIds?: string[];
   partners?: PartnerItem[];
   problemRequests?: ProblemRequest[];
   contactMessages?: ContactMessageRecord[];
@@ -884,6 +886,7 @@ export const api = {
     deliveryToday?: boolean;
     photoDataUrl?: string;
     videoUrl?: string;
+    lang?: AppLanguage;
   }) => request<{ post: EspacePost }>('/api/espace', { method: 'POST', body: JSON.stringify(payload) }),
   likeEspacePost: (id: string) =>
     request<{ post: EspacePost }>(`/api/espace/${encodeURIComponent(id)}/like`, { method: 'POST' }),
@@ -991,13 +994,14 @@ export const api = {
     }).catch(() => ({ ok: true })),
   adminAdAction: (
     id: string,
-    action: 'ACTIVER' | 'PAUSER' | 'TERMINER' | 'REFUSER' | 'SUSPENDRE' | 'PROLONGER' | 'TOGGLE_PIN'
+    action: 'ACTIVER' | 'PAUSER' | 'TERMINER' | 'REFUSER' | 'SUSPENDRE' | 'PROLONGER' | 'TOGGLE_PIN',
+    adSnapshot?: BillboardAd
   ) =>
     request<{ ad: BillboardAd; billboardAds?: BillboardAd[]; stats: PlatformStats; logs: AdminLogEntry[] }>(
       `/api/admin/ads/${id}/action`,
       {
         method: 'POST',
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({ action, ...(adSnapshot ? { adSnapshot } : {}) }),
       }
     ),
   adminCreateAd: (payload: {
@@ -1347,13 +1351,16 @@ export const api = {
     a.remove();
     URL.revokeObjectURL(url);
   },
-  getNayoDailyReport: () => request<{ report: DailyNayoReport }>('/api/admin/nayo-report'),
-  queryNayoDailyReport: (question: string) =>
+  getNayoDailyReport: (lang?: AppLanguage) =>
+    request<{ report: DailyNayoReport }>(
+      `/api/admin/nayo-report${lang ? `?lang=${encodeURIComponent(lang)}` : ''}`
+    ),
+  queryNayoDailyReport: (question: string, lang?: AppLanguage) =>
     request<{ report: DailyNayoReport }>('/api/admin/nayo-report/query', {
       method: 'POST',
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({ question, lang }),
     }),
-  addMissingServiceFromReport: (payload: { missingId: string; approve: boolean; departmentId?: string }) =>
+  addMissingServiceFromReport: (payload: { missingId: string; approve: boolean; departmentId?: string; lang?: AppLanguage }) =>
     request<{ report: DailyNayoReport; departments: DepartmentItem[]; logs: AdminLogEntry[] }>(
       '/api/admin/nayo-report/add-missing-service',
       { method: 'POST', body: JSON.stringify(payload) }

@@ -1638,6 +1638,7 @@ export async function createApp(
       jobs: validatedJobs,
       reviews: publicReviews,
       billboardAds: visibleAds,
+      deletedBillboardAdIds: Array.isArray(db.deletedBillboardAdIds) ? db.deletedBillboardAdIds : [],
       espacePosts: (db.espacePosts || []).filter((p) => !p.hidden).map(sanitizePublicEspacePost),
       partners: activePartners,
       subscriptionConfig: resolveSubscriptionConfig(db.subscriptionConfig),
@@ -5912,7 +5913,19 @@ export async function createApp(
     const roleLabel = provider?.accountCategory || (user.role === 'ADMIN' ? 'FONDATEUR' : 'CLIENT');
     const comments: EspacePost['comments'] = [];
 
-    // Si c'est une DEMANDE, l'Assistant NAYO répond automatiquement avec les meilleurs prestataires proches
+    // Si c'est une DEMANDE, l'Assistant NAYO répond automatiquement dans la langue du site avec les meilleurs prestataires proches
+    const reqLang = String(req.body?.lang || 'fr').trim().toLowerCase();
+    const botLang: 'fr' | 'ln' | 'en' | 'sw' | 'pt' | 'es' =
+      reqLang === 'ln' || reqLang === 'en' || reqLang === 'sw' || reqLang === 'pt' || reqLang === 'es' ? reqLang : 'fr';
+    const trBot = (fr: string, ln: string, en: string, sw: string, pt: string, es: string): string => {
+      if (botLang === 'ln') return ln;
+      if (botLang === 'en') return en;
+      if (botLang === 'sw') return sw;
+      if (botLang === 'pt') return pt;
+      if (botLang === 'es') return es;
+      return fr;
+    };
+
     if (type === 'DEMANDE') {
       const textNorm = normalizeSearchStr(`${title} ${description}`);
       const origin = getCommuneCoords(commune, province);
@@ -5933,7 +5946,7 @@ export async function createApp(
         const listStr = matches
           .map(
             (m) =>
-              `${m.p.name} (${m.p.matricule || 'ACTIF'} · ${m.p.profession} à ${m.p.currentCommune || m.p.commune}${m.p.dispoNow ? ' — DISPO MAINTENANT' : ''})`
+              `${m.p.name} (${m.p.matricule || 'ACTIF'} · ${m.p.profession} ${trBot('à', 'na', 'in', 'katika', 'em', 'en')} ${m.p.currentCommune || m.p.commune}${m.p.dispoNow ? ` — ${trBot('DISPO MAINTENANT', 'AZALI SIKOYO', 'AVAILABLE NOW', 'ANAPATIKANA SASA', 'DISPONÍVEL AGORA', 'DISPONIBLE AHORA')}` : ''})`
           )
           .join(' | ');
         comments.push({
@@ -5941,7 +5954,14 @@ export async function createApp(
           authorUserId: 'nayo-assistant',
           authorName: 'Assistant NAYO',
           authorMatricule: 'NAYO-BOT',
-          text: `Suggestion 24/7 NAYOpro : ${listStr}. Cliquez sur un profil ou demandez un devis rapide !`,
+          text: trBot(
+            `Suggestion 24/7 NAYOpro : ${listStr}. Cliquez sur un profil ou demandez un devis rapide !`,
+            `Likanisi 24/7 NAYOpro : ${listStr}. Finika na profil moko to senga devis ya noki !`,
+            `24/7 NAYOpro Suggestion: ${listStr}. Tap a profile or request a quick quote!`,
+            `Pendekezo 24/7 NAYOpro: ${listStr}. Bofya wasifu au omba bei ya haraka!`,
+            `Sugestão 24/7 NAYOpro: ${listStr}. Clique num perfil ou peça um orçamento rápido!`,
+            `Sugerencia 24/7 NAYOpro: ${listStr}. Haz clic en un perfil o pide un presupuesto rápido!`
+          ),
           isAssistant: true,
           createdAt: new Date().toISOString(),
         });
@@ -6242,12 +6262,14 @@ export async function createApp(
     const db = getDb();
     expireOutdatedSubscriptions();
     const rawLang = String(req.body?.lang || 'fr').trim().toLowerCase();
-    const lang: 'fr' | 'ln' | 'en' | 'sw' =
-      rawLang === 'ln' ? 'ln' : rawLang === 'en' ? 'en' : rawLang === 'sw' ? 'sw' : 'fr';
-    const trMsg = (fr: string, ln: string, en: string, sw: string): string => {
+    const lang: 'fr' | 'ln' | 'en' | 'sw' | 'pt' | 'es' =
+      rawLang === 'ln' || rawLang === 'en' || rawLang === 'sw' || rawLang === 'pt' || rawLang === 'es' ? rawLang : 'fr';
+    const trMsg = (fr: string, ln: string, en: string, sw: string, pt?: string, es?: string): string => {
       if (lang === 'ln') return ln;
       if (lang === 'en') return en;
       if (lang === 'sw') return sw;
+      if (lang === 'pt') return pt || en;
+      if (lang === 'es') return es || en;
       return fr;
     };
 
@@ -6260,7 +6282,9 @@ export async function createApp(
           'Écrivez votre question à NAYO PRO.',
           'Koma motuna na yo na NAYO PRO.',
           'Write your question to NAYO PRO.',
-          'Andika swali lako kwa NAYO PRO.'
+          'Andika swali lako kwa NAYO PRO.',
+          'Escreva a sua pergunta à NAYO PRO.',
+          'Escribe tu pregunta a NAYO PRO.'
         ),
       });
       return;
@@ -6302,7 +6326,9 @@ export async function createApp(
           'Je ne peux pas donner ça, contacte la Secrétaire.',
           'Nakoki kopesa yango te, benga Secrétaire.',
           'I cannot share that information, please contact the Secretary.',
-          'Siwezi kutoa taarifa hizo, tafadhali wasiliana na Katibu.'
+          'Siwezi kutoa taarifa hizo, tafadhali wasiliana na Katibu.',
+          'Não posso partilhar essa informação, por favor contacte o Secretariado.',
+          'No puedo compartir esa información, por favor contacte con la Secretaría.'
         ),
         detectedKeyword: 'SECURITY_BLOCKED',
         detectedCommune: userCommune,
@@ -6347,7 +6373,9 @@ export async function createApp(
         "Bienvenue chez l'Assistant du Service Client de NAYO PRO. Comment je peux t'aider ?",
         'Boyei malamu na Mosungi ya Service Client ya NAYO PRO. Ndenge nini nakoki kosalisa yo?',
         'Welcome to NAYO PRO Customer Service Assistant. How can I help you?',
-        'Karibu kwa Msaidizi wa Huduma kwa Wateja wa NAYO PRO. Ninawezaje kukusaidia?'
+        'Karibu kwa Msaidizi wa Huduma kwa Wateja wa NAYO PRO. Ninawezaje kukusaidia?',
+        'Bem-vindo ao Assistente de Apoio ao Cliente da NAYO PRO. Como posso ajudar?',
+        'Bienvenido al Asistente de Atención al Cliente de NAYO PRO. ¿Cómo puedo ayudarte?'
       );
     } else if (
       norm.includes('inscri') ||
@@ -6366,7 +6394,9 @@ export async function createApp(
         `Avec plaisir ! L'inscription sur NAYO PRO prend 30 secondes : cliquez sur « S'INSCRIRE », saisissez votre nom, votre numéro WhatsApp, votre province/commune (et votre métier si vous êtes pro) ainsi qu'un code secret à 4 chiffres. Vous recevez aussitôt votre matricule officiel NAYO PRO !`,
         `Na esengo ! Komikomisa na NAYO PRO esalaka sekundɛ 30 : finika « KOMIKOMISA », koma kombo na yo, nimero na yo ya WhatsApp, province/commune na yo (mpe mosala na yo soki ozali pro) mpe code secret ya ba chiffres 4. Okozwa mbala moko matricule na yo ya NAYO PRO !`,
         `With pleasure! Signing up on NAYO PRO takes 30 seconds: click "SIGN UP", enter your name, WhatsApp number, province/commune (and your trade if you are a pro), plus a 4-digit secret code. You will immediately receive your official NAYO PRO ID!`,
-        `Kwa furaha! Kujisajili kwenye NAYO PRO huchukua sekunde 30: bofya "JISAJILI", weka jina lako, nambari ya WhatsApp, mkoa/komini (na kazi yako kama ni mtaalamu), pamoja na namba ya siri ya tarakimu 4. Utapokea mara moja kitambulisho chako rasmi cha NAYO PRO!`
+        `Kwa furaha! Kujisajili kwenye NAYO PRO huchukua sekunde 30: bofya "JISAJILI", weka jina lako, nambari ya WhatsApp, mkoa/komini (na kazi yako kama ni mtaalamu), pamoja na namba ya siri ya tarakimu 4. Utapokea mara moja kitambulisho chako rasmi cha NAYO PRO!`,
+        `Com prazer! O registo na NAYO PRO demora 30 segundos: clique em "REGISTAR-SE", insira o seu nome, número WhatsApp, província/comuna (e a sua profissão) e um código secreto de 4 dígitos. Receberá de imediato o seu número oficial NAYO PRO!`,
+        `¡Con mucho gusto! Registrarse en NAYO PRO toma 30 segundos: haz clic en "REGISTRARSE", ingresa tu nombre, número de WhatsApp, provincia/comuna (y tu oficio) más un código secreto de 4 dígitos. ¡Recibirás tu matrícula oficial NAYO PRO al instante!`
       );
     } else if (isPaymentOrInvoice) {
       detectedIntent = 'FAQ_PAIEMENT';
@@ -6374,7 +6404,9 @@ export async function createApp(
         `Voici comment payer, renouveler ou récupérer votre facture sur NAYO PRO : ouvrez la page Abonnement ou Paiement, choisissez Mobile Money (M-Pesa, Airtel Money, Orange Money) ou Carte, suivez les étapes affichées à l'écran puis téléchargez votre facture officielle depuis « Mon Profil ». En cas de blocage, contactez la Secrétaire.`,
         `Tala ndenge ya kofuta, kobongisa abonnement to kozwa facture na yo na NAYO PRO : fungola lokasa Abonnement to Paiement, pona Mobile Money (M-Pesa, Airtel Money, Orange Money) to Carte, landa malako na écran mpe zwa facture na yo na « Profil na Ngai ». Soki mokakatano ezali, benga Secrétaire.`,
         `Here is how to pay, renew, or get your invoice on NAYO PRO: open the Subscription or Payment page, choose Mobile Money (M-Pesa, Airtel Money, Orange Money) or Card, follow the on-screen steps, and download your official invoice under "My Profile". If you need further help, please contact the Secretary.`,
-        `Hivi ndivyo unavyoweza kulipa, kuhuisha usajili au kupata ankara yako kwenye NAYO PRO: fungua ukurasa wa Usajili au Malipo, chagua Mobile Money (M-Pesa, Airtel Money, Orange Money) au Kadi, fuata maelekezo kwenye skrini kisha pakua ankara yako rasmi kupitia "Wasifu Wangu". Ukiwa na tatizo, wasiliana na Katibu.`
+        `Hivi ndivyo unavyoweza kulipa, kuhuisha usajili au kupata ankara yako kwenye NAYO PRO: fungua ukurasa wa Usajili au Malipo, chagua Mobile Money (M-Pesa, Airtel Money, Orange Money) au Kadi, fuata maelekezo kwenye skrini kisha pakua ankara yako rasmi kupitia "Wasifu Wangu". Ukiwa na tatizo, wasiliana na Katibu.`,
+        `Veja como pagar, renovar ou obter a sua fatura na NAYO PRO: abra a página Subscrição ou Pagamento, escolha Mobile Money (M-Pesa, Airtel Money, Orange Money) ou Cartão, siga os passos no ecrã e descarregue a sua fatura oficial em "Meu Perfil". Se precisar de ajuda, contacte o Secretariado.`,
+        `Así puedes pagar, renovar o descargar tu factura en NAYO PRO: abre la página Suscripción o Pago, elige Mobile Money (M-Pesa, Airtel Money, Orange Money) o Tarjeta, sigue los pasos en pantalla y descarga tu factura oficial en "Mi Perfil". Si tienes algún bloqueo, contacta con la Secretaría.`
       );
     } else if (
       norm.includes('comment trouver un expert') ||
@@ -6388,7 +6420,9 @@ export async function createApp(
         `Nous avons actuellement ${activeProviders.length} prestataire(s) actif(s) dans ${activeDeptsCount} départements. Tapez le métier recherché (ex: plombier, électricien, maçon) dans la barre de recherche ou envoyez une « Photo Problème » pour être mis en relation près de votre commune.`,
         `Tozali sikoyo na ba experts ${activeProviders.length} oyo bazali kosala na bitape ${activeDeptsCount}. Koma mosala oyo ozali koluka (ndakisa: plombier, électricien, maçon) to tinda « Photo ya Likambo » mpo okutana na expert pembeni na yo.`,
         `We currently have ${activeProviders.length} active professional(s) across ${activeDeptsCount} departments. Type the trade you need (e.g., plumber, electrician, mason) in the search bar or send a "Photo Problem" to get matched near your area.`,
-        `Kwa sasa tuna wataalamu ${activeProviders.length} wanaofanya kazi katika idara ${activeDeptsCount}. Andika kazi unayotafuta (mfano: fundi bomba, umeme, mwashi) kwenye kisanduku cha utafutaji au tuma "Picha ya Tatizo" ili kuunganishwa karibu nawe.`
+        `Kwa sasa tuna wataalamu ${activeProviders.length} wanaofanya kazi katika idara ${activeDeptsCount}. Andika kazi unayotafuta (mfano: fundi bomba, umeme, mwashi) kwenye kisanduku cha utafutaji au tuma "Picha ya Tatizo" ili kuunganishwa karibu nawe.`,
+        `Temos atualmente ${activeProviders.length} profissional(is) ativo(s) em ${activeDeptsCount} departamentos. Escreva a profissão pretendida na barra de pesquisa ou envie uma "Foto do Problema" para encontrar um especialista perto de si.`,
+        `Actualmente tenemos ${activeProviders.length} profesional(es) activo(s) en ${activeDeptsCount} departamentos. Escribe el oficio que buscas en la barra de búsqueda o envía una "Foto Problema" para conectarte cerca de tu zona.`
       );
     } else if (
       norm.includes('comment vendre') ||
@@ -6400,34 +6434,40 @@ export async function createApp(
       norm.includes('kuuza')
     ) {
       detectedIntent = 'FAQ_VENDRE';
-      const minPlan = (db.siteSettings?.price1WeekCdf || 15000).toLocaleString(lang === 'en' ? 'en-US' : 'fr-FR');
+      const minPlan = (db.siteSettings?.price1WeekCdf || 15000).toLocaleString(lang === 'en' ? 'en-US' : lang === 'pt' ? 'pt-PT' : lang === 'es' ? 'es-ES' : 'fr-FR');
       faqReply = trMsg(
         `Pour vendre vos matériaux ou services sur NAYO PRO, inscrivez-vous en choisissant le compte Vendeur / Fournisseur. Dès validation de votre abonnement (à partir de ${minPlan} CDF), vos produits et prix réels apparaissent dans le Marché (${db.materials.length} articles en ligne).`,
         `Mpo na koteka biloko to misala na yo na NAYO PRO, komikomisa lokola Vendeur / Fournisseur. Sima ya kofuta abonnement (kobanda ${minPlan} CDF), biloko na yo ekolakisa na Zando (${db.materials.length} biloko na ligne).`,
         `To sell your materials or services on NAYO PRO, sign up and select a Seller / Supplier account. Once your subscription is active (starting at ${minPlan} CDF), your products and prices appear in the Market (${db.materials.length} items online).`,
-        `Ili kuuza vifaa au huduma zako kwenye NAYO PRO, jisajili kwa kuchagua akaunti ya Muuzaji / Msambazaji. Usajili wako ukikubaliwa (kuanzia ${minPlan} CDF), bidhaa na bei zako zitaonekana Sokoni (bidhaa ${db.materials.length} mtandaoni).`
+        `Ili kuuza vifaa au huduma zako kwenye NAYO PRO, jisajili kwa kuchagua akaunti ya Muuzaji / Msambazaji. Usajili wako ukikubaliwa (kuanzia ${minPlan} CDF), bidhaa na bei zako zitaonekana Sokoni (bidhaa ${db.materials.length} mtandaoni).`,
+        `Para vender os seus materiais ou serviços na NAYO PRO, registe-se como Vendedor / Fornecedor. Após a ativação (a partir de ${minPlan} CDF), os seus produtos aparecem no Mercado (${db.materials.length} artigos online).`,
+        `Para vender tus materiales o servicios en NAYO PRO, regístrate como Vendedor / Proveedor. Tras validar tu suscripción (desde ${minPlan} CDF), tus productos aparecerán en el Mercado (${db.materials.length} artículos en línea).`
       );
     } else if (
-      (norm.includes('louer') || norm.includes('rent') || norm.includes('kofutela') || norm.includes('kukodi')) &&
+      (norm.includes('louer') || norm.includes('rent') || norm.includes('kofutela') || norm.includes('kukodi') || norm.includes('alugar') || norm.includes('alquilar')) &&
       (norm.includes('engin') || norm.includes('grue') || norm.includes('camion') || norm.includes('beton') || norm.includes('tracteur') || norm.includes('machin') || norm.includes('equipment') || norm.includes('mtambo'))
     ) {
       detectedIntent = 'FAQ_ENGIN';
       const fleetSummary =
         activeMachines.length > 0
           ? activeMachines
-              .map((m) => `${m.name} (${m.pricePerDayCdf.toLocaleString(lang === 'en' ? 'en-US' : 'fr-FR')} CDF/${trMsg('jour', 'mokolo', 'day', 'siku')} · ${m.commune})`)
+              .map((m) => `${m.name} (${m.pricePerDayCdf.toLocaleString(lang === 'en' ? 'en-US' : 'fr-FR')} CDF/${trMsg('jour', 'mokolo', 'day', 'siku', 'dia', 'día')} · ${m.commune})`)
               .join(' · ')
           : trMsg(
               'Tous nos engins sont actuellement en mission ou en maintenance.',
               'Ba engins nyonso ezali sikoyo na mosala to na bobongisi.',
               'All our machinery is currently out on assignment or under maintenance.',
-              'Mitambo yetu yote kwa sasa iko kazini au kwenye matengenezo.'
+              'Mitambo yetu yote kwa sasa iko kazini au kwenye matengenezo.',
+              'Todas as nossas máquinas estão atualmente em serviço ou manutenção.',
+              'Toda nuestra maquinaria está actualmente en servicio o mantenimiento.'
             );
       faqReply = trMsg(
         `Flotte Location Engins NAYO PRO (${activeMachines.length} engin(s) DISPO) : ${fleetSummary}. Rendez-vous dans l'onglet Marché pour réserver vos dates.`,
         `Ba Engins ya kofutela na NAYO PRO (${activeMachines.length} DISPO) : ${fleetSummary}. Kende na Zando mpo na kobomba mikolo na yo.`,
         `NAYO PRO Machinery Rental Fleet (${activeMachines.length} AVAILABLE): ${fleetSummary}. Visit the Market tab to book your dates.`,
-        `Mitambo ya Kukodi ya NAYO PRO (${activeMachines.length} INAPATIKANA): ${fleetSummary}. Tembelea sehemu ya Soko ili kuweka nafasi.`
+        `Mitambo ya Kukodi ya NAYO PRO (${activeMachines.length} INAPATIKANA): ${fleetSummary}. Tembelea sehemu ya Soko ili kuweka nafasi.`,
+        `Frota de Aluguer de Máquinas NAYO PRO (${activeMachines.length} DISPONÍVEL): ${fleetSummary}. Visite o separador Mercado para reservar.`,
+        `Flota de Alquiler de Maquinaria NAYO PRO (${activeMachines.length} DISPONIBLE): ${fleetSummary}. Visita la pestaña Mercado para reservar tus fechas.`
       );
     } else if (
       norm.includes('devenir partenaire') ||
@@ -6443,7 +6483,9 @@ export async function createApp(
         `NAYO PRO collabore avec des partenaires officiels${ptnNames ? ` (${ptnNames})` : ''}. Pour afficher votre entreprise dans la bande Partenaires de Confiance, contactez notre équipe Service Client sur WhatsApp (${founderWhatsapp}).`,
         `NAYO PRO esalaka na baninga ya solo${ptnNames ? ` (${ptnNames})` : ''}. Mpo na kolakisa entreprise na yo na bannière ya Baninga, solola na biso na WhatsApp (${founderWhatsapp}).`,
         `NAYO PRO works with official partners${ptnNames ? ` (${ptnNames})` : ''}. To feature your company in our Trusted Partners banner, please contact our Customer Service team on WhatsApp (${founderWhatsapp}).`,
-        `NAYO PRO inashirikiana na washirika rasmi${ptnNames ? ` (${ptnNames})` : ''}. Ili kuonyesha kampuni yako kwenye bango la Washirika Wanaoaminika, wasiliana na Huduma kwa Wateja kwenye WhatsApp (${founderWhatsapp}).`
+        `NAYO PRO inashirikiana na washirika rasmi${ptnNames ? ` (${ptnNames})` : ''}. Ili kuonyesha kampuni yako kwenye bango la Washirika Wanaoaminika, wasiliana na Huduma kwa Wateja kwenye WhatsApp (${founderWhatsapp}).`,
+        `A NAYO PRO colabora com parceiros oficiais${ptnNames ? ` (${ptnNames})` : ''}. Para destacar a sua empresa, contacte a nossa equipa no WhatsApp (${founderWhatsapp}).`,
+        `NAYO PRO colabora con socios oficiales${ptnNames ? ` (${ptnNames})` : ''}. Para destacar tu empresa, contacta con nuestro equipo en WhatsApp (${founderWhatsapp}).`
       );
     }
 
@@ -6614,7 +6656,7 @@ export async function createApp(
     }
     saveDatabase();
 
-    const numLocale = lang === 'en' ? 'en-US' : 'fr-FR';
+    const numLocale = lang === 'en' ? 'en-US' : lang === 'pt' ? 'pt-PT' : lang === 'es' ? 'es-ES' : 'fr-FR';
     let reply = '';
     if (isJobQuery && matchingJobs.length > 0) {
       const jobsSummary = matchingJobs.map((j) => `${j.title} (${j.commune})`).join(', ');
@@ -6622,17 +6664,21 @@ export async function createApp(
         `Avec plaisir ! Voici ${matchingJobs.length} offre(s) Emploi & Stage validée(s) sur NAYO PRO : ${jobsSummary}.`,
         `Na esengo ! Tala ba offres ${matchingJobs.length} ya Mosala & Stage oyo endimami na NAYO PRO : ${jobsSummary}.`,
         `Certainly! Here are ${matchingJobs.length} verified Job & Internship offer(s) on NAYO PRO: ${jobsSummary}.`,
-        `Hakika! Hizi hapa nafasi ${matchingJobs.length} za Kazi na Mafunzo zilizothibitishwa kwenye NAYO PRO: ${jobsSummary}.`
+        `Hakika! Hizi hapa nafasi ${matchingJobs.length} za Kazi na Mafunzo zilizothibitishwa kwenye NAYO PRO: ${jobsSummary}.`,
+        `Com certeza! Aqui estão ${matchingJobs.length} oferta(s) de Emprego e Estágio verificadas na NAYO PRO: ${jobsSummary}.`,
+        `¡Por supuesto! Aquí tienes ${matchingJobs.length} oferta(s) de Empleo y Prácticas validadas en NAYO PRO: ${jobsSummary}.`
       );
     } else if (matchingMachinery.length > 0) {
       const machSummary = matchingMachinery
-        .map((m) => `${m.name} (${m.pricePerDayCdf.toLocaleString(numLocale)} CDF/${trMsg('j', 'mk', 'day', 'siku')})`)
+        .map((m) => `${m.name} (${m.pricePerDayCdf.toLocaleString(numLocale)} CDF/${trMsg('j', 'mk', 'day', 'siku', 'dia', 'día')})`)
         .join(', ');
       reply = trMsg(
         `Voici ${matchingMachinery.length} engin(s) disponible(s) actuellement sur NAYO PRO : ${machSummary}.`,
         `Tala ba engins ${matchingMachinery.length} oyo ezali sikoyo na NAYO PRO : ${machSummary}.`,
         `Here are ${matchingMachinery.length} machine(s) currently available on NAYO PRO: ${machSummary}.`,
-        `Hii hapa mitambo ${matchingMachinery.length} inayopatikana sasa kwenye NAYO PRO: ${machSummary}.`
+        `Hii hapa mitambo ${matchingMachinery.length} inayopatikana sasa kwenye NAYO PRO: ${machSummary}.`,
+        `Aqui estão ${matchingMachinery.length} máquina(s) disponíveis atualmente na NAYO PRO: ${machSummary}.`,
+        `Aquí tienes ${matchingMachinery.length} máquina(s) disponibles actualmente en NAYO PRO: ${machSummary}.`
       );
     } else if (matchedProviders.length > 0) {
       const top = matchedProviders[0];
@@ -6640,7 +6686,9 @@ export async function createApp(
         `J'ai trouvé ${matchedProviders.length} expert(s) actif(s)${detectedCommune ? ` vers ${detectedCommune}` : ''} : par ex. ${top.provider.name} (${top.provider.profession}, à ~${top.distanceKm} km${top.provider.dispoNow ? ' — DISPO MAINTENANT' : ''}).`,
         `Nazwi ba experts ${matchedProviders.length} oyo bazali kosala${detectedCommune ? ` na ${detectedCommune}` : ''} : ndakisa ${top.provider.name} (${top.provider.profession}, na ~${top.distanceKm} km${top.provider.dispoNow ? ' — AZALI SIKOYO' : ''}).`,
         `I found ${matchedProviders.length} active expert(s)${detectedCommune ? ` near ${detectedCommune}` : ''}: e.g., ${top.provider.name} (${top.provider.profession}, ~${top.distanceKm} km away${top.provider.dispoNow ? ' — AVAILABLE NOW' : ''}).`,
-        `Nimepata wataalamu ${matchedProviders.length} wanaopatikana${detectedCommune ? ` karibu na ${detectedCommune}` : ''}: mfano ${top.provider.name} (${top.provider.profession}, umbali ~${top.distanceKm} km${top.provider.dispoNow ? ' — ANAPATIKANA SASA' : ''}).`
+        `Nimepata wataalamu ${matchedProviders.length} wanaopatikana${detectedCommune ? ` karibu na ${detectedCommune}` : ''}: mfano ${top.provider.name} (${top.provider.profession}, umbali ~${top.distanceKm} km${top.provider.dispoNow ? ' — ANAPATIKANA SASA' : ''}).`,
+        `Encontrei ${matchedProviders.length} especialista(s) ativo(s)${detectedCommune ? ` perto de ${detectedCommune}` : ''}: ex., ${top.provider.name} (${top.provider.profession}, a ~${top.distanceKm} km${top.provider.dispoNow ? ' — DISPONÍVEL AGORA' : ''}).`,
+        `Encontré ${matchedProviders.length} especialista(s) activo(s)${detectedCommune ? ` cerca de ${detectedCommune}` : ''}: por ej., ${top.provider.name} (${top.provider.profession}, a ~${top.distanceKm} km${top.provider.dispoNow ? ' — DISPONIBLE AHORA' : ''}).`
       );
     } else if (matchingMaterials.length > 0) {
       const matsSummary = matchingMaterials
@@ -6650,14 +6698,18 @@ export async function createApp(
         `Voici ${matchingMaterials.length} matériau(x) disponible(s) dans le Marché NAYO PRO : ${matsSummary}.`,
         `Tala biloko ${matchingMaterials.length} oyo ezali na Zando NAYO PRO : ${matsSummary}.`,
         `Here are ${matchingMaterials.length} item(s) available in the NAYO PRO Market: ${matsSummary}.`,
-        `Hivi hapa vifaa ${matchingMaterials.length} vinavyopatikana kwenye Soko la NAYO PRO: ${matsSummary}.`
+        `Hivi hapa vifaa ${matchingMaterials.length} vinavyopatikana kwenye Soko la NAYO PRO: ${matsSummary}.`,
+        `Aqui estão ${matchingMaterials.length} material(is) disponíveis no Mercado NAYO PRO: ${matsSummary}.`,
+        `Aquí tienes ${matchingMaterials.length} material(es) disponibles en el Mercado NAYO PRO: ${matsSummary}.`
       );
     } else {
       reply = trMsg(
         `Merci pour votre message. Je n'ai pas trouvé de résultat exact dans le catalogue pour « ${message} ». Vous pouvez laisser votre demande ou contacter notre Service Client sur WhatsApp pour une aide immédiate 24h/24.`,
         `Matondi mpo na sango na yo. Namoni eloko ya sikisiki te mpo na « ${message} ». Okoki kotika senga na yo to kosolola na Service Client na biso na WhatsApp 24h/24.`,
         `Thank you for reaching out. I could not find an exact match in our catalog for "${message}". You can leave your request below or contact our 24/7 Customer Service on WhatsApp for immediate assistance.`,
-        `Asante kwa ujumbe wako. Sikupata matokeo halisi kwa "${message}". Unaweza kuacha ombi lako hapa chini au kuwasiliana na Huduma kwa Wateja kwenye WhatsApp kwa msaada wa haraka 24/7.`
+        `Asante kwa ujumbe wako. Sikupata matokeo halisi kwa "${message}". Unaweza kuacha ombi lako hapa chini au kuwasiliana na Huduma kwa Wateja kwenye WhatsApp kwa msaada wa haraka 24/7.`,
+        `Obrigado pela sua mensagem. Não encontrei um resultado exato no catálogo para "${message}". Pode deixar o seu pedido abaixo ou contactar o nosso Apoio ao Cliente no WhatsApp 24h/24.`,
+        `Gracias por tu mensaje. No encontré un resultado exacto en el catálogo para "${message}". Puedes dejar tu solicitud abajo o contactar con Atención al Cliente en WhatsApp 24h/24.`
       );
     }
 
@@ -6872,6 +6924,7 @@ export async function createApp(
         users: (Array.isArray(db.users) ? db.users : []).map(sanitizeUserForAdmin),
         logs: Array.isArray(db.adminLogs) ? db.adminLogs : [],
         billboardAds: resolveBillboardAds(db, false),
+        deletedBillboardAdIds: Array.isArray(db.deletedBillboardAdIds) ? db.deletedBillboardAdIds : [],
         partners: db.partners || [],
         problemRequests: db.problemRequests || [],
         contactMessages: db.contactMessages || [],
@@ -7082,8 +7135,22 @@ export async function createApp(
     });
   });
 
-  function buildDailyNayoReport(promptQuery?: string) {
+  function normalizeReportLang(raw: unknown): 'fr' | 'ln' | 'en' | 'sw' | 'pt' | 'es' {
+    const val = String(raw || 'fr').trim().toLowerCase();
+    return val === 'ln' || val === 'en' || val === 'sw' || val === 'pt' || val === 'es' ? val : 'fr';
+  }
+
+  function buildDailyNayoReport(promptQuery?: string, rawLang?: unknown) {
     const db = getDb();
+    const lang = normalizeReportLang(rawLang);
+    const trRep = (fr: string, ln: string, en: string, sw: string, pt: string, es: string): string => {
+      if (lang === 'ln') return ln;
+      if (lang === 'en') return en;
+      if (lang === 'sw') return sw;
+      if (lang === 'pt') return pt;
+      if (lang === 'es') return es;
+      return fr;
+    };
     const todayIso = new Date().toISOString().slice(0, 10);
     const missingServices = db.assistantMetrics?.missingServiceRequests || [];
     const uxFeedback = db.assistantMetrics?.uxFeedbackNotes || [];
@@ -7102,7 +7169,11 @@ export async function createApp(
       ...db.providers
         .filter((p) => p.createdAt.startsWith(todayIso))
         .slice(0, 6)
-        .map((p) => ({ label: `Nouveau ${p.accountCategory}`, detail: `${p.name} (${p.profession} · ${p.commune})`, at: p.createdAt })),
+        .map((p) => ({
+          label: `${trRep('Nouveau', 'Ya sika', 'New', 'Mpya', 'Novo', 'Nuevo')} ${p.accountCategory}`,
+          detail: `${p.name} (${p.profession} · ${p.commune})`,
+          at: p.createdAt,
+        })),
       ...(db.adminLogs || [])
         .slice(0, 6)
         .map((l) => ({ label: l.action, detail: l.targetLabel, at: l.createdAt })),
@@ -7110,15 +7181,43 @@ export async function createApp(
     const quotesAccepted = db.quotes.filter((q) => q.status === 'Acceptée' || q.status === 'Terminée').length;
     const complaintsCount = db.reports.filter((r) => r.status === 'Ouvert').length;
     const pendingMissing = missingServices.filter((m) => !m.addedToCatalog);
-    const answerPrompt =
-      promptQuery && promptQuery.toLowerCase().includes('manq')
-        ? pendingMissing.length > 0
-          ? `Aujourd'hui, les clients ont demandé ${pendingMissing.length} service(s) manquant(s) : ${pendingMissing.map((m) => `${m.label} (${m.count}x à ${m.lastCommune || 'RDC'})`).join(', ')}. Voulez-vous ajouter ces services au catalogue ?`
-          : "Aucun nouveau service manquant en attente aujourd'hui : les 20 départements couvrent toutes les recherches."
-        : `Rapport du jour : ${db.assistantMetrics?.helpedCount || 0} clients aidés, ${quotesAccepted} devis acceptés, ${pendingMissing.length} service(s) manquant(s) à valider, ${complaintsCount} plainte(s) ouverte(s), ${praisedExperts.length} expert(s) félicité(s).`;
+    const qLower = (promptQuery || '').toLowerCase();
+    const isMissingQuery =
+      qLower.includes('manq') ||
+      qLower.includes('missing') ||
+      qLower.includes('ezang') ||
+      qLower.includes('kosa') ||
+      qLower.includes('falta');
+    const answerPrompt = isMissingQuery
+      ? pendingMissing.length > 0
+        ? trRep(
+            `Aujourd'hui, les clients ont demandé ${pendingMissing.length} service(s) manquant(s) : ${pendingMissing.map((m) => `${m.label} (${m.count}x à ${m.lastCommune || 'RDC'})`).join(', ')}. Voulez-vous ajouter ces services au catalogue ?`,
+            `Lelo, ba clients basɛngi misala ${pendingMissing.length} oyo ezangi : ${pendingMissing.map((m) => `${m.label} (${m.count}x na ${m.lastCommune || 'RDC'})`).join(', ')}. Olingi kobakisa misala oyo na catalogue ?`,
+            `Today, clients requested ${pendingMissing.length} missing service(s): ${pendingMissing.map((m) => `${m.label} (${m.count}x in ${m.lastCommune || 'DRC'})`).join(', ')}. Would you like to add these services to the catalog?`,
+            `Leo, wateja wameomba huduma ${pendingMissing.length} ambazo hazipo: ${pendingMissing.map((m) => `${m.label} (${m.count}x katika ${m.lastCommune || 'DRC'})`).join(', ')}. Ungependa kuongeza huduma hizi kwenye orodha?`,
+            `Hoje, os clientes pediram ${pendingMissing.length} serviço(s) em falta: ${pendingMissing.map((m) => `${m.label} (${m.count}x em ${m.lastCommune || 'RDC'})`).join(', ')}. Deseja adicionar estes serviços ao catálogo?`,
+            `Hoy, los clientes solicitaron ${pendingMissing.length} servicio(s) faltante(s): ${pendingMissing.map((m) => `${m.label} (${m.count}x en ${m.lastCommune || 'RDC'})`).join(', ')}. ¿Deseas añadir estos servicios al catálogo?`
+          )
+        : trRep(
+            "Aucun nouveau service manquant en attente aujourd'hui : les 20 départements couvrent toutes les recherches.",
+            "Mosala mosusu ya sika oyo ezangi ezali te lelo : bitape 20 ekoki mpo na boluki nyonso.",
+            'No new missing services pending today: all 20 departments cover every search.',
+            'Hakuna huduma mpya zinazokosekana leo: idara 20 zinakidhi mahitaji yote.',
+            'Nenhum novo serviço em falta hoje: os 20 departamentos cobrem todas as pesquisas.',
+            'No hay nuevos servicios faltantes hoy: los 20 departamentos cubren todas las búsquedas.'
+          )
+      : trRep(
+          `Rapport du jour : ${db.assistantMetrics?.helpedCount || 0} clients aidés, ${quotesAccepted} devis acceptés, ${pendingMissing.length} service(s) manquant(s) à valider, ${complaintsCount} plainte(s) ouverte(s), ${praisedExperts.length} expert(s) félicité(s).`,
+          `Lapolo ya lelo : ba clients ${db.assistantMetrics?.helpedCount || 0} basungami, ba devis ${quotesAccepted} endimami, misala ${pendingMissing.length} ezangi, makambo ${complaintsCount} efungwami, ba experts ${praisedExperts.length} bapambolami.`,
+          `Daily Report: ${db.assistantMetrics?.helpedCount || 0} clients helped, ${quotesAccepted} accepted quotes, ${pendingMissing.length} missing service(s) to review, ${complaintsCount} open complaint(s), ${praisedExperts.length} top-rated expert(s).`,
+          `Ripoti ya leo: wateja ${db.assistantMetrics?.helpedCount || 0} wamesaidiwa, makadirio ${quotesAccepted} yamekubaliwa, huduma ${pendingMissing.length} zinakosekana, malalamiko ${complaintsCount} wazi, wataalamu ${praisedExperts.length} bora.`,
+          `Relatório do dia: ${db.assistantMetrics?.helpedCount || 0} clientes ajudados, ${quotesAccepted} orçamentos aceites, ${pendingMissing.length} serviço(s) em falta, ${complaintsCount} reclamação(ões) em aberto, ${praisedExperts.length} especialista(s) elogiado(s).`,
+          `Informe del día: ${db.assistantMetrics?.helpedCount || 0} clientes ayudados, ${quotesAccepted} presupuestos aceptados, ${pendingMissing.length} servicio(s) faltante(s), ${complaintsCount} queja(s) abierta(s), ${praisedExperts.length} experto(s) destacado(s).`
+        );
 
+    const dateLocale = lang === 'en' ? 'en-US' : lang === 'pt' ? 'pt-PT' : lang === 'es' ? 'es-ES' : lang === 'sw' ? 'sw-KE' : 'fr-FR';
     return {
-      dateLabel: new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }),
+      dateLabel: new Date().toLocaleDateString(dateLocale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }),
       summaryCounts: {
         clientsHelped: db.assistantMetrics?.helpedCount || 0,
         quotesAccepted,
@@ -7137,13 +7236,13 @@ export async function createApp(
     };
   }
 
-  app.get('/api/admin/nayo-report', requireAuth, requireRole('ADMIN'), (_req, res) => {
-    res.json({ report: buildDailyNayoReport() });
+  app.get('/api/admin/nayo-report', requireAuth, requireRole('ADMIN'), (req, res) => {
+    res.json({ report: buildDailyNayoReport(undefined, req.query?.lang) });
   });
 
   app.post('/api/admin/nayo-report/query', requireAuth, requireRole('ADMIN'), (req, res) => {
     const q = sanitizeText(req.body?.question, 240);
-    res.json({ report: buildDailyNayoReport(q) });
+    res.json({ report: buildDailyNayoReport(q, req.body?.lang) });
   });
 
   app.post('/api/admin/nayo-report/add-missing-service', requireAuth, requireRole('ADMIN'), (req, res) => {
@@ -7170,7 +7269,7 @@ export async function createApp(
       addAdminLog('Refus Service Rapport NAYO', item.label);
     }
     saveDatabase();
-    res.json({ report: buildDailyNayoReport(), departments: db.departments, logs: db.adminLogs });
+    res.json({ report: buildDailyNayoReport(undefined, req.body?.lang), departments: db.departments, logs: db.adminLogs });
   });
 
   app.post('/api/admin/providers/:id/verify-tier', requireAuth, requireRole('ADMIN'), (req, res) => {
@@ -7230,9 +7329,87 @@ export async function createApp(
     });
   });
 
+  function upsertMissingBillboardAdFromBody(db: ReturnType<typeof getDb>, id: string, rawBody: Record<string, any>): BillboardAd | null {
+    const safeId = sanitizeText(id, 128);
+    if (!safeId) return null;
+    if (Array.isArray(db.deletedBillboardAdIds) && db.deletedBillboardAdIds.includes(safeId)) {
+      return null;
+    }
+    const snap = (rawBody?.adSnapshot && typeof rawBody.adSnapshot === 'object' ? rawBody.adSnapshot : rawBody) || {};
+    const nowIso = new Date().toISOString();
+    const existing = db.billboardAds.find((a) => a.id === safeId);
+    if (existing) return existing;
+    const DEFAULT_NAYO_AD_IMAGE = '/icon-512.png';
+    const rawMediaItems = parseAdMediaList(
+      snap.mediaItems,
+      typeof snap.photoDataUrl === 'string' ? snap.photoDataUrl : typeof snap.imageUrl === 'string' ? snap.imageUrl : undefined,
+      typeof snap.videoDataUrl === 'string' ? snap.videoDataUrl : typeof snap.videoUrl === 'string' ? snap.videoUrl : undefined,
+      typeof snap.videoDurationSec === 'number' ? snap.videoDurationSec : undefined,
+      typeof snap.mediaUrl === 'string' ? snap.mediaUrl : undefined
+    );
+    const created: BillboardAd = {
+      id: safeId,
+      adType: snap.adType === 'externe' || snap.type === 'externe' ? 'externe' : 'compte',
+      type: snap.type === 'externe' || snap.adType === 'externe' ? 'externe' : 'compte',
+      nomSociete: sanitizeText(snap.nomSociete, 140) || undefined,
+      providerId: sanitizeText(snap.providerId, 120) || 'admin-founder',
+      providerName: sanitizeText(snap.providerName, 140) || sanitizeText(snap.nomSociete, 140) || 'NAYOPRO',
+      accountCategory: snap.accountCategory || 'EXPERT',
+      providerCommune: sanitizeText(snap.providerCommune, 60) || 'Gombe',
+      providerRating: typeof snap.providerRating === 'number' ? snap.providerRating : 5,
+      title: sanitizeText(snap.title, 140) || 'Campagne NAYOPRO',
+      description: sanitizeText(snap.description, 600) || '',
+      lien: normalizeServerClientLink(snap.lien),
+      imageUrl: isSafeRemoteMediaUrl(snap.imageUrl) || isSafeAttachmentDataUrl(snap.imageUrl) || DEFAULT_NAYO_AD_IMAGE,
+      imageUrls: Array.isArray(snap.imageUrls)
+        ? snap.imageUrls
+            .map((u: unknown) => isSafeRemoteMediaUrl(u) || isSafeAttachmentDataUrl(u))
+            .filter((u: string | undefined): u is string => Boolean(u))
+            .slice(0, 5)
+        : undefined,
+      videoUrl: isSafeRemoteMediaUrl(snap.videoUrl) || isSafeMediaDataUrl(snap.videoUrl) || undefined,
+      mediaUrl: rawMediaItems[0]?.mediaUrl || rawMediaItems[0]?.dataUrl || DEFAULT_NAYO_AD_IMAGE,
+      photoDataUrl: rawMediaItems.find((m) => m.type === 'PHOTO')?.mediaUrl || rawMediaItems.find((m) => m.type === 'PHOTO')?.dataUrl,
+      videoDataUrl: rawMediaItems.find((m) => m.type === 'VIDEO')?.mediaUrl || rawMediaItems.find((m) => m.type === 'VIDEO')?.dataUrl,
+      mediaItems: rawMediaItems.length > 0 ? rawMediaItems : [{ id: `m-${Date.now()}`, type: 'PHOTO', dataUrl: DEFAULT_NAYO_AD_IMAGE, mediaUrl: DEFAULT_NAYO_AD_IMAGE }],
+      mediaType: rawMediaItems[0]?.type || (snap.mediaType === 'VIDEO' ? 'VIDEO' : 'PHOTO'),
+      position: snap.position === 'MILIEU' || snap.position === 'BAS' ? snap.position : 'HAUT',
+      priceLabel: sanitizeText(snap.priceLabel, 80) || undefined,
+      isFounderAd: Boolean(snap.isFounderAd),
+      whatsappLink: sanitizeText(snap.whatsappLink || snap.numeroWhatsapp, 240) || undefined,
+      numeroWhatsapp: sanitizeText(snap.numeroWhatsapp || snap.whatsappLink, 240) || undefined,
+      hasContact: Boolean(snap.whatsappLink || snap.numeroWhatsapp),
+      targetScope: snap.targetScope === 'PROVINCE' || snap.targetScope === 'COMMUNE' ? snap.targetScope : 'RDC',
+      targetProvince: sanitizeText(snap.targetProvince, 60) || undefined,
+      targetCommune: sanitizeText(snap.targetCommune, 60) || undefined,
+      pinnedTop: Boolean(snap.pinnedTop),
+      visualKey: 'batiment',
+      durationDays: typeof snap.durationDays === 'number' && snap.durationDays > 0 ? snap.durationDays : 30,
+      amountCdf: 0,
+      currency: 'CDF',
+      paidAmount: 0,
+      operator: 'M-Pesa',
+      transactionRef: sanitizeText(snap.transactionRef, 80) || 'EXTERNE-DIRECT',
+      status: (snap.status as BillboardAd['status']) || 'ACTIVE',
+      statut: snap.status && snap.status !== 'ACTIVE' ? 'inactif' : 'actif',
+      startAt: typeof snap.startAt === 'string' ? snap.startAt : nowIso,
+      endAt: typeof snap.endAt === 'string' ? snap.endAt : new Date(Date.now() + 30 * 86400000).toISOString(),
+      targetBlock: 'experts',
+      likedBy: [],
+      likesCount: 0,
+      comments: [],
+      createdAt: typeof snap.createdAt === 'string' ? snap.createdAt : nowIso,
+    };
+    db.billboardAds.unshift(created);
+    return created;
+  }
+
   app.post('/api/admin/ads/:id/action', requireAuth, requireRole('ADMIN'), (req, res) => {
     const db = getDb();
-    const ad = db.billboardAds.find((a) => a.id === req.params.id);
+    let ad = db.billboardAds.find((a) => a.id === req.params.id);
+    if (!ad) {
+      ad = upsertMissingBillboardAdFromBody(db, req.params.id, req.body || {}) || undefined;
+    }
     if (!ad) {
       res.status(404).json({ error: 'Publicité introuvable.' });
       return;
@@ -7276,6 +7453,7 @@ export async function createApp(
       res.status(400).json({ error: 'Action publicité invalide.' });
       return;
     }
+    ad.updatedAt = new Date().toISOString();
     saveDatabase();
     res.json({
       ad: resolveBillboardAds(db, false).find((a) => a.id === ad.id) || ad,
@@ -7695,7 +7873,10 @@ export async function createApp(
 
   app.patch('/api/admin/ads/:id', requireAuth, requireRole('ADMIN'), (req, res) => {
     const db = getDb();
-    const ad = db.billboardAds.find((a) => a.id === req.params.id);
+    let ad = db.billboardAds.find((a) => a.id === req.params.id);
+    if (!ad) {
+      ad = upsertMissingBillboardAdFromBody(db, req.params.id, req.body || {}) || undefined;
+    }
     if (!ad) {
       res.status(404).json({ error: 'Publicité introuvable.' });
       return;
@@ -7823,6 +8004,7 @@ export async function createApp(
         if (safeVid) ad.videoDataUrl = safeVid;
       }
     }
+    ad.updatedAt = new Date().toISOString();
     addAdminLog('Modification Publicité Panneau', ad.title);
     saveDatabase();
     const resolvedList = resolveBillboardAds(db, false);

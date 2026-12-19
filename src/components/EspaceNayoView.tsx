@@ -267,6 +267,7 @@ export const EspaceNayoView: React.FC<EspaceNayoViewProps> = ({
           deliveryToday: postType === 'VENTE' ? deliveryToday : false,
           photoDataUrl: photoDataUrl || undefined,
           videoUrl: videoUrl || undefined,
+          lang,
         });
         onPostCreated(res.post);
         setTitle('');
@@ -280,9 +281,13 @@ export const EspaceNayoView: React.FC<EspaceNayoViewProps> = ({
         setComposerOpen(false);
         setFeedback({ type: 'ok', text: tx(lang, 'Publication ajoutée dans Espace NAYO !', 'Lisakoli ebakisami na Espace NAYO !', 'Post added to Espace NAYO!', 'Chapisho limeongezwa kwenye Espace NAYO!') });
       } catch (err) {
+        const raw = err instanceof Error ? err.message : '';
+        const cleanErr = raw && !/^\s*\{|permission|firebase|auth\//i.test(raw)
+          ? raw
+          : tx(lang, 'Erreur lors de la publication.', 'Libunga ntango ya kotya lisakoli.', 'Error while publishing.', 'Hitilafu wakati wa kuchapisha.');
         setFeedback({
           type: 'err',
-          text: err instanceof Error ? err.message : tx(lang, 'Erreur lors de la publication.', 'Libunga ntango ya kotya lisakoli.', 'Error while publishing.', 'Hitilafu wakati wa kuchapisha.'),
+          text: cleanErr,
         });
       } finally {
         setSubmitting(false);

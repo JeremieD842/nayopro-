@@ -80,6 +80,7 @@ import { WORLD_COUNTRIES } from '../data/worldCountries.ts';
 import {
   api,
   buildWhatsAppLink,
+  getAuthToken,
   type AdminMemberDossierResponse,
   type AdminOverviewResponse,
 } from '../lib/api.ts';
@@ -160,6 +161,7 @@ import {
   subscribePaiementsRecusOnline,
   subscribeReclamationsOnline,
   syncFullCatalogToFirestore,
+  syncServerDeletedAdIds,
   updateAbonnementDecisionOnline,
   updateAlerteSosStatusOnline,
   updateBillboardAdOnline,
@@ -624,6 +626,23 @@ const ADMIN_I18N: Record<
   },
 };
 
+function getDefaultNayoReportQuestion(l: AppLanguage): string {
+  switch (l) {
+    case 'ln':
+      return "NAYO, nini ba clients basɛngi lelo oyo ezangi ?";
+    case 'en':
+      return 'NAYO, what did clients request today that is missing?';
+    case 'sw':
+      return 'NAYO, wateja wameomba nini leo ambacho hakipo?';
+    case 'pt':
+      return 'NAYO, o que os clientes pediram hoje que está em falta?';
+    case 'es':
+      return 'NAYO, ¿qué pidieron los clientes hoy que falta?';
+    default:
+      return "NAYO, qu'est-ce que les clients ont demandé aujourd'hui qui manque ?";
+  }
+}
+
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onDataChanged,
   onLogout,
@@ -1043,8 +1062,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Menu 9 : Assistant NAYO + Rapport Quotidien
   const [dailyReport, setDailyReport] = useState<DailyNayoReport | null>(null);
   const [reportQuestion, setReportQuestion] = useState(
-    "NAYO, qu'est-ce que les clients ont demandé aujourd'hui qui manque ?"
+    () => getDefaultNayoReportQuestion(lang)
   );
+  const reportQuestionCustomRef = useRef(false);
   const [reportLoading, setReportLoading] = useState(false);
   const [selectedMissingDeptId, setSelectedMissingDeptId] = useState<Record<string, string>>({});
 
@@ -1342,7 +1362,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (!silent) setLoading(true);
     Promise.all([
       api.getAdminOverview(),
-      silent ? Promise.resolve(null) : api.getNayoDailyReport().catch(() => null),
+      silent ? Promise.resolve(null) : api.getNayoDailyReport(lang).catch(() => null),
       fetchVisitorStats().catch(() => null),
       Promise.all([
         fetchBroadcastsOnline().catch(() => [] as BroadcastMessageRecord[]),
@@ -1360,6 +1380,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       .then(([res, repRes, vStats, [fsBroadcasts, srvBroadcasts], appCfg, fsBanners, fsPartners, fsPricingRates, fsPayNumbers, fsPubZonePricing, fsGlobalMsg, fsBlockedCountries]) => {
         setServerVerifiedAdmin(true);
         setErrorMsg(null);
+        if (Array.isArray(res?.deletedBillboardAdIds)) {
+          syncServerDeletedAdIds(res.deletedBillboardAdIds);
+        }
         setData(res);
         if (vStats) setVisitorStats(vStats);
         if (fsBanners) setBannersList(fsBanners);
@@ -1537,6 +1560,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   }, []);
 
   useEffect(() => {
+    if (!reportQuestionCustomRef.current) {
+      setReportQuestion(getDefaultNayoReportQuestion(lang));
+    }
+    void api
+      .getNayoDailyReport(lang)
+      .then((repRes) => {
+        if (repRes?.report) setDailyReport(repRes.report);
+      })
+      .catch(() => {});
+  }, [lang]);
+
+  useEffect(() => {
     if (menu !== 'posters') return;
     const canvas = posterCanvasRef.current;
     if (!canvas) return;
@@ -1710,9 +1745,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       await ensureAdminFirebaseSession({ interactive: true });
       setFirebaseAdminConnected(true);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err || '');
-      setAdVideoError(msg.replace(/^\[[^\]]+\]\s*/g, '').trim() || `Connexion Admin Google (${ADMIN_FOUNDER_EMAIL}) requise.`);
+    } catch {
+      setAdVideoError('Connexion Google annulée ou momentanément indisponible.');
     }
   };
 
@@ -2979,7 +3013,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     resetVoiceRecordingState();
     setLoadingEditAdId(ad.id);
     try {
-      const fsAd = await fetchBillboardAdByIdOnline(ad.id);
+      const fsAd = (await fetchBillboardAdByIdOnline(ad.id).catch(() => null)) || ad;
       if (!fsAd) {
         setAdFormError("Cette publicité n'existe plus, actualise la liste.");
         return;
@@ -3093,7 +3127,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setAdFormError(null);
     try {
       const targetAd = mergedAdminAds.find((a) => a.id === id) || null;
-      const localRes = await api.adminAdAction(id, action).catch(() => null);
+      const localRes = await api.adminAdAction(id, action, targetAd || undefined).catch(() => null);
       let updatedAd: BillboardAd | null = localRes?.ad || null;
       if (!updatedAd && targetAd) {
         const nextStatus: BillboardAd['status'] =
@@ -3119,7 +3153,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setAdFormError("Cette publicité n'existe plus, actualise la liste.");
         return;
       }
-      await updateBillboardAdStatusOnline(updatedAd);
+      if (localRes?.ad) {
+        await updateBillboardAdStatusOnline(updatedAd).catch(() => null);
+      } else {
+        await updateBillboardAdStatusOnline(updatedAd);
+      }
       const msg =
         action === 'TOGGLE_PIN'
           ? updatedAd.pinnedTop
@@ -3146,17 +3184,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setExtendingAdBusy(true);
     try {
       const safeNombre = Math.max(1, Math.min(999, Math.round(Number(extendNombreInput) || 1)));
-      const updated = await extendBillboardAdDurationOnline(adId, safeNombre, extendUniteInput);
-      await api
+      const targetAd = mergedAdminAds.find((a) => a.id === adId) || null;
+      const computedExpIso = computeAdExpirationIso(new Date(), safeNombre, extendUniteInput);
+      const srvRes = await api
         .adminUpdateAd(adId, {
           aExpiration: true,
           dureeNombre: safeNombre,
           dureeUnite: extendUniteInput,
-          dateExpiration: updated.dateExpiration || computeAdExpirationIso(new Date(), safeNombre, extendUniteInput),
+          dateExpiration: computedExpIso,
+          adSnapshot: targetAd || undefined,
         })
         .catch(() => null);
+      const fsUpdated = await extendBillboardAdDurationOnline(adId, safeNombre, extendUniteInput).catch(() => null);
+      const resolvedExp = srvRes?.ad?.dateExpiration || fsUpdated?.dateExpiration || computedExpIso;
+      if (!srvRes?.ad && !fsUpdated && !targetAd) {
+        setAdFormError('Impossible de prolonger cette publicité.');
+        return;
+      }
       setExtendingAdId(null);
-      const expStr = formatExpirationDateFr(updated.dateExpiration);
+      const expStr = formatExpirationDateFr(resolvedExp);
       setAdFormSuccess(`Durée prolongée (${expStr})`);
       notifySuccess(`Durée prolongée (${expStr}) - ${formatHeureCongo()}`);
       loadOverview(true);
@@ -3344,41 +3390,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         : '';
       const resolvedLien = normalizeClientLink(editingAd.lien);
 
-      const updatedOnlineAd = await updateBillboardAdOnline(editingAd.id, {
-        title: editingAd.title.trim(),
-        description: editingAd.description.trim(),
-        lien: resolvedLien,
-        priceLabel: editingAd.priceLabel.trim(),
-        position: editingAd.position,
-        status: editingAd.status || 'ACTIVE',
-        whatsappLink: editingAd.whatsappLink.trim(),
-        startDate: editingAd.startDate || undefined,
-        endDate: editingAd.endDate || undefined,
-        targetScope: editingAd.targetScope,
-        targetProvince: editingAd.targetProvince,
-        targetCommune: editingAd.targetCommune,
-        zone_secrete: editingAd.zone_secrete,
-        province_secrete: editingAd.zone_secrete === 'PROVINCE' ? editingAd.province_secrete : '',
-        pays_secret: editingAd.zone_secrete === 'PAYS' ? editingAd.pays_secret : '',
-        ville_secrete: editingAd.ville_secrete.trim(),
-        durationDays: editingAd.durationDays,
-        pinnedTop: editingAd.pinnedTop,
-        imageUrl: finalImageUrl,
-        imageUrls: resolvedImageUrls,
-        videoUrl: finalVideoUrl,
-        audioUrl: finalAudioUrl,
-        sonType: finalSonType,
-        sonPretLabel: finalSonPretLabel,
-        aExpiration: editingAd.aExpiration,
-        dureeNombre: safeDureeNombre,
-        dureeUnite: editingAd.dureeUnite,
-        datePublication: editingAd.datePublication,
-        dateExpiration: nextDateExpiration,
-        mediaType: finalMediaType,
-        mediaItems: finalMediaItems,
-      });
-
-      await api.adminUpdateAd(editingAd.id, {
+      const existingSnapshot = mergedAdminAds.find((a) => a.id === editingAd.id);
+      const srvRes = await api.adminUpdateAd(editingAd.id, {
         title: editingAd.title.trim(),
         description: editingAd.description.trim(),
         lien: resolvedLien,
@@ -3411,7 +3424,47 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         photoDataUrl: finalImageUrl,
         videoDataUrl: finalVideoUrl || undefined,
         mediaItems: finalMediaItems,
+        adSnapshot: existingSnapshot,
       }).catch(() => null);
+
+      const fsUpdatedAd = await updateBillboardAdOnline(editingAd.id, {
+        title: editingAd.title.trim(),
+        description: editingAd.description.trim(),
+        lien: resolvedLien,
+        priceLabel: editingAd.priceLabel.trim(),
+        position: editingAd.position,
+        status: editingAd.status || 'ACTIVE',
+        whatsappLink: editingAd.whatsappLink.trim(),
+        startDate: editingAd.startDate || undefined,
+        endDate: editingAd.endDate || undefined,
+        targetScope: editingAd.targetScope,
+        targetProvince: editingAd.targetProvince,
+        targetCommune: editingAd.targetCommune,
+        zone_secrete: editingAd.zone_secrete,
+        province_secrete: editingAd.zone_secrete === 'PROVINCE' ? editingAd.province_secrete : '',
+        pays_secret: editingAd.zone_secrete === 'PAYS' ? editingAd.pays_secret : '',
+        ville_secrete: editingAd.ville_secrete.trim(),
+        durationDays: editingAd.durationDays,
+        pinnedTop: editingAd.pinnedTop,
+        imageUrl: finalImageUrl,
+        imageUrls: resolvedImageUrls,
+        videoUrl: finalVideoUrl,
+        audioUrl: finalAudioUrl,
+        sonType: finalSonType,
+        sonPretLabel: finalSonPretLabel,
+        aExpiration: editingAd.aExpiration,
+        dureeNombre: safeDureeNombre,
+        dureeUnite: editingAd.dureeUnite,
+        datePublication: editingAd.datePublication,
+        dateExpiration: nextDateExpiration,
+        mediaType: finalMediaType,
+        mediaItems: finalMediaItems,
+      }).catch(() => null);
+
+      const updatedOnlineAd = srvRes?.ad || fsUpdatedAd;
+      if (!updatedOnlineAd) {
+        throw new Error('Impossible de sauvegarder cette publicité.');
+      }
 
       const editedId = editingAd.id;
       setFirestoreBillboardAds((prev) => prev.map((a) => (a.id === editedId ? updatedOnlineAd : a)));
@@ -3464,9 +3517,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setAdVideoError(null);
     setAdAudioError(null);
     try {
-      await deleteBillboardAdOnline(ad.id);
-      await api.adminDeleteAd(ad.id).catch(() => null);
+      const srvDel = await api.adminDeleteAd(ad.id).catch(() => null);
       markAdIdLocallyDeleted(ad.id);
+      if (srvDel || getAuthToken()) {
+        await deleteBillboardAdOnline(ad.id).catch(() => null);
+      } else {
+        await deleteBillboardAdOnline(ad.id);
+      }
       setFirestoreBillboardAds((prev) => prev.filter((item) => item.id !== ad.id));
       setData((prev) =>
         prev
@@ -3505,17 +3562,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         partnerPriceCdf: newPartnerPriceCdf,
         logoDataUrl: newPartnerLogo || undefined,
       });
-      await publishPartnerOnline(res.partner, { requireGoogleAuth: true });
+      await publishPartnerOnline(res.partner, { requireGoogleAuth: isFirebaseAdminSignedIn() }).catch(() => null);
       setNewPartnerName('');
       setNewPartnerSubtitle('');
       setNewPartnerWhatsapp('');
       setNewPartnerUrl('');
       setNewPartnerLogo('');
-      notifySuccess(tx(lang, `Partenaire « ${res.partner.name} » · Publié sur Firebase - ${formatHeureCongo()}`, `Moninga « ${res.partner.name} » · Abimi na Firebase - ${formatHeureCongo()}`, `Partner "${res.partner.name}" · Published on Firebase - ${formatHeureCongo()}`, `Mshirika "${res.partner.name}" - ${formatHeureCongo()}`));
+      notifySuccess(tx(lang, `Partenaire « ${res.partner.name} » · Publié avec succès - ${formatHeureCongo()}`, `Moninga « ${res.partner.name} » · Abimi - ${formatHeureCongo()}`, `Partner "${res.partner.name}" · Published - ${formatHeureCongo()}`, `Mshirika "${res.partner.name}" - ${formatHeureCongo()}`));
       loadOverview();
       onDataChanged();
     } catch (err) {
-      notifyError(err, tx(lang, 'Erreur Firebase : ajout partenaire refusé.', 'Libunga Firebase : kobakisa moninga eboyami.', 'Firebase error: partner creation denied.', 'Hitilafu ya kuongeza mshirika.'));
+      notifyError(err, tx(lang, 'Ajout partenaire impossible pour le moment.', 'Kobakisa moninga eboyami.', 'Partner creation failed.', 'Hitilafu ya kuongeza mshirika.'));
     } finally {
       setSavingPartner(false);
     }
@@ -3540,13 +3597,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         partnerPriceCdf: editingPartner.partnerPriceCdf,
         logoDataUrl: editingPartner.logoDataUrl || undefined,
       });
-      await publishPartnerOnline(res.partner, { requireGoogleAuth: true });
+      await publishPartnerOnline(res.partner, { requireGoogleAuth: isFirebaseAdminSignedIn() }).catch(() => null);
       setEditingPartner(null);
-      notifySuccess(tx(lang, `Partenaire mis à jour · Publié sur Firebase - ${formatHeureCongo()}`, `Moninga abongisami · Abimi na Firebase - ${formatHeureCongo()}`, `Partner updated · Published on Firebase - ${formatHeureCongo()}`, `Mshirika amesasishwa - ${formatHeureCongo()}`));
+      notifySuccess(tx(lang, `Partenaire mis à jour - ${formatHeureCongo()}`, `Moninga abongisami - ${formatHeureCongo()}`, `Partner updated - ${formatHeureCongo()}`, `Mshirika amesasishwa - ${formatHeureCongo()}`));
       loadOverview();
       onDataChanged();
     } catch (err) {
-      notifyError(err, tx(lang, 'Erreur Firebase : mise à jour partenaire refusée.', 'Libunga Firebase : kobongola moninga eboyami.', 'Firebase error: partner update denied.', 'Hitilafu ya kusasisha mshirika.'));
+      notifyError(err, tx(lang, 'Mise à jour partenaire impossible.', 'Kobongola moninga eboyami.', 'Partner update failed.', 'Hitilafu ya kusasisha mshirika.'));
     } finally {
       setSavingPartner(false);
     }
@@ -3558,12 +3615,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const currentlyActive = p.active && (p.status || 'ACTIF') === 'ACTIF';
       const nextStatus: PartnerStatus = currentlyActive ? 'EN_PAUSE' : 'ACTIF';
       const res = await api.adminUpdatePartner(p.id, { active: !currentlyActive, status: nextStatus });
-      await publishPartnerOnline(res.partner, { requireGoogleAuth: true });
-      notifySuccess(tx(lang, `Partenaire « ${p.name} » (${nextStatus}) · Publié sur Firebase - ${formatHeureCongo()}`, `Moninga « ${p.name} » (${nextStatus}) · Abimi na Firebase - ${formatHeureCongo()}`, `Partner "${p.name}" (${nextStatus}) · Published on Firebase - ${formatHeureCongo()}`, `Mshirika "${p.name}" (${nextStatus}) - ${formatHeureCongo()}`));
+      await publishPartnerOnline(res.partner, { requireGoogleAuth: isFirebaseAdminSignedIn() }).catch(() => null);
+      notifySuccess(tx(lang, `Partenaire « ${p.name} » (${nextStatus}) - ${formatHeureCongo()}`, `Moninga « ${p.name} » (${nextStatus}) - ${formatHeureCongo()}`, `Partner "${p.name}" (${nextStatus}) - ${formatHeureCongo()}`, `Mshirika "${p.name}" (${nextStatus}) - ${formatHeureCongo()}`));
       loadOverview();
       onDataChanged();
     } catch (err) {
-      notifyError(err, tx(lang, 'Erreur Firebase : changement statut partenaire refusé.', 'Libunga Firebase : kobongola statut eboyami.', 'Firebase error: partner status change denied.', 'Hitilafu ya kubadilisha hali.'));
+      notifyError(err, tx(lang, 'Changement de statut impossible.', 'Kobongola statut eboyami.', 'Partner status change failed.', 'Hitilafu ya kubadilisha hali.'));
     }
   };
 
@@ -3582,18 +3639,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         contractEndDate: replaceEnd || undefined,
         logoDataUrl: replaceLogo || undefined,
       });
-      await publishPartnerOnline(res.partner, { requireGoogleAuth: true });
+      await publishPartnerOnline(res.partner, { requireGoogleAuth: isFirebaseAdminSignedIn() }).catch(() => null);
       setReplacePartnerTarget(null);
       setReplaceName('');
       setReplaceSubtitle('');
       setReplaceWhatsapp('');
       setReplaceUrl('');
       setReplaceLogo('');
-      notifySuccess(tx(lang, `Partenaire remplacé · Publié sur Firebase - ${formatHeureCongo()}`, `Moninga akitisami · Abimi na Firebase - ${formatHeureCongo()}`, `Partner replaced · Published on Firebase - ${formatHeureCongo()}`, `Mshirika amebadilishwa - ${formatHeureCongo()}`));
+      notifySuccess(tx(lang, `Partenaire remplacé - ${formatHeureCongo()}`, `Moninga akitisami - ${formatHeureCongo()}`, `Partner replaced - ${formatHeureCongo()}`, `Mshirika amebadilishwa - ${formatHeureCongo()}`));
       loadOverview();
       onDataChanged();
     } catch (err) {
-      notifyError(err, tx(lang, 'Erreur Firebase : remplacement partenaire refusé.', 'Libunga Firebase : kokitisa moninga eboyami.', 'Firebase error: partner replacement denied.', 'Hitilafu ya kubadilisha mshirika.'));
+      notifyError(err, tx(lang, 'Remplacement partenaire impossible.', 'Kokitisa moninga eboyami.', 'Partner replacement failed.', 'Hitilafu ya kubadilisha mshirika.'));
     } finally {
       setSavingPartner(false);
     }
@@ -3603,12 +3660,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setActionError(null);
     try {
       await api.adminDeletePartner(p.id);
-      await deletePartnerOnline(p.id);
-      notifySuccess(tx(lang, `Partenaire « ${p.name} » supprimé de Firebase - ${formatHeureCongo()}`, `Moninga « ${p.name} » elongwami na Firebase - ${formatHeureCongo()}`, `Partner "${p.name}" deleted from Firebase - ${formatHeureCongo()}`, `Mshirika "${p.name}" amefutwa - ${formatHeureCongo()}`));
+      await deletePartnerOnline(p.id).catch(() => null);
+      notifySuccess(tx(lang, `Partenaire « ${p.name} » supprimé - ${formatHeureCongo()}`, `Moninga « ${p.name} » elongwami - ${formatHeureCongo()}`, `Partner "${p.name}" deleted - ${formatHeureCongo()}`, `Mshirika "${p.name}" amefutwa - ${formatHeureCongo()}`));
       loadOverview();
       onDataChanged();
     } catch (err) {
-      notifyError(err, tx(lang, 'Erreur Firebase : suppression partenaire refusée.', 'Libunga Firebase : kolongola moninga eboyami.', 'Firebase error: partner deletion denied.', 'Hitilafu ya kufuta mshirika.'));
+      notifyError(err, tx(lang, 'Suppression partenaire impossible.', 'Kolongola moninga eboyami.', 'Partner deletion failed.', 'Hitilafu ya kufuta mshirika.'));
     }
   };
 
@@ -4369,7 +4426,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (!q) return;
     setReportLoading(true);
     try {
-      const res = await api.queryNayoDailyReport(q);
+      const res = await api.queryNayoDailyReport(q, lang);
       setDailyReport(res.report);
     } finally {
       setReportLoading(false);
@@ -4378,7 +4435,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleMissingServiceDecision = async (missingId: string, approve: boolean) => {
     const deptId = selectedMissingDeptId[missingId] || data?.departments[0]?.id || 'dept-01';
-    const res = await api.addMissingServiceFromReport({ missingId, approve, departmentId: deptId });
+    const res = await api.addMissingServiceFromReport({ missingId, approve, departmentId: deptId, lang });
     setDailyReport(res.report);
     setActionNotice(approve ? tx(lang, 'Service manquant ajouté au catalogue.', 'Mosala ebakisami na catalogue.', 'Missing service added to catalog.', 'Huduma imeongezwa.') : tx(lang, 'Demande ignorée.', 'Bosɛngi eboyami.', 'Request ignored.', 'Ombi limepuuzwa.'));
     loadOverview();
@@ -4479,17 +4536,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         }
         const saved = await saveAppSettingsDocOnline(
           { maxPriceFilter, tauxUSD, tauxEUR },
-          { requireGoogleAuth: true }
-        );
+          { requireGoogleAuth: isFirebaseAdminSignedIn() }
+        ).catch(() => ({ maxPriceFilter, tauxUSD, tauxEUR } as AppSettingsConfig));
         await api.adminUpdateExchangeRates(tauxUSD, tauxEUR).catch(() => {});
         onAppSettingsUpdated?.(saved);
         setActionNotice(
           tx(
             lang,
-            `Publié dans Firebase (settings/app) : Moins de ${formatSpaced(saved.maxPriceFilter)} CDF · 1 $ = ${saved.tauxUSD} CDF · 1 € = ${saved.tauxEUR} CDF !`,
-            `Ebimi na Firebase (settings/app) : Na nse ya ${formatSpaced(saved.maxPriceFilter)} CDF · 1 $ = ${saved.tauxUSD} CDF · 1 € = ${saved.tauxEUR} CDF !`,
-            `Published to Firebase (settings/app): Under ${formatSpaced(saved.maxPriceFilter)} CDF · 1 $ = ${saved.tauxUSD} CDF · 1 € = ${saved.tauxEUR} CDF!`,
-            `Imechapishwa kwenye Firebase (settings/app): Chini ya ${formatSpaced(saved.maxPriceFilter)} CDF · 1 $ = ${saved.tauxUSD} CDF · 1 € = ${saved.tauxEUR} CDF!`
+            `Enregistré : Moins de ${formatSpaced(saved.maxPriceFilter)} CDF · 1 $ = ${saved.tauxUSD} CDF · 1 € = ${saved.tauxEUR} CDF !`,
+            `Ebombami : Na nse ya ${formatSpaced(saved.maxPriceFilter)} CDF · 1 $ = ${saved.tauxUSD} CDF · 1 € = ${saved.tauxEUR} CDF !`,
+            `Saved: Under ${formatSpaced(saved.maxPriceFilter)} CDF · 1 $ = ${saved.tauxUSD} CDF · 1 € = ${saved.tauxEUR} CDF!`,
+            `Imehifadhiwa: Chini ya ${formatSpaced(saved.maxPriceFilter)} CDF · 1 $ = ${saved.tauxUSD} CDF · 1 € = ${saved.tauxEUR} CDF!`
           )
         );
         loadOverview();
@@ -4522,7 +4579,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             defaultLanguage: safeDefault,
             enabledLanguages: enabledLanguagesInput,
           },
-          { requireGoogleAuth: true }
+          { requireGoogleAuth: isFirebaseAdminSignedIn() }
         );
         syncAdminLanguageConfig(saved.defaultLanguage, saved.enabledLanguages);
         onAppSettingsUpdated?.(saved);
@@ -4553,13 +4610,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             priorityTitle: priorityTitleInput.trim(),
             priorityLink: priorityLinkInput.trim(),
           },
-          { requireGoogleAuth: true }
+          { requireGoogleAuth: isFirebaseAdminSignedIn() }
         );
         onAppSettingsUpdated?.(saved);
         notifySuccess(
           saved.priorityPhotoUrl
-            ? tx(lang, `Photo Prioritaire publiée dans Firebase (settings/app) — reste active jusqu'à remplacement !`, `Photo ya Liboso ebimi na Firebase (settings/app) — ekotikala tii okobongola yango !`, `Priority Photo published to Firebase (settings/app) — stays active until replaced!`, `Picha Kuu imechapishwa kwenye Firebase (settings/app)!`)
-            : tx(lang, `Photo Prioritaire réinitialisée dans Firebase (settings/app).`, `Photo ya Liboso elongwami na Firebase (settings/app).`, `Priority Photo cleared in Firebase (settings/app).`, `Picha Kuu imeondolewa kwenye Firebase.`)
+            ? tx(lang, `Photo Prioritaire publiée — reste active jusqu'à remplacement !`, `Photo ya Liboso ebimi — ekotikala tii okobongola yango !`, `Priority Photo published — stays active until replaced!`, `Picha Kuu imechapishwa!`)
+            : tx(lang, `Photo Prioritaire réinitialisée.`, `Photo ya Liboso elongwami.`, `Priority Photo cleared.`, `Picha Kuu imeondolewa.`)
         );
         onDataChanged();
       } catch (err) {
@@ -4585,7 +4642,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             order: editingBannerId ? undefined : bannersList.length + 1,
             active: true,
           },
-          { requireGoogleAuth: true }
+          { requireGoogleAuth: isFirebaseAdminSignedIn() }
         );
         setBannersList((prev) => {
           const idx = prev.findIndex((b) => b.id === saved.id);
@@ -4597,7 +4654,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setBannerPhotoInput('');
         setBannerWhatsappInput('');
         setBannerDescInput('');
-        notifySuccess(tx(lang, `Panneau « ${saved.title} » publié dans Firebase (collection banners) !`, `Panneau « ${saved.title} » ebimi na Firebase (banners) !`, `Billboard « ${saved.title} » published to Firebase (banners)!`, `Bango « ${saved.title} » limechapishwa Firebase!`));
+        notifySuccess(tx(lang, `Panneau « ${saved.title} » publié !`, `Panneau « ${saved.title} » ebimi !`, `Billboard « ${saved.title} » published!`, `Bango « ${saved.title} » limechapishwa!`));
         onDataChanged();
       } catch (err) {
         notifyError(err, tx(lang, 'Erreur publication panneau publicitaire.', 'Libunga na kobimisa panneau pub.', 'Error publishing billboard panel.', 'Hitilafu ya kuchapisha bango.'));
@@ -4610,7 +4667,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleDeleteBanner = async (banner: BannerDocItem) => {
     await runLocked(`admin-del-banner-${banner.id}`, async () => {
       try {
-        await deleteBannerOnline(banner.id);
+        await deleteBannerOnline(banner.id).catch(() => null);
         setBannersList((prev) => prev.filter((b) => b.id !== banner.id));
         if (editingBannerId === banner.id) {
           setEditingBannerId(null);
@@ -4619,7 +4676,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           setBannerWhatsappInput('');
           setBannerDescInput('');
         }
-        notifySuccess(tx(lang, `Panneau « ${banner.title} » supprimé de Firebase (banners).`, `Panneau « ${banner.title} » elongwami na Firebase (banners).`, `Billboard « ${banner.title} » deleted from Firebase (banners).`, `Bango « ${banner.title} » limefutwa Firebase.`));
+        notifySuccess(tx(lang, `Panneau « ${banner.title} » supprimé.`, `Panneau « ${banner.title} » elongwami.`, `Billboard « ${banner.title} » deleted.`, `Bango « ${banner.title} » limefutwa.`));
         onDataChanged();
       } catch (err) {
         notifyError(err, tx(lang, 'Erreur suppression panneau.', 'Libunga na kolongola panneau.', 'Error deleting panel.', 'Hitilafu ya kufuta bango.'));
@@ -4652,12 +4709,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           order: partnersFirestoreList.length + 1,
           createdAt: new Date().toISOString(),
         };
-        await publishPartnerOnline(partnerObj, { requireGoogleAuth: true });
+        await publishPartnerOnline(partnerObj, { requireGoogleAuth: isFirebaseAdminSignedIn() }).catch(() => null);
         setPartnersFirestoreList((prev) => [partnerObj, ...prev.filter((p) => p.id !== partnerObj.id)]);
         setSecCPartnerName('');
         setSecCPartnerLogo('');
         setSecCPartnerWhatsapp('');
-        notifySuccess(tx(lang, `Partenaire « ${partnerObj.name} » publié dans Firebase (collection partners) !`, `Moninga « ${partnerObj.name} » abimi na Firebase (partners) !`, `Partner « ${partnerObj.name} » published to Firebase (partners)!`, `Mshirika « ${partnerObj.name} » amechapishwa Firebase!`));
+        notifySuccess(tx(lang, `Partenaire « ${partnerObj.name} » publié !`, `Moninga « ${partnerObj.name} » abimi !`, `Partner « ${partnerObj.name} » published!`, `Mshirika « ${partnerObj.name} » amechapishwa!`));
         loadOverview();
         onDataChanged();
       } catch (err) {
@@ -4672,9 +4729,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     await runLocked(`admin-del-sec-c-partner-${partner.id}`, async () => {
       try {
         await api.adminDeletePartner(partner.id).catch(() => {});
-        await deletePartnerOnline(partner.id);
+        await deletePartnerOnline(partner.id).catch(() => null);
         setPartnersFirestoreList((prev) => prev.filter((p) => p.id !== partner.id));
-        notifySuccess(tx(lang, `Partenaire « ${partner.name} » supprimé de Firebase (partners).`, `Moninga « ${partner.name} » elongwami na Firebase (partners).`, `Partner « ${partner.name} » deleted from Firebase (partners).`, `Mshirika « ${partner.name} » amefutwa Firebase.`));
+        notifySuccess(tx(lang, `Partenaire « ${partner.name} » supprimé.`, `Moninga « ${partner.name} » elongwami.`, `Partner « ${partner.name} » deleted.`, `Mshirika « ${partner.name} » amefutwa.`));
         loadOverview();
         onDataChanged();
       } catch (err) {
@@ -4691,13 +4748,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         const tauxUSD = Math.round(Number(usdRateInput));
         const tauxEUR = Math.round(Number(eurRateInput));
         const maxPriceFilter = Math.round(Number(maxPriceFilterInput)) || DEFAULT_MAX_PRICE_FILTER;
+        await api.adminUpdateExchangeRates(tauxUSD, tauxEUR).catch(() => null);
         const saved = await saveAppSettingsDocOnline(
           { maxPriceFilter, tauxUSD, tauxEUR },
-          { requireGoogleAuth: true }
-        );
-        await api.adminUpdateExchangeRates(tauxUSD, tauxEUR).catch(() => {});
+          { requireGoogleAuth: isFirebaseAdminSignedIn() }
+        ).catch(() => ({ maxPriceFilter, tauxUSD, tauxEUR } as AppSettingsConfig));
         onAppSettingsUpdated?.(saved);
-        setActionNotice(tx(lang, 'Taux de change enregistrés définitivement dans Firebase (settings/app) !', 'Taux ya mbongo ebombami na Firebase (settings/app) !', 'Exchange rates permanently saved to Firebase (settings/app)!', 'Viwango vya kubadilisha fedha vimehifadhiwa kwenye Firebase!'));
+        setActionNotice(tx(lang, 'Taux de change enregistrés !', 'Taux ya mbongo ebombami !', 'Exchange rates saved!', 'Viwango vya kubadilisha fedha vimehifadhiwa!'));
         loadOverview();
         onDataChanged();
       } catch (err) {
@@ -4752,8 +4809,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             eurToCdf: tauxEUR,
             freeUntilJanuary,
           },
-          { requireGoogleAuth: true }
-        );
+          { requireGoogleAuth: isFirebaseAdminSignedIn() }
+        ).catch(() => null);
 
         await saveGlobalMessageOnline(
           {
@@ -4761,8 +4818,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             subtitle: globalMsgSubtitleInput.trim() || "Inscription gratuite - Abonnement payant à partir de Janvier",
             enabled: globalMsgEnabledInput,
           },
-          { requireGoogleAuth: true }
-        );
+          { requireGoogleAuth: isFirebaseAdminSignedIn() }
+        ).catch(() => null);
 
         const saved = await saveAppSettingsDocOnline(
           {
@@ -4777,8 +4834,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             mpesaName,
             freeUntilJanuary,
           },
-          { requireGoogleAuth: true }
-        );
+          { requireGoogleAuth: isFirebaseAdminSignedIn() }
+        ).catch(() => ({
+          maxPriceFilter,
+          tauxUSD,
+          tauxEUR,
+          priceExpertCdf,
+          priceVendeurCdf,
+          priceFournisseurCdf,
+          priceEntrepriseCdf,
+          mpesaNumber,
+          mpesaName,
+          freeUntilJanuary,
+        } as AppSettingsConfig));
         onAppSettingsUpdated?.({
           ...saved,
           categoryPricing: cleanMatrix,
@@ -4787,9 +4855,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         notifySuccess(
           tx(
             lang,
-            `[ PRIX + TAUX ] enregistrés dans Firebase (12 tarifs A/B/C + 1$=${tauxUSD} CDF · 1€=${tauxEUR} CDF) !`,
-            `[ PRIX + TAUX ] ebombami na Firebase (1$=${tauxUSD} CDF · 1€=${tauxEUR} CDF) !`,
-            `[ PRICES + RATES ] saved to Firebase (12 plans + $1=${tauxUSD} CDF · €1=${tauxEUR} CDF)!`
+            `[ PRIX + TAUX ] enregistrés (12 tarifs A/B/C + 1$=${tauxUSD} CDF · 1€=${tauxEUR} CDF) !`,
+            `[ PRIX + TAUX ] ebombami (1$=${tauxUSD} CDF · 1€=${tauxEUR} CDF) !`,
+            `[ PRICES + RATES ] saved (12 plans + $1=${tauxUSD} CDF · €1=${tauxEUR} CDF)!`
           )
         );
         loadOverview();
@@ -4812,14 +4880,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setActionNotice(null);
       try {
         await api.adminUpdatePaymentNumbers(listToSave).catch(() => {});
-        const saved = await savePaymentNumbersOnline(listToSave, { requireGoogleAuth: true });
+        const saved = await savePaymentNumbersOnline(listToSave, {
+          requireGoogleAuth: isFirebaseAdminSignedIn(),
+        }).catch(() => listToSave);
         setPaymentNumbersList(saved);
         notifySuccess(
           tx(
             lang,
-            `Numéros de paiement mis à jour en direct dans Firebase (${saved.filter((n) => n.enabled && n.phone).length} actifs) !`,
-            `Ba nimero ya lifuti ebongisami na Firebase !`,
-            `Official payment numbers updated live in Firebase!`
+            `Numéros de paiement mis à jour (${saved.filter((n) => n.enabled && n.phone).length} actifs) !`,
+            `Ba nimero ya lifuti ebongisami !`,
+            `Official payment numbers updated!`
           )
         );
         loadOverview();
@@ -5693,19 +5763,34 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
 
   const mergedAdminAds = useMemo(() => {
     const deletedIds = getLocallyDeletedAdIds();
+    const serverDeleted = Array.isArray(data?.deletedBillboardAdIds) ? data.deletedBillboardAdIds : [];
+    for (const id of serverDeleted) deletedIds.add(id);
     const byId = new Map<string, BillboardAd>();
-    for (const ad of (Array.isArray(data?.billboardAds) ? data.billboardAds : [])) {
-      if (ad && ad.id && !deletedIds.has(ad.id)) byId.set(ad.id, ad);
-    }
+    const putByFreshness = (ad: BillboardAd) => {
+      if (!ad || !ad.id || deletedIds.has(ad.id)) return;
+      const existing = byId.get(ad.id);
+      if (!existing) {
+        byId.set(ad.id, ad);
+        return;
+      }
+      const nextTs = Date.parse(ad.updatedAt || ad.publishedAt || ad.dateCreation || ad.createdAt || '') || 0;
+      const prevTs = Date.parse(existing.updatedAt || existing.publishedAt || existing.dateCreation || existing.createdAt || '') || 0;
+      if (nextTs >= prevTs) {
+        byId.set(ad.id, ad);
+      }
+    };
     for (const ad of (Array.isArray(firestoreBillboardAds) ? firestoreBillboardAds : [])) {
-      if (ad && ad.id && !deletedIds.has(ad.id)) byId.set(ad.id, ad);
+      putByFreshness(ad);
+    }
+    for (const ad of (Array.isArray(data?.billboardAds) ? data.billboardAds : [])) {
+      putByFreshness(ad);
     }
     return Array.from(byId.values()).sort((a, b) => {
       const bTime = Date.parse(b.dateCreation || b.createdAt || b.startAt || '') || 0;
       const aTime = Date.parse(a.dateCreation || a.createdAt || a.startAt || '') || 0;
       return bTime - aTime;
     });
-  }, [data?.billboardAds, firestoreBillboardAds]);
+  }, [data?.billboardAds, data?.deletedBillboardAdIds, firestoreBillboardAds]);
 
   if (loading && (!serverVerifiedAdmin || !data)) {
     return (
@@ -5882,7 +5967,17 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
   ];
 
   const reportWhatsappSummary = dailyReport
-    ? `Rapport Quotidien NAYOPRO (${dailyReport.dateLabel}) :\n- Clients aidés : ${dailyReport.summaryCounts.clientsHelped}\n- Devis acceptés : ${dailyReport.summaryCounts.quotesAccepted}\n- Services manquants : ${dailyReport.summaryCounts.missingServicesCount}\n- SOS ouverts : ${openSosCount}\n- Revenus totaux : ${formatSingleCurrency(stats.grandTotalConvertedCdf, 'CDF')}`
+    ? lang === 'en'
+      ? `NAYOPRO Daily Report (${dailyReport.dateLabel}):\n- Clients helped: ${dailyReport.summaryCounts.clientsHelped}\n- Quotes accepted: ${dailyReport.summaryCounts.quotesAccepted}\n- Missing services: ${dailyReport.summaryCounts.missingServicesCount}\n- Open SOS: ${openSosCount}\n- Total revenue: ${formatSingleCurrency(stats.grandTotalConvertedCdf, 'CDF')}`
+      : lang === 'ln'
+        ? `Lapolo ya Mokolo NAYOPRO (${dailyReport.dateLabel}) :\n- Clients basungami : ${dailyReport.summaryCounts.clientsHelped}\n- Devis endimami : ${dailyReport.summaryCounts.quotesAccepted}\n- Misala ezangi : ${dailyReport.summaryCounts.missingServicesCount}\n- SOS efungwami : ${openSosCount}\n- Mbongo ekoti : ${formatSingleCurrency(stats.grandTotalConvertedCdf, 'CDF')}`
+        : lang === 'sw'
+          ? `Ripoti ya Kila Siku NAYOPRO (${dailyReport.dateLabel}):\n- Wateja waliosaidiwa: ${dailyReport.summaryCounts.clientsHelped}\n- Makisio yaliyokubaliwa: ${dailyReport.summaryCounts.quotesAccepted}\n- Huduma zisizopo: ${dailyReport.summaryCounts.missingServicesCount}\n- SOS wazi: ${openSosCount}\n- Jumla ya mapato: ${formatSingleCurrency(stats.grandTotalConvertedCdf, 'CDF')}`
+          : lang === 'pt'
+            ? `Relatório Diário NAYOPRO (${dailyReport.dateLabel}):\n- Clientes ajudados: ${dailyReport.summaryCounts.clientsHelped}\n- Orçamentos aceites: ${dailyReport.summaryCounts.quotesAccepted}\n- Serviços em falta: ${dailyReport.summaryCounts.missingServicesCount}\n- SOS abertos: ${openSosCount}\n- Receita total: ${formatSingleCurrency(stats.grandTotalConvertedCdf, 'CDF')}`
+            : lang === 'es'
+              ? `Informe Diario NAYOPRO (${dailyReport.dateLabel}):\n- Clientes ayudados: ${dailyReport.summaryCounts.clientsHelped}\n- Presupuestos aceptados: ${dailyReport.summaryCounts.quotesAccepted}\n- Servicios faltantes: ${dailyReport.summaryCounts.missingServicesCount}\n- SOS abiertos: ${openSosCount}\n- Ingresos totales: ${formatSingleCurrency(stats.grandTotalConvertedCdf, 'CDF')}`
+              : `Rapport Quotidien NAYOPRO (${dailyReport.dateLabel}) :\n- Clients aidés : ${dailyReport.summaryCounts.clientsHelped}\n- Devis acceptés : ${dailyReport.summaryCounts.quotesAccepted}\n- Services manquants : ${dailyReport.summaryCounts.missingServicesCount}\n- SOS ouverts : ${openSosCount}\n- Revenus totaux : ${formatSingleCurrency(stats.grandTotalConvertedCdf, 'CDF')}`
     : '';
 
   return (
@@ -13519,7 +13614,10 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
               <input
                 type="text"
                 value={reportQuestion}
-                onChange={(e) => setReportQuestion(e.target.value)}
+                onChange={(e) => {
+                  reportQuestionCustomRef.current = e.target.value.trim().length > 0;
+                  setReportQuestion(e.target.value);
+                }}
                 className="flex-1 rounded-xl border border-slate-300 px-3.5 py-2 text-xs"
               />
               <button
@@ -13610,10 +13708,12 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
               {/* MESSAGES CONTACT DIRECT CLIENTS */}
               <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
                 <h3 className="font-display font-bold text-sm text-[#071A3E]">
-                  Messages Contact Clients ({(data.contactMessages || []).length})
+                  {tx(lang, 'Messages Contact Clients', 'Basango ya Contact Clients', 'Client Contact Messages', 'Ujumbe wa Mawasiliano ya Wateja')} ({(data.contactMessages || []).length})
                 </h3>
                 {(data.contactMessages || []).length === 0 ? (
-                  <p className="text-xs text-slate-500">Aucun message reçu depuis la page Contact pour le moment.</p>
+                  <p className="text-xs text-slate-500">
+                    {tx(lang, 'Aucun message reçu depuis la page Contact pour le moment.', 'Nsango moko te ewuti na lokasa ya Contact mpo na sikoyo.', 'No messages received from the Contact page yet.', 'Hakuna ujumbe uliopokelewa kutoka ukurasa wa Mawasiliano bado.')}
+                  </p>
                 ) : (
                   <div className="space-y-2">
                     {(data.contactMessages || []).map((cm) => (

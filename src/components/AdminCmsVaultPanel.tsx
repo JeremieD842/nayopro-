@@ -188,9 +188,8 @@ export const AdminCmsVaultPanel: React.FC<AdminCmsVaultPanelProps> = ({ initialT
       },
       (err) => {
         setCmsLoading(false);
-        setStatusError(
-          `Lecture CMS Firestore impossible pour l'instant : ${err instanceof Error ? err.message : String(err)}`
-        );
+        console.warn('CMS Firestore read notice:', err);
+        setStatusError("Lecture du CMS en direct temporairement indisponible. Réessayez dans un instant.");
       }
     );
 
@@ -201,9 +200,8 @@ export const AdminCmsVaultPanel: React.FC<AdminCmsVaultPanelProps> = ({ initialT
       },
       (err) => {
         setVaultLoading(false);
-        setStatusError(
-          `Lecture Coffre Privé impossible pour l'instant : ${err instanceof Error ? err.message : String(err)}`
-        );
+        console.warn('Private vault Firestore read notice:', err);
+        setStatusError("Lecture du Coffre Privé temporairement indisponible. Réessayez dans un instant.");
       }
     );
 
@@ -226,9 +224,9 @@ export const AdminCmsVaultPanel: React.FC<AdminCmsVaultPanelProps> = ({ initialT
       ]);
       setCmsItems(cms);
       setVaultItems(vault);
-      setStatusNotice(`Session Firebase Admin vérifiée (${ADMIN_FOUNDER_EMAIL}).`);
-    } catch (err) {
-      setStatusError(err instanceof Error ? err.message : 'Connexion Google Firebase Admin annulée ou refusée.');
+      setStatusNotice(`Session Administrateur vérifiée (${ADMIN_FOUNDER_EMAIL}).`);
+    } catch {
+      setStatusError('Vérification Google annulée ou momentanément indisponible.');
     } finally {
       setAuthBusy(false);
     }
@@ -243,9 +241,9 @@ export const AdminCmsVaultPanel: React.FC<AdminCmsVaultPanelProps> = ({ initialT
       const [cms, vault] = await Promise.all([fetchAdminCmsContents(), fetchAdminPrivateVault()]);
       setCmsItems(cms);
       setVaultItems(vault);
-      setStatusNotice('Données CMS Public & Coffre Privé actualisées depuis Firestore.');
-    } catch (err) {
-      setStatusError(err instanceof Error ? err.message : String(err));
+      setStatusNotice('Données CMS Public & Coffre Privé actualisées.');
+    } catch {
+      setStatusError('Actualisation impossible pour le moment. Vérifiez votre connexion.');
     } finally {
       setCmsLoading(false);
       setVaultLoading(false);

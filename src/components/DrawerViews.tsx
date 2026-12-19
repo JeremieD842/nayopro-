@@ -25,24 +25,21 @@ import {
 import { BRAND_INFO } from '../data/kinshasaData.ts';
 import { buildWhatsAppLink } from '../lib/api.ts';
 import { CurrencySelector } from '../lib/currency.tsx';
-import { tx, useLanguage } from '../lib/i18n.tsx';
+import { SITE_LANGUAGES, tx, useLanguage } from '../lib/i18n.tsx';
 import { usePWAInstall } from '../lib/usePWAInstall.ts';
-import type { AppLanguage, SiteSettings, UserAccount } from '../types.ts';
+import type { SiteSettings, UserAccount } from '../types.ts';
 import { MonetizationTiersStrip, PaymentMethodsPanel } from './PaymentMethodsPanel.tsx';
-
-const LANG_OPTIONS: Array<{ code: AppLanguage; label: string }> = [
-  { code: 'fr', label: 'FRANÇAIS' },
-  { code: 'ln', label: 'LINGALA' },
-  { code: 'en', label: 'ENGLISH' },
-];
 
 export const SettingsDrawerView: React.FC<{
   onBackHome: () => void;
   onOpenConditions: () => void;
   onOpenPrivacy: () => void;
 }> = ({ onBackHome, onOpenConditions, onOpenPrivacy }) => {
-  const { lang, setLang, lightMode, setLightMode, darkMode, setDarkMode, t } = useLanguage();
+  const { lang, setLang, enabledLanguages, lightMode, setLightMode, darkMode, setDarkMode, t } = useLanguage();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const availableLanguages = SITE_LANGUAGES.filter(
+    (item) => !enabledLanguages || enabledLanguages.length === 0 || enabledLanguages.includes(item.code)
+  );
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-6 space-y-5">
@@ -69,8 +66,8 @@ export const SettingsDrawerView: React.FC<{
           <h2 className="font-display font-bold text-sm text-[#071A3E] dark:text-white mb-2">
             {t.drawerLanguage}
           </h2>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {LANG_OPTIONS.map((item) => (
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {availableLanguages.map((item) => (
               <button
                 key={item.code}
                 type="button"
@@ -81,7 +78,7 @@ export const SettingsDrawerView: React.FC<{
                     : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
                 }`}
               >
-                {item.label}
+                {item.label.toUpperCase()}
               </button>
             ))}
           </div>

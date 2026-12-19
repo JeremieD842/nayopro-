@@ -75,8 +75,21 @@ import {
   handleFirestoreError,
   isFirebaseAdminSignedIn,
   OperationType,
+  subscribeFirebaseAdminAuth,
   waitForFirebaseAuthReady,
 } from './firebase.ts';
+
+function hasAdminWriteSession(): boolean {
+  return Boolean(isFirebaseAdminSignedIn() || getAuthToken());
+}
+
+async function ensureAdminFirestoreOrServerSession(): Promise<boolean> {
+  await waitForFirebaseAuthReady();
+  if (isFirebaseAdminSignedIn()) return true;
+  if (getAuthToken()) return false;
+  await ensureAdminFirebaseSession();
+  return isFirebaseAdminSignedIn();
+}
 import {
   ClassifiedUploadError,
   classifyStorageUploadError,
@@ -461,18 +474,10 @@ export interface UploadBillboardMediaOptions {
 
 export async function verifyAdminUploadAuth(): Promise<void> {
   await waitForFirebaseAuthReady();
-  if (!getAuthToken() && !isFirebaseAdminSignedIn()) {
+  if (!hasAdminWriteSession()) {
     throw new ClassifiedUploadError({
       category: 'AUTH',
       message: 'Session Administrateur requise avant de lancer un envoi média.',
-      isRetriable: false,
-      shouldFallbackToStarter: false,
-    });
-  }
-  if (!isFirebaseAdminSignedIn()) {
-    throw new ClassifiedUploadError({
-      category: 'AUTH',
-      message: `Connectez votre compte Google Admin (${ADMIN_FOUNDER_EMAIL}) pour envoyer la vidéo.`,
       isRetriable: false,
       shouldFallbackToStarter: false,
     });
@@ -923,9 +928,9 @@ export async function publishBillboardAdOnline(
   const resolvedAudioUrl = isUsableMediaUrl(ad.audioUrl) || '';
   const resolvedSonType: AdSoundType = ad.sonType || (resolvedAudioUrl ? 'musique' : 'vide');
   const resolvedLien = normalizeClientLink(ad.lien);
-  const resolvedHasExpiration = false;
+  const resolvedHasExpiration = Boolean(ad.aExpiration);
   const resolvedDatePub = (ad.datePublication || publishedAtIso).slice(0, 60);
-  const resolvedDateExp = '';
+  const resolvedDateExp = resolvedHasExpiration && ad.dateExpiration ? String(ad.dateExpiration).slice(0, 60) : '';
 
   if (storedMediaItems.length === 0) {
     storedMediaItems.push({
@@ -1036,15 +1041,13 @@ export async function publishBillboardAdOnline(
     panneauPayload.clics_whatsapp = typeof ad.clics_whatsapp === 'number' ? ad.clics_whatsapp : (ad.actions_whatsapp || 0);
   }
 
-  if (canUseAdminUpdate || options.requireGoogleAuth !== false) {
-    if (canUseAdminUpdate) {
-      await upsertDocWithServerTimestamps(COLLECTIONS.panneau, safeAdId, panneauPayload);
-      await markCatalogSynced({ adsSynced: true }).catch(() => {});
-    } else {
-      await createPublicDocWithServerTimestamps(COLLECTIONS.panneau, safeAdId, panneauPayload);
-    }
-  } else {
+  if (canUseAdminUpdate) {
+    await upsertDocWithServerTimestamps(COLLECTIONS.panneau, safeAdId, panneauPayload);
+    await markCatalogSynced({ adsSynced: true }).catch(() => {});
+  } else if (options.requireGoogleAuth !== false && !getAuthToken()) {
     await createPublicDocWithServerTimestamps(COLLECTIONS.panneau, safeAdId, panneauPayload);
+  } else if (!getAuthToken()) {
+    await createPublicDocWithServerTimestamps(COLLECTIONS.panneau, safeAdId, panneauPayload).catch(() => {});
   }
 
   return {
@@ -1319,6 +1322,12 @@ export async function updateBillboardAdOnline(
     updatedAt: serverTimestamp(),
   });
 
+  if (!isFirebaseAdminSignedIn()) {
+    if (getAuthToken()) {
+      return await hydrateBillboardAdFromDoc({ ...raw, ...updateFields }, exactId);
+    }
+  }
+
   try {
     if (pubSnap && pubSnap.exists()) {
       await updateDoc(pubRef, updateFields);
@@ -1336,7 +1345,9 @@ export async function updateBillboardAdOnline(
       await updateDoc(campagneLegacyRef, updateFields).catch(() => {});
     }
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `${COLLECTIONS.publicites}/${exactId}`);
+    if (!getAuthToken()) {
+      handleFirestoreError(err, OperationType.WRITE, `${COLLECTIONS.publicites}/${exactId}`);
+    }
   }
 
   // Supprimer l'ancienne vidéo du stockage si elle a été remplacée ou retirée
@@ -1393,15 +1404,36 @@ export async function extendBillboardAdDurationOnline(
     return res.ad;
   }
 
-  await updateDoc(pubRef, {
-    aExpiration: true,
-    dureeNombre: safeNombre,
-    dureeUnite: unite,
-    dateExpiration: nextExpirationIso,
-    status: 'ACTIVE',
-    statut: 'actif',
-    updatedAt: serverTimestamp(),
-  });
+  if (!isFirebaseAdminSignedIn() && getAuthToken()) {
+    return await hydrateBillboardAdFromDoc(
+      {
+        ...((existingSnap.data() || {}) as Record<string, unknown>),
+        aExpiration: true,
+        dureeNombre: safeNombre,
+        dureeUnite: unite,
+        dateExpiration: nextExpirationIso,
+        status: 'ACTIVE',
+        statut: 'actif',
+      },
+      exactId
+    );
+  }
+
+  try {
+    await updateDoc(pubRef, {
+      aExpiration: true,
+      dureeNombre: safeNombre,
+      dureeUnite: unite,
+      dateExpiration: nextExpirationIso,
+      status: 'ACTIVE',
+      statut: 'actif',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    if (!getAuthToken()) {
+      handleFirestoreError(err, OperationType.UPDATE, `${COLLECTIONS.publicites}/${exactId}`);
+    }
+  }
   await markCatalogSynced({ adsSynced: true }).catch(() => {});
   const updatedSnap = await getDoc(pubRef).catch(() => null);
   if (updatedSnap && updatedSnap.exists()) {
@@ -1521,69 +1553,8 @@ async function deleteStorageObjectsByUrls(urls: string[]): Promise<void> {
   );
 }
 
-export async function deleteBillboardAdOnline(adId: string): Promise<void> {
-  await waitForFirebaseAuthReady();
-  const currentUser = firebaseAuth.currentUser;
-  const exactId = (adId || '').trim();
-  const safeAdId = exactId && !exactId.includes('/') ? exactId : toValidId(adId, 'ad');
-  const targetCollections = [
-    'publicites',
-    'panneau_publicitaire',
-    'campagnes_publicitaires',
-    'banners',
-  ] as const;
-
-  const docsToInspect = await Promise.all(
-    targetCollections.map(async (colName) => {
-      const refDoc = doc(firestoreDb, colName, safeAdId);
-      const snap = await getDoc(refDoc).catch(() => null);
-      return { colName, refDoc, snap };
-    })
-  );
-
-  const existingEntries = docsToInspect.filter((entry) => entry.snap && entry.snap.exists());
-
-  if (!currentUser || !isFirebaseAdminSignedIn(currentUser)) {
-    if (existingEntries.length === 0 && getAuthToken()) {
-      return;
-    }
-    throw new Error(
-      `Action impossible : connectez votre compte Google Admin (${ADMIN_FOUNDER_EMAIL}) pour supprimer définitivement en ligne.`
-    );
-  }
-
-  const storageUrlsToCleanup = new Set<string>();
-  for (const entry of existingEntries) {
-    const urls = collectStorageUrlsFromAdDoc(entry.snap?.data() as Record<string, unknown>);
-    urls.forEach((u) => storageUrlsToCleanup.add(u));
-  }
-
-  for (const colName of targetCollections) {
-    const refDoc = doc(firestoreDb, colName, safeAdId);
-    try {
-      await deleteDoc(refDoc);
-    } catch (err) {
-      const code = (err as { code?: string })?.code || '';
-      if (code === 'not-found') continue;
-      handleFirestoreError(err, OperationType.DELETE, `${colName}/${safeAdId}`);
-    }
-  }
-
-  for (const colName of targetCollections) {
-    const verifySnap = await getDoc(doc(firestoreDb, colName, safeAdId)).catch(() => null);
-    if (verifySnap && verifySnap.exists()) {
-      throw new Error("Suppression impossible : cette publicité est encore présente en ligne.");
-    }
-  }
-
-  await deleteStorageObjectsByUrls(Array.from(storageUrlsToCleanup)).catch(() => {});
-  await deleteAdChunksForCampaign(safeAdId).catch(() => {});
-  await markCatalogSynced({ adsSynced: true }).catch(() => {});
-  markAdIdLocallyDeleted(exactId);
-  if (safeAdId !== exactId) markAdIdLocallyDeleted(safeAdId);
-}
-
 const DELETED_ADS_STORAGE_KEY = 'nayopro_deleted_ad_ids';
+const PENDING_FS_AD_DELETES_KEY = 'nayopro_pending_fs_ad_deletes';
 
 export function getLocallyDeletedAdIds(): Set<string> {
   if (typeof window === 'undefined') return new Set();
@@ -1602,10 +1573,142 @@ export function markAdIdLocallyDeleted(adId: string): void {
   try {
     const existing = getLocallyDeletedAdIds();
     existing.add(adId);
-    window.localStorage.setItem(DELETED_ADS_STORAGE_KEY, JSON.stringify(Array.from(existing).slice(-200)));
+    window.localStorage.setItem(DELETED_ADS_STORAGE_KEY, JSON.stringify(Array.from(existing).slice(-400)));
   } catch {
     // ignore storage quota error
   }
+}
+
+export function syncServerDeletedAdIds(ids?: string[]): void {
+  if (typeof window === 'undefined' || !Array.isArray(ids) || ids.length === 0) return;
+  try {
+    const existing = getLocallyDeletedAdIds();
+    for (const id of ids) {
+      if (typeof id === 'string' && id.trim()) {
+        existing.add(id.trim());
+      }
+    }
+    window.localStorage.setItem(DELETED_ADS_STORAGE_KEY, JSON.stringify(Array.from(existing).slice(-400)));
+  } catch {
+    // ignore storage quota error
+  }
+}
+
+function getPendingFirestoreAdDeletes(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(PENDING_FS_AD_DELETES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string' && v.trim().length > 0) : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePendingFirestoreAdDeletes(ids: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(PENDING_FS_AD_DELETES_KEY, JSON.stringify(Array.from(new Set(ids)).slice(-200)));
+  } catch {
+    // ignore storage quota error
+  }
+}
+
+function queuePendingFirestoreAdDelete(adId: string): void {
+  const clean = (adId || '').trim();
+  if (!clean) return;
+  const current = getPendingFirestoreAdDeletes();
+  if (!current.includes(clean)) {
+    savePendingFirestoreAdDeletes([...current, clean]);
+  }
+}
+
+async function performFirestoreAdCleanup(adId: string): Promise<void> {
+  const exactId = (adId || '').trim();
+  if (!exactId) return;
+  const safeAdId = !exactId.includes('/') ? exactId : toValidId(adId, 'ad');
+  const targetCollections = [
+    'publicites',
+    'panneau_publicitaire',
+    'campagnes_publicitaires',
+    'banners',
+  ] as const;
+
+  const docsToInspect = await Promise.all(
+    targetCollections.map(async (colName) => {
+      const refDoc = doc(firestoreDb, colName, safeAdId);
+      const snap = await getDoc(refDoc).catch(() => null);
+      return { colName, refDoc, snap };
+    })
+  );
+
+  const existingEntries = docsToInspect.filter((entry) => entry.snap && entry.snap.exists());
+  const storageUrlsToCleanup = new Set<string>();
+  for (const entry of existingEntries) {
+    const urls = collectStorageUrlsFromAdDoc(entry.snap?.data() as Record<string, unknown>);
+    urls.forEach((u) => storageUrlsToCleanup.add(u));
+  }
+
+  for (const colName of targetCollections) {
+    const refDoc = doc(firestoreDb, colName, safeAdId);
+    try {
+      await deleteDoc(refDoc);
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'not-found') continue;
+      handleFirestoreError(err, OperationType.DELETE, `${colName}/${safeAdId}`);
+    }
+  }
+
+  await deleteStorageObjectsByUrls(Array.from(storageUrlsToCleanup)).catch(() => {});
+  await deleteAdChunksForCampaign(safeAdId).catch(() => {});
+  await markCatalogSynced({ adsSynced: true }).catch(() => {});
+}
+
+export async function flushPendingFirestoreAdDeletes(): Promise<void> {
+  if (!isFirebaseAdminSignedIn()) return;
+  const pending = getPendingFirestoreAdDeletes();
+  if (pending.length === 0) return;
+  const remaining: string[] = [];
+  for (const id of pending) {
+    try {
+      await performFirestoreAdCleanup(id);
+    } catch {
+      remaining.push(id);
+    }
+  }
+  savePendingFirestoreAdDeletes(remaining);
+}
+
+if (typeof window !== 'undefined') {
+  subscribeFirebaseAdminAuth((_user, isAdmin) => {
+    if (isAdmin) {
+      void flushPendingFirestoreAdDeletes().catch(() => {});
+    }
+  });
+}
+
+export async function deleteBillboardAdOnline(adId: string): Promise<void> {
+  await waitForFirebaseAuthReady();
+  const currentUser = firebaseAuth.currentUser;
+  const exactId = (adId || '').trim();
+  const safeAdId = exactId && !exactId.includes('/') ? exactId : toValidId(adId, 'ad');
+  if (exactId) markAdIdLocallyDeleted(exactId);
+  if (safeAdId && safeAdId !== exactId) markAdIdLocallyDeleted(safeAdId);
+
+  if (!currentUser || !isFirebaseAdminSignedIn(currentUser)) {
+    if (getAuthToken()) {
+      queuePendingFirestoreAdDelete(exactId || safeAdId);
+      return;
+    }
+    throw new Error('Session Administrateur requise pour supprimer cette publicité.');
+  }
+
+  await performFirestoreAdCleanup(exactId || safeAdId);
+  savePendingFirestoreAdDeletes(
+    getPendingFirestoreAdDeletes().filter((id) => id !== exactId && id !== safeAdId)
+  );
 }
 
 async function hydrateBillboardAdFromDoc(raw: Record<string, unknown>, id: string): Promise<BillboardAd> {
@@ -1769,11 +1872,11 @@ async function hydrateBillboardAdFromDoc(raw: Record<string, unknown>, id: strin
   const resolvedSonType = (String(raw.sonType || '') as AdSoundType) || (resolvedAudioUrl ? 'musique' : 'vide');
   const resolvedSonPretLabel = String(raw.sonPretLabel || '') as AdPresetSoundName | '';
   const resolvedLien = normalizeClientLink(raw.lien);
-  const resolvedHasExpiration = false;
+  const resolvedHasExpiration = Boolean(raw.aExpiration);
   const resolvedDureeNombre = typeof raw.dureeNombre === 'number' && raw.dureeNombre > 0 ? raw.dureeNombre : 7;
   const resolvedDureeUnite = (String(raw.dureeUnite || 'Jours') as AdDurationUnit) || 'Jours';
   const resolvedDatePublication = raw.datePublication ? String(raw.datePublication) : resolvedDate;
-  const resolvedDateExpiration = '';
+  const resolvedDateExpiration = resolvedHasExpiration && raw.dateExpiration ? String(raw.dateExpiration) : '';
 
   const resolvedViews = Math.max(Number(raw.vues || 0), Number(raw.vues_totales || 0)) || 0;
   const resolvedClickClicks = Math.max(Number(raw.actions_click || 0), Number(raw.clics_voir || 0)) || 0;
@@ -1843,6 +1946,7 @@ async function hydrateBillboardAdFromDoc(raw: Record<string, unknown>, id: strin
     clics_voir: resolvedClickClicks,
     actions_whatsapp: resolvedWhatsappClicks,
     clics_whatsapp: resolvedWhatsappClicks,
+    updatedAt: timestampToIso(raw.updatedAt) || timestampToIso(raw.createdAt),
     createdAt: timestampToIso(raw.createdAt),
   };
 }
@@ -2053,7 +2157,22 @@ export async function publishBannerOnline(
   options: { requireGoogleAuth?: boolean } = {}
 ): Promise<BannerDocItem> {
   if (options.requireGoogleAuth !== false) {
-    await ensureAdminFirebaseSession();
+    const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+    if (!hasFsAdmin) {
+      const safeId = toValidId(banner.id || `banner_${Date.now()}`, 'banner');
+      const nowIso = new Date().toISOString();
+      return {
+        id: safeId,
+        title: banner.title.trim().slice(0, 160),
+        photoUrl: banner.photoUrl.trim(),
+        whatsappLink: banner.whatsappLink?.trim() ? banner.whatsappLink.trim().slice(0, 300) : undefined,
+        description: banner.description?.trim() ? banner.description.trim().slice(0, 600) : undefined,
+        order: typeof banner.order === 'number' && Number.isFinite(banner.order) ? banner.order : 1,
+        active: banner.active !== false,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+    }
   }
   const title = banner.title.trim().slice(0, 160);
   if (!title) {
@@ -2093,7 +2212,8 @@ export async function publishBannerOnline(
 }
 
 export async function deleteBannerOnline(bannerId: string): Promise<void> {
-  await ensureAdminFirebaseSession();
+  const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+  if (!hasFsAdmin) return;
   const safeId = toValidId(bannerId, 'banner');
   try {
     await deleteDoc(doc(firestoreDb, COLLECTIONS.banners, safeId));
@@ -2143,7 +2263,8 @@ export async function publishPartnerOnline(
   options: { requireGoogleAuth?: boolean } = {}
 ): Promise<void> {
   if (options.requireGoogleAuth !== false) {
-    await ensureAdminFirebaseSession();
+    const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+    if (!hasFsAdmin) return;
   }
   const safeId = toValidId(partner.id, 'partner');
   const safeLogo = await shrinkImageDataUrlIfNeeded(partner.logoDataUrl, 450_000);
@@ -2171,17 +2292,22 @@ export async function publishPartnerOnline(
 }
 
 export async function deletePartnerOnline(partnerId: string): Promise<void> {
-  await ensureAdminFirebaseSession();
+  const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+  if (!hasFsAdmin) return;
   const safeId = toValidId(partnerId, 'partner');
   try {
     await Promise.all([
       deleteDoc(doc(firestoreDb, COLLECTIONS.partners, safeId)).catch(() => {}),
-      deleteDoc(doc(firestoreDb, COLLECTIONS.partenaires, safeId)).catch(() => {}),
+      deleteDoc(doc(firestoreDb, COLLECTIONS.partenaires, safeAdIdSafe(safeId))).catch(() => {}),
     ]);
     await markCatalogSynced({ partnersSynced: true });
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `${COLLECTIONS.partners}/${safeId}`);
   }
+}
+
+function safeAdIdSafe(v: string): string {
+  return v;
 }
 
 function partnerFromDoc(raw: Record<string, unknown>, id: string): PartnerItem {
@@ -2278,7 +2404,8 @@ export async function publishProviderAndSubscriberOnline(
   options: { requireGoogleAuth?: boolean; isPublicSignup?: boolean } = {}
 ): Promise<void> {
   if (options.requireGoogleAuth !== false && !options.isPublicSignup) {
-    await ensureAdminFirebaseSession();
+    const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+    if (!hasFsAdmin) return;
   }
   const safeId = toValidId(provider.id, 'prov');
   const safeAvatar = await shrinkImageDataUrlIfNeeded(provider.avatarDataUrl, 400_000);
@@ -2383,9 +2510,8 @@ export async function publishProviderAndSubscriberOnline(
 }
 
 export async function deleteProviderOnline(providerId: string): Promise<void> {
-  if (!isFirebaseAdminSignedIn()) {
-    await ensureAdminFirebaseSession();
-  }
+  const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+  if (!hasFsAdmin) return;
   const exactId = (providerId || '').trim();
   const safeId = exactId && !exactId.includes('/') ? exactId : toValidId(providerId, 'prov');
   try {
@@ -2636,7 +2762,8 @@ export async function publishMaterialOnline(
   options: { requireGoogleAuth?: boolean; isPublicSellerPost?: boolean } = {}
 ): Promise<void> {
   if (options.requireGoogleAuth !== false && !options.isPublicSellerPost) {
-    await ensureAdminFirebaseSession();
+    const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+    if (!hasFsAdmin) return;
   }
   const safeId = toValidId(material.id, 'mat');
   const safePhoto = await shrinkImageDataUrlIfNeeded(material.photoDataUrl || material.photoUrl, 440_000);
@@ -2759,9 +2886,8 @@ export function subscribeAllProduitsMarcheOnline(
 }
 
 export async function deleteMaterialOnline(materialId: string): Promise<void> {
-  if (!isFirebaseAdminSignedIn()) {
-    await ensureAdminFirebaseSession();
-  }
+  const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+  if (!hasFsAdmin) return;
   const exactId = (materialId || '').trim();
   const safeId = exactId && !exactId.includes('/') ? exactId : toValidId(materialId, 'mat');
   try {
@@ -2864,9 +2990,8 @@ export function subscribeCvsPaginated(
 }
 
 export async function deleteCvOnline(cvId: string): Promise<void> {
-  if (!isFirebaseAdminSignedIn()) {
-    await ensureAdminFirebaseSession();
-  }
+  const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+  if (!hasFsAdmin) return;
   const exactId = (cvId || '').trim();
   const safeId = exactId && !exactId.includes('/') ? exactId : toValidId(cvId, 'cv');
   try {
@@ -3166,7 +3291,8 @@ export async function saveDemandeOnline(demande: {
 }
 
 export async function fetchAdminDemandesOnline(): Promise<FirestoreDemandeRecord[]> {
-  await ensureAdminFirebaseSession();
+  const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+  if (!hasFsAdmin) return [];
   const path = COLLECTIONS.demandes;
   try {
     const q = query(collection(firestoreDb, path));
@@ -3212,7 +3338,8 @@ export async function updateDemandeStatusOnline(
   demandeId: string,
   status: FirestoreDemandeRecord['status']
 ): Promise<void> {
-  await ensureAdminFirebaseSession();
+  const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+  if (!hasFsAdmin) return;
   const safeId = toValidId(demandeId, 'dem');
   const docRef = doc(firestoreDb, COLLECTIONS.demandes, safeId);
   try {
@@ -3268,7 +3395,8 @@ export async function updateAlerteSosStatusOnline(
   alerteId: string,
   status: 'NOUVEAU' | 'PRIS EN CHARGE' | 'RÉSOLU'
 ): Promise<void> {
-  await ensureAdminFirebaseSession();
+  const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+  if (!hasFsAdmin) return;
   const safeId = toValidId(alerteId, 'sos');
   const docRef = doc(firestoreDb, COLLECTIONS.alertesSos, safeId);
   try {
@@ -3295,7 +3423,8 @@ export async function fetchAdminSosAlertsOnline(): Promise<Array<{
   status: 'NOUVEAU' | 'PRIS EN CHARGE' | 'RÉSOLU';
   createdAt: string;
 }>> {
-  await ensureAdminFirebaseSession();
+  const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+  if (!hasFsAdmin) return [];
   const path = COLLECTIONS.alertesSos;
   try {
     const snap = await getDocs(collection(firestoreDb, path));
@@ -3326,7 +3455,8 @@ export async function fetchAdminSosAlertsOnline(): Promise<Array<{
 }
 
 export async function fetchAdminCandidatsOnline(): Promise<JobApplication[]> {
-  await ensureAdminFirebaseSession();
+  const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+  if (!hasFsAdmin) return [];
   const path = COLLECTIONS.candidats;
   try {
     const snap = await getDocs(collection(firestoreDb, path));
@@ -3365,7 +3495,8 @@ export async function fetchAdminCandidatsOnline(): Promise<JobApplication[]> {
 }
 
 export async function deleteFirestoreDocAdmin(collectionName: string, docId: string): Promise<void> {
-  await ensureAdminFirebaseSession();
+  const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+  if (!hasFsAdmin) return;
   const safeId = toValidId(docId, collectionName);
   try {
     await deleteDoc(doc(firestoreDb, collectionName, safeId));
@@ -3559,7 +3690,8 @@ export async function saveExchangeRatesOnline(
   options: { requireGoogleAuth?: boolean } = {}
 ): Promise<void> {
   if (options.requireGoogleAuth !== false) {
-    await ensureAdminFirebaseSession();
+    const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+    if (!hasFsAdmin) return;
   }
   const usd = Number(rates.usdToCdf);
   const eur = Number(rates.eurToCdf);
@@ -3651,7 +3783,31 @@ export async function saveAppSettingsDocOnline(
   options: { requireGoogleAuth?: boolean } = {}
 ): Promise<AppSettingsConfig> {
   if (options.requireGoogleAuth !== false) {
-    await ensureAdminFirebaseSession();
+    const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+    if (!hasFsAdmin) {
+      const existingFallback = await fetchAppSettingsDocOnline().catch(() => null);
+      return {
+        maxPriceFilter: Math.round(Number(config.maxPriceFilter ?? existingFallback?.maxPriceFilter ?? 15000)),
+        tauxUSD: Math.round(Number(config.tauxUSD ?? existingFallback?.tauxUSD ?? 2300)),
+        tauxEUR: Math.round(Number(config.tauxEUR ?? existingFallback?.tauxEUR ?? 2650)),
+        priceExpertCdf: Math.round(Number(config.priceExpertCdf ?? existingFallback?.priceExpertCdf ?? 10000)),
+        priceVendeurCdf: Math.round(Number(config.priceVendeurCdf ?? existingFallback?.priceVendeurCdf ?? 10000)),
+        priceFournisseurCdf: Math.round(Number(config.priceFournisseurCdf ?? existingFallback?.priceFournisseurCdf ?? 15000)),
+        priceEntrepriseCdf: Math.round(Number(config.priceEntrepriseCdf ?? existingFallback?.priceEntrepriseCdf ?? 25000)),
+        mpesaNumber: (config.mpesaNumber ?? existingFallback?.mpesaNumber ?? '+243 821 338 794').trim(),
+        mpesaName: (config.mpesaName ?? existingFallback?.mpesaName ?? 'NAYOPRO / Direction').trim(),
+        freeUntilJanuary: config.freeUntilJanuary ?? existingFallback?.freeUntilJanuary ?? true,
+        priorityPhotoUrl: config.priorityPhotoUrl ?? existingFallback?.priorityPhotoUrl,
+        priorityTitle: config.priorityTitle ?? existingFallback?.priorityTitle,
+        priorityLink: config.priorityLink ?? existingFallback?.priorityLink,
+        defaultLanguage: normalizeSiteLanguage(config.defaultLanguage ?? existingFallback?.defaultLanguage ?? 'fr'),
+        enabledLanguages: normalizeEnabledLanguages(
+          config.enabledLanguages ?? existingFallback?.enabledLanguages ?? ['fr', 'ln', 'en'],
+          normalizeSiteLanguage(config.defaultLanguage ?? existingFallback?.defaultLanguage ?? 'fr')
+        ),
+        updatedAt: new Date().toISOString(),
+      };
+    }
   }
   const existing = await fetchAppSettingsDocOnline();
 
@@ -3814,7 +3970,8 @@ export async function saveSiteSettingsOnline(
   options: { requireGoogleAuth?: boolean } = {}
 ): Promise<void> {
   if (options.requireGoogleAuth !== false) {
-    await ensureAdminFirebaseSession();
+    const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+    if (!hasFsAdmin) return;
   }
   const safeLogo = await shrinkImageDataUrlIfNeeded(settings.logoDataUrl, 240_000);
   const safeStamp = await shrinkImageDataUrlIfNeeded(settings.invoiceStampDataUrl, 200_000);
@@ -3964,7 +4121,15 @@ export async function saveRuntimeConfigOnline(
   options: { requireGoogleAuth?: boolean } = {}
 ): Promise<RuntimeVersionConfig> {
   if (options.requireGoogleAuth !== false) {
-    await ensureAdminFirebaseSession();
+    const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+    if (!hasFsAdmin) {
+      return {
+        id: 'config',
+        version_site: (cfg.version_site || APP_SITE_VERSION).trim().slice(0, 80) || APP_SITE_VERSION,
+        temps_veille_secondes: DEFAULT_VEILLE_SECONDS,
+        updatedAt: new Date().toISOString(),
+      };
+    }
   }
   const versionSite = (cfg.version_site || APP_SITE_VERSION).trim().slice(0, 80) || APP_SITE_VERSION;
   const rawSec = Number(cfg.temps_veille_secondes ?? DEFAULT_VEILLE_SECONDS);
@@ -4025,7 +4190,8 @@ export async function saveDepartmentsOnline(
   options: { requireGoogleAuth?: boolean } = {}
 ): Promise<void> {
   if (options.requireGoogleAuth !== false) {
-    await ensureAdminFirebaseSession();
+    const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+    if (!hasFsAdmin) return;
   }
   const refDoc = doc(firestoreDb, COLLECTIONS.parametres, 'departments');
   const serialized = departments.slice(0, 120).map((d) =>
@@ -4233,8 +4399,9 @@ export async function saveBroadcastMessageOnline(
   message: string,
   senderName = 'Adem NAYOPRO (Fondateur)'
 ): Promise<string> {
-  await ensureAdminFirebaseSession();
+  const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
   const broadcastId = `bc_${Date.now()}`;
+  if (!hasFsAdmin) return broadcastId;
   await createPublicDocWithServerTimestamps(COLLECTIONS.broadcasts, broadcastId, {
     id: broadcastId,
     message: message.slice(0, 1500),
@@ -4430,7 +4597,16 @@ export async function savePricingRatesOnline(
   options: { requireGoogleAuth?: boolean } = {}
 ): Promise<PricingRatesParamRecord> {
   if (options.requireGoogleAuth !== false) {
-    await ensureAdminFirebaseSession();
+    const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+    if (!hasFsAdmin) {
+      return {
+        categoryPricing: sanitizeCategoryPricing(payload.categoryPricing),
+        usdToCdf: Math.round(Number(payload.usdToCdf)) || 2300,
+        eurToCdf: Math.round(Number(payload.eurToCdf)) || 2650,
+        freeUntilJanuary: Boolean(payload.freeUntilJanuary),
+        updatedAt: payload.updatedAt || new Date().toISOString(),
+      };
+    }
   }
   const usdToCdf = Math.round(Number(payload.usdToCdf));
   const eurToCdf = Math.round(Number(payload.eurToCdf));
@@ -4517,7 +4693,15 @@ export async function saveGlobalMessageOnline(
   options: { requireGoogleAuth?: boolean } = {}
 ): Promise<GlobalMessageRecord> {
   if (options.requireGoogleAuth !== false) {
-    await ensureAdminFirebaseSession();
+    const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+    if (!hasFsAdmin) {
+      return {
+        title: (payload.title || '').trim() || "Période gratuite jusqu'en Janvier",
+        subtitle: (payload.subtitle || '').trim() || "Inscription gratuite - Abonnement payant à partir de Janvier",
+        enabled: Boolean(payload.enabled),
+        updatedAt: new Date().toISOString(),
+      };
+    }
   }
   const title = (payload.title || '').trim() || "Période gratuite jusqu'en Janvier";
   const subtitle = (payload.subtitle || '').trim() || "Inscription gratuite - Abonnement payant à partir de Janvier";
@@ -4587,7 +4771,16 @@ export async function saveBlockedCountriesOnline(
   options: { requireGoogleAuth?: boolean } = {}
 ): Promise<string[]> {
   if (options.requireGoogleAuth !== false) {
-    await ensureAdminFirebaseSession();
+    const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+    if (!hasFsAdmin) {
+      return Array.from(
+        new Set(
+          (Array.isArray(blockedCountryCodes) ? blockedCountryCodes : [])
+            .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+            .map((c) => c.trim().toUpperCase().slice(0, 8))
+        )
+      ).slice(0, 300);
+    }
   }
   const cleanCodes = Array.from(
     new Set(
@@ -4739,7 +4932,15 @@ export async function savePubZonePricingOnline(
   options: { requireGoogleAuth?: boolean } = {}
 ): Promise<BillboardZonePricing> {
   if (options.requireGoogleAuth !== false) {
-    await ensureAdminFirebaseSession();
+    const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+    if (!hasFsAdmin) {
+      return {
+        provinceCdf: Number(pricing.provinceCdf || pricing.priceProvinceCdf) || 25000,
+        paysCdf: Number(pricing.paysCdf || pricing.pricePaysCdf) || 50000,
+        internationalCdf: Number(pricing.internationalCdf || pricing.priceInternationalCdf) || 100000,
+        updatedAt: new Date().toISOString(),
+      };
+    }
   }
   const clean: BillboardZonePricing = {
     provinceCdf: Number(pricing.provinceCdf || pricing.priceProvinceCdf) || 25000,
@@ -4764,7 +4965,10 @@ export async function savePaymentNumbersOnline(
   options: { requireGoogleAuth?: boolean } = {}
 ): Promise<PaymentNumberEntry[]> {
   if (options.requireGoogleAuth !== false) {
-    await ensureAdminFirebaseSession();
+    const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+    if (!hasFsAdmin) {
+      return sanitizePaymentNumbers(items);
+    }
   }
   const cleanItems = sanitizePaymentNumbers(items).map((item, idx) =>
     stripUndefined({
@@ -5003,7 +5207,8 @@ export async function updateAbonnementDecisionOnline(
     [key: string]: any;
   }
 ): Promise<void> {
-  await ensureAdminFirebaseSession();
+  const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+  if (!hasFsAdmin) return;
   const safeId = toValidId(aboId, 'abo');
   const docRef = doc(firestoreDb, COLLECTIONS.abonnements, safeId);
   try {
@@ -5022,7 +5227,8 @@ export async function updateAbonnementDecisionOnline(
 }
 
 export async function fetchAbonnementsOnline(): Promise<SubscriptionPayment[]> {
-  await ensureAdminFirebaseSession();
+  const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+  if (!hasFsAdmin) return [];
   const path = COLLECTIONS.abonnements;
   try {
     const snap = await getDocs(collection(firestoreDb, path));
@@ -5134,7 +5340,8 @@ export function subscribeBlockedAttemptsOnline(
 }
 
 export async function markBlockedAttemptReviewedOnline(attemptId: string): Promise<void> {
-  await ensureAdminFirebaseSession();
+  const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+  if (!hasFsAdmin) return;
   const safeId = toValidId(attemptId, 'blk');
   const docRef = doc(firestoreDb, COLLECTIONS.tentativesBloquees, safeId);
   try {
@@ -5150,7 +5357,8 @@ export async function markBlockedAttemptReviewedOnline(attemptId: string): Promi
 }
 
 export async function fetchPaiementsRecusOnline(): Promise<PaiementRecu[]> {
-  await ensureAdminFirebaseSession();
+  const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+  if (!hasFsAdmin) return [];
   try {
     const snap = await getDocs(collection(firestoreDb, COLLECTIONS.paiementsRecus));
     return snap.docs
@@ -5218,7 +5426,8 @@ export async function savePaiementRecuOnline(item: PaiementRecu): Promise<void> 
 }
 
 export async function fetchReclamationsOnline(): Promise<ReclamationRecord[]> {
-  await ensureAdminFirebaseSession();
+  const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+  if (!hasFsAdmin) return [];
   try {
     const snap = await getDocs(collection(firestoreDb, COLLECTIONS.reclamations));
     return snap.docs

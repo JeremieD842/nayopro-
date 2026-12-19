@@ -14,8 +14,7 @@ import {
   getDoc,
   getFirestore,
   initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
+  memoryLocalCache,
   serverTimestamp,
   setDoc,
   setLogLevel,
@@ -42,7 +41,7 @@ function createFirestoreDb() {
         {
           experimentalForceLongPolling: true,
           ignoreUndefinedProperties: true,
-          localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+          localCache: memoryLocalCache(),
         },
         dbTarget
       );

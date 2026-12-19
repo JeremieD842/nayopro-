@@ -51,7 +51,7 @@ import type {
   MaterialOrder,
   UserAccount,
 } from '../types.ts';
-import { api } from '../lib/api.ts';
+import { api, getAuthToken } from '../lib/api.ts';
 import { formatPubDate, formatWhatsappDisplay, buildCardWhatsappUrl } from '../lib/cardFormat.ts';
 import { formatSpaced } from '../lib/currency.tsx';
 import { AdminStaffAndBossPanel } from './AdminStaffAndBossPanel.tsx';
@@ -872,9 +872,16 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
     setDeletingKey(key);
     try {
       if (kind === 'AD') {
-        if (onDeleteAd && adObj) await onDeleteAd(adObj);
-        else await deleteBillboardAdOnline(id);
+        if (onDeleteAd && adObj) {
+          await onDeleteAd(adObj);
+        } else if (getAuthToken()) {
+          await api.adminDeleteAd(id).catch(() => null);
+          await deleteBillboardAdOnline(id).catch(() => null);
+        } else {
+          await deleteBillboardAdOnline(id);
+        }
       } else if (kind === 'PRODUCT') {
+        await api.adminDeleteMaterial(id).catch(() => {});
         await deleteMaterialOnline(id).catch(() => {});
       } else if (kind === 'CV') {
         await deleteCvOnline(id).catch(() => {});
@@ -901,10 +908,11 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
       onDataChanged?.();
     } catch (err) {
       const rawMessage = err instanceof Error ? err.message : String(err);
+      const isTech = /^\s*\{/.test(rawMessage) || /permission|insufficient|auth\//i.test(rawMessage);
       setFeedbackMsg({
-        text: rawMessage.replace(/^\[[^\]]+\]\s*/, '').trim() || "Action impossible, vérifiez votre connexion.",
+        text: isTech ? "Action impossible, vérifiez votre connexion." : (rawMessage.replace(/^\[[^\]]+\]\s*/, '').trim() || "Action impossible, vérifiez votre connexion."),
         isError: true,
-        needsAuth: !firebaseAuth.currentUser,
+        needsAuth: !getAuthToken() && !firebaseAuth.currentUser,
       });
     } finally {
       setDeletingKey(null);

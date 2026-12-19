@@ -106,6 +106,7 @@ import {
   subscribeGlobalMessageOnline,
   subscribeRuntimeConfigOnline,
   subscribeSiteSettingsOnline,
+  syncServerDeletedAdIds,
   type SystemCatalogMeta,
 } from './lib/firestoreSync.ts';
 import { subscribePublishedCmsContents } from './lib/cmsService.ts';
@@ -681,10 +682,28 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         if (!onlineAppSettings && !onlinePricingRates && onlineRates) onRatesUpdated(onlineRates);
       }
 
+      if (Array.isArray(data?.deletedBillboardAdIds)) {
+        syncServerDeletedAdIds(data.deletedBillboardAdIds);
+      }
       const deletedAdSet = getLocallyDeletedAdIds();
       if (online && (online.meta.adsSynced || online.billboardAds.length > 0)) {
         firestoreAdsLiveRef.current = true;
-        setBillboardAds((Array.isArray(online.billboardAds) ? online.billboardAds : []).filter((a) => !deletedAdSet.has(a.id)));
+        const mergedAdsMap = new Map<string, BillboardAd>();
+        for (const a of (Array.isArray(online.billboardAds) ? online.billboardAds : [])) {
+          if (a && a.id && !deletedAdSet.has(a.id)) mergedAdsMap.set(a.id, a);
+        }
+        for (const a of (Array.isArray(data?.billboardAds) ? data.billboardAds : [])) {
+          if (!a || !a.id || deletedAdSet.has(a.id)) continue;
+          const prev = mergedAdsMap.get(a.id);
+          if (!prev) {
+            mergedAdsMap.set(a.id, a);
+          } else {
+            const srvTs = Date.parse(a.updatedAt || a.publishedAt || a.dateCreation || a.createdAt || '') || 0;
+            const fsTs = Date.parse(prev.updatedAt || prev.publishedAt || prev.dateCreation || prev.createdAt || '') || 0;
+            if (srvTs >= fsTs) mergedAdsMap.set(a.id, a);
+          }
+        }
+        setBillboardAds(Array.from(mergedAdsMap.values()));
       } else if (!firestoreAdsLiveRef.current && Array.isArray(data?.billboardAds)) {
         setBillboardAds(data.billboardAds.filter((a) => !deletedAdSet.has(a.id)));
       }
@@ -1695,9 +1714,9 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                   onAdViewed={handleAdViewedCountUpdated}
                   isAdmin
                   onDeleteAd={async (ad) => {
-                    await deleteBillboardAdOnline(ad.id);
                     await api.adminDeleteAd(ad.id).catch(() => null);
                     markAdIdLocallyDeleted(ad.id);
+                    await deleteBillboardAdOnline(ad.id).catch(() => null);
                     setBillboardAds((prev) => prev.filter((item) => item.id !== ad.id));
                   }}
                   siteSettings={siteSettings}
