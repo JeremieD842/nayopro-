@@ -61,11 +61,11 @@ async function runTests(): Promise<void> {
   const photo51Mo = makeMockFile('trop_gros.jpg', MAX_PHOTO_BYTES + 1024, 'image/jpeg');
   assert.equal(validatePhotoFile(photo51Mo).ok, false);
 
-  // 4. Vidéos de 200 Mo, 250 Mo, 300 Mo et 500 Mo (<= 2 minutes / 120s) acceptées
+  // 4. Vidéos de 200 Mo, 250 Mo, 300 Mo et 500 Mo (<= 5 minutes / 300s) acceptées
   for (const mb of [200, 250, 300, 500]) {
     const vid = makeMockFile(`spot_${mb}mo.mp4`, mb * 1024 * 1024, 'video/mp4');
-    const check = validateVideoFile(vid, 118);
-    assert.equal(check.ok, true, `Une vidéo de ${mb} Mo et 118s doit être acceptée (max 500 Mo / 120s)`);
+    const check = validateVideoFile(vid, 123);
+    assert.equal(check.ok, true, `Une vidéo de ${mb} Mo et 123s (2min03s) doit être acceptée (max 500 Mo / 300s)`);
   }
 
   // Fallback sûr de compression vidéo en environnement sans MediaRecorder (Node/test)
@@ -74,11 +74,11 @@ async function runTests(): Promise<void> {
   assert.equal(compFallback.file, video250Mo);
   assert.equal(compFallback.wasCompressed, false);
 
-  // Formats MOV et WEBM acceptés
-  assert.equal(validateVideoFile(makeMockFile('clip.mov', 220 * 1024 * 1024, ''), 90).ok, true);
-  assert.equal(validateVideoFile(makeMockFile('clip.webm', 300 * 1024 * 1024, 'video/webm'), 120).ok, true);
+  // Formats MOV et WEBM acceptés jusqu'à 5 min (290s = 4min50s)
+  assert.equal(validateVideoFile(makeMockFile('clip.mov', 220 * 1024 * 1024, ''), 123).ok, true);
+  assert.equal(validateVideoFile(makeMockFile('clip.webm', 300 * 1024 * 1024, 'video/webm'), 290).ok, true);
 
-  // Vidéo > 500 Mo ou > 120 secondes refusée
+  // Vidéo > 500 Mo ou > 300 secondes (5 min) refusée
   assert.equal(validateVideoFile(makeMockFile('heavy.mp4', MAX_VIDEO_BYTES + 1024, 'video/mp4'), 60).ok, false);
   assert.equal(
     validateVideoFile(makeMockFile('long.mp4', 50 * 1024 * 1024, 'video/mp4'), MAX_VIDEO_DURATION_SECONDS + 1).ok,

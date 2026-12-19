@@ -722,7 +722,7 @@ export async function compressVideoForUpload(
       };
     }
 
-    // Garder une compression rapide uniquement si le clip est <= 120s et navigateur supporte captureStream
+    // Garder une compression rapide si le clip est <= 300s (5 min) et navigateur supporte captureStream
     const srcW = Math.max(1, video.videoWidth || 1280);
     const srcH = Math.max(1, video.videoHeight || 720);
     const maxH = options.maxHeightPx ?? 720;
@@ -786,8 +786,8 @@ export async function compressVideoForUpload(
         options.signal.addEventListener('abort', onAbort, { once: true });
       }
 
-      // Sécurité anti-blocage : si la compression prend plus de (durée + 20s) ou max 75s, fallback original
-      const maxTimeMs = Math.min(75_000, Math.max(25_000, Math.round((dur || 30) * 1200) + 15_000));
+      // Sécurité anti-blocage : si la compression prend plus de (durée * 1.2 + 20s) ou max 6 min, fallback original
+      const maxTimeMs = Math.min(360_000, Math.max(25_000, Math.round((dur || 30) * 1200) + 20_000));
       const watchdog = window.setTimeout(() => finish(null), maxTimeMs);
 
       recorder.onstop = () => {

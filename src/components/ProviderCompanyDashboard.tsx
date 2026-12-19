@@ -895,7 +895,7 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
         return;
       }
       if (dur > MAX_VIDEO_DURATION_SECONDS) {
-        setAdError('Vidéo trop longue (max 2 minutes / 500 Mo).');
+        setAdError('Vidéo trop longue (max 5 minutes / 500 Mo).');
         return;
       }
     }
@@ -1875,7 +1875,7 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      {tx(lang, 'Vidéo (max 500 Mo / 2 min)', 'Video (max 500 Mo / 2 min)', 'Video (max 500 MB / 2 min)', 'Video (MB 500 / dk 2)')}
+                      {tx(lang, 'Vidéo (max 500 Mo / 5 min)', 'Video (max 500 Mo / 5 min)', 'Video (max 500 MB / 5 min)', 'Video (MB 500 / dk 5)')}
                     </label>
                     <label className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-amber-400 px-3 py-2 bg-white text-xs cursor-pointer hover:border-[#071A3E]">
                       <span className="truncate text-slate-600">

@@ -676,7 +676,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
       return;
     }
     if (dur > MAX_VIDEO_DURATION_SECONDS) {
-      setSellError('Vidéo trop longue (max 2 minutes / 500 Mo).');
+      setSellError('Vidéo trop longue (max 5 minutes / 500 Mo).');
       return;
     }
     setSellMediaUploading(true);
@@ -2017,7 +2017,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
               </div>
               <div className="sm:col-span-2">
                 <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
-                  {tx(lang, 'Vidéo produit (optionnel, max 500 Mo / 2 min)', 'Video ya eloko (max 500 Mo / 2 min)', 'Product video (optional, max 500 MB / 2 min)', 'Video ya bidhaa (MB 500 / dk 2)')}
+                  {tx(lang, 'Vidéo produit (optionnel, max 500 Mo / 5 min)', 'Video ya eloko (max 500 Mo / 5 min)', 'Product video (optional, max 500 MB / 5 min)', 'Video ya bidhaa (MB 500 / dk 5)')}
                 </label>
                 <label className="w-full h-11 rounded-xl border border-dashed border-amber-400 bg-amber-50/50 dark:bg-slate-800 px-3 flex items-center gap-2 cursor-pointer font-bold text-[#071A3E] dark:text-white">
                   <Video className="w-4 h-4 text-amber-600 shrink-0" />

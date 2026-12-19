@@ -1393,7 +1393,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
         return;
       }
       if (dur > MAX_VIDEO_DURATION_SECONDS) {
-        setFeedbackMsg({ text: 'Vidéo trop longue (max 2 minutes / 500 Mo).', isError: true });
+        setFeedbackMsg({ text: 'Vidéo trop longue (max 5 minutes / 500 Mo).', isError: true });
         return;
       }
     }
@@ -4294,7 +4294,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                   </label>
                   <label className="flex items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-amber-400 px-3 py-2 text-[11px] font-black text-[#071A3E] cursor-pointer hover:bg-amber-50">
                     <Video className="w-3.5 h-3.5 text-amber-600" />
-                    <span>Vidéo (max 500 Mo / 2 min)</span>
+                    <span>Vidéo (max 500 Mo / 5 min)</span>
                     <input
                       type="file"
                       accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
@@ -4595,7 +4595,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                   className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold"
                 >
                   <option value="PHOTO">Format : PHOTO (max 50 Mo)</option>
-                  <option value="VIDEO">Format : VIDÉO (max 500 Mo / 2 min)</option>
+                  <option value="VIDEO">Format : VIDÉO (max 500 Mo / 5 min)</option>
                 </select>
                 <div className="sm:col-span-2 grid grid-cols-2 gap-2">
                   <label className="flex items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-[#00C2A8] px-3 py-2 text-[11px] font-black text-[#071A3E] cursor-pointer hover:bg-emerald-50">
@@ -4615,7 +4615,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                   </label>
                   <label className="flex items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-amber-400 px-3 py-2 text-[11px] font-black text-[#071A3E] cursor-pointer hover:bg-amber-50">
                     <Video className="w-3.5 h-3.5 text-amber-600" />
-                    <span>Charger Vidéo (500 Mo / 2 min)</span>
+                    <span>Charger Vidéo (500 Mo / 5 min)</span>
                     <input
                       type="file"
                       accept={BILLBOARD_FILE_INPUT_ACCEPT}

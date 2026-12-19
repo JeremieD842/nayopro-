@@ -945,7 +945,7 @@ export const CONDITIONS_ARTICLES: Record<AppLanguage, ConditionsTranslation> = {
       {
         num: 8,
         title: 'ARTICLE 8 - PANNEAU PUBLICITAIRE',
-        body: "Les vidéos publicitaires peuvent durer de 5 secondes à 2 minutes. Sur le panneau publicitaire en défilement, chaque vidéo passe en aperçu pendant 10 secondes puis passe à la suivante, et chaque photo / affiche s'affiche pendant 5 secondes puis passe à la suivante. Si l'utilisateur veut voir toute la vidéo, il clique sur la vidéo pour la voir en entier. Les publications défilent dans l'ordre depuis le compte Admin.",
+        body: "Les vidéos publicitaires peuvent durer de 5 secondes à 5 minutes. Sur le panneau publicitaire en défilement, chaque vidéo passe en aperçu pendant 10 secondes puis passe à la suivante, et chaque photo / affiche s'affiche pendant 5 secondes puis passe à la suivante. Si l'utilisateur veut voir toute la vidéo, il clique sur la vidéo pour la voir en entier. Les publications défilent dans l'ordre depuis le compte Admin.",
       },
       {
         num: 9,

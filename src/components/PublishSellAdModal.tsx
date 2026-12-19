@@ -94,7 +94,7 @@ export function PublishSellAdModal({ onClose, onPublish, tauxUSD }: PublishSellA
       return;
     }
     if (dur > MAX_VIDEO_DURATION_SECONDS) {
-      setUploadError('Vidéo trop longue (max 2 minutes / 500 Mo).');
+      setUploadError('Vidéo trop longue (max 5 minutes / 500 Mo).');
       return;
     }
     setUploading(true);
@@ -243,7 +243,7 @@ export function PublishSellAdModal({ onClose, onPublish, tauxUSD }: PublishSellA
 
           <div className="space-y-2">
             <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400">
-              Photo (max 50 Mo) ou Vidéo (max 500 Mo / 2 min)
+              Photo (max 50 Mo) ou Vidéo (max 500 Mo / 5 min)
             </label>
             <div className="grid grid-cols-2 gap-2">
               <label className="flex items-center justify-center gap-2 p-3 border-2 border-dashed border-zinc-300 dark:border-zinc-700 rounded-2xl cursor-pointer hover:border-orange-500 transition-all bg-zinc-50 dark:bg-zinc-800/50">

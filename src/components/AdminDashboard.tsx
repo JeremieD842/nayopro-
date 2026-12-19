@@ -779,7 +779,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [rentBusy, setRentBusy] = useState(false);
   const [calendarMach, setCalendarMach] = useState<MachineryItem | null>(null);
 
-  // Menu 8 : Panneau Publicitaire Unifié (1 seul formulaire, max 5 photos 100px, vidéo 150Mo/2min, son/voix, durée, anti-doublon)
+  // Menu 8 : Panneau Publicitaire Unifié (1 seul formulaire, max 5 photos 100px, vidéo 500Mo/5min, son/voix, durée, anti-doublon)
   const [firestoreBillboardAds, setFirestoreBillboardAds] = useState<BillboardAd[]>([]);
   const [selectedPhotos, setSelectedPhotos] = useState<Array<{ id: string; file: File; previewUrl: string }>>([]);
   const [selectedPhotoFile, setSelectedPhotoFile] = useState<File | null>(null);
@@ -2151,7 +2151,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (!file) return;
     if (file.size > MAX_VIDEO_BYTES) {
       setSelectedVideoFile(null);
-      setAdVideoError('Vidéo trop lourde / trop longue (max 500 Mo, 2 min max).');
+      setAdVideoError('Fichier trop lourd (max 500 Mo).');
       return;
     }
     const check = validateVideoFile(file);
@@ -2168,7 +2168,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
     if (dur > MAX_VIDEO_DURATION_SECONDS) {
       setSelectedVideoFile(null);
-      setAdVideoError(`Vidéo trop lourde / trop longue (${dur}s, max 2 min).`);
+      setAdVideoError(`Vidéo trop longue (${dur}s, max 5 min).`);
       return;
     }
     setSelectedVideoDurationSec(Math.max(1, dur));
@@ -2228,7 +2228,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (!file || !editingAd) return;
     if (file.size > MAX_VIDEO_BYTES) {
       setEditingAd((prev) => (prev ? { ...prev, newVideoFile: null } : prev));
-      setAdVideoError('Vidéo trop lourde / trop longue (max 500 Mo, 2 min max).');
+      setAdVideoError('Fichier trop lourd (max 500 Mo).');
       return;
     }
     const check = validateVideoFile(file);
@@ -2245,7 +2245,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
     if (dur > MAX_VIDEO_DURATION_SECONDS) {
       setEditingAd((prev) => (prev ? { ...prev, newVideoFile: null } : prev));
-      setAdVideoError(`Vidéo trop lourde / trop longue (${dur}s, max 2 min).`);
+      setAdVideoError(`Vidéo trop longue (${dur}s, max 5 min).`);
       return;
     }
     setEditingAd((prev) =>
@@ -2348,7 +2348,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             );
           }
         } else {
-          // VIDÉO : MAX 500 Mo / 2 min
+          // VIDÉO : MAX 500 Mo / 5 min
           if (file.size > MAX_VIDEO_BYTES) {
             setAdVideoError('Vidéo trop lourde (max 500 Mo).');
             continue;
@@ -2365,7 +2365,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             dur = 15;
           }
           if (dur > MAX_VIDEO_DURATION_SECONDS) {
-            setAdVideoError(`Vidéo trop longue (${dur}s, max 2 minutes).`);
+            setAdVideoError(`Vidéo trop longue (${dur}s, max 5 minutes).`);
             continue;
           }
           if (abortController.signal.aborted) break;
@@ -2400,7 +2400,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               break;
             }
             // Session preserved: never log out, never disconnect
-            setAdVideoError('Échec vidéo, réessaie');
+            setAdVideoError(formatRealAdError(err, 'Fichier vidéo trop lourd ou trop longue (max 500 Mo, 5 min max).'));
           }
         }
       }
@@ -2790,12 +2790,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           if (videoUrl) {
             finalVideoUrl = videoUrl;
           } else {
-            nonBlockingWarnings.push('Échec vidéo, réessaie');
+            nonBlockingWarnings.push('Fichier vidéo vide ou non envoyé (max 500 Mo, 5 min max).');
           }
         } catch (videoErr) {
           console.warn('Video upload failed without disconnect:', videoErr);
           finalVideoUrl = '';
-          nonBlockingWarnings.push('Échec vidéo, réessaie');
+          nonBlockingWarnings.push(
+            formatRealAdError(videoErr, 'Fichier vidéo trop lourd ou vidéo trop longue (max 500 Mo, 5 min max).')
+          );
         }
       }
 
@@ -4047,7 +4049,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
       const dur = await probeVideoDuration(file).catch(() => 15);
       if (dur > MAX_VIDEO_DURATION_SECONDS) {
-        setActionError(`Vidéo trop longue (${dur}s, max 2 min).`);
+        setActionError(`Vidéo trop longue (${dur}s, max 5 min).`);
         return;
       }
     }
@@ -4151,7 +4153,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
       const dur = await probeVideoDuration(file).catch(() => 15);
       if (dur > MAX_VIDEO_DURATION_SECONDS) {
-        setActionError(`Vidéo trop longue (${dur}s, max 2 min).`);
+        setActionError(`Vidéo trop longue (${dur}s, max 5 min).`);
         return;
       }
     }
@@ -4348,7 +4350,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
       const dur = await probeVideoDuration(file).catch(() => 15);
       if (dur > MAX_VIDEO_DURATION_SECONDS) {
-        setActionError(`Vidéo trop longue (${dur}s, max 2 min).`);
+        setActionError(`Vidéo trop longue (${dur}s, max 5 min).`);
         return;
       }
     }
@@ -10018,7 +10020,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                 </div>
               </div>
 
-              {/* 2. PHOTOS MULTIPLES (MAX 5, 50 MO) & 3. VIDÉO (1 MAX, 500 MO, 2 MIN) */}
+              {/* 2. PHOTOS MULTIPLES (MAX 5, 50 MO) & 3. VIDÉO (1 MAX, 500 MO, 5 MIN) */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-200">
                 <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
                   <div className="flex items-center justify-between text-xs font-black text-[#071A3E]">
@@ -10073,7 +10075,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                 <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
                   <div className="flex items-center justify-between text-xs font-black text-[#071A3E]">
                     <span>Vidéo (1 max)</span>
-                    <span className="text-[11px] font-semibold text-slate-500">500 Mo max · 2 min max</span>
+                    <span className="text-[11px] font-semibold text-slate-500">500 Mo max · 5 min max</span>
                   </div>
                   <label className="inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-black cursor-pointer">
                     <Video className="w-4 h-4 text-[#FFC107]" />
@@ -10637,7 +10639,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                     <div className="flex flex-wrap items-center gap-2">
                       <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white font-bold cursor-pointer">
                         <Video className="w-3.5 h-3.5 text-[#FFC107]" />
-                        <span>Choisir une vidéo (500 Mo max · 2 min)</span>
+                        <span>Choisir une vidéo (500 Mo max · 5 min)</span>
                         <input
                           type="file"
                           accept="video/*"

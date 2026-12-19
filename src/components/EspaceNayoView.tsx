@@ -209,7 +209,7 @@ export const EspaceNayoView: React.FC<EspaceNayoViewProps> = ({
       return;
     }
     if (dur > MAX_VIDEO_DURATION_SECONDS) {
-      setFeedback({ type: 'err', text: 'Vidéo trop longue (max 2 minutes / 500 Mo).' });
+      setFeedback({ type: 'err', text: 'Vidéo trop longue (max 5 minutes / 500 Mo).' });
       return;
     }
     setMediaUploading(true);
