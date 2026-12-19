@@ -12526,9 +12526,38 @@ export async function createApp(
     if (process.env.NODE_ENV !== 'production') {
       const { createServer: createViteServer } = await import('vite');
       const vite = await createViteServer({
+        plugins: [
+          {
+            name: 'nayopro-disable-hmr-ws-client',
+            enforce: 'post',
+            transform(code, id) {
+              const cleanId = id.split('?')[0].replace(/\\/g, '/');
+              if (cleanId.endsWith('/vite/dist/client/client.mjs') || cleanId.endsWith('/@vite/client')) {
+                const startMarker = 'const transport = normalizeModuleRunnerTransport((() => {';
+                const endMarker = 'let willUnload = false;';
+                const startIdx = code.indexOf(startMarker);
+                const endIdx = code.indexOf(endMarker, startIdx);
+                if (startIdx !== -1 && endIdx !== -1) {
+                  const replacement =
+                    'const transport = normalizeModuleRunnerTransport({\n' +
+                    '  async connect() {},\n' +
+                    '  async disconnect() {},\n' +
+                    '  send() {},\n' +
+                    '});\n';
+                  return {
+                    code: code.slice(0, startIdx) + replacement + code.slice(endIdx),
+                    map: null,
+                  };
+                }
+              }
+              return null;
+            },
+          },
+        ],
         server: {
           middlewareMode: true,
           hmr: false,
+          ws: false,
           allowedHosts: true,
         },
         appType: 'spa',
