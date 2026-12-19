@@ -1,6 +1,6 @@
 {
   "adminCredentialHash": "a6ba78adbde1ea7c2c3c79667f86576b:89e9bf7301f7cd3ba73bf725784d02fe9cd5e33970b1485a3c81a44f7641f65a74ebf718a0e7a5dddcf6635d7afc1bbd2fbf8f39716983ddbb5ed0dc0d923db1",
-  "adminPinHash": "154e9bf0052531ecbf06402d7c23052b:0e29f40415d8ea5227bf6739121f0f78e36cc207eb84cec35ad59a74999be1c1b3cb7ea6a0ebbcd0953b2a2846f43c1fd2b902a876100a3b176a71f68e31f6f5",
+  "adminPinHash": "6a61bd038d1089f7732a01f3ddcd7c67:13ea05d58ce7a1adffda597862ea8c506ea565f9d14b1a7ded0c8191f7321d2baa5144b9bd41383cfcdedd0283281ef61a606018098f6b5d89e85f1dd7e92bd8",
   "adminEmailOverride": null,
   "adminPhoneOverride": null,
   "adminIpSecurity": {},
@@ -57,11 +57,11 @@
       "role": "ADMIN",
       "name": "Jérémie DIMBELE LUKAU",
       "email": "dimbelejeremie50@gmail.com",
-      "phone": "+243821338794",
+      "phone": "+243 821 338 794",
       "province": "Kinshasa",
       "commune": "Gombe",
       "suspended": false,
-      "lastActiveAt": "2026-12-12T21:14:52.359Z",
+      "lastActiveAt": "2026-12-19T11:33:26.381Z",
       "createdAt": "2026-11-26T08:02:58.985Z",
       "passwordHash": "a6ba78adbde1ea7c2c3c79667f86576b:89e9bf7301f7cd3ba73bf725784d02fe9cd5e33970b1485a3c81a44f7641f65a74ebf718a0e7a5dddcf6635d7afc1bbd2fbf8f39716983ddbb5ed0dc0d923db1",
       "warned55At": null,
@@ -2439,6 +2439,34 @@
   ],
   "adminLogs": [
     {
+      "id": "log-1797680006381-9cd0",
+      "adminName": "Jérémie DIMBELE LUKAU (Admin)",
+      "action": "Suppression Publicité Panneau",
+      "targetLabel": "TEST PAUSE",
+      "createdAt": "2026-12-19T11:33:26.381Z"
+    },
+    {
+      "id": "log-1797680006372-dd69",
+      "adminName": "Jérémie DIMBELE LUKAU (Admin)",
+      "action": "Activation Pub Panneau (7j)",
+      "targetLabel": "TEST PAUSE — NAYO",
+      "createdAt": "2026-12-19T11:33:26.372Z"
+    },
+    {
+      "id": "log-1797680006363-37fb",
+      "adminName": "Jérémie DIMBELE LUKAU (Admin)",
+      "action": "Mise en Pause Pub Panneau",
+      "targetLabel": "TEST PAUSE — NAYO",
+      "createdAt": "2026-12-19T11:33:26.363Z"
+    },
+    {
+      "id": "log-1797680006337-7b48",
+      "adminName": "Jérémie DIMBELE LUKAU (Admin)",
+      "action": "Publication Pub (NAYO)",
+      "targetLabel": "TEST PAUSE",
+      "createdAt": "2026-12-19T11:33:26.337Z"
+    },
+    {
       "id": "log-1797110090355-47ee",
       "adminName": "Jérémie DIMBELE LUKAU (Admin)",
       "action": "Connexion Admin Fondateur sécurisée",
@@ -2641,7 +2669,9 @@
       "linkedProfession": "Excavatrice & Groupe électrogène"
     }
   ],
-  "deletedBillboardAdIds": [],
+  "deletedBillboardAdIds": [
+    "ad-1797680006337-4a9f"
+  ],
   "partners": [
     {
       "id": "part-vodacom",
@@ -3006,13 +3036,21 @@
   "sosAlerts": [],
   "cvLogs": [],
   "assistantMetrics": {
-    "totalConversations": 20,
+    "totalConversations": 26,
     "helpedCount": 17,
     "pendingDemandsCreated": 1,
     "voiceSearchCount": 3,
     "photoSearchCount": 1,
     "voiceRegisterCount": 2,
     "missingServiceRequests": [
+      {
+        "id": "ms-1797679951674-f5e5",
+        "label": "plombier",
+        "count": 6,
+        "lastCommune": "Gombe",
+        "lastRequestedAt": "2026-12-19T11:32:31.721Z",
+        "addedToCatalog": false
+      },
       {
         "id": "ms-seed-1",
         "label": "Frigoriste Split",
@@ -3023,7 +3061,7 @@
       }
     ],
     "uxFeedbackNotes": [],
-    "lastUsedAt": "2026-12-19T11:08:15.702Z"
+    "lastUsedAt": "2026-12-19T11:32:31.721Z"
   },
   "subscriptionConfig": {
     "monthlyPriceCdf": 20000,
@@ -3114,10 +3152,10 @@
     "eurToCdf": 3050
   },
   "visitorStats": {
-    "total": 57,
+    "total": 61,
     "dailyLog": {
       "2026-12-18": 52,
-      "2026-12-19": 5
+      "2026-12-19": 9
     }
   },
   "broadcasts": [],

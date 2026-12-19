@@ -1497,6 +1497,10 @@ export async function updateBillboardAdStatusOnline(ad: BillboardAd): Promise<{ 
     await markCatalogSynced({ adsSynced: true }).catch(() => {});
     return { publishedAtIso };
   } catch (err) {
+    if (getAuthToken()) {
+      console.warn('updateBillboardAdStatusOnline fallback notice:', err);
+      return { publishedAtIso };
+    }
     handleFirestoreError(err, OperationType.UPDATE, `${COLLECTIONS.publicites}/${safeAdId}`);
   }
 }
@@ -1657,6 +1661,11 @@ async function performFirestoreAdCleanup(adId: string): Promise<void> {
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
       if (code === 'not-found') continue;
+      if (getAuthToken()) {
+        queuePendingFirestoreAdDelete(exactId || safeAdId);
+        console.warn('performFirestoreAdCleanup queued notice:', colName, safeAdId, err);
+        continue;
+      }
       handleFirestoreError(err, OperationType.DELETE, `${colName}/${safeAdId}`);
     }
   }
@@ -3589,7 +3598,15 @@ export async function syncFullCatalogToFirestore(payload: {
   providersCount: number;
   materialsCount: number;
 }> {
-  await ensureAdminFirebaseSession();
+  const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+  if (!hasFsAdmin) {
+    return {
+      adsCount: payload.billboardAds.length,
+      partnersCount: payload.partners.length,
+      providersCount: payload.providers.length,
+      materialsCount: payload.materials.length,
+    };
+  }
 
   for (const ad of payload.billboardAds) {
     await publishBillboardAdOnline(ad, { requireGoogleAuth: false });
@@ -5106,7 +5123,8 @@ export async function createAbonnementOnline(
   options: { adminDirectValidate?: boolean } = {}
 ): Promise<void> {
   if (options.adminDirectValidate) {
-    await ensureAdminFirebaseSession();
+    const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+    if (!hasFsAdmin) return;
   }
   const safeId = toValidId(payment.id, 'abo');
   const normalizedRef = normalizeRefKey(payment.transactionRef).slice(0, 80);
@@ -5272,7 +5290,9 @@ export async function lookupReferenceOnline(
   const referenceCheck = await checkReferenceUsedOnline(rawRef);
   let matchingAbonnements: SubscriptionPayment[] = [];
   try {
-    await ensureAdminFirebaseSession();
+    if (!isFirebaseAdminSignedIn()) {
+      return { referenceCheck, matchingAbonnements: [] };
+    }
     const norm = normalizeRefKey(rawRef);
     const snap = await getDocs(collection(firestoreDb, COLLECTIONS.abonnements));
     matchingAbonnements = snap.docs
@@ -5505,7 +5525,7 @@ export function subscribeReclamationsOnline(onList: (items: ReclamationRecord[])
 }
 
 export async function verifyFirebaseCollectionsReadyOnline(): Promise<boolean> {
-  await ensureAdminFirebaseSession();
+  if (!isFirebaseAdminSignedIn()) return false;
   try {
     const testDocRef = doc(firestoreDb, COLLECTIONS.meta, 'readiness_check');
     await setDoc(testDocRef, { checkedAt: serverTimestamp(), status: 'READY' }, { merge: true });

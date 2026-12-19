@@ -12,6 +12,7 @@ import {
 import {
   doc,
   getDoc,
+  getDocFromServer,
   getFirestore,
   initializeFirestore,
   memoryLocalCache,
@@ -34,12 +35,12 @@ const dbTarget =
 
 function createFirestoreDb() {
   if (typeof window !== 'undefined') {
+    setLogLevel('silent');
     try {
-      setLogLevel('error');
       return initializeFirestore(
         firebaseApp,
         {
-          experimentalForceLongPolling: true,
+          experimentalAutoDetectLongPolling: true,
           ignoreUndefinedProperties: true,
           localCache: memoryLocalCache(),
         },
@@ -50,7 +51,7 @@ function createFirestoreDb() {
         return initializeFirestore(
           firebaseApp,
           {
-            experimentalForceLongPolling: true,
+            experimentalAutoDetectLongPolling: true,
             ignoreUndefinedProperties: true,
           },
           dbTarget
@@ -147,26 +148,44 @@ export function handleFirestoreError(
     operationType,
     path,
   };
-  console.error('Firestore Error:', JSON.stringify(errInfo));
+  const rawErrMsg = errInfo.error || '';
+  if (/unavailable|client is offline|network/i.test(rawErrMsg)) {
+    console.warn('Firestore Connection Notice:', JSON.stringify(errInfo));
+  } else {
+    console.error('Firestore Error:', JSON.stringify(errInfo));
+  }
   throw new Error("Action impossible, vérifiez votre connexion ou contactez l'Admin.");
 }
 
 let connectionTestPromise: Promise<boolean> | null = null;
+let lastFirestoreReachable: boolean | null = null;
 
-export async function testConnection(): Promise<boolean> {
+export function isFirestoreReachableCached(): boolean {
+  return lastFirestoreReachable === true;
+}
+
+export async function testConnection(options: { forceRefresh?: boolean } = {}): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    lastFirestoreReachable = false;
     return false;
   }
-  if (connectionTestPromise) {
+  if (!options.forceRefresh && connectionTestPromise) {
     return connectionTestPromise;
   }
   connectionTestPromise = (async () => {
     try {
-      await getDoc(doc(firestoreDb, 'test', 'connection'));
+      await Promise.race([
+        getDocFromServer(doc(firestoreDb, 'test', 'connection')),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('firestore-connection-timeout')), 6000)
+        ),
+      ]);
+      lastFirestoreReachable = true;
       return true;
     } catch (error) {
+      lastFirestoreReachable = false;
       if (error instanceof Error && error.message.includes('the client is offline')) {
-        console.warn('Connexion Firebase hors ligne. Mode cache actif.');
+        console.warn('Connexion Firebase hors ligne. Mode serveur local actif.');
       }
       return false;
     }
@@ -217,7 +236,7 @@ export async function ensureAdminFirebaseSession(
   }
 
   if (options.interactive !== true) {
-    throw new Error(`Connexion Google Admin (${ADMIN_FOUNDER_EMAIL}) requise pour synchroniser en ligne.`);
+    throw new Error('Synchronisation en ligne momentanément indisponible. Vos données restent enregistrées.');
   }
 
   const provider = new GoogleAuthProvider();

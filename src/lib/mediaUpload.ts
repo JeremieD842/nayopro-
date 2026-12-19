@@ -250,7 +250,7 @@ export function classifyStorageUploadError(
   ) {
     return new ClassifiedUploadError({
       category: 'AUTH',
-      message: 'Session Google Admin requise pour envoyer ce média. Connectez votre compte Admin.',
+      message: 'Session Administrateur requise pour envoyer ce média.',
       isRetriable: false,
       shouldFallbackToStarter: false,
       rawCode,

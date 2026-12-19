@@ -218,6 +218,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   const firestoreAdsLiveRef = useRef(false);
   const visitRecordedRef = useRef(false);
   const [firebaseAuthReady, setFirebaseAuthReady] = useState<boolean>(() => Boolean(firebaseAuth.currentUser));
+  const [firestoreReachable, setFirestoreReachable] = useState<boolean>(false);
   const [currentPathname, setCurrentPathname] = useState<string>(() =>
     typeof window !== 'undefined' ? window.location.pathname : '/'
   );
@@ -540,10 +541,13 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
 
   const fetchBootstrap = useCallback(async () => {
     try {
-      const isFirebaseSignedIn = Boolean(firebaseAuth.currentUser);
+      const canUseFirestore = await testConnection();
+      const isFirebaseSignedIn = canUseFirestore && Boolean(firebaseAuth.currentUser);
       if (!visitRecordedRef.current) {
         visitRecordedRef.current = true;
-        recordVisitorVisit().catch(() => {});
+        if (canUseFirestore) {
+          recordVisitorVisit().catch(() => {});
+        }
         api.recordPublicVisit().catch(() => {});
       }
       const [
@@ -741,15 +745,39 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   }, [onRatesUpdated]);
 
   useEffect(() => {
-    void testConnection();
+    let active = true;
+    void testConnection().then((ok) => {
+      if (active) setFirestoreReachable(ok);
+    });
+    const handleOnline = () => {
+      void testConnection({ forceRefresh: true }).then((ok) => {
+        if (active) setFirestoreReachable(ok);
+      });
+    };
+    const handleOffline = () => {
+      if (active) setFirestoreReachable(false);
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
     const unsubscribeAuth = onAuthStateChanged(firebaseAuth, (user) => {
       setFirebaseAuthReady(Boolean(user));
+      if (user) {
+        void testConnection({ forceRefresh: true }).then((ok) => {
+          if (active) setFirestoreReachable(ok);
+        });
+      }
     });
-    return () => unsubscribeAuth();
+    return () => {
+      active = false;
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      unsubscribeAuth();
+    };
   }, []);
 
   // Écouteurs temps réel paginés (20 éléments par défaut + chargement incrémental +20)
   useEffect(() => {
+    if (!firestoreReachable) return;
     const unsubscribeAds = subscribeOnlineBillboardAds(
       (ads) => {
         firestoreAdsLiveRef.current = true;
@@ -761,9 +789,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       adsLimit
     );
     return () => unsubscribeAds();
-  }, [adsLimit]);
+  }, [adsLimit, firestoreReachable]);
 
   useEffect(() => {
+    if (!firestoreReachable) return;
     const unsubscribeExperts = subscribeExpertsPaginated(expertsLimit, (provs) => {
       const safeProvs = Array.isArray(provs) ? provs.filter(Boolean) : [];
       if (onlineFlagsRef.current.providersSynced || safeProvs.length > 0) {
@@ -772,9 +801,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       }
     });
     return () => unsubscribeExperts();
-  }, [expertsLimit]);
+  }, [expertsLimit, firestoreReachable]);
 
   useEffect(() => {
+    if (!firestoreReachable) return;
     const unsubscribeProducts = subscribeProduitsMarchePaginated(productsLimit, (mats) => {
       const safeMats = Array.isArray(mats) ? mats.filter(Boolean) : [];
       if (onlineFlagsRef.current.materialsSynced || safeMats.length > 0) {
@@ -783,17 +813,39 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       }
     });
     return () => unsubscribeProducts();
-  }, [productsLimit]);
+  }, [productsLimit, firestoreReachable]);
 
   useEffect(() => {
+    if (!firestoreReachable) return;
     const unsubscribeCvs = subscribeCvsPaginated(cvsLimit, (nextCvs) => {
       setCvs(Array.isArray(nextCvs) ? nextCvs.filter(Boolean) : []);
     });
     return () => unsubscribeCvs();
-  }, [cvsLimit]);
+  }, [cvsLimit, firestoreReachable]);
 
   useEffect(() => {
     void fetchBootstrap();
+    api
+      .getPublicGeo()
+      .then((geo) => {
+        if (geo && (geo.province || geo.pays || geo.ville)) {
+          setIpGeoHint(geo);
+        }
+      })
+      .catch(() => {});
+
+    const onSecurityBlocked = (ev: Event) => {
+      const detail = (ev as CustomEvent<string>).detail;
+      setSecurityBlockedMsg(detail || 'Accès refusé. Compte bloqué.');
+    };
+    window.addEventListener('nayopro-security-blocked', onSecurityBlocked);
+
+    if (!firestoreReachable) {
+      return () => {
+        window.removeEventListener('nayopro-security-blocked', onSecurityBlocked);
+      };
+    }
+
     const unsubscribePartners = subscribePartnersCollectionOnline((pts) => {
       const safePts = Array.isArray(pts) ? pts.filter(Boolean) : [];
       if (onlineFlagsRef.current.partnersSynced || safePts.length > 0) {
@@ -856,20 +908,6 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         // Tolérance silencieuse
       }
     );
-    api
-      .getPublicGeo()
-      .then((geo) => {
-        if (geo && (geo.province || geo.pays || geo.ville)) {
-          setIpGeoHint(geo);
-        }
-      })
-      .catch(() => {});
-
-    const onSecurityBlocked = (ev: Event) => {
-      const detail = (ev as CustomEvent<string>).detail;
-      setSecurityBlockedMsg(detail || 'Accès refusé. Compte bloqué.');
-    };
-    window.addEventListener('nayopro-security-blocked', onSecurityBlocked);
 
     return () => {
       unsubscribePartners();
@@ -885,7 +923,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       unsubscribeCmsPublic();
       window.removeEventListener('nayopro-security-blocked', onSecurityBlocked);
     };
-  }, [fetchBootstrap, firebaseAuthReady, onRatesUpdated, syncAppSettingsLive]);
+  }, [fetchBootstrap, firebaseAuthReady, firestoreReachable, onRatesUpdated, syncAppSettingsLive]);
 
   // Signal sonore doux pour un Expert/Entreprise lorsqu'un nouveau devis ou demande urgente arrive
   const lastAlertCountsRef = useRef<{ quotes: number; urgent: number } | null>(null);

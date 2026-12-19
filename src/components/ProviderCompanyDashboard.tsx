@@ -714,7 +714,7 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
         setProdError(
           err instanceof Error
             ? err.message
-            : tx(lang, 'Erreur Firestore : impossible de publier le produit.', 'Libunga Firestore : ekoki kotia eloko te.', 'Firestore error: unable to publish product.', 'Hitilafu ya Firestore: imeshindikana kuchapisha bidhaa.')
+            : tx(lang, 'Impossible de publier le produit pour le moment.', 'Ekoki kotia eloko te sikoyo.', 'Unable to publish product right now.', 'Imeshindikana kuchapisha bidhaa kwa sasa.')
         );
       }
     });
@@ -1020,7 +1020,7 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
         setAdError(
           err instanceof Error
             ? err.message
-            : tx(lang, 'Erreur Firestore : envoi publicité refusé.', 'Libunga Firestore : publicité etindami te.', 'Firestore error: ad submission failed.', 'Hitilafu ya Firestore: tangazo limekataliwa.')
+            : tx(lang, 'Envoi de la publicité temporairement indisponible.', 'Kotinda publicité ezali te sikoyo.', 'Ad submission temporarily unavailable.', 'Uwasilishaji wa tangazo haupatikani kwa sasa.')
         );
       } finally {
         setAdSubmitting(false);

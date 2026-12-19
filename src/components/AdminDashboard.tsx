@@ -93,6 +93,7 @@ import {
   ensureAdminFirebaseSession,
   isFirebaseAdminSignedIn,
   subscribeFirebaseAdminAuth,
+  testConnection,
   waitForFirebaseAuthReady,
 } from '../lib/firebase.ts';
 import {
@@ -1519,42 +1520,56 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   }, [dossierModal?.user.id]);
 
   useEffect(() => {
+    let active = true;
+    const unsubs: Array<() => void> = [];
     loadOverview(false);
     const pollTimer = window.setInterval(() => {
       loadOverview(true);
     }, 12000);
-    const unsubAbos = subscribeAbonnementsOnline((abos) => {
-      setFirestoreAbonnements(Array.isArray(abos) ? abos : []);
+
+    const attachFirestoreListeners = () => {
+      if (!active || unsubs.length > 0) return;
+      unsubs.push(
+        subscribeAbonnementsOnline((abos) => {
+          setFirestoreAbonnements(Array.isArray(abos) ? abos : []);
+        }),
+        subscribeBlockedAttemptsOnline((attempts) => {
+          setFirestoreBlockedAttempts(Array.isArray(attempts) ? attempts : []);
+        }),
+        subscribePaiementsRecusOnline((items) => {
+          setFirestorePaiementsRecus(Array.isArray(items) ? items : []);
+        }),
+        subscribeReclamationsOnline((items) => {
+          setFirestoreReclamations(Array.isArray(items) ? items : []);
+        }),
+        subscribeOnlineBillboardAds((ads) => {
+          setFirestoreBillboardAds(Array.isArray(ads) ? ads : []);
+        }, undefined, 500),
+        subscribeBlockedCountriesOnline((codes) => {
+          setBlockedCountryCodes(Array.isArray(codes) ? codes : []);
+        })
+      );
+    };
+
+    void testConnection().then((ok) => {
+      if (ok && active) {
+        attachFirestoreListeners();
+      }
     });
-    const unsubBlocked = subscribeBlockedAttemptsOnline((attempts) => {
-      setFirestoreBlockedAttempts(Array.isArray(attempts) ? attempts : []);
-    });
-    const unsubSmsRecus = subscribePaiementsRecusOnline((items) => {
-      setFirestorePaiementsRecus(Array.isArray(items) ? items : []);
-    });
-    const unsubReclamations = subscribeReclamationsOnline((items) => {
-      setFirestoreReclamations(Array.isArray(items) ? items : []);
-    });
-    const unsubAds = subscribeOnlineBillboardAds((ads) => {
-      setFirestoreBillboardAds(Array.isArray(ads) ? ads : []);
-    }, undefined, 500);
-    const unsubBlockedCountries = subscribeBlockedCountriesOnline((codes) => {
-      setBlockedCountryCodes(Array.isArray(codes) ? codes : []);
-    });
+
     const unsubAuth = subscribeFirebaseAdminAuth((_user, isAdmin) => {
       setFirebaseAdminConnected(isAdmin);
       if (isAdmin) {
+        void testConnection({ forceRefresh: true }).then((ok) => {
+          if (ok && active) attachFirestoreListeners();
+        });
         void loadFirestoreAdminData(false);
       }
     });
     return () => {
+      active = false;
       window.clearInterval(pollTimer);
-      unsubAbos();
-      unsubBlocked();
-      unsubSmsRecus();
-      unsubReclamations();
-      unsubAds();
-      unsubBlockedCountries();
+      unsubs.forEach((fn) => fn());
       unsubAuth();
     };
   }, []);
@@ -2524,7 +2539,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       loadOverview();
       onDataChanged();
     } catch (err) {
-      notifyError(err, tx(lang, 'Erreur Firestore : action profil échouée.', 'Libunga Firestore : mosala ya profil elongi te.', 'Firestore error: profile action failed.', 'Hitilafu ya Firestore.'));
+      notifyError(err, tx(lang, 'Action profil temporairement indisponible.', 'Mosala ya profil ezali te sikoyo.', 'Profile action temporarily unavailable.', 'Kitendo cha wasifu hakipatikani kwa sasa.'));
     }
   };
 
@@ -2550,7 +2565,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       loadOverview();
       onDataChanged();
     } catch (err) {
-      notifyError(err, tx(lang, 'Erreur Firestore : vérification refusée.', 'Libunga Firestore : kondima eboyami.', 'Firestore error: verification denied.', 'Hitilafu ya uthibitishaji.'));
+      notifyError(err, tx(lang, 'Vérification temporairement indisponible.', 'Kondima ezali te sikoyo.', 'Verification temporarily unavailable.', 'Uthibitishaji haupatikani kwa sasa.'));
     }
   };
 
@@ -2943,7 +2958,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           mediaType: primaryMediaType,
         },
         { requireGoogleAuth: isFirebaseAdminSignedIn() }
-      );
+      ).catch((syncErr) => {
+        console.warn('publishBillboardAdOnline background sync notice:', syncErr);
+        return null;
+      });
 
       recentPublishedMapRef.current.set(dupKey, Date.now());
 
@@ -4477,10 +4495,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       try {
         const res = await api.adminUpdateSiteSettings(settingsForm);
         setSettingsForm(res.siteSettings);
-        await saveSiteSettingsOnline(res.siteSettings, { requireGoogleAuth: true }).catch(() => {});
+        await saveSiteSettingsOnline(res.siteSettings, { requireGoogleAuth: isFirebaseAdminSignedIn() }).catch(() => {});
         await saveRuntimeConfigOnline(
           { version_site: APP_SITE_VERSION, temps_veille_secondes: DEFAULT_VEILLE_SECONDS },
-          { requireGoogleAuth: true }
+          { requireGoogleAuth: isFirebaseAdminSignedIn() }
         ).catch(() => {});
         setActionNotice(
           tx(
@@ -5018,7 +5036,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             subscriptionRejectionReason: decision === 'REFUSER' ? reason : undefined,
             verified: decision === 'VALIDER' ? true : targetProvider.verified,
           };
-          await publishProviderAndSubscriberOnline(updatedProvider, { requireGoogleAuth: true }).catch(() => {});
+          await publishProviderAndSubscriberOnline(updatedProvider, { requireGoogleAuth: isFirebaseAdminSignedIn() }).catch(() => {});
         }
         if (res) {
           setData((prev) => (prev ? { ...prev, payments: res.payments, stats: res.stats, logs: res.logs } : prev));
@@ -5288,7 +5306,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         }).catch(() => {});
       }
       if (res.provider) {
-        await publishProviderAndSubscriberOnline(res.provider, { requireGoogleAuth: true }).catch(() => {});
+        await publishProviderAndSubscriberOnline(res.provider, { requireGoogleAuth: isFirebaseAdminSignedIn() }).catch(() => {});
       }
       setFirestoreReclamations((prev) => [res.reclamation, ...prev.filter((r) => r.id !== res.reclamation.id)]);
       notifySuccess(
@@ -5364,7 +5382,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         amountCdf: amountNum,
         transactionRef: createMemTxRef.trim() || `ADM-${Date.now().toString(36).toUpperCase()}`,
       });
-      await publishProviderAndSubscriberOnline(res.provider, { requireGoogleAuth: true }).catch(() => {});
+      await publishProviderAndSubscriberOnline(res.provider, { requireGoogleAuth: isFirebaseAdminSignedIn() }).catch(() => {});
       await createAbonnementOnline(res.payment, { adminDirectValidate: true }).catch(() => {});
       setShowCreateMemberModal(false);
       setCreateMemName('');
