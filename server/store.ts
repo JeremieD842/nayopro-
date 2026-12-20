@@ -1259,7 +1259,7 @@ function createInitialState(): DatabaseState {
     applications: structuredClone(INITIAL_APPLICATIONS),
     portfolio: structuredClone(INITIAL_PORTFOLIO),
     adminLogs: structuredClone(INITIAL_ADMIN_LOGS),
-    billboardAds: structuredClone(INITIAL_BILLBOARD_ADS),
+    billboardAds: [],
     deletedBillboardAdIds: [],
     partners: structuredClone(INITIAL_PARTNERS),
     problemRequests: [],

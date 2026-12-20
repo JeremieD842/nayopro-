@@ -797,10 +797,17 @@ async function deleteAdChunksForCampaign(campaignId: string): Promise<void> {
 export async function publishBillboardAdOnline(
   ad: BillboardAd,
   options: { requireGoogleAuth?: boolean } = {}
-): Promise<{ ad: BillboardAd; publishedAtIso: string }> {
+): Promise<{
+  ad: BillboardAd;
+  publishedAtIso: string;
+  firestoreSynced: boolean;
+  firestoreSyncError?: string;
+}> {
   const safeAdId = toValidId(ad.id, 'ad');
   const publishedAtIso = ad.publishedAt || new Date().toISOString();
+  await waitForFirebaseAuthReady().catch(() => null);
   const canUseAdminUpdate = isFirebaseAdminSignedIn();
+  const hasFirebaseUser = Boolean(firebaseAuth.currentUser);
 
   const rawItems: AdMediaItem[] =
     Array.isArray(ad.mediaItems) && ad.mediaItems.length > 0
@@ -925,22 +932,27 @@ export async function publishBillboardAdOnline(
       : (storedMediaItems[0]?.type || ad.mediaType) === 'VIDEO'
         ? 'video'
         : 'photo';
-  const effectiveStatus = ad.status || 'ACTIVE';
-  const canonicalStatut: 'actif' | 'inactif' = effectiveStatus === 'ACTIVE' ? 'actif' : 'inactif';
+  const rawIncomingStatus = String(ad.status || '').trim();
+  const upperIncomingStatus = rawIncomingStatus.toUpperCase();
+  const isActivePublish = !upperIncomingStatus || upperIncomingStatus === 'ACTIVE';
+  const effectiveStatus = isActivePublish ? 'active' : rawIncomingStatus;
+  const canonicalStatut = isActivePublish ? 'ACTIVE' : 'inactif';
   const canonicalWhatsapp = (ad.numeroWhatsapp ?? ad.whatsappLink ?? '').trim().slice(0, 80);
   const canonicalTitle = (ad.title || ad.nomSociete || 'Campagne NAYOPRO').slice(0, 160);
   const canonicalCompanyOrAccount = (
     ad.nomSociete || ad.providerName || ad.nomCompte || 'NAYOPRO'
   ).slice(0, 160);
   const canonicalDate = (ad.dateCreation || ad.createdAt || publishedAtIso).slice(0, 60);
+  const ownerUid = firebaseAuth.currentUser?.uid || '';
 
-  // 1 SEUL document écrit dans panneau_publicitaire avec tous les champs requis
+  // 1 SEUL document écrit dans publicites avec tous les champs requis
   const panneauPayload: Record<string, unknown> = {
     id: safeAdId,
+    ownerUid,
     type: canonicalType,
     nom_societe: canonicalCompanyOrAccount,
     nom_compte: canonicalCompanyOrAccount,
-    compte_id: (ad.compteId || ad.linkedUserId || ad.providerId || 'admin-founder').slice(0, 128),
+    compte_id: (ad.compteId || ad.linkedUserId || ad.providerId || ownerUid || 'admin-founder').slice(0, 128),
     numero_whatsapp: canonicalWhatsapp,
     telephone: canonicalWhatsapp,
     titre: canonicalTitle,
@@ -1011,13 +1023,14 @@ export async function publishBillboardAdOnline(
     panneauPayload.clics_whatsapp = typeof ad.clics_whatsapp === 'number' ? ad.clics_whatsapp : (ad.actions_whatsapp || 0);
   }
 
+  if (!canUseAdminUpdate && !hasFirebaseUser) {
+    throw new Error('Connexion Firebase Admin requise pour publier dans Firestore.');
+  }
+  await upsertDocWithServerTimestamps(COLLECTIONS.panneau, safeAdId, panneauPayload);
+  const firestoreSynced = true;
+  const firestoreSyncError: string | undefined = undefined;
   if (canUseAdminUpdate) {
-    await upsertDocWithServerTimestamps(COLLECTIONS.panneau, safeAdId, panneauPayload);
     await markCatalogSynced({ adsSynced: true }).catch(() => {});
-  } else if (options.requireGoogleAuth !== false && !getAuthToken()) {
-    await createPublicDocWithServerTimestamps(COLLECTIONS.panneau, safeAdId, panneauPayload);
-  } else if (!getAuthToken()) {
-    await createPublicDocWithServerTimestamps(COLLECTIONS.panneau, safeAdId, panneauPayload).catch(() => {});
   }
 
   return {
@@ -1049,6 +1062,8 @@ export async function publishBillboardAdOnline(
       publishedAt: publishedAtIso,
     },
     publishedAtIso,
+    firestoreSynced,
+    ...(firestoreSyncError ? { firestoreSyncError } : {}),
   };
 }
 
@@ -1827,7 +1842,7 @@ async function hydrateBillboardAdFromDoc(raw: Record<string, unknown>, id: strin
   const docNomSociete = raw.nom_societe ? String(raw.nom_societe) : docType === 'externe' ? String(raw.providerName || '') : undefined;
   const docNomCompte = raw.nom_compte ? String(raw.nom_compte) : docType === 'compte' ? String(raw.providerName || 'NAYOPRO') : undefined;
 
-  const rawStatus = String(raw.status || '').toUpperCase();
+  const rawStatus = String(raw.status || '').trim().toUpperCase();
   const effectiveStatus = (
     rawStatus === 'EN ATTENTE' ||
     rawStatus === 'EN PAUSE' ||
@@ -1837,14 +1852,17 @@ async function hydrateBillboardAdFromDoc(raw: Record<string, unknown>, id: strin
     rawStatus === 'REJETÉE' ||
     rawStatus === 'ARCHIVÉE' ||
     rawStatus === 'INACTIVE' ||
-    rawStatus === 'SUSPENDUE'
+    rawStatus === 'SUSPENDUE' ||
+    rawStatus === 'BLOQUÉE' ||
+    rawStatus === 'BLOQUEE' ||
+    rawStatus === 'BLOCKED'
       ? rawStatus
       : 'ACTIVE'
   ) as BillboardAd['status'];
 
-  const rawStatut = String(raw.statut || '').toLowerCase();
+  const rawStatut = String(raw.statut || '').trim().toUpperCase();
   const effectiveStatut: 'actif' | 'inactif' =
-    rawStatut === 'inactif' || effectiveStatus === 'REFUSÉE' || rawStatus === 'INACTIVE'
+    rawStatut === 'INACTIF' || effectiveStatus !== 'ACTIVE'
       ? 'inactif'
       : 'actif';
 
@@ -1962,36 +1980,25 @@ function mergeDualAdLists(panneauAds: BillboardAd[] = [], campagnesAds: Billboar
 
 export async function fetchOnlineBillboardAds(adminMode = false): Promise<BillboardAd[]> {
   try {
-    const [snap, panneauSnap, campagnesSnap, bannersDocs] = await Promise.all([
-      getDocs(query(collection(firestoreDb, COLLECTIONS.publicites))).catch(() => null),
-      getDocs(query(collection(firestoreDb, 'panneau_publicitaire'))).catch(() => null),
-      getDocs(query(collection(firestoreDb, 'campagnes_publicitaires'))).catch(() => null),
-      fetchBannersOnline(adminMode).catch(() => [] as BannerDocItem[]),
-    ]);
-
-    const [adList, panneauAds, campagnesAds] = await Promise.all([
-      Promise.all((snap?.docs || []).map((d) => hydrateBillboardAdFromDoc((d.data() || {}) as Record<string, unknown>, d.id))),
-      Promise.all((panneauSnap?.docs || []).map((d) => hydrateBillboardAdFromDoc((d.data() || {}) as Record<string, unknown>, d.id))),
-      Promise.all((campagnesSnap?.docs || []).map((d) => hydrateBillboardAdFromDoc((d.data() || {}) as Record<string, unknown>, d.id))),
-    ]);
-
+    const canReadAll = adminMode && isFirebaseAdminSignedIn();
+    const adsQuery = canReadAll
+      ? query(collection(firestoreDb, COLLECTIONS.publicites))
+      : query(
+          collection(firestoreDb, COLLECTIONS.publicites),
+          where('status', 'in', ['ACTIVE', 'active'])
+        );
+    const snap = await getDocs(adsQuery);
+    const adList = await Promise.all(
+      (snap?.docs || []).map((d) => hydrateBillboardAdFromDoc((d.data() || {}) as Record<string, unknown>, d.id))
+    );
     const deletedSet = getLocallyDeletedAdIds();
-    const bannerAds = (Array.isArray(bannersDocs) ? bannersDocs : []).map(bannerDocToBillboardAd);
-    const byId = new Map<string, BillboardAd>();
-    for (const ad of mergeDualAdLists(panneauAds, campagnesAds)) {
-      if (!deletedSet.has(ad.id)) byId.set(ad.id, ad);
-    }
-    for (const ad of adList) {
-      if (!deletedSet.has(ad.id)) byId.set(ad.id, ad);
-    }
-    for (const b of bannerAds) {
-      if (!deletedSet.has(b.id) && !byId.has(b.id)) byId.set(b.id, b);
-    }
-    return Array.from(byId.values()).sort((a, b) => {
-      const bTime = Date.parse(b.dateCreation || b.createdAt || b.startAt || '') || 0;
-      const aTime = Date.parse(a.dateCreation || a.createdAt || a.startAt || '') || 0;
-      return bTime - aTime;
-    });
+    return adList
+      .filter((ad) => ad && ad.id && !deletedSet.has(ad.id))
+      .sort((a, b) => {
+        const bTime = Date.parse(b.dateCreation || b.createdAt || b.startAt || '') || 0;
+        const aTime = Date.parse(a.dateCreation || a.createdAt || a.startAt || '') || 0;
+        return bTime - aTime;
+      });
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, COLLECTIONS.publicites);
     return [];
@@ -2001,83 +2008,22 @@ export async function fetchOnlineBillboardAds(adminMode = false): Promise<Billbo
 export function subscribeOnlineBillboardAds(
   onUpdate: (ads: BillboardAd[]) => void,
   onError?: (err: Error) => void,
-  limitCount = 20
+  limitCount = 20,
+  adminMode = false
 ): () => void {
   let disposed = false;
-  let bannerAds: BillboardAd[] = [];
-  let pubAds: BillboardAd[] = [];
-  let legacyPanneauAds: BillboardAd[] = [];
-  let legacyCampagneAds: BillboardAd[] = [];
   const safeLimit = Math.max(20, Math.min(500, limitCount || 20));
-  let panneauSeq = 0;
-  let campagneSeq = 0;
   let pubSeq = 0;
-
-  const emitMerged = () => {
-    if (disposed) return;
-    const deletedSet = getLocallyDeletedAdIds();
-    const byId = new Map<string, BillboardAd>();
-    for (const ad of mergeDualAdLists(legacyPanneauAds, legacyCampagneAds)) {
-      if (ad && ad.id && !deletedSet.has(ad.id)) byId.set(ad.id, ad);
-    }
-    for (const ad of (pubAds || [])) {
-      if (ad && ad.id && !deletedSet.has(ad.id)) byId.set(ad.id, ad);
-    }
-    for (const b of (bannerAds || [])) {
-      if (b && b.id && !deletedSet.has(b.id) && !byId.has(b.id)) byId.set(b.id, b);
-    }
-    onUpdate(
-      Array.from(byId.values()).sort((a, b) => {
-        const bTime = Date.parse(b.dateCreation || b.createdAt || b.startAt || '') || 0;
-        const aTime = Date.parse(a.dateCreation || a.createdAt || a.startAt || '') || 0;
-        return bTime - aTime;
-      })
-    );
-  };
-
-  const unsubBanners = subscribeBannersOnline((banners) => {
-    if (disposed) return;
-    bannerAds = (Array.isArray(banners) ? banners : []).map(bannerDocToBillboardAd);
-    emitMerged();
-  });
-
-  const unsubLegacyPanneau = subscribeFirestoreCollectionShared(
-    'panneau_publicitaire',
-    { limitCount: safeLimit },
-    (payload) => {
-      const seq = ++panneauSeq;
-      void Promise.all(
-        payload.docs.map((d) => hydrateBillboardAdFromDoc(d, d.id))
-      )
-        .then((ads) => {
-          if (disposed || seq !== panneauSeq) return;
-          legacyPanneauAds = Array.isArray(ads) ? ads : [];
-          emitMerged();
-        })
-        .catch(() => {});
-    }
-  );
-
-  const unsubLegacyCampagnes = subscribeFirestoreCollectionShared(
-    'campagnes_publicitaires',
-    { limitCount: safeLimit },
-    (payload) => {
-      const seq = ++campagneSeq;
-      void Promise.all(
-        payload.docs.map((d) => hydrateBillboardAdFromDoc(d, d.id))
-      )
-        .then((ads) => {
-          if (disposed || seq !== campagneSeq) return;
-          legacyCampagneAds = Array.isArray(ads) ? ads : [];
-          emitMerged();
-        })
-        .catch(() => {});
-    }
-  );
+  const canReadAll = adminMode && isFirebaseAdminSignedIn();
 
   const unsubPubs = subscribeFirestoreCollectionShared(
     COLLECTIONS.publicites,
-    { orderByField: 'createdAt', orderDirection: 'desc', limitCount: safeLimit },
+    canReadAll
+      ? { limitCount: safeLimit }
+      : {
+          limitCount: safeLimit,
+          whereClauses: [{ field: 'status', op: 'in', value: ['ACTIVE', 'active'] }],
+        },
     (payload) => {
       const seq = ++pubSeq;
       void Promise.all(
@@ -2085,8 +2031,15 @@ export function subscribeOnlineBillboardAds(
       )
         .then((ads) => {
           if (disposed || seq !== pubSeq) return;
-          pubAds = Array.isArray(ads) ? ads : [];
-          emitMerged();
+          const deletedSet = getLocallyDeletedAdIds();
+          const filtered = (Array.isArray(ads) ? ads : [])
+            .filter((ad) => ad && ad.id && !deletedSet.has(ad.id))
+            .sort((a, b) => {
+              const bTime = Date.parse(b.dateCreation || b.createdAt || b.startAt || '') || 0;
+              const aTime = Date.parse(a.dateCreation || a.createdAt || a.startAt || '') || 0;
+              return bTime - aTime;
+            });
+          onUpdate(filtered);
         })
         .catch((err) => {
           if (!disposed && onError) onError(err instanceof Error ? err : new Error(String(err)));
@@ -2110,9 +2063,6 @@ export function subscribeOnlineBillboardAds(
 
   return () => {
     disposed = true;
-    unsubBanners();
-    unsubLegacyPanneau();
-    unsubLegacyCampagnes();
     unsubPubs();
   };
 }

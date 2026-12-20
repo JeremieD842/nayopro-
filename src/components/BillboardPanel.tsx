@@ -289,8 +289,10 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
     const list = (Array.isArray(ads) ? ads : [])
       .filter((ad) => {
         if (!ad) return false;
-        const st = String(ad.status || '').toUpperCase();
+        const st = String(ad.status || '').trim().toUpperCase();
+        const rawStatut = String(ad.statut || '').trim().toUpperCase();
         if (
+          rawStatut === 'INACTIF' ||
           st === 'EN ATTENTE' ||
           st === 'EXPIRÉE' ||
           st === 'TERMINÉE' ||
@@ -306,7 +308,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
         ) {
           return false;
         }
-        return true;
+        return st === 'ACTIVE' || rawStatut === 'ACTIVE' || rawStatut === 'ACTIF';
       });
     return list.sort((a, b) => {
       const pinDiff = Number(Boolean(b.pinnedTop)) - Number(Boolean(a.pinnedTop));

@@ -91,6 +91,7 @@ import { PaymentLogo } from './PaymentLogo.tsx';
 import {
   ADMIN_FOUNDER_EMAIL,
   ensureAdminFirebaseSession,
+  firebaseAuth,
   isFirebaseAdminSignedIn,
   subscribeFirebaseAdminAuth,
   testConnection,
@@ -1636,8 +1637,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       loadOverview(true);
     }, 12000);
 
+    const unsubAdsDirect = subscribeOnlineBillboardAds((ads) => {
+      if (!active) return;
+      setFirestoreAdsSynced(true);
+      setFirestoreBillboardAds(Array.isArray(ads) ? ads : []);
+    }, undefined, 500, isFirebaseAdminSignedIn());
+    unsubs.push(unsubAdsDirect);
+
     const attachFirestoreListeners = () => {
-      if (!active || unsubs.length > 0) return;
+      if (!active || unsubs.length > 1) return;
       unsubs.push(
         subscribeAbonnementsOnline((abos) => {
           setFirestoreAbonnements(Array.isArray(abos) ? abos : []);
@@ -1651,10 +1659,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         subscribeReclamationsOnline((items) => {
           setFirestoreReclamations(Array.isArray(items) ? items : []);
         }),
-        subscribeOnlineBillboardAds((ads) => {
-          setFirestoreAdsSynced(true);
-          setFirestoreBillboardAds(Array.isArray(ads) ? ads : []);
-        }, undefined, 500),
         subscribeBlockedCountriesOnline((codes) => {
           setBlockedCountryCodes(Array.isArray(codes) ? codes : []);
         })
@@ -1670,6 +1674,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const unsubAuth = subscribeFirebaseAdminAuth((_user, isAdmin) => {
       setFirebaseAdminConnected(isAdmin);
       if (isAdmin) {
+        void fetchOnlineBillboardAds(true)
+          .then((ads) => {
+            if (active && Array.isArray(ads)) {
+              setFirestoreAdsSynced(true);
+              setFirestoreBillboardAds(ads);
+            }
+          })
+          .catch(() => {});
         void testConnection({ forceRefresh: true }).then((ok) => {
           if (ok && active) attachFirestoreListeners();
         });
@@ -1682,7 +1694,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       unsubs.forEach((fn) => fn());
       unsubAuth();
     };
-  }, []);
+  }, [firebaseAdminConnected]);
 
   useEffect(() => {
     if (!reportQuestionCustomRef.current) {
@@ -2826,6 +2838,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return;
     }
 
+    await waitForFirebaseAuthReady().catch(() => null);
+    if (!isFirebaseAdminSignedIn() && !firebaseAuth.currentUser) {
+      setAdFormError('Connexion Firebase Auth Admin requise (dimbelejeremie50@gmail.com) pour publier dans Firestore.');
+      return;
+    }
+
     publishingAdRef.current = true;
     setCreatingAd(true);
     stopVoiceRecording();
@@ -2880,7 +2898,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const finalImageUrl = finalImageUrls[0];
       const uploadedRealPhoto = uploadedImageUrls.length > 0;
 
-      // ÉTAPE 2 : Upload vidéo ensuite (100%, sans déconnecter sur erreur)
+      // ÉTAPE 2 : Upload vidéo obligatoire si sélectionnée — bloque la publication si échec
       if (selectedVideoFile) {
         setAdUploading(true);
         setAdUploadProgress(0);
@@ -2897,17 +2915,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               setAdUploadLabel(`Nouvelle tentative vidéo ${attempt}/${maxRetries}...`);
             },
           });
-          if (videoUrl) {
-            finalVideoUrl = videoUrl;
-          } else {
-            nonBlockingWarnings.push('Fichier vidéo vide ou non envoyé (max 500 Mo, 5 min max).');
+          if (!videoUrl) {
+            setAdFormError('Échec upload, réessaie');
+            return;
           }
+          finalVideoUrl = videoUrl;
         } catch (videoErr) {
-          console.warn('Video upload failed without disconnect:', videoErr);
-          finalVideoUrl = '';
-          nonBlockingWarnings.push(
-            formatRealAdError(videoErr, 'Fichier vidéo trop lourd ou vidéo trop longue (max 500 Mo, 5 min max).')
-          );
+          console.error('Video upload failed (publish blocked):', videoErr);
+          const detail = formatRealAdError(videoErr, '');
+          setAdFormError(detail ? `Échec upload, réessaie — ${detail}` : 'Échec upload, réessaie');
+          return;
         }
       }
 
@@ -3040,44 +3057,64 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         status: 'ACTIVE',
       });
 
-      await publishBillboardAdOnline(
-        {
-          ...res.ad,
-          nomSociete: nomVal || resolvedTitle,
-          numeroWhatsapp: phoneVal,
-          priceLabel: prixVal || undefined,
-          description: descVal,
-          lien: lienVal || undefined,
-          zone_secrete: adZoneSecrete,
-          province_secrete: adZoneSecrete === 'PROVINCE' ? adProvinceSecrete : undefined,
-          pays_secret: adZoneSecrete === 'PAYS' ? adPaysSecret : undefined,
-          ville_secrete: adVilleSecrete.trim() || undefined,
-          imageUrl: finalImageUrl,
-          imageUrls: finalImageUrls,
-          videoUrl: finalVideoUrl || undefined,
-          audioUrl: finalAudioUrl || undefined,
-          sonType: finalSonType,
-          sonPretLabel: finalSonPretLabel || undefined,
-          aExpiration: adHasExpiration,
-          dureeNombre: safeDureeNombre,
-          dureeUnite: adDurationUnit,
-          datePublication: datePublicationIso,
-          dateExpiration: dateExpirationIso,
-          mediaUrl: primaryMediaUrl,
-          photoDataUrl: finalImageUrl,
-          videoDataUrl: finalVideoUrl || undefined,
-          mediaItems: finalMediaItems,
-          mediaType: primaryMediaType,
-        },
-        { requireGoogleAuth: isFirebaseAdminSignedIn() }
-      ).catch((syncErr) => {
-        console.warn('publishBillboardAdOnline background sync notice:', syncErr);
-        return null;
-      });
+      let firestoreSynced = false;
+      let firestoreSyncWarning: string | null = null;
+      let publishedOnlineAd: BillboardAd | null = null;
+
+      try {
+        const syncResult = await publishBillboardAdOnline(
+          {
+            ...res.ad,
+            nomSociete: nomVal || resolvedTitle,
+            numeroWhatsapp: phoneVal,
+            priceLabel: prixVal || undefined,
+            description: descVal,
+            lien: lienVal || undefined,
+            zone_secrete: adZoneSecrete,
+            province_secrete: adZoneSecrete === 'PROVINCE' ? adProvinceSecrete : undefined,
+            pays_secret: adZoneSecrete === 'PAYS' ? adPaysSecret : undefined,
+            ville_secrete: adVilleSecrete.trim() || undefined,
+            imageUrl: finalImageUrl,
+            imageUrls: finalImageUrls,
+            videoUrl: finalVideoUrl || undefined,
+            audioUrl: finalAudioUrl || undefined,
+            sonType: finalSonType,
+            sonPretLabel: finalSonPretLabel || undefined,
+            aExpiration: adHasExpiration,
+            dureeNombre: safeDureeNombre,
+            dureeUnite: adDurationUnit,
+            datePublication: datePublicationIso,
+            dateExpiration: dateExpirationIso,
+            mediaUrl: primaryMediaUrl,
+            photoDataUrl: finalImageUrl,
+            videoDataUrl: finalVideoUrl || undefined,
+            mediaItems: finalMediaItems,
+            mediaType: primaryMediaType,
+          },
+          { requireGoogleAuth: true }
+        );
+        publishedOnlineAd = syncResult.ad;
+        firestoreSynced = syncResult.firestoreSynced;
+        if (!syncResult.firestoreSynced) {
+          setAdFormError(syncResult.firestoreSyncError || 'Échec upload, réessaie');
+          return;
+        }
+      } catch (syncErr) {
+        console.error('publishBillboardAdOnline error:', syncErr);
+        setAdFormError(formatRealAdError(syncErr, 'Échec upload, réessaie'));
+        return;
+      }
+
+      if (firestoreSynced && publishedOnlineAd && publishedOnlineAd.id) {
+        setFirestoreBillboardAds((prev) => {
+          const rest = (Array.isArray(prev) ? prev : []).filter((item) => item && item.id !== publishedOnlineAd!.id);
+          return [publishedOnlineAd!, ...rest];
+        });
+      }
 
       recentPublishedMapRef.current.set(dupKey, Date.now());
 
-      // ÉTAPE 5 : Vider complètement le formulaire et afficher "Publiée"
+      // ÉTAPE 5 : Vider complètement le formulaire et afficher le vrai résultat de sauvegarde
       setAdNomSociete('');
       setAdTitle('');
       setAdDesc('');
@@ -3108,13 +3145,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       if (nonBlockingWarnings.length > 0) {
         setAdVideoError(nonBlockingWarnings.join(' · '));
       }
-      setAdFormSuccess('Publiée');
-      notifySuccess(`Publiée - ${formatHeureCongo()}`);
+      if (firestoreSyncWarning) {
+        setAdFormError(firestoreSyncWarning);
+        setAdFormSuccess(firestoreSynced ? 'Publiée' : null);
+      } else {
+        setAdFormError(null);
+        setAdFormSuccess('Publiée');
+        notifySuccess(`Publiée - ${formatHeureCongo()}`);
+      }
       loadOverview(true);
       void loadFirestoreAdminData(false);
       void fetchOnlineBillboardAds(true)
         .then((ads) => {
-          if (Array.isArray(ads)) setFirestoreBillboardAds(ads);
+          if (Array.isArray(ads)) {
+            setFirestoreBillboardAds((prev) => {
+              const byId = new Map<string, BillboardAd>();
+              for (const existing of prev) {
+                if (existing && existing.id) byId.set(existing.id, existing);
+              }
+              for (const onlineAd of ads) {
+                if (onlineAd && onlineAd.id) byId.set(onlineAd.id, onlineAd);
+              }
+              return Array.from(byId.values());
+            });
+          }
         })
         .catch(() => {});
       onDataChanged();
@@ -5852,13 +5906,13 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
 
   const allAdComments = useMemo(() => {
     const out: { ad: BillboardAd; comment: NonNullable<BillboardAd['comments']>[number] }[] = [];
-    for (const ad of data?.billboardAds || []) {
+    for (const ad of firestoreBillboardAds) {
       for (const c of ad.comments || []) {
         out.push({ ad, comment: c });
       }
     }
     return out.sort((a, b) => Date.parse(b.comment.createdAt) - Date.parse(a.comment.createdAt));
-  }, [data?.billboardAds]);
+  }, [firestoreBillboardAds]);
 
   const invoiceTotals = useMemo(() => {
     const now = Date.now();
@@ -5898,17 +5952,9 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
     const serverDeleted = Array.isArray(data?.deletedBillboardAdIds) ? data.deletedBillboardAdIds : [];
     for (const id of serverDeleted) deletedIds.add(id);
     const byId = new Map<string, BillboardAd>();
-    if (firestoreAdsSynced) {
-      for (const ad of (Array.isArray(firestoreBillboardAds) ? firestoreBillboardAds : [])) {
-        if (ad && ad.id && !deletedIds.has(ad.id)) {
-          byId.set(ad.id, ad);
-        }
-      }
-    } else {
-      for (const ad of (Array.isArray(data?.billboardAds) ? data.billboardAds : [])) {
-        if (ad && ad.id && !deletedIds.has(ad.id)) {
-          byId.set(ad.id, ad);
-        }
+    for (const ad of (Array.isArray(firestoreBillboardAds) ? firestoreBillboardAds : [])) {
+      if (ad && ad.id && !deletedIds.has(ad.id)) {
+        byId.set(ad.id, ad);
       }
     }
     return Array.from(byId.values()).sort((a, b) => {
@@ -5916,7 +5962,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
       const aTime = Date.parse(a.dateCreation || a.createdAt || a.startAt || '') || 0;
       return bTime - aTime;
     });
-  }, [data?.billboardAds, data?.deletedBillboardAdIds, firestoreAdsSynced, firestoreBillboardAds]);
+  }, [data?.deletedBillboardAdIds, firestoreBillboardAds]);
 
   if (loading && (!serverVerifiedAdmin || !data)) {
     return (
@@ -5953,7 +5999,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
   }
 
   const { stats, securityAlerts } = data;
-  const activeAdsCount = (data?.billboardAds || []).filter((a) => a.status === 'ACTIVE').length;
+  const activeAdsCount = mergedAdminAds.filter((a) => a.status === 'ACTIVE' && String(a.statut || '').toLowerCase() !== 'inactif').length;
   const openSosCount = (data.sosAlerts || []).filter((s) => s.status !== 'RÉSOLU').length;
   const openProblemsCount = (data.problemRequests || []).filter((p) => p.status === 'NOUVEAU').length;
   const unreadNotificationsList = (data.adminNotifications || []).filter((n) => !n.read);

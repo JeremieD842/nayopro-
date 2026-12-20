@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Award,
   AlertTriangle,
@@ -13,6 +13,7 @@ import {
   FileText,
   Heart,
   KeyRound,
+  Loader2,
   LogOut,
   MapPin,
   Megaphone,
@@ -60,6 +61,7 @@ import {
 import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/formValidation.ts';
 import { SITE_LANGUAGES, tx, useLanguage } from '../lib/i18n.tsx';
 import { BusyLabel, useActionLock } from '../lib/useActionLock.ts';
+import { compressPhotoForBillboard, validatePhotoFile } from '../lib/mediaUpload.ts';
 import { compressImageFile } from '../lib/v5Assets.ts';
 import type {
   DepartmentItem,
@@ -192,6 +194,10 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
   // Inscription Utilisateur NAYOPRO
   const [name, setName] = useState('');
   const [avatarDataUrl, setAvatarDataUrl] = useState('');
+  const clientAvatarInputRef = useRef<HTMLInputElement | null>(null);
+  const [uploadingClientAvatar, setUploadingClientAvatar] = useState(false);
+  const [clientAvatarError, setClientAvatarError] = useState<string | null>(null);
+  const [clientAvatarSuccess, setClientAvatarSuccess] = useState<string | null>(null);
   const [selectedCountryCode, setSelectedCountryCode] = useState(DEFAULT_COUNTRY_CODE);
   const [blockedCountryCodes, setBlockedCountryCodes] = useState<string[]>([]);
   const [phone, setPhone] = useState('');
@@ -730,6 +736,47 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
     });
   };
 
+  const handleClientAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !currentUser || uploadingClientAvatar) return;
+
+    setClientAvatarError(null);
+    setClientAvatarSuccess(null);
+
+    const check = validatePhotoFile(file);
+    if (!check.ok) {
+      setClientAvatarError(check.error || tx(lang, 'Format photo non supporté (JPG, PNG, WEBP).', 'Fɔtɔ esengeli JPG, PNG, WEBP.', 'Unsupported photo format (JPG, PNG, WEBP).', 'Aina ya picha haikubaliwi (JPG, PNG, WEBP).'));
+      return;
+    }
+
+    setUploadingClientAvatar(true);
+    try {
+      const prepared = await compressPhotoForBillboard(file);
+      const signed = await api.signClientAvatarCloudinaryUpload({
+        fileName: prepared.name || file.name,
+        mimeType: prepared.type || file.type || 'image/jpeg',
+        totalBytes: prepared.size,
+      });
+      const uploadedUrl = await api.uploadFileToCloudinarySignedUrl({
+        signed,
+        file: prepared,
+        fileName: prepared.name || file.name,
+      });
+      const res = await api.updateClientProfile({ avatarDataUrl: uploadedUrl });
+      onUserUpdated?.(res.user);
+      setClientAvatarSuccess(tx(lang, 'Photo de profil mise à jour.', 'Fɔtɔ ya profil esalami sika.', 'Profile photo updated.', 'Picha ya wasifu imesasishwa.'));
+    } catch (err) {
+      setClientAvatarError(
+        err instanceof Error
+          ? err.message
+          : tx(lang, 'Échec de l’envoi de la photo.', 'Kotinda fɔtɔ elongi te.', 'Failed to upload photo.', 'Imeshindwa kupakia picha.')
+      );
+    } finally {
+      setUploadingClientAvatar(false);
+    }
+  };
+
   // VUE CLIENT CONNECTÉ
   if (currentUser?.role === 'CLIENT') {
     const isClientStrictlyVerified = isExpertVerifiedStrict(null, currentUser);
@@ -738,17 +785,50 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
         <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-700 p-5 sm:p-7 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
-              {currentUser.avatarDataUrl ? (
-                <img
-                  src={currentUser.avatarDataUrl}
-                  alt={currentUser.name}
-                  className="w-16 h-16 rounded-2xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+              <div className="relative shrink-0">
+                <input
+                  ref={clientAvatarInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  aria-label="Choisir une photo"
+                  className="hidden"
+                  onChange={handleClientAvatarFileChange}
                 />
-              ) : (
-                <div className="w-16 h-16 rounded-2xl bg-[#071A3E] text-[#FFC107] font-display font-black text-xl flex items-center justify-center shrink-0">
-                  {currentUser.name.slice(0, 2).toUpperCase()}
-                </div>
-              )}
+                <button
+                  type="button"
+                  onClick={() => clientAvatarInputRef.current?.click()}
+                  disabled={uploadingClientAvatar}
+                  title={tx(lang, 'Choisir une photo', 'Pona fɔtɔ', 'Choose a photo', 'Chagua picha')}
+                  aria-label={tx(lang, 'Choisir une photo', 'Pona fɔtɔ', 'Choose a photo', 'Chagua picha')}
+                  className="group relative w-16 h-16 rounded-2xl overflow-hidden focus:outline-none focus:ring-2 focus:ring-[#00C2A8] cursor-pointer disabled:opacity-70"
+                >
+                  {currentUser.avatarDataUrl ? (
+                    <img
+                      src={currentUser.avatarDataUrl}
+                      alt={currentUser.name}
+                      className="w-16 h-16 rounded-2xl object-cover border border-slate-200 dark:border-slate-700"
+                    />
+                  ) : (
+                    <div className="w-16 h-16 rounded-2xl bg-[#071A3E] text-[#FFC107] font-display font-black text-xl flex items-center justify-center">
+                      {currentUser.name.slice(0, 2).toUpperCase()}
+                    </div>
+                  )}
+                  <span className="absolute inset-0 rounded-2xl bg-black/45 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity flex items-center justify-center text-white">
+                    {uploadingClientAvatar ? (
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                    ) : (
+                      <Camera className="w-5 h-5" />
+                    )}
+                  </span>
+                </button>
+                <span className="pointer-events-none absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-[#071A3E] border-2 border-white dark:border-slate-900 text-[#FFC107] flex items-center justify-center shadow-sm">
+                  {uploadingClientAvatar ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Camera className="w-3 h-3" />
+                  )}
+                </span>
+              </div>
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="text-xs font-bold text-[#00C2A8] uppercase tracking-wide">
@@ -806,6 +886,18 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
               </button>
             </div>
           </div>
+
+          {(clientAvatarError || clientAvatarSuccess) && (
+            <p
+              className={`text-xs font-semibold ${
+                clientAvatarError
+                  ? 'text-red-600 dark:text-red-400'
+                  : 'text-emerald-600 dark:text-emerald-400'
+              }`}
+            >
+              {clientAvatarError || clientAvatarSuccess}
+            </p>
+          )}
 
           <MatriculeCard
             matricule={currentUser.matricule || 'NAYO-CL-0001'}

@@ -2845,7 +2845,9 @@ export async function createApp(
         user.gpsLng = Number(lng.toFixed(5));
       }
     }
-    const avatarDataUrl = isSafeAttachmentDataUrl(req.body?.avatarDataUrl);
+    const avatarDataUrl =
+      isSafeRemoteMediaUrl(req.body?.avatarDataUrl) ||
+      isSafeAttachmentDataUrl(req.body?.avatarDataUrl);
     if (avatarDataUrl) {
       user.avatarDataUrl = avatarDataUrl;
       if (user.providerId) {
@@ -11162,7 +11164,12 @@ export async function createApp(
   // CLOUDINARY GRATUIT (Sans carte bancaire, zéro Blaze, zéro /tmp, suppression Admin uniquement)
   // =========================================================================
   function getCloudinaryConfig(): { cloudName: string; apiKey: string; apiSecret: string; folder: string } | null {
-    let cloudName = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
+    let cloudName = (
+      process.env.CLOUDINARY_CLOUD_NAME ||
+      process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME ||
+      process.env.VITE_CLOUDINARY_CLOUD_NAME ||
+      ''
+    ).trim();
     let apiKey = (process.env.CLOUDINARY_API_KEY || '').trim();
     let apiSecret = (process.env.CLOUDINARY_API_SECRET || '').trim();
     const rawCloudinaryUrl = (process.env.CLOUDINARY_URL || '').trim();
@@ -11183,7 +11190,11 @@ export async function createApp(
         // ignore invalid CLOUDINARY_URL format
       }
     }
-    const rawFolder = (process.env.CLOUDINARY_FOLDER || 'panneau_publicitaire').trim();
+    const rawFolder = (
+      process.env.CLOUDINARY_FOLDER ||
+      process.env.NEXT_PUBLIC_CLOUDINARY_FOLDER ||
+      'panneau_publicitaire'
+    ).trim();
     if (!cloudName || !apiKey || !apiSecret) return null;
     if (/^(TON_API_KEY|TON_API_SECRET|YOUR_API_KEY|YOUR_API_SECRET|API_KEY|API_SECRET)$/i.test(apiKey) ||
         /^(TON_API_KEY|TON_API_SECRET|YOUR_API_KEY|YOUR_API_SECRET|API_KEY|API_SECRET)$/i.test(apiSecret)) {
@@ -11370,6 +11381,62 @@ export async function createApp(
       publicId,
       folder: cfg.folder,
       resourceType,
+      mimeType: resolvedMime,
+    });
+  });
+
+  app.post('/api/client/media/cloudinary/sign-avatar', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const cfg = getCloudinaryConfig();
+    if (!cfg) {
+      res.status(503).json({
+        notConfigured: true,
+        error: "Cloudinary n'est pas encore configuré côté serveur.",
+      });
+      return;
+    }
+
+    const rawFileName = sanitizeText(req.body?.fileName, 160) || 'avatar.jpg';
+    const totalBytes = Number(req.body?.totalBytes);
+    const extMatch = rawFileName.toLowerCase().match(/\.([a-z0-9]+)$/);
+    const ext = extMatch ? extMatch[1] : '';
+    const resolvedMime = BILLBOARD_PHOTO_EXT_MIME[ext];
+    if (!resolvedMime) {
+      res.status(400).json({ error: 'Format photo non supporté (JPG, PNG, WEBP requis).' });
+      return;
+    }
+
+    const maxAvatarBytes = 10 * 1024 * 1024;
+    if (!Number.isFinite(totalBytes) || totalBytes <= 0 || totalBytes > maxAvatarBytes) {
+      const sizeMb = Math.round((Number(totalBytes) || 0) / (1024 * 1024));
+      res.status(400).json({ error: `Photo trop lourde (${sizeMb} Mo, max 10 Mo).` });
+      return;
+    }
+
+    const safeOwner = (req.authUser?.id || 'client').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32);
+    const baseName =
+      rawFileName
+        .replace(/\.[^.]+$/, '')
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .slice(0, 32) || 'avatar';
+    const publicId = `${cfg.folder}/avatar_${safeOwner}_${Date.now()}_${crypto.randomBytes(3).toString('hex')}_${baseName}`;
+    if (!isAllowedCloudinaryPublicId(publicId, cfg.folder)) {
+      res.status(400).json({ error: 'Identifiant photo invalide.' });
+      return;
+    }
+    const timestamp = Math.floor(Date.now() / 1000);
+    const signature = signCloudinaryParams({ public_id: publicId, timestamp }, cfg.apiSecret);
+    const uploadUrl = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/image/upload`;
+
+    res.json({
+      ok: true,
+      uploadUrl,
+      cloudName: cfg.cloudName,
+      apiKey: cfg.apiKey,
+      timestamp,
+      signature,
+      publicId,
+      folder: cfg.folder,
+      resourceType: 'image' as const,
       mimeType: resolvedMime,
     });
   });

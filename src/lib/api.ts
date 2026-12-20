@@ -1788,6 +1788,26 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  signClientAvatarCloudinaryUpload: (payload: {
+    fileName: string;
+    mimeType?: string;
+    totalBytes: number;
+  }) =>
+    request<{
+      ok: boolean;
+      uploadUrl: string;
+      cloudName: string;
+      apiKey: string;
+      timestamp: number;
+      signature: string;
+      publicId: string;
+      folder: string;
+      resourceType: 'image';
+      mimeType: string;
+    }>('/api/client/media/cloudinary/sign-avatar', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   adminDeleteCloudinaryMedia: (payload: {
     url?: string;
     publicId?: string;

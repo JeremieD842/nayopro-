@@ -1331,20 +1331,42 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(adId);
     }
 
-    // Collection publicites for real-time advertisements (public read, Founder Admin full access, public counter increments)
+    // Collection publicites for real-time advertisements (public read ACTIVE only, Admin or authenticated owner write/delete)
     match /publicites/{adId} {
-      allow get: if isValidId(adId);
-      allow list: if true;
-      allow create: if isFounderAdmin() || request.auth != null;
-      allow update: if isFounderAdmin() || request.auth != null || (
-        isValidId(adId)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'vues', 'vues_totales', 'actions_click', 'clics_voir',
-          'actions_whatsapp', 'clics_whatsapp', 'actions_call',
-          'actions_message', 'actions_view_profile'
-        ])
+      allow get: if isValidId(adId) && (
+        resource.data.status in ['ACTIVE', 'active']
+        || resource.data.statut in ['ACTIVE', 'active', 'actif']
+        || isAdmin()
+        || (isSignedIn() && resource.data.ownerUid == request.auth.uid)
       );
-      allow delete: if isFounderAdmin() || request.auth != null;
+      allow list: if resource.data.status in ['ACTIVE', 'active']
+        || resource.data.statut in ['ACTIVE', 'active', 'actif']
+        || isAdmin();
+      allow create: if isValidId(adId)
+        && isSignedIn()
+        && (
+          isAdmin()
+          || (
+            request.resource.data.ownerUid == request.auth.uid
+            && request.resource.data.status == 'EN ATTENTE'
+          )
+        );
+      allow update: if isValidId(adId)
+        && isSignedIn()
+        && (
+          isAdmin()
+          || (
+            resource.data.ownerUid == request.auth.uid
+            && request.resource.data.ownerUid == resource.data.ownerUid
+            && request.resource.data.status == resource.data.status
+          )
+        );
+      allow delete: if isValidId(adId)
+        && isSignedIn()
+        && (
+          isAdmin()
+          || resource.data.ownerUid == request.auth.uid
+        );
     }
 
     // 1b. Panneau Publicitaire V8.2 (public read, validated EN ATTENTE create or Admin, Admin update/delete)

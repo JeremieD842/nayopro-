@@ -143,21 +143,30 @@ service firebase.storage {
 
     match /products/{allPaths=**} {
       allow read: if true;
-      allow write: if isSignedIn();
+      allow create: if isAdminUser() || (isSignedIn() && request.resource.metadata != null && request.resource.metadata.ownerUid == request.auth.uid);
+      allow update: if isAdminUser() || (isSignedIn() && resource.metadata != null && resource.metadata.ownerUid == request.auth.uid && request.resource.metadata.ownerUid == request.auth.uid);
+      allow delete: if isAdminUser() || (isSignedIn() && resource.metadata != null && resource.metadata.ownerUid == request.auth.uid);
     }
 
     match /orders/{allPaths=**} {
-      allow read, write: if isSignedIn();
+      allow read: if isAdminUser() || (isSignedIn() && resource.metadata != null && resource.metadata.ownerUid == request.auth.uid);
+      allow create: if isAdminUser() || (isSignedIn() && request.resource.metadata != null && request.resource.metadata.ownerUid == request.auth.uid);
+      allow update: if isAdminUser() || (isSignedIn() && resource.metadata != null && resource.metadata.ownerUid == request.auth.uid && request.resource.metadata.ownerUid == request.auth.uid);
+      allow delete: if isAdminUser() || (isSignedIn() && resource.metadata != null && resource.metadata.ownerUid == request.auth.uid);
     }
 
     match /public/{allPaths=**} {
       allow read: if true;
-      allow write: if isSignedIn();
+      allow create: if isAdminUser() || (isSignedIn() && request.resource.metadata != null && request.resource.metadata.ownerUid == request.auth.uid);
+      allow update: if isAdminUser() || (isSignedIn() && resource.metadata != null && resource.metadata.ownerUid == request.auth.uid && request.resource.metadata.ownerUid == request.auth.uid);
+      allow delete: if isAdminUser() || (isSignedIn() && resource.metadata != null && resource.metadata.ownerUid == request.auth.uid);
     }
 
     match /uploads/{allPaths=**} {
-      allow read: if true;
-      allow write: if isSignedIn();
+      allow read: if isAdminUser() || (isSignedIn() && resource.metadata != null && resource.metadata.ownerUid == request.auth.uid);
+      allow create: if isAdminUser() || (isSignedIn() && request.resource.metadata != null && request.resource.metadata.ownerUid == request.auth.uid);
+      allow update: if isAdminUser() || (isSignedIn() && resource.metadata != null && resource.metadata.ownerUid == request.auth.uid && request.resource.metadata.ownerUid == request.auth.uid);
+      allow delete: if isAdminUser() || (isSignedIn() && resource.metadata != null && resource.metadata.ownerUid == request.auth.uid);
     }
 
     match /{allPaths=**} {

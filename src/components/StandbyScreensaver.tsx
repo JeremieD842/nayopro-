@@ -294,8 +294,10 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
     return (Array.isArray(billboardAds) ? billboardAds : [])
       .filter((ad) => {
         if (!ad) return false;
-        const st = String(ad.status || '').toUpperCase();
+        const st = String(ad.status || '').trim().toUpperCase();
+        const rawStatut = String(ad.statut || '').trim().toUpperCase();
         if (
+          rawStatut === 'INACTIF' ||
           st === 'EN ATTENTE' ||
           st === 'EXPIRÉE' ||
           st === 'TERMINÉE' ||
@@ -311,7 +313,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
         ) {
           return false;
         }
-        return true;
+        return st === 'ACTIVE' || rawStatut === 'ACTIVE' || rawStatut === 'ACTIF';
       })
       .sort((a, b) => {
         const pinDiff = Number(Boolean(b.pinnedTop)) - Number(Boolean(a.pinnedTop));
