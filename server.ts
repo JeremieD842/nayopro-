@@ -16,6 +16,7 @@ import {
   computePlatformStats,
   computeSecurityAlerts,
   createIsolatedPreviewState,
+  decryptSecretCode,
   detectSuspectWords,
   encryptSecretCode,
   ensureAdminAccount,
@@ -1996,6 +1997,91 @@ export async function createApp(
   const CODE_MAX_FAILURES = 3;
   const CODE_LOCKOUT_MS = 10 * 60 * 1000;
 
+  function normalizeCodeLoginId(raw: unknown): string {
+    return String(raw || '')
+      .replace(/[\u200B-\u200D\uFEFF]/g, '')
+      .replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/g, '-')
+      .trim()
+      .replace(/\s+/g, '')
+      .toUpperCase();
+  }
+
+  function buildIdentifierLockSuffixes(opts: {
+    rawIdentifier?: string;
+    user?: Pick<StoredUser, 'id' | 'matricule' | 'jobMatricule' | 'email' | 'phone'> | null;
+  }): Set<string> {
+    const suffixes = new Set<string>();
+    const addCandidate = (val?: string | null) => {
+      const clean = (val || '').trim();
+      if (!clean) return;
+      const normId = normalizeCodeLoginId(clean);
+      if (normId) suffixes.add(normId);
+      const upper = clean.toUpperCase().replace(/\s+/g, '');
+      if (upper) suffixes.add(upper);
+      const normPhone = normalizeKinshasaPhone(clean);
+      if (normPhone && normPhone.length >= 8) suffixes.add(normPhone);
+      if (clean.includes('@')) suffixes.add(clean.toLowerCase());
+    };
+    addCandidate(opts.rawIdentifier);
+    if (opts.user) {
+      addCandidate(opts.user.id);
+      addCandidate(opts.user.matricule);
+      addCandidate(opts.user.jobMatricule);
+      addCandidate(opts.user.email);
+      addCandidate(opts.user.phone);
+    }
+    return suffixes;
+  }
+
+  function clearCodeLoginFailuresForUser(opts: {
+    rawIdentifier?: string;
+    user?: Pick<StoredUser, 'id' | 'matricule' | 'jobMatricule' | 'email' | 'phone'> | null;
+  }): number {
+    const suffixes = buildIdentifierLockSuffixes(opts);
+    let cleared = 0;
+    for (const key of Array.from(codeLoginFailures.keys())) {
+      const idx = key.indexOf(':');
+      const keySuffix = idx >= 0 ? key.slice(idx + 1) : key;
+      const keyUpper = normalizeCodeLoginId(keySuffix);
+      if (suffixes.has(keySuffix) || suffixes.has(keyUpper)) {
+        codeLoginFailures.delete(key);
+        cleared += 1;
+      }
+    }
+    return cleared;
+  }
+
+  function getCodeLoginFailureStatsForUser(opts: {
+    rawIdentifier?: string;
+    user?: Pick<StoredUser, 'id' | 'matricule' | 'jobMatricule' | 'email' | 'phone'> | null;
+  }): { failureCount: number; locked: boolean; lockedUntil: number; attemptsRemaining: number } {
+    const suffixes = buildIdentifierLockSuffixes(opts);
+    const now = Date.now();
+    let maxCount = 0;
+    let maxLockedUntil = 0;
+    for (const [key, entry] of codeLoginFailures.entries()) {
+      const idx = key.indexOf(':');
+      const keySuffix = idx >= 0 ? key.slice(idx + 1) : key;
+      const keyUpper = normalizeCodeLoginId(keySuffix);
+      if (suffixes.has(keySuffix) || suffixes.has(keyUpper)) {
+        if (entry.lockedUntil > now) {
+          maxLockedUntil = Math.max(maxLockedUntil, entry.lockedUntil);
+          maxCount = Math.max(maxCount, entry.count);
+        } else if (entry.lockedUntil === 0) {
+          maxCount = Math.max(maxCount, entry.count);
+        }
+      }
+    }
+    const locked = maxLockedUntil > now;
+    const failureCount = Math.min(CODE_MAX_FAILURES, maxCount);
+    return {
+      failureCount,
+      locked,
+      lockedUntil: locked ? maxLockedUntil : 0,
+      attemptsRemaining: locked ? 0 : Math.max(0, CODE_MAX_FAILURES - failureCount),
+    };
+  }
+
   app.post('/api/auth/whatsapp-send-code', (req, res) => {
     const ip = getClientIp(req);
     const rateKey = `wa-otp:${ip}`;
@@ -2229,11 +2315,12 @@ export async function createApp(
   } | null> {
     const fbCfg = readServerFirebaseConfig();
     if (!fbCfg) return null;
-    const cleanId = rawIdentifier.trim();
+    const cleanId = rawIdentifier.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
     if (!cleanId) return null;
 
+    const normalizedMatricule = normalizeCodeLoginId(cleanId);
     const candidates: Array<{ field: string; value: string }> = [
-      { field: 'matricule', value: cleanId.toUpperCase().replace(/\s+/g, '') },
+      { field: 'matricule', value: normalizedMatricule },
     ];
     const phoneNoSpaces = cleanId.replace(/\s+/g, '');
     if (phoneNoSpaces.replace(/\D/g, '').length >= 8) {
@@ -2311,6 +2398,50 @@ export async function createApp(
         };
       } catch {
         // ignore network timeout on one candidate and try next
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+
+    if (/^[a-zA-Z0-9_-]{4,128}$/.test(cleanId)) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      try {
+        const docEndpoint = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbCfg.projectId)}/databases/${encodeURIComponent(fbCfg.databaseId)}/documents/users/${encodeURIComponent(cleanId)}?key=${encodeURIComponent(fbCfg.apiKey)}`;
+        const res = await fetch(docEndpoint, { signal: controller.signal });
+        if (res.ok) {
+          const doc = (await res.json()) as { name?: string; fields?: Record<string, unknown> };
+          if (doc?.name && doc?.fields) {
+            const f = doc.fields;
+            const roleRaw = extractFsString(f.role).toUpperCase();
+            const role: UserRole =
+              roleRaw === 'ENTREPRISE'
+                ? 'ENTREPRISE'
+                : roleRaw === 'PRESTATAIRE'
+                  ? 'PRESTATAIRE'
+                  : 'CLIENT';
+            return {
+              id: cleanId,
+              name: extractFsString(f.nom) || extractFsString(f.name) || cleanId,
+              phone: extractFsString(f.telephone) || extractFsString(f.phone),
+              email: extractFsString(f.email).toLowerCase(),
+              matricule: normalizeCodeLoginId(extractFsString(f.matricule) || 'NAYO-CL'),
+              role,
+              province: extractFsString(f.province) || 'Kinshasa',
+              commune: extractFsString(f.commune) || 'Gombe',
+              codeSecret: extractFsString(f.codeSecret) || extractFsString(f.secretCode),
+              suspended: extractFsBool(f.suspended) || extractFsString(f.status).toUpperCase() === 'BLOQUÉ',
+              avatarDataUrl:
+                isSafeRemoteMediaUrl(extractFsString(f.avatarDataUrl)) ||
+                isSafeAttachmentDataUrl(extractFsString(f.avatarDataUrl)),
+              companyLogoDataUrl:
+                isSafeRemoteMediaUrl(extractFsString(f.companyLogoDataUrl)) ||
+                isSafeAttachmentDataUrl(extractFsString(f.companyLogoDataUrl)),
+            };
+          }
+        }
+      } catch {
+        // ignore doc lookup timeout
       } finally {
         clearTimeout(timeout);
       }
@@ -2658,8 +2789,8 @@ export async function createApp(
   app.post('/api/auth/code-login', async (req, res) => {
     const ip = getClientIp(req);
     const rawIdentifier = sanitizeText(req.body?.identifier || req.body?.phone || req.body?.matricule || req.body?.email, 160);
-    const identifierUpper = rawIdentifier.toUpperCase().replace(/\s+/g, '');
-    const identifierLower = rawIdentifier.toLowerCase();
+    const identifierUpper = normalizeCodeLoginId(rawIdentifier);
+    const identifierLower = rawIdentifier.trim().toLowerCase();
     const normalizedPhone = normalizeKinshasaPhone(rawIdentifier);
     const secretCode = sanitizeText(req.body?.secretCode, 10).replace(/\s+/g, '');
     const lockKey = `${ip}:${identifierUpper || normalizedPhone || 'empty'}`;
@@ -2683,8 +2814,8 @@ export async function createApp(
       (u) =>
         u.role !== 'ADMIN' &&
         !u.inactiveCleanedAt &&
-        ((u.matricule && u.matricule.toUpperCase() === identifierUpper) ||
-          (u.jobMatricule && u.jobMatricule.toUpperCase() === identifierUpper) ||
+        ((u.matricule && normalizeCodeLoginId(u.matricule) === identifierUpper) ||
+          (u.jobMatricule && normalizeCodeLoginId(u.jobMatricule) === identifierUpper) ||
           (u.email && rawIdentifier.includes('@') && u.email.toLowerCase() === identifierLower) ||
           (normalizedPhone.length >= 8 && u.phone && normalizeKinshasaPhone(u.phone) === normalizedPhone))
     );
@@ -2777,6 +2908,7 @@ export async function createApp(
     }
 
     codeLoginFailures.delete(lockKey);
+    clearCodeLoginFailuresForUser({ rawIdentifier, user });
     user.lastActiveAt = new Date().toISOString();
     user.warned55At = null;
     saveDatabase();
@@ -7325,13 +7457,17 @@ export async function createApp(
       }
       const normPhone = normalizeKinshasaPhone(phone);
       const normEmail = email.trim().toLowerCase();
-      const exists = db.users.some(
+      const rawRemoteCode = sanitizeText(r.adminVisibleCode, 16).replace(/\s+/g, '');
+      const validRemoteCode = /^\d{4}$/.test(rawRemoteCode) ? rawRemoteCode : '';
+      const cleanMatricule = sanitizeText(r.matricule, 60).replace(/\s+/g, '').toUpperCase() || undefined;
+      const existingUser = db.users.find(
         (u) =>
           u.id === id ||
+          (cleanMatricule && u.matricule && normalizeCodeLoginId(u.matricule) === normalizeCodeLoginId(cleanMatricule)) ||
           (normPhone.length >= 8 && normalizeKinshasaPhone(u.phone) === normPhone) ||
           (normEmail.length >= 4 && (u.email || '').trim().toLowerCase() === normEmail)
       );
-      if (!exists) {
+      if (!existingUser) {
         const rawRole = sanitizeText(r.role, 20);
         const role: UserRole = rawRole === 'ENTREPRISE' || rawRole === 'PRESTATAIRE' ? rawRole : 'CLIENT';
         db.users.unshift({
@@ -7341,7 +7477,8 @@ export async function createApp(
           email: email || '',
           phone,
           whatsappVerified: Boolean(r.whatsappVerified ?? true),
-          matricule: sanitizeText(r.matricule, 60) || undefined,
+          hasSecretCode: Boolean(validRemoteCode),
+          matricule: cleanMatricule,
           province: sanitizeText(r.province, 80) || 'Kinshasa',
           commune: sanitizeText(r.commune, 80) || 'Gombe',
           quartier: sanitizeText(r.quartier, 100) || undefined,
@@ -7350,9 +7487,26 @@ export async function createApp(
           cvSummary: sanitizeText(r.cvSummary, 300) || undefined,
           suspended: Boolean(r.suspended),
           createdAt: sanitizeText(r.createdAt, 64) || new Date().toISOString(),
-          passwordHash: hashPassword(crypto.randomBytes(24).toString('hex')),
+          passwordHash: hashPassword(validRemoteCode || crypto.randomBytes(24).toString('hex')),
+          ...(validRemoteCode
+            ? {
+                secretCodeHash: hashPassword(validRemoteCode),
+                secretCodeEnc: encryptSecretCode(validRemoteCode),
+              }
+            : {}),
         });
         addedUsers += 1;
+      } else if (existingUser.role !== 'ADMIN') {
+        if (cleanMatricule && !existingUser.matricule) {
+          existingUser.matricule = cleanMatricule;
+          addedUsers += 1;
+        }
+        if (validRemoteCode && (!existingUser.secretCodeEnc || !existingUser.secretCodeHash)) {
+          existingUser.secretCodeHash = hashPassword(validRemoteCode);
+          existingUser.secretCodeEnc = encryptSecretCode(validRemoteCode);
+          existingUser.hasSecretCode = true;
+          addedUsers += 1;
+        }
       }
     }
 
@@ -9366,9 +9520,213 @@ export async function createApp(
     });
   });
 
-  app.post('/api/admin/members/:id/reset-code', requireAuth, requireRole('ADMIN'), (req, res) => {
+  async function resolveNonAdminMemberOrImportFromFirestore(
+    db: DatabaseState,
+    rawIdentifier: string
+  ): Promise<{
+    user: StoredUser | null;
+    firestoreMatch: Awaited<ReturnType<typeof lookupFirestoreUserForLogin>>;
+    source: 'local' | 'firestore' | 'none';
+  }> {
+    const cleanRaw = rawIdentifier.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+    const normUpper = normalizeCodeLoginId(cleanRaw);
+    const normLower = cleanRaw.toLowerCase();
+    const normPhone = normalizeKinshasaPhone(cleanRaw);
+    const founderEmail = getEffectiveFounderEmail(db).toLowerCase();
+
+    const isProtectedAdmin = (u?: { role?: string; email?: string; id?: string } | null) =>
+      Boolean(
+        u &&
+          (u.role === 'ADMIN' ||
+            u.id === 'usr-admin-owner' ||
+            (u.email || '').trim().toLowerCase() === founderEmail)
+      );
+
+    let localUser =
+      db.users.find(
+        (u) =>
+          !isProtectedAdmin(u) &&
+          (u.id === cleanRaw ||
+            (u.matricule && normalizeCodeLoginId(u.matricule) === normUpper) ||
+            (u.jobMatricule && normalizeCodeLoginId(u.jobMatricule) === normUpper) ||
+            (u.email && cleanRaw.includes('@') && u.email.toLowerCase() === normLower) ||
+            (normPhone.length >= 8 && u.phone && normalizeKinshasaPhone(u.phone) === normPhone))
+      ) || null;
+
+    const fsUser = await lookupFirestoreUserForLogin(cleanRaw);
+    if (fsUser && fsUser.email.toLowerCase() === founderEmail) {
+      return { user: null, firestoreMatch: null, source: 'none' };
+    }
+
+    if (!localUser && fsUser) {
+      const existingById = db.users.find((u) => u.id === fsUser.id);
+      if (existingById && isProtectedAdmin(existingById)) {
+        return { user: null, firestoreMatch: null, source: 'none' };
+      }
+      const nowIso = new Date().toISOString();
+      const initialCode = /^\d{4}$/.test(fsUser.codeSecret) ? fsUser.codeSecret : '1234';
+      const imported: StoredUser = existingById || {
+        id: fsUser.id,
+        role: fsUser.role,
+        name: fsUser.name,
+        email: fsUser.email,
+        phone: fsUser.phone,
+        whatsappVerified: false,
+        hasSecretCode: true,
+        conditionsAccepted: true,
+        conditionsAcceptedAt: nowIso,
+        province: fsUser.province,
+        commune: fsUser.commune,
+        currentProvince: fsUser.province,
+        currentCommune: fsUser.commune,
+        avatarDataUrl: fsUser.avatarDataUrl,
+        companyLogoDataUrl: fsUser.companyLogoDataUrl,
+        matricule: normalizeCodeLoginId(fsUser.matricule || normUpper),
+        suspended: fsUser.suspended,
+        lastActiveAt: nowIso,
+        createdAt: nowIso,
+        passwordHash: hashPassword(initialCode),
+        secretCodeHash: hashPassword(initialCode),
+        secretCodeEnc: encryptSecretCode(initialCode),
+        sessionVersion: 1,
+      };
+      if (!existingById) {
+        db.users.unshift(imported);
+        saveDatabase();
+      }
+      return { user: imported, firestoreMatch: fsUser, source: 'firestore' };
+    }
+
+    return {
+      user: localUser,
+      firestoreMatch: fsUser,
+      source: localUser ? 'local' : 'none',
+    };
+  }
+
+  app.post('/api/admin/members/test-account/unblock', requireAuth, requireRole('ADMIN'), async (req, res) => {
     const db = getDb();
-    const user = db.users.find((u) => u.id === req.params.id);
+    const rawIdentifier = sanitizeText(req.body?.identifier || req.body?.matricule, 160);
+    if (!rawIdentifier) {
+      res.status(400).json({ error: 'Entrez le Matricule, téléphone ou email du compte test à débloquer.' });
+      return;
+    }
+
+    const founderEmail = getEffectiveFounderEmail(db).toLowerCase();
+    if (rawIdentifier.trim().toLowerCase() === founderEmail) {
+      res.status(403).json({ error: 'Le compte Fondateur principal est protégé et ne peut pas être modifié ici.' });
+      return;
+    }
+
+    const resolved = await resolveNonAdminMemberOrImportFromFirestore(db, rawIdentifier);
+    const user = resolved.user;
+    if (!user || user.role === 'ADMIN') {
+      res.status(404).json({ error: `Compte test introuvable pour « ${normalizeCodeLoginId(rawIdentifier) || rawIdentifier} ».` });
+      return;
+    }
+
+    user.suspended = false;
+    user.inactiveCleanedAt = undefined;
+    if (!user.secretCodeHash && resolved.firestoreMatch?.codeSecret && /^\d{4}$/.test(resolved.firestoreMatch.codeSecret)) {
+      user.secretCodeHash = hashPassword(resolved.firestoreMatch.codeSecret);
+      user.secretCodeEnc = encryptSecretCode(resolved.firestoreMatch.codeSecret);
+      user.hasSecretCode = true;
+    }
+
+    const normPhone = normalizeKinshasaPhone(user.phone);
+    if (Array.isArray(db.blockedPhones) && normPhone.length >= 8) {
+      db.blockedPhones = db.blockedPhones.filter((p) => normalizeKinshasaPhone(p) !== normPhone);
+    }
+
+    if (user.providerId) {
+      const prov = db.providers.find((p) => p.id === user.providerId);
+      if (prov && prov.subscriptionStatus === 'SUSPENDU') {
+        const hasValidSub = prov.subscriptionEndAt && Date.parse(prov.subscriptionEndAt) > Date.now();
+        prov.subscriptionStatus = hasValidSub ? 'ACTIF' : 'EN ATTENTE';
+      }
+    }
+
+    clearCodeLoginFailuresForUser({ rawIdentifier, user });
+    if (normPhone.length >= 8) {
+      clearAuthFailures(`login::${normPhone}`);
+    }
+
+    const exactMatricule = normalizeCodeLoginId(user.matricule || user.jobMatricule || rawIdentifier);
+    addAdminLog('Déblocage Compte Test', `${user.name} (${exactMatricule || user.email || user.id})`);
+    saveDatabase();
+
+    res.json({
+      ok: true,
+      found: true,
+      unblocked: true,
+      failureCount: 0,
+      attemptsRemaining: CODE_MAX_FAILURES,
+      exactMatricule,
+      source: resolved.source,
+      user: sanitizeUserForAdmin(user),
+      logs: db.adminLogs,
+    });
+  });
+
+  app.post('/api/admin/members/test-account/inspect-secret', requireAuth, requireRole('ADMIN'), async (req, res) => {
+    const db = getDb();
+    const rawIdentifier = sanitizeText(req.body?.identifier || req.body?.matricule, 160);
+    if (!rawIdentifier) {
+      res.status(400).json({ error: 'Entrez le Matricule, téléphone ou email du compte test.' });
+      return;
+    }
+
+    const founderEmail = getEffectiveFounderEmail(db).toLowerCase();
+    if (rawIdentifier.trim().toLowerCase() === founderEmail) {
+      res.status(403).json({ error: 'Accès refusé pour le compte Fondateur principal.' });
+      return;
+    }
+
+    const resolved = await resolveNonAdminMemberOrImportFromFirestore(db, rawIdentifier);
+    const user = resolved.user;
+    if (!user || user.role === 'ADMIN') {
+      res.status(404).json({ error: `Compte introuvable dans la base et Firestore pour « ${normalizeCodeLoginId(rawIdentifier) || rawIdentifier} ».` });
+      return;
+    }
+
+    const localVisibleCode = decryptSecretCode(user.secretCodeEnc) || '';
+    const firestoreCode =
+      resolved.firestoreMatch?.codeSecret && /^\d{4}$/.test(resolved.firestoreMatch.codeSecret)
+        ? resolved.firestoreMatch.codeSecret
+        : '';
+    const effectiveSecretCode = localVisibleCode || firestoreCode;
+    if (!user.secretCodeEnc && firestoreCode) {
+      user.secretCodeHash = hashPassword(firestoreCode);
+      user.secretCodeEnc = encryptSecretCode(firestoreCode);
+      user.hasSecretCode = true;
+      saveDatabase();
+    }
+
+    const failureStats = getCodeLoginFailureStatsForUser({ rawIdentifier, user });
+    const exactMatricule = normalizeCodeLoginId(user.matricule || user.jobMatricule || resolved.firestoreMatch?.matricule || rawIdentifier);
+
+    res.json({
+      found: true,
+      userId: user.id,
+      name: user.name,
+      exactMatricule,
+      email: user.email || resolved.firestoreMatch?.email || '',
+      phone: user.phone || resolved.firestoreMatch?.phone || '',
+      status: user.suspended ? 'BLOQUÉ' : resolved.firestoreMatch ? 'ACTIF / FIRESTORE' : 'ACTIF',
+      suspended: Boolean(user.suspended),
+      secretCode: effectiveSecretCode,
+      failureCount: failureStats.failureCount,
+      locked: failureStats.locked,
+      attemptsRemaining: failureStats.attemptsRemaining,
+      source: resolved.firestoreMatch ? 'firestore+serveur' : 'serveur',
+      user: sanitizeUserForAdmin(user),
+    });
+  });
+
+  app.post('/api/admin/members/:id/reset-code', requireAuth, requireRole('ADMIN'), async (req, res) => {
+    const db = getDb();
+    const resolved = await resolveNonAdminMemberOrImportFromFirestore(db, req.params.id);
+    const user = resolved.user;
     if (!user || user.role === 'ADMIN') {
       res.status(404).json({ error: 'Membre introuvable.' });
       return;
@@ -9378,10 +9736,21 @@ export async function createApp(
     user.secretCodeHash = hashPassword(newCode);
     user.secretCodeEnc = encryptSecretCode(newCode);
     user.hasSecretCode = true;
+    user.suspended = false;
+    user.inactiveCleanedAt = undefined;
     invalidateUserSessions(user);
-    addAdminLog('Réinitialisation Code Secret Membre', `${user.name} (${user.matricule || user.phone})`);
+    clearCodeLoginFailuresForUser({ rawIdentifier: req.params.id, user });
+    const exactMatricule = normalizeCodeLoginId(user.matricule || user.jobMatricule || req.params.id);
+    addAdminLog('Réinitialisation Code Secret Membre', `${user.name} (${exactMatricule || user.phone})`);
     saveDatabase();
-    res.json({ user: sanitizeUserForAdmin(user), newCode, logs: db.adminLogs });
+    res.json({
+      user: sanitizeUserForAdmin(user),
+      newCode,
+      exactMatricule,
+      failureCount: 0,
+      attemptsRemaining: CODE_MAX_FAILURES,
+      logs: db.adminLogs,
+    });
   });
 
   app.get('/api/admin/members/:id/dossier', requireAuth, requireRole('ADMIN'), (req, res) => {

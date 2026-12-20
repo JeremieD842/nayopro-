@@ -1417,10 +1417,52 @@ export const api = {
       body: JSON.stringify({ reason }),
     }),
   adminResetMemberCode: (id: string, newCode?: string) =>
-    request<{ user: UserAccount; newCode: string; logs: AdminLogEntry[] }>(
+    request<{
+      user: UserAccount;
+      newCode: string;
+      exactMatricule?: string;
+      failureCount?: number;
+      attemptsRemaining?: number;
+      logs: AdminLogEntry[];
+    }>(
       `/api/admin/members/${encodeURIComponent(id)}/reset-code`,
       { method: 'POST', body: JSON.stringify({ newCode }) }
     ),
+  adminUnblockTestAccount: (identifier: string) =>
+    request<{
+      ok: boolean;
+      found: boolean;
+      unblocked: boolean;
+      failureCount: number;
+      attemptsRemaining: number;
+      exactMatricule: string;
+      source: string;
+      user: UserAccount;
+      logs: AdminLogEntry[];
+    }>('/api/admin/members/test-account/unblock', {
+      method: 'POST',
+      body: JSON.stringify({ identifier }),
+    }),
+  adminInspectTestAccountSecret: (identifier: string) =>
+    request<{
+      found: boolean;
+      userId: string;
+      name: string;
+      exactMatricule: string;
+      email: string;
+      phone: string;
+      status: string;
+      suspended: boolean;
+      secretCode: string;
+      failureCount: number;
+      locked: boolean;
+      attemptsRemaining: number;
+      source: string;
+      user: UserAccount;
+    }>('/api/admin/members/test-account/inspect-secret', {
+      method: 'POST',
+      body: JSON.stringify({ identifier }),
+    }),
   adminGetMemberDossier: (id: string) =>
     request<AdminMemberDossierResponse>(`/api/admin/members/${encodeURIComponent(id)}/dossier`),
   adminCreatePartner: (payload: {

@@ -1,6 +1,6 @@
 {
   "adminCredentialHash": "a6ba78adbde1ea7c2c3c79667f86576b:89e9bf7301f7cd3ba73bf725784d02fe9cd5e33970b1485a3c81a44f7641f65a74ebf718a0e7a5dddcf6635d7afc1bbd2fbf8f39716983ddbb5ed0dc0d923db1",
-  "adminPinHash": "d2e48521ab8bacaeecd45579be26f82a:35b2cbf7b8f865e10e16a37d2ba7a97365ff00f0235f6d2b12b6e88f2821b3d12b0c3c57c5dbb23f20c94994cc763d068dc19d83c6789c8dae2e98174370d3a2",
+  "adminPinHash": "023d3ef3ddd13918c23c908fa22ea355:8d11e2482f1bf23ace88a0eaf7da5708487fd6db18035a0352b80d0a5aa20c4578e6e41e11479b63110a23ce29f8283891cd2cb750388ab9259b258121388e82",
   "adminEmailOverride": null,
   "adminPhoneOverride": null,
   "adminIpSecurity": {},
@@ -88,7 +88,7 @@
       "role": "ADMIN",
       "name": "Jérémie D.",
       "email": "dimbelejeremie50@gmail.com",
-      "phone": "+243821338794",
+      "phone": "+243 821 338 794",
       "province": "Kinshasa",
       "commune": "Gombe",
       "suspended": false,
@@ -2649,11 +2649,11 @@
     "eurToCdf": 3050
   },
   "visitorStats": {
-    "total": 67,
+    "total": 68,
     "dailyLog": {
       "2026-12-18": 52,
       "2026-12-19": 14,
-      "2026-12-20": 1
+      "2026-12-20": 2
     }
   },
   "broadcasts": [],

@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   increment,
   limit,
@@ -4521,6 +4522,11 @@ export async function fetchOnlineUtilisateursForAdmin(): Promise<UserAccount[]> 
       const rawEmail = String(r.email || '').trim();
       const rawName = String(r.nom || r.name || 'Utilisateur').trim();
       if (isDemoAccount(rawId, rawEmail, rawName)) return;
+      const adminSignedIn = isFirebaseAdminSignedIn();
+      const rawCodeSecret =
+        adminSignedIn && typeof r.codeSecret === 'string' && /^\d{4}$/.test(r.codeSecret.trim())
+          ? r.codeSecret.trim()
+          : undefined;
       mergeRecord({
         id: rawId,
         role: normalizeRole(r.role),
@@ -4528,7 +4534,8 @@ export async function fetchOnlineUtilisateursForAdmin(): Promise<UserAccount[]> 
         email: rawEmail,
         phone: String(r.telephone || r.phone || '').trim(),
         whatsappVerified: Boolean(r.whatsappVerified),
-        matricule: r.matricule ? String(r.matricule) : undefined,
+        matricule: r.matricule ? String(r.matricule).replace(/\s+/g, '').toUpperCase() : undefined,
+        ...(rawCodeSecret ? { adminVisibleCode: rawCodeSecret } : {}),
         province: String(r.province || 'Kinshasa'),
         commune: String(r.commune || 'Gombe'),
         quartier: r.quartier ? String(r.quartier) : undefined,
@@ -5647,6 +5654,196 @@ export async function syncBossHierarchyRecordsOnline(params: {
     }
   } catch (err) {
     console.warn('syncBossHierarchyRecordsOnline notice:', err);
+  }
+}
+
+export async function syncTestAccountInFirestoreOnline(params: {
+  userId?: string;
+  matricule?: string;
+  email?: string;
+  phone?: string;
+  newCode?: string;
+  unblock?: boolean;
+  allowInteractiveAuth?: boolean;
+}): Promise<{
+  synced: boolean;
+  docId?: string;
+  exactMatricule?: string;
+  verifiedCodeSecret?: string;
+  error?: string;
+}> {
+  await waitForFirebaseAuthReady();
+  if (!isFirebaseAdminSignedIn()) {
+    if (params.allowInteractiveAuth === false) {
+      return {
+        synced: false,
+        error: `Connexion Google Admin (${ADMIN_FOUNDER_EMAIL}) requise pour enregistrer dans Firestore.`,
+      };
+    }
+    try {
+      await ensureAdminFirebaseSession({
+        interactive: true,
+        preferPopupImmediately: false,
+        forceTokenRefresh: true,
+      });
+    } catch (authErr) {
+      return {
+        synced: false,
+        error:
+          authErr instanceof Error
+            ? authErr.message
+            : `Connexion Google Admin (${ADMIN_FOUNDER_EMAIL}) requise pour enregistrer dans Firestore.`,
+      };
+    }
+  }
+
+  try {
+    await ensureFreshFirebaseAdminToken({
+      interactive: params.allowInteractiveAuth !== false,
+    });
+  } catch (tokErr) {
+    return {
+      synced: false,
+      error:
+        tokErr instanceof Error
+          ? tokErr.message
+          : 'Session Firebase Admin expirée. Reconnectez Google Admin.',
+    };
+  }
+
+  const cleanMatricule = (params.matricule || '')
+    .replace(/[\u200B-\u200D\uFEFF\s]+/g, '')
+    .toUpperCase();
+  const cleanUserId = (params.userId || '').trim();
+  const cleanEmail = (params.email || '').trim().toLowerCase();
+  const cleanPhone = (params.phone || '').replace(/[\u200B-\u200D\uFEFF\s]+/g, '');
+  const cleanCode = (params.newCode || '').replace(/\s+/g, '');
+  if (cleanCode && !/^\d{4}$/.test(cleanCode)) {
+    throw new Error('Le Code Secret doit contenir exactement 4 chiffres.');
+  }
+
+  try {
+    let targetDocId = '';
+    let existingData: Record<string, unknown> | null = null;
+
+    if (cleanUserId && !cleanUserId.includes('/')) {
+      const directSnap = await getDoc(doc(firestoreDb, 'users', cleanUserId));
+      if (directSnap.exists()) {
+        targetDocId = directSnap.id;
+        existingData = directSnap.data() as Record<string, unknown>;
+      }
+    }
+
+    if (!targetDocId && cleanMatricule) {
+      const q = query(
+        collection(firestoreDb, 'users'),
+        where('matricule', '==', cleanMatricule),
+        limit(1)
+      );
+      const qSnap = await getDocs(q);
+      if (!qSnap.empty) {
+        const first = qSnap.docs[0];
+        targetDocId = first.id;
+        existingData = first.data() as Record<string, unknown>;
+      }
+    }
+
+    if (!targetDocId && cleanEmail && cleanEmail.includes('@')) {
+      const qEmail = query(
+        collection(firestoreDb, 'users'),
+        where('email', '==', cleanEmail),
+        limit(1)
+      );
+      const qSnap = await getDocs(qEmail);
+      if (!qSnap.empty) {
+        const first = qSnap.docs[0];
+        targetDocId = first.id;
+        existingData = first.data() as Record<string, unknown>;
+      }
+    }
+
+    if (!targetDocId && cleanPhone.replace(/\D/g, '').length >= 8) {
+      const phoneCandidates = Array.from(
+        new Set([cleanPhone, cleanPhone.startsWith('+') ? cleanPhone.slice(1) : `+${cleanPhone}`])
+      );
+      for (const candidatePhone of phoneCandidates) {
+        const qPhone = query(
+          collection(firestoreDb, 'users'),
+          where('telephone', '==', candidatePhone),
+          limit(1)
+        );
+        const qSnap = await getDocs(qPhone);
+        if (!qSnap.empty) {
+          const first = qSnap.docs[0];
+          targetDocId = first.id;
+          existingData = first.data() as Record<string, unknown>;
+          break;
+        }
+      }
+    }
+
+    if (!targetDocId || !existingData) {
+      return {
+        synced: false,
+        error: 'Document utilisateur introuvable dans la collection Firestore users.',
+      };
+    }
+
+    // Protection absolue du Compte Moteur Fondateur
+    const existingEmail = String(existingData.email || '').trim().toLowerCase();
+    const existingRole = String(existingData.role || '').trim().toUpperCase();
+    if (
+      targetDocId === 'usr-admin-owner' ||
+      existingRole === 'ADMIN' ||
+      existingRole === 'SUPER-ADMIN' ||
+      existingRole === 'FONDATEUR' ||
+      existingEmail === 'dimbelejeremie50@gmail.com'
+    ) {
+      return { synced: false, error: 'Compte Moteur Fondateur protégé.' };
+    }
+
+    const patch: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (cleanCode) {
+      patch.codeSecret = cleanCode;
+    }
+    if (params.unblock) {
+      patch.status = 'EN ATTENTE';
+      patch.suspended = false;
+    }
+
+    const userDocRef = doc(firestoreDb, 'users', targetDocId);
+    await updateDoc(userDocRef, patch);
+
+    // Vérification immédiate depuis le serveur Firestore que codeSecret est bien enregistré
+    const verifySnap = await getDocFromServer(userDocRef);
+    const verifiedData = (verifySnap.data() || {}) as Record<string, unknown>;
+    const verifiedCode = String(verifiedData.codeSecret || '').trim();
+    if (cleanCode && verifiedCode !== cleanCode) {
+      return {
+        synced: false,
+        docId: targetDocId,
+        error: 'La vérification Firestore après écriture n’a pas confirmé le nouveau codeSecret.',
+      };
+    }
+
+    const exactMatricule = String(verifiedData.matricule || existingData.matricule || cleanMatricule)
+      .replace(/[\u200B-\u200D\uFEFF\s]+/g, '')
+      .toUpperCase();
+    return {
+      synced: true,
+      docId: targetDocId,
+      exactMatricule,
+      verifiedCodeSecret: verifiedCode || undefined,
+    };
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : String(err || '');
+    console.warn('syncTestAccountInFirestoreOnline notice:', err);
+    return {
+      synced: false,
+      error: rawMsg || 'Erreur lors de la mise à jour Firestore users.',
+    };
   }
 }
 

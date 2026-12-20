@@ -168,6 +168,7 @@ import {
   subscribeReclamationsOnline,
   syncFullCatalogToFirestore,
   syncServerDeletedAdIds,
+  syncTestAccountInFirestoreOnline,
   updateAbonnementDecisionOnline,
   updateAlerteSosStatusOnline,
   updateBillboardAdOnline,
@@ -704,6 +705,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [revealedSecretIds, setRevealedSecretIds] = useState<Record<string, boolean>>({});
   const [resetCodeTarget, setResetCodeTarget] = useState<UserAccount | null>(null);
   const [resetCodeInput, setResetCodeInput] = useState('');
+  const [testAccountQuery, setTestAccountQuery] = useState('NAYO-CL-9121UX7');
+  const [testAccountBusy, setTestAccountBusy] = useState(false);
+  const [testAccountError, setTestAccountError] = useState<string | null>(null);
+  const [testAccountInfo, setTestAccountInfo] = useState<{
+    userId: string;
+    name: string;
+    exactMatricule: string;
+    email: string;
+    phone: string;
+    status: string;
+    suspended: boolean;
+    secretCode: string;
+    failureCount: number;
+    locked: boolean;
+    attemptsRemaining: number;
+    source: string;
+  } | null>(null);
+  const [testAccountCodeRevealed, setTestAccountCodeRevealed] = useState(false);
+  const [testAccountResetInput, setTestAccountResetInput] = useState('');
+  const [testAccountResetNotice, setTestAccountResetNotice] = useState<string | null>(null);
+  const recentlyResetCodesRef = useRef<Record<string, string>>({});
   const [dossierLoading, setDossierLoading] = useState(false);
   const [dossierModal, setDossierModal] = useState<AdminMemberDossierResponse | null>(null);
   const [deleteConfirmUser, setDeleteConfirmUser] = useState<UserAccount | null>(null);
@@ -1424,7 +1446,47 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         const syncRes = await api.adminSyncFirestoreMembers(fsUsers, fsProviders).catch(() => null);
         setData((prev) => {
           if (!prev) return prev;
-          const baseUsers = syncRes?.users ? [...syncRes.users] : [...prev.users];
+          const prevCodeById = new Map<string, string>();
+          for (const pu of prev.users) {
+            if (pu.adminVisibleCode && /^\d{4}$/.test(pu.adminVisibleCode)) {
+              prevCodeById.set(pu.id, pu.adminVisibleCode);
+            }
+          }
+          const fsById = new Map<string, UserAccount>();
+          const fsByEmail = new Map<string, UserAccount>();
+          const fsByPhone = new Map<string, UserAccount>();
+          const fsByMatricule = new Map<string, UserAccount>();
+          for (const fu of fsUsers) {
+            fsById.set(fu.id, fu);
+            const fe = (fu.email || '').trim().toLowerCase();
+            const fp = (fu.phone || '').replace(/\D/g, '');
+            const fm = (fu.matricule || '').replace(/\s+/g, '').toUpperCase();
+            if (fe) fsByEmail.set(fe, fu);
+            if (fp.length >= 8) fsByPhone.set(fp.slice(-9), fu);
+            if (fm) fsByMatricule.set(fm, fu);
+          }
+
+          const rawBaseUsers = syncRes?.users ? [...syncRes.users] : [...prev.users];
+          const baseUsers = rawBaseUsers.map((u) => {
+            const recentCode = recentlyResetCodesRef.current[u.id];
+            if (recentCode) {
+              return { ...u, adminVisibleCode: recentCode };
+            }
+            if (u.adminVisibleCode && /^\d{4}$/.test(u.adminVisibleCode)) {
+              return u;
+            }
+            const um = (u.matricule || '').replace(/\s+/g, '').toUpperCase();
+            const ue = (u.email || '').trim().toLowerCase();
+            const up = (u.phone || '').replace(/\D/g, '');
+            const matchedFs =
+              fsById.get(u.id) ||
+              (um ? fsByMatricule.get(um) : undefined) ||
+              (ue ? fsByEmail.get(ue) : undefined) ||
+              (up.length >= 8 ? fsByPhone.get(up.slice(-9)) : undefined);
+            const preserved = matchedFs?.adminVisibleCode || prevCodeById.get(u.id);
+            return preserved ? { ...u, adminVisibleCode: preserved } : u;
+          });
+
           const seenPhones = new Set(baseUsers.map((u) => (u.phone || '').replace(/\D/g, '')).filter((p) => p.length >= 8));
           const seenEmails = new Set(baseUsers.map((u) => (u.email || '').trim().toLowerCase()).filter(Boolean));
           const seenIds = new Set(baseUsers.map((u) => u.id));
@@ -1434,7 +1496,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             if (seenIds.has(fu.id)) continue;
             if (fp.length >= 8 && seenPhones.has(fp)) continue;
             if (fe && seenEmails.has(fe)) continue;
-            baseUsers.unshift(fu);
+            const recentCode = recentlyResetCodesRef.current[fu.id];
+            baseUsers.unshift(recentCode ? { ...fu, adminVisibleCode: recentCode } : fu);
             seenIds.add(fu.id);
             if (fp.length >= 8) seenPhones.add(fp);
             if (fe) seenEmails.add(fe);
@@ -1501,7 +1564,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         if (Array.isArray(res?.deletedBillboardAdIds)) {
           syncServerDeletedAdIds(res.deletedBillboardAdIds);
         }
-        setData(res);
+        setData((prev) => {
+          const prevCodeMap = new Map<string, string>();
+          if (prev?.users) {
+            for (const pu of prev.users) {
+              if (pu.adminVisibleCode && /^\d{4}$/.test(pu.adminVisibleCode)) {
+                prevCodeMap.set(pu.id, pu.adminVisibleCode);
+              }
+            }
+          }
+          return {
+            ...res,
+            users: res.users.map((u) => {
+              const forcedCode = recentlyResetCodesRef.current[u.id] || (!u.adminVisibleCode ? prevCodeMap.get(u.id) : undefined);
+              return forcedCode ? { ...u, adminVisibleCode: forcedCode } : u;
+            }),
+          };
+        });
         if (vStats) setVisitorStats(vStats);
         if (fsBanners) setBannersList(fsBanners);
         if (fsPartners) setPartnersFirestoreList(fsPartners);
@@ -2680,21 +2759,318 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const applyResetCodeLocally = (targetId: string, updatedUser: UserAccount, newCode: string, exactMatricule?: string) => {
+    const cleanCode = newCode.trim();
+    recentlyResetCodesRef.current[targetId] = cleanCode;
+    recentlyResetCodesRef.current[updatedUser.id] = cleanCode;
+    setData((prev) => {
+      if (!prev) return prev;
+      let found = false;
+      const nextUsers = prev.users.map((u) => {
+        if (u.id === updatedUser.id || u.id === targetId) {
+          found = true;
+          return {
+            ...u,
+            ...updatedUser,
+            adminVisibleCode: cleanCode,
+            suspended: false,
+          };
+        }
+        return u;
+      });
+      if (!found) {
+        nextUsers.unshift({
+          ...updatedUser,
+          adminVisibleCode: cleanCode,
+          suspended: false,
+        });
+      }
+      return { ...prev, users: nextUsers };
+    });
+    setRevealedSecretIds((prev) => ({
+      ...prev,
+      [targetId]: true,
+      [updatedUser.id]: true,
+    }));
+    setDossierModal((prev) =>
+      prev && (prev.user.id === updatedUser.id || prev.user.id === targetId)
+        ? { ...prev, user: { ...prev.user, adminVisibleCode: cleanCode, suspended: false } }
+        : prev
+    );
+    const normMat = (exactMatricule || updatedUser.matricule || '').replace(/\s+/g, '').toUpperCase();
+    setTestAccountInfo((prev) => {
+      if (
+        prev &&
+        prev.userId !== updatedUser.id &&
+        prev.userId !== targetId &&
+        (!normMat || prev.exactMatricule !== normMat)
+      ) {
+        return prev;
+      }
+      if (!prev && !normMat) return prev;
+      return {
+        userId: updatedUser.id,
+        name: updatedUser.name,
+        exactMatricule: normMat || prev?.exactMatricule || '',
+        email: updatedUser.email,
+        phone: updatedUser.phone,
+        status: 'ACTIF & DÉBLOQUÉ (0 essai échoué)',
+        suspended: false,
+        secretCode: cleanCode,
+        failureCount: 0,
+        locked: false,
+        attemptsRemaining: 3,
+        source: 'firestore+serveur',
+      };
+    });
+    setTestAccountCodeRevealed(true);
+  };
+
   const handleResetSecretCode = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetCodeTarget) return;
-    if (!/^\d{4}$/.test(resetCodeInput.trim())) {
-      setActionNotice(tx(lang, 'Le Code Secret doit contenir exactement 4 chiffres.', 'Code Secret esengeli ezala kaka na ba chiffres 4.', 'Secret Code must be exactly 4 digits.', 'Msimbo wa Siri lazima uwe tarakimu 4.'));
+    const rawInput = resetCodeInput.trim();
+    if (rawInput.length > 0 && !/^\d{4}$/.test(rawInput)) {
+      setActionError(tx(lang, 'Le Code Secret doit contenir exactement 4 chiffres (ou laissez vide pour génération automatique).', 'Code Secret esengeli ezala kaka na ba chiffres 4.', 'Secret Code must be exactly 4 digits.', 'Msimbo wa Siri lazima uwe tarakimu 4.'));
       return;
     }
+    const targetCode = rawInput || String(1000 + Math.floor(Math.random() * 9000));
+    setTestAccountBusy(true);
+    setTestAccountError(null);
+    setActionError(null);
     try {
-      await api.adminResetMemberCode(resetCodeTarget.id, resetCodeInput.trim());
-      setActionNotice(tx(lang, `Code Secret réinitialisé pour ${resetCodeTarget.name} : ${resetCodeInput.trim()}`, `Code Secret ebongwani mpo na ${resetCodeTarget.name} : ${resetCodeInput.trim()}`, `Secret Code reset for ${resetCodeTarget.name}: ${resetCodeInput.trim()}`, `Msimbo wa Siri umebadilishwa kwa ${resetCodeTarget.name}: ${resetCodeInput.trim()}`));
+      const res = await api.adminResetMemberCode(resetCodeTarget.id, targetCode);
+      const fsSync = await syncTestAccountInFirestoreOnline({
+        userId: res.user.id,
+        matricule: res.exactMatricule || res.user.matricule,
+        email: res.user.email,
+        phone: res.user.phone,
+        newCode: res.newCode,
+        unblock: true,
+        allowInteractiveAuth: true,
+      });
+      applyResetCodeLocally(resetCodeTarget.id, res.user, res.newCode, res.exactMatricule);
+      const confirmMsg = `Nouveau code créé : ${res.newCode} - Code enregistré`;
+      setTestAccountResetNotice(
+        fsSync.synced
+          ? `${confirmMsg} (Firestore & Serveur)`
+          : `${confirmMsg} (Serveur OK — Firestore en attente : ${fsSync.error || 'Connectez Google Admin'})`
+      );
+      if (fsSync.synced) {
+        notifySuccess(confirmMsg);
+      } else {
+        setActionNotice(confirmMsg);
+        setActionError(fsSync.error || `Connectez Google Admin (${ADMIN_FOUNDER_EMAIL}) pour enregistrer dans Firestore.`);
+      }
       setResetCodeTarget(null);
       setResetCodeInput('');
-      loadOverview();
+      loadOverview(true);
+      onDataChanged();
     } catch (err) {
-      setActionNotice(err instanceof Error ? err.message : tx(lang, 'Erreur réinitialisation code.', 'Libunga na kobongola code.', 'Error resetting code.', 'Hitilafu ya kubadilisha msimbo.'));
+      notifyError(err, tx(lang, 'Erreur réinitialisation code.', 'Libunga na kobongola code.', 'Error resetting code.', 'Hitilafu ya kubadilisha msimbo.'));
+    } finally {
+      setTestAccountBusy(false);
+    }
+  };
+
+  const handleUnblockTestAccount = async () => {
+    const cleanQuery = testAccountQuery.trim();
+    if (!cleanQuery) {
+      setTestAccountError(tx(lang, 'Entrez un identifiant ou matricule (ex: NAYO-CL-9121UX7).', 'Kotisa matricule.', 'Enter an ID (e.g. NAYO-CL-9121UX7).', 'Ingiza nambari ya utambulisho.'));
+      return;
+    }
+    setTestAccountBusy(true);
+    setTestAccountError(null);
+    setActionNotice(null);
+    try {
+      const res = await api.adminUnblockTestAccount(cleanQuery);
+      await syncTestAccountInFirestoreOnline({
+        userId: res.user.id,
+        matricule: res.exactMatricule,
+        email: res.user.email,
+        phone: res.user.phone,
+        unblock: true,
+        allowInteractiveAuth: true,
+      });
+      const inspected = await api.adminInspectTestAccountSecret(res.exactMatricule || cleanQuery).catch(() => null);
+      const effectiveCode = inspected?.secretCode || recentlyResetCodesRef.current[res.user.id] || res.user.adminVisibleCode || '';
+      setTestAccountInfo(
+        inspected
+          ? {
+              userId: inspected.userId,
+              name: inspected.name,
+              exactMatricule: inspected.exactMatricule,
+              email: inspected.email,
+              phone: inspected.phone,
+              status: 'DÉBLOQUÉ (0 essai échoué)',
+              suspended: false,
+              secretCode: effectiveCode,
+              failureCount: 0,
+              locked: false,
+              attemptsRemaining: res.attemptsRemaining || 3,
+              source: inspected.source,
+            }
+          : {
+              userId: res.user.id,
+              name: res.user.name,
+              exactMatricule: res.exactMatricule,
+              email: res.user.email,
+              phone: res.user.phone,
+              status: 'DÉBLOQUÉ (0 essai échoué)',
+              suspended: false,
+              secretCode: effectiveCode,
+              failureCount: 0,
+              locked: false,
+              attemptsRemaining: res.attemptsRemaining || 3,
+              source: res.source,
+            }
+      );
+      setTestAccountQuery(res.exactMatricule || cleanQuery.replace(/\s+/g, '').toUpperCase());
+      notifySuccess(
+        tx(
+          lang,
+          `Compte test ${res.exactMatricule} débloqué · Compteur d'essais remis à 0 (${res.attemptsRemaining} essais disponibles).`,
+          `Compte test ${res.exactMatricule} efungwami · Ba essais ezongi 0.`,
+          `Test account ${res.exactMatricule} unblocked · Attempts reset to 0.`,
+          `Akaunti ya majaribio ${res.exactMatricule} imefunguliwa.`
+        )
+      );
+      loadOverview(true);
+      onDataChanged();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : tx(lang, 'Erreur lors du déblocage du compte test.', 'Libunga na kofungola compte test.', 'Failed to unblock test account.', 'Hitilafu kufungua akaunti.');
+      setTestAccountError(msg);
+      notifyError(err, msg);
+    } finally {
+      setTestAccountBusy(false);
+    }
+  };
+
+  const handleInspectTestAccountSecret = async () => {
+    const cleanQuery = testAccountQuery.trim();
+    if (!cleanQuery) {
+      setTestAccountError(tx(lang, 'Entrez un identifiant ou matricule (ex: NAYO-CL-9121UX7).', 'Kotisa matricule.', 'Enter an ID (e.g. NAYO-CL-9121UX7).', 'Ingiza nambari ya utambulisho.'));
+      return;
+    }
+    setTestAccountBusy(true);
+    setTestAccountError(null);
+    try {
+      const res = await api.adminInspectTestAccountSecret(cleanQuery);
+      const effectiveCode = res.secretCode || recentlyResetCodesRef.current[res.userId] || '';
+      if (effectiveCode) {
+        recentlyResetCodesRef.current[res.userId] = effectiveCode;
+      }
+      setTestAccountInfo({
+        userId: res.userId,
+        name: res.name,
+        exactMatricule: res.exactMatricule,
+        email: res.email,
+        phone: res.phone,
+        status: res.status,
+        suspended: res.suspended,
+        secretCode: effectiveCode,
+        failureCount: res.failureCount,
+        locked: res.locked,
+        attemptsRemaining: res.attemptsRemaining,
+        source: res.source,
+      });
+      setTestAccountCodeRevealed(true);
+      setTestAccountQuery(res.exactMatricule || cleanQuery.replace(/\s+/g, '').toUpperCase());
+      if (effectiveCode) {
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                users: prev.users.map((u) =>
+                  u.id === res.userId ? { ...u, adminVisibleCode: effectiveCode } : u
+                ),
+              }
+            : prev
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : tx(lang, 'Compte introuvable.', 'Compte emonani te.', 'Account not found.', 'Akaunti haikupatikana.');
+      setTestAccountError(msg);
+      notifyError(err, msg);
+    } finally {
+      setTestAccountBusy(false);
+    }
+  };
+
+  const handleResetTestAccountCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetId = testAccountInfo?.userId || testAccountQuery.trim();
+    const rawCode = testAccountResetInput.trim();
+    if (!targetId) return;
+    if (rawCode.length > 0 && !/^\d{4}$/.test(rawCode)) {
+      setTestAccountError(tx(lang, 'Le nouveau Code Secret doit contenir exactement 4 chiffres (ou laissez vide pour génération automatique).', 'Code Secret esengeli ezala na ba chiffres 4.', 'Secret code must be exactly 4 digits.', 'Msimbo wa Siri lazima uwe tarakimu 4.'));
+      return;
+    }
+    const targetCode = rawCode || String(1000 + Math.floor(Math.random() * 9000));
+    setTestAccountBusy(true);
+    setTestAccountError(null);
+    setTestAccountResetNotice(null);
+    try {
+      const res = await api.adminResetMemberCode(targetId, targetCode);
+      const fsSync = await syncTestAccountInFirestoreOnline({
+        userId: res.user.id,
+        matricule: res.exactMatricule || testAccountQuery.trim(),
+        email: res.user.email,
+        phone: res.user.phone,
+        newCode: res.newCode,
+        unblock: true,
+        allowInteractiveAuth: true,
+      });
+      applyResetCodeLocally(targetId, res.user, res.newCode, res.exactMatricule);
+      setTestAccountResetInput('');
+      const confirmMsg = `Nouveau code créé : ${res.newCode} - Code enregistré`;
+      if (fsSync.synced) {
+        setTestAccountResetNotice(`${confirmMsg} (Firestore users/${fsSync.docId || res.user.id} confirmé)`);
+        notifySuccess(`${confirmMsg} · ${res.exactMatricule || res.user.name}`);
+      } else {
+        setTestAccountResetNotice(`${confirmMsg} (Serveur OK)`);
+        setTestAccountError(fsSync.error || `Connectez Google Admin (${ADMIN_FOUNDER_EMAIL}) pour enregistrer dans Firestore.`);
+      }
+      loadOverview(true);
+      onDataChanged();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : tx(lang, 'Erreur lors de la réinitialisation du Code Secret.', 'Libunga na kobongola Code Secret.', 'Failed to reset Secret Code.', 'Hitilafu kubadilisha msimbo.');
+      setTestAccountError(msg);
+      notifyError(err, msg);
+    } finally {
+      setTestAccountBusy(false);
+    }
+  };
+
+  const handleToggleTableSecretReveal = (memberUser: UserAccount) => {
+    const willReveal = !revealedSecretIds[memberUser.id];
+    setRevealedSecretIds((prev) => ({
+      ...prev,
+      [memberUser.id]: willReveal,
+    }));
+    if (willReveal && (!memberUser.adminVisibleCode || !/^\d{4}$/.test(memberUser.adminVisibleCode))) {
+      const lookupKey = memberUser.matricule || memberUser.email || memberUser.phone || memberUser.id;
+      void api
+        .adminInspectTestAccountSecret(lookupKey)
+        .then((res) => {
+          if (res.secretCode && /^\d{4}$/.test(res.secretCode)) {
+            recentlyResetCodesRef.current[memberUser.id] = res.secretCode;
+            recentlyResetCodesRef.current[res.userId] = res.secretCode;
+            setData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    users: prev.users.map((u) =>
+                      u.id === memberUser.id || u.id === res.userId
+                        ? { ...u, adminVisibleCode: res.secretCode }
+                        : u
+                    ),
+                  }
+                : prev
+            );
+          }
+        })
+        .catch(() => {});
     }
   };
 
@@ -7583,6 +7959,135 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
             </div>
           )}
 
+          <div className="bg-slate-900 text-white rounded-2xl border border-slate-700 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-[#00C2A8]" />
+                <span className="text-xs font-extrabold uppercase tracking-wide">
+                  {tx(lang, 'Outils Compte Test (Panneau Admin uniquement)', 'Bisaleli ya Compte Test (Admin kaka)', 'Test Account Tools (Admin Panel Only)', 'Zana za Akaunti ya Majaribio (Admin Pekee)')}
+                </span>
+              </div>
+              <span className="text-[11px] font-bold text-emerald-300">
+                {tx(lang, 'Compte Moteur Fondateur protégé', 'Compte Fondateur ebatelami', 'Founder account protected', 'Akaunti ya Mwanzilishi imelindwa')}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={testAccountQuery}
+                onChange={(e) => setTestAccountQuery(e.target.value.toUpperCase())}
+                placeholder="NAYO-CL-9121UX7"
+                aria-label="Identifiant du compte test"
+                className="flex-1 min-w-[200px] rounded-xl border border-slate-600 bg-slate-800 px-3 py-2 text-xs font-mono-num font-bold text-white placeholder:text-slate-400"
+              />
+              <button
+                type="button"
+                disabled={testAccountBusy}
+                onClick={() => void handleUnblockTestAccount()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-extrabold hover:bg-[#00d6ba] disabled:opacity-60"
+              >
+                <Unlock className="w-3.5 h-3.5" />
+                {tx(lang, 'Débloquer un compte test', 'Fungola compte test', 'Unblock test account', 'Fungua akaunti ya majaribio')}
+              </button>
+              <button
+                type="button"
+                disabled={testAccountBusy}
+                onClick={() => void handleInspectTestAccountSecret()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-400 text-[#071A3E] text-xs font-extrabold hover:bg-amber-300 disabled:opacity-60"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                {tx(lang, 'Voir le Code Secret du compte test', 'Tala Code Secret ya compte test', 'View test account Secret Code', 'Ona Msimbo wa Siri wa majaribio')}
+              </button>
+            </div>
+
+            {testAccountResetNotice && (
+              <p className="text-xs font-extrabold text-emerald-100 bg-emerald-900/70 border border-emerald-500/60 rounded-xl px-3 py-2">
+                {testAccountResetNotice}
+              </p>
+            )}
+
+            {testAccountError && (
+              <p className="text-xs font-bold text-rose-200 bg-rose-950/70 border border-rose-600/60 rounded-xl px-3 py-2">
+                {testAccountError}
+              </p>
+            )}
+
+            {testAccountInfo && (
+              <div className="bg-slate-800/90 border border-slate-700 rounded-xl p-3 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="font-extrabold text-white">
+                      {testAccountInfo.name}{' '}
+                      <span className="font-mono-num text-[#00C2A8]">({testAccountInfo.exactMatricule})</span>
+                    </p>
+                    <p className="text-[11px] text-slate-300">
+                      {testAccountInfo.email || '—'} · {testAccountInfo.phone || '—'} · Source : {testAccountInfo.source}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`px-2 py-0.5 rounded font-bold text-[11px] ${testAccountInfo.suspended || testAccountInfo.locked ? 'bg-rose-500/20 text-rose-200' : 'bg-emerald-500/20 text-emerald-200'}`}>
+                      {testAccountInfo.status}
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-slate-700 text-slate-200 font-mono-num font-bold text-[11px]">
+                      Essais échoués : {testAccountInfo.failureCount} / 3 ({testAccountInfo.attemptsRemaining} restant(s))
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-700">
+                  <div className="flex items-center gap-2">
+                    <span className="text-slate-300 font-bold whitespace-nowrap">
+                      {tx(lang, 'Code Secret :', 'Code Secret :', 'Secret Code:', 'Msimbo wa Siri:')}
+                    </span>
+                    <span
+                      className={`inline-block w-[96px] text-center shrink-0 px-2.5 py-1 rounded-lg font-mono-num font-extrabold text-sm tracking-widest border-2 ${
+                        testAccountCodeRevealed
+                          ? testAccountInfo.secretCode
+                            ? 'bg-white text-[#071A3E] border-[#00C2A8]'
+                            : 'bg-amber-100 text-amber-950 border-amber-400 text-[11px] tracking-normal'
+                          : 'bg-slate-100 text-[#071A3E] border-slate-300'
+                      }`}
+                    >
+                      {testAccountCodeRevealed ? (testAccountInfo.secretCode || 'Non défini') : '••••'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setTestAccountCodeRevealed((v) => !v)}
+                      className={`inline-flex items-center justify-center gap-1 w-[104px] shrink-0 px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition-colors ${
+                        testAccountCodeRevealed
+                          ? 'bg-amber-400 hover:bg-amber-300 text-[#071A3E]'
+                          : 'bg-[#00C2A8] hover:bg-[#00d6ba] text-[#071A3E]'
+                      }`}
+                    >
+                      {testAccountCodeRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      {testAccountCodeRevealed ? tx(lang, 'Masquer', 'Bomba', 'Hide', 'Ficha') : tx(lang, 'Voir', 'Tala', 'Show', 'Onyesha')}
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleResetTestAccountCode} className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={4}
+                      value={testAccountResetInput}
+                      onChange={(e) => setTestAccountResetInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                      placeholder="Auto / 4 chiffres"
+                      className="w-32 rounded-lg border border-slate-500 bg-white px-2.5 py-1.5 text-xs font-mono-num font-bold text-[#071A3E] placeholder:text-slate-400"
+                    />
+                    <button
+                      type="submit"
+                      disabled={testAccountBusy}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#071A3E] text-[11px] font-extrabold whitespace-nowrap shrink-0 disabled:opacity-50"
+                    >
+                      {tx(lang, 'Réinitialiser Code', 'Bongola Code', 'Reset Code', 'Weka Upya')}
+                    </button>
+                  </form>
+                </div>
+              </div>
+            )}
+          </div>
+
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
@@ -7654,18 +8159,25 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                           </td>
                           <td className="py-3 px-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                             <div className="flex items-center gap-1.5">
-                              <span className="font-mono-num font-extrabold text-[#071A3E] bg-slate-100 px-2 py-0.5 rounded">
+                              <span
+                                className={`inline-block w-[92px] text-center shrink-0 font-mono-num font-extrabold px-2 py-1 rounded border text-xs ${
+                                  revealed
+                                    ? m.user.adminVisibleCode
+                                      ? 'bg-emerald-50 border-emerald-300 text-emerald-950 tracking-widest'
+                                      : 'bg-amber-50 border-amber-300 text-amber-900 text-[11px]'
+                                    : 'bg-slate-100 border-slate-200 text-[#071A3E] tracking-widest'
+                                }`}
+                              >
                                 {revealed ? m.user.adminVisibleCode || tx(lang, 'Non défini', 'Etiami te', 'Not set', 'Haijawekwa') : '••••'}
                               </span>
                               <button
                                 type="button"
-                                onClick={() =>
-                                  setRevealedSecretIds((prev) => ({
-                                    ...prev,
-                                    [m.user.id]: !prev[m.user.id],
-                                  }))
-                                }
-                                className="px-2 py-0.5 rounded bg-[#071A3E] text-white text-[10px] font-bold inline-flex items-center gap-1"
+                                onClick={() => handleToggleTableSecretReveal(m.user)}
+                                className={`w-[86px] justify-center shrink-0 px-2 py-1 rounded text-[10px] font-extrabold inline-flex items-center gap-1 transition-colors ${
+                                  revealed
+                                    ? 'bg-amber-400 hover:bg-amber-300 text-[#071A3E]'
+                                    : 'bg-[#0284C7] hover:bg-[#0369A1] text-white'
+                                }`}
                               >
                                 {revealed ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
                                 {revealed ? tx(lang, 'MASQUER', 'BOMBA', 'HIDE', 'FICHA') : tx(lang, 'VOIR', 'TALA', 'VIEW', 'TAZAMA')}
@@ -7676,7 +8188,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                                   setResetCodeTarget(m.user);
                                   setResetCodeInput('');
                                 }}
-                                className="px-1.5 py-0.5 rounded border border-slate-300 text-[10px] font-bold text-slate-700"
+                                className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold shrink-0"
                               >
                                 {tx(lang, 'Réinit.', 'Bongola', 'Reset', 'Weka upya')}
                               </button>
@@ -15815,22 +16327,32 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
             <h3 className="font-display font-bold text-base text-[#071A3E]">
               {tx(lang, 'Réinitialiser Code Secret', 'Zongisa Code ya Sekele', 'Reset Secret Code', 'Weka Upya Nambari ya Siri')} — {resetCodeTarget.name}
             </h3>
+            <p className="text-[11px] text-slate-600">
+              {tx(
+                lang,
+                'Entrez 4 chiffres ou laissez vide pour créer automatiquement un nouveau code enregistré dans Firestore.',
+                'Kotisa ba chiffres 4 to tika pamba mpo na kosala code ya sika.',
+                'Enter 4 digits or leave empty to auto-create and save a new code in Firestore.',
+                'Ingiza tarakimu 4 au acha wazi kuunda msimbo mpya kiotomatiki.'
+              )}
+            </p>
             <input
               type="text"
               inputMode="numeric"
               maxLength={4}
-              required
               value={resetCodeInput}
               onChange={(e) => setResetCodeInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
-              placeholder={tx(lang, 'Nouveau code 4 chiffres', 'Code ya sika 4 chiffres', 'New 4-digit code', 'Nambari mpya ya tarakimu 4')}
+              placeholder={tx(lang, '4 chiffres (ou vide = auto)', 'Code 4 chiffres (auto)', '4 digits (or empty = auto)', 'Tarakimu 4 (au wazi = auto)')}
               className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono-num tracking-widest"
             />
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setResetCodeTarget(null)} className="px-3 py-2 rounded-xl text-xs font-bold text-slate-600">
                 {tx(lang, 'Annuler', 'Tika', 'Cancel', 'Ghairi')}
               </button>
-              <button type="submit" className="px-4 py-2 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-extrabold">
-                {tx(lang, 'Enregistrer', 'Bomba', 'Save', 'Hifadhi')}
+              <button type="submit" disabled={testAccountBusy} className="px-4 py-2 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-extrabold disabled:opacity-50">
+                {testAccountBusy
+                  ? tx(lang, 'Enregistrement...', 'Ezali kobomba...', 'Saving...', 'Inahifadhi...')
+                  : tx(lang, 'Créer & Enregistrer', 'Sala & Bomba', 'Create & Save', 'Unda & Hifadhi')}
               </button>
             </div>
           </form>
