@@ -7,7 +7,7 @@ import {
   serverTimestamp,
   where,
 } from 'firebase/firestore';
-import { api, type AuthResponse } from './api.ts';
+import { api, setAuthToken, type AuthResponse } from './api.ts';
 import { firestoreDb } from './firebase.ts';
 import type {
   AccountCategory,
@@ -19,6 +19,7 @@ import type {
   UserRole,
 } from '../types.ts';
 import { upsertAdminRegisteredAccount } from './adminLiveBridge.ts';
+import { AI_PHOTO_REJECT_MESSAGE, type ProfilePhotoAuthenticityResult } from './documentAuthenticity.ts';
 
 export interface WhatsappRegistrationInput {
   accountType: RegistrationAccountType;
@@ -32,6 +33,9 @@ export interface WhatsappRegistrationInput {
   avenue?: string;
   parcelNumber?: string;
   avatarDataUrl?: string;
+  companyLogoDataUrl?: string;
+  avatarAuthenticity?: ProfilePhotoAuthenticityResult;
+  logoAuthenticity?: ProfilePhotoAuthenticityResult;
   secretCode: string;
   verificationToken?: string;
   otpVerified: boolean;
@@ -132,6 +136,22 @@ export async function registerUserWithWhatsappThenFirestore(
         'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL'
       );
     }
+  }
+
+  if (input.avatarAuthenticity?.isAiSuspected || input.logoAuthenticity?.isAiSuspected) {
+    throw new Error(AI_PHOTO_REJECT_MESSAGE);
+  }
+  if (input.accountType === 'ENTREPRISE' && !input.companyLogoDataUrl && !input.avatarDataUrl) {
+    throw new Error("Le logo de l'entreprise est obligatoire pour finaliser votre inscription ENTREPRISE.");
+  }
+  if (input.accountType === 'FOURNISSEUR' && !input.avatarDataUrl) {
+    throw new Error('Votre photo personnelle est obligatoire pour finaliser votre inscription FOURNISSEUR.');
+  }
+  if (input.accountType === 'VENDEUR' && !input.avatarDataUrl) {
+    throw new Error('Votre photo de profil est obligatoire pour finaliser votre inscription VENDEUR.');
+  }
+  if (input.accountType === 'EXPERT' && !input.avatarDataUrl) {
+    throw new Error('Votre photo de profil est obligatoire pour finaliser votre inscription EXPERT.');
   }
 
   // Vérification unicité : 1 WhatsApp = 1 compte, 1 Email = 1 compte
@@ -284,8 +304,60 @@ export async function registerUserWithWhatsappThenFirestore(
     };
   }
 
-  const token = `nayotoken_${userId}_${Date.now()}`;
-  const userAccount: UserAccount = {
+  let serverAuth: AuthResponse | null = null;
+  try {
+    serverAuth = await api.register({
+      name: cleanName,
+      phone: cleanPhone || undefined,
+      email: cleanEmail || undefined,
+      province: cleanProvince,
+      commune: cleanCommune,
+      quartier: input.quartier?.trim() || undefined,
+      avenue: input.avenue?.trim() || undefined,
+      parcelNumber: input.parcelNumber?.trim() || undefined,
+      addressExact: input.addressExact?.trim() || undefined,
+      secretCode: cleanSecretCode,
+      conditionsAccepted: true,
+      accountChoice: input.accountType,
+      profession: input.profession?.trim() || undefined,
+      cvSummary: input.cvSummary?.trim() || undefined,
+      departmentId: input.departmentId,
+      canTravel: input.canTravel,
+      gpsLat: input.gpsLat,
+      gpsLng: input.gpsLng,
+      avatarDataUrl: input.avatarDataUrl || undefined,
+      companyLogoDataUrl: input.companyLogoDataUrl || undefined,
+      avatarAuthenticity: input.avatarAuthenticity,
+      logoAuthenticity: input.logoAuthenticity,
+      idDocType: input.idDocType,
+      idDocPhotoUrl: input.idDocPhotoUrl,
+      documentAuthenticity: input.authenticity,
+      diplomaDocUrl: input.diplomaDocUrl,
+      diplomaAuthenticity: input.diplomaAuthenticity,
+      description: input.description?.trim() || undefined,
+    });
+  } catch {
+    try {
+      serverAuth = await api.codeLogin(cleanPhone || cleanEmail || localMatricule, cleanSecretCode);
+    } catch {
+      serverAuth = null;
+    }
+  }
+
+  const token = serverAuth?.token || '';
+  if (!token) {
+    throw new Error('Impossible d’initialiser votre session sécurisée sur le serveur. Veuillez vous reconnecter.');
+  }
+  const userAccount: UserAccount = serverAuth?.user
+    ? {
+        ...serverAuth.user,
+        avatarDataUrl: serverAuth.user.avatarDataUrl || input.avatarDataUrl || undefined,
+        companyLogoDataUrl:
+          serverAuth.user.companyLogoDataUrl ||
+          input.companyLogoDataUrl ||
+          (input.accountType === 'ENTREPRISE' ? input.avatarDataUrl || undefined : undefined),
+      }
+    : {
     id: userId,
     role,
     name: cleanName,
@@ -375,11 +447,12 @@ export async function registerUserWithWhatsappThenFirestore(
       .catch(() => {});
   }
 
+  setAuthToken(token);
   return {
     token,
     user: userAccount,
-    provider: fallbackProvider,
-    userId,
+    provider: serverAuth?.provider || fallbackProvider,
+    userId: userAccount.id,
   };
 }
 
@@ -397,80 +470,22 @@ export async function loginUserWithWhatsappAndSecretCode(
     throw new Error('Le Code Secret doit contenir exactement 4 chiffres.');
   }
 
-  let profileData: Record<string, unknown> | null = null;
-  let foundId = '';
-
+  // Toujours passer en priorité par le serveur NAYOpro (vérifie db.users ET Firestore `users`)
+  // pour obtenir un vrai jeton HMAC signé compatible avec l'upload photo Cloudinary et les routes protégées.
   try {
-    const qMat = query(collection(firestoreDb, 'users'), where('matricule', '==', cleanId.toUpperCase()), limit(1));
-    const snapMat = await getDocs(qMat);
-    if (!snapMat.empty) {
-      profileData = snapMat.docs[0].data() as Record<string, unknown>;
-      foundId = snapMat.docs[0].id;
+    const apiRes = await api.codeLogin(cleanId, cleanCode);
+    setAuthToken(apiRes.token);
+    return apiRes;
+  } catch (serverErr) {
+    const msg = serverErr instanceof Error ? serverErr.message : '';
+    if (
+      msg.includes('Code Secret incorrect') ||
+      msg.includes('Identifiant ou Code Secret incorrect') ||
+      msg.includes('bloqué') ||
+      msg.includes('3 tentatives')
+    ) {
+      throw serverErr;
     }
-
-    if (!profileData) {
-      const cleanPhoneSearch = cleanId.replace(/\s+/g, '');
-      const qPhone = query(collection(firestoreDb, 'users'), where('telephone', '==', cleanPhoneSearch), limit(1));
-      const snapPhone = await getDocs(qPhone);
-      if (!snapPhone.empty) {
-        profileData = snapPhone.docs[0].data() as Record<string, unknown>;
-        foundId = snapPhone.docs[0].id;
-      }
-    }
-
-    if (!profileData && cleanId.includes('@')) {
-      const qEmail = query(collection(firestoreDb, 'users'), where('email', '==', cleanId.toLowerCase()), limit(1));
-      const snapEmail = await getDocs(qEmail);
-      if (!snapEmail.empty) {
-        profileData = snapEmail.docs[0].data() as Record<string, unknown>;
-        foundId = snapEmail.docs[0].id;
-      }
-    }
-  } catch {
-    // fallback api
+    throw new Error(msg || 'Compte introuvable ou serveur indisponible. Vérifiez votre téléphone, e-mail ou Matricule.');
   }
-
-  if (!profileData || !foundId) {
-    try {
-      const apiRes = await api.codeLogin(cleanId, cleanCode);
-      return apiRes;
-    } catch {
-      throw new Error('Compte introuvable. Vérifiez votre téléphone, e-mail ou Matricule.');
-    }
-  }
-
-  const storedSecret = String(profileData.codeSecret || profileData.secretCode || '');
-  if (storedSecret && storedSecret !== cleanCode) {
-    throw new Error('Code Secret incorrect (4 chiffres).');
-  }
-
-  const nowIso = new Date().toISOString();
-  const roleRaw = String(profileData.role || 'client').toUpperCase();
-  const role: UserRole =
-    roleRaw === 'ENTREPRISE'
-      ? 'ENTREPRISE'
-      : roleRaw === 'PRESTATAIRE'
-        ? 'PRESTATAIRE'
-        : 'CLIENT';
-
-  const user: UserAccount = {
-    id: foundId,
-    role,
-    name: String(profileData.nom || profileData.name || cleanId),
-    email: String(profileData.email || ''),
-    phone: String(profileData.telephone || profileData.phone || ''),
-    whatsappVerified: Boolean(profileData.whatsappVerified),
-    conditionsAccepted: true,
-    province: String(profileData.province || 'Kinshasa'),
-    commune: String(profileData.commune || 'Gombe'),
-    matricule: profileData.matricule ? String(profileData.matricule) : 'NAYO-CL',
-    suspended: Boolean(profileData.suspended),
-    createdAt: typeof profileData.createdAt === 'string' ? profileData.createdAt : nowIso,
-  };
-
-  return {
-    token: `nayotoken_${foundId}_${Date.now()}`,
-    user,
-    provider: null,
-  };
 }

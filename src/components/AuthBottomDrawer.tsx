@@ -297,7 +297,8 @@ export const AuthBottomDrawer: React.FC<AuthBottomDrawerProps> = ({
                 className="accent-[#00C2A8] w-4 h-4 mt-0.5 shrink-0"
               />
               <span className="text-slate-700 dark:text-slate-200 leading-snug">
-                <strong>J&apos;ai lu et j&apos;approuve les Conditions NAYO PRO.</strong>{' '}
+                <strong>J&apos;ai lu et j&apos;accepte les Conditions NAYO PRO.</strong>{' '}
+                Le logo / la photo de profil est obligatoire selon votre type de compte. Seules les vraies photos prises avec un appareil photo sont acceptées. Les photos générées par IA sont interdites. Un compte sans logo / sans photo peut être suspendu.{' '}
                 {onOpenConditions && (
                   <button
                     type="button"

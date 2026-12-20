@@ -1957,6 +1957,10 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
                   </button>
                 </div>
 
+                <p className="text-[11px] font-bold text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 border border-amber-300/70 rounded-xl p-2.5 leading-snug">
+                  Le logo / la photo de profil est obligatoire selon votre type de compte. Seules les vraies photos prises avec un appareil photo sont acceptées. Les photos générées par IA sont interdites. Un compte sans logo / sans photo peut être suspendu.
+                </p>
+
                 <label className="flex items-start gap-2.5 cursor-pointer select-none">
                   <input
                     type="checkbox"

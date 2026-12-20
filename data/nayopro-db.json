@@ -1,6 +1,6 @@
 {
   "adminCredentialHash": "a6ba78adbde1ea7c2c3c79667f86576b:89e9bf7301f7cd3ba73bf725784d02fe9cd5e33970b1485a3c81a44f7641f65a74ebf718a0e7a5dddcf6635d7afc1bbd2fbf8f39716983ddbb5ed0dc0d923db1",
-  "adminPinHash": "ea45ad6bd14c514ea06feafb178c5c1e:314f2c99103f966ee5b3b3222361ee83c666d084b10eca3775a2238172fcb546253901178cacd4d9912a75d2ccfe021916feafdb852b818f313a2b4291a50890",
+  "adminPinHash": "5787d13d3fb330bab7c5d94b9cbddf81:80e78ba3e838c3623d346130bb0a53041160e97ddd4f6d41202b5e4bd08582ecd07af25a4c98a03d6fe82e4865c77818f43bc2d94713010d9bc4b5dea5e7aabc",
   "adminEmailOverride": null,
   "adminPhoneOverride": null,
   "adminIpSecurity": {},
@@ -36,22 +36,53 @@
     }
   ],
   "matriculeCounters": {
-    "CL": 1,
+    "CL": 2,
     "EX": 10,
     "VD": 3,
     "FO": 0,
-    "EN": 3,
+    "EN": 4,
     "JB": 2,
     "CV": 2,
     "DEV": 0,
     "FAC": 1,
     "SOS": 0,
-    "TRC": 4,
+    "TRC": 5,
     "DEM": 0,
     "CMD": 0,
     "LOC": 0
   },
   "users": [
+    {
+      "id": "usr-1797773949340-f21b",
+      "role": "ENTREPRISE",
+      "name": "Test Ent",
+      "email": "",
+      "phone": "+243899001111",
+      "whatsappVerified": false,
+      "hasSecretCode": true,
+      "conditionsAccepted": true,
+      "conditionsAcceptedAt": "2026-12-20T13:39:09.340Z",
+      "province": "Kinshasa",
+      "commune": "Gombe",
+      "currentProvince": "Kinshasa",
+      "currentCommune": "Gombe",
+      "canTravel": false,
+      "gpsLat": null,
+      "gpsLng": null,
+      "avatarDataUrl": "https://res.cloudinary.com/demo/image/upload/v1/sample.jpg",
+      "companyLogoDataUrl": "https://res.cloudinary.com/demo/image/upload/v1/sample.jpg",
+      "matricule": "NAYO-EN-0004",
+      "providerId": "comp-1797773949569-afd4",
+      "companyId": "comp-1797773949569-afd4",
+      "suspended": false,
+      "lastActiveAt": "2026-12-20T13:39:09.567Z",
+      "createdAt": "2026-12-20T13:39:09.340Z",
+      "passwordHash": "88571c705118e0e75e3496ed395ff81d:814c7bb5388b9596321fd07cc8ffee677759149bd25d9ea790611fd745e042cdce2ca785a603cad4c7c4a1aafbe36f6aa52d9d87180e17e7afc8be3898432b88",
+      "secretCodeHash": "c65450bf40142866cd23388326d5417b:23731eb99fc04cf16b8df2f06b7656c940eba659eda253d6f022142aad8238e1ffab0e4d3ce690812c1ff09911802f7ac7b8996f63679b8a311ea1eb6f7d31ae",
+      "secretCodeEnc": "5e680857f1961092c110be31:f7fd0d94b0f539fce09736a1007d3dc4:54171fd7",
+      "sessionVersion": 1,
+      "warned55At": null
+    },
     {
       "id": "usr-admin-owner",
       "role": "ADMIN",
@@ -478,6 +509,52 @@
     }
   ],
   "providers": [
+    {
+      "id": "comp-1797773949569-afd4",
+      "userId": "usr-1797773949340-f21b",
+      "accountType": "ENTREPRISE",
+      "accountCategory": "ENTREPRISE",
+      "matricule": "NAYO-EN-0004",
+      "name": "Test Ent",
+      "profession": "BTP",
+      "departmentId": "dept-01",
+      "province": "Kinshasa",
+      "commune": "Gombe",
+      "gpsLat": null,
+      "gpsLng": null,
+      "zones": [
+        "Gombe"
+      ],
+      "phone": "+243899001111",
+      "email": "",
+      "priceCdf": null,
+      "priceLabel": "Prix sur devis",
+      "description": "Entreprise actif sur NAYOpro (Kinshasa · Gombe).",
+      "verified": false,
+      "idVerified": false,
+      "verificationTier": "NIVEAU_1",
+      "availability": "Disponible",
+      "rating": 0,
+      "reviewCount": 0,
+      "viewsCount": 0,
+      "requestsCount": 0,
+      "declaredRevenueCdf": 0,
+      "avatarKey": "entreprise",
+      "avatarDataUrl": "https://res.cloudinary.com/demo/image/upload/v1/sample.jpg",
+      "companyLogoDataUrl": "https://res.cloudinary.com/demo/image/upload/v1/sample.jpg",
+      "activities": [],
+      "servicesList": [],
+      "productsSummary": [],
+      "commercialOffers": [],
+      "realizations": [],
+      "subscriptionStatus": "EN ATTENTE",
+      "subscriptionStartAt": null,
+      "subscriptionEndAt": null,
+      "createdAt": "2026-12-20T13:39:09.569Z",
+      "whatsappVerified": false,
+      "currentProvince": "Kinshasa",
+      "currentCommune": "Gombe"
+    },
     {
       "id": "exp-1",
       "userId": "usr-exp-1",
@@ -959,7 +1036,7 @@
       "declaredRevenueCdf": 9400000,
       "avatarKey": "entreprise",
       "realizations": [],
-      "subscriptionStatus": "ACTIF",
+      "subscriptionStatus": "EXPIRÉ",
       "subscriptionStartAt": "2026-11-20T08:02:58.831Z",
       "subscriptionEndAt": "2026-12-20T08:02:58.831Z",
       "createdAt": "2026-09-07T08:02:58.831Z",
@@ -970,7 +1047,8 @@
       "verificationTier": "VERIFIE",
       "photoUrl": "/src/assets/images/service_vendeur_sable_1795692852636.jpg",
       "idVerified": true,
-      "whatsappVerified": true
+      "whatsappVerified": true,
+      "dispoNow": false
     },
     {
       "id": "ven-2",
@@ -1191,7 +1269,7 @@
           "year": "2026"
         }
       ],
-      "subscriptionStatus": "ACTIF",
+      "subscriptionStatus": "EXPIRÉ",
       "subscriptionStartAt": "2026-11-20T08:02:58.831Z",
       "subscriptionEndAt": "2026-12-20T08:02:58.831Z",
       "createdAt": "2026-10-02T08:02:58.831Z",
@@ -1202,7 +1280,8 @@
       "verificationTier": "VERIFIE",
       "photoUrl": "/src/assets/images/service_electricien_1795692851445.jpg",
       "idVerified": true,
-      "whatsappVerified": true
+      "whatsappVerified": true,
+      "dispoNow": false
     },
     {
       "id": "comp-pending-1",
@@ -2109,7 +2188,26 @@
   ],
   "problemRequests": [],
   "contactMessages": [],
-  "adminNotifications": [],
+  "adminNotifications": [
+    {
+      "id": "notif-1797773949433-f54b",
+      "type": "INSCRIPTION",
+      "title": "Nouvelle inscription CLIENT (NAYO-CL-0002)",
+      "summary": "Test Client Session (Kinshasa / Gombe) vient de créer un compte CLIENT.",
+      "clientName": "Test Client Session",
+      "clientPhone": "+243899001111",
+      "commune": "Gombe",
+      "refCode": "NAYO-CL-0002",
+      "targetMenu": "members",
+      "read": false,
+      "channels": {
+        "inApp": true,
+        "email": "sent",
+        "whatsapp": "not_configured"
+      },
+      "createdAt": "2026-12-20T13:39:09.433Z"
+    }
+  ],
   "registrationDrafts": [],
   "conversations": [
     {
@@ -2353,6 +2451,22 @@
   ],
   "urgentBroadcasts": [],
   "traceabilityJournal": [
+    {
+      "id": "trc-1797773949432-aaa8",
+      "traceNumber": "NAYO-TRC-0005",
+      "createdAt": "2026-12-20T13:39:09.432Z",
+      "category": "INSCRIPTION",
+      "actorUserId": "usr-1797773949340-f21b",
+      "actorName": "Test Client Session",
+      "actorMatricule": "NAYO-CL-0002",
+      "actorPhone": "+243899001111",
+      "province": "Kinshasa",
+      "commune": "Gombe",
+      "gpsLat": null,
+      "gpsLng": null,
+      "summary": "Inscription CLIENT (NAYO-CL-0002) — Conditions NAYOpro acceptées (2026-12-20T13:39:09.340Z).",
+      "refCode": "NAYO-CL-0002"
+    },
     {
       "id": "trc-1795771474976-2dae",
       "traceNumber": "NAYO-TRC-0004",

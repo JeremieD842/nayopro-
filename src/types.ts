@@ -188,6 +188,7 @@ export interface UserAccount {
   idDocumentDataUrl?: string;
   diplomaDocUrl?: string;
   diplomaVerified?: boolean;
+  companyLogoDataUrl?: string;
 }
 
 export interface IndustrialSubcategory {
@@ -275,6 +276,7 @@ export interface ExpertProfile {
   declaredRevenueCdf: number;
   avatarKey: string;
   avatarDataUrl?: string;
+  companyLogoDataUrl?: string;
   photoUrl?: string;
   realizations: ExpertRealization[];
   commercialOffers?: string[];

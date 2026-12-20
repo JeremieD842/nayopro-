@@ -394,8 +394,9 @@ export const ProblemPhotoModal: React.FC<ProblemPhotoModalProps> = ({
                   }}
                   className="mt-0.5 w-4 h-4 accent-[#00C2A8] shrink-0"
                 />
-                <span>
-                  {t.acceptTermsLabel}{' '}
+                <span className="leading-snug">
+                  <strong>{t.acceptTermsLabel}.</strong>{' '}
+                  Le logo / la photo de profil est obligatoire selon votre type de compte. Seules les vraies photos prises avec un appareil photo sont acceptées. Les photos générées par IA sont interdites. Un compte sans logo / sans photo peut être suspendu.{' '}
                   <button
                     type="button"
                     onClick={(ev) => {

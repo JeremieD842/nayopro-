@@ -71,6 +71,13 @@ export const ConditionsPage: React.FC<ConditionsPageProps> = ({ siteSettings, on
         </div>
       </div>
 
+      <div className="bg-amber-50 dark:bg-amber-950/30 border-2 border-amber-400/70 rounded-2xl p-4 sm:p-5 flex items-start gap-3">
+        <ShieldCheck className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+        <p className="text-xs sm:text-sm font-extrabold text-amber-950 dark:text-amber-100 leading-relaxed">
+          Le logo / la photo de profil est obligatoire selon votre type de compte. Seules les vraies photos prises avec un appareil photo sont acceptées. Les photos générées par IA sont interdites. Un compte sans logo / sans photo peut être suspendu.
+        </p>
+      </div>
+
       <div className="space-y-3">
         {content.articles.map((art) => (
           <article

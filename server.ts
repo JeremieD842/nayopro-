@@ -2179,6 +2179,145 @@ export async function createApp(
     res.json({ ok: true, draftId: draft.id });
   });
 
+  const AI_PHOTO_REJECT_MESSAGE =
+    'Veuillez mettre une vraie photo prise avec votre appareil photo, pas une image générée par IA';
+
+  function readServerFirebaseConfig(): { projectId: string; databaseId: string; apiKey: string } | null {
+    try {
+      const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+      if (!fs.existsSync(cfgPath)) return null;
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+        projectId?: string;
+        firestoreDatabaseId?: string;
+        apiKey?: string;
+      };
+      if (!parsed.projectId || !parsed.firestoreDatabaseId || !parsed.apiKey) return null;
+      return {
+        projectId: parsed.projectId,
+        databaseId: parsed.firestoreDatabaseId,
+        apiKey: parsed.apiKey,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  function extractFsString(field: unknown): string {
+    if (!field || typeof field !== 'object') return '';
+    const v = (field as { stringValue?: unknown }).stringValue;
+    return typeof v === 'string' ? v : '';
+  }
+
+  function extractFsBool(field: unknown): boolean {
+    if (!field || typeof field !== 'object') return false;
+    return Boolean((field as { booleanValue?: unknown }).booleanValue);
+  }
+
+  async function lookupFirestoreUserForLogin(rawIdentifier: string): Promise<{
+    id: string;
+    name: string;
+    phone: string;
+    email: string;
+    matricule: string;
+    role: UserRole;
+    province: string;
+    commune: string;
+    codeSecret: string;
+    suspended: boolean;
+    avatarDataUrl?: string;
+    companyLogoDataUrl?: string;
+  } | null> {
+    const fbCfg = readServerFirebaseConfig();
+    if (!fbCfg) return null;
+    const cleanId = rawIdentifier.trim();
+    if (!cleanId) return null;
+
+    const candidates: Array<{ field: string; value: string }> = [
+      { field: 'matricule', value: cleanId.toUpperCase().replace(/\s+/g, '') },
+    ];
+    const phoneNoSpaces = cleanId.replace(/\s+/g, '');
+    if (phoneNoSpaces.replace(/\D/g, '').length >= 8) {
+      candidates.push({ field: 'telephone', value: phoneNoSpaces });
+      const normPhone = normalizeKinshasaPhone(phoneNoSpaces);
+      if (normPhone && normPhone !== phoneNoSpaces) {
+        candidates.push({ field: 'telephone', value: normPhone });
+      }
+      if (normPhone && !normPhone.startsWith('+') && normPhone.length >= 9) {
+        candidates.push({ field: 'telephone', value: `+${normPhone}` });
+      }
+    }
+    if (cleanId.includes('@')) {
+      candidates.push({ field: 'email', value: cleanId.toLowerCase() });
+    }
+
+    const endpoint = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbCfg.projectId)}/databases/${encodeURIComponent(fbCfg.databaseId)}/documents:runQuery?key=${encodeURIComponent(fbCfg.apiKey)}`;
+
+    for (const c of candidates) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      try {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            structuredQuery: {
+              from: [{ collectionId: 'users' }],
+              where: {
+                fieldFilter: {
+                  field: { fieldPath: c.field },
+                  op: 'EQUAL',
+                  value: { stringValue: c.value },
+                },
+              },
+              limit: 1,
+            },
+          }),
+        });
+        if (!res.ok) continue;
+        const rows = (await res.json()) as Array<{
+          document?: { name?: string; fields?: Record<string, unknown> };
+        }>;
+        const doc = Array.isArray(rows) ? rows.find((r) => r.document?.name && r.document?.fields)?.document : undefined;
+        if (!doc || !doc.name || !doc.fields) continue;
+        const docId = doc.name.split('/').pop() || '';
+        if (!docId) continue;
+        const f = doc.fields;
+        const roleRaw = extractFsString(f.role).toUpperCase();
+        const role: UserRole =
+          roleRaw === 'ENTREPRISE'
+            ? 'ENTREPRISE'
+            : roleRaw === 'PRESTATAIRE'
+              ? 'PRESTATAIRE'
+              : 'CLIENT';
+        // Never allow ADMIN elevation from public Firestore users collection
+        return {
+          id: docId,
+          name: extractFsString(f.nom) || extractFsString(f.name) || cleanId,
+          phone: extractFsString(f.telephone) || extractFsString(f.phone),
+          email: extractFsString(f.email).toLowerCase(),
+          matricule: extractFsString(f.matricule) || 'NAYO-CL',
+          role,
+          province: extractFsString(f.province) || 'Kinshasa',
+          commune: extractFsString(f.commune) || 'Gombe',
+          codeSecret: extractFsString(f.codeSecret) || extractFsString(f.secretCode),
+          suspended: extractFsBool(f.suspended) || extractFsString(f.status).toUpperCase() === 'BLOQUÉ',
+          avatarDataUrl:
+            isSafeRemoteMediaUrl(extractFsString(f.avatarDataUrl)) ||
+            isSafeAttachmentDataUrl(extractFsString(f.avatarDataUrl)),
+          companyLogoDataUrl:
+            isSafeRemoteMediaUrl(extractFsString(f.companyLogoDataUrl)) ||
+            isSafeAttachmentDataUrl(extractFsString(f.companyLogoDataUrl)),
+        };
+      } catch {
+        // ignore network timeout on one candidate and try next
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+    return null;
+  }
+
   app.post('/api/auth/register', (req, res) => {
     const ip = getClientIp(req);
     const rateKey = `reg:${ip}`;
@@ -2206,9 +2345,12 @@ export async function createApp(
 
     const name = sanitizeText(req.body?.name, 100);
     const phone = sanitizeText(req.body?.phone, 40);
-    const normalizedPhone = normalizeKinshasaPhone(phone);
+    const email = sanitizeText(req.body?.email, 160).toLowerCase();
+    const normalizedPhone = phone ? normalizeKinshasaPhone(phone) : '';
+    const hasValidPhone = normalizedPhone.length >= 8;
+    const hasValidEmail = Boolean(email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
     const province = sanitizeText(req.body?.province, 60) || 'Kinshasa';
-    const commune = sanitizeText(req.body?.commune, 60);
+    const commune = sanitizeText(req.body?.commune, 60) || 'Gombe';
     const quartier = sanitizeText(req.body?.quartier, 80);
     const avenue = sanitizeText(req.body?.avenue, 100);
     const parcelNumber = sanitizeText(req.body?.parcelNumber, 40);
@@ -2217,23 +2359,31 @@ export async function createApp(
       ? req.body.password
       : secretCode;
     const verificationToken = sanitizeText(req.body?.verificationToken, 100);
-    const avatarDataUrl = isSafeAttachmentDataUrl(req.body?.avatarDataUrl);
+    const avatarDataUrl =
+      isSafeRemoteMediaUrl(req.body?.avatarDataUrl) || isSafeAttachmentDataUrl(req.body?.avatarDataUrl);
+    const companyLogoDataUrl =
+      isSafeRemoteMediaUrl(req.body?.companyLogoDataUrl) || isSafeAttachmentDataUrl(req.body?.companyLogoDataUrl);
+
+    if (req.body?.avatarAuthenticity?.isAiSuspected === true || req.body?.logoAuthenticity?.isAiSuspected === true) {
+      res.status(400).json({ error: AI_PHOTO_REJECT_MESSAGE });
+      return;
+    }
 
     if (secretCode && !/^\d{4}$/.test(secretCode)) {
       res.status(400).json({ error: 'Le Code Secret doit contenir exactement 4 chiffres (ex: 4829).' });
       return;
     }
 
-    if (name.length < 2 || normalizedPhone.length < 8 || !province || !commune || (!secretCode && password.length < 4)) {
+    if (name.length < 2 || (!hasValidPhone && !hasValidEmail) || !province || !commune || (!secretCode && password.length < 4)) {
       recordAuthFailure(rateKey);
       res.status(400).json({
         error:
-          'Veuillez remplir votre Nom complet, WhatsApp, Province, Commune et votre Code Secret à 4 chiffres.',
+          'Veuillez remplir votre Nom complet, Téléphone OU Email, Province, Commune et votre Code Secret à 4 chiffres.',
       });
       return;
     }
 
-    if (isPhoneBlocked(db, normalizedPhone)) {
+    if (hasValidPhone && isPhoneBlocked(db, normalizedPhone)) {
       res.status(403).json({
         error: "Ce numéro WhatsApp a été bloqué définitivement pour sécurité. Impossible de créer un compte.",
       });
@@ -2241,7 +2391,7 @@ export async function createApp(
     }
 
     let whatsappVerified = false;
-    if (verificationToken) {
+    if (verificationToken && hasValidPhone) {
       const vt = verifiedWhatsappTokens.get(verificationToken);
       if (!vt || Date.now() > vt.expiresAt || vt.normalizedPhone !== normalizedPhone) {
         res.status(400).json({ error: 'Vérification WhatsApp expirée. Veuillez revérifier votre numéro.' });
@@ -2251,8 +2401,12 @@ export async function createApp(
       whatsappVerified = true;
     }
 
-    if (db.users.some((u) => !u.inactiveCleanedAt && normalizeKinshasaPhone(u.phone) === normalizedPhone)) {
+    if (hasValidPhone && db.users.some((u) => !u.inactiveCleanedAt && u.phone && normalizeKinshasaPhone(u.phone) === normalizedPhone)) {
       res.status(409).json({ error: '1 WhatsApp = 1 compte. Un compte existe déjà avec ce numéro WhatsApp.' });
+      return;
+    }
+    if (hasValidEmail && db.users.some((u) => !u.inactiveCleanedAt && u.email && u.email.toLowerCase() === email)) {
+      res.status(409).json({ error: '1 E-mail = 1 compte. Un compte existe déjà avec cette adresse e-mail.' });
       return;
     }
 
@@ -2265,6 +2419,23 @@ export async function createApp(
       accountChoiceRaw === 'CV'
         ? (accountChoiceRaw as 'EXPERT' | 'VENDEUR' | 'FOURNISSEUR' | 'ENTREPRISE' | 'CV')
         : 'CLIENT';
+
+    if (accountChoice === 'ENTREPRISE' && !companyLogoDataUrl) {
+      res.status(400).json({ error: "Le logo de l'entreprise est obligatoire pour créer un compte ENTREPRISE." });
+      return;
+    }
+    if (accountChoice === 'FOURNISSEUR' && !avatarDataUrl) {
+      res.status(400).json({ error: 'Votre photo personnelle est obligatoire pour créer un compte FOURNISSEUR.' });
+      return;
+    }
+    if (accountChoice === 'VENDEUR' && !avatarDataUrl) {
+      res.status(400).json({ error: 'Votre photo de profil est obligatoire pour créer un compte VENDEUR.' });
+      return;
+    }
+    if (accountChoice === 'EXPERT' && !avatarDataUrl) {
+      res.status(400).json({ error: 'Votre photo de profil est obligatoire pour créer un compte EXPERT.' });
+      return;
+    }
 
     const now = new Date().toISOString();
     const userId = `usr-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
@@ -2363,7 +2534,8 @@ export async function createApp(
         requestsCount: 0,
         declaredRevenueCdf: 0,
         avatarKey: cat === 'EXPERT' ? 'plombier' : 'entreprise',
-        avatarDataUrl,
+        avatarDataUrl: cat === 'ENTREPRISE' ? companyLogoDataUrl || avatarDataUrl : avatarDataUrl,
+        companyLogoDataUrl: companyLogoDataUrl || (cat === 'ENTREPRISE' ? avatarDataUrl : undefined),
         realizations: [],
         subscriptionStatus: 'EN ATTENTE',
         subscriptionStartAt: null,
@@ -2407,8 +2579,8 @@ export async function createApp(
       id: userId,
       role,
       name,
-      email: '',
-      phone,
+      email: hasValidEmail ? email : '',
+      phone: hasValidPhone ? phone : '',
       whatsappVerified,
       hasSecretCode: Boolean(secretCode),
       conditionsAccepted: true,
@@ -2423,7 +2595,8 @@ export async function createApp(
       canTravel,
       gpsLat,
       gpsLng,
-      avatarDataUrl,
+      avatarDataUrl: accountChoice === 'ENTREPRISE' ? companyLogoDataUrl || avatarDataUrl : avatarDataUrl,
+      companyLogoDataUrl: companyLogoDataUrl || (accountChoice === 'ENTREPRISE' ? avatarDataUrl : undefined),
       matricule,
       jobMatricule,
       jobStatus,
@@ -2482,10 +2655,11 @@ export async function createApp(
     });
   });
 
-  app.post('/api/auth/code-login', (req, res) => {
+  app.post('/api/auth/code-login', async (req, res) => {
     const ip = getClientIp(req);
-    const rawIdentifier = sanitizeText(req.body?.identifier || req.body?.phone || req.body?.matricule, 40);
+    const rawIdentifier = sanitizeText(req.body?.identifier || req.body?.phone || req.body?.matricule || req.body?.email, 160);
     const identifierUpper = rawIdentifier.toUpperCase().replace(/\s+/g, '');
+    const identifierLower = rawIdentifier.toLowerCase();
     const normalizedPhone = normalizeKinshasaPhone(rawIdentifier);
     const secretCode = sanitizeText(req.body?.secretCode, 10).replace(/\s+/g, '');
     const lockKey = `${ip}:${identifierUpper || normalizedPhone || 'empty'}`;
@@ -2500,19 +2674,82 @@ export async function createApp(
     }
 
     if (!rawIdentifier || !/^\d{4}$/.test(secretCode)) {
-      res.status(400).json({ error: 'Entrez votre numéro WhatsApp (ou Code Matricule) et votre Code Secret à 4 chiffres.' });
+      res.status(400).json({ error: 'Entrez votre téléphone / email / Code Matricule et votre Code Secret à 4 chiffres.' });
       return;
     }
 
     const db = getDb();
-    const user = db.users.find(
+    let user = db.users.find(
       (u) =>
         u.role !== 'ADMIN' &&
         !u.inactiveCleanedAt &&
         ((u.matricule && u.matricule.toUpperCase() === identifierUpper) ||
           (u.jobMatricule && u.jobMatricule.toUpperCase() === identifierUpper) ||
-          (normalizedPhone.length >= 8 && normalizeKinshasaPhone(u.phone) === normalizedPhone))
+          (u.email && rawIdentifier.includes('@') && u.email.toLowerCase() === identifierLower) ||
+          (normalizedPhone.length >= 8 && u.phone && normalizeKinshasaPhone(u.phone) === normalizedPhone))
     );
+
+    if (!user) {
+      // Fallback sécurisé côté serveur : vérifier le compte existant directement dans Firestore `users`
+      const fsUser = await lookupFirestoreUserForLogin(rawIdentifier);
+      if (fsUser) {
+        if (fsUser.suspended) {
+          res.status(403).json({
+            error: `Ce compte est bloqué par la sécurité NAYOpro. Contactez l'Administrateur NAYOpro : ${BRAND_INFO.phoneDisplay}.`,
+          });
+          return;
+        }
+        if (!fsUser.codeSecret || !timingSafeEqualSecret(fsUser.codeSecret, secretCode)) {
+          const prev = codeLoginFailures.get(lockKey);
+          const count = (prev && prev.lockedUntil <= now ? prev.count : 0) + 1;
+          if (count >= CODE_MAX_FAILURES) {
+            codeLoginFailures.set(lockKey, { count, lockedUntil: now + CODE_LOCKOUT_MS });
+            res.status(429).json({
+              error: '3 tentatives incorrectes : accès bloqué pendant 10 minutes pour votre sécurité.',
+            });
+            return;
+          }
+          codeLoginFailures.set(lockKey, { count, lockedUntil: 0 });
+          res.status(401).json({
+            error: `Identifiant ou Code Secret incorrect (${CODE_MAX_FAILURES - count} essai(s) restant(s)).`,
+          });
+          return;
+        }
+        const existingById = db.users.find((u) => u.id === fsUser.id && u.role !== 'ADMIN');
+        if (existingById) {
+          user = existingById;
+        } else {
+          const nowIso = new Date().toISOString();
+          const syncedUser: StoredUser = {
+            id: fsUser.id,
+            role: fsUser.role,
+            name: fsUser.name,
+            email: fsUser.email,
+            phone: fsUser.phone,
+            whatsappVerified: false,
+            hasSecretCode: true,
+            conditionsAccepted: true,
+            conditionsAcceptedAt: nowIso,
+            province: fsUser.province,
+            commune: fsUser.commune,
+            currentProvince: fsUser.province,
+            currentCommune: fsUser.commune,
+            avatarDataUrl: fsUser.avatarDataUrl,
+            companyLogoDataUrl: fsUser.companyLogoDataUrl,
+            matricule: fsUser.matricule,
+            suspended: false,
+            lastActiveAt: nowIso,
+            createdAt: nowIso,
+            passwordHash: hashPassword(secretCode),
+            secretCodeHash: hashPassword(secretCode),
+            secretCodeEnc: encryptSecretCode(secretCode),
+            sessionVersion: 1,
+          };
+          db.users.unshift(syncedUser);
+          user = syncedUser;
+        }
+      }
+    }
 
     const validSecret = Boolean(user?.secretCodeHash && verifyPassword(secretCode, user.secretCodeHash));
     if (!user || !validSecret) {
@@ -2527,7 +2764,7 @@ export async function createApp(
       }
       codeLoginFailures.set(lockKey, { count, lockedUntil: 0 });
       res.status(401).json({
-        error: `Numéro WhatsApp ou Code Secret incorrect (${CODE_MAX_FAILURES - count} essai(s) restant(s)).`,
+        error: `Identifiant ou Code Secret incorrect (${CODE_MAX_FAILURES - count} essai(s) restant(s)).`,
       });
       return;
     }
@@ -2845,6 +3082,10 @@ export async function createApp(
         user.gpsLng = Number(lng.toFixed(5));
       }
     }
+    if (req.body?.photoAuthenticity?.isAiSuspected === true || req.body?.logoAuthenticity?.isAiSuspected === true) {
+      res.status(400).json({ error: AI_PHOTO_REJECT_MESSAGE });
+      return;
+    }
     const avatarDataUrl =
       isSafeRemoteMediaUrl(req.body?.avatarDataUrl) ||
       isSafeAttachmentDataUrl(req.body?.avatarDataUrl);
@@ -2853,6 +3094,16 @@ export async function createApp(
       if (user.providerId) {
         const prov = db.providers.find((p) => p.id === user.providerId);
         if (prov) prov.avatarDataUrl = avatarDataUrl;
+      }
+    }
+    const companyLogoDataUrl =
+      isSafeRemoteMediaUrl(req.body?.companyLogoDataUrl) ||
+      isSafeAttachmentDataUrl(req.body?.companyLogoDataUrl);
+    if (companyLogoDataUrl) {
+      user.companyLogoDataUrl = companyLogoDataUrl;
+      if (user.providerId) {
+        const prov = db.providers.find((p) => p.id === user.providerId);
+        if (prov) prov.companyLogoDataUrl = companyLogoDataUrl;
       }
     }
     saveDatabase();
@@ -2940,6 +3191,34 @@ export async function createApp(
       : 'CARTE_ELECTEUR';
     const idDocPhotoUrl = isSafeAttachmentDataUrl(req.body?.idDocPhotoUrl) || isSafeRemoteMediaUrl(req.body?.idDocPhotoUrl);
     const diplomaDocUrl = isSafeAttachmentDataUrl(req.body?.diplomaDocUrl) || isSafeRemoteMediaUrl(req.body?.diplomaDocUrl);
+    const upgradeAvatarUrl =
+      isSafeRemoteMediaUrl(req.body?.avatarDataUrl) ||
+      isSafeAttachmentDataUrl(req.body?.avatarDataUrl) ||
+      user.avatarDataUrl;
+    const upgradeLogoUrl =
+      isSafeRemoteMediaUrl(req.body?.companyLogoDataUrl) ||
+      isSafeAttachmentDataUrl(req.body?.companyLogoDataUrl) ||
+      user.companyLogoDataUrl;
+    if (req.body?.avatarAuthenticity?.isAiSuspected === true || req.body?.logoAuthenticity?.isAiSuspected === true) {
+      res.status(400).json({ error: AI_PHOTO_REJECT_MESSAGE });
+      return;
+    }
+    if (accountCategory === 'ENTREPRISE' && !upgradeLogoUrl) {
+      res.status(400).json({ error: "Le logo de l'entreprise est obligatoire pour finaliser le profil ENTREPRISE." });
+      return;
+    }
+    if (accountCategory === 'FOURNISSEUR' && !upgradeAvatarUrl) {
+      res.status(400).json({ error: 'Votre photo personnelle est obligatoire pour finaliser le profil FOURNISSEUR.' });
+      return;
+    }
+    if (accountCategory === 'VENDEUR' && !upgradeAvatarUrl) {
+      res.status(400).json({ error: 'Votre photo de profil est obligatoire pour finaliser le profil VENDEUR.' });
+      return;
+    }
+    if (accountCategory === 'EXPERT' && !upgradeAvatarUrl) {
+      res.status(400).json({ error: 'Votre photo de profil est obligatoire pour finaliser le profil EXPERT.' });
+      return;
+    }
     const clientAuthVerdict = req.body?.documentAuthenticity as DocumentAuthenticityResult | undefined;
     if (idDocPhotoUrl && clientAuthVerdict?.verdict === 'DOCUMENT_NON_AUTHENTIQUE') {
       res.status(400).json({
@@ -2989,6 +3268,8 @@ export async function createApp(
       requestsCount: 0,
       declaredRevenueCdf: 0,
       avatarKey: accountCategory === 'EXPERT' ? 'plombier' : 'entreprise',
+      avatarDataUrl: accountCategory === 'ENTREPRISE' ? upgradeLogoUrl || upgradeAvatarUrl : upgradeAvatarUrl,
+      companyLogoDataUrl: upgradeLogoUrl || (accountCategory === 'ENTREPRISE' ? upgradeAvatarUrl : undefined),
       activities:
         accountCategory === 'ENTREPRISE' && sanitizeText(req.body?.activities, 200)
           ? sanitizeText(req.body?.activities, 200)
@@ -3059,6 +3340,9 @@ export async function createApp(
     user.matricule = matricule;
     user.providerId = provider.id;
     user.companyId = accountCategory === 'ENTREPRISE' ? provider.id : undefined;
+    if (upgradeAvatarUrl) user.avatarDataUrl = upgradeAvatarUrl;
+    if (upgradeLogoUrl) user.companyLogoDataUrl = upgradeLogoUrl;
+    else if (accountCategory === 'ENTREPRISE' && upgradeAvatarUrl) user.companyLogoDataUrl = upgradeAvatarUrl;
 
     saveDatabase();
     const token = signSessionToken(user.id, user.role, getUserSessionVersion(user));

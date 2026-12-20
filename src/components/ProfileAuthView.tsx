@@ -12,6 +12,7 @@ import {
   EyeOff,
   FileText,
   Heart,
+  Image as ImageIcon,
   KeyRound,
   Loader2,
   LogOut,
@@ -45,7 +46,12 @@ import {
   loginUserWithWhatsappAndSecretCode,
   registerUserWithWhatsappThenFirestore,
 } from '../lib/authRegistration.ts';
-import { verifyDocumentAuthenticity } from '../lib/documentAuthenticity.ts';
+import {
+  AI_PHOTO_REJECT_MESSAGE,
+  verifyDocumentAuthenticity,
+  verifyRealProfilePhotoFile,
+  type ProfilePhotoAuthenticityResult,
+} from '../lib/documentAuthenticity.ts';
 import {
   fetchBlockedCountriesOnline,
   fetchBroadcastsOnline,
@@ -194,7 +200,12 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
   // Inscription Utilisateur NAYOPRO
   const [name, setName] = useState('');
   const [avatarDataUrl, setAvatarDataUrl] = useState('');
+  const [avatarAuthResult, setAvatarAuthResult] = useState<ProfilePhotoAuthenticityResult | null>(null);
+  const [regCompanyLogoUrl, setRegCompanyLogoUrl] = useState('');
+  const [regCompanyLogoAuthResult, setRegCompanyLogoAuthResult] = useState<ProfilePhotoAuthenticityResult | null>(null);
   const clientAvatarInputRef = useRef<HTMLInputElement | null>(null);
+  const clientAvatarCameraInputRef = useRef<HTMLInputElement | null>(null);
+  const [showClientAvatarMenu, setShowClientAvatarMenu] = useState(false);
   const [uploadingClientAvatar, setUploadingClientAvatar] = useState(false);
   const [clientAvatarError, setClientAvatarError] = useState<string | null>(null);
   const [clientAvatarSuccess, setClientAvatarSuccess] = useState<string | null>(null);
@@ -287,6 +298,10 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
   const [upDiplomaScanBusy, setUpDiplomaScanBusy] = useState(false);
   const [upDiplomaAuthResult, setUpDiplomaAuthResult] = useState<DocumentAuthenticityResult | null>(null);
   const [upSelfiePhotoUrl, setUpSelfiePhotoUrl] = useState(currentUser?.avatarDataUrl || '');
+  const [upSelfieAuthResult, setUpSelfieAuthResult] = useState<ProfilePhotoAuthenticityResult | null>(null);
+  const [upCompanyLogoUrl, setUpCompanyLogoUrl] = useState(currentUser?.companyLogoDataUrl || '');
+  const [upCompanyLogoAuthResult, setUpCompanyLogoAuthResult] = useState<ProfilePhotoAuthenticityResult | null>(null);
+  const [upConditionsAccepted, setUpConditionsAccepted] = useState(false);
   const [upExtraRoles, setUpExtraRoles] = useState<string[]>(() => {
     if (!currentUser?.id || typeof localStorage === 'undefined') return ['CLIENT'];
     try {
@@ -425,16 +440,52 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
     );
   };
 
-  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAvatarUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    kind: 'PHOTO' | 'LOGO' = accountType === 'ENTREPRISE' ? 'LOGO' : 'PHOTO'
+  ) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    const authCheck = await verifyRealProfilePhotoFile(file, kind);
+    if (!authCheck.allowed) {
+      setAvatarDataUrl('');
+      setAvatarAuthResult(authCheck);
+      setFieldErrors((prev) => ({ ...prev, regAvatar: AI_PHOTO_REJECT_MESSAGE }));
+      setErrorMsg(AI_PHOTO_REJECT_MESSAGE);
+      return;
+    }
     try {
       const compressed = await compressImageFile(file, 720, 0.72);
       setAvatarDataUrl(compressed);
+      setAvatarAuthResult(authCheck);
+      setFieldErrors((prev) => ({ ...prev, regAvatar: '' }));
+      setErrorMsg(null);
     } catch {
       setErrorMsg(tx(lang, 'Impossible de charger la photo de profil.', 'Ekokaki kozwa fɔtɔ te.', 'Unable to load profile photo.', 'Imeshindikana kupakia picha ya wasifu.'));
-    } finally {
-      e.target.value = '';
+    }
+  };
+
+  const handleRegCompanyLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const authCheck = await verifyRealProfilePhotoFile(file, 'LOGO');
+    if (!authCheck.allowed) {
+      setRegCompanyLogoUrl('');
+      setRegCompanyLogoAuthResult(authCheck);
+      setFieldErrors((prev) => ({ ...prev, regCompanyLogo: AI_PHOTO_REJECT_MESSAGE }));
+      setErrorMsg(AI_PHOTO_REJECT_MESSAGE);
+      return;
+    }
+    try {
+      const compressed = await compressImageFile(file, 720, 0.75);
+      setRegCompanyLogoUrl(compressed);
+      setRegCompanyLogoAuthResult(authCheck);
+      setFieldErrors((prev) => ({ ...prev, regCompanyLogo: '' }));
+      setErrorMsg(null);
+    } catch {
+      setErrorMsg(tx(lang, 'Impossible de charger le logo.', 'Ekokaki kozwa logo te.', 'Unable to load logo.', 'Imeshindikana kupakia nembo.'));
     }
   };
 
@@ -562,9 +613,41 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
       nextErrs.upDiploma = 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL';
       if (!firstId) firstId = 'up-diploma';
     }
-    if (!upSelfiePhotoUrl && !currentUser.avatarDataUrl) {
-      nextErrs.upSelfie = 'Photo officielle obligatoire avant vérification par l’Admin.';
-      if (!firstId) firstId = 'up-selfie';
+    if (upgradeMode === 'company') {
+      if (upCompanyLogoAuthResult?.isAiSuspected) {
+        nextErrs.upSelfie = AI_PHOTO_REJECT_MESSAGE;
+        if (!firstId) firstId = 'up-selfie';
+      } else if (!upCompanyLogoUrl && !currentUser.companyLogoDataUrl) {
+        nextErrs.upSelfie = "Le logo de l'entreprise est obligatoire pour finaliser le profil ENTREPRISE.";
+        if (!firstId) firstId = 'up-selfie';
+      }
+    } else if (upgradeMode === 'supplier') {
+      if (upSelfieAuthResult?.isAiSuspected) {
+        nextErrs.upSelfie = AI_PHOTO_REJECT_MESSAGE;
+        if (!firstId) firstId = 'up-selfie';
+      } else if (!upSelfiePhotoUrl && !currentUser.avatarDataUrl) {
+        nextErrs.upSelfie = 'Votre photo personnelle est obligatoire pour finaliser le profil FOURNISSEUR.';
+        if (!firstId) firstId = 'up-selfie';
+      }
+      if (upCompanyLogoAuthResult?.isAiSuspected) {
+        nextErrs.upCompanyLogo = AI_PHOTO_REJECT_MESSAGE;
+        if (!firstId) firstId = 'up-company-logo';
+      }
+    } else {
+      if (upSelfieAuthResult?.isAiSuspected) {
+        nextErrs.upSelfie = AI_PHOTO_REJECT_MESSAGE;
+        if (!firstId) firstId = 'up-selfie';
+      } else if (!upSelfiePhotoUrl && !currentUser.avatarDataUrl) {
+        nextErrs.upSelfie =
+          upgradeMode === 'seller'
+            ? 'Votre photo de profil est obligatoire pour que les clients sachent qui vend.'
+            : 'Photo officielle obligatoire avant vérification par l’Admin.';
+        if (!firstId) firstId = 'up-selfie';
+      }
+    }
+    if (!upConditionsAccepted) {
+      nextErrs.upConditions = t.acceptTermsRequired;
+      if (!firstId) firstId = 'up-conditions';
     }
     if (firstId) {
       setFieldErrors(nextErrs);
@@ -608,6 +691,14 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
           documentAuthenticity: upIdAuthResult || undefined,
           diplomaDocUrl: upgradeMode === 'expert' ? upDiplomaDocUrl || undefined : undefined,
           diplomaAuthenticity: upgradeMode === 'expert' ? upDiplomaAuthResult || undefined : undefined,
+          avatarDataUrl:
+            upgradeMode === 'company'
+              ? upCompanyLogoUrl || upSelfiePhotoUrl || currentUser.companyLogoDataUrl || currentUser.avatarDataUrl || undefined
+              : upSelfiePhotoUrl || currentUser.avatarDataUrl || undefined,
+          companyLogoDataUrl: upCompanyLogoUrl || currentUser.companyLogoDataUrl || undefined,
+          avatarAuthenticity: upSelfieAuthResult || undefined,
+          logoAuthenticity: upCompanyLogoAuthResult || undefined,
+          conditionsAccepted: true,
         });
 
         if (res.provider) {
@@ -739,14 +830,26 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
   const handleClientAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
+    setShowClientAvatarMenu(false);
     if (!file || !currentUser || uploadingClientAvatar) return;
 
     setClientAvatarError(null);
     setClientAvatarSuccess(null);
 
+    if (!getAuthToken()) {
+      setClientAvatarError('Votre session serveur n’est pas active. Veuillez vous reconnecter avec votre code à 4 chiffres.');
+      return;
+    }
+
     const check = validatePhotoFile(file);
     if (!check.ok) {
       setClientAvatarError(check.error || tx(lang, 'Format photo non supporté (JPG, PNG, WEBP).', 'Fɔtɔ esengeli JPG, PNG, WEBP.', 'Unsupported photo format (JPG, PNG, WEBP).', 'Aina ya picha haikubaliwi (JPG, PNG, WEBP).'));
+      return;
+    }
+
+    const aiCheck = await verifyRealProfilePhotoFile(file, 'PHOTO');
+    if (!aiCheck.allowed) {
+      setClientAvatarError(AI_PHOTO_REJECT_MESSAGE);
       return;
     }
 
@@ -763,7 +866,10 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
         file: prepared,
         fileName: prepared.name || file.name,
       });
-      const res = await api.updateClientProfile({ avatarDataUrl: uploadedUrl });
+      const res = await api.updateClientProfile({
+        avatarDataUrl: uploadedUrl,
+        photoAuthenticity: aiCheck,
+      });
       onUserUpdated?.(res.user);
       setClientAvatarSuccess(tx(lang, 'Photo de profil mise à jour.', 'Fɔtɔ ya profil esalami sika.', 'Profile photo updated.', 'Picha ya wasifu imesasishwa.'));
     } catch (err) {
@@ -787,16 +893,25 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             <div className="flex items-center gap-3.5">
               <div className="relative shrink-0">
                 <input
+                  ref={clientAvatarCameraInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  capture="user"
+                  aria-label="Prendre une photo"
+                  className="hidden"
+                  onChange={handleClientAvatarFileChange}
+                />
+                <input
                   ref={clientAvatarInputRef}
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
-                  aria-label="Choisir une photo"
+                  aria-label="Choisir dans la galerie"
                   className="hidden"
                   onChange={handleClientAvatarFileChange}
                 />
                 <button
                   type="button"
-                  onClick={() => clientAvatarInputRef.current?.click()}
+                  onClick={() => setShowClientAvatarMenu((v) => !v)}
                   disabled={uploadingClientAvatar}
                   title={tx(lang, 'Choisir une photo', 'Pona fɔtɔ', 'Choose a photo', 'Chagua picha')}
                   aria-label={tx(lang, 'Choisir une photo', 'Pona fɔtɔ', 'Choose a photo', 'Chagua picha')}
@@ -828,6 +943,35 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                     <Camera className="w-3 h-3" />
                   )}
                 </span>
+                {showClientAvatarMenu && !uploadingClientAvatar && (
+                  <div className="absolute left-0 top-[4.4rem] z-30 w-56 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xl p-1.5 space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowClientAvatarMenu(false);
+                        clientAvatarCameraInputRef.current?.click();
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-left text-xs font-extrabold text-[#071A3E] dark:text-white hover:bg-[#00C2A8]/15"
+                    >
+                      <Camera className="w-4 h-4 text-[#00C2A8] shrink-0" />
+                      Prendre une photo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowClientAvatarMenu(false);
+                        clientAvatarInputRef.current?.click();
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-left text-xs font-extrabold text-[#071A3E] dark:text-white hover:bg-[#00C2A8]/15"
+                    >
+                      <ImageIcon className="w-4 h-4 text-[#00C2A8] shrink-0" />
+                      Choisir dans la galerie
+                    </button>
+                    <p className="px-3 pt-1 pb-0.5 text-[10px] text-slate-500 dark:text-slate-400 leading-tight">
+                      Vraie photo uniquement (pas d&apos;image générée par IA).
+                    </p>
+                  </div>
+                )}
               </div>
               <div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -896,6 +1040,11 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
               }`}
             >
               {clientAvatarError || clientAvatarSuccess}
+            </p>
+          )}
+          {!currentUser.avatarDataUrl && !clientAvatarError && (
+            <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+              Photo de profil fortement recommandée (vraie photo prise avec votre appareil photo, pas générée par IA).
             </p>
           )}
 
@@ -1661,35 +1810,169 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                   <FieldErrorText message={fieldErrors.upIdCard} />
                 </div>
 
-                <div id="up-selfie">
-                  <label className="block text-xs font-extrabold text-[#0A2A5E] mb-1">
-                    {tx(lang, 'Photo personnelle / Boutique *', 'Fɔtɔ na yo / Butiki *', 'Personal / Shop Photo *', 'Picha yako / Duka *', 'Foto pessoal / Loja *', 'Foto personal / Tienda *')}
+                <div id="up-selfie" className="space-y-2">
+                  <label className="block text-xs font-extrabold text-[#0A2A5E]">
+                    {upgradeMode === 'company'
+                      ? "Logo de l'entreprise * (OBLIGATOIRE)"
+                      : upgradeMode === 'supplier'
+                        ? 'Votre photo personnelle * (OBLIGATOIRE)'
+                        : upgradeMode === 'seller'
+                          ? 'Votre photo de profil * (OBLIGATOIRE)'
+                          : 'Votre photo de profil * (OBLIGATOIRE)'}
                   </label>
-                  <label className="w-full h-11 rounded-xl border border-dashed border-[#0A2A5E] bg-white px-3 flex items-center justify-center gap-2 cursor-pointer text-xs font-bold text-[#0A2A5E]">
-                    <Camera className="w-4 h-4 text-[#00C2A8]" />
-                    <span>{upSelfiePhotoUrl ? 'Photo chargée ✓' : 'Importer votre photo'}</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={async (ev) => {
-                        const file = ev.target.files?.[0];
-                        if (!file) return;
-                        try {
-                          const url = await compressImageFile(file, 720, 0.75);
-                          setUpSelfiePhotoUrl(url);
-                          setFieldErrors((prev) => ({ ...prev, upSelfie: '' }));
-                        } catch {
-                          setErrorMsg('Impossible de lire votre photo.');
-                        }
-                      }}
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="h-10 rounded-xl border border-dashed border-[#0A2A5E] bg-white px-2.5 flex items-center justify-center gap-1.5 cursor-pointer text-[11px] font-bold text-[#0A2A5E] hover:border-[#00C2A8]">
+                      <Camera className="w-3.5 h-3.5 text-[#00C2A8] shrink-0" />
+                      <span className="truncate">Prendre une photo</span>
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        capture={upgradeMode === 'company' ? 'environment' : 'user'}
+                        className="hidden"
+                        onChange={async (ev) => {
+                          const file = ev.target.files?.[0];
+                          ev.target.value = '';
+                          if (!file) return;
+                          const kind = upgradeMode === 'company' ? 'LOGO' : 'PHOTO';
+                          const authCheck = await verifyRealProfilePhotoFile(file, kind);
+                          if (!authCheck.allowed) {
+                            setUpSelfiePhotoUrl('');
+                            setUpSelfieAuthResult(authCheck);
+                            setFieldErrors((prev) => ({ ...prev, upSelfie: AI_PHOTO_REJECT_MESSAGE }));
+                            return;
+                          }
+                          try {
+                            const url = await compressImageFile(file, 720, 0.75);
+                            setUpSelfiePhotoUrl(url);
+                            setUpSelfieAuthResult(authCheck);
+                            if (upgradeMode === 'company') {
+                              setUpCompanyLogoUrl(url);
+                              setUpCompanyLogoAuthResult(authCheck);
+                            }
+                            setFieldErrors((prev) => ({ ...prev, upSelfie: '' }));
+                          } catch {
+                            setErrorMsg('Impossible de lire votre photo.');
+                          }
+                        }}
+                      />
+                    </label>
+                    <label className="h-10 rounded-xl border border-dashed border-[#0A2A5E] bg-white px-2.5 flex items-center justify-center gap-1.5 cursor-pointer text-[11px] font-bold text-[#0A2A5E] hover:border-[#00C2A8]">
+                      <ImageIcon className="w-3.5 h-3.5 text-[#00C2A8] shrink-0" />
+                      <span className="truncate">Galerie</span>
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        className="hidden"
+                        onChange={async (ev) => {
+                          const file = ev.target.files?.[0];
+                          ev.target.value = '';
+                          if (!file) return;
+                          const kind = upgradeMode === 'company' ? 'LOGO' : 'PHOTO';
+                          const authCheck = await verifyRealProfilePhotoFile(file, kind);
+                          if (!authCheck.allowed) {
+                            setUpSelfiePhotoUrl('');
+                            setUpSelfieAuthResult(authCheck);
+                            setFieldErrors((prev) => ({ ...prev, upSelfie: AI_PHOTO_REJECT_MESSAGE }));
+                            return;
+                          }
+                          try {
+                            const url = await compressImageFile(file, 720, 0.75);
+                            setUpSelfiePhotoUrl(url);
+                            setUpSelfieAuthResult(authCheck);
+                            if (upgradeMode === 'company') {
+                              setUpCompanyLogoUrl(url);
+                              setUpCompanyLogoAuthResult(authCheck);
+                            }
+                            setFieldErrors((prev) => ({ ...prev, upSelfie: '' }));
+                          } catch {
+                            setErrorMsg('Impossible de lire votre photo.');
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+                  {(upSelfiePhotoUrl || (upgradeMode === 'company' && upCompanyLogoUrl)) && (
+                    <img
+                      src={upgradeMode === 'company' ? upCompanyLogoUrl || upSelfiePhotoUrl : upSelfiePhotoUrl}
+                      alt={upgradeMode === 'company' ? 'Logo entreprise' : 'Photo'}
+                      className="h-14 w-14 object-cover rounded-lg border border-slate-200"
                     />
-                  </label>
-                  {upSelfiePhotoUrl && (
-                    <img src={upSelfiePhotoUrl} alt="Photo" className="mt-2 h-14 w-14 object-cover rounded-lg border border-slate-200" />
                   )}
                   <FieldErrorText message={fieldErrors.upSelfie} />
                 </div>
+
+                {upgradeMode === 'supplier' && (
+                  <div id="up-company-logo" className="sm:col-span-2 space-y-2 p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <label className="block text-xs font-extrabold text-[#0A2A5E]">
+                      Logo d&apos;entreprise (facultatif)
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="h-10 rounded-xl border border-dashed border-slate-300 bg-white px-2.5 flex items-center justify-center gap-1.5 cursor-pointer text-[11px] font-bold text-slate-700 hover:border-[#00C2A8]">
+                        <Camera className="w-3.5 h-3.5 text-[#00C2A8] shrink-0" />
+                        <span className="truncate">Prendre une photo</span>
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          capture="environment"
+                          className="hidden"
+                          onChange={async (ev) => {
+                            const file = ev.target.files?.[0];
+                            ev.target.value = '';
+                            if (!file) return;
+                            const authCheck = await verifyRealProfilePhotoFile(file, 'LOGO');
+                            if (!authCheck.allowed) {
+                              setUpCompanyLogoUrl('');
+                              setUpCompanyLogoAuthResult(authCheck);
+                              setFieldErrors((prev) => ({ ...prev, upCompanyLogo: AI_PHOTO_REJECT_MESSAGE }));
+                              return;
+                            }
+                            try {
+                              const url = await compressImageFile(file, 720, 0.75);
+                              setUpCompanyLogoUrl(url);
+                              setUpCompanyLogoAuthResult(authCheck);
+                              setFieldErrors((prev) => ({ ...prev, upCompanyLogo: '' }));
+                            } catch {
+                              setErrorMsg('Impossible de lire le logo.');
+                            }
+                          }}
+                        />
+                      </label>
+                      <label className="h-10 rounded-xl border border-dashed border-slate-300 bg-white px-2.5 flex items-center justify-center gap-1.5 cursor-pointer text-[11px] font-bold text-slate-700 hover:border-[#00C2A8]">
+                        <ImageIcon className="w-3.5 h-3.5 text-[#00C2A8] shrink-0" />
+                        <span className="truncate">Choisir dans la galerie</span>
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          className="hidden"
+                          onChange={async (ev) => {
+                            const file = ev.target.files?.[0];
+                            ev.target.value = '';
+                            if (!file) return;
+                            const authCheck = await verifyRealProfilePhotoFile(file, 'LOGO');
+                            if (!authCheck.allowed) {
+                              setUpCompanyLogoUrl('');
+                              setUpCompanyLogoAuthResult(authCheck);
+                              setFieldErrors((prev) => ({ ...prev, upCompanyLogo: AI_PHOTO_REJECT_MESSAGE }));
+                              return;
+                            }
+                            try {
+                              const url = await compressImageFile(file, 720, 0.75);
+                              setUpCompanyLogoUrl(url);
+                              setUpCompanyLogoAuthResult(authCheck);
+                              setFieldErrors((prev) => ({ ...prev, upCompanyLogo: '' }));
+                            } catch {
+                              setErrorMsg('Impossible de lire le logo.');
+                            }
+                          }}
+                        />
+                      </label>
+                    </div>
+                    {upCompanyLogoUrl && (
+                      <img src={upCompanyLogoUrl} alt="Logo entreprise" className="h-14 w-14 object-cover rounded-lg border border-slate-200" />
+                    )}
+                    <FieldErrorText message={fieldErrors.upCompanyLogo} />
+                  </div>
+                )}
               </div>
 
               {upgradeMode === 'expert' && (
@@ -1788,9 +2071,46 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
               )}
             </div>
 
+            <div>
+              <label
+                id="up-conditions"
+                className={fieldErrorClass(
+                  Boolean(fieldErrors.upConditions),
+                  'flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer text-xs text-slate-700'
+                )}
+              >
+                <input
+                  type="checkbox"
+                  checked={upConditionsAccepted}
+                  onChange={(e) => {
+                    setUpConditionsAccepted(e.target.checked);
+                    if (fieldErrors.upConditions) setFieldErrors((prev) => ({ ...prev, upConditions: '' }));
+                  }}
+                  className="mt-0.5 w-4 h-4 accent-[#00C2A8] shrink-0"
+                />
+                <span className="leading-snug">
+                  <strong>{t.acceptTermsLabel}.</strong>{' '}
+                  Le logo / la photo de profil est obligatoire selon votre type de compte. Seules les vraies photos prises avec un appareil photo sont acceptées. Les photos générées par IA sont interdites. Un compte sans logo / sans photo peut être suspendu.{' '}
+                  {onOpenConditions && (
+                    <button
+                      type="button"
+                      onClick={(ev) => {
+                        ev.preventDefault();
+                        onOpenConditions();
+                      }}
+                      className="font-extrabold text-[#071A3E] underline hover:text-[#00C2A8]"
+                    >
+                      ({t.conditionsBtn})
+                    </button>
+                  )}
+                </span>
+              </label>
+              <FieldErrorText message={fieldErrors.upConditions} />
+            </div>
+
             <button
               type="submit"
-              disabled={loading || isLocked('auth-upgrade-submit')}
+              disabled={loading || isLocked('auth-upgrade-submit') || !upConditionsAccepted}
               className="w-full sm:w-auto min-h-[48px] px-6 rounded-xl bg-[#00C2A8] text-[#0A2A5E] text-sm font-extrabold hover:bg-[#00d4b7] disabled:opacity-60"
             >
               <BusyLabel
@@ -1912,6 +2232,26 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
         nextErrs.regDiplomaDoc = 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL';
         if (!firstId) firstId = 'reg-diploma-doc';
       }
+      if (avatarAuthResult?.isAiSuspected || regCompanyLogoAuthResult?.isAiSuspected) {
+        nextErrs.regAvatar = AI_PHOTO_REJECT_MESSAGE;
+        if (!firstId) firstId = 'reg-avatar';
+      }
+      if (accountType === 'ENTREPRISE' && !avatarDataUrl && !regCompanyLogoUrl) {
+        nextErrs.regAvatar = "Le logo de l'entreprise est obligatoire pour finaliser l'inscription ENTREPRISE.";
+        if (!firstId) firstId = 'reg-avatar';
+      }
+      if (accountType === 'FOURNISSEUR' && !avatarDataUrl) {
+        nextErrs.regAvatar = 'Votre photo personnelle est obligatoire pour finaliser l’inscription FOURNISSEUR.';
+        if (!firstId) firstId = 'reg-avatar';
+      }
+      if (accountType === 'VENDEUR' && !avatarDataUrl) {
+        nextErrs.regAvatar = 'Votre photo de profil est obligatoire pour que les gens sachent qui vend.';
+        if (!firstId) firstId = 'reg-avatar';
+      }
+      if (accountType === 'EXPERT' && !avatarDataUrl) {
+        nextErrs.regAvatar = 'Votre photo de profil est obligatoire pour finaliser l’inscription EXPERT.';
+        if (!firstId) firstId = 'reg-avatar';
+      }
       if (accountType === 'ENTREPRISE' && regCompanyCategory === 'VENTE' && !regCompanyPrice.trim()) {
         nextErrs.regCompanyPrice = tx(lang, 'Pour une entreprise en catégorie Vente (Produits), le prix est obligatoire.', 'Mpo na entreprise ya botekisi biloko, talo esengeli.', 'For a Sales (Products) company, price is required.', 'Kwa kampuni ya Mauzo (Bidhaa), bei inahitajika.');
         if (!firstId) firstId = 'reg-company-price';
@@ -1954,6 +2294,12 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             diplomaDocUrl: accountType === 'EXPERT' && regDiplomaDocUrl ? regDiplomaDocUrl : undefined,
             diplomaAuthenticity: accountType === 'EXPERT' && regDiplomaAuthResult ? regDiplomaAuthResult : undefined,
             avatarDataUrl: avatarDataUrl || undefined,
+            companyLogoDataUrl:
+              accountType === 'ENTREPRISE'
+                ? avatarDataUrl || regCompanyLogoUrl || undefined
+                : regCompanyLogoUrl || undefined,
+            avatarAuthenticity: avatarAuthResult || undefined,
+            logoAuthenticity: regCompanyLogoAuthResult || undefined,
             secretCode: secretCode.trim(),
             otpVerified: false,
             conditionsAccepted: true,
@@ -2534,19 +2880,85 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                     </div>
                     <FieldErrorText message={fieldErrors.regName} />
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      {tx(lang, 'Photo de Profil (facultatif)', 'Fɔtɔ ya Profil (soki olingi)', 'Profile Photo (optional)', 'Picha ya Wasifu (hiari)')}
+                  <div id="reg-avatar" className="space-y-1.5">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      {accountType === 'ENTREPRISE'
+                        ? "Logo de l'entreprise * (OBLIGATOIRE)"
+                        : accountType === 'FOURNISSEUR'
+                          ? 'Photo personnelle * (OBLIGATOIRE)'
+                          : accountType === 'VENDEUR'
+                            ? 'Photo de profil * (OBLIGATOIRE)'
+                            : accountType === 'EXPERT'
+                              ? 'Photo de profil * (OBLIGATOIRE)'
+                              : 'Photo de profil (fortement recommandée)'}
                     </label>
-                    <label className="w-full min-h-[42px] rounded-xl border border-dashed border-slate-300 px-3 py-2 text-xs font-semibold text-slate-600 flex items-center gap-2 cursor-pointer hover:border-[#00C2A8]">
-                      <Camera className="w-4 h-4 text-[#00C2A8] shrink-0" />
-                      <span className="truncate">
-                        {avatarDataUrl
-                          ? tx(lang, 'Photo ajoutée ✓', 'Fɔtɔ ebakisami ✓', 'Photo added ✓', 'Picha imeongezwa ✓')
-                          : tx(lang, 'Photo (optionnelle)', 'Fɔtɔ (soki olingi)', 'Photo (optional)', 'Picha (hiari)')}
-                      </span>
-                      <input type="file" accept="image/*" onChange={(e) => void handleAvatarUpload(e)} className="hidden" />
-                    </label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <label className="min-h-[40px] rounded-xl border border-dashed border-slate-300 px-2 py-1.5 text-[11px] font-bold text-[#071A3E] flex items-center justify-center gap-1 cursor-pointer hover:border-[#00C2A8]">
+                        <Camera className="w-3.5 h-3.5 text-[#00C2A8] shrink-0" />
+                        <span className="truncate">Prendre photo</span>
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          capture={accountType === 'ENTREPRISE' ? 'environment' : 'user'}
+                          onChange={(e) => void handleAvatarUpload(e, accountType === 'ENTREPRISE' ? 'LOGO' : 'PHOTO')}
+                          className="hidden"
+                        />
+                      </label>
+                      <label className="min-h-[40px] rounded-xl border border-dashed border-slate-300 px-2 py-1.5 text-[11px] font-bold text-[#071A3E] flex items-center justify-center gap-1 cursor-pointer hover:border-[#00C2A8]">
+                        <ImageIcon className="w-3.5 h-3.5 text-[#00C2A8] shrink-0" />
+                        <span className="truncate">Galerie</span>
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          onChange={(e) => void handleAvatarUpload(e, accountType === 'ENTREPRISE' ? 'LOGO' : 'PHOTO')}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                    {avatarDataUrl && (
+                      <div className="flex items-center gap-2 pt-0.5">
+                        <img src={avatarDataUrl} alt="Aperçu" className="w-9 h-9 rounded-lg object-cover border border-slate-200" />
+                        <span className="text-[11px] font-bold text-emerald-700">Ajoutée ✓</span>
+                      </div>
+                    )}
+                    <FieldErrorText message={fieldErrors.regAvatar} />
+                    {accountType === 'FOURNISSEUR' && (
+                      <div className="pt-2 space-y-1">
+                        <label className="block text-[11px] font-semibold text-slate-600">
+                          Logo d&apos;entreprise (facultatif)
+                        </label>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <label className="min-h-[36px] rounded-xl border border-dashed border-slate-300 px-2 py-1 text-[10.5px] font-bold text-slate-600 flex items-center justify-center gap-1 cursor-pointer hover:border-[#00C2A8]">
+                            <Camera className="w-3 h-3 text-[#00C2A8] shrink-0" />
+                            <span className="truncate">Prendre photo</span>
+                            <input
+                              type="file"
+                              accept="image/jpeg,image/png,image/webp"
+                              capture="environment"
+                              onChange={(e) => void handleRegCompanyLogoUpload(e)}
+                              className="hidden"
+                            />
+                          </label>
+                          <label className="min-h-[36px] rounded-xl border border-dashed border-slate-300 px-2 py-1 text-[10.5px] font-bold text-slate-600 flex items-center justify-center gap-1 cursor-pointer hover:border-[#00C2A8]">
+                            <ImageIcon className="w-3 h-3 text-[#00C2A8] shrink-0" />
+                            <span className="truncate">Galerie</span>
+                            <input
+                              type="file"
+                              accept="image/jpeg,image/png,image/webp"
+                              onChange={(e) => void handleRegCompanyLogoUpload(e)}
+                              className="hidden"
+                            />
+                          </label>
+                        </div>
+                        {regCompanyLogoUrl && (
+                          <div className="flex items-center gap-2 pt-0.5">
+                            <img src={regCompanyLogoUrl} alt="Logo" className="w-8 h-8 rounded-lg object-cover border border-slate-200" />
+                            <span className="text-[10.5px] font-bold text-emerald-700">Logo ajouté ✓</span>
+                          </div>
+                        )}
+                        <FieldErrorText message={fieldErrors.regCompanyLogo} />
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -3157,8 +3569,9 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                       }}
                       className="mt-0.5 w-4 h-4 accent-[#00C2A8] shrink-0"
                     />
-                    <span>
-                      {t.acceptTermsLabel}{' '}
+                    <span className="leading-snug">
+                      <strong>{t.acceptTermsLabel}.</strong>{' '}
+                      Le logo / la photo de profil est obligatoire selon votre type de compte. Seules les vraies photos prises avec un appareil photo sont acceptées. Les photos générées par IA sont interdites. Un compte sans logo / sans photo peut être suspendu.{' '}
                       {onOpenConditions && (
                         <button
                           type="button"
