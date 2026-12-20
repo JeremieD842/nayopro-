@@ -63,7 +63,7 @@ import {
   setAuthToken,
   setEmployeeAuthToken,
 } from './lib/api.ts';
-import { firebaseAuth, isFirebaseAdminSignedIn, signOutFirebaseAdmin, testConnection } from './lib/firebase.ts';
+import { firebaseAuth, isFirebaseAdminSignedIn, isFounderAdminEmail, signOutFirebaseAdmin, testConnection } from './lib/firebase.ts';
 import {
   CurrencyProvider,
   DEFAULT_EXCHANGE_RATES,
@@ -2347,10 +2347,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
             )}
 
             {activeTab === 'ciel-ouvert' &&
-              (cielOuvertActive || currentUser?.email === 'dimbelejeremie50@gmail.com' || currentUser?.role === 'ADMIN' ? (
+              (cielOuvertActive || isFounderAdminEmail(currentUser?.email) || currentUser?.role === 'ADMIN' ? (
                 <CielOuvertMarketView
                   currentUser={currentUser}
-                  isAdmin={currentUser?.email === 'dimbelejeremie50@gmail.com' || currentUser?.role === 'ADMIN'}
+                  isAdmin={isFounderAdminEmail(currentUser?.email) || currentUser?.role === 'ADMIN'}
                   onRequireAuth={() => {
                     setAuthDrawerMode('client');
                     setAuthDrawerOpen(true);

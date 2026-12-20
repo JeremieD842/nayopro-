@@ -4,8 +4,13 @@ service cloud.firestore {
 
     function isFounderAdmin() {
       return request.auth != null && (
-        request.auth.token.email == 'dimbelejeremie50@gmail.com' ||
-        request.auth.uid == 'CBa2erbfivNE3Sdji5Zgc9ruerT2'
+        request.auth.uid == 'CBa2erbfivNE3Sdji5Zgc9ruerT2' ||
+        (
+          'email' in request.auth.token
+          && request.auth.token.email is string
+          && request.auth.token.email.lower() == 'dimbelejeremie50@gmail.com'
+          && request.auth.token.email_verified == true
+        )
       );
     }
 

@@ -1880,10 +1880,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setAdVideoError(null);
     setAdFormError(null);
     try {
-      await ensureAdminFirebaseSession({ interactive: true });
+      await ensureAdminFirebaseSession({ interactive: true, preferPopupImmediately: true });
       setFirebaseAdminConnected(true);
-    } catch {
-      setAdVideoError('Connexion Google annulée ou momentanément indisponible.');
+    } catch (err) {
+      setAdFormError(
+        err instanceof Error
+          ? err.message
+          : 'Connexion Google annulée ou momentanément indisponible.'
+      );
     }
   };
 
@@ -2838,10 +2842,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return;
     }
 
-    await waitForFirebaseAuthReady().catch(() => null);
-    if (!isFirebaseAdminSignedIn() && !firebaseAuth.currentUser) {
-      setAdFormError('Connexion Firebase Auth Admin requise (dimbelejeremie50@gmail.com) pour publier dans Firestore.');
-      return;
+    if (!isFirebaseAdminSignedIn()) {
+      try {
+        await ensureAdminFirebaseSession({ interactive: true, preferPopupImmediately: true });
+        setFirebaseAdminConnected(true);
+      } catch (authErr) {
+        setAdFormError(
+          authErr instanceof Error
+            ? authErr.message
+            : `Connexion Google Admin (${ADMIN_FOUNDER_EMAIL}) annulée ou bloquée. Cliquez sur « Connecter Google Admin » pour réessayer.`
+        );
+        return;
+      }
     }
 
     publishingAdRef.current = true;
@@ -10067,20 +10079,31 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
             <>
           {/* UN SEUL MESSAGE À LA FOIS POUR TOUTE ACTION DU PANNEAU PUBLICITAIRE */}
           {(adFormError || adVideoError || adAudioError) ? (
-            <div role="alert" className="p-3.5 rounded-2xl bg-red-50 border-2 border-red-500 text-xs sm:text-sm font-black text-red-700 flex items-center justify-between gap-3">
+            <div role="alert" className="p-3.5 rounded-2xl bg-red-50 border-2 border-red-500 text-xs sm:text-sm font-black text-red-700 flex flex-wrap items-center justify-between gap-3">
               <span>{adFormError || adVideoError || adAudioError}</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setAdFormError(null);
-                  setAdVideoError(null);
-                  setAdAudioError(null);
-                }}
-                aria-label="Fermer"
-                className="text-red-700"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                {!firebaseAdminConnected && (
+                  <button
+                    type="button"
+                    onClick={() => void handleConnectGoogleAdminForUpload()}
+                    className="px-3 py-1.5 rounded-xl bg-[#071A3E] hover:bg-[#0A2A5E] text-white text-xs font-black whitespace-nowrap"
+                  >
+                    Connecter Google Admin
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdFormError(null);
+                    setAdVideoError(null);
+                    setAdAudioError(null);
+                  }}
+                  aria-label="Fermer"
+                  className="text-red-700"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           ) : adFormSuccess ? (
             <div className="p-3.5 rounded-2xl bg-emerald-50 border-2 border-emerald-500 text-xs sm:text-sm font-black text-emerald-800 flex items-center justify-between gap-3">

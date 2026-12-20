@@ -1024,12 +1024,19 @@ export async function publishBillboardAdOnline(
   }
 
   if (!canUseAdminUpdate && !hasFirebaseUser) {
-    throw new Error('Connexion Firebase Admin requise pour publier dans Firestore.');
+    if (options.requireGoogleAuth) {
+      const signedAdmin = await ensureAdminFirebaseSession({ interactive: true });
+      panneauPayload.ownerUid = signedAdmin.uid;
+    } else {
+      throw new Error('Connexion Firebase Admin requise pour publier dans Firestore.');
+    }
+  } else if (firebaseAuth.currentUser?.uid && !panneauPayload.ownerUid) {
+    panneauPayload.ownerUid = firebaseAuth.currentUser.uid;
   }
   await upsertDocWithServerTimestamps(COLLECTIONS.panneau, safeAdId, panneauPayload);
   const firestoreSynced = true;
   const firestoreSyncError: string | undefined = undefined;
-  if (canUseAdminUpdate) {
+  if (isFirebaseAdminSignedIn()) {
     await markCatalogSynced({ adsSynced: true }).catch(() => {});
   }
 

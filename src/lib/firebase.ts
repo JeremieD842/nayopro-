@@ -96,7 +96,7 @@ export async function waitForFirebaseAuthReady(): Promise<User | null> {
     setTimeout(() => {
       unsubscribe();
       finish(firebaseAuth.currentUser);
-    }, 600);
+    }, 2500);
   });
 }
 
@@ -193,40 +193,68 @@ export async function testConnection(options: { forceRefresh?: boolean } = {}): 
   return connectionTestPromise;
 }
 
+export function isFounderAdminEmail(email?: string | null): boolean {
+  return (email || '').trim().toLowerCase() === ADMIN_FOUNDER_EMAIL;
+}
+
 export function isFirebaseAdminSignedIn(user: User | null = firebaseAuth.currentUser): boolean {
   return Boolean(
     user &&
     (
       user.uid === ADMIN_FOUNDER_UID ||
-      (user.email || '').trim().toLowerCase() === ADMIN_FOUNDER_EMAIL
+      isFounderAdminEmail(user.email)
     )
   );
 }
 
-async function ensureAdminRegistryDoc(user: User): Promise<void> {
-  const adminDocRef = doc(firestoreDb, 'admins', user.uid);
-  try {
-    const snap = await getDoc(adminDocRef);
-    if (!snap.exists()) {
-      await setDoc(adminDocRef, {
-        uid: user.uid,
-        email: (user.email || ADMIN_FOUNDER_EMAIL).toLowerCase(),
-        name: user.displayName || 'Adem NAYOPRO',
-        role: 'ADMIN',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+const ensuredAdminRegistryUids = new Set<string>();
+const pendingAdminRegistryUids = new Map<string, Promise<void>>();
+
+export async function ensureAdminRegistryDoc(user: User): Promise<void> {
+  if (!isFirebaseAdminSignedIn(user)) return;
+  if (ensuredAdminRegistryUids.has(user.uid)) return;
+  const inflight = pendingAdminRegistryUids.get(user.uid);
+  if (inflight) return inflight;
+
+  const task = (async () => {
+    const adminDocRef = doc(firestoreDb, 'admins', user.uid);
+    try {
+      const snap = await getDoc(adminDocRef);
+      if (!snap.exists()) {
+        await setDoc(adminDocRef, {
+          uid: user.uid,
+          email: (user.email || ADMIN_FOUNDER_EMAIL).trim().toLowerCase(),
+          name: (user.displayName || 'Jérémie D.').trim().slice(0, 120) || 'Jérémie D.',
+          role: 'ADMIN',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      ensuredAdminRegistryUids.add(user.uid);
+    } catch (err) {
+      console.warn('ensureAdminRegistryDoc notice:', err);
+    } finally {
+      pendingAdminRegistryUids.delete(user.uid);
     }
-  } catch (err) {
-    console.warn('ensureAdminRegistryDoc notice:', err);
-  }
+  })();
+
+  pendingAdminRegistryUids.set(user.uid, task);
+  return task;
+}
+
+if (typeof window !== 'undefined') {
+  onAuthStateChanged(firebaseAuth, (user) => {
+    if (user && isFirebaseAdminSignedIn(user)) {
+      void ensureAdminRegistryDoc(user);
+    }
+  });
 }
 
 export async function ensureAdminFirebaseSession(
-  options: { interactive?: boolean } = {}
+  options: { interactive?: boolean; preferPopupImmediately?: boolean } = {}
 ): Promise<User> {
   let current = firebaseAuth.currentUser;
-  if (!current) {
+  if (!current && !options.preferPopupImmediately) {
     current = await waitForFirebaseAuthReady();
   }
 
@@ -247,10 +275,9 @@ export async function ensureAdminFirebaseSession(
 
   try {
     const cred = await signInWithPopup(firebaseAuth, provider);
-    const signedEmail = (cred.user.email || '').trim().toLowerCase();
     const isFounderAccount =
       cred.user.uid === ADMIN_FOUNDER_UID ||
-      signedEmail === ADMIN_FOUNDER_EMAIL;
+      isFounderAdminEmail(cred.user.email);
     if (!isFounderAccount) {
       await signOut(firebaseAuth).catch(() => {});
       throw new Error(
@@ -263,13 +290,21 @@ export async function ensureAdminFirebaseSession(
     const code = err?.code || '';
     const msg = err?.message || '';
     if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request' || msg.includes('popup-closed-by-user')) {
-      throw new Error('Connexion annulée, réessayez.');
+      throw new Error('Connexion annulée. Cliquez sur « Connecter Google Admin » puis réessayez.');
+    }
+    if (code === 'auth/popup-blocked') {
+      throw new Error('Fenêtre Google bloquée par le navigateur. Autorisez les pop-ups puis réessayez.');
+    }
+    if (code === 'auth/unauthorized-domain') {
+      throw new Error('Domaine non autorisé pour Google Sign-In. Vérifiez la configuration Firebase Auth.');
     }
     throw err instanceof Error ? err : new Error('Connexion Google impossible, réessayez.');
   }
 }
 
 export async function signOutFirebaseAdmin(): Promise<void> {
+  ensuredAdminRegistryUids.clear();
+  pendingAdminRegistryUids.clear();
   await signOut(firebaseAuth);
 }
 
@@ -277,6 +312,10 @@ export function subscribeFirebaseAdminAuth(
   callback: (user: User | null, isAdmin: boolean) => void
 ): () => void {
   return onAuthStateChanged(firebaseAuth, (user) => {
-    callback(user, isFirebaseAdminSignedIn(user));
+    const isAdmin = isFirebaseAdminSignedIn(user);
+    if (user && isAdmin) {
+      void ensureAdminRegistryDoc(user);
+    }
+    callback(user, isAdmin);
   });
 }
