@@ -350,7 +350,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
 
   const numbersText = useMemo(() => {
     if (activeNumbers.length === 0) {
-      return 'Vodacom M-Pesa : +243 82 13 38 794 (GADI EZRA) | Orange Money : +243 85 35 96 856 (Jérémie DIMBELE Lukau)';
+      return 'Vodacom M-Pesa : +243 82 13 38 794 (GADI EZRA) | Orange Money : +243 85 35 96 856 (Jérémie D.)';
     }
     return activeNumbers
       .map((n) => `${n.label || n.operator} : ${n.phone}${n.acceptedName ? ` (${n.acceptedName})` : ''}`)

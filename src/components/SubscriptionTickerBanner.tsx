@@ -89,9 +89,9 @@ export const SubscriptionTickerBanner: React.FC<SubscriptionTickerBannerProps> =
     ),
     tx(
       lang,
-      `PAYEZ NAYO PRO - ${numbersString || 'Vodacom M-Pesa : +243 82 13 38 794 (GADI EZRA) | Orange Money : +243 85 35 96 856 (Jérémie DIMBELE Lukau)'} - Paiement en Francs Congolais uniquement`,
-      `FUTA NAYO PRO - ${numbersString || 'Vodacom M-Pesa : +243 82 13 38 794 (GADI EZRA) | Orange Money : +243 85 35 96 856 (Jérémie DIMBELE Lukau)'} - Lifuti na Franc Congolais kaka`,
-      `PAY NAYO PRO - ${numbersString || 'Vodacom M-Pesa: +243 82 13 38 794 (GADI EZRA) | Orange Money: +243 85 35 96 856 (Jérémie DIMBELE Lukau)'} - Congolese Francs payment only`
+      `PAYEZ NAYO PRO - ${numbersString || 'Vodacom M-Pesa : +243 82 13 38 794 (GADI EZRA) | Orange Money : +243 85 35 96 856 (Jérémie D.)'} - Paiement en Francs Congolais uniquement`,
+      `FUTA NAYO PRO - ${numbersString || 'Vodacom M-Pesa : +243 82 13 38 794 (GADI EZRA) | Orange Money : +243 85 35 96 856 (Jérémie D.)'} - Lifuti na Franc Congolais kaka`,
+      `PAY NAYO PRO - ${numbersString || 'Vodacom M-Pesa: +243 82 13 38 794 (GADI EZRA) | Orange Money: +243 85 35 96 856 (Jérémie D.)'} - Congolese Francs payment only`
     ),
     ...(globalMessage?.enabled !== false
       ? [

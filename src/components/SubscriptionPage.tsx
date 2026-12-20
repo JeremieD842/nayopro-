@@ -357,7 +357,7 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
       setRecipientName(entry.acceptedName);
     } else if (operator === 'Orange Money') {
       setRecipientPhone('+243 85 35 96 856');
-      setRecipientName('Jérémie DIMBELE Lukau');
+      setRecipientName('Jérémie D.');
     } else if (operator === 'Airtel Money') {
       setRecipientPhone('');
       setRecipientName('');
@@ -2113,9 +2113,12 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
 
       {/* Support NAYOPRO */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <span className="text-slate-600 dark:text-slate-300 flex items-center gap-1.5 font-medium">
-          <Clock className="w-4 h-4 text-[#00C2A8]" />
-          Assistance & Validation NAYOPRO ({BRAND_INFO.founder}) :
+        <span className="text-slate-600 dark:text-slate-300 flex items-start gap-1.5 font-medium">
+          <Clock className="w-4 h-4 text-[#00C2A8] shrink-0 mt-0.5" />
+          <span className="flex flex-col leading-snug">
+            <span>Assistance &amp; Validation NAYOPRO — {BRAND_INFO.founder}</span>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">Fondateur &amp; CEO de NAYOpro</span>
+          </span>
         </span>
         <div className="flex flex-wrap items-center gap-4 font-semibold text-[#071A3E] dark:text-white">
           <a href={`mailto:${BRAND_INFO.email}`} className="inline-flex items-center gap-1.5 hover:underline">

@@ -5161,7 +5161,7 @@ export async function createApp(
       return;
     }
 
-    // C) DESTINATAIRE : Pour Vodacom (+243 82 13 38 794 / GADI EZRA), Pour Orange (+243 85 35 96 856 / Jérémie DIMBELE Lukau)
+    // C) DESTINATAIRE : Pour Vodacom (+243 82 13 38 794 / GADI EZRA), Pour Orange (+243 85 35 96 856 / Jérémie D.)
     if (recipientPhoneInput || recipientNameInput) {
       const recipCheck = matchesOfficialRecipient(
         resolvedCfg.paymentNumbers,

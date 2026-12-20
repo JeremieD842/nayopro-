@@ -134,6 +134,7 @@ export const ContactView: React.FC = () => {
                   {tx(lang, 'Fondateur', 'Mobandisi', 'Founder', 'Mwanzilishi')}
                 </p>
                 <p className="font-semibold text-slate-900 dark:text-white">{BRAND_INFO.founder}</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Fondateur &amp; CEO de NAYOpro</p>
               </div>
             </div>
 

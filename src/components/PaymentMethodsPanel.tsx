@@ -127,7 +127,7 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
   // Official Founder Numbers
   const officialFounderNumbers: Record<string, { phone: string; name: string }> = {
     'M-Pesa': { phone: '+243 82 13 38 794', name: 'GADI EZRA / NAYOPRO Direction' },
-    'Orange Money': { phone: '+243 85 35 96 856', name: 'Jérémie DIMBELE Lukau (Fondateur)' },
+    'Orange Money': { phone: '+243 85 35 96 856', name: 'Jérémie D. — Fondateur & CEO de NAYOpro' },
     'Airtel Money': { phone: '+243 99 91 23 456', name: 'NAYOPRO / Direction Générale' },
     'Cash après livraison': { phone: '+243 85 35 96 856', name: 'Siège NAYO PRO - Kinshasa Gombe' },
   };

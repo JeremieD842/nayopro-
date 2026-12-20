@@ -86,7 +86,7 @@ export const DEFAULT_PAYMENT_NUMBERS: PaymentNumberEntry[] = [
     operator: 'Orange Money',
     label: 'Orange Money',
     phone: '+243 85 35 96 856',
-    acceptedName: 'Jérémie DIMBELE Lukau',
+    acceptedName: 'Jérémie D.',
     enabled: true,
     order: 2,
   },

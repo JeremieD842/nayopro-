@@ -1,6 +1,6 @@
 {
   "adminCredentialHash": "a6ba78adbde1ea7c2c3c79667f86576b:89e9bf7301f7cd3ba73bf725784d02fe9cd5e33970b1485a3c81a44f7641f65a74ebf718a0e7a5dddcf6635d7afc1bbd2fbf8f39716983ddbb5ed0dc0d923db1",
-  "adminPinHash": "827ebf5854ca6aea8c7e2664441c3236:dd0222fe2ffd48f3fef38769c29b5afd5e412e1dd0d8eca72947f0bc8f41340d4aa470cdcc1430a5fcc46fad52e2ac9320e2f408c14164b84705cc07fce26efe",
+  "adminPinHash": "ea45ad6bd14c514ea06feafb178c5c1e:314f2c99103f966ee5b3b3222361ee83c666d084b10eca3775a2238172fcb546253901178cacd4d9912a75d2ccfe021916feafdb852b818f313a2b4291a50890",
   "adminEmailOverride": null,
   "adminPhoneOverride": null,
   "adminIpSecurity": {},
@@ -21,7 +21,7 @@
       "operator": "Orange Money",
       "label": "Orange Money",
       "phone": "+243 85 35 96 856",
-      "acceptedName": "Jérémie DIMBELE Lukau",
+      "acceptedName": "Jérémie D.",
       "enabled": true,
       "order": 2
     },
@@ -55,9 +55,9 @@
     {
       "id": "usr-admin-owner",
       "role": "ADMIN",
-      "name": "Jérémie DIMBELE LUKAU",
+      "name": "Jérémie D.",
       "email": "dimbelejeremie50@gmail.com",
-      "phone": "+243 821 338 794",
+      "phone": "+243821338794",
       "province": "Kinshasa",
       "commune": "Gombe",
       "suspended": false,
@@ -2440,35 +2440,35 @@
   "adminLogs": [
     {
       "id": "log-1797110090355-47ee",
-      "adminName": "Jérémie DIMBELE LUKAU (Admin)",
+      "adminName": "Jérémie D. (Admin)",
       "action": "Connexion Admin Fondateur sécurisée",
       "targetLabel": "+243810000001",
       "createdAt": "2026-12-12T21:14:50.355Z"
     },
     {
       "id": "log-1795703270669-40ae",
-      "adminName": "Jérémie DIMBELE LUKAU (Admin)",
+      "adminName": "Jérémie D. (Admin)",
       "action": "Suppression Commentaire Pub",
       "targetLabel": "Jean-Paul Kasereka (Client Démo) sur \"Promo Ciment 42.5 & Fer à Béton — Livraison Chantier 24h\"",
       "createdAt": "2026-11-26T14:27:50.669Z"
     },
     {
       "id": "log-1",
-      "adminName": "Jérémie DIMBELE LUKAU (Admin)",
+      "adminName": "Jérémie D. (Admin)",
       "action": "Activation Abonnement 1 Mois (30 jours)",
       "targetLabel": "Patrick Mukendi Tshimanga (Expert) — Airtel Money #AM261116.1402.P99103",
       "createdAt": "2026-11-18T08:02:58.832Z"
     },
     {
       "id": "log-2",
-      "adminName": "Jérémie DIMBELE LUKAU (Admin)",
+      "adminName": "Jérémie D. (Admin)",
       "action": "Activation Vendeur Marché 1 Mois (30 jours)",
       "targetLabel": "Dépôt Central Limete Matériaux — M-Pesa #MP261118.0811.L55102",
       "createdAt": "2026-11-20T08:02:58.832Z"
     },
     {
       "id": "log-3",
-      "adminName": "Jérémie DIMBELE LUKAU (Admin)",
+      "adminName": "Jérémie D. (Admin)",
       "action": "Validation Offre d'Emploi",
       "targetLabel": "Stagiaire Comptable — Gombe",
       "createdAt": "2026-11-22T08:02:58.832Z"
@@ -3077,7 +3077,7 @@
         "operator": "Orange Money",
         "label": "Orange Money",
         "phone": "+243 85 35 96 856",
-        "acceptedName": "Jérémie DIMBELE Lukau",
+        "acceptedName": "Jérémie D.",
         "enabled": true,
         "order": 2
       },

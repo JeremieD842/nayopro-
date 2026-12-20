@@ -2059,7 +2059,7 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
               <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-950 space-y-0.5">
                 <p className="font-black">Paiement Mobile Money en CDF uniquement :</p>
                 <p>Vodacom M-Pesa : <strong>+243 82 13 38 794 (GADI EZRA)</strong></p>
-                <p>Orange Money : <strong>+243 85 35 96 856 (Jérémie DIMBELE Lukau)</strong></p>
+                <p>Orange Money : <strong>+243 85 35 96 856 (Jérémie D.)</strong></p>
               </div>
             </div>
 
