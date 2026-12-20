@@ -81,6 +81,7 @@ import {
   api,
   buildWhatsAppLink,
   getAuthToken,
+  uploadMediaToCloudinary,
   type AdminMemberDossierResponse,
   type AdminOverviewResponse,
 } from '../lib/api.ts';
@@ -729,6 +730,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [dossierLoading, setDossierLoading] = useState(false);
   const [dossierModal, setDossierModal] = useState<AdminMemberDossierResponse | null>(null);
   const [deleteConfirmUser, setDeleteConfirmUser] = useState<UserAccount | null>(null);
+  const [bossCreateOpen, setBossCreateOpen] = useState(false);
+  const [bossCreateBusy, setBossCreateBusy] = useState(false);
+  const [bossCreateResult, setBossCreateResult] = useState<{
+    matricule: string;
+    codeSecret: string;
+    tableNumber?: string;
+    message: string;
+  } | null>(null);
+  const [bossForm, setBossForm] = useState({
+    name: '',
+    phone: '',
+    email: '',
+    roleChoice: 'VENDEUR' as 'CLIENT' | 'VENDEUR',
+    shopName: '',
+    commune: 'Gombe',
+    province: 'Kinshasa',
+    voterIdRef: '',
+    secretCode: '',
+    photoUrl: '',
+    assignTable: true,
+    formulaId: '10H' as '2H' | '6H' | '10H' | '24H',
+    tableNumber: '',
+  });
 
   // Modals Fondateur : Activation 10 durées, Validation Paiement, Blocage Définitif
   const [activationTargetUser, setActivationTargetUser] = useState<UserAccount | null>(null);
@@ -3039,6 +3063,111 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       notifyError(err, msg);
     } finally {
       setTestAccountBusy(false);
+    }
+  };
+
+  const handleBossPromoteTestToSeller = async () => {
+    const cleanQuery = testAccountQuery.trim() || 'NAYO-CL-9121UX7';
+    setTestAccountBusy(true);
+    setTestAccountError(null);
+    setTestAccountResetNotice(null);
+    try {
+      await api.adminResetMemberCode(cleanQuery, '1234').catch(() => null);
+      const assigned = await api.adminAssignCielOuvertTable({
+        identifier: cleanQuery,
+        formulaId: '10H',
+        tableNumber: cleanQuery === 'NAYO-CL-9121UX7' ? 'TBL-9121' : undefined,
+        targetRole: 'VENDEUR',
+      });
+      const fsSync = await syncTestAccountInFirestoreOnline({
+        userId: assigned.user.id,
+        matricule: assigned.user.matricule || cleanQuery,
+        email: assigned.user.email,
+        phone: assigned.user.phone,
+        newCode: '1234',
+        unblock: true,
+        role: 'VENDEUR',
+        status: 'ACTIF',
+        tableNumber: assigned.table.tableNumber,
+        formulaId: assigned.table.formulaId,
+        allowInteractiveAuth: true,
+      }).catch(() => ({ synced: false }));
+      setTestAccountResetNotice(
+        `Compte ${assigned.user.matricule || cleanQuery} ACTIF en VENDEUR avec Table ${assigned.table.tableNumber} (${assigned.table.formulaId}) · Code 1234 · 0 FC${
+          fsSync.synced ? ' · Firestore synchronisé' : ''
+        }`
+      );
+      notifySuccess(`Table ${assigned.table.tableNumber} attribuée gratuitement à ${assigned.user.name}`);
+      loadOverview(true);
+      onDataChanged();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erreur attribution table vendeur.';
+      setTestAccountError(msg);
+      notifyError(err, msg);
+    } finally {
+      setTestAccountBusy(false);
+    }
+  };
+
+  const handleBossCreateMemberSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bossForm.name.trim()) {
+      setTestAccountError('Nom complet requis.');
+      return;
+    }
+    if (!bossForm.phone.trim() && !bossForm.email.trim()) {
+      setTestAccountError('Téléphone ou Email requis.');
+      return;
+    }
+    setBossCreateBusy(true);
+    setTestAccountError(null);
+    setBossCreateResult(null);
+    try {
+      const res = await api.adminCreateMemberFree({
+        name: bossForm.name.trim(),
+        phone: bossForm.phone.trim() || undefined,
+        email: bossForm.email.trim() || undefined,
+        targetRole: bossForm.roleChoice,
+        profession: bossForm.shopName.trim() || undefined,
+        commune: bossForm.commune.trim() || 'Gombe',
+        province: bossForm.province.trim() || 'Kinshasa',
+        voterCardRef: bossForm.voterIdRef.trim() || undefined,
+        secretCode: /^\d{4}$/.test(bossForm.secretCode.trim()) ? bossForm.secretCode.trim() : undefined,
+        photoUrl: bossForm.photoUrl.trim() || undefined,
+        formulaId: bossForm.roleChoice === 'VENDEUR' && bossForm.assignTable ? bossForm.formulaId : undefined,
+        tableNumber: bossForm.roleChoice === 'VENDEUR' && bossForm.assignTable ? (bossForm.tableNumber.trim() || undefined) : undefined,
+      });
+      const createdMatricule = res.user.matricule || res.user.id;
+      setBossCreateResult({
+        matricule: createdMatricule,
+        codeSecret: res.newCode,
+        tableNumber: res.table?.tableNumber,
+        message: 'Compte créé GRATUITEMENT (0 FC) par le Fondateur',
+      });
+      setBossForm({
+        name: '',
+        phone: '',
+        email: '',
+        roleChoice: 'VENDEUR',
+        shopName: '',
+        commune: 'Gombe',
+        province: 'Kinshasa',
+        voterIdRef: '',
+        secretCode: '',
+        photoUrl: '',
+        assignTable: true,
+        formulaId: '10H',
+        tableNumber: '',
+      });
+      notifySuccess(`Compte créé GRATUITEMENT (0 FC) : ${createdMatricule} · Code ${res.newCode}`);
+      loadOverview(true);
+      onDataChanged();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erreur création compte Boss.';
+      setTestAccountError(msg);
+      notifyError(err, msg);
+    } finally {
+      setBossCreateBusy(false);
     }
   };
 
@@ -7999,7 +8128,163 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                 <Eye className="w-3.5 h-3.5" />
                 {tx(lang, 'Voir le Code Secret du compte test', 'Tala Code Secret ya compte test', 'View test account Secret Code', 'Ona Msimbo wa Siri wa majaribio')}
               </button>
+              <button
+                type="button"
+                disabled={testAccountBusy}
+                onClick={() => void handleBossPromoteTestToSeller()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 text-[#071A3E] text-xs font-extrabold hover:bg-emerald-400 disabled:opacity-60"
+              >
+                <Store className="w-3.5 h-3.5" />
+                Passer en VENDEUR + Table (0 FC)
+              </button>
+              <button
+                type="button"
+                onClick={() => setBossCreateOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white text-[#071A3E] text-xs font-extrabold hover:bg-slate-100"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                {bossCreateOpen ? 'Fermer Inscription Boss' : 'Inscrire Vendeur / Client (0 FC)'}
+              </button>
             </div>
+
+            {bossCreateOpen && (
+              <form
+                onSubmit={handleBossCreateMemberSubmit}
+                className="bg-slate-800/95 border border-emerald-500/40 rounded-xl p-4 space-y-3 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-extrabold text-emerald-300">
+                    Plein Pouvoir Boss (0 FC) — Créer un Vendeur ou Client sans paiement
+                  </p>
+                  <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-200 font-bold text-[10px]">
+                    GRATUIT · IMMÉDIAT
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <input
+                    type="text"
+                    required
+                    value={bossForm.name}
+                    onChange={(e) => setBossForm((p) => ({ ...p, name: e.target.value }))}
+                    placeholder="Nom complet *"
+                    className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white font-semibold"
+                  />
+                  <input
+                    type="tel"
+                    value={bossForm.phone}
+                    onChange={(e) => setBossForm((p) => ({ ...p, phone: e.target.value }))}
+                    placeholder="Téléphone / WhatsApp"
+                    className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white font-mono-num"
+                  />
+                  <input
+                    type="email"
+                    value={bossForm.email}
+                    onChange={(e) => setBossForm((p) => ({ ...p, email: e.target.value }))}
+                    placeholder="Email (facultatif)"
+                    className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white"
+                  />
+                  <select
+                    value={bossForm.roleChoice}
+                    onChange={(e) => setBossForm((p) => ({ ...p, roleChoice: e.target.value as 'CLIENT' | 'VENDEUR' }))}
+                    className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white font-bold"
+                  >
+                    <option value="VENDEUR">Rôle : VENDEUR (avec Table)</option>
+                    <option value="CLIENT">Rôle : CLIENT</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={bossForm.commune}
+                    onChange={(e) => setBossForm((p) => ({ ...p, commune: e.target.value }))}
+                    placeholder="Commune (ex: Gombe)"
+                    className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white"
+                  />
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={bossForm.secretCode}
+                    onChange={(e) => setBossForm((p) => ({ ...p, secretCode: e.target.value.replace(/\D/g, '').slice(0, 4) }))}
+                    placeholder="Code Secret 4 chiffres (ou auto)"
+                    className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white font-mono-num"
+                  />
+                </div>
+                {bossForm.roleChoice === 'VENDEUR' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                    <input
+                      type="text"
+                      value={bossForm.shopName}
+                      onChange={(e) => setBossForm((p) => ({ ...p, shopName: e.target.value }))}
+                      placeholder="Nom Boutique"
+                      className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white"
+                    />
+                    <input
+                      type="text"
+                      value={bossForm.voterIdRef}
+                      onChange={(e) => setBossForm((p) => ({ ...p, voterIdRef: e.target.value }))}
+                      placeholder="Réf. Carte d'électeur"
+                      className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white font-mono-num"
+                    />
+                    <select
+                      value={bossForm.formulaId}
+                      onChange={(e) => setBossForm((p) => ({ ...p, formulaId: e.target.value as '2H' | '6H' | '10H' | '24H' }))}
+                      className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white font-bold"
+                    >
+                      <option value="2H">Table Formule 2H (0 FC Boss)</option>
+                      <option value="6H">Table Formule 6H (0 FC Boss)</option>
+                      <option value="10H">Table Formule 10H (0 FC Boss)</option>
+                      <option value="24H">Table Formule 24H (0 FC Boss)</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={bossForm.tableNumber}
+                      onChange={(e) => setBossForm((p) => ({ ...p, tableNumber: e.target.value.toUpperCase() }))}
+                      placeholder="N° Table (ex: TBL-101 ou auto)"
+                      className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white font-mono-num"
+                    />
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-600 cursor-pointer text-[11px] font-bold text-slate-200">
+                    <Camera className="w-3.5 h-3.5 text-[#00C2A8]" />
+                    <span>{bossForm.photoUrl ? 'Photo ajoutée' : 'Ajouter photo (facultatif)'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      onChange={async (ev) => {
+                        const f = ev.target.files?.[0];
+                        if (!f) return;
+                        try {
+                          const up = await uploadMediaToCloudinary(f, 'image', { folder: 'nayopro/members' });
+                          setBossForm((p) => ({ ...p, photoUrl: up.url }));
+                        } catch {
+                          const rd = new FileReader();
+                          rd.onload = () => {
+                            if (typeof rd.result === 'string') setBossForm((p) => ({ ...p, photoUrl: rd.result as string }));
+                          };
+                          rd.readAsDataURL(f);
+                        }
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={bossCreateBusy}
+                    className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#071A3E] font-extrabold text-xs disabled:opacity-50"
+                  >
+                    {bossCreateBusy ? 'Création...' : 'Créer le compte & attribuer (0 FC)'}
+                  </button>
+                </div>
+                {bossCreateResult && (
+                  <p className="p-2.5 rounded-lg bg-emerald-950/90 border border-emerald-500/60 text-emerald-100 font-bold">
+                    {bossCreateResult.message} · Matricule :{' '}
+                    <span className="font-mono-num text-[#FFC107]">{bossCreateResult.matricule}</span> · Code Secret :{' '}
+                    <span className="font-mono-num text-[#FFC107]">{bossCreateResult.codeSecret}</span>
+                    {bossCreateResult.tableNumber ? ` · Table : ${bossCreateResult.tableNumber}` : ''}
+                  </p>
+                )}
+              </form>
+            )}
 
             {testAccountResetNotice && (
               <p className="text-xs font-extrabold text-emerald-100 bg-emerald-900/70 border border-emerald-500/60 rounded-xl px-3 py-2">

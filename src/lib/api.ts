@@ -77,6 +77,14 @@ import type {
   StaffPostRecord,
   StaffPostScope,
   StaffRoleCode,
+  CielOuvertFormulaConfig,
+  CielOuvertFormulaId,
+  CielOuvertLiveSessionSummary,
+  CielOuvertMarketWindow,
+  CielOuvertOrderRecord,
+  CielOuvertProduct,
+  CielOuvertScheduleConfig,
+  CielOuvertTableRecord,
 } from '../types.ts';
 
 export const ADMIN_SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 heures
@@ -2419,4 +2427,213 @@ export const api = {
       `/api/admin/hierarchy/security-alerts/${encodeURIComponent(id)}/ack`,
       { method: 'POST' }
     ),
+
+  // =========================================================================
+  // CIEL OUVERT : MARCHÉ PROGRAMMABLE, 4 FORMULES, RESERVATION=VENDEUR, STOCK, CODE+FACTURE
+  // =========================================================================
+  getCielOuvertState: () =>
+    request<{
+      schedule: CielOuvertScheduleConfig;
+      marketWindow: CielOuvertMarketWindow;
+      formulas: CielOuvertFormulaConfig[];
+      tables: CielOuvertTableRecord[];
+      myTables: CielOuvertTableRecord[];
+      liveSessions: CielOuvertLiveSessionSummary[];
+      myOrders: CielOuvertOrderRecord[];
+      sellerOrders: CielOuvertOrderRecord[];
+      usdToCdf: number;
+    }>('/api/ciel-ouvert/state'),
+
+  adminUpdateCielOuvertSchedule: (payload: Partial<CielOuvertScheduleConfig>) =>
+    request<{
+      schedule: CielOuvertScheduleConfig;
+      marketWindow: CielOuvertMarketWindow;
+      formulas: CielOuvertFormulaConfig[];
+    }>('/api/admin/ciel-ouvert/schedule', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  adminCreateMemberFree: (payload: {
+    name: string;
+    phone?: string;
+    email?: string;
+    province?: string;
+    commune?: string;
+    targetRole: 'CLIENT' | 'VENDEUR';
+    formulaId?: CielOuvertFormulaId;
+    durationDays?: number;
+    tableNumber?: string;
+    photoUrl?: string;
+    voterCardRef?: string;
+    secretCode?: string;
+    profession?: string;
+  }) =>
+    request<{
+      user: UserAccount;
+      provider: ExpertProfile | null;
+      table: CielOuvertTableRecord | null;
+      newCode: string;
+    }>('/api/admin/ciel-ouvert/create-member', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  adminAssignCielOuvertTable: (payload: {
+    identifier: string;
+    formulaId: CielOuvertFormulaId;
+    durationDays?: number;
+    targetRole?: 'CLIENT' | 'VENDEUR' | 'EXPERT' | 'FOURNISSEUR' | 'ENTREPRISE';
+    tableNumber?: string;
+    voterCardRef?: string;
+  }) =>
+    request<{
+      user: UserAccount;
+      provider: ExpertProfile | null;
+      table: CielOuvertTableRecord;
+    }>('/api/admin/ciel-ouvert/assign-table', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  reserveCielOuvertTable: async (payload: {
+    sellerName: string;
+    sellerPhone: string;
+    province: string;
+    commune: string;
+    voterCardRef: string;
+    sellerPhotoUrl: string;
+    photoFileName?: string;
+    formulaId: CielOuvertFormulaId;
+    durationDays?: number;
+    operator?: string;
+    transactionRef?: string;
+    profession?: string;
+    conditionsAccepted: boolean;
+  }) => {
+    const res = await request<{
+      token?: string;
+      user: UserAccount;
+      provider: ExpertProfile;
+      table: CielOuvertTableRecord;
+    }>('/api/ciel-ouvert/reserve-table', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (res.token && res.user.role !== 'ADMIN') {
+      setAuthToken(res.token);
+    }
+    return res;
+  },
+
+  addCielOuvertMedia: (tableId: string, payload: { type: 'PHOTO' | 'VIDEO'; url: string; title?: string; fileName?: string }) =>
+    request<{ table: CielOuvertTableRecord }>(`/api/ciel-ouvert/tables/${encodeURIComponent(tableId)}/media`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  addCielOuvertProduct: (
+    tableId: string,
+    payload: { name: string; priceCdf: number; stockQuantity?: number | null; description?: string; photoUrl?: string }
+  ) =>
+    request<{ product: CielOuvertProduct; table: CielOuvertTableRecord }>(
+      `/api/ciel-ouvert/tables/${encodeURIComponent(tableId)}/products`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  updateCielOuvertProduct: (
+    tableId: string,
+    productId: string,
+    payload: { name?: string; priceCdf?: number; stockQuantity?: number | null; description?: string }
+  ) =>
+    request<{ product: CielOuvertProduct; table: CielOuvertTableRecord }>(
+      `/api/ciel-ouvert/tables/${encodeURIComponent(tableId)}/products/${encodeURIComponent(productId)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) }
+    ),
+
+  deleteCielOuvertProduct: (tableId: string, productId: string) =>
+    request<{ table: CielOuvertTableRecord }>(
+      `/api/ciel-ouvert/tables/${encodeURIComponent(tableId)}/products/${encodeURIComponent(productId)}`,
+      { method: 'DELETE' }
+    ),
+
+  startCielOuvertLive: (tableId: string, title?: string) =>
+    request<{ table: CielOuvertTableRecord; summary: CielOuvertLiveSessionSummary }>(
+      `/api/ciel-ouvert/tables/${encodeURIComponent(tableId)}/live/start`,
+      { method: 'POST', body: JSON.stringify({ title }) }
+    ),
+
+  stopCielOuvertLive: (tableId: string) =>
+    request<{ table: CielOuvertTableRecord }>(
+      `/api/ciel-ouvert/tables/${encodeURIComponent(tableId)}/live/stop`,
+      { method: 'POST' }
+    ),
+
+  placeCielOuvertOrder: (payload: {
+    tableId: string;
+    productId: string;
+    quantity: number;
+    buyerName?: string;
+    buyerPhone?: string;
+    operator?: string;
+    transactionRef?: string;
+  }) =>
+    request<{
+      order: CielOuvertOrderRecord;
+      invoice: InvoiceRecord;
+      table: CielOuvertTableRecord;
+      stockSummary: string;
+    }>('/api/ciel-ouvert/orders', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  verifyCielOuvertPickupCode: (code: string) =>
+    request<{
+      valid: boolean;
+      alreadyUsed?: boolean;
+      status: string;
+      message: string;
+      order?: CielOuvertOrderRecord;
+    }>('/api/ciel-ouvert/verify-code', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
 };
+
+export async function uploadMediaToCloudinary(
+  file: File,
+  kind: 'image' | 'video' = 'image',
+  _opts?: { folder?: string }
+): Promise<{ url: string }> {
+  const mimeType = file.type || (kind === 'video' ? 'video/mp4' : 'image/jpeg');
+  if (kind === 'image') {
+    try {
+      const signed = await api.signClientAvatarCloudinaryUpload({
+        fileName: file.name || 'photo.jpg',
+        mimeType,
+        totalBytes: file.size,
+      });
+      const url = await api.uploadFileToCloudinarySignedUrl({
+        signed,
+        file,
+        fileName: file.name || 'photo.jpg',
+      });
+      return { url };
+    } catch {
+      // Fallback to billboard Cloudinary signer if signed as Admin
+    }
+  }
+  const signed = await api.adminSignCloudinaryMediaUpload({
+    fileName: file.name || (kind === 'video' ? 'video.mp4' : 'photo.jpg'),
+    mimeType,
+    totalBytes: file.size,
+    kind: kind === 'video' ? 'VIDEO' : 'PHOTO',
+  });
+  const url = await api.uploadFileToCloudinarySignedUrl({
+    signed,
+    file,
+    fileName: file.name || (kind === 'video' ? 'video.mp4' : 'photo.jpg'),
+  });
+  return { url };
+}

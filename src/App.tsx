@@ -383,6 +383,14 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       const next = getCielOuvertSessionState().active;
       setCielOuvertActive(next);
     };
+    api
+      .getCielOuvertState()
+      .then((res) => {
+        if (res?.marketWindow) {
+          setCielOuvertActive(res.marketWindow.isOpen || res.schedule.mode !== 'FERME');
+        }
+      })
+      .catch(() => {});
     window.addEventListener('nayopro_ciel_ouvert_updated', syncCielOuvert);
     window.addEventListener('storage', syncCielOuvert);
     return () => {
@@ -953,13 +961,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
           setActiveTab('subscription');
         }
       } else if (nextHash === '#ciel-ouvert') {
-        if (!currentUser) {
-          setNavAuthNotice("Tu n'es pas encore inscrit. Inscris-toi d'abord en tant que client pour entrer au Marché Ciel Ouvert.");
-          setAuthDrawerMode('client');
-          setAuthDrawerOpen(true);
-        } else {
-          setActiveTab('ciel-ouvert');
-        }
+        setActiveTab('ciel-ouvert');
       } else if (activeTab === 'conditions') {
         setActiveTab('home');
       }
@@ -1003,7 +1005,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     if (isHiddenAdminUrl() && !inAdminClientMode) {
       return;
     }
-    if ((tab === 'subscription' || tab === 'orders' || tab === 'ciel-ouvert') && !currentUser) {
+    if ((tab === 'subscription' || tab === 'orders') && !currentUser) {
       setNavAuthNotice(
         "Tu n'es pas encore inscrit. Inscris-toi d'abord en tant que client, après tu pourras choisir Abonnement / Achat / Vendre."
       );
@@ -1853,6 +1855,11 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                   currentUser={currentUser}
                   isAdmin
                   onRequireAuth={() => setAdminEmbeddedPage('profile')}
+                  onSellerUpgraded={(nextUser, nextProv) => {
+                    setCurrentUser(nextUser);
+                    if (nextProv) setCurrentProvider(nextProv);
+                    void fetchBootstrap();
+                  }}
                   onStartConversation={(vendor) =>
                     void handleStartConversation({
                       partnerProviderId: vendor.id,
@@ -2346,44 +2353,32 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
               />
             )}
 
-            {activeTab === 'ciel-ouvert' &&
-              (cielOuvertActive || isFounderAdminEmail(currentUser?.email) || currentUser?.role === 'ADMIN' ? (
-                <CielOuvertMarketView
-                  currentUser={currentUser}
-                  isAdmin={isFounderAdminEmail(currentUser?.email) || currentUser?.role === 'ADMIN'}
-                  onRequireAuth={() => {
-                    setAuthDrawerMode('client');
-                    setAuthDrawerOpen(true);
-                  }}
-                  onStartConversation={(vendor) =>
-                    void handleStartConversation({
-                      partnerProviderId: vendor.id,
-                      subject: `Ciel Ouvert · ${vendor.name}`,
-                      contextType: 'VENDEUR',
-                    })
-                  }
-                  onOpenSubscription={(planId) => {
-                    if (planId) setSelectedSubPlanId(planId);
-                    navigateTo('subscription');
-                  }}
-                />
-              ) : (
-                <div className="max-w-xl mx-auto px-4 py-12 text-center space-y-4">
-                  <h2 className="font-display font-black text-xl text-[#071A3E] dark:text-white">
-                    Le Marché Ciel Ouvert est actuellement fermé
-                  </h2>
-                  <p className="text-sm text-slate-600 dark:text-slate-300">
-                    Ce module s&apos;affiche uniquement lorsque l&apos;Administrateur lance une session EN DIRECT.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => navigateTo('home')}
-                    className="px-6 py-3 rounded-xl bg-[#00C2A8] text-[#071A3E] font-black text-sm"
-                  >
-                    Retour à l&apos;Accueil
-                  </button>
-                </div>
-              ))}
+            {activeTab === 'ciel-ouvert' && (
+              <CielOuvertMarketView
+                currentUser={currentUser}
+                isAdmin={isFounderAdminEmail(currentUser?.email) || currentUser?.role === 'ADMIN'}
+                onRequireAuth={() => {
+                  setAuthDrawerMode('client');
+                  setAuthDrawerOpen(true);
+                }}
+                onSellerUpgraded={(nextUser, nextProv) => {
+                  setCurrentUser(nextUser);
+                  if (nextProv) setCurrentProvider(nextProv);
+                  void fetchBootstrap();
+                }}
+                onStartConversation={(vendor) =>
+                  void handleStartConversation({
+                    partnerProviderId: vendor.id,
+                    subject: `Ciel Ouvert · ${vendor.name}`,
+                    contextType: 'VENDEUR',
+                  })
+                }
+                onOpenSubscription={(planId) => {
+                  if (planId) setSelectedSubPlanId(planId);
+                  navigateTo('subscription');
+                }}
+              />
+            )}
 
             {activeTab === 'experts' && (
               <ExpertsView

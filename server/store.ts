@@ -82,6 +82,12 @@ import type {
   IdentityVerificationRecord,
   PatronDelegatedAuth,
   PatronSecurityAlert,
+  CielOuvertFormulaId,
+  CielOuvertFormulaConfig,
+  CielOuvertScheduleConfig,
+  CielOuvertMarketWindow,
+  CielOuvertTableRecord,
+  CielOuvertOrderRecord,
 } from '../src/types.ts';
 
 export interface StoredPostAccessCode extends PostAccessCodeRecord {
@@ -110,6 +116,9 @@ export interface MatriculeCounters {
   DEM: number;
   CMD: number;
   LOC: number;
+  TBL: number;
+  COCMD: number;
+  COFAC: number;
 }
 
 export type MatriculePrefix = keyof MatriculeCounters;
@@ -179,6 +188,9 @@ export interface DatabaseState {
   identityVerifications: IdentityVerificationRecord[];
   patronDelegatedAuth: PatronDelegatedAuth;
   patronSecurityAlerts: PatronSecurityAlert[];
+  cielOuvertSchedule: CielOuvertScheduleConfig;
+  cielOuvertTables: CielOuvertTableRecord[];
+  cielOuvertOrders: CielOuvertOrderRecord[];
 }
 
 export const INITIAL_STAFF_POSTS: StaffPostRecord[] = [
@@ -641,12 +653,284 @@ export function formatMatricule(prefix: MatriculePrefix, seq: number): string {
   return `NAYO-${prefix}-${String(seq).padStart(4, '0')}`;
 }
 
+export const CIEL_OUVERT_FORMULA_DEFS: Record<CielOuvertFormulaId, Omit<CielOuvertFormulaConfig, 'priceUsd' | 'priceCdf'>> = {
+  '2H': {
+    id: '2H',
+    label: 'Formule 2 Heures (Découverte)',
+    shortLabel: '2H · Découverte',
+    subtitle: '5 photos · 1 vidéo · Live max 2h',
+    maxPhotos: 5,
+    maxVideos: 1,
+    maxLiveMinutes: 120,
+    isMultiDayCapable: false,
+  },
+  '6H': {
+    id: '6H',
+    label: 'Formule 6 Heures (Demi-journée)',
+    shortLabel: '6H · Demi-journée',
+    subtitle: '15 photos · 3 vidéos · Live max 6h',
+    maxPhotos: 15,
+    maxVideos: 3,
+    maxLiveMinutes: 360,
+    isMultiDayCapable: false,
+  },
+  '10H': {
+    id: '10H',
+    label: 'Formule 10 Heures (Grande journée)',
+    shortLabel: '10H · Grande journée',
+    subtitle: '25 photos · 6 vidéos · Live max 10h',
+    maxPhotos: 25,
+    maxVideos: 6,
+    maxLiveMinutes: 600,
+    isMultiDayCapable: false,
+  },
+  '24H': {
+    id: '24H',
+    label: 'Formule 24H Programmée (Multi-jours)',
+    shortLabel: '24H · Journée programmée',
+    subtitle: '40 photos · 10 vidéos · Live du début à la fin programmée (× nb jours)',
+    maxPhotos: 40,
+    maxVideos: 10,
+    maxLiveMinutes: 1440,
+    isMultiDayCapable: true,
+  },
+};
+
+export const DEFAULT_CIEL_OUVERT_PRICES_USD: Record<CielOuvertFormulaId, number> = {
+  '2H': 5,
+  '6H': 12,
+  '10H': 20,
+  '24H': 35,
+};
+
+export function getKinshasaTimeParts(nowMs = Date.now()): {
+  dateIso: string;
+  hour: number;
+  minute: number;
+  minutesOfDay: number;
+  timeLabel: string;
+} {
+  // Kinshasa (WAT) = UTC+1 toute l'année
+  const kinMs = nowMs + 3600 * 1000;
+  const d = new Date(kinMs);
+  const year = d.getUTCFullYear();
+  const month = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  const hour = d.getUTCHours();
+  const minute = d.getUTCMinutes();
+  const dateIso = `${year}-${month}-${day}`;
+  const timeLabel = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+  return { dateIso, hour, minute, minutesOfDay: hour * 60 + minute, timeLabel };
+}
+
+function parseHhMmToMinutes(raw: string | undefined, fallbackMinutes: number, treatZeroAsEnd = false): number {
+  const m = /^(\d{1,2}):(\d{2})$/.exec((raw || '').trim());
+  if (!m) return fallbackMinutes;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (!Number.isFinite(h) || !Number.isFinite(min) || h < 0 || h > 24 || min < 0 || min > 59) {
+    return fallbackMinutes;
+  }
+  const total = h * 60 + min;
+  if (treatZeroAsEnd && total === 0) return 24 * 60;
+  return Math.min(24 * 60, total);
+}
+
+export function getDefaultCielOuvertSchedule(nowMs = Date.now()): CielOuvertScheduleConfig {
+  const { dateIso } = getKinshasaTimeParts(nowMs);
+  return {
+    enabled: true,
+    mode: 'OUVERT',
+    dailyStartTime: '08:00',
+    dailyEndTime: '22:00',
+    startDateIso: dateIso,
+    durationDays: 7,
+    title: 'Grand Marché Ciel Ouvert NAYOpro',
+    subtitle: 'Ventes en direct TikTok-Live, stock automatique & factures certifiées',
+    formulaPricesUsd: { ...DEFAULT_CIEL_OUVERT_PRICES_USD },
+    updatedAt: new Date(nowMs).toISOString(),
+  };
+}
+
+export function computeCielOuvertMarketWindow(
+  schedule: CielOuvertScheduleConfig,
+  nowMs = Date.now()
+): CielOuvertMarketWindow {
+  const kin = getKinshasaTimeParts(nowMs);
+  const dailyStartTime = /^\d{2}:\d{2}$/.test(schedule.dailyStartTime || '') ? schedule.dailyStartTime : '08:00';
+  const dailyEndTime = /^\d{2}:\d{2}$/.test(schedule.dailyEndTime || '') ? schedule.dailyEndTime : '22:00';
+  const durationDays = Math.max(1, Math.min(30, Math.round(Number(schedule.durationDays) || 1)));
+  const startDateIso = /^\d{4}-\d{2}-\d{2}$/.test(schedule.startDateIso || '')
+    ? schedule.startDateIso
+    : kin.dateIso;
+
+  if (!schedule.enabled || schedule.mode === 'FERME') {
+    return {
+      isOpen: false,
+      status: 'FERME',
+      reason: 'Le Marché Ciel Ouvert est actuellement fermé par l’Administrateur.',
+      kinshasaNowLabel: kin.timeLabel,
+      kinshasaDateIso: kin.dateIso,
+      dailyStartTime,
+      dailyEndTime,
+      durationDays,
+      currentDayIndex: 0,
+      remainingMinutesToday: 0,
+    };
+  }
+
+  if (schedule.mode === 'OUVERT') {
+    const startMin = parseHhMmToMinutes(dailyStartTime, 0, false);
+    const endMin = parseHhMmToMinutes(dailyEndTime, 24 * 60, true);
+    const spanMin = Math.max(60, endMin > startMin ? endMin - startMin : 24 * 60 - startMin);
+    return {
+      isOpen: true,
+      status: 'OUVERT',
+      reason: 'Marché Ciel Ouvert en direct maintenant.',
+      kinshasaNowLabel: kin.timeLabel,
+      kinshasaDateIso: kin.dateIso,
+      dailyStartTime,
+      dailyEndTime,
+      durationDays,
+      currentDayIndex: 1,
+      remainingMinutesToday: spanMin,
+      windowEndAtIso: new Date(nowMs + spanMin * 60000).toISOString(),
+    };
+  }
+
+  // Mode PROGRAMME : respect strict des heures de début et de fin par jour (ex: 09:30 -> 22:00 ou 00:00) × durationDays
+  const startDayMs = Date.parse(`${startDateIso}T00:00:00.000Z`);
+  const todayMs = Date.parse(`${kin.dateIso}T00:00:00.000Z`);
+  const dayDiff = Math.floor((todayMs - startDayMs) / 86400000);
+  const startMin = parseHhMmToMinutes(dailyStartTime, 8 * 60, false);
+  const endMin = parseHhMmToMinutes(dailyEndTime, 22 * 60, true);
+
+  if (dayDiff < 0) {
+    return {
+      isOpen: false,
+      status: 'PROGRAMME_ATTENTE',
+      reason: `Ouverture programmée le ${startDateIso} de ${dailyStartTime} à ${dailyEndTime} (heure de Kinshasa).`,
+      kinshasaNowLabel: kin.timeLabel,
+      kinshasaDateIso: kin.dateIso,
+      dailyStartTime,
+      dailyEndTime,
+      durationDays,
+      currentDayIndex: 0,
+      remainingMinutesToday: 0,
+    };
+  }
+  if (dayDiff >= durationDays) {
+    return {
+      isOpen: false,
+      status: 'FERME',
+      reason: `Session programmée terminée (${durationDays} jour(s) écoulé(s)). La vérification des codes reste active.`,
+      kinshasaNowLabel: kin.timeLabel,
+      kinshasaDateIso: kin.dateIso,
+      dailyStartTime,
+      dailyEndTime,
+      durationDays,
+      currentDayIndex: durationDays,
+      remainingMinutesToday: 0,
+    };
+  }
+
+  const inWindow =
+    endMin > startMin
+      ? kin.minutesOfDay >= startMin && kin.minutesOfDay < endMin
+      : kin.minutesOfDay >= startMin || kin.minutesOfDay < endMin;
+
+  if (!inWindow) {
+    return {
+      isOpen: false,
+      status: 'PROGRAMME_ATTENTE',
+      reason: `Jour ${dayDiff + 1}/${durationDays} — Horaires programmés : ${dailyStartTime} à ${dailyEndTime} (Kinshasa, il est ${kin.timeLabel}).`,
+      kinshasaNowLabel: kin.timeLabel,
+      kinshasaDateIso: kin.dateIso,
+      dailyStartTime,
+      dailyEndTime,
+      durationDays,
+      currentDayIndex: dayDiff + 1,
+      remainingMinutesToday: 0,
+    };
+  }
+
+  const remainingMin =
+    endMin > startMin
+      ? Math.max(0, endMin - kin.minutesOfDay)
+      : kin.minutesOfDay >= startMin
+        ? 24 * 60 - kin.minutesOfDay + endMin
+        : Math.max(0, endMin - kin.minutesOfDay);
+
+  return {
+    isOpen: true,
+    status: 'PROGRAMME_EN_COURS',
+    reason: `Jour ${dayDiff + 1}/${durationDays} en cours (${dailyStartTime} → ${dailyEndTime}, Kinshasa).`,
+    kinshasaNowLabel: kin.timeLabel,
+    kinshasaDateIso: kin.dateIso,
+    dailyStartTime,
+    dailyEndTime,
+    durationDays,
+    currentDayIndex: dayDiff + 1,
+    remainingMinutesToday: remainingMin,
+    windowEndAtIso: new Date(nowMs + remainingMin * 60000).toISOString(),
+  };
+}
+
+export function getCielOuvertDailyWindowMinutes(schedule?: Partial<CielOuvertScheduleConfig> | null): number {
+  const dailyStartTime = /^\d{2}:\d{2}$/.test(schedule?.dailyStartTime || '') ? schedule!.dailyStartTime! : '08:00';
+  const dailyEndTime = /^\d{2}:\d{2}$/.test(schedule?.dailyEndTime || '') ? schedule!.dailyEndTime! : '20:00';
+  const startMin = parseHhMmToMinutes(dailyStartTime, 8 * 60, false);
+  const endMin = parseHhMmToMinutes(dailyEndTime, 20 * 60, true);
+  if (endMin > startMin) return Math.max(60, endMin - startMin);
+  if (endMin < startMin) return Math.max(60, 24 * 60 - startMin + endMin);
+  return 24 * 60;
+}
+
+export function getCielOuvertFormulasList(
+  schedule: CielOuvertScheduleConfig,
+  usdToCdf = DEFAULT_EXCHANGE_RATES.usdToCdf
+): CielOuvertFormulaConfig[] {
+  const prices = schedule?.formulaPricesUsd || DEFAULT_CIEL_OUVERT_PRICES_USD;
+  const durationDays = Math.max(1, Math.min(30, Math.round(Number(schedule?.durationDays) || 1)));
+  const dailyWindowMin = getCielOuvertDailyWindowMinutes(schedule);
+  return (['2H', '6H', '10H', '24H'] as CielOuvertFormulaId[]).map((id) => {
+    const def = CIEL_OUVERT_FORMULA_DEFS[id];
+    const priceUsd = Math.max(1, Number(prices[id] ?? DEFAULT_CIEL_OUVERT_PRICES_USD[id]) || DEFAULT_CIEL_OUVERT_PRICES_USD[id]);
+    if (id === '24H') {
+      const scaledMinutes = dailyWindowMin * durationDays;
+      const startLabel = schedule?.dailyStartTime || '08:00';
+      const endLabel = schedule?.dailyEndTime || '20:00';
+      return {
+        ...def,
+        priceUsd,
+        priceCdf: Math.round(priceUsd * usdToCdf),
+        maxLiveMinutes: scaledMinutes,
+        durationHours: Math.round((scaledMinutes / 60) * 10) / 10,
+        description: `Heures programmées (${startLabel} → ${endLabel} × ${durationDays} j) · 40 photos · 10 vidéos`,
+      };
+    }
+    return {
+      ...def,
+      priceUsd,
+      priceCdf: Math.round(priceUsd * usdToCdf),
+    };
+  });
+}
+
+export function sanitizePublicCielOuvertTable(table: CielOuvertTableRecord): CielOuvertTableRecord {
+  return {
+    ...table,
+    voterCardRef: table.voterCardRef ? 'VÉRIFIÉE' : '',
+    sellerEmail: undefined,
+  };
+}
+
 export function generateNextMatricule(prefix: MatriculePrefix, targetDb?: DatabaseState): string {
   const store = targetDb || activeDb();
   if (!store.matriculeCounters) {
     store.matriculeCounters = {
       CL: 0, EX: 0, VD: 0, FO: 0, EN: 0, JB: 0, CV: 0,
-      DEV: 0, FAC: 0, SOS: 0, TRC: 0, DEM: 0, CMD: 0, LOC: 0,
+      DEV: 0, FAC: 0, SOS: 0, TRC: 0, DEM: 0, CMD: 0, LOC: 0, TBL: 0, COCMD: 0, COFAC: 0,
     };
   }
   store.matriculeCounters[prefix] = (store.matriculeCounters[prefix] || 0) + 1;
@@ -687,12 +971,12 @@ function syncMatriculesAndProvinces(state: DatabaseState, isNewStore: boolean = 
   if (!state.matriculeCounters) {
     state.matriculeCounters = {
       CL: 0, EX: 0, VD: 0, FO: 0, EN: 0, JB: 0, CV: 0,
-      DEV: 0, FAC: 0, SOS: 0, TRC: 0, DEM: 0, CMD: 0, LOC: 0,
+      DEV: 0, FAC: 0, SOS: 0, TRC: 0, DEM: 0, CMD: 0, LOC: 0, TBL: 0, COCMD: 0, COFAC: 0,
     };
     changed = true;
   }
   const counters = state.matriculeCounters;
-  for (const key of ['CL', 'EX', 'VD', 'FO', 'EN', 'JB', 'CV', 'DEV', 'FAC', 'SOS', 'TRC', 'DEM', 'CMD', 'LOC'] as const) {
+  for (const key of ['CL', 'EX', 'VD', 'FO', 'EN', 'JB', 'CV', 'DEV', 'FAC', 'SOS', 'TRC', 'DEM', 'CMD', 'LOC', 'TBL', 'COCMD', 'COFAC'] as const) {
     if (typeof counters[key] !== 'number') {
       counters[key] = 0;
       changed = true;
@@ -1090,6 +1374,234 @@ function syncMatriculesAndProvinces(state: DatabaseState, isNewStore: boolean = 
       }
     }
   }
+
+  // Initialisation Ciel Ouvert (marché programmable, tables, commandes) sans rien effacer
+  if (!state.cielOuvertSchedule || typeof state.cielOuvertSchedule !== 'object') {
+    state.cielOuvertSchedule = getDefaultCielOuvertSchedule();
+    changed = true;
+  } else {
+    state.cielOuvertSchedule = {
+      ...getDefaultCielOuvertSchedule(),
+      ...state.cielOuvertSchedule,
+      formulaPricesUsd: {
+        ...DEFAULT_CIEL_OUVERT_PRICES_USD,
+        ...(state.cielOuvertSchedule.formulaPricesUsd || {}),
+      },
+    };
+  }
+  if (!Array.isArray(state.cielOuvertTables)) {
+    state.cielOuvertTables = [];
+    changed = true;
+  }
+  if (!Array.isArray(state.cielOuvertOrders)) {
+    state.cielOuvertOrders = [];
+    changed = true;
+  }
+
+  // Compte test officiel NAYO-CL-9121UX7 : ACTIF, débloqué, Code Secret 1234 enregistré, converti en VENDEUR avec une Table active
+  const testMatricule = 'NAYO-CL-9121UX7';
+  const testUserId = 'JgR34kkwR8hRFHxzkC8K';
+  const testProvId = 'prv-test-9121';
+  const testPhoto = 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80';
+  const nowIso = new Date().toISOString();
+  const oneYearLaterIso = new Date(Date.now() + 365 * 86400000).toISOString();
+
+  let testUser = state.users.find(
+    (u) =>
+      u.id === testUserId ||
+      (u.matricule || '').trim().toUpperCase() === testMatricule ||
+      (u.email || '').trim().toLowerCase() === 'test@nayopro.pro'
+  );
+  if (!testUser) {
+    testUser = {
+      id: testUserId,
+      role: 'PRESTATAIRE',
+      name: 'Test Google',
+      email: 'test@nayopro.pro',
+      phone: '+243820009121',
+      whatsappVerified: true,
+      hasSecretCode: true,
+      conditionsAccepted: true,
+      conditionsAcceptedAt: nowIso,
+      province: 'Kinshasa',
+      commune: 'Gombe',
+      currentProvince: 'Kinshasa',
+      currentCommune: 'Gombe',
+      avatarDataUrl: testPhoto,
+      matricule: testMatricule,
+      suspended: false,
+      lastActiveAt: nowIso,
+      createdAt: nowIso,
+      providerId: testProvId,
+      passwordHash: hashPassword('1234'),
+      secretCodeHash: hashPassword('1234'),
+      secretCodeEnc: encryptSecretCode('1234'),
+      sessionVersion: 1,
+    };
+    state.users.unshift(testUser);
+    changed = true;
+  } else {
+    if (testUser.suspended) {
+      testUser.suspended = false;
+      changed = true;
+    }
+    if (testUser.inactiveCleanedAt) {
+      testUser.inactiveCleanedAt = undefined;
+      changed = true;
+    }
+    if (!testUser.secretCodeHash || !testUser.secretCodeEnc) {
+      testUser.secretCodeHash = hashPassword('1234');
+      testUser.secretCodeEnc = encryptSecretCode('1234');
+      testUser.hasSecretCode = true;
+      changed = true;
+    }
+    if (testUser.role === 'CLIENT') {
+      testUser.role = 'PRESTATAIRE';
+      changed = true;
+    }
+    if (!testUser.providerId) {
+      testUser.providerId = testProvId;
+      changed = true;
+    }
+    if (!testUser.avatarDataUrl) {
+      testUser.avatarDataUrl = testPhoto;
+      changed = true;
+    }
+  }
+
+  let testProv = state.providers.find(
+    (p) => p.id === testUser!.providerId || p.userId === testUser!.id || p.matricule === testMatricule
+  );
+  if (!testProv) {
+    testProv = {
+      id: testUser.providerId || testProvId,
+      userId: testUser.id,
+      accountType: 'PRESTATAIRE',
+      accountCategory: 'VENDEUR',
+      matricule: testMatricule,
+      name: testUser.name || 'Test Google',
+      profession: 'Vendeur Marché Ciel Ouvert',
+      departmentId: 'dept-02',
+      province: testUser.province || 'Kinshasa',
+      commune: testUser.commune || 'Gombe',
+      currentProvince: testUser.currentProvince || 'Kinshasa',
+      currentCommune: testUser.currentCommune || 'Gombe',
+      zones: ['Gombe', 'Lingwala', 'Kintambo'],
+      canTravel: true,
+      dispoNow: true,
+      dispoMetier: 'Vendeur Marché Ciel Ouvert',
+      deliveryToday: true,
+      priceCdf: 25000,
+      priceLabel: '25 000 FC',
+      description: 'Stand officiel Test Google — Boutique Vendeur & Ciel Ouvert NAYOpro.',
+      verified: true,
+      idVerified: true,
+      whatsappVerified: true,
+      verificationTier: 'VERIFIE',
+      availability: 'Disponible',
+      rating: 4.9,
+      reviewCount: 5,
+      viewsCount: 12,
+      requestsCount: 3,
+      declaredRevenueCdf: 0,
+      phone: testUser.phone || '+243820009121',
+      email: testUser.email || 'test@nayopro.pro',
+      photoUrl: testUser.avatarDataUrl || testPhoto,
+      avatarDataUrl: testUser.avatarDataUrl || testPhoto,
+      avatarKey: 'vendeur',
+      hasContact: true,
+      realizations: [],
+      subscriptionStatus: 'ACTIF',
+      subscriptionCategory: 'C',
+      subscriptionStartAt: nowIso,
+      subscriptionEndAt: oneYearLaterIso,
+      createdAt: nowIso,
+    };
+    state.providers.unshift(testProv);
+    testUser.providerId = testProv.id;
+    changed = true;
+  } else if (testProv.subscriptionStatus !== 'ACTIF' || testProv.accountCategory !== 'VENDEUR') {
+    testProv.subscriptionStatus = 'ACTIF';
+    testProv.accountCategory = 'VENDEUR';
+    testProv.subscriptionEndAt = testProv.subscriptionEndAt && Date.parse(testProv.subscriptionEndAt) > Date.now()
+      ? testProv.subscriptionEndAt
+      : oneYearLaterIso;
+    changed = true;
+  }
+
+  const existingTestTable = state.cielOuvertTables.find(
+    (t) =>
+      t.userId === testUser!.id ||
+      t.sellerMatricule === testMatricule ||
+      t.id === 'co-tbl-test-9121'
+  );
+  if (!existingTestTable) {
+    const fDef = CIEL_OUVERT_FORMULA_DEFS['10H'];
+    state.cielOuvertTables.unshift({
+      id: 'co-tbl-test-9121',
+      tableNumber: 'TBL-9121',
+      userId: testUser.id,
+      providerId: testProv.id,
+      sellerName: testUser.name || 'Test Google',
+      sellerMatricule: testMatricule,
+      sellerPhone: testUser.phone || '+243820009121',
+      sellerEmail: testUser.email || 'test@nayopro.pro',
+      sellerPhotoUrl: testUser.avatarDataUrl || testPhoto,
+      voterCardRef: 'CE-KIN-9121001',
+      province: testUser.province || 'Kinshasa',
+      commune: testUser.commune || 'Gombe',
+      formulaId: '10H',
+      formulaLabel: fDef.label,
+      durationDays: 1,
+      maxPhotos: fDef.maxPhotos,
+      maxVideos: fDef.maxVideos,
+      maxLiveMinutes: fDef.maxLiveMinutes,
+      usedLiveMinutes: 0,
+      pricePaidUsd: DEFAULT_CIEL_OUVERT_PRICES_USD['10H'],
+      pricePaidCdf: Math.round(DEFAULT_CIEL_OUVERT_PRICES_USD['10H'] * (state.exchangeRates?.usdToCdf || 2850)),
+      conditionsAccepted: true,
+      conditionsAcceptedAt: nowIso,
+      status: 'ACTIF',
+      assignedAt: nowIso,
+      expiresAt: oneYearLaterIso,
+      photos: [
+        'https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=600&q=80',
+      ],
+      videos: [],
+      products: [
+        {
+          id: 'co-prod-test-1',
+          name: 'Lot Ciment & Accessoires Pro',
+          priceCdf: 32000,
+          description: 'Stock vérifié avec suivi automatique de quantité.',
+          photoUrl: 'https://images.unsplash.com/photo-1581094288338-2314dddb7ece?auto=format&fit=crop&w=500&q=80',
+          stockQuantity: 5,
+          soldQuantity: 0,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+        {
+          id: 'co-prod-test-2',
+          name: 'Kit Outillage Électricien BTP',
+          priceCdf: 45000,
+          description: 'Disponible sur table TBL-9121 avec code & facture officielle.',
+          photoUrl: 'https://images.unsplash.com/photo-1530124566582-a618bc2615dc?auto=format&fit=crop&w=500&q=80',
+          stockQuantity: 8,
+          soldQuantity: 0,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+      ],
+      likesCount: 14,
+      followersCount: 6,
+      followerUserIds: [],
+      isLiveNow: false,
+      liveStartedAt: null,
+      liveTitle: 'Vente en direct Stand TBL-9121',
+    });
+    changed = true;
+  }
+
   return changed;
 }
 
@@ -1241,7 +1753,7 @@ function createInitialState(): DatabaseState {
     blockedPhones: [],
     blockedAttempts: [],
     paymentNumbers: structuredClone(INITIAL_SUBSCRIPTION_CONFIG.paymentNumbers),
-    matriculeCounters: { CL: 0, EX: 0, VD: 0, FO: 0, EN: 0, JB: 0, CV: 0, DEV: 0, FAC: 1, SOS: 0, TRC: 1, DEM: 0, CMD: 0, LOC: 0 },
+    matriculeCounters: { CL: 0, EX: 0, VD: 0, FO: 0, EN: 0, JB: 0, CV: 0, DEV: 0, FAC: 1, SOS: 0, TRC: 1, DEM: 0, CMD: 0, LOC: 0, TBL: 10, COCMD: 1, COFAC: 1 },
     users: buildInitialUsers(adminHash || ''),
     departments: structuredClone(INITIAL_DEPARTMENTS),
     providers: structuredClone(INITIAL_PROVIDERS),
@@ -1320,6 +1832,9 @@ function createInitialState(): DatabaseState {
       updatedAt: new Date().toISOString(),
     },
     patronSecurityAlerts: [],
+    cielOuvertSchedule: getDefaultCielOuvertSchedule(),
+    cielOuvertTables: [],
+    cielOuvertOrders: [],
   };
   syncMatriculesAndProvinces(state, true);
   return state;
@@ -1512,6 +2027,12 @@ function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
           }
         : initial.patronDelegatedAuth,
     patronSecurityAlerts: Array.isArray(parsed.patronSecurityAlerts) ? parsed.patronSecurityAlerts : [],
+    cielOuvertSchedule:
+      parsed.cielOuvertSchedule && typeof parsed.cielOuvertSchedule === 'object'
+        ? { ...initial.cielOuvertSchedule, ...parsed.cielOuvertSchedule }
+        : initial.cielOuvertSchedule,
+    cielOuvertTables: Array.isArray(parsed.cielOuvertTables) ? parsed.cielOuvertTables : [],
+    cielOuvertOrders: Array.isArray(parsed.cielOuvertOrders) ? parsed.cielOuvertOrders : [],
   };
 
   let reencryptedLegacy = false;

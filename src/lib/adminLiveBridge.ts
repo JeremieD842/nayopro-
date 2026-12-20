@@ -596,18 +596,38 @@ export interface CielOuvertSessionState {
   scheduledAt?: string;
   tablePrices: {
     table2h: number;
-    tableHalfDay: number;
-    table1Day: number;
+    table6h: number;
+    table10h: number;
+    table24h: number;
+    tableHalfDay?: number;
+    table1Day?: number;
   };
 }
 
 export function getCielOuvertSessionState(): CielOuvertSessionState {
-  const active = localStorage.getItem('nayopro_ciel_ouvert_active') === 'true';
+  const active = localStorage.getItem('nayopro_ciel_ouvert_active') !== 'false';
   const scheduledAt = localStorage.getItem('nayopro_ciel_ouvert_scheduled') || undefined;
-  let tablePrices = { table2h: 10, tableHalfDay: 15, table1Day: 25 };
+  let tablePrices: CielOuvertSessionState['tablePrices'] = {
+    table2h: 5,
+    table6h: 12,
+    table10h: 20,
+    table24h: 35,
+    tableHalfDay: 12,
+    table1Day: 35,
+  };
   try {
     const rawPrices = localStorage.getItem('nayopro_ciel_ouvert_prices');
-    if (rawPrices) tablePrices = JSON.parse(rawPrices);
+    if (rawPrices) {
+      const parsed = JSON.parse(rawPrices) as Partial<CielOuvertSessionState['tablePrices']>;
+      tablePrices = {
+        table2h: parsed.table2h ?? 5,
+        table6h: parsed.table6h ?? parsed.tableHalfDay ?? 12,
+        table10h: parsed.table10h ?? 20,
+        table24h: parsed.table24h ?? parsed.table1Day ?? 35,
+        tableHalfDay: parsed.table6h ?? parsed.tableHalfDay ?? 12,
+        table1Day: parsed.table24h ?? parsed.table1Day ?? 35,
+      };
+    }
   } catch {
     // fallback
   }
@@ -634,8 +654,11 @@ export interface GlobalAdminControls {
   priceVendeurCdf: number;
   priceFournisseurCdf: number;
   priceEntrepriseCdf: number;
-  // Ciel Ouvert USD
+  // Ciel Ouvert USD (4 formules: 2h, 6h, 10h, 24h)
   cielOuvertPrice2hUsd: number;
+  cielOuvertPrice6hUsd: number;
+  cielOuvertPrice10hUsd: number;
+  cielOuvertPrice24hUsd: number;
   cielOuvertPriceHalfDayUsd: number;
   cielOuvertPrice1DayUsd: number;
   // Rates & Commission
@@ -653,11 +676,14 @@ export const DEFAULT_ADMIN_CONTROLS: GlobalAdminControls = {
   priceVendeurCdf: 10000,
   priceFournisseurCdf: 15000,
   priceEntrepriseCdf: 25000,
-  cielOuvertPrice2hUsd: 10,
-  cielOuvertPriceHalfDayUsd: 15,
-  cielOuvertPrice1DayUsd: 25,
-  tauxUSD: 2300,
-  tauxEUR: 2650,
+  cielOuvertPrice2hUsd: 5,
+  cielOuvertPrice6hUsd: 12,
+  cielOuvertPrice10hUsd: 20,
+  cielOuvertPrice24hUsd: 35,
+  cielOuvertPriceHalfDayUsd: 12,
+  cielOuvertPrice1DayUsd: 35,
+  tauxUSD: 2850,
+  tauxEUR: 3050,
   commissionPercent: 20,
   reminderNoticeTemplate:
     'Rappel NAYO PRO : Vous avez une commission de 20% à régler sous 24h pour éviter le blocage de votre boutique.',
@@ -674,6 +700,10 @@ export function getGlobalAdminControls(): GlobalAdminControls {
       return {
         ...DEFAULT_ADMIN_CONTROLS,
         ...parsed,
+        cielOuvertPrice2hUsd: parsed.cielOuvertPrice2hUsd ?? 5,
+        cielOuvertPrice6hUsd: parsed.cielOuvertPrice6hUsd ?? parsed.cielOuvertPriceHalfDayUsd ?? 12,
+        cielOuvertPrice10hUsd: parsed.cielOuvertPrice10hUsd ?? 20,
+        cielOuvertPrice24hUsd: parsed.cielOuvertPrice24hUsd ?? parsed.cielOuvertPrice1DayUsd ?? 35,
         commissionPercent: parsed.commissionPercent === 15 ? 20 : parsed.commissionPercent ?? 20,
         reminderNoticeTemplate: (parsed.reminderNoticeTemplate || DEFAULT_ADMIN_CONTROLS.reminderNoticeTemplate).replace(/15%/g, '20%'),
       };
@@ -699,8 +729,11 @@ export async function saveGlobalAdminControls(
   setCielOuvertSessionState({
     tablePrices: {
       table2h: next.cielOuvertPrice2hUsd,
-      tableHalfDay: next.cielOuvertPriceHalfDayUsd,
-      table1Day: next.cielOuvertPrice1DayUsd,
+      table6h: next.cielOuvertPrice6hUsd,
+      table10h: next.cielOuvertPrice10hUsd,
+      table24h: next.cielOuvertPrice24hUsd,
+      tableHalfDay: next.cielOuvertPrice6hUsd,
+      table1Day: next.cielOuvertPrice24hUsd,
     },
   });
 

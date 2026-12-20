@@ -2090,7 +2090,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                 />
                 <span className="leading-snug">
                   <strong>{t.acceptTermsLabel}.</strong>{' '}
-                  Le logo / la photo de profil est obligatoire selon votre type de compte. Seules les vraies photos prises avec un appareil photo sont acceptées. Les photos générées par IA sont interdites. Un compte sans logo / sans photo peut être suspendu.{' '}
+                  Logo / photo réelle obligatoire (appareil photo, images IA interdites), pièce ou référence carte d&apos;électeur requise pour Vendeur / Ciel Ouvert (Réserver une table = Devenir Vendeur). Un compte sans photo conforme peut être suspendu.{' '}
                   {onOpenConditions && (
                     <button
                       type="button"
@@ -3571,7 +3571,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                     />
                     <span className="leading-snug">
                       <strong>{t.acceptTermsLabel}.</strong>{' '}
-                      Le logo / la photo de profil est obligatoire selon votre type de compte. Seules les vraies photos prises avec un appareil photo sont acceptées. Les photos générées par IA sont interdites. Un compte sans logo / sans photo peut être suspendu.{' '}
+                      Photo réelle prise avec appareil photo (IA interdite), référence carte d&apos;électeur / KYC pour vendeurs et ADEM Ciel Ouvert (Réserver une table = Devenir Vendeur). Un compte non conforme peut être suspendu.{' '}
                       {onOpenConditions && (
                         <button
                           type="button"

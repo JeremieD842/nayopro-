@@ -5664,6 +5664,10 @@ export async function syncTestAccountInFirestoreOnline(params: {
   phone?: string;
   newCode?: string;
   unblock?: boolean;
+  role?: string;
+  status?: string;
+  tableNumber?: string;
+  formulaId?: string;
   allowInteractiveAuth?: boolean;
 }): Promise<{
   synced: boolean;
@@ -5809,8 +5813,19 @@ export async function syncTestAccountInFirestoreOnline(params: {
       patch.codeSecret = cleanCode;
     }
     if (params.unblock) {
-      patch.status = 'EN ATTENTE';
+      patch.status = params.status || 'ACTIF';
       patch.suspended = false;
+    } else if (params.status) {
+      patch.status = params.status;
+    }
+    if (params.role) {
+      patch.role = params.role;
+    }
+    if (params.tableNumber) {
+      patch.tableNumber = params.tableNumber;
+    }
+    if (params.formulaId) {
+      patch.formulaId = params.formulaId;
     }
 
     const userDocRef = doc(firestoreDb, 'users', targetDocId);

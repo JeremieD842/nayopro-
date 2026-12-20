@@ -1653,5 +1653,161 @@ export interface EmployeeSessionProfile {
   loginAt: string;
 }
 
+export type CielOuvertFormulaId = '2H' | '6H' | '10H' | '24H';
+
+export interface CielOuvertFormulaConfig {
+  id: CielOuvertFormulaId;
+  label: string;
+  shortLabel: string;
+  subtitle: string;
+  maxPhotos: number;
+  maxVideos: number;
+  maxLiveMinutes: number;
+  priceUsd: number;
+  priceCdf: number;
+  isMultiDayCapable: boolean;
+}
+
+export interface CielOuvertScheduleConfig {
+  enabled: boolean;
+  mode: 'OUVERT' | 'PROGRAMME' | 'FERME';
+  dailyStartTime: string; // HH:MM (Kinshasa UTC+1)
+  dailyEndTime: string;   // HH:MM (Kinshasa UTC+1, '00:00' = fin de journée 24:00)
+  startDateIso: string;   // YYYY-MM-DD
+  durationDays: number;   // 1, 2, 3...
+  title: string;
+  subtitle?: string;
+  formulaPricesUsd: Record<CielOuvertFormulaId, number>;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
+export interface CielOuvertMarketWindow {
+  isOpen: boolean;
+  status: 'OUVERT' | 'PROGRAMME_EN_COURS' | 'PROGRAMME_ATTENTE' | 'FERME';
+  reason: string;
+  kinshasaNowLabel: string;
+  kinshasaDateIso: string;
+  dailyStartTime: string;
+  dailyEndTime: string;
+  durationDays: number;
+  currentDayIndex: number;
+  remainingMinutesToday: number;
+  windowEndAtIso?: string;
+}
+
+export interface CielOuvertProduct {
+  id: string;
+  name: string;
+  priceCdf: number;
+  description?: string;
+  photoUrl?: string;
+  stockQuantity: number | null; // null = illimité / non suivi, number >= 0 = suivi automatique
+  soldQuantity: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CielOuvertVideoItem {
+  id: string;
+  title: string;
+  videoUrl: string;
+  createdAt: string;
+}
+
+export interface CielOuvertTableRecord {
+  id: string;
+  tableNumber: string;
+  userId: string;
+  providerId?: string;
+  sellerName: string;
+  sellerMatricule: string;
+  sellerPhone: string;
+  sellerEmail?: string;
+  sellerPhotoUrl: string;
+  voterCardRef: string;
+  province: string;
+  commune: string;
+  formulaId: CielOuvertFormulaId;
+  formulaLabel: string;
+  durationDays: number;
+  maxPhotos: number;
+  maxVideos: number;
+  maxLiveMinutes: number;
+  usedLiveMinutes: number;
+  pricePaidUsd: number;
+  pricePaidCdf: number;
+  isFreeFounderReservation?: boolean;
+  conditionsAccepted: boolean;
+  conditionsAcceptedAt: string;
+  status: 'ACTIF' | 'EXPIRE' | 'SUSPENDU';
+  assignedAt: string;
+  expiresAt: string;
+  photos: string[];
+  videos: CielOuvertVideoItem[];
+  products: CielOuvertProduct[];
+  likesCount: number;
+  followersCount: number;
+  followerUserIds: string[];
+  isLiveNow?: boolean;
+  liveStartedAt?: string | null;
+  liveTitle?: string;
+}
+
+export interface CielOuvertOrderRecord {
+  id: string;
+  orderNumber: string;
+  tableId: string;
+  tableNumber: string;
+  sellerUserId: string;
+  sellerName: string;
+  sellerMatricule?: string;
+  sellerPhone?: string;
+  productId: string;
+  productName: string;
+  quantity: number;
+  unitPriceCdf: number;
+  totalAmountCdf: number;
+  remainingAfterOrder: number | null;
+  buyerUserId?: string;
+  buyerName: string;
+  buyerPhone: string;
+  operator: string;
+  transactionRef: string;
+  paymentStatus: 'PAYÉ' | 'EN ATTENTE';
+  pickupCode: string; // e.g. NYP-482910
+  codeStatus: 'VALIDE' | 'UTILISÉ';
+  invoiceId: string;
+  invoiceNumber: string;
+  createdAt: string;
+  paidAt: string;
+  verifiedAt?: string;
+  verifiedByName?: string;
+}
+
+export interface CielOuvertLiveComment {
+  id: string;
+  userId?: string;
+  authorName: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface CielOuvertLiveSessionSummary {
+  tableId: string;
+  tableNumber: string;
+  sellerName: string;
+  sellerPhotoUrl: string;
+  formulaId: CielOuvertFormulaId;
+  title: string;
+  isLive: boolean;
+  viewerCount: number;
+  likesCount: number;
+  followersCount: number;
+  startedAt: string;
+  maxLiveMinutes: number;
+  remainingSeconds: number;
+}
+
 
 

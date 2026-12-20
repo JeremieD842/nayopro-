@@ -1,6 +1,6 @@
 {
   "adminCredentialHash": "a6ba78adbde1ea7c2c3c79667f86576b:89e9bf7301f7cd3ba73bf725784d02fe9cd5e33970b1485a3c81a44f7641f65a74ebf718a0e7a5dddcf6635d7afc1bbd2fbf8f39716983ddbb5ed0dc0d923db1",
-  "adminPinHash": "023d3ef3ddd13918c23c908fa22ea355:8d11e2482f1bf23ace88a0eaf7da5708487fd6db18035a0352b80d0a5aa20c4578e6e41e11479b63110a23ce29f8283891cd2cb750388ab9259b258121388e82",
+  "adminPinHash": "d6ceaeb77c07bd104409be1ce37f638e:dd8d60826aa89e6c078147309a2d47cb704763082f8d610ab18dde0cfa371f6c5d98c4d937e730955009a97d9d745caacb8a01281b9081228b8ae867055ffedc",
   "adminEmailOverride": null,
   "adminPhoneOverride": null,
   "adminIpSecurity": {},
@@ -49,9 +49,38 @@
     "TRC": 5,
     "DEM": 0,
     "CMD": 0,
-    "LOC": 0
+    "LOC": 0,
+    "TBL": 10,
+    "COCMD": 1,
+    "COFAC": 1
   },
   "users": [
+    {
+      "id": "JgR34kkwR8hRFHxzkC8K",
+      "role": "PRESTATAIRE",
+      "name": "Test Google",
+      "email": "test@nayopro.pro",
+      "phone": "+243820009121",
+      "whatsappVerified": true,
+      "hasSecretCode": true,
+      "conditionsAccepted": true,
+      "conditionsAcceptedAt": "2026-12-20T18:44:31.670Z",
+      "province": "Kinshasa",
+      "commune": "Gombe",
+      "currentProvince": "Kinshasa",
+      "currentCommune": "Gombe",
+      "avatarDataUrl": "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80",
+      "matricule": "NAYO-CL-9121UX7",
+      "suspended": false,
+      "lastActiveAt": "2026-12-20T18:48:17.267Z",
+      "createdAt": "2026-12-20T18:44:31.670Z",
+      "providerId": "prv-test-9121",
+      "passwordHash": "738f25173c4bcd3920f4b01b6113cb26:bc9eb8e30fc50fc5867b29c09a21ee48a301059e8647025168a6568e41c33f2eb5ee17827647591eea94ed96c12af48a2ddec768be5b418092f48e0e91c30ebc",
+      "secretCodeHash": "d0226f741635bf7792424b831213b596:e1c3a49b8f2a00ba840dae818ee362b877f608f6edb8893d025466b55ee52758107cc0c2cb835039ad31406e15c1fa3c63c610fc0b43240901ece404eec845c0",
+      "secretCodeEnc": "ea0a9bf87f0333dacdd92b66:1ba26d4bab128df03540fb7947014c55:00e89257",
+      "sessionVersion": 1,
+      "warned55At": null
+    },
     {
       "id": "usr-1797773949340-f21b",
       "role": "ENTREPRISE",
@@ -88,7 +117,7 @@
       "role": "ADMIN",
       "name": "Jérémie D.",
       "email": "dimbelejeremie50@gmail.com",
-      "phone": "+243 821 338 794",
+      "phone": "+243821338794",
       "province": "Kinshasa",
       "commune": "Gombe",
       "suspended": false,
@@ -509,6 +538,54 @@
     }
   ],
   "providers": [
+    {
+      "id": "prv-test-9121",
+      "userId": "JgR34kkwR8hRFHxzkC8K",
+      "accountType": "PRESTATAIRE",
+      "accountCategory": "VENDEUR",
+      "matricule": "NAYO-CL-9121UX7",
+      "name": "Test Google",
+      "profession": "Vendeur Marché Ciel Ouvert",
+      "departmentId": "dept-02",
+      "province": "Kinshasa",
+      "commune": "Gombe",
+      "currentProvince": "Kinshasa",
+      "currentCommune": "Gombe",
+      "zones": [
+        "Gombe",
+        "Lingwala",
+        "Kintambo"
+      ],
+      "canTravel": true,
+      "dispoNow": true,
+      "dispoMetier": "Vendeur Marché Ciel Ouvert",
+      "deliveryToday": true,
+      "priceCdf": 25000,
+      "priceLabel": "25 000 FC",
+      "description": "Stand officiel Test Google — Boutique Vendeur & Ciel Ouvert NAYOpro.",
+      "verified": true,
+      "idVerified": true,
+      "whatsappVerified": true,
+      "verificationTier": "VERIFIE",
+      "availability": "Disponible",
+      "rating": 4.9,
+      "reviewCount": 5,
+      "viewsCount": 12,
+      "requestsCount": 3,
+      "declaredRevenueCdf": 0,
+      "phone": "+243820009121",
+      "email": "test@nayopro.pro",
+      "photoUrl": "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80",
+      "avatarDataUrl": "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80",
+      "avatarKey": "vendeur",
+      "hasContact": true,
+      "realizations": [],
+      "subscriptionStatus": "ACTIF",
+      "subscriptionCategory": "C",
+      "subscriptionStartAt": "2026-12-20T18:44:31.670Z",
+      "subscriptionEndAt": "2027-12-20T18:44:31.670Z",
+      "createdAt": "2026-12-20T18:44:31.670Z"
+    },
     {
       "id": "comp-1797773949569-afd4",
       "userId": "usr-1797773949340-f21b",
@@ -2840,5 +2917,89 @@
     "updatedAt": "2026-12-19T10:57:33.484Z"
   },
   "patronSecurityAlerts": [],
+  "cielOuvertSchedule": {
+    "enabled": true,
+    "mode": "OUVERT",
+    "dailyStartTime": "08:00",
+    "dailyEndTime": "22:00",
+    "startDateIso": "2026-12-20",
+    "durationDays": 7,
+    "title": "Grand Marché Ciel Ouvert NAYOpro",
+    "subtitle": "Ventes en direct TikTok-Live, stock automatique & factures certifiées",
+    "formulaPricesUsd": {
+      "2H": 5,
+      "6H": 12,
+      "10H": 20,
+      "24H": 35
+    },
+    "updatedAt": "2026-12-20T18:44:31.439Z"
+  },
+  "cielOuvertTables": [
+    {
+      "id": "co-tbl-test-9121",
+      "tableNumber": "TBL-9121",
+      "userId": "JgR34kkwR8hRFHxzkC8K",
+      "providerId": "prv-test-9121",
+      "sellerName": "Test Google",
+      "sellerMatricule": "NAYO-CL-9121UX7",
+      "sellerPhone": "+243820009121",
+      "sellerEmail": "test@nayopro.pro",
+      "sellerPhotoUrl": "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80",
+      "voterCardRef": "CE-KIN-9121001",
+      "province": "Kinshasa",
+      "commune": "Gombe",
+      "formulaId": "10H",
+      "formulaLabel": "Formule 10 Heures (Grande journée)",
+      "durationDays": 1,
+      "maxPhotos": 25,
+      "maxVideos": 6,
+      "maxLiveMinutes": 600,
+      "usedLiveMinutes": 0.66,
+      "pricePaidUsd": 20,
+      "pricePaidCdf": 56000,
+      "conditionsAccepted": true,
+      "conditionsAcceptedAt": "2026-12-20T18:44:31.670Z",
+      "status": "ACTIF",
+      "assignedAt": "2026-12-20T18:44:31.670Z",
+      "expiresAt": "2027-12-20T18:44:31.670Z",
+      "photos": [
+        "https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=600&q=80"
+      ],
+      "videos": [],
+      "products": [
+        {
+          "id": "co-prod-test-1",
+          "name": "Lot Ciment & Accessoires Pro",
+          "priceCdf": 32000,
+          "description": "Stock vérifié avec suivi automatique de quantité.",
+          "photoUrl": "https://images.unsplash.com/photo-1581094288338-2314dddb7ece?auto=format&fit=crop&w=500&q=80",
+          "stockQuantity": 5,
+          "soldQuantity": 0,
+          "createdAt": "2026-12-20T18:44:31.670Z",
+          "updatedAt": "2026-12-20T18:44:31.670Z"
+        },
+        {
+          "id": "co-prod-test-2",
+          "name": "Kit Outillage Électricien BTP",
+          "priceCdf": 45000,
+          "description": "Disponible sur table TBL-9121 avec code & facture officielle.",
+          "photoUrl": "https://images.unsplash.com/photo-1530124566582-a618bc2615dc?auto=format&fit=crop&w=500&q=80",
+          "stockQuantity": 8,
+          "soldQuantity": 0,
+          "createdAt": "2026-12-20T18:44:31.670Z",
+          "updatedAt": "2026-12-20T18:44:31.670Z"
+        }
+      ],
+      "likesCount": 17,
+      "followersCount": 6,
+      "followerUserIds": [
+        "usr-viewer-e2e"
+      ],
+      "isLiveNow": false,
+      "liveStartedAt": null,
+      "liveTitle": "Live Verification 3000"
+    }
+  ],
+  "cielOuvertOrders": [],
   "revokedAdminJtis": []
 }

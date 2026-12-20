@@ -1013,10 +1013,13 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
   const handleToggleCielOuvert = (active: boolean) => {
     const next = setCielOuvertSessionState({ active });
     setCielOuvertState(next);
+    void api
+      .adminUpdateCielOuvertSchedule({ mode: active ? 'OUVERT' : 'FERME' })
+      .catch(() => {});
     setFeedbackMsg({
       text: active
-        ? 'MARCHÉ CIEL OUVERT - EN DIRECT ACTIVÉ ! Bande dorée et bouton OR activés sur tout le site.'
-        : 'Marché Ciel Ouvert fermé (Mode « Ciel Ouvert - Bientôt » en gris).',
+        ? 'MARCHÉ CIEL OUVERT - EN DIRECT ACTIVÉ ! Formules 2H / 6H / 10H / 24H disponibles sur tout le site.'
+        : 'Marché Ciel Ouvert fermé (les vendeurs gardent l’accès à Vérifier un code).',
     });
   };
 
@@ -2685,18 +2688,26 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                <p className="text-[11px] font-black text-slate-600 uppercase">Table 2 Heures</p>
+                <p className="text-[11px] font-black text-slate-600 uppercase">Formule 2H</p>
                 <p className="font-mono-num font-black text-xl text-[#071A3E]">{cielOuvertState.tablePrices.table2h} $</p>
+                <p className="text-[10px] text-slate-500 font-semibold mt-0.5">5 photos · 1 vidéo · 2h live</p>
               </div>
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                <p className="text-[11px] font-black text-slate-600 uppercase">Table Demi-Journée</p>
-                <p className="font-mono-num font-black text-xl text-[#071A3E]">{cielOuvertState.tablePrices.tableHalfDay} $</p>
+                <p className="text-[11px] font-black text-slate-600 uppercase">Formule 6H</p>
+                <p className="font-mono-num font-black text-xl text-[#071A3E]">{cielOuvertState.tablePrices.table6h} $</p>
+                <p className="text-[10px] text-slate-500 font-semibold mt-0.5">15 photos · 3 vidéos · 6h live</p>
               </div>
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                <p className="text-[11px] font-black text-slate-600 uppercase">Table 1 Jour</p>
-                <p className="font-mono-num font-black text-xl text-[#071A3E]">{cielOuvertState.tablePrices.table1Day} $</p>
+                <p className="text-[11px] font-black text-slate-600 uppercase">Formule 10H</p>
+                <p className="font-mono-num font-black text-xl text-[#071A3E]">{cielOuvertState.tablePrices.table10h} $</p>
+                <p className="text-[10px] text-slate-500 font-semibold mt-0.5">25 photos · 6 vidéos · 10h live</p>
+              </div>
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200">
+                <p className="text-[11px] font-black text-amber-900 uppercase">Formule 24H</p>
+                <p className="font-mono-num font-black text-xl text-[#071A3E]">{cielOuvertState.tablePrices.table24h} $</p>
+                <p className="text-[10px] text-amber-800 font-semibold mt-0.5">40 photos · 10 vidéos · Heures programmées × jours</p>
               </div>
             </div>
 
@@ -2867,11 +2878,11 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
 
               <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-4">
                 <h4 className="font-display font-extrabold text-sm text-[#071A3E] border-b pb-2">
-                  Tarifs Tables Ciel Ouvert ($) &amp; Taux de Change
+                  Tarifs 4 Formules Ciel Ouvert ($) &amp; Taux de Change
                 </h4>
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Table 2h ($)</label>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Formule 2H ($)</label>
                     <input
                       type="number"
                       value={controls.cielOuvertPrice2hUsd}
@@ -2880,20 +2891,41 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Table 1/2 Jour ($)</label>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Formule 6H ($)</label>
                     <input
                       type="number"
-                      value={controls.cielOuvertPriceHalfDayUsd}
-                      onChange={(e) => setControls({ ...controls, cielOuvertPriceHalfDayUsd: Number(e.target.value) })}
+                      value={controls.cielOuvertPrice6hUsd}
+                      onChange={(e) =>
+                        setControls({
+                          ...controls,
+                          cielOuvertPrice6hUsd: Number(e.target.value),
+                          cielOuvertPriceHalfDayUsd: Number(e.target.value),
+                        })
+                      }
                       className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono-num font-bold text-sm"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Table 1 Jour ($)</label>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Formule 10H ($)</label>
                     <input
                       type="number"
-                      value={controls.cielOuvertPrice1DayUsd}
-                      onChange={(e) => setControls({ ...controls, cielOuvertPrice1DayUsd: Number(e.target.value) })}
+                      value={controls.cielOuvertPrice10hUsd}
+                      onChange={(e) => setControls({ ...controls, cielOuvertPrice10hUsd: Number(e.target.value) })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono-num font-bold text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Formule 24H ($)</label>
+                    <input
+                      type="number"
+                      value={controls.cielOuvertPrice24hUsd}
+                      onChange={(e) =>
+                        setControls({
+                          ...controls,
+                          cielOuvertPrice24hUsd: Number(e.target.value),
+                          cielOuvertPrice1DayUsd: Number(e.target.value),
+                        })
+                      }
                       className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono-num font-bold text-sm"
                     />
                   </div>
@@ -4091,18 +4123,21 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                   onChange={(e) => {
                     const t = e.target.value as CielOuvertVendorRecord['tableType'];
                     const price =
-                      t === 'Table 2 Heures'
+                      t.includes('2')
                         ? cielOuvertState.tablePrices.table2h
-                        : t === 'Table Demi-journée'
-                          ? cielOuvertState.tablePrices.tableHalfDay
-                          : cielOuvertState.tablePrices.table1Day;
+                        : t.includes('6') || t.includes('Demi')
+                          ? cielOuvertState.tablePrices.table6h
+                          : t.includes('10')
+                            ? cielOuvertState.tablePrices.table10h
+                            : cielOuvertState.tablePrices.table24h;
                     setEditorTarget({ ...editorTarget, data: { ...editorTarget.data, tableType: t, tablePriceUsd: price } });
                   }}
                   className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-bold"
                 >
-                  <option value="Table 2 Heures">Table 2 Heures</option>
-                  <option value="Table Demi-journée">Table Demi-journée</option>
-                  <option value="Table 1 Jour">Table 1 Jour</option>
+                  <option value="Formule 2H">Formule 2H</option>
+                  <option value="Formule 6H">Formule 6H</option>
+                  <option value="Formule 10H">Formule 10H</option>
+                  <option value="Formule 24H">Formule 24H</option>
                 </select>
                 <input
                   type="number"

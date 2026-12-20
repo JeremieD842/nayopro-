@@ -133,13 +133,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [showPwaInfo, setShowPwaInfo] = useState(false);
   const [expertFilter, setExpertFilter] = useState<'all' | 'dispo' | 'proche' | 'pascher'>('all');
   const [cielOuvertActive, setCielOuvertActive] = useState<boolean>(() => {
-    return typeof localStorage !== 'undefined' && localStorage.getItem('nayopro_ciel_ouvert_active') === 'true';
+    return typeof localStorage === 'undefined' || localStorage.getItem('nayopro_ciel_ouvert_active') !== 'false';
   });
+  const [cielOuvertLiveCount, setCielOuvertLiveCount] = useState(0);
+  const [cielOuvertHoursLabel, setCielOuvertHoursLabel] = useState<string>('08:00 - 20:00 (Kinshasa)');
 
   useEffect(() => {
     const handleUpdate = () => {
-      setCielOuvertActive(localStorage.getItem('nayopro_ciel_ouvert_active') === 'true');
+      setCielOuvertActive(localStorage.getItem('nayopro_ciel_ouvert_active') !== 'false');
     };
+    api
+      .getCielOuvertState()
+      .then((res) => {
+        setCielOuvertActive(res.marketWindow.isOpen || res.schedule.mode !== 'FERME');
+        setCielOuvertLiveCount(res.liveSessions?.length || 0);
+        setCielOuvertHoursLabel(`${res.schedule.dailyStartTime} - ${res.schedule.dailyEndTime} (Kinshasa)`);
+      })
+      .catch(() => {});
     window.addEventListener('nayopro_ciel_ouvert_updated', handleUpdate);
     window.addEventListener('storage', handleUpdate);
     return () => {
@@ -591,13 +601,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </button>
       </section>
 
-      {/* BANDE DORÉE CIEL OUVERT : VISIBLE UNIQUEMENT QUAND L'ADMIN L'ACTIVE */}
+      {/* BANDE DORÉE CIEL OUVERT : MARCHÉ EN DIRECT + FORMULES + LIVES */}
       {cielOuvertActive && (
         <section className="space-y-2">
           <button
             type="button"
             onClick={() => onNavigateBlock('ciel-ouvert', 'ciel-ouvert')}
-            className="w-full p-4 rounded-2xl text-left transition-all shadow-md flex items-center justify-between gap-3 bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 text-[#071A3E] ring-2 ring-amber-300 animate-pulse"
+            className="w-full p-4 rounded-2xl text-left transition-all shadow-md flex items-center justify-between gap-3 bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 text-[#071A3E] ring-2 ring-amber-300"
           >
             <div className="flex items-center gap-3">
               <div className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0 shadow-xs bg-[#071A3E] text-[#FFC107]">
@@ -605,15 +615,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
               <div>
                 <p className="font-display font-black text-sm sm:text-base tracking-tight text-[#071A3E]">
-                  MARCHÉ CIEL OUVERT - EN DIRECT
+                  MARCHÉ CIEL OUVERT - EN DIRECT{cielOuvertLiveCount > 0 ? ` · ${cielOuvertLiveCount} LIVE(S)` : ''}
                 </p>
                 <p className="text-[11px] font-semibold opacity-90 mt-0.5">
-                  Vendeurs en direct 26 Provinces · 0% Commission · Accéder maintenant →
+                  Formules 2H / 6H / 10H / 24H · {cielOuvertHoursLabel} · 0% Commission →
                 </p>
               </div>
             </div>
             <span className="px-3 py-1.5 rounded-xl text-xs font-black shrink-0 shadow-xs bg-[#071A3E] text-[#FFC107]">
-              EN DIRECT →
+              ENTRER →
             </span>
           </button>
         </section>

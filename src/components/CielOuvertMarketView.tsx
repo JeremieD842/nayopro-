@@ -1,36 +1,55 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  BadgeCheck,
   Calendar,
   Camera,
   CheckCircle2,
   Clock,
+  Crown,
+  FileText,
+  Flame,
   Heart,
-  MapPin,
-  MessageCircle,
-  MessageSquareText,
-  Mic,
-  Phone,
+  KeyRound,
+  PackageCheck,
   Plus,
+  Printer,
   Radio,
   Search,
-  Send,
+  ShieldCheck,
+  ShoppingBag,
+  Sparkles,
+  Store,
+  Trash2,
+  Upload,
+  UserPlus,
   Video,
   X,
 } from 'lucide-react';
-import { getCielOuvertSessionState, setCielOuvertSessionState, upsertAdminOrder } from '../lib/adminLiveBridge.ts';
-import { buildWhatsAppLink, normalizeWhatsAppDigits } from '../lib/api.ts';
-import { FOLLOW_UPDATED_EVENT, isFollowingId, toggleFollowId } from '../lib/captureValidation.ts';
-import { formatWhatsappDisplay } from '../lib/cardFormat.ts';
-import { useCurrency } from '../lib/currency.tsx';
-import { tx, useLanguage } from '../lib/i18n.tsx';
+import { api, uploadMediaToCloudinary } from '../lib/api.ts';
+import { AI_PHOTO_REJECT_MESSAGE, verifyRealProfilePhotoFile } from '../lib/documentAuthenticity.ts';
+import { isFounderAdminEmail } from '../lib/firebase.ts';
+import { useLanguage } from '../lib/i18n.tsx';
 import type { SubscriptionPlanId } from '../lib/subscriptionSystem.ts';
-import type { UserAccount } from '../types.ts';
-import { SubscriptionStatusWidget } from './SubscriptionStatusWidget.tsx';
+import type {
+  CielOuvertFormulaConfig,
+  CielOuvertFormulaId,
+  CielOuvertLiveSessionSummary,
+  CielOuvertMarketWindow,
+  CielOuvertOrderRecord,
+  CielOuvertProduct,
+  CielOuvertScheduleConfig,
+  CielOuvertTableRecord,
+  ExpertProfile,
+  InvoiceRecord,
+  UserAccount,
+} from '../types.ts';
+import { CielOuvertLiveModal } from './CielOuvertLiveModal.tsx';
 
 export interface CielOuvertVendor {
   id: string;
   name: string;
-  tableType: 'Table 2 Heures' | 'Table Demi-journée' | 'Table 1 Jour';
+  tableType: string;
   tablePriceUsd: number;
   tradeKind?: 'ACHETER' | 'LOUER';
   products: Array<{
@@ -52,976 +71,1773 @@ interface CielOuvertMarketViewProps {
   onRequireAuth: () => void;
   onStartConversation?: (vendor: CielOuvertVendor) => void;
   onOpenSubscription?: (planId?: SubscriptionPlanId) => void;
+  onSellerUpgraded?: (user: UserAccount, provider?: ExpertProfile | null) => void;
 }
 
-const INITIAL_CIEL_OUVERT_VENDORS: CielOuvertVendor[] = [
-  {
-    id: 'co-v1',
-    name: 'Boutique Maman Ngwasuma',
-    tableType: 'Table 1 Jour',
-    tablePriceUsd: 25,
-    tradeKind: 'ACHETER',
-    commune: 'Gombe · Kinshasa',
-    whatsapp: '+243 821 338 794',
-    status: 'ACTIF',
-    liveVideoUrl: 'https://images.unsplash.com/photo-1556742049-0a67d5e86d26?auto=format&fit=crop&w=700&q=80',
-    products: [
-      {
-        id: 'co-p1',
-        name: 'Robe Wax Royale Originale',
-        priceUsd: 35,
-        description: 'Tissu 100% coton, tailles S à XXL, fait main à Kinshasa',
-        photoUrl: 'https://images.unsplash.com/photo-1583391733956-3750e0ff4e8b?auto=format&fit=crop&w=600&q=80',
-      },
-      {
-        id: 'co-p2',
-        name: 'Sacs à main en Cuir Véritable',
-        priceUsd: 45,
-        description: 'Artisanat local de qualité supérieure, résistant',
-        photoUrl: 'https://images.unsplash.com/photo-1584917865442-de89df76afd3?auto=format&fit=crop&w=600&q=80',
-      },
-    ],
-  },
-  {
-    id: 'co-v2',
-    name: 'Tech & Électronique Ciel Ouvert',
-    tableType: 'Table Demi-journée',
-    tablePriceUsd: 15,
-    tradeKind: 'ACHETER',
-    commune: 'Limete · Kinshasa',
-    whatsapp: '+243 821 338 794',
-    status: 'ACTIF',
-    liveVideoUrl: 'https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&fit=crop&w=700&q=80',
-    products: [
-      {
-        id: 'co-p3',
-        name: 'Écouteurs Bluetooth Pro Max',
-        priceUsd: 20,
-        description: 'Son HD, autonomie 24h, réduction de bruit',
-        photoUrl: 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?auto=format&fit=crop&w=600&q=80',
-      },
-    ],
-  },
-  {
-    id: 'co-v3',
-    name: 'Sono, Chaises & Tentes Live Express',
-    tableType: 'Table 2 Heures',
-    tablePriceUsd: 5,
-    tradeKind: 'LOUER',
-    commune: 'Bandalungwa · Kinshasa',
-    whatsapp: '+243 821 338 794',
-    status: 'ACTIF',
-    liveVideoUrl: 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?auto=format&fit=crop&w=700&q=80',
-    products: [
-      {
-        id: 'co-p4',
-        name: 'Pack Sono + 50 Chaises Événement',
-        priceUsd: 60,
-        description: 'Location à la journée avec technicien son sur place',
-        photoUrl: 'https://images.unsplash.com/photo-1505236858219-8359eb29e329?auto=format&fit=crop&w=600&q=80',
-      },
-    ],
-  },
-];
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('Lecture fichier impossible.'));
+    };
+    reader.onerror = () => reject(new Error('Erreur lecture fichier.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function formatRemainingTableTime(expiresAt: string): string {
+  const diffMs = Date.parse(expiresAt) - Date.now();
+  if (!Number.isFinite(diffMs) || diffMs <= 0) return 'Expiré';
+  const totalMin = Math.floor(diffMs / 60000);
+  const days = Math.floor(totalMin / 1440);
+  const hours = Math.floor((totalMin % 1440) / 60);
+  const mins = totalMin % 60;
+  if (days > 0) return `${days}j ${hours}h`;
+  if (hours > 0) return `${hours}h ${String(mins).padStart(2, '0')}m`;
+  return `${mins} min`;
+}
 
 export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
   currentUser,
-  isAdmin = false,
+  isAdmin: isAdminProp = false,
   onRequireAuth,
-  onStartConversation,
-  onOpenSubscription,
+  onSellerUpgraded,
 }) => {
-  const { lang } = useLanguage();
-  const { formatPrimary } = useCurrency();
+  useLanguage();
+  const isBoss = Boolean(
+    isAdminProp || currentUser?.role === 'ADMIN' || isFounderAdminEmail(currentUser?.email)
+  );
 
-  const [cielOuvertActive, setCielOuvertActive] = useState<boolean>(() => {
-    return getCielOuvertSessionState().active;
-  });
-
-  const [vendors, setVendors] = useState<CielOuvertVendor[]>(() => {
-    const saved = localStorage.getItem('nayopro_ciel_ouvert_vendors');
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      } catch {
-        // fallback
-      }
-    }
-    return INITIAL_CIEL_OUVERT_VENDORS;
-  });
+  const [loading, setLoading] = useState(true);
+  const [schedule, setSchedule] = useState<CielOuvertScheduleConfig | null>(null);
+  const [marketWindow, setMarketWindow] = useState<CielOuvertMarketWindow | null>(null);
+  const [formulas, setFormulas] = useState<CielOuvertFormulaConfig[]>([]);
+  const [tables, setTables] = useState<CielOuvertTableRecord[]>([]);
+  const [myTables, setMyTables] = useState<CielOuvertTableRecord[]>([]);
+  const [liveSessions, setLiveSessions] = useState<CielOuvertLiveSessionSummary[]>([]);
+  const [myOrders, setMyOrders] = useState<CielOuvertOrderRecord[]>([]);
+  const [sellerOrders, setSellerOrders] = useState<CielOuvertOrderRecord[]>([]);
+  const [usdToCdf, setUsdToCdf] = useState(2850);
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [voiceListening, setVoiceListening] = useState(false);
-  const [searchPhotoName, setSearchPhotoName] = useState('');
-  const [searchPhotoPreview, setSearchPhotoPreview] = useState('');
-  const searchPhotoRef = useRef<HTMLInputElement | null>(null);
-  const [nowTick, setNowTick] = useState(() => Date.now());
-  const [tradeMode, setTradeMode] = useState<'TOUS' | 'ACHETER' | 'LOUER'>('TOUS');
-  const [statusBanner, setStatusBanner] = useState<string | null>(null);
-  const [, setFollowTick] = useState(0);
+  const [bannerMsg, setBannerMsg] = useState<string | null>(null);
+  const [bannerErr, setBannerErr] = useState<string | null>(null);
+  const [quotaAlertMsg, setQuotaAlertMsg] = useState<string | null>(null);
 
-  // Inscription table vendeur
-  const [showRegisterModal, setShowRegisterModal] = useState(false);
-  const [selectedTableType, setSelectedTableType] = useState<'Table 2 Heures' | 'Table Demi-journée' | 'Table 1 Jour'>('Table 1 Jour');
-  const [regStoreName, setRegStoreName] = useState('');
-  const [regWhatsapp, setRegWhatsapp] = useState(currentUser?.phone || '');
-  const [regCommune, setRegCommune] = useState(currentUser?.commune || 'Gombe');
-  const [regIdentityDoc, setRegIdentityDoc] = useState('');
-  const [regSuccessMsg, setRegSuccessMsg] = useState<string | null>(null);
-  const [regError, setRegError] = useState<string | null>(null);
-
-  // Modal Réserver / Devis / Discuter
-  const [bookingVendor, setBookingVendor] = useState<{
-    vendor: CielOuvertVendor;
-    mode: 'RESERVER' | 'DEVIS';
+  // Live modal
+  const [liveModalState, setLiveModalState] = useState<{
+    mode: 'BROADCASTER' | 'VIEWER';
+    table: CielOuvertTableRecord;
   } | null>(null);
-  const [bookingProduct, setBookingProduct] = useState('');
-  const [bookingQty, setBookingQty] = useState(1);
-  const [bookingNote, setBookingNote] = useState('');
-  const [bookingPhone, setBookingPhone] = useState(currentUser?.phone || '');
-  const [bookingDone, setBookingDone] = useState<string | null>(null);
+
+  // Réserver une Table (= Devenir Vendeur)
+  const [showReserveModal, setShowReserveModal] = useState(false);
+  const [resFormulaId, setResFormulaId] = useState<CielOuvertFormulaId>('6H');
+  const [resDurationDays, setResDurationDays] = useState(1);
+  const [resName, setResName] = useState(currentUser?.name || '');
+  const [resPhone, setResPhone] = useState(currentUser?.phone || '');
+  const [resProvince, setResProvince] = useState(currentUser?.province || 'Kinshasa');
+  const [resCommune, setResCommune] = useState(currentUser?.commune || 'Gombe');
+  const [resVoterRef, setResVoterRef] = useState('');
+  const [resPhotoUrl, setResPhotoUrl] = useState(currentUser?.avatarDataUrl || '');
+  const [resPhotoName, setResPhotoName] = useState('');
+  const [resOperator, setResOperator] = useState('M-Pesa');
+  const [resTxRef, setResTxRef] = useState('');
+  const [resConditionsAccepted, setResConditionsAccepted] = useState(false);
+  const [resBusy, setResBusy] = useState(false);
+  const [resError, setResError] = useState<string | null>(null);
+  const resCameraInputRef = useRef<HTMLInputElement | null>(null);
+  const resGalleryInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Seller Dashboard (gestion table, produits, vidéos, vérification code)
+  const [activeSellerTab, setActiveSellerTab] = useState<'STAND' | 'ORDERS' | 'VERIFY'>('STAND');
+  const [prodName, setProdName] = useState('');
+  const [prodPriceCdf, setProdPriceCdf] = useState('');
+  const [prodQty, setProdQty] = useState('');
+  const [prodDesc, setProdDesc] = useState('');
+  const [prodPhotoUrl, setProdPhotoUrl] = useState('');
+  const [prodBusy, setProdBusy] = useState(false);
+  const prodPhotoInputRef = useRef<HTMLInputElement | null>(null);
+  const extraPhotoInputRef = useRef<HTMLInputElement | null>(null);
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
+  const [videoTitle, setVideoTitle] = useState('');
+  const [videoUrlInput, setVideoUrlInput] = useState('');
+
+  // Vérifier un code (accessible même marché fermé !)
+  const [verifyCodeInput, setVerifyCodeInput] = useState('');
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [verifyResult, setVerifyResult] = useState<{
+    valid: boolean;
+    alreadyUsed?: boolean;
+    message: string;
+    order?: CielOuvertOrderRecord;
+  } | null>(null);
+
+  // Profil Vendeur Facile & Commande/Paiement Client
+  const [viewingTable, setViewingTable] = useState<CielOuvertTableRecord | null>(null);
+  const [checkoutProduct, setCheckoutProduct] = useState<CielOuvertProduct | null>(null);
+  const [checkoutQty, setCheckoutQty] = useState(1);
+  const [checkoutBuyerName, setCheckoutBuyerName] = useState(currentUser?.name || '');
+  const [checkoutBuyerPhone, setCheckoutBuyerPhone] = useState(currentUser?.phone || '');
+  const [checkoutOperator, setCheckoutOperator] = useState('M-Pesa');
+  const [checkoutRef, setCheckoutRef] = useState('');
+  const [checkoutBusy, setCheckoutBusy] = useState(false);
+  const [checkoutErr, setCheckoutErr] = useState<string | null>(null);
+  const [paidOrderReceipt, setPaidOrderReceipt] = useState<{
+    order: CielOuvertOrderRecord;
+    invoice: InvoiceRecord;
+    stockSummary: string;
+  } | null>(null);
+
+  // Boss Admin controls inside Ciel Ouvert
+  const [showBossPanel, setShowBossPanel] = useState(false);
+  const [schedMode, setSchedMode] = useState<'OUVERT' | 'PROGRAMME' | 'FERME'>('OUVERT');
+  const [schedStart, setSchedStart] = useState('08:00');
+  const [schedEnd, setSchedEnd] = useState('22:00');
+  const [schedDate, setSchedDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [schedDays, setSchedDays] = useState(1);
+  const [bossBusy, setBossBusy] = useState(false);
+  const [assignIdent, setAssignIdent] = useState('NAYO-CL-9121UX7');
+  const [assignFormula, setAssignFormula] = useState<CielOuvertFormulaId>('10H');
+  const [assignRole, setAssignRole] = useState<'VENDEUR' | 'CLIENT'>('VENDEUR');
+
+  const loadState = useCallback(async () => {
+    try {
+      const data = await api.getCielOuvertState();
+      setSchedule(data.schedule);
+      setMarketWindow(data.marketWindow);
+      setFormulas(data.formulas);
+      setTables(data.tables);
+      setMyTables(data.myTables);
+      setLiveSessions(data.liveSessions);
+      setMyOrders(data.myOrders);
+      setSellerOrders(data.sellerOrders);
+      setUsdToCdf(data.usdToCdf || 2850);
+      if (data.schedule) {
+        setSchedMode(data.schedule.mode);
+        setSchedStart(data.schedule.dailyStartTime);
+        setSchedEnd(data.schedule.dailyEndTime);
+        setSchedDate(data.schedule.startDateIso);
+        setSchedDays(data.schedule.durationDays);
+      }
+    } catch {
+      // ignore transient network error
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    const onLiveChange = () => {
-      setCielOuvertActive(getCielOuvertSessionState().active);
-    };
-    const onVendorsChange = () => {
-      const saved = localStorage.getItem('nayopro_ciel_ouvert_vendors');
-      if (saved) {
+    void loadState();
+    const poll = window.setInterval(() => {
+      void loadState();
+    }, 15000);
+    return () => window.clearInterval(poll);
+  }, [loadState]);
+
+  // WebSocket lobby subscription for instant live updates
+  useEffect(() => {
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    let ws: WebSocket | null = null;
+    try {
+      ws = new WebSocket(`${protocol}//${window.location.host}/ws/live`);
+      ws.onopen = () => {
+        ws?.send(JSON.stringify({ type: 'live:subscribe-lobby' }));
+      };
+      ws.onmessage = (ev) => {
         try {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed)) setVendors(parsed);
+          const parsed = JSON.parse(String(ev.data || '{}')) as {
+            type?: string;
+            liveSessions?: CielOuvertLiveSessionSummary[];
+          };
+          if (parsed.type === 'live:lobby' && Array.isArray(parsed.liveSessions)) {
+            setLiveSessions(parsed.liveSessions);
+          }
         } catch {
           // ignore
         }
-      }
-    };
-    const onFollowChange = () => setFollowTick((t) => t + 1);
-    window.addEventListener('nayopro_ciel_ouvert_updated', onLiveChange);
-    window.addEventListener('nayopro_ciel_ouvert_vendors_updated', onVendorsChange);
-    window.addEventListener('storage', onLiveChange);
-    window.addEventListener(FOLLOW_UPDATED_EVENT, onFollowChange);
-    const clockTimer = window.setInterval(() => setNowTick(Date.now()), 1000);
+      };
+    } catch {
+      // fallback polling handles state
+    }
     return () => {
-      window.clearInterval(clockTimer);
-      window.removeEventListener('nayopro_ciel_ouvert_updated', onLiveChange);
-      window.removeEventListener('nayopro_ciel_ouvert_vendors_updated', onVendorsChange);
-      window.removeEventListener('storage', onLiveChange);
-      window.removeEventListener(FOLLOW_UPDATED_EVENT, onFollowChange);
+      ws?.close();
     };
   }, []);
 
-  const handleVoiceSearch = () => {
-    const win = window as unknown as {
-      SpeechRecognition?: new () => { lang: string; interimResults: boolean; onresult: (ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onerror: () => void; onend: () => void; start: () => void };
-      webkitSpeechRecognition?: new () => { lang: string; interimResults: boolean; onresult: (ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onerror: () => void; onend: () => void; start: () => void };
-    };
-    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!SpeechRec) {
-      setStatusBanner('Recherche vocale non supportée sur ce navigateur — saisissez ou utilisez la photo.');
-      return;
-    }
-    try {
-      const rec = new SpeechRec();
-      rec.lang = 'fr-FR';
-      rec.interimResults = false;
-      setVoiceListening(true);
-      rec.onresult = (ev) => {
-        const transcript = ev.results?.[0]?.[0]?.transcript || '';
-        if (transcript.trim()) setSearchQuery(transcript.trim());
-      };
-      rec.onerror = () => setVoiceListening(false);
-      rec.onend = () => setVoiceListening(false);
-      rec.start();
-    } catch {
-      setVoiceListening(false);
-    }
-  };
+  const primarySellerTable = useMemo(() => {
+    if (!currentUser) return null;
+    return myTables.find((t) => t.userId === currentUser.id) || myTables[0] || null;
+  }, [myTables, currentUser]);
 
-  const handlePhotoSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setSearchPhotoName(file.name);
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') setSearchPhotoPreview(reader.result);
-    };
-    reader.readAsDataURL(file);
-    const stem = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim();
-    if (stem && !/^(img|dsc|photo|screenshot|capture|\d+)$/i.test(stem)) {
-      setSearchQuery(stem);
-    }
-    setStatusBanner(`Recherche par photo activée (${file.name}).`);
-  };
+  const liveMap = useMemo(() => {
+    const m = new Map<string, CielOuvertLiveSessionSummary>();
+    for (const s of liveSessions) m.set(s.tableId, s);
+    return m;
+  }, [liveSessions]);
 
-  const liveClockLabel = useMemo(() => {
-    const d = new Date(nowTick);
-    const dateStr = d.toLocaleDateString('fr-FR', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
-    const timeStr = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    const endOfSession = new Date(d);
-    endOfSession.setHours(18, 0, 0, 0);
-    const diffSec = Math.max(0, Math.floor((endOfSession.getTime() - d.getTime()) / 1000));
-    const hh = String(Math.floor(diffSec / 3600)).padStart(2, '0');
-    const mm = String(Math.floor((diffSec % 3600) / 60)).padStart(2, '0');
-    const ss = String(diffSec % 60).padStart(2, '0');
-    const countdown = diffSec > 0 ? `Fin dans ${hh}h ${mm}m ${ss}s` : 'Prolongation Live active';
-    return `${dateStr} · ${timeStr} · ${countdown}`;
-  }, [nowTick]);
-
-  const toggleAdminActivation = () => {
-    const nextState = !cielOuvertActive;
-    setCielOuvertSessionState({ active: nextState });
-    setCielOuvertActive(nextState);
-    setStatusBanner(
-      nextState
-        ? tx(
-            lang,
-            'Marché Ciel Ouvert activé ! Notification push envoyée à tous les utilisateurs et bannière dorée affichée en direct.',
-            'Zando Ciel Ouvert epeti! Notification etindami.',
-            'Open Sky Market activated! Push notification sent to all users.',
-            'Soko la Ciel Ouvert limewashwa!'
-          )
-        : tx(
-            lang,
-            'Marché Ciel Ouvert désactivé automatiquement.',
-            'Zando Ciel Ouvert ekangami.',
-            'Open Sky Market deactivated.',
-            'Soko la Ciel Ouvert limefungwa.'
-          )
-    );
-  };
-
-  const handleVendorRegistration = (e: React.FormEvent) => {
-    e.preventDefault();
-    setRegError(null);
-    if (!currentUser) {
-      onRequireAuth();
-      return;
-    }
-    if (!regStoreName.trim() || !regWhatsapp.trim() || !regIdentityDoc.trim()) {
-      setRegError(
-        tx(
-          lang,
-          'Veuillez remplir tous les champs KYC obligatoires (Nom, WhatsApp, Pièce d’identité).',
-          'Jaza maelezo yote.',
-          'Please fill in all mandatory KYC fields.',
-          'Tafadhali jaza sehemu zote za KYC.'
-        )
-      );
-      return;
-    }
-
-    const priceMap = {
-      'Table 2 Heures': 5,
-      'Table Demi-journée': 15,
-      'Table 1 Jour': 25,
-    };
-
-    const newVendor: CielOuvertVendor = {
-      id: `co-v-${Date.now()}`,
-      name: regStoreName.trim(),
-      tableType: selectedTableType,
-      tablePriceUsd: priceMap[selectedTableType],
-      tradeKind: tradeMode === 'LOUER' ? 'LOUER' : 'ACHETER',
-      commune: regCommune,
-      whatsapp: regWhatsapp.trim(),
-      status: isAdmin ? 'ACTIF' : 'EN ATTENTE',
-      liveVideoUrl: 'https://images.unsplash.com/photo-1556742049-0a67d5e86d26?auto=format&fit=crop&w=700&q=80',
-      products: [
-        {
-          id: `co-p-${Date.now()}`,
-          name: `${regStoreName.trim()} - Produit Vedette`,
-          priceUsd: 25,
-          description: 'Disponible en direct au Marché Ciel Ouvert NAYOPRO',
-          photoUrl: 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=600&q=80',
-        },
-      ],
-    };
-
-    const updated = [newVendor, ...vendors];
-    setVendors(updated);
-    localStorage.setItem('nayopro_ciel_ouvert_vendors', JSON.stringify(updated));
-
-    try {
-      const capturesRaw = localStorage.getItem('nayopro_payment_captures');
-      const captures = capturesRaw ? JSON.parse(capturesRaw) : [];
-      const newCap = {
-        id: `pay-cap-co-${Date.now()}`,
-        submittedAt: new Date().toISOString(),
-        payerName: regStoreName.trim(),
-        payerPhone: regWhatsapp.trim(),
-        beneficiaryName: 'NAYO PRO Marché Ciel Ouvert',
-        beneficiaryPhone: '+243 821 338 794',
-        targetType: 'TABLE_CIEL_OUVERT',
-        targetRef: selectedTableType,
-        amount: priceMap[selectedTableType],
-        currency: 'USD',
-        operator: 'Mobile Money',
-        transactionRef: `CO-${Date.now().toString().slice(-6)}`,
-        screenshotUrl: regIdentityDoc,
-        status: isAdmin ? 'VALIDE' : 'EN_ATTENTE',
-        verifiedAt: isAdmin ? new Date().toISOString() : undefined,
-      };
-      captures.unshift(newCap);
-      localStorage.setItem('nayopro_payment_captures', JSON.stringify(captures));
-      window.dispatchEvent(new CustomEvent('nayopro_captures_updated', { detail: captures }));
-    } catch {
-      // ignore
-    }
-
-    setRegSuccessMsg(
-      tx(
-        lang,
-        isAdmin
-          ? 'Table enregistrée et activée par l’Admin avec succès !'
-          : 'Demande de table enregistrée. Paiement Mobile Money transmis à l’Admin pour validation.',
-        'Table ezwami.',
-        'Table registered successfully.',
-        'Meza imesajiliwa mafanikio.'
-      )
-    );
-    setTimeout(() => {
-      setShowRegisterModal(false);
-      setRegSuccessMsg(null);
-      setRegStoreName('');
-      setRegIdentityDoc('');
-    }, 2200);
-  };
-
-  const handleConfirmBooking = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!bookingVendor) return;
-    if (!currentUser) {
-      setBookingVendor(null);
-      onRequireAuth();
-      return;
-    }
-    const { vendor, mode } = bookingVendor;
-    const itemName = bookingProduct || vendor.products[0]?.name || 'Table Live';
-    const matchedProd = vendor.products.find((p) => p.name === itemName) || vendor.products[0];
-    const unitUsd = matchedProd ? matchedProd.priceUsd : vendor.tablePriceUsd;
-    const totalUsd = Math.max(1, unitUsd * Math.max(1, bookingQty));
-    try {
-      upsertAdminOrder({
-        id: `ord-co-${Date.now()}`,
-        orderNumber: `CO-${mode === 'DEVIS' ? 'DEV' : 'RES'}-${Date.now().toString().slice(-5)}`,
-        clientName: currentUser.name,
-        clientPhone: bookingPhone || currentUser.phone || '+243 821 338 794',
-        vendorName: vendor.name,
-        vendorPhone: vendor.whatsapp,
-        itemName: `${mode === 'DEVIS' ? '[DEVIS CIEL OUVERT] ' : ''}${itemName}`,
-        quantity: Math.max(1, bookingQty),
-        amountUsd: totalUsd,
-        amountCdf: Math.round(totalUsd * 2300),
-        paymentMode: 'Ciel Ouvert (0%)',
-        status: 'EN ATTENTE',
-        createdAt: new Date().toISOString(),
-        note: bookingNote.trim() || `Table ${vendor.tableType} · ${vendor.commune}`,
-      });
-    } catch {
-      // ignore storage quota errors
-    }
-    setBookingDone(
-      mode === 'DEVIS'
-        ? `Demande de devis envoyée à ${vendor.name} (${itemName}). Réponse rapide sur votre WhatsApp ${bookingPhone || currentUser.phone}.`
-        : `Réservation confirmée chez ${vendor.name} (${bookingQty}× ${itemName}) — 0% Commission NAYO PRO.`
-    );
-    setTimeout(() => {
-      setStatusBanner(
-        mode === 'DEVIS'
-          ? `Devis envoyé à ${vendor.name} ✓`
-          : `Réservation confirmée chez ${vendor.name} ✓`
-      );
-      setBookingVendor(null);
-      setBookingDone(null);
-      setBookingNote('');
-    }, 1800);
-  };
-
-  const filteredVendors = useMemo(() => {
+  const filteredTables = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return vendors.filter((v) => {
-      if (tradeMode !== 'TOUS' && (v.tradeKind || 'ACHETER') !== tradeMode) {
-        return false;
+    if (!q) return tables;
+    return tables.filter(
+      (t) =>
+        t.sellerName.toLowerCase().includes(q) ||
+        t.tableNumber.toLowerCase().includes(q) ||
+        t.commune.toLowerCase().includes(q) ||
+        t.products.some((p) => p.name.toLowerCase().includes(q))
+    );
+  }, [tables, searchQuery]);
+
+  const handleValidateAndUploadPhoto = async (
+    file: File,
+    onUrl: (url: string, fileName: string) => void,
+    onErr: (msg: string) => void
+  ) => {
+    const check = await verifyRealProfilePhotoFile(file);
+    if (!check.allowed) {
+      onErr(check.message || AI_PHOTO_REJECT_MESSAGE);
+      return;
+    }
+    try {
+      const up = await uploadMediaToCloudinary(file, 'image').catch(() => null);
+      const finalUrl = up?.url || (await fileToDataUrl(file));
+      onUrl(finalUrl, file.name);
+    } catch (err) {
+      onErr(err instanceof Error ? err.message : 'Erreur chargement photo.');
+    }
+  };
+
+  const handleOpenReserveModal = () => {
+    if (!currentUser) {
+      onRequireAuth();
+      return;
+    }
+    setResName(currentUser.name || '');
+    setResPhone(currentUser.phone || '');
+    setResProvince(currentUser.province || 'Kinshasa');
+    setResCommune(currentUser.commune || 'Gombe');
+    setResPhotoUrl(currentUser.avatarDataUrl || '');
+    setResError(null);
+    setShowReserveModal(true);
+  };
+
+  const handleSubmitReserveTable = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setResError(null);
+    if (!resConditionsAccepted) {
+      setResError("Veuillez lire et cocher l'acceptation des Conditions NAYOpro avant de payer.");
+      return;
+    }
+    if (!resVoterRef.trim() || resVoterRef.trim().length < 4) {
+      setResError("La référence de votre carte d'électeur est obligatoire.");
+      return;
+    }
+    if (!resPhotoUrl) {
+      setResError('Prenez une vraie photo avec votre appareil photo (photo obligatoire).');
+      return;
+    }
+    if (!isBoss && resTxRef.trim().length < 3) {
+      setResError('Entrez la référence Mobile Money du paiement.');
+      return;
+    }
+
+    setResBusy(true);
+    try {
+      const res = await api.reserveCielOuvertTable({
+        sellerName: resName.trim(),
+        sellerPhone: resPhone.trim(),
+        province: resProvince.trim() || 'Kinshasa',
+        commune: resCommune.trim() || 'Gombe',
+        voterCardRef: resVoterRef.trim(),
+        sellerPhotoUrl: resPhotoUrl,
+        photoFileName: resPhotoName,
+        formulaId: resFormulaId,
+        durationDays: resFormulaId === '24H' ? resDurationDays : 1,
+        operator: isBoss ? 'COMPTE_MOTEUR_GRATUIT' : resOperator,
+        transactionRef: isBoss ? `BOSS-FREE-${Date.now()}` : resTxRef.trim(),
+        conditionsAccepted: true,
+      });
+      setShowReserveModal(false);
+      setBannerMsg(
+        `Table ${res.table.tableNumber} activée ! Vous êtes maintenant VENDEUR officiel (Formule ${res.table.formulaId}).`
+      );
+      onSellerUpgraded?.(res.user, res.provider);
+      await loadState();
+    } catch (err) {
+      setResError(err instanceof Error ? err.message : 'Erreur lors de la réservation.');
+    } finally {
+      setResBusy(false);
+    }
+  };
+
+  const handleAddProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!primarySellerTable) return;
+    setBannerErr(null);
+    setQuotaAlertMsg(null);
+    const priceNum = Number(prodPriceCdf);
+    if (!prodName.trim() || !Number.isFinite(priceNum) || priceNum <= 0) {
+      setBannerErr('Entrez le nom de la marchandise et son prix en CDF.');
+      return;
+    }
+    const qtyVal = prodQty.trim() === '' ? null : Math.max(0, Math.round(Number(prodQty)));
+    setProdBusy(true);
+    try {
+      await api.addCielOuvertProduct(primarySellerTable.id, {
+        name: prodName.trim(),
+        priceCdf: Math.round(priceNum),
+        stockQuantity: qtyVal,
+        description: prodDesc.trim(),
+        photoUrl: prodPhotoUrl || undefined,
+      });
+      setProdName('');
+      setProdPriceCdf('');
+      setProdQty('');
+      setProdDesc('');
+      setProdPhotoUrl('');
+      setBannerMsg('Marchandise ajoutée sur votre table.');
+      await loadState();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erreur ajout marchandise.';
+      if (msg.includes('Passe à 6h')) {
+        setQuotaAlertMsg(msg);
+      } else {
+        setBannerErr(msg);
       }
-      if (!q) return true;
-      const hay = `${v.name} ${v.commune} ${v.tableType} ${v.products.map((p) => p.name + ' ' + p.description).join(' ')}`.toLowerCase();
-      return hay.includes(q);
-    });
-  }, [vendors, searchQuery, tradeMode]);
+    } finally {
+      setProdBusy(false);
+    }
+  };
+
+  const handleAddExtraPhoto = async (file: File) => {
+    if (!primarySellerTable) return;
+    setBannerErr(null);
+    setQuotaAlertMsg(null);
+    await handleValidateAndUploadPhoto(
+      file,
+      async (url, fileName) => {
+        try {
+          await api.addCielOuvertMedia(primarySellerTable.id, { type: 'PHOTO', url, fileName });
+          setBannerMsg('Photo ajoutée à votre table.');
+          await loadState();
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Erreur photo.';
+          if (msg.includes('Passe à 6h')) setQuotaAlertMsg(msg);
+          else setBannerErr(msg);
+        }
+      },
+      (errMsg) => setBannerErr(errMsg)
+    );
+  };
+
+  const handleAddVideo = async (file?: File) => {
+    if (!primarySellerTable) return;
+    setBannerErr(null);
+    setQuotaAlertMsg(null);
+    try {
+      let url = videoUrlInput.trim();
+      if (file) {
+        const up = await uploadMediaToCloudinary(file, 'video').catch(() => null);
+        url = up?.url || (await fileToDataUrl(file));
+      }
+      if (!url) {
+        setBannerErr('Choisissez une vidéo ou collez un lien vidéo valide.');
+        return;
+      }
+      await api.addCielOuvertMedia(primarySellerTable.id, {
+        type: 'VIDEO',
+        url,
+        title: videoTitle.trim() || `Vidéo Stand ${primarySellerTable.tableNumber}`,
+      });
+      setVideoTitle('');
+      setVideoUrlInput('');
+      setBannerMsg('Vidéo ajoutée à votre table.');
+      await loadState();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erreur ajout vidéo.';
+      if (msg.includes('Passe à 6h')) setQuotaAlertMsg(msg);
+      else setBannerErr(msg);
+    }
+  };
+
+  const handleStartLiveClick = async (tbl: CielOuvertTableRecord) => {
+    setBannerErr(null);
+    setQuotaAlertMsg(null);
+    try {
+      const res = await api.startCielOuvertLive(tbl.id, tbl.liveTitle || `Live ${tbl.tableNumber}`);
+      setLiveModalState({ mode: 'BROADCASTER', table: res.table });
+      await loadState();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Impossible de démarrer le Live.';
+      if (msg.includes('Passe à 6h')) setQuotaAlertMsg(msg);
+      else setBannerErr(msg);
+    }
+  };
+
+  const handleSubmitOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!viewingTable || !checkoutProduct) return;
+    setCheckoutErr(null);
+    setCheckoutBusy(true);
+    try {
+      const res = await api.placeCielOuvertOrder({
+        tableId: viewingTable.id,
+        productId: checkoutProduct.id,
+        quantity: checkoutQty,
+        buyerName: checkoutBuyerName.trim() || currentUser?.name || 'Client NAYOpro',
+        buyerPhone: checkoutBuyerPhone.trim() || currentUser?.phone || '+243000000000',
+        operator: checkoutOperator,
+        transactionRef: checkoutRef.trim() || `PAY-${Date.now().toString(36).toUpperCase()}`,
+      });
+      setPaidOrderReceipt({
+        order: res.order,
+        invoice: res.invoice,
+        stockSummary: res.stockSummary,
+      });
+      setViewingTable(res.table);
+      setCheckoutProduct(null);
+      await loadState();
+    } catch (err) {
+      setCheckoutErr(err instanceof Error ? err.message : 'Erreur lors du paiement.');
+    } finally {
+      setCheckoutBusy(false);
+    }
+  };
+
+  const handleVerifyCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!verifyCodeInput.trim()) return;
+    setVerifyBusy(true);
+    try {
+      const res = await api.verifyCielOuvertPickupCode(verifyCodeInput.trim());
+      setVerifyResult(res);
+      await loadState();
+    } catch (err) {
+      setVerifyResult({
+        valid: false,
+        message: err instanceof Error ? err.message : 'Code introuvable.',
+      });
+    } finally {
+      setVerifyBusy(false);
+    }
+  };
+
+  const handleSaveBossSchedule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBossBusy(true);
+    try {
+      await api.adminUpdateCielOuvertSchedule({
+        enabled: schedMode !== 'FERME',
+        mode: schedMode,
+        dailyStartTime: schedStart,
+        dailyEndTime: schedEnd,
+        startDateIso: schedDate,
+        durationDays: schedDays,
+      });
+      setBannerMsg(`Programmation Marché mise à jour (${schedMode} · ${schedStart}→${schedEnd} · ${schedDays}j).`);
+      await loadState();
+    } catch (err) {
+      setBannerErr(err instanceof Error ? err.message : 'Erreur programmation marché.');
+    } finally {
+      setBossBusy(false);
+    }
+  };
+
+  const handleBossAssignFree = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!assignIdent.trim()) return;
+    setBossBusy(true);
+    try {
+      const res = await api.adminAssignCielOuvertTable({
+        identifier: assignIdent.trim(),
+        formulaId: assignFormula,
+        targetRole: assignRole,
+      });
+      setBannerMsg(
+        `Compte Moteur (0 FC) : ${res.user.name} (${res.user.matricule}) mis à jour -> ${assignRole} · Table ${res.table.tableNumber} (${assignFormula}).`
+      );
+      await loadState();
+    } catch (err) {
+      setBannerErr(err instanceof Error ? err.message : 'Erreur attribution gratuite.');
+    } finally {
+      setBossBusy(false);
+    }
+  };
+
+  const selectedFormulaObj = useMemo(
+    () => formulas.find((f) => f.id === resFormulaId) || formulas[0],
+    [formulas, resFormulaId]
+  );
 
   return (
-    <div className="max-w-7xl mx-auto px-4 lg:px-8 py-6 space-y-6">
-      {statusBanner && (
-        <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-900 dark:text-emerald-200 flex items-center justify-between gap-3">
+    <div className="max-w-6xl mx-auto px-4 py-6 space-y-6">
+      {/* EN-TÊTE MARCHÉ PROGRAMMABLE */}
+      <div className="bg-gradient-to-br from-[#071A3E] via-[#0B2A5B] to-[#0E3A78] text-white rounded-3xl p-5 sm:p-7 shadow-xl border border-white/10">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FFC107] text-[#071A3E] text-xs font-black uppercase tracking-wider">
+                <Flame className="w-3.5 h-3.5" />
+                Ciel Ouvert 2026
+              </span>
+              {marketWindow && (
+                <span
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold ${
+                    marketWindow.isOpen
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
+                      : 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
+                  }`}
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  {marketWindow.isOpen ? 'OUVERT EN DIRECT' : marketWindow.status}
+                </span>
+              )}
+              {liveSessions.length > 0 && (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-600 text-white text-xs font-black animate-pulse">
+                  <Radio className="w-3.5 h-3.5" />
+                  {liveSessions.length} Live(s) en cours
+                </span>
+              )}
+            </div>
+            <h1 className="font-display font-black text-2xl sm:text-3xl tracking-tight">
+              {schedule?.title || 'Grand Marché Ciel Ouvert NAYOpro'}
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-200">
+              {marketWindow?.reason || 'Horaires programmables Kinshasa · Vrai Live TikTok-style · Code + Facture automatique'}
+            </p>
+            {marketWindow && (
+              <p className="text-[11px] text-cyan-200 font-semibold flex flex-wrap items-center gap-3">
+                <span>
+                  <Calendar className="w-3.5 h-3.5 inline mr-1" />
+                  Horaires : {marketWindow.dailyStartTime} → {marketWindow.dailyEndTime} (Kinshasa :{' '}
+                  {marketWindow.kinshasaNowLabel}) · Durée : {marketWindow.durationDays} jour(s)
+                </span>
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleOpenReserveModal}
+              className="px-5 py-3 rounded-2xl bg-[#FFC107] hover:bg-amber-300 text-[#071A3E] font-black text-sm shadow-lg inline-flex items-center gap-2 transition-transform active:scale-95"
+            >
+              <Store className="w-4 h-4" />
+              <span>{isBoss ? 'Réserver une Table (0 FC Boss)' : 'Réserver une Table (Devenir Vendeur)'}</span>
+            </button>
+            {isBoss && (
+              <button
+                type="button"
+                onClick={() => setShowBossPanel((v) => !v)}
+                className="px-4 py-3 rounded-2xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-200 font-extrabold text-xs inline-flex items-center gap-1.5"
+              >
+                <Crown className="w-4 h-4 text-[#FFC107]" />
+                <span>Contrôle Boss (0 FC)</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* LES 4 FORMULES (2H, 6H, 10H, 24H) */}
+        {formulas.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-5">
+            {formulas.map((f) => (
+              <div
+                key={f.id}
+                className="bg-white/10 backdrop-blur-md border border-white/15 rounded-2xl p-3.5 flex flex-col justify-between gap-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="px-2.5 py-0.5 rounded-lg bg-[#00C2A8] text-[#071A3E] font-black text-xs">
+                    {f.id}
+                  </span>
+                  <span className="font-black text-sm text-[#FFC107]">
+                    {isBoss ? '0 FC (Boss)' : `${f.priceUsd} $ · ${f.priceCdf.toLocaleString('fr-FR')} FC`}
+                  </span>
+                </div>
+                <div>
+                  <p className="font-bold text-xs text-white">{f.label}</p>
+                  <p className="text-[11px] text-slate-300 mt-0.5">{f.subtitle}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* MESSAGES DE STATUT / ALERTE QUOTA "Passe à 6h, 10h ou 24h" */}
+      {quotaAlertMsg && (
+        <div className="bg-amber-50 border-2 border-amber-400 text-amber-950 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+          <div className="flex items-center gap-2.5 font-extrabold text-sm">
+            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
+            <span>Limite atteinte : {quotaAlertMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setResFormulaId('6H');
+              setShowReserveModal(true);
+            }}
+            className="px-4 py-2 rounded-xl bg-[#071A3E] text-white font-extrabold text-xs shrink-0"
+          >
+            Passer à 6h, 10h ou 24h
+          </button>
+        </div>
+      )}
+      {bannerMsg && (
+        <div className="bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-2xl p-3.5 text-sm font-bold flex items-center justify-between gap-2">
           <span className="flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>{statusBanner}</span>
+            {bannerMsg}
           </span>
-          <button type="button" onClick={() => setStatusBanner(null)} className="text-xs underline">
-            OK
+          <button type="button" onClick={() => setBannerMsg(null)}>
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+      {bannerErr && (
+        <div className="bg-red-50 border border-red-300 text-red-900 rounded-2xl p-3.5 text-sm font-bold flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+            {bannerErr}
+          </span>
+          <button type="button" onClick={() => setBannerErr(null)}>
+            <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
-      {/* BANNIÈRE DORÉE CIEL OUVERT EN DIRECT */}
-      <div
-        className={`rounded-3xl p-6 sm:p-8 text-white shadow-xl transition-all ${
-          cielOuvertActive
-            ? 'bg-gradient-to-r from-amber-600 via-amber-500 to-yellow-500 border-2 border-yellow-300'
-            : 'bg-[#071A3E] border border-slate-700'
-        }`}
-      >
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-black/30 backdrop-blur-xs text-xs font-black uppercase tracking-wider text-yellow-200">
-              <Radio className={`w-4 h-4 ${cielOuvertActive ? 'text-red-400 animate-pulse' : 'text-slate-400'}`} />
-              <span>{cielOuvertActive ? 'MARCHÉ CIEL OUVERT - EN DIRECT' : 'Ciel Ouvert - Administration'}</span>
-            </div>
-            <h1 className="font-display font-black text-2xl sm:text-4xl tracking-tight">
-              {cielOuvertActive ? 'Le Grand Marché Live 26 Provinces' : 'Session Marché Ciel Ouvert'}
-            </h1>
-            <p className="text-xs sm:text-sm text-yellow-50/90 max-w-2xl">
-              Découvrez les vendeurs en direct comme sur TikTok Live, achetez ou louez sans commission (0% NAYO PRO), et réservez votre table.
-            </p>
+      {/* PANNEAU CONTRÔLE BOSS COMPTE MOTEUR (0 FC, PROGRAMMATION HORAIRES, ATTRIBUTION TABLE GRATUITE) */}
+      {isBoss && showBossPanel && (
+        <div className="bg-white dark:bg-slate-900 border-2 border-[#FFC107] rounded-3xl p-5 shadow-lg space-y-5">
+          <div className="flex items-center justify-between">
+            <h2 className="font-display font-black text-base text-[#071A3E] dark:text-white flex items-center gap-2">
+              <Crown className="w-5 h-5 text-[#FFC107]" />
+              Compte Moteur · Programmation Marché & Attribution Gratuite (0 FC)
+            </h2>
+            <button type="button" onClick={() => setShowBossPanel(false)} className="text-slate-400 hover:text-slate-700">
+              <X className="w-5 h-5" />
+            </button>
           </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            {isAdmin && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <form onSubmit={handleSaveBossSchedule} className="bg-slate-50 dark:bg-slate-800/60 rounded-2xl p-4 space-y-3">
+              <p className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                1. Programmer les heures d’ouverture & durée (Kinshasa UTC+1)
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                <label className="text-xs font-bold space-y-1">
+                  <span>Mode</span>
+                  <select
+                    value={schedMode}
+                    onChange={(e) => setSchedMode(e.target.value as 'OUVERT' | 'PROGRAMME' | 'FERME')}
+                    className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs bg-white text-slate-900"
+                  >
+                    <option value="OUVERT">OUVERT</option>
+                    <option value="PROGRAMME">PROGRAMME (Heures)</option>
+                    <option value="FERME">FERME</option>
+                  </select>
+                </label>
+                <label className="text-xs font-bold space-y-1">
+                  <span>Début (ex: 09:30)</span>
+                  <input
+                    type="time"
+                    value={schedStart}
+                    onChange={(e) => setSchedStart(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs bg-white text-slate-900"
+                  />
+                </label>
+                <label className="text-xs font-bold space-y-1">
+                  <span>Fin (ex: 22:00 / 00:00)</span>
+                  <input
+                    type="time"
+                    value={schedEnd}
+                    onChange={(e) => setSchedEnd(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs bg-white text-slate-900"
+                  />
+                </label>
+                <label className="text-xs font-bold space-y-1">
+                  <span>Date début</span>
+                  <input
+                    type="date"
+                    value={schedDate}
+                    onChange={(e) => setSchedDate(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs bg-white text-slate-900"
+                  />
+                </label>
+                <label className="text-xs font-bold space-y-1">
+                  <span>Nombre de jours</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={schedDays}
+                    onChange={(e) => setSchedDays(Math.max(1, Number(e.target.value) || 1))}
+                    className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs bg-white text-slate-900"
+                  />
+                </label>
+              </div>
               <button
-                type="button"
-                onClick={toggleAdminActivation}
-                className={`px-5 py-3 rounded-2xl font-black text-xs sm:text-sm shadow-md transition-all ${
-                  cielOuvertActive
-                    ? 'bg-red-600 hover:bg-red-700 text-white'
-                    : 'bg-[#FFC107] hover:bg-amber-300 text-[#071A3E]'
-                }`}
+                type="submit"
+                disabled={bossBusy}
+                className="px-4 py-2 rounded-xl bg-[#071A3E] text-white font-extrabold text-xs"
               >
-                {cielOuvertActive ? 'Désactiver le Direct' : 'ACTIVER MARCHÉ CIEL OUVERT'}
+                Enregistrer les horaires du marché
               </button>
-            )}
+            </form>
 
-            <button
-              type="button"
-              onClick={() => {
-                if (!currentUser) onRequireAuth();
-                else setShowRegisterModal(true);
-              }}
-              className="px-5 py-3 rounded-2xl bg-white text-[#071A3E] hover:bg-yellow-50 font-black text-xs sm:text-sm shadow-md inline-flex items-center gap-2"
-            >
-              <Plus className="w-4 h-4 text-amber-600" />
-              <span>Réserver une Table Vendeur</span>
-            </button>
+            <form onSubmit={handleBossAssignFree} className="bg-slate-50 dark:bg-slate-800/60 rounded-2xl p-4 space-y-3">
+              <p className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                2. Attribuer une Table / Changer Formule ou Rôle (0 FC)
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <input
+                  type="text"
+                  value={assignIdent}
+                  onChange={(e) => setAssignIdent(e.target.value)}
+                  placeholder="Matricule ou Email (ex: NAYO-CL-9121UX7)"
+                  className="sm:col-span-3 rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white text-slate-900"
+                />
+                <select
+                  value={assignRole}
+                  onChange={(e) => setAssignRole(e.target.value as 'VENDEUR' | 'CLIENT')}
+                  className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs bg-white text-slate-900"
+                >
+                  <option value="VENDEUR">VENDEUR + Table</option>
+                  <option value="CLIENT">CLIENT</option>
+                </select>
+                <select
+                  value={assignFormula}
+                  onChange={(e) => setAssignFormula(e.target.value as CielOuvertFormulaId)}
+                  className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs bg-white text-slate-900"
+                >
+                  <option value="2H">Formule 2H</option>
+                  <option value="6H">Formule 6H</option>
+                  <option value="10H">Formule 10H</option>
+                  <option value="24H">Formule 24H</option>
+                </select>
+                <button
+                  type="submit"
+                  disabled={bossBusy}
+                  className="rounded-xl bg-[#00C2A8] text-[#071A3E] font-black text-xs px-3 py-2"
+                >
+                  Activer (0 FC)
+                </button>
+              </div>
+            </form>
           </div>
         </div>
+      )}
 
-        <div className="mt-6 pt-5 border-t border-white/20 flex flex-wrap items-center justify-between gap-4 text-xs sm:text-sm font-bold">
-          <div className="flex items-center gap-2">
-            <Calendar className="w-4 h-4 text-yellow-200" />
-            <span>Session Kinshasa & Provinces · 0% Commission NAYO PRO</span>
-          </div>
-          <div className="flex items-center gap-2 font-mono-num bg-black/25 px-4 py-2 rounded-xl">
-            <Clock className="w-4 h-4 text-yellow-300 shrink-0" />
-            <span>{cielOuvertActive ? `EN DIRECT · ${liveClockLabel}` : `En attente d’activation Admin · ${liveClockLabel}`}</span>
-          </div>
-        </div>
-      </div>
-
-      <SubscriptionStatusWidget
-        currentUser={currentUser}
-        compact
-        contextLabel="Marché Ciel Ouvert"
-        onRenewSubscription={(planId) => {
-          if (onOpenSubscription) onOpenSubscription(planId);
-          else onRequireAuth();
-        }}
-      />
-
-      {/* Barre de Recherche Texte + Voix + Photo & Filtres ACHETER / LOUER */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 flex flex-col gap-3 shadow-sm">
-        <div className="flex flex-col md:flex-row items-center justify-between gap-3">
-          <div className="relative flex-1 w-full flex items-center gap-2">
-            <div className="relative flex-1">
-              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={tx(
-                  lang,
-                  'Rechercher un vendeur ou un produit Ciel Ouvert...',
-                  'Luka motekisi to eloko...',
-                  'Search Open Sky vendor or product...',
-                  'Tafuta muuzaji au bidhaa...'
+      {/* ESPACE VENDEUR FACILE & VÉRIFICATION DE CODE (TOUJOURS ACTIF MÊME MARCHÉ FERMÉ) */}
+      {(primarySellerTable || currentUser) && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 shadow-sm space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              {primarySellerTable?.sellerPhotoUrl && (
+                <img
+                  src={primarySellerTable.sellerPhotoUrl}
+                  alt={primarySellerTable.sellerName}
+                  className="w-12 h-12 rounded-2xl object-cover border-2 border-[#00C2A8]"
+                />
+              )}
+              <div>
+                <h2 className="font-display font-black text-lg text-[#071A3E] dark:text-white flex items-center gap-2">
+                  {primarySellerTable
+                    ? `Ma Table Vendeur · ${primarySellerTable.tableNumber}`
+                    : 'Vérifier un Code & Achats'}
+                  {primarySellerTable && (
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#00C2A8]/15 text-[#008C79] text-xs font-black">
+                      Formule {primarySellerTable.formulaId}
+                    </span>
+                  )}
+                </h2>
+                {primarySellerTable && (
+                  <p className="text-xs text-slate-600 dark:text-slate-300">
+                    Temps restant : <strong>{formatRemainingTableTime(primarySellerTable.expiresAt)}</strong> · Photos :{' '}
+                    <strong>
+                      {primarySellerTable.photos.length}/{primarySellerTable.maxPhotos}
+                    </strong>{' '}
+                    · Vidéos :{' '}
+                    <strong>
+                      {primarySellerTable.videos.length}/{primarySellerTable.maxVideos}
+                    </strong>
+                  </p>
                 )}
-                className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm dark:text-white"
-              />
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={handleVoiceSearch}
-              title="Recherche vocale"
-              aria-label="Recherche vocale"
-              className={`h-11 w-11 rounded-xl border flex items-center justify-center shrink-0 transition-colors ${
-                voiceListening
-                  ? 'bg-red-600 text-white border-red-600 animate-pulse'
-                  : 'bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-[#071A3E] dark:text-[#FFC107] hover:bg-slate-200'
-              }`}
-            >
-              <Mic className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => searchPhotoRef.current?.click()}
-              title="Recherche par photo"
-              aria-label="Recherche par photo"
-              className="h-11 w-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-[#071A3E] dark:text-[#00C2A8] hover:bg-slate-200 flex items-center justify-center shrink-0 transition-colors"
-            >
-              <Camera className="w-4 h-4" />
-            </button>
-            <input
-              ref={searchPhotoRef}
-              type="file"
-              accept="image/*"
-              onChange={handlePhotoSearchChange}
-              className="hidden"
-            />
-          </div>
 
-        <div className="flex items-center gap-2 w-full md:w-auto">
-          {(['TOUS', 'ACHETER', 'LOUER'] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              onClick={() => setTradeMode(m)}
-              className={`flex-1 md:flex-initial px-4 py-3 rounded-xl text-xs sm:text-sm font-black transition-all ${
-                tradeMode === m
-                  ? 'bg-[#071A3E] text-[#FFC107] shadow-sm'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              {m === 'TOUS' ? 'Tout' : m === 'LOUER' ? 'LOUER' : 'ACHETER'}
-            </button>
-          ))}
-        </div>
-        </div>
-        {searchPhotoPreview && (
-          <div className="flex items-center justify-between gap-2 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-xl px-3 py-2 text-xs">
-            <div className="flex items-center gap-2 min-w-0">
-              <img src={searchPhotoPreview} alt="Recherche photo" className="w-8 h-8 rounded-lg object-cover shrink-0" />
-              <span className="font-bold text-amber-900 dark:text-amber-200 truncate">Photo analysée : {searchPhotoName}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setSearchPhotoPreview('');
-                setSearchPhotoName('');
-              }}
-              className="text-red-600 font-black px-2"
-            >
-              ×
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* FEED DES VENDEURS EN LIVE */}
-      <div className="space-y-6">
-        <h2 className="font-display font-black text-xl text-[#071A3E] dark:text-white flex items-center gap-2">
-          <Video className="w-5 h-5 text-red-600" />
-          <span>Vendeurs Actifs en Direct ({filteredVendors.length})</span>
-        </h2>
-
-        {filteredVendors.length === 0 ? (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-8 text-center space-y-3">
-            <p className="font-display font-bold text-base text-slate-700 dark:text-slate-300">
-              Aucun vendeur correspondant. Réservez votre table ou affichez toutes les offres !
-            </p>
-            <div className="flex flex-wrap justify-center gap-2">
-              {tradeMode !== 'TOUS' && (
+            <div className="flex flex-wrap items-center gap-2">
+              {primarySellerTable && (
                 <button
                   type="button"
-                  onClick={() => setTradeMode('TOUS')}
-                  className="px-4 py-2.5 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-900 dark:text-white font-black text-xs"
+                  onClick={() => void handleStartLiveClick(primarySellerTable)}
+                  className="px-4 py-2.5 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs inline-flex items-center gap-2 shadow-md"
                 >
-                  Voir tout
+                  <Radio className="w-4 h-4 animate-pulse" />
+                  <span>Passer en live</span>
                 </button>
+              )}
+              {primarySellerTable && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setActiveSellerTab('STAND')}
+                    className={`px-3 py-2 rounded-xl text-xs font-extrabold ${
+                      activeSellerTab === 'STAND' ? 'bg-[#071A3E] text-white' : 'bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    Ma Table ({primarySellerTable.products.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveSellerTab('ORDERS')}
+                    className={`px-3 py-2 rounded-xl text-xs font-extrabold ${
+                      activeSellerTab === 'ORDERS' ? 'bg-[#071A3E] text-white' : 'bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    Commandes ({sellerOrders.length})
+                  </button>
+                </>
               )}
               <button
                 type="button"
-                onClick={() => {
-                  if (!currentUser) onRequireAuth();
-                  else setShowRegisterModal(true);
-                }}
-                className="px-5 py-2.5 rounded-xl bg-[#00C2A8] text-[#071A3E] font-black text-xs"
+                onClick={() => setActiveSellerTab('VERIFY')}
+                className={`px-3 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1 ${
+                  activeSellerTab === 'VERIFY' || !primarySellerTable
+                    ? 'bg-[#FFC107] text-[#071A3E]'
+                    : 'bg-slate-100 text-slate-700'
+                }`}
               >
-                Réserver une Table Ciel Ouvert
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>Vérifier un code</span>
               </button>
             </div>
           </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredVendors.map((vendor) => {
-              const followed = isFollowingId(vendor.id);
-              return (
-                <div
-                  key={vendor.id}
-                  className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-sm flex flex-col justify-between hover:border-amber-400 transition-colors"
-                >
-                  <div>
-                    {/* Vidéo / Photo LIVE */}
-                    <div className="relative h-48 bg-slate-900 overflow-hidden">
-                      {vendor.liveVideoUrl ? (
-                        <img src={vendor.liveVideoUrl} alt={vendor.name} className="w-full h-full object-cover opacity-90" />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center text-white font-black text-2xl">
-                          {vendor.name.slice(0, 2).toUpperCase()}
-                        </div>
-                      )}
-                      <div className="absolute top-3 left-3 bg-red-600 text-white px-3 py-1 rounded-full text-[10px] font-black tracking-widest flex items-center gap-1.5 shadow-md">
-                        <span className="w-2 h-2 rounded-full bg-white animate-ping" />
-                        <span>LIVE CIEL OUVERT</span>
-                      </div>
-                      <div className="absolute top-3 right-3 bg-black/60 backdrop-blur-xs text-yellow-300 px-3 py-1 rounded-full text-xs font-black">
-                        {vendor.tableType}
-                      </div>
-                    </div>
 
-                    {/* Infos Vendeur */}
-                    <div className="p-4 space-y-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <h3 className="font-display font-extrabold text-base text-slate-900 dark:text-white">
-                            {vendor.name}
-                          </h3>
-                          <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1 mt-0.5">
-                            <MapPin className="w-3.5 h-3.5 text-[#00C2A8]" />
-                            <span>{vendor.commune}</span>
+          {/* ONGLET VÉRIFIER UN CODE (DISPONIBLE MÊME APRÈS FERMETURE DU MARCHÉ) */}
+          {(activeSellerTab === 'VERIFY' || !primarySellerTable) && (
+            <div className="bg-slate-50 dark:bg-slate-800/60 rounded-2xl p-4 space-y-3">
+              <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                Vérification de code client (fonctionne même après la fin du marché — 1 seul usage validé)
+              </p>
+              <form onSubmit={handleVerifyCode} className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={verifyCodeInput}
+                  onChange={(e) => setVerifyCodeInput(e.target.value.toUpperCase())}
+                  placeholder="Entrez le code client (ex: NYP-123456)"
+                  className="flex-1 rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono font-bold bg-white text-slate-900"
+                />
+                <button
+                  type="submit"
+                  disabled={verifyBusy}
+                  className="px-5 py-2.5 rounded-xl bg-[#071A3E] text-white font-extrabold text-sm"
+                >
+                  {verifyBusy ? 'Vérification...' : 'Vérifier le code'}
+                </button>
+              </form>
+              {verifyResult && (
+                <div
+                  className={`p-3.5 rounded-xl border text-sm font-extrabold flex flex-col gap-1 ${
+                    verifyResult.valid
+                      ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
+                      : 'bg-red-50 border-red-400 text-red-900'
+                  }`}
+                >
+                  <span>{verifyResult.message}</span>
+                  {verifyResult.order && (
+                    <span className="text-xs font-semibold">
+                      Client : {verifyResult.order.buyerName} · {verifyResult.order.productName} ×{' '}
+                      {verifyResult.order.quantity} · Facture {verifyResult.order.invoiceNumber} ·{' '}
+                      {verifyResult.order.totalAmountCdf.toLocaleString('fr-FR')} CDF
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ONGLET GESTION TABLE (AJOUTER MARCHANDISE AVEC PRIX + QUANTITÉ OPTIONNELLE + PHOTOS + VIDÉOS) */}
+          {primarySellerTable && activeSellerTab === 'STAND' && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <form onSubmit={handleAddProduct} className="bg-slate-50 dark:bg-slate-800/60 rounded-2xl p-4 space-y-3">
+                <p className="text-xs font-black uppercase tracking-wider text-[#071A3E] dark:text-white">
+                  Ajouter une marchandise sur ma table
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <input
+                    type="text"
+                    value={prodName}
+                    onChange={(e) => setProdName(e.target.value)}
+                    placeholder="Nom du produit *"
+                    className="sm:col-span-2 rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white text-slate-900"
+                    required
+                  />
+                  <input
+                    type="number"
+                    min={100}
+                    value={prodPriceCdf}
+                    onChange={(e) => setProdPriceCdf(e.target.value)}
+                    placeholder="Prix (CDF) *"
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white text-slate-900"
+                    required
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    value={prodQty}
+                    onChange={(e) => setProdQty(e.target.value)}
+                    placeholder="Quantité (optionnel, ex: 5)"
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white text-slate-900"
+                  />
+                  <input
+                    type="text"
+                    value={prodDesc}
+                    onChange={(e) => setProdDesc(e.target.value)}
+                    placeholder="Description courte"
+                    className="sm:col-span-2 rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white text-slate-900"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={prodPhotoInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) {
+                        void handleValidateAndUploadPhoto(
+                          f,
+                          (url) => setProdPhotoUrl(url),
+                          (errMsg) => setBannerErr(errMsg)
+                        );
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => prodPhotoInputRef.current?.click()}
+                    className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-800 inline-flex items-center gap-1.5"
+                  >
+                    <Camera className="w-3.5 h-3.5 text-[#00C2A8]" />
+                    <span>{prodPhotoUrl ? 'Photo prête ✓' : 'Photo produit'}</span>
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={prodBusy}
+                    className="px-4 py-2 rounded-xl bg-[#00C2A8] text-[#071A3E] font-black text-xs inline-flex items-center gap-1.5"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{prodBusy ? 'Ajout...' : 'Publier sur la table'}</span>
+                  </button>
+                </div>
+              </form>
+
+              <div className="bg-slate-50 dark:bg-slate-800/60 rounded-2xl p-4 space-y-3">
+                <p className="text-xs font-black uppercase tracking-wider text-[#071A3E] dark:text-white">
+                  Photos & Vidéos (Quotas Formule {primarySellerTable.formulaId})
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    ref={extraPhotoInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleAddExtraPhoto(f);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => extraPhotoInputRef.current?.click()}
+                    className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-800 inline-flex items-center gap-1.5"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>+ Photo ({primarySellerTable.photos.length}/{primarySellerTable.maxPhotos})</span>
+                  </button>
+                  <input
+                    ref={videoInputRef}
+                    type="file"
+                    accept="video/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleAddVideo(f);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => videoInputRef.current?.click()}
+                    className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-800 inline-flex items-center gap-1.5"
+                  >
+                    <Video className="w-3.5 h-3.5" />
+                    <span>+ Vidéo ({primarySellerTable.videos.length}/{primarySellerTable.maxVideos})</span>
+                  </button>
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={videoTitle}
+                    onChange={(e) => setVideoTitle(e.target.value)}
+                    placeholder="Titre vidéo"
+                    className="w-1/3 rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs bg-white text-slate-900"
+                  />
+                  <input
+                    type="url"
+                    value={videoUrlInput}
+                    onChange={(e) => setVideoUrlInput(e.target.value)}
+                    placeholder="Lien vidéo (https://...)"
+                    className="flex-1 rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs bg-white text-slate-900"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleAddVideo()}
+                    className="px-3 py-1.5 rounded-xl bg-[#071A3E] text-white text-xs font-bold"
+                  >
+                    OK
+                  </button>
+                </div>
+
+                {/* Liste des produits actuels du vendeur avec stock automatique */}
+                <div className="space-y-2 max-h-44 overflow-y-auto pt-1">
+                  {primarySellerTable.products.map((p) => {
+                    const remaining = p.stockQuantity === null ? null : Math.max(0, p.stockQuantity - (p.soldQuantity || 0));
+                    return (
+                      <div
+                        key={p.id}
+                        className="bg-white dark:bg-slate-900 rounded-xl p-2.5 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-extrabold truncate">{p.name}</p>
+                          <p className="text-[11px] text-slate-500">
+                            {p.priceCdf.toLocaleString('fr-FR')} CDF ·{' '}
+                            {p.stockQuantity === null ? (
+                              <span>{p.soldQuantity || 0} payé(s) (Stock libre)</span>
+                            ) : remaining === 0 ? (
+                              <span className="text-red-600 font-bold">Quantité vide / Épuisé</span>
+                            ) : (
+                              <span className="text-emerald-700 font-bold">
+                                {p.soldQuantity || 0} payés, {remaining} restants
+                              </span>
+                            )}
                           </p>
                         </div>
                         <button
                           type="button"
-                          onClick={() => toggleFollowId(vendor.id)}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-black transition-colors ${
-                            followed
-                              ? 'bg-[#071A3E] text-[#FFC107]'
-                              : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200'
-                          }`}
+                          onClick={async () => {
+                            await api.deleteCielOuvertProduct(primarySellerTable.id, p.id);
+                            await loadState();
+                          }}
+                          className="p-1.5 rounded-lg text-red-600 hover:bg-red-50"
+                          title="Supprimer"
                         >
-                          <Heart className={`w-3.5 h-3.5 ${followed ? 'fill-[#FFC107] text-[#FFC107]' : ''}`} />
-                          <span>{followed ? 'Suivi ✓' : 'Suivre'}</span>
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
-
-                      {/* Produits de la Table */}
-                      <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                        <p className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider">
-                          Produits sur la Table · 0% Commission
-                        </p>
-                        {vendor.products.map((prod) => (
-                          <div key={prod.id} className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-slate-800/60 p-2.5 rounded-xl">
-                            <div className="min-w-0 flex-1">
-                              <p className="text-xs font-bold text-slate-900 dark:text-white truncate">{prod.name}</p>
-                              <p className="text-[11px] text-slate-500 truncate">{prod.description}</p>
-                            </div>
-                            <span className="text-xs font-mono-num font-black text-[#071A3E] dark:text-yellow-300 shrink-0">
-                              {formatPrimary(prod.priceUsd * 2850)}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Boutons d'Action Directe : WhatsApp, Appeler, Réserver, Devis, Discuter */}
-                  <div className="p-4 pt-0 space-y-2">
-                    <a
-                      href={buildWhatsAppLink(
-                        `Bonjour ${vendor.name}, je vous contacte depuis le Marché Ciel Ouvert NAYOPRO.`,
-                        vendor.whatsapp
-                      )}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="w-full min-h-[40px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-sm"
-                    >
-                      <MessageCircle className="w-4 h-4" />
-                      <span>Contacter WhatsApp · {formatWhatsappDisplay(vendor.whatsapp)}</span>
-                    </a>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <a
-                        href={`tel:+${normalizeWhatsAppDigits(vendor.whatsapp)}`}
-                        className="min-h-[38px] rounded-xl bg-[#071A3E] text-white text-[11px] font-extrabold flex items-center justify-center gap-1 hover:bg-[#0A2A5E]"
-                      >
-                        <Phone className="w-3.5 h-3.5 text-yellow-300" />
-                        <span>Appeler</span>
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!currentUser) {
-                            onRequireAuth();
-                            return;
-                          }
-                          if (onStartConversation) {
-                            onStartConversation(vendor);
-                          } else {
-                            setBookingProduct(vendor.products[0]?.name || '');
-                            setBookingVendor({ vendor, mode: 'DEVIS' });
-                          }
-                        }}
-                        className="min-h-[38px] rounded-xl bg-slate-100 dark:bg-slate-800 text-[#071A3E] dark:text-white text-[11px] font-extrabold flex items-center justify-center gap-1 hover:bg-slate-200"
-                      >
-                        <MessageSquareText className="w-3.5 h-3.5 text-[#00C2A8]" />
-                        <span>Discuter</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!currentUser) {
-                            onRequireAuth();
-                            return;
-                          }
-                          setBookingProduct(vendor.products[0]?.name || '');
-                          setBookingQty(1);
-                          setBookingVendor({ vendor, mode: 'RESERVER' });
-                        }}
-                        className="min-h-[38px] rounded-xl bg-[#00C2A8] text-[#071A3E] text-[11px] font-extrabold flex items-center justify-center gap-1 hover:bg-emerald-400"
-                      >
-                        <span>Réserver</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!currentUser) {
-                            onRequireAuth();
-                            return;
-                          }
-                          setBookingProduct(vendor.products[0]?.name || '');
-                          setBookingQty(1);
-                          setBookingVendor({ vendor, mode: 'DEVIS' });
-                        }}
-                        className="min-h-[38px] rounded-xl bg-[#FFC107] text-[#071A3E] text-[11px] font-extrabold flex items-center justify-center gap-1 hover:bg-amber-300"
-                      >
-                        <span>Demander un Devis</span>
-                      </button>
-                    </div>
-                  </div>
+                    );
+                  })}
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* MODAL RÉSERVATION PRODUIT / DEMANDE DE DEVIS */}
-      {bookingVendor && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <form
-            onSubmit={handleConfirmBooking}
-            className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-[11px] font-black text-amber-600 uppercase">Ciel Ouvert · 0% Commission</p>
-                <h3 className="font-display font-black text-lg text-[#071A3E] dark:text-white">
-                  {bookingVendor.mode === 'DEVIS' ? 'Demander un Devis' : 'Réserver sur la Table'} — {bookingVendor.vendor.name}
-                </h3>
               </div>
-              <button
-                type="button"
-                onClick={() => setBookingVendor(null)}
-                className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600"
-              >
-                <X className="w-4 h-4" />
-              </button>
             </div>
+          )}
 
-            {bookingDone ? (
-              <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold flex items-center gap-2">
-                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-                <span>{bookingDone}</span>
-              </div>
-            ) : (
-              <>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Produit concerné *</label>
-                  <select
-                    value={bookingProduct}
-                    onChange={(e) => setBookingProduct(e.target.value)}
-                    className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 px-3 text-sm dark:bg-slate-800 dark:text-white"
-                  >
-                    {bookingVendor.vendor.products.map((p) => (
-                      <option key={p.id} value={p.name}>
-                        {p.name} ({p.priceUsd} $)
-                      </option>
-                    ))}
-                  </select>
+          {/* ONGLET COMMANDES & PAIEMENTS REÇUS */}
+          {primarySellerTable && activeSellerTab === 'ORDERS' && (
+            <div className="space-y-2.5">
+              {sellerOrders.length === 0 ? (
+                <p className="text-xs text-slate-500 py-3">Aucune commande reçue pour le moment.</p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {sellerOrders.map((ord) => (
+                    <div
+                      key={ord.id}
+                      className="rounded-2xl border border-slate-200 dark:border-slate-700 p-3.5 bg-slate-50 dark:bg-slate-800/50 space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-extrabold text-xs text-[#071A3E] dark:text-white">
+                          {ord.productName} × {ord.quantity}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                            ord.codeStatus === 'UTILISÉ'
+                              ? 'bg-slate-200 text-slate-700'
+                              : 'bg-emerald-100 text-emerald-800'
+                          }`}
+                        >
+                          {ord.codeStatus === 'UTILISÉ' ? 'Code utilisé' : `Code : ${ord.pickupCode}`}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 dark:text-slate-300">
+                        Client : {ord.buyerName} ({ord.buyerPhone}) ·{' '}
+                        <strong>{ord.totalAmountCdf.toLocaleString('fr-FR')} CDF</strong> ({ord.operator})
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        Facture : {ord.invoiceNumber} ·{' '}
+                        {ord.remainingAfterOrder === null
+                          ? 'Stock libre'
+                          : ord.remainingAfterOrder === 0
+                            ? 'Quantité vide'
+                            : `${ord.remainingAfterOrder} restant(s)`}
+                      </p>
+                    </div>
+                  ))}
                 </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Quantité</label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={bookingQty}
-                      onChange={(e) => setBookingQty(Math.max(1, Number(e.target.value) || 1))}
-                      className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 px-3 text-sm font-mono-num dark:bg-slate-800 dark:text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Votre WhatsApp *</label>
-                    <input
-                      type="tel"
-                      required
-                      value={bookingPhone}
-                      onChange={(e) => setBookingPhone(e.target.value)}
-                      placeholder="+243 ..."
-                      className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 px-3 text-sm font-mono-num dark:bg-slate-800 dark:text-white"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Précisions / Adresse</label>
-                  <textarea
-                    rows={2}
-                    value={bookingNote}
-                    onChange={(e) => setBookingNote(e.target.value)}
-                    placeholder="Couleur, taille, lieu de livraison..."
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-sm dark:bg-slate-800 dark:text-white"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  className="w-full min-h-[44px] rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] font-black text-sm inline-flex items-center justify-center gap-2"
-                >
-                  <Send className="w-4 h-4" />
-                  <span>{bookingVendor.mode === 'DEVIS' ? 'Envoyer la demande de devis' : 'Confirmer la réservation'}</span>
-                </button>
-              </>
-            )}
-          </form>
+              )}
+            </div>
+          )}
         </div>
       )}
 
-      {/* MODAL RÉSERVATION / INSCRIPTION VENDEUR CIEL OUVERT */}
-      {showRegisterModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-lg w-full p-6 sm:p-7 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-5">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-xs font-black text-amber-600 uppercase tracking-wider">Marché Ciel Ouvert · 0% Commission</p>
-                <h3 className="font-display font-black text-xl text-[#071A3E] dark:text-white">Réserver une Table Vendeur</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowRegisterModal(false)}
-                className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+      {/* BARRE DE RECHERCHE VENDEURS / MARCHANDISES */}
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+        <div className="relative flex-1">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Rechercher un vendeur, un numéro de table (TBL-9121) ou un produit..."
+            className="w-full pl-10 pr-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+          />
+        </div>
+      </div>
+
+      {/* VITRINE DES TABLES VENDEURS (PROFIL FACILE + LIVE TIKTOK + STOCK + COMMANDE) */}
+      {loading ? (
+        <div className="py-12 text-center text-sm text-slate-500">Chargement des tables du Marché Ciel Ouvert...</div>
+      ) : filteredTables.length === 0 ? (
+        <div className="bg-white dark:bg-slate-900 rounded-3xl p-8 text-center border border-slate-200 dark:border-slate-800 space-y-3">
+          <Store className="w-10 h-10 text-slate-400 mx-auto" />
+          <p className="font-bold text-sm">Aucune table trouvée pour cette recherche.</p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {filteredTables.map((tbl) => {
+            const live = liveMap.get(tbl.id);
+            const isLive = Boolean(tbl.isLiveNow || live?.isLive);
+            return (
+              <div
+                key={tbl.id}
+                className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden flex flex-col"
               >
+                {/* Carte Vendeur + Photo réelle + Badge Live */}
+                <div className="p-4 bg-gradient-to-r from-[#071A3E] to-[#0D2E68] text-white flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <img
+                      src={tbl.sellerPhotoUrl}
+                      alt={tbl.sellerName}
+                      className="w-12 h-12 rounded-2xl object-cover border-2 border-[#FFC107] shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-black text-sm truncate">{tbl.sellerName}</span>
+                        <BadgeCheck className="w-4 h-4 text-[#00C2A8] shrink-0" />
+                      </div>
+                      <p className="text-[11px] text-slate-200 truncate">
+                        {tbl.tableNumber} · {tbl.commune} · Formule {tbl.formulaId}
+                      </p>
+                    </div>
+                  </div>
+                  {isLive ? (
+                    <button
+                      type="button"
+                      onClick={() => setLiveModalState({ mode: 'VIEWER', table: tbl })}
+                      className="px-3 py-1.5 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-black flex items-center gap-1 animate-pulse shrink-0"
+                    >
+                      <Radio className="w-3 h-3" />
+                      <span>LIVE</span>
+                    </button>
+                  ) : (
+                    <span className="px-2.5 py-1 rounded-full bg-white/10 text-[10px] font-bold shrink-0">
+                      {formatRemainingTableTime(tbl.expiresAt)}
+                    </span>
+                  )}
+                </div>
+
+                {/* Produits du vendeur (Nom, Prix, Quantité restante) */}
+                <div className="p-4 flex-1 space-y-2.5">
+                  {tbl.products.length === 0 ? (
+                    <p className="text-xs text-slate-500 italic">Stand prêt — articles en cours de publication.</p>
+                  ) : (
+                    tbl.products.slice(0, 3).map((prod) => {
+                      const remaining =
+                        prod.stockQuantity === null
+                          ? null
+                          : Math.max(0, prod.stockQuantity - (prod.soldQuantity || 0));
+                      const soldOut = remaining !== null && remaining <= 0;
+                      return (
+                        <div
+                          key={prod.id}
+                          className="flex items-center justify-between gap-2.5 p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-700"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {prod.photoUrl ? (
+                              <img
+                                src={prod.photoUrl}
+                                alt={prod.name}
+                                className="w-11 h-11 rounded-xl object-cover shrink-0"
+                              />
+                            ) : (
+                              <div className="w-11 h-11 rounded-xl bg-slate-200 flex items-center justify-center shrink-0">
+                                <ShoppingBag className="w-4 h-4 text-slate-500" />
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <p className="font-bold text-xs text-[#071A3E] dark:text-white truncate">{prod.name}</p>
+                              <p className="text-xs font-black text-[#008C79]">
+                                {prod.priceCdf.toLocaleString('fr-FR')} CDF
+                              </p>
+                              {prod.stockQuantity !== null && (
+                                <p className={`text-[10px] font-bold ${soldOut ? 'text-red-600' : 'text-slate-500'}`}>
+                                  {soldOut
+                                    ? 'Quantité vide / Épuisé'
+                                    : `${prod.soldQuantity || 0} payés, ${remaining} restants`}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={soldOut}
+                            onClick={() => {
+                              setViewingTable(tbl);
+                              setCheckoutProduct(prod);
+                              setCheckoutQty(1);
+                              setCheckoutErr(null);
+                              setPaidOrderReceipt(null);
+                            }}
+                            className={`px-3 py-1.5 rounded-xl text-[11px] font-black shrink-0 ${
+                              soldOut
+                                ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                                : 'bg-[#FFC107] hover:bg-amber-300 text-[#071A3E]'
+                            }`}
+                          >
+                            {soldOut ? 'Épuisé' : 'Commander'}
+                          </button>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Pied de carte : Ouvrir Profil Vendeur + Regarder le Live */}
+                <div className="px-4 pb-4 pt-1 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewingTable(tbl);
+                      setCheckoutProduct(null);
+                      setPaidOrderReceipt(null);
+                    }}
+                    className="flex-1 py-2.5 rounded-2xl bg-[#071A3E] hover:bg-[#0B2A5B] text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Store className="w-3.5 h-3.5" />
+                    <span>Voir Profil Vendeur ({tbl.products.length})</span>
+                  </button>
+                  {isLive && (
+                    <button
+                      type="button"
+                      onClick={() => setLiveModalState({ mode: 'VIEWER', table: tbl })}
+                      className="px-3.5 py-2.5 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs inline-flex items-center gap-1.5"
+                    >
+                      <Radio className="w-3.5 h-3.5" />
+                      <span>Regarder</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* MES COMMANDES & CODES DE RETRAIT CLIENT */}
+      {myOrders.length > 0 && (
+        <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-5 space-y-3">
+          <h3 className="font-display font-black text-base text-[#071A3E] dark:text-white flex items-center gap-2">
+            <FileText className="w-4 h-4 text-[#00C2A8]" />
+            Mes Commandes, Codes & Factures Ciel Ouvert
+          </h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {myOrders.map((ord) => (
+              <div
+                key={ord.id}
+                className="rounded-2xl border border-slate-200 dark:border-slate-700 p-3.5 bg-slate-50 dark:bg-slate-800/40 flex items-center justify-between gap-3"
+              >
+                <div className="space-y-0.5">
+                  <p className="font-extrabold text-xs">
+                    {ord.productName} × {ord.quantity} · {ord.sellerName} ({ord.tableNumber})
+                  </p>
+                  <p className="text-xs text-slate-600 dark:text-slate-300">
+                    Payé : <strong>{ord.totalAmountCdf.toLocaleString('fr-FR')} CDF</strong> · Facture {ord.invoiceNumber}
+                  </p>
+                </div>
+                <div className="text-right shrink-0">
+                  <span className="inline-block px-3 py-1 rounded-xl bg-[#071A3E] text-[#FFC107] font-mono font-black text-xs">
+                    {ord.pickupCode}
+                  </span>
+                  <p className="text-[10px] font-bold text-slate-500 mt-0.5">
+                    {ord.codeStatus === 'UTILISÉ' ? 'Retiré (Utilisé)' : 'Code valide'}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL RÉSERVER UNE TABLE = DEVENIR VENDEUR (CARTE ÉLECTEUR + VRAIE PHOTO + CONDITIONS OBLIGATOIRES + PAIEMENT) */}
+      {showReserveModal && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4 overflow-y-auto">
+          <form
+            onSubmit={handleSubmitReserveTable}
+            className="bg-white dark:bg-slate-900 w-full max-w-lg rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 my-6"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display font-black text-lg text-[#071A3E] dark:text-white">
+                Réserver une Table = Devenir Vendeur
+              </h3>
+              <button type="button" onClick={() => setShowReserveModal(false)}>
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {regError && <div className="p-3.5 rounded-xl bg-red-50 text-red-700 text-xs font-semibold">{regError}</div>}
-            {regSuccessMsg && (
-              <div className="p-3.5 rounded-xl bg-emerald-50 text-emerald-800 text-xs font-bold flex items-center gap-2">
-                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-                <span>{regSuccessMsg}</span>
+            {/* Choix de la formule */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {formulas.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setResFormulaId(f.id)}
+                  className={`p-2.5 rounded-2xl border text-left transition-all ${
+                    resFormulaId === f.id
+                      ? 'border-[#00C2A8] bg-[#00C2A8]/10 ring-2 ring-[#00C2A8]'
+                      : 'border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  <p className="font-black text-sm">{f.id}</p>
+                  <p className="text-[11px] font-bold text-[#008C79]">
+                    {isBoss ? '0 FC' : `${f.priceUsd}$`}
+                  </p>
+                  <p className="text-[10px] text-slate-500">
+                    {f.maxPhotos} ph · {f.maxVideos} vid
+                  </p>
+                </button>
+              ))}
+            </div>
+
+            {resFormulaId === '24H' && (
+              <label className="block text-xs font-bold space-y-1">
+                <span>Nombre de jours (Formule 24H programmée × jours)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={resDurationDays}
+                  onChange={(e) => setResDurationDays(Math.max(1, Number(e.target.value) || 1))}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 bg-white"
+                />
+              </label>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input
+                type="text"
+                value={resName}
+                onChange={(e) => setResName(e.target.value)}
+                placeholder="Nom complet / Boutique *"
+                required
+                className="rounded-xl border border-slate-300 px-3 py-2.5 text-xs text-slate-900 bg-white"
+              />
+              <input
+                type="tel"
+                value={resPhone}
+                onChange={(e) => setResPhone(e.target.value)}
+                placeholder="Téléphone WhatsApp *"
+                required
+                className="rounded-xl border border-slate-300 px-3 py-2.5 text-xs text-slate-900 bg-white"
+              />
+              <input
+                type="text"
+                value={resProvince}
+                onChange={(e) => setResProvince(e.target.value)}
+                placeholder="Province (ex: Kinshasa)"
+                className="rounded-xl border border-slate-300 px-3 py-2.5 text-xs text-slate-900 bg-white"
+              />
+              <input
+                type="text"
+                value={resCommune}
+                onChange={(e) => setResCommune(e.target.value)}
+                placeholder="Commune (ex: Gombe)"
+                className="rounded-xl border border-slate-300 px-3 py-2.5 text-xs text-slate-900 bg-white"
+              />
+              <input
+                type="text"
+                value={resVoterRef}
+                onChange={(e) => setResVoterRef(e.target.value)}
+                placeholder="Référence Carte d'Électeur (obligatoire) *"
+                required
+                className="sm:col-span-2 rounded-xl border border-slate-300 px-3 py-2.5 text-xs text-slate-900 bg-white"
+              />
+            </div>
+
+            {/* Vraie photo appareil photo obligatoire (Anti-IA) */}
+            <div className="bg-slate-50 dark:bg-slate-800/60 rounded-2xl p-3 space-y-2">
+              <p className="text-xs font-extrabold">
+                Vraie photo prise avec l’appareil photo (Anti-arnaque, pas d’image IA) *
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                {resPhotoUrl && (
+                  <img src={resPhotoUrl} alt="Vendeur" className="w-12 h-12 rounded-xl object-cover border" />
+                )}
+                <input
+                  ref={resCameraInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="user"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) {
+                      void handleValidateAndUploadPhoto(
+                        f,
+                        (url, fn) => {
+                          setResPhotoUrl(url);
+                          setResPhotoName(fn);
+                          setResError(null);
+                        },
+                        (msg) => setResError(msg)
+                      );
+                    }
+                  }}
+                />
+                <input
+                  ref={resGalleryInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) {
+                      void handleValidateAndUploadPhoto(
+                        f,
+                        (url, fn) => {
+                          setResPhotoUrl(url);
+                          setResPhotoName(fn);
+                          setResError(null);
+                        },
+                        (msg) => setResError(msg)
+                      );
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => resCameraInputRef.current?.click()}
+                  className="px-3 py-2 rounded-xl bg-[#071A3E] text-white text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>Prendre une vraie photo</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => resGalleryInputRef.current?.click()}
+                  className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Photo appareil</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Paiement (0 FC si Compte Moteur) */}
+            {!isBoss ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <select
+                  value={resOperator}
+                  onChange={(e) => setResOperator(e.target.value)}
+                  className="rounded-xl border border-slate-300 px-3 py-2.5 text-xs bg-white text-slate-900"
+                >
+                  <option value="M-Pesa">M-Pesa (+243 821 338 794)</option>
+                  <option value="Airtel Money">Airtel Money</option>
+                  <option value="Orange Money">Orange Money</option>
+                  <option value="Afrimoney">Afrimoney</option>
+                </select>
+                <input
+                  type="text"
+                  value={resTxRef}
+                  onChange={(e) => setResTxRef(e.target.value)}
+                  placeholder={`Réf paiement (${
+                    selectedFormulaObj ? selectedFormulaObj.priceUsd * (resFormulaId === '24H' ? resDurationDays : 1) : 5
+                  }$)`}
+                  required
+                  className="rounded-xl border border-slate-300 px-3 py-2.5 text-xs bg-white text-slate-900"
+                />
+              </div>
+            ) : (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs font-extrabold">
+                Compte Moteur reconnu : Réservation GRATUITE (0 FC / 0 $)
               </div>
             )}
 
-            <form onSubmit={handleVendorRegistration} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Nom de votre Boutique / Vendeur *</label>
-                <input
-                  type="text"
-                  required
-                  value={regStoreName}
-                  onChange={(e) => setRegStoreName(e.target.value)}
-                  placeholder="Ex. Boutique Maman Kinshasa"
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm dark:bg-slate-800 dark:text-white"
-                />
-              </div>
+            {/* Case Conditions obligatoires AVANT paiement */}
+            <label className="flex items-start gap-2.5 p-3 rounded-2xl bg-amber-50 border border-amber-300 text-xs text-amber-950 font-semibold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={resConditionsAccepted}
+                onChange={(e) => setResConditionsAccepted(e.target.checked)}
+                className="mt-0.5 w-4 h-4 accent-[#071A3E]"
+              />
+              <span>
+                J’ai lu et j’accepte obligatoirement les <strong>Conditions NAYOpro / ADEM</strong> avant paiement
+                (vraie photo, carte d’électeur, quotas de formule et respect des clients).
+              </span>
+            </label>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Type de Table * (3 formules)</label>
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    { id: 'Table 2 Heures', price: '5 $ (14.250 CDF)' },
-                    { id: 'Table Demi-journée', price: '15 $ (42.750 CDF)' },
-                    { id: 'Table 1 Jour', price: '25 $ (71.250 CDF)' },
-                  ].map((tbl) => (
-                    <button
-                      key={tbl.id}
-                      type="button"
-                      onClick={() => setSelectedTableType(tbl.id as 'Table 2 Heures' | 'Table Demi-journée' | 'Table 1 Jour')}
-                      className={`p-3 rounded-xl border text-left transition-all ${
-                        selectedTableType === tbl.id
-                          ? 'bg-[#071A3E] text-white border-[#071A3E]'
-                          : 'bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border-slate-200 dark:border-slate-700'
-                      }`}
-                    >
-                      <p className="text-xs font-black">{tbl.id}</p>
-                      <p className="text-[11px] font-mono-num text-yellow-300 mt-1">{tbl.price}</p>
-                    </button>
-                  ))}
+            {resError && <p className="text-xs font-bold text-red-600">{resError}</p>}
+
+            <button
+              type="submit"
+              disabled={resBusy}
+              className="w-full py-3 rounded-2xl bg-[#FFC107] hover:bg-amber-300 text-[#071A3E] font-black text-sm"
+            >
+              {resBusy
+                ? 'Activation de votre Table Vendeur...'
+                : isBoss
+                  ? 'Activer la Table Vendeur (0 FC)'
+                  : 'Payer & Devenir Vendeur maintenant'}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* MODAL PROFIL VENDEUR FACILE + COMMANDE/PAIEMENT + CODE & FACTURE AUTOMATIQUE */}
+      {viewingTable && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white dark:bg-slate-900 w-full max-w-2xl rounded-3xl p-5 sm:p-6 shadow-2xl space-y-5 my-6">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <img
+                  src={viewingTable.sellerPhotoUrl}
+                  alt={viewingTable.sellerName}
+                  className="w-14 h-14 rounded-2xl object-cover border-2 border-[#00C2A8]"
+                />
+                <div>
+                  <h3 className="font-display font-black text-lg text-[#071A3E] dark:text-white flex items-center gap-1.5">
+                    {viewingTable.sellerName}
+                    <BadgeCheck className="w-4 h-4 text-[#00C2A8]" />
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-300">
+                    Table {viewingTable.tableNumber} · {viewingTable.commune} · Temps restant :{' '}
+                    {formatRemainingTableTime(viewingTable.expiresAt)}
+                  </p>
                 </div>
               </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Numéro WhatsApp *</label>
-                <input
-                  type="tel"
-                  required
-                  value={regWhatsapp}
-                  onChange={(e) => setRegWhatsapp(e.target.value)}
-                  placeholder="+243 821 338 794"
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm font-mono-num dark:bg-slate-800 dark:text-white"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Commune / Localisation *</label>
-                <input
-                  type="text"
-                  required
-                  value={regCommune}
-                  onChange={(e) => setRegCommune(e.target.value)}
-                  placeholder="Gombe, Limete, Bandal..."
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm dark:bg-slate-800 dark:text-white"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Numéro Pièce d’identité (KYC Vendeur) *</label>
-                <input
-                  type="text"
-                  required
-                  value={regIdentityDoc}
-                  onChange={(e) => setRegIdentityDoc(e.target.value)}
-                  placeholder="N° Carte d’identité ou Passeport"
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm dark:bg-slate-800 dark:text-white"
-                />
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-1">
-                <p className="font-bold">Règle 0% Commission & Paiement Table :</p>
-                <p>NAYO PRO ne prélève aucun pourcentage sur vos ventes. Vous payez uniquement le tarif de la table choisie.</p>
-              </div>
-
-              <button
-                type="submit"
-                className="w-full min-h-[46px] rounded-xl bg-[#00C2A8] text-[#071A3E] font-black text-sm hover:bg-emerald-400 shadow-md"
-              >
-                Confirmer & Payer la Table (Mobile Money / Admin)
+              <button type="button" onClick={() => setViewingTable(null)}>
+                <X className="w-5 h-5" />
               </button>
-            </form>
+            </div>
+
+            {/* Reçu officiel après paiement : Code Unique + Facture */}
+            {paidOrderReceipt ? (
+              <div className="bg-emerald-50 border-2 border-emerald-400 rounded-2xl p-5 space-y-3 text-emerald-950">
+                <div className="flex items-center justify-between">
+                  <h4 className="font-black text-base flex items-center gap-2">
+                    <PackageCheck className="w-5 h-5 text-emerald-600" />
+                    Paiement Confirmé · Code & Facture Officielle
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="px-3 py-1.5 rounded-xl bg-white border border-emerald-300 text-xs font-extrabold inline-flex items-center gap-1"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>Imprimer</span>
+                  </button>
+                </div>
+                <div className="bg-white rounded-xl p-4 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs text-slate-500 font-bold">CODE DE RETRAIT UNIQUE</p>
+                    <p className="text-2xl font-mono font-black text-[#071A3E]">{paidOrderReceipt.order.pickupCode}</p>
+                    <p className="text-xs text-slate-600 mt-1">
+                      Facture N° <strong>{paidOrderReceipt.invoice.invoiceNumber}</strong> · Stock :{' '}
+                      <strong>{paidOrderReceipt.stockSummary}</strong>
+                    </p>
+                  </div>
+                  <div className="text-right text-xs">
+                    <p className="font-bold">
+                      {paidOrderReceipt.order.productName} × {paidOrderReceipt.order.quantity}
+                    </p>
+                    <p className="text-base font-black text-emerald-700">
+                      {paidOrderReceipt.order.totalAmountCdf.toLocaleString('fr-FR')} CDF
+                    </p>
+                    <p className="text-[11px] text-slate-500">Réf: {paidOrderReceipt.order.transactionRef}</p>
+                  </div>
+                </div>
+              </div>
+            ) : checkoutProduct ? (
+              <form onSubmit={handleSubmitOrder} className="bg-slate-50 dark:bg-slate-800/60 rounded-2xl p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="font-black text-sm">Commander : {checkoutProduct.name}</h4>
+                  <button
+                    type="button"
+                    onClick={() => setCheckoutProduct(null)}
+                    className="text-xs font-bold text-slate-500 underline"
+                  >
+                    Retour aux articles
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="text-xs font-bold space-y-1">
+                    <span>Quantité</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={
+                        checkoutProduct.stockQuantity === null
+                          ? 999
+                          : Math.max(1, checkoutProduct.stockQuantity - (checkoutProduct.soldQuantity || 0))
+                      }
+                      value={checkoutQty}
+                      onChange={(e) => setCheckoutQty(Math.max(1, Number(e.target.value) || 1))}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white text-slate-900"
+                    />
+                  </label>
+                  <div className="text-xs font-bold flex flex-col justify-end pb-1">
+                    <span>Total à payer :</span>
+                    <span className="text-lg font-black text-[#008C79]">
+                      {(checkoutProduct.priceCdf * checkoutQty).toLocaleString('fr-FR')} CDF
+                    </span>
+                  </div>
+                  <input
+                    type="text"
+                    value={checkoutBuyerName}
+                    onChange={(e) => setCheckoutBuyerName(e.target.value)}
+                    placeholder="Votre nom complet"
+                    required
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white text-slate-900"
+                  />
+                  <input
+                    type="tel"
+                    value={checkoutBuyerPhone}
+                    onChange={(e) => setCheckoutBuyerPhone(e.target.value)}
+                    placeholder="Votre téléphone WhatsApp"
+                    required
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white text-slate-900"
+                  />
+                  <select
+                    value={checkoutOperator}
+                    onChange={(e) => setCheckoutOperator(e.target.value)}
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white text-slate-900"
+                  >
+                    <option value="M-Pesa">M-Pesa</option>
+                    <option value="Airtel Money">Airtel Money</option>
+                    <option value="Orange Money">Orange Money</option>
+                    <option value="Afrimoney">Afrimoney</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={checkoutRef}
+                    onChange={(e) => setCheckoutRef(e.target.value)}
+                    placeholder="Référence paiement (optionnel)"
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white text-slate-900"
+                  />
+                </div>
+                {checkoutErr && <p className="text-xs font-bold text-red-600">{checkoutErr}</p>}
+                <button
+                  type="submit"
+                  disabled={checkoutBusy}
+                  className="w-full py-3 rounded-2xl bg-[#00C2A8] text-[#071A3E] font-black text-sm"
+                >
+                  {checkoutBusy ? 'Génération Code & Facture...' : 'Payer en ligne & Recevoir Code + Facture'}
+                </button>
+              </form>
+            ) : (
+              <div className="space-y-3">
+                <h4 className="font-bold text-sm">Marchandises disponibles sur {viewingTable.tableNumber}</h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-80 overflow-y-auto">
+                  {viewingTable.products.map((prod) => {
+                    const remaining =
+                      prod.stockQuantity === null
+                        ? null
+                        : Math.max(0, prod.stockQuantity - (prod.soldQuantity || 0));
+                    const soldOut = remaining !== null && remaining <= 0;
+                    return (
+                      <div
+                        key={prod.id}
+                        className="border border-slate-200 dark:border-slate-700 rounded-2xl p-3 flex flex-col justify-between gap-2"
+                      >
+                        <div className="flex items-start gap-2.5">
+                          {prod.photoUrl && (
+                            <img src={prod.photoUrl} alt={prod.name} className="w-14 h-14 rounded-xl object-cover shrink-0" />
+                          )}
+                          <div>
+                            <p className="font-extrabold text-xs">{prod.name}</p>
+                            <p className="text-sm font-black text-[#008C79]">
+                              {prod.priceCdf.toLocaleString('fr-FR')} CDF
+                            </p>
+                            {prod.stockQuantity !== null && (
+                              <p className={`text-[11px] font-bold ${soldOut ? 'text-red-600' : 'text-slate-500'}`}>
+                                {soldOut
+                                  ? 'Quantité vide / Épuisé'
+                                  : `${prod.soldQuantity || 0} payés, ${remaining} restants`}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={soldOut}
+                          onClick={() => {
+                            setCheckoutProduct(prod);
+                            setCheckoutQty(1);
+                            setCheckoutErr(null);
+                          }}
+                          className={`w-full py-2 rounded-xl text-xs font-black ${
+                            soldOut
+                              ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                              : 'bg-[#FFC107] text-[#071A3E]'
+                          }`}
+                        >
+                          {soldOut ? 'Quantité vide' : 'Choisir quantité & Payer'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </div>
+      )}
+
+      {/* MODAL LIVE TIKTOK-STYLE RÉEL */}
+      {liveModalState && (
+        <CielOuvertLiveModal
+          mode={liveModalState.mode}
+          table={liveModalState.table}
+          currentUser={currentUser}
+          onClose={() => {
+            setLiveModalState(null);
+            void loadState();
+          }}
+          onBuyProduct={(tbl, prod) => {
+            setLiveModalState(null);
+            setViewingTable(tbl);
+            setCheckoutProduct(prod);
+            setCheckoutQty(1);
+          }}
+          onUpgradeFormulaNeeded={() => {
+            setLiveModalState(null);
+            setResFormulaId('6H');
+            setShowReserveModal(true);
+          }}
+          onStatsUpdated={() => void loadState()}
+        />
       )}
     </div>
   );
