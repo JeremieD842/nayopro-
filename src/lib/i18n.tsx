@@ -940,7 +940,7 @@ export const CONDITIONS_ARTICLES: Record<AppLanguage, ConditionsTranslation> = {
       {
         num: 7,
         title: 'ARTICLE 7 - DEVIS, FACTURES ET PAIEMENTS',
-        body: "Devis NAYO-DEV-001, Facture NAYO-FAC-001. Paiement M-Pesa, Airtel Money, Orange Money, Carte, vérification auto par webhook, activation auto. Abonnements 1 Jour, 1 Semaine, 1 Mois, 3 Mois, 1 An, renouvellement auto, J-3 notification, si expiré PAUSE. Commission Marché / Experts / Entreprises : 20% sur chaque facture payée PAR NAYO PRO. Commission Ciel Ouvert : 0%, juste les Tables.",
+        body: "Devis NAYO-DEV-001, Facture NAYO-FAC-001. Paiement M-Pesa, Airtel Money, Orange Money, Carte, vérification auto par webhook, activation auto. Abonnements 1 Jour, 1 Semaine, 1 Mois, 3 Mois, 1 An, renouvellement auto, J-3 notification, si expiré PAUSE. Les prix et paiements peuvent être en USD, EUR, CDF, XAF, XOF, BRL et autres monnaies selon le pays. Le nom et numéro de paiement doivent être affichés et saisis au complet sans abréviation. Commission Marché / Experts / Entreprises : 20% sur chaque facture payée PAR NAYO PRO. Commission Ciel Ouvert : 0%, juste les Tables.",
       },
       {
         num: 8,

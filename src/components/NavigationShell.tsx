@@ -209,6 +209,10 @@ export const TopBar: React.FC<TopBarProps> = ({
               })}
             </div>
 
+            <div className="hidden sm:block">
+              <CurrencySelector compact />
+            </div>
+
             {!currentUser ? (
               <button
                 type="button"

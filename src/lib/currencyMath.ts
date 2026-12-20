@@ -18,6 +18,149 @@ export const DEFAULT_EXCHANGE_RATES: ExchangeRates = {
   eurToCdf: 2650,
 };
 
+export interface WorldCurrencyMeta {
+  code: string;
+  symbol: string;
+  name: string;
+  country: string;
+  defaultRateToCdf: number;
+}
+
+export const WORLD_CURRENCIES: WorldCurrencyMeta[] = [
+  { code: 'USD', symbol: '$', name: 'Dollar Américain', country: 'États-Unis / International', defaultRateToCdf: 2300 },
+  { code: 'EUR', symbol: '€', name: 'Euro', country: 'Zone Euro / France / Allemagne', defaultRateToCdf: 2650 },
+  { code: 'CDF', symbol: 'CDF', name: 'Franc Congolais', country: 'RDC - Kinshasa', defaultRateToCdf: 1 },
+  { code: 'XAF', symbol: 'FCFA', name: 'Franc CFA (CEMAC)', country: 'Congo Brazzaville / Gabon / Cameroun', defaultRateToCdf: 3.8 },
+  { code: 'XOF', symbol: 'FCFA', name: 'Franc CFA (UEMOA)', country: 'Sénégal / Côte d’Ivoire / Mali', defaultRateToCdf: 3.8 },
+  { code: 'BRL', symbol: 'R$', name: 'Real Brésilien', country: 'Brésil', defaultRateToCdf: 450 },
+  { code: 'GBP', symbol: '£', name: 'Livre Sterling', country: 'Royaume-Uni', defaultRateToCdf: 2900 },
+  { code: 'CAD', symbol: 'CA$', name: 'Dollar Canadien', country: 'Canada', defaultRateToCdf: 1700 },
+  { code: 'CHF', symbol: 'CHF', name: 'Franc Suisse', country: 'Suisse / Liechtenstein', defaultRateToCdf: 2700 },
+  { code: 'JPY', symbol: '¥', name: 'Yen Japonais', country: 'Japon', defaultRateToCdf: 15 },
+  { code: 'CNY', symbol: '¥', name: 'Yuan Chinois', country: 'Chine', defaultRateToCdf: 320 },
+  { code: 'INR', symbol: '₹', name: 'Roupie Indienne', country: 'Inde', defaultRateToCdf: 28 },
+  { code: 'ZAR', symbol: 'R', name: 'Rand Sud-Africain', country: 'Afrique du Sud', defaultRateToCdf: 125 },
+  { code: 'NGN', symbol: '₦', name: 'Naira Nigérian', country: 'Nigéria', defaultRateToCdf: 1.5 },
+  { code: 'KES', symbol: 'KSh', name: 'Shilling Kenyan', country: 'Kenya', defaultRateToCdf: 18 },
+  { code: 'GHS', symbol: 'GH₵', name: 'Cedi Ghanéen', country: 'Ghana', defaultRateToCdf: 160 },
+  { code: 'MAD', symbol: 'DH', name: 'Dirham Marocain', country: 'Maroc', defaultRateToCdf: 230 },
+  { code: 'DZD', symbol: 'DA', name: 'Dinar Algérien', country: 'Algérie', defaultRateToCdf: 17 },
+  { code: 'TND', symbol: 'DT', name: 'Dinar Tunisien', country: 'Tunisie', defaultRateToCdf: 750 },
+  { code: 'EGP', symbol: 'E£', name: 'Livre Égyptienne', country: 'Égypte', defaultRateToCdf: 75 },
+  { code: 'AED', symbol: 'AED', name: 'Dirham Émirats', country: 'Émirats Arabes Unis', defaultRateToCdf: 625 },
+  { code: 'SAR', symbol: 'SR', name: 'Riyal Saoudien', country: 'Arabie Saoudite', defaultRateToCdf: 610 },
+  { code: 'RUB', symbol: '₽', name: 'Rouble Russe', country: 'Russie', defaultRateToCdf: 25 },
+  { code: 'KRW', symbol: '₩', name: 'Won Coréen', country: 'Corée du Sud', defaultRateToCdf: 1.7 },
+  { code: 'AUD', symbol: 'AU$', name: 'Dollar Australien', country: 'Australie', defaultRateToCdf: 1500 },
+  { code: 'NZD', symbol: 'NZ$', name: 'Dollar Néo-Zélandais', country: 'Nouvelle-Zélande', defaultRateToCdf: 1400 },
+  { code: 'MXN', symbol: 'MX$', name: 'Peso Mexicain', country: 'Mexique', defaultRateToCdf: 130 },
+  { code: 'ARS', symbol: 'AR$', name: 'Peso Argentin', country: 'Argentine', defaultRateToCdf: 2.2 },
+  { code: 'CLP', symbol: 'CL$', name: 'Peso Chilien', country: 'Chili', defaultRateToCdf: 2.5 },
+  { code: 'COP', symbol: 'CO$', name: 'Peso Colombien', country: 'Colombie', defaultRateToCdf: 0.6 },
+  { code: 'PEN', symbol: 'S/', name: 'Sol Péruvien', country: 'Pérou', defaultRateToCdf: 620 },
+  { code: 'PLN', symbol: 'zł', name: 'Zloty Polonais', country: 'Pologne', defaultRateToCdf: 580 },
+  { code: 'SEK', symbol: 'kr', name: 'Couronne Suédoise', country: 'Suède', defaultRateToCdf: 220 },
+  { code: 'NOK', symbol: 'kr', name: 'Couronne Norvégienne', country: 'Norvège', defaultRateToCdf: 210 },
+  { code: 'DKK', symbol: 'kr', name: 'Couronne Danoise', country: 'Danemark', defaultRateToCdf: 355 },
+  { code: 'CZK', symbol: 'Kč', name: 'Couronne Tchèque', country: 'République Tchèque', defaultRateToCdf: 100 },
+  { code: 'HUF', symbol: 'Ft', name: 'Forint Hongrois', country: 'Hongrie', defaultRateToCdf: 6.5 },
+  { code: 'RON', symbol: 'lei', name: 'Leu Roumain', country: 'Roumanie', defaultRateToCdf: 530 },
+  { code: 'BGN', symbol: 'лв', name: 'Lev Bulgare', country: 'Bulgarie', defaultRateToCdf: 1350 },
+  { code: 'TRY', symbol: '₺', name: 'Lire Turque', country: 'Turquie', defaultRateToCdf: 70 },
+  { code: 'ILS', symbol: '₪', name: 'Shekel Israélien', country: 'Israël', defaultRateToCdf: 630 },
+  { code: 'THB', symbol: '฿', name: 'Baht Thaïlandais', country: 'Thaïlande', defaultRateToCdf: 65 },
+  { code: 'IDR', symbol: 'Rp', name: 'Roupie Indonésienne', country: 'Indonésie', defaultRateToCdf: 0.15 },
+  { code: 'MYR', symbol: 'RM', name: 'Ringgit Malaisien', country: 'Malaisie', defaultRateToCdf: 500 },
+  { code: 'PHP', symbol: '₱', name: 'Peso Philippin', country: 'Philippines', defaultRateToCdf: 40 },
+  { code: 'SGD', symbol: 'S$', name: 'Dollar Singapourien', country: 'Singapour', defaultRateToCdf: 1750 },
+  { code: 'HKD', symbol: 'HK$', name: 'Dollar de Hong Kong', country: 'Hong Kong', defaultRateToCdf: 295 },
+  { code: 'TWD', symbol: 'NT$', name: 'Nouveau Dollar Taïwanais', country: 'Taïwan', defaultRateToCdf: 75 },
+  { code: 'PKR', symbol: 'Rs', name: 'Roupie Pakistanaise', country: 'Pakistan', defaultRateToCdf: 8.2 },
+  { code: 'BDT', symbol: '৳', name: 'Taka Bangladais', country: 'Bangladesh', defaultRateToCdf: 19 },
+  { code: 'LKR', symbol: 'Rs', name: 'Roupie Sri-Lankaise', country: 'Sri Lanka', defaultRateToCdf: 7.5 },
+  { code: 'VND', symbol: '₫', name: 'Dong Vietnamien', country: 'Vietnam', defaultRateToCdf: 0.09 },
+  { code: 'UAH', symbol: '₴', name: 'Hryvnia Ukrainienne', country: 'Ukraine', defaultRateToCdf: 56 },
+  { code: 'KZT', symbol: '₸', name: 'Tenge Kazakh', country: 'Kazakhstan', defaultRateToCdf: 4.8 },
+  { code: 'QAR', symbol: 'QR', name: 'Riyal Qatari', country: 'Qatar', defaultRateToCdf: 630 },
+  { code: 'KWD', symbol: 'KD', name: 'Dinar Koweïtien', country: 'Koweït', defaultRateToCdf: 7500 },
+  { code: 'BHD', symbol: 'BD', name: 'Dinar Bahreïni', country: 'Bahreïn', defaultRateToCdf: 6100 },
+  { code: 'OMR', symbol: 'OMR', name: 'Riyal Omanais', country: 'Oman', defaultRateToCdf: 5980 },
+  { code: 'JOD', symbol: 'JD', name: 'Dinar Jordanien', country: 'Jordanie', defaultRateToCdf: 3250 },
+  { code: 'LBP', symbol: 'LL', name: 'Livre Libanaise', country: 'Liban', defaultRateToCdf: 0.025 },
+  { code: 'IQD', symbol: 'ID', name: 'Dinar Irakien', country: 'Irak', defaultRateToCdf: 1.7 },
+  { code: 'IRR', symbol: 'IR', name: 'Rial Iranien', country: 'Iran', defaultRateToCdf: 0.05 },
+  { code: 'AFN', symbol: '؋', name: 'Afghani Afghan', country: 'Afghanistan', defaultRateToCdf: 32 },
+  { code: 'MVR', symbol: 'Rf', name: 'Rufiyaa Maldivienne', country: 'Maldives', defaultRateToCdf: 150 },
+  { code: 'MMK', symbol: 'K', name: 'Kyat Myanmar', country: 'Myanmar', defaultRateToCdf: 1.1 },
+  { code: 'LAK', symbol: '₭', name: 'Kip Laotien', country: 'Laos', defaultRateToCdf: 0.1 },
+  { code: 'KHR', symbol: '៛', name: 'Riel Cambodgien', country: 'Cambodge', defaultRateToCdf: 0.56 },
+  { code: 'BND', symbol: 'B$', name: 'Dollar Brunéien', country: 'Brunéi', defaultRateToCdf: 1750 },
+  { code: 'MOP', symbol: 'MOP$', name: 'Pataca Macanaise', country: 'Macao', defaultRateToCdf: 286 },
+  { code: 'MNT', symbol: '₮', name: 'Tugrik Mongol', country: 'Mongolie', defaultRateToCdf: 0.67 },
+  { code: 'UZS', symbol: 'soʻm', name: 'Sum Ouzbek', country: 'Ouzbékistan', defaultRateToCdf: 0.18 },
+  { code: 'KGS', symbol: 'сом', name: 'Som Kirghize', country: 'Kirghizistan', defaultRateToCdf: 26 },
+  { code: 'TJS', symbol: 'SM', name: 'Somoni Tadjik', country: 'Tadjikistan', defaultRateToCdf: 210 },
+  { code: 'TMT', symbol: 'TMT', name: 'Manat Turkmène', country: 'Turkménistan', defaultRateToCdf: 655 },
+  { code: 'GEL', symbol: '₾', name: 'Lari Géorgien', country: 'Géorgie', defaultRateToCdf: 850 },
+  { code: 'AMD', symbol: '֏', name: 'Dram Arménien', country: 'Arménie', defaultRateToCdf: 5.8 },
+  { code: 'AZN', symbol: '₼', name: 'Manat Azerbaïdjanais', country: 'Azerbaïdjan', defaultRateToCdf: 1350 },
+  { code: 'BYN', symbol: 'Br', name: 'Rouble Biélorusse', country: 'Biélorussie', defaultRateToCdf: 700 },
+  { code: 'MDL', symbol: 'L', name: 'Leu Moldave', country: 'Moldavie', defaultRateToCdf: 130 },
+  { code: 'ISK', symbol: 'kr', name: 'Couronne Islandaise', country: 'Islande', defaultRateToCdf: 17 },
+  { code: 'RSD', symbol: 'din', name: 'Dinar Serbe', country: 'Serbie', defaultRateToCdf: 22 },
+  { code: 'BAM', symbol: 'KM', name: 'Mark Convertible', country: 'Bosnie-Herzégovine', defaultRateToCdf: 1350 },
+  { code: 'MKD', symbol: 'den', name: 'Denar Macédonien', country: 'Macédoine du Nord', defaultRateToCdf: 43 },
+  { code: 'ALL', symbol: 'Lek', name: 'Lek Albanais', country: 'Albanie', defaultRateToCdf: 24 },
+  { code: 'XPF', symbol: 'XPF', name: 'Franc CFP', country: 'Polynésie Française / Nouvelle-Calédonie', defaultRateToCdf: 22 },
+  { code: 'XCD', symbol: 'EC$', name: 'Dollar des Caraïbes Orientales', country: 'Caraïbes', defaultRateToCdf: 850 },
+  { code: 'CVE', symbol: 'Esc', name: 'Escudo Cap-Verdien', country: 'Cap-Vert', defaultRateToCdf: 24 },
+  { code: 'AOA', symbol: 'Kz', name: 'Kwanza Angolais', country: 'Angola', defaultRateToCdf: 2.7 },
+  { code: 'MZN', symbol: 'MT', name: 'Metical Mozambicain', country: 'Mozambique', defaultRateToCdf: 36 },
+  { code: 'ZMW', symbol: 'ZK', name: 'Kwacha Zambien', country: 'Zambie', defaultRateToCdf: 88 },
+  { code: 'BWP', symbol: 'P', name: 'Pula Botswanais', country: 'Botswana', defaultRateToCdf: 170 },
+  { code: 'NAD', symbol: 'N$', name: 'Dollar Namibien', country: 'Namibie', defaultRateToCdf: 125 },
+  { code: 'LSL', symbol: 'L', name: 'Loti Lesothan', country: 'Lesotho', defaultRateToCdf: 125 },
+  { code: 'SZL', symbol: 'E', name: 'Lilangeni Swazi', country: 'Eswatini', defaultRateToCdf: 125 },
+  { code: 'BIF', symbol: 'FBu', name: 'Franc Burundais', country: 'Burundi', defaultRateToCdf: 0.8 },
+  { code: 'RWF', symbol: 'FRw', name: 'Franc Rwandais', country: 'Rwanda', defaultRateToCdf: 1.7 },
+  { code: 'UGX', symbol: 'USh', name: 'Shilling Ougandais', country: 'Ouganda', defaultRateToCdf: 0.6 },
+  { code: 'TZS', symbol: 'TSh', name: 'Shilling Tanzanien', country: 'Tanzanie', defaultRateToCdf: 0.9 },
+  { code: 'SOS', symbol: 'Ssh', name: 'Shilling Somalien', country: 'Somalie', defaultRateToCdf: 4 },
+  { code: 'ETB', symbol: 'Br', name: 'Birr Éthiopien', country: 'Éthiopie', defaultRateToCdf: 40 },
+  { code: 'ERN', symbol: 'Nfk', name: 'Nakfa Érythréen', country: 'Érythrée', defaultRateToCdf: 150 },
+  { code: 'DJF', symbol: 'Fdj', name: 'Franc Djiboutien', country: 'Djibouti', defaultRateToCdf: 13 },
+  { code: 'SDG', symbol: 'SDG', name: 'Livre Soudanaise', country: 'Soudan', defaultRateToCdf: 3.8 },
+  { code: 'SSP', symbol: 'SSP', name: 'Livre Sud-Soudanaise', country: 'Soudan du Sud', defaultRateToCdf: 15 },
+  { code: 'KMF', symbol: 'CF', name: 'Franc Comorien', country: 'Comores', defaultRateToCdf: 5.4 },
+  { code: 'MGA', symbol: 'Ar', name: 'Ariary Malgache', country: 'Madagascar', defaultRateToCdf: 0.5 },
+  { code: 'MUR', symbol: 'Rs', name: 'Roupie Mauricienne', country: 'Maurice', defaultRateToCdf: 50 },
+  { code: 'SCR', symbol: 'SR', name: 'Roupie Seychelloise', country: 'Seychelles', defaultRateToCdf: 165 },
+  { code: 'MWK', symbol: 'MK', name: 'Kwacha Malawien', country: 'Malawi', defaultRateToCdf: 1.3 },
+  { code: 'ZWL', symbol: 'ZWL$', name: 'Dollar Zimbabwéen', country: 'Zimbabwe', defaultRateToCdf: 7 },
+  { code: 'GNF', symbol: 'FG', name: 'Franc Guinéen', country: 'Guinée', defaultRateToCdf: 0.26 },
+  { code: 'STN', symbol: 'Db', name: 'Dobra Santoméen', country: 'Sao Tomé-et-Principe', defaultRateToCdf: 100 },
+  { code: 'MRU', symbol: 'UM', name: 'Ouguiya Mauritanien', country: 'Mauritanie', defaultRateToCdf: 58 },
+  { code: 'JMD', symbol: 'J$', name: 'Dollar Jamaïcain', country: 'Jamaïque', defaultRateToCdf: 15 },
+  { code: 'TTD', symbol: 'TT$', name: 'Dollar de Trinité-et-Tobago', country: 'Trinité-et-Tobago', defaultRateToCdf: 340 },
+  { code: 'BBD', symbol: 'BBD$', name: 'Dollar Barbadien', country: 'Barbade', defaultRateToCdf: 1150 },
+  { code: 'BSD', symbol: 'BS$', name: 'Dollar Bahaméen', country: 'Bahamas', defaultRateToCdf: 2300 },
+  { code: 'BZD', symbol: 'BZ$', name: 'Dollar Bélizien', country: 'Belize', defaultRateToCdf: 1150 },
+  { code: 'HTG', symbol: 'G', name: 'Gourde Haïtienne', country: 'Haïti', defaultRateToCdf: 17 },
+  { code: 'DOP', symbol: 'RD$', name: 'Peso Dominicain', country: 'République Dominicaine', defaultRateToCdf: 39 },
+  { code: 'CUP', symbol: '$MN', name: 'Peso Cubain', country: 'Cuba', defaultRateToCdf: 95 },
+  { code: 'UYU', symbol: '$U', name: 'Peso Uruguayen', country: 'Uruguay', defaultRateToCdf: 58 },
+  { code: 'PYG', symbol: '₲', name: 'Guarani Paragوايen', country: 'Paraguay', defaultRateToCdf: 0.3 },
+  { code: 'BOB', symbol: 'Bs.', name: 'Boliviano Bolivien', country: 'Bolivie', defaultRateToCdf: 330 },
+  { code: 'GYD', symbol: 'GY$', name: 'Dollar Guyanais', country: 'Guyana', defaultRateToCdf: 11 },
+  { code: 'SRD', symbol: '$', name: 'Dollar Surinamais', country: 'Suriname', defaultRateToCdf: 62 },
+  { code: 'FJD', symbol: 'FJ$', name: 'Dollar Fidjien', country: 'Fidji', defaultRateToCdf: 1000 },
+  { code: 'PGK', symbol: 'K', name: 'Kina Papouasien', country: 'Papouasie-Nouvelle-Guinée', defaultRateToCdf: 600 },
+  { code: 'SBD', symbol: 'SI$', name: 'Dollar des Salomon', country: 'Îles Salomon', defaultRateToCdf: 270 },
+  { code: 'VUV', symbol: 'VT', name: 'Vatu Vanuatais', country: 'Vanuatu', defaultRateToCdf: 19 },
+  { code: 'WST', symbol: 'WS$', name: 'Tala Samoan', country: 'Samoa', defaultRateToCdf: 840 },
+  { code: 'TOP', symbol: 'T$', name: 'Paʻanga Tongien', country: 'Tonga', defaultRateToCdf: 980 },
+];
+
 export interface SubscriptionCategoryMeta {
   code: SubscriptionCategoryCode;
   shortCode: string;
@@ -424,20 +567,31 @@ export function convertFromCdf(
   rates: ExchangeRates = DEFAULT_EXCHANGE_RATES
 ): number {
   if (!Number.isFinite(amountCdf) || amountCdf <= 0) return 0;
-  if (currency === 'CDF') return Math.round(amountCdf);
-  if (currency === 'USD') {
+  const upper = String(currency || 'CDF').toUpperCase();
+  if (upper === 'CDF') return Math.round(amountCdf);
+  if (upper === 'USD') {
     const rate = rates.usdToCdf > 0 ? rates.usdToCdf : DEFAULT_EXCHANGE_RATES.usdToCdf;
     return Math.max(1, Math.round(amountCdf / rate));
   }
-  const rate = rates.eurToCdf > 0 ? rates.eurToCdf : DEFAULT_EXCHANGE_RATES.eurToCdf;
-  return Math.max(1, Math.round(amountCdf / rate));
+  if (upper === 'EUR') {
+    const rate = rates.eurToCdf > 0 ? rates.eurToCdf : DEFAULT_EXCHANGE_RATES.eurToCdf;
+    return Math.max(1, Math.round(amountCdf / rate));
+  }
+  const customRate = rates.customRates?.[upper];
+  if (customRate && customRate > 0) {
+    return Math.max(1, Math.round(amountCdf / customRate));
+  }
+  const meta = WORLD_CURRENCIES.find((c) => c.code === upper);
+  const baseRate = meta ? meta.defaultRateToCdf : 1;
+  return Math.max(1, Math.round(amountCdf / baseRate));
 }
 
 export function formatSingleCurrency(amount: number, currency: CurrencyCode): string {
   const formatted = formatDots(amount);
-  if (currency === 'CDF') return `${formatted} CDF`;
-  if (currency === 'USD') return `${formatted} $`;
-  return `${formatted} €`;
+  const upper = String(currency || 'CDF').toUpperCase();
+  const meta = WORLD_CURRENCIES.find((c) => c.code === upper);
+  const symbol = meta ? meta.symbol : upper;
+  return `${formatted} ${symbol}`;
 }
 
 export function formatPriceInCurrency(

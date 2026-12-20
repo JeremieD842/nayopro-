@@ -8,6 +8,7 @@ export type CatalogPhase = 'Phase 1' | 'Phase 2' | 'Phase 3' | 'Phase 4';
 export interface ExchangeRates {
   usdToCdf: number;
   eurToCdf: number;
+  customRates?: Record<string, number>;
   updatedAt?: string;
 }
 
