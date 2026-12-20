@@ -8,7 +8,8 @@
         "uid": { "type": "string", "maxLength": 128 },
         "email": { "type": "string", "maxLength": 160 },
         "name": { "type": "string", "maxLength": 120 },
-        "role": { "type": "string", "enum": ["ADMIN"] },
+        "role": { "type": "string", "enum": ["ADMIN", "SUPER_ADMIN", "FONDATEUR"] },
+        "roles": { "type": "array", "description": "Explicit admin roles (admin, super-admin, fondateur)." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

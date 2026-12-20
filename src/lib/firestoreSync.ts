@@ -69,6 +69,7 @@ import { api, getAuthToken } from './api.ts';
 import {
   ADMIN_FOUNDER_EMAIL,
   ensureAdminFirebaseSession,
+  ensureFreshFirebaseAdminToken,
   firebaseAuth,
   firebaseStorage,
   firestoreDb,
@@ -1023,17 +1024,31 @@ export async function publishBillboardAdOnline(
     panneauPayload.clics_whatsapp = typeof ad.clics_whatsapp === 'number' ? ad.clics_whatsapp : (ad.actions_whatsapp || 0);
   }
 
-  if (!canUseAdminUpdate && !hasFirebaseUser) {
-    if (options.requireGoogleAuth) {
-      const signedAdmin = await ensureAdminFirebaseSession({ interactive: true });
-      panneauPayload.ownerUid = signedAdmin.uid;
-    } else {
-      throw new Error('Connexion Firebase Admin requise pour publier dans Firestore.');
-    }
-  } else if (firebaseAuth.currentUser?.uid && !panneauPayload.ownerUid) {
-    panneauPayload.ownerUid = firebaseAuth.currentUser.uid;
+  let activeAdminUid = firebaseAuth.currentUser?.uid || '';
+  if (options.requireGoogleAuth || canUseAdminUpdate) {
+    const { user: freshAdminUser } = await ensureFreshFirebaseAdminToken({
+      interactive: Boolean(options.requireGoogleAuth),
+    });
+    activeAdminUid = freshAdminUser.uid;
+    panneauPayload.ownerUid = freshAdminUser.uid;
+  } else if (!hasFirebaseUser) {
+    throw new Error(
+      `Session Google Admin (${ADMIN_FOUNDER_EMAIL}) absente ou expirée. Cliquez sur « Vérifier mon statut Admin » puis « Vider le cache & Reconnecter Admin ».`
+    );
+  } else if (activeAdminUid && !panneauPayload.ownerUid) {
+    panneauPayload.ownerUid = activeAdminUid;
   }
   await upsertDocWithServerTimestamps(COLLECTIONS.panneau, safeAdId, panneauPayload);
+  console.info('[NAYOpro Admin Publish]', {
+    collection: COLLECTIONS.panneau,
+    adId: safeAdId,
+    uid: activeAdminUid,
+    email: firebaseAuth.currentUser?.email || '',
+    tokenFresh: true,
+    status: panneauPayload.status,
+    statut: panneauPayload.statut,
+    hasVideo: Boolean(resolvedVideoUrl),
+  });
   const firestoreSynced = true;
   const firestoreSyncError: string | undefined = undefined;
   if (isFirebaseAdminSignedIn()) {

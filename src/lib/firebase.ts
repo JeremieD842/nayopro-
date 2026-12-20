@@ -207,6 +207,22 @@ export function isFirebaseAdminSignedIn(user: User | null = firebaseAuth.current
   );
 }
 
+export const FOUNDER_ADMIN_ROLES = ['admin', 'super-admin', 'fondateur'] as const;
+
+export interface AdminAuthStatusReport {
+  connected: boolean;
+  email: string;
+  uid: string;
+  emailVerified: boolean;
+  isFounder: boolean;
+  roleLabel: string;
+  roles: string[];
+  tokenFresh: boolean;
+  tokenExpIso: string;
+  firestoreAdminDocExists: boolean;
+  firestoreCheckError: string;
+}
+
 const ensuredAdminRegistryUids = new Set<string>();
 const pendingAdminRegistryUids = new Map<string, Promise<void>>();
 
@@ -218,17 +234,38 @@ export async function ensureAdminRegistryDoc(user: User): Promise<void> {
 
   const task = (async () => {
     const adminDocRef = doc(firestoreDb, 'admins', user.uid);
+    const normalizedEmail = (user.email || ADMIN_FOUNDER_EMAIL).trim().toLowerCase();
+    const safeName = (user.displayName || 'Jérémie D.').trim().slice(0, 120) || 'Jérémie D.';
+    const targetRoles = [...FOUNDER_ADMIN_ROLES];
     try {
       const snap = await getDoc(adminDocRef);
       if (!snap.exists()) {
         await setDoc(adminDocRef, {
           uid: user.uid,
-          email: (user.email || ADMIN_FOUNDER_EMAIL).trim().toLowerCase(),
-          name: (user.displayName || 'Jérémie D.').trim().slice(0, 120) || 'Jérémie D.',
+          email: normalizedEmail,
+          name: safeName,
           role: 'ADMIN',
+          roles: targetRoles,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+      } else {
+        const existingData = snap.data() || {};
+        const existingRoles = Array.isArray(existingData.roles) ? existingData.roles : [];
+        const hasAllRoles = targetRoles.every((r) => existingRoles.includes(r));
+        if (!hasAllRoles || existingData.role !== 'ADMIN') {
+          await setDoc(
+            adminDocRef,
+            {
+              email: normalizedEmail,
+              name: safeName,
+              role: 'ADMIN',
+              roles: targetRoles,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          );
+        }
       }
       ensuredAdminRegistryUids.add(user.uid);
     } catch (err) {
@@ -251,7 +288,7 @@ if (typeof window !== 'undefined') {
 }
 
 export async function ensureAdminFirebaseSession(
-  options: { interactive?: boolean; preferPopupImmediately?: boolean } = {}
+  options: { interactive?: boolean; preferPopupImmediately?: boolean; forceTokenRefresh?: boolean } = {}
 ): Promise<User> {
   let current = firebaseAuth.currentUser;
   if (!current && !options.preferPopupImmediately) {
@@ -259,8 +296,26 @@ export async function ensureAdminFirebaseSession(
   }
 
   if (isFirebaseAdminSignedIn(current)) {
-    await ensureAdminRegistryDoc(current!);
-    return current!;
+    if (options.forceTokenRefresh !== false) {
+      try {
+        await current!.getIdToken(true);
+      } catch (tokenErr: any) {
+        const tokenCode = String(tokenErr?.code || '');
+        if (options.interactive !== true) {
+          throw new Error(
+            'Session Firebase expirée. Cliquez sur « Vérifier mon statut Admin » puis « Vider le cache & Reconnecter Admin ».'
+          );
+        }
+        console.warn('Firebase Admin token refresh failed, re-authenticating:', tokenCode || tokenErr);
+        await signOut(firebaseAuth).catch(() => {});
+        ensuredAdminRegistryUids.clear();
+        current = null;
+      }
+    }
+    if (current && isFirebaseAdminSignedIn(current)) {
+      await ensureAdminRegistryDoc(current);
+      return current;
+    }
   }
 
   if (options.interactive !== true) {
@@ -284,6 +339,8 @@ export async function ensureAdminFirebaseSession(
         `Compte Google non autorisé (${cred.user.email || 'inconnu'}). Connectez-vous avec ${ADMIN_FOUNDER_EMAIL}.`
       );
     }
+    await cred.user.getIdToken(true);
+    ensuredAdminRegistryUids.delete(cred.user.uid);
     await ensureAdminRegistryDoc(cred.user);
     return cred.user;
   } catch (err: any) {
@@ -300,6 +357,121 @@ export async function ensureAdminFirebaseSession(
     }
     throw err instanceof Error ? err : new Error('Connexion Google impossible, réessayez.');
   }
+}
+
+export async function ensureFreshFirebaseAdminToken(
+  options: { interactive?: boolean; preferPopupImmediately?: boolean } = {}
+): Promise<{ user: User; idToken: string }> {
+  const user = await ensureAdminFirebaseSession({
+    interactive: options.interactive,
+    preferPopupImmediately: options.preferPopupImmediately,
+    forceTokenRefresh: true,
+  });
+  const idToken = await user.getIdToken(true);
+  if (!idToken) {
+    throw new Error('Token Firebase Auth vide. Cliquez sur « Vider le cache & Reconnecter Admin ».');
+  }
+  return { user, idToken };
+}
+
+export async function inspectAdminAuthStatus(): Promise<AdminAuthStatusReport> {
+  const user = firebaseAuth.currentUser || (await waitForFirebaseAuthReady());
+  if (!user) {
+    return {
+      connected: false,
+      email: '',
+      uid: '',
+      emailVerified: false,
+      isFounder: false,
+      roleLabel: 'Non connecté à Firebase Auth',
+      roles: [],
+      tokenFresh: false,
+      tokenExpIso: '',
+      firestoreAdminDocExists: false,
+      firestoreCheckError: `Connectez-vous avec ${ADMIN_FOUNDER_EMAIL} pour activer la publication Firestore.`,
+    };
+  }
+
+  let tokenFresh = false;
+  let tokenExpIso = '';
+  let firestoreCheckError = '';
+  try {
+    const tokenRes = await user.getIdTokenResult(true);
+    tokenFresh = Boolean(tokenRes?.token);
+    tokenExpIso = tokenRes?.expirationTime || '';
+  } catch (err) {
+    firestoreCheckError = err instanceof Error ? err.message : 'Impossible de rafraîchir le token Firebase Auth.';
+  }
+
+  const isFounder = isFirebaseAdminSignedIn(user);
+  let firestoreAdminDocExists = false;
+  let storedRoles: string[] = [];
+  if (isFounder) {
+    await ensureAdminRegistryDoc(user).catch(() => {});
+  }
+  try {
+    const adminSnap = await getDocFromServer(doc(firestoreDb, 'admins', user.uid));
+    firestoreAdminDocExists = adminSnap.exists();
+    const rawRoles = adminSnap.data()?.roles;
+    if (Array.isArray(rawRoles)) {
+      storedRoles = rawRoles.map((r) => String(r));
+    }
+  } catch (err) {
+    if (!firestoreCheckError) {
+      firestoreCheckError = err instanceof Error ? err.message : 'Lecture Firestore admins/{uid} impossible.';
+    }
+  }
+
+  const effectiveRoles =
+    isFounder && storedRoles.length === 0 ? [...FOUNDER_ADMIN_ROLES] : storedRoles;
+
+  return {
+    connected: true,
+    email: user.email || '',
+    uid: user.uid,
+    emailVerified: Boolean(user.emailVerified),
+    isFounder,
+    roleLabel: isFounder ? 'ADMIN · SUPER-ADMIN · FONDATEUR' : 'UTILISATEUR STANDARD (Non Admin)',
+    roles: effectiveRoles,
+    tokenFresh,
+    tokenExpIso,
+    firestoreAdminDocExists,
+    firestoreCheckError,
+  };
+}
+
+export async function resetAdminCacheAndReconnect(): Promise<AdminAuthStatusReport> {
+  if (typeof window !== 'undefined') {
+    try {
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(
+          regs.map(async (reg) => {
+            try {
+              reg.active?.postMessage({ type: 'CLEAR_ALL_CACHES' });
+            } catch {}
+            await reg.unregister().catch(() => false);
+          })
+        );
+      }
+    } catch {}
+    try {
+      if ('caches' in window) {
+        const keys = await window.caches.keys();
+        await Promise.all(keys.map((k) => window.caches.delete(k).catch(() => false)));
+      }
+    } catch {}
+  }
+
+  ensuredAdminRegistryUids.clear();
+  pendingAdminRegistryUids.clear();
+  await signOut(firebaseAuth).catch(() => {});
+  await ensureAdminFirebaseSession({
+    interactive: true,
+    preferPopupImmediately: true,
+    forceTokenRefresh: true,
+  });
+  return inspectAdminAuthStatus();
 }
 
 export async function signOutFirebaseAdmin(): Promise<void> {

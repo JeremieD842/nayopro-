@@ -90,9 +90,13 @@ import { buildOfficialInvoiceHtml, buildOfficialQuoteHtml, downloadHtmlDocument 
 import { PaymentLogo } from './PaymentLogo.tsx';
 import {
   ADMIN_FOUNDER_EMAIL,
+  type AdminAuthStatusReport,
   ensureAdminFirebaseSession,
+  ensureFreshFirebaseAdminToken,
   firebaseAuth,
+  inspectAdminAuthStatus,
   isFirebaseAdminSignedIn,
+  resetAdminCacheAndReconnect,
   subscribeFirebaseAdminAuth,
   testConnection,
   waitForFirebaseAuthReady,
@@ -851,6 +855,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [adUploadLabel, setAdUploadLabel] = useState<string | null>(null);
   const [adUploadSuccessMsg, setAdUploadSuccessMsg] = useState<string | null>(null);
   const [firebaseAdminConnected, setFirebaseAdminConnected] = useState<boolean>(() => isFirebaseAdminSignedIn());
+  const [adminStatusReport, setAdminStatusReport] = useState<AdminAuthStatusReport | null>(null);
+  const [checkingAdminStatus, setCheckingAdminStatus] = useState(false);
+  const [resettingAdminCache, setResettingAdminCache] = useState(false);
   // Synchronisation temps réel unique (ref-counted onSnapshot, auto-unsubscribe)
   // pour Clients, Produits, Commandes et Points dès que l'admin est connecté.
   const liveClientsSync = useFirestoreSync('utilisateurs', { enabled: firebaseAdminConnected, limitCount: 250 });
@@ -1880,14 +1887,50 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setAdVideoError(null);
     setAdFormError(null);
     try {
-      await ensureAdminFirebaseSession({ interactive: true, preferPopupImmediately: true });
+      await ensureFreshFirebaseAdminToken({ interactive: true, preferPopupImmediately: true });
       setFirebaseAdminConnected(true);
+      const report = await inspectAdminAuthStatus();
+      setAdminStatusReport(report);
     } catch (err) {
       setAdFormError(
         err instanceof Error
           ? err.message
           : 'Connexion Google annulée ou momentanément indisponible.'
       );
+    }
+  };
+
+  const handleCheckAdminStatus = async () => {
+    setCheckingAdminStatus(true);
+    setAdFormError(null);
+    try {
+      const report = await inspectAdminAuthStatus();
+      setAdminStatusReport(report);
+      setFirebaseAdminConnected(report.isFounder && report.tokenFresh);
+    } catch (err) {
+      setAdFormError(
+        err instanceof Error ? err.message : 'Vérification du statut Admin impossible.'
+      );
+    } finally {
+      setCheckingAdminStatus(false);
+    }
+  };
+
+  const handleResetAdminCacheAndReconnect = async () => {
+    setResettingAdminCache(true);
+    setAdFormError(null);
+    setAdVideoError(null);
+    try {
+      const report = await resetAdminCacheAndReconnect();
+      setAdminStatusReport(report);
+      setFirebaseAdminConnected(report.isFounder && report.tokenFresh);
+      notifySuccess(`Cache vidé et session Admin rafraîchie (${report.email || ADMIN_FOUNDER_EMAIL}).`);
+    } catch (err) {
+      setAdFormError(
+        err instanceof Error ? err.message : 'Impossible de vider le cache et reconnecter Admin.'
+      );
+    } finally {
+      setResettingAdminCache(false);
     }
   };
 
@@ -2842,18 +2885,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return;
     }
 
-    if (!isFirebaseAdminSignedIn()) {
-      try {
-        await ensureAdminFirebaseSession({ interactive: true, preferPopupImmediately: true });
-        setFirebaseAdminConnected(true);
-      } catch (authErr) {
-        setAdFormError(
-          authErr instanceof Error
-            ? authErr.message
-            : `Connexion Google Admin (${ADMIN_FOUNDER_EMAIL}) annulée ou bloquée. Cliquez sur « Connecter Google Admin » pour réessayer.`
-        );
-        return;
-      }
+    try {
+      await ensureFreshFirebaseAdminToken({
+        interactive: true,
+        preferPopupImmediately: !isFirebaseAdminSignedIn(),
+      });
+      setFirebaseAdminConnected(true);
+    } catch (authErr) {
+      setAdFormError(
+        authErr instanceof Error
+          ? authErr.message
+          : `Connexion Google Admin (${ADMIN_FOUNDER_EMAIL}) annulée ou bloquée. Cliquez sur « Vider le cache & Reconnecter Admin ».`
+      );
+      return;
     }
 
     publishingAdRef.current = true;
@@ -10060,6 +10104,15 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                 <RefreshCw className={`w-4 h-4 text-[#FFC107] ${refreshingAds ? 'animate-spin' : ''}`} />
                 <span>Actualiser</span>
               </button>
+              <button
+                type="button"
+                onClick={() => void handleCheckAdminStatus()}
+                disabled={checkingAdminStatus}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-[#071A3E] border border-amber-300 text-xs sm:text-sm font-black shadow-xs transition-colors"
+              >
+                <ShieldCheck className="w-4 h-4 text-[#071A3E]" />
+                <span>{checkingAdminStatus ? 'Vérification...' : 'Vérifier mon statut Admin'}</span>
+              </button>
               {adsSubTab === 'list' && (
                 <button
                   type="button"
@@ -10073,6 +10126,83 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
             </div>
           </div>
 
+          {adminStatusReport && (
+            <div className="p-4 rounded-2xl bg-slate-50 border-2 border-[#071A3E]/20 text-xs sm:text-sm space-y-2.5 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-black text-[#071A3E]">
+                  <ShieldCheck className={`w-4 h-4 ${adminStatusReport.isFounder && adminStatusReport.tokenFresh ? 'text-emerald-600' : 'text-red-600'}`} />
+                  <span>Statut Admin Firebase</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAdminStatusReport(null)}
+                  aria-label="Fermer"
+                  className="text-slate-500 hover:text-slate-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                <div className="p-2.5 rounded-xl bg-white border border-slate-200">
+                  <div className="font-bold text-slate-500">Email connecté</div>
+                  <div className="font-black text-[#071A3E] break-all">
+                    {adminStatusReport.email || 'Non connecté à Google'}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-white border border-slate-200">
+                  <div className="font-bold text-slate-500">UID Firebase</div>
+                  <div className="font-mono font-black text-[#071A3E] break-all">
+                    {adminStatusReport.uid || '—'}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-white border border-slate-200">
+                  <div className="font-bold text-slate-500">Rôle</div>
+                  <div className="font-black text-[#071A3E]">
+                    {adminStatusReport.roleLabel}
+                    {adminStatusReport.roles.length > 0 && (
+                      <span className="block text-[11px] font-semibold text-emerald-700">
+                        ({adminStatusReport.roles.join(', ')})
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700">
+                <span>
+                  Token actuel :{' '}
+                  <strong className={adminStatusReport.tokenFresh ? 'text-emerald-700' : 'text-red-700'}>
+                    {adminStatusReport.tokenFresh ? 'Valide & rafraîchi' : 'Absent / expiré'}
+                  </strong>
+                  {' · '}Firestore <code>admins/{'{uid}'}</code> :{' '}
+                  <strong className={adminStatusReport.firestoreAdminDocExists ? 'text-emerald-700' : 'text-amber-700'}>
+                    {adminStatusReport.firestoreAdminDocExists ? 'Créé' : 'Non détecté'}
+                  </strong>
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleCheckAdminStatus()}
+                    disabled={checkingAdminStatus}
+                    className="px-3 py-1.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-[#071A3E] font-black"
+                  >
+                    {checkingAdminStatus ? 'Actualisation...' : 'Actualiser'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleResetAdminCacheAndReconnect()}
+                    disabled={resettingAdminCache}
+                    className="px-3 py-1.5 rounded-xl bg-[#071A3E] hover:bg-[#0A2A5E] text-[#FFC107] font-black"
+                  >
+                    {resettingAdminCache ? 'Reconnexion...' : 'Vider le cache & Reconnecter Admin'}
+                  </button>
+                </div>
+              </div>
+              {adminStatusReport.firestoreCheckError && (
+                <p className="text-xs font-bold text-red-700">{adminStatusReport.firestoreCheckError}</p>
+              )}
+            </div>
+          )}
+
           {adsSubTab === 'impact' ? (
             <AdminImpactDashboardPanel />
           ) : (
@@ -10081,16 +10211,15 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
           {(adFormError || adVideoError || adAudioError) ? (
             <div role="alert" className="p-3.5 rounded-2xl bg-red-50 border-2 border-red-500 text-xs sm:text-sm font-black text-red-700 flex flex-wrap items-center justify-between gap-3">
               <span>{adFormError || adVideoError || adAudioError}</span>
-              <div className="flex items-center gap-2 shrink-0">
-                {!firebaseAdminConnected && (
-                  <button
-                    type="button"
-                    onClick={() => void handleConnectGoogleAdminForUpload()}
-                    className="px-3 py-1.5 rounded-xl bg-[#071A3E] hover:bg-[#0A2A5E] text-white text-xs font-black whitespace-nowrap"
-                  >
-                    Connecter Google Admin
-                  </button>
-                )}
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleResetAdminCacheAndReconnect()}
+                  disabled={resettingAdminCache}
+                  className="px-3 py-1.5 rounded-xl bg-[#071A3E] hover:bg-[#0A2A5E] text-[#FFC107] text-xs font-black whitespace-nowrap"
+                >
+                  {resettingAdminCache ? 'Reconnexion...' : 'Vider le cache & Reconnecter Admin'}
+                </button>
                 <button
                   type="button"
                   onClick={() => {
