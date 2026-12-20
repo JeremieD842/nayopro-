@@ -386,8 +386,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     api
       .getCielOuvertState()
       .then((res) => {
-        if (res?.marketWindow) {
-          setCielOuvertActive(res.marketWindow.isOpen || res.schedule.mode !== 'FERME');
+        if (res?.schedule) {
+          const isClientOpen = Boolean(res.schedule.enabled) && Boolean(res.marketWindow?.isOpen);
+          setCielOuvertActive(isClientOpen);
+          localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
         }
       })
       .catch(() => {});

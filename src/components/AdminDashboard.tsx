@@ -52,7 +52,9 @@ import {
   Pin,
   Play,
   Plus,
+  Power,
   Printer,
+  Radio,
   RefreshCw,
   Search,
   Send,
@@ -242,6 +244,7 @@ import type {
   BillboardZonePricing,
   BlockedAttemptRecord,
   CategoryPriceMatrix,
+  CielOuvertScheduleConfig,
   ConversationThread,
   DailyNayoReport,
   DepartmentItem,
@@ -759,6 +762,46 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [activationDuration, setActivationDuration] = useState<FounderDurationKey>('1_MONTH');
   const [activationStartDate, setActivationStartDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [activationBusy, setActivationBusy] = useState(false);
+
+  // BOUTON MARCHÉ CIEL OUVERT : [ ACTIVER / DÉSACTIVER ] — Interrupteur Maître Boss
+  const [cielOuvertSchedule, setCielOuvertSchedule] = useState<CielOuvertScheduleConfig | null>(null);
+  const [togglingCielOuvert, setTogglingCielOuvert] = useState(false);
+
+  useEffect(() => {
+    const syncSchedule = () => {
+      api.getCielOuvertState()
+        .then((res) => {
+          if (res?.schedule) setCielOuvertSchedule(res.schedule);
+        })
+        .catch(() => {});
+    };
+    syncSchedule();
+    window.addEventListener('nayopro_ciel_ouvert_updated', syncSchedule);
+    return () => {
+      window.removeEventListener('nayopro_ciel_ouvert_updated', syncSchedule);
+    };
+  }, []);
+
+  const handleToggleCielOuvertMaster = async () => {
+    try {
+      setTogglingCielOuvert(true);
+      const nextTarget = !cielOuvertSchedule?.enabled;
+      const res = await api.adminToggleCielOuvert(nextTarget);
+      setCielOuvertSchedule(res.schedule);
+      const isClientOpen = Boolean(res.schedule.enabled) && Boolean(res.marketWindow?.isOpen);
+      localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
+      window.dispatchEvent(new Event('nayopro_ciel_ouvert_updated'));
+      setActionNotice(
+        res.schedule.enabled
+          ? `BOUTON MARCHÉ CIEL OUVERT : ACTIVÉ — La programmation automatique (${res.schedule.dailyStartTime} - ${res.schedule.dailyEndTime} Kinshasa) est en vigueur.`
+          : 'BOUTON MARCHÉ CIEL OUVERT : DÉSACTIVÉ — Le marché est immédiatement coupé pour tous les clients.'
+      );
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'Erreur lors du basculement du marché Ciel Ouvert');
+    } finally {
+      setTogglingCielOuvert(false);
+    }
+  };
 
   const [paymentModalUser, setPaymentModalUser] = useState<UserAccount | null>(null);
   const [payOpInput, setPayOpInput] = useState<PaymentOperator>('M-Pesa');
@@ -7110,6 +7153,95 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
             <LogOut className="w-4 h-4" />
             {tr.logout}
           </button>
+        </div>
+      </div>
+
+      {/* BOUTON MARCHÉ CIEL OUVERT : [ ACTIVER / DÉSACTIVER ] — INTERRUPTEUR MAÎTRE BOSS */}
+      <div
+        className={`rounded-3xl border-2 p-4 sm:p-5 transition-all shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4 ${
+          cielOuvertSchedule?.enabled
+            ? 'bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 border-amber-300 text-[#071A3E]'
+            : 'bg-slate-900 border-red-500/70 text-white'
+        }`}
+      >
+        <div className="flex items-start sm:items-center gap-3.5">
+          <div
+            className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 shadow ${
+              cielOuvertSchedule?.enabled
+                ? 'bg-[#071A3E] text-[#FFC107] ring-2 ring-amber-300'
+                : 'bg-red-500/20 text-red-400 border border-red-500/40'
+            }`}
+          >
+            <Radio className={`w-6 h-6 ${cielOuvertSchedule?.enabled ? 'animate-pulse' : ''}`} />
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-[11px] sm:text-xs font-black tracking-wider uppercase px-2.5 py-0.5 rounded-full bg-[#071A3E] text-[#FFC107]">
+                BOUTON MARCHÉ CIEL OUVERT : [ ACTIVER / DÉSACTIVER ]
+              </span>
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wide ${
+                  cielOuvertSchedule?.enabled ? 'bg-emerald-600 text-white shadow-sm' : 'bg-red-600 text-white shadow-sm'
+                }`}
+              >
+                {cielOuvertSchedule?.enabled ? '● MARCHÉ ACTIVÉ' : '○ MARCHÉ DÉSACTIVÉ'}
+              </span>
+            </div>
+            <h3 className="font-display font-black text-lg sm:text-xl mt-1.5 leading-tight">
+              {cielOuvertSchedule?.enabled
+                ? 'MARCHÉ CIEL OUVERT : ACTIVÉ — Programmation Automatique en vigueur'
+                : 'MARCHÉ CIEL OUVERT : DÉSACTIVÉ — Marché coupé pour tous les clients'}
+            </h3>
+            <p
+              className={`text-xs mt-0.5 font-bold ${
+                cielOuvertSchedule?.enabled ? 'text-[#071A3E]/90' : 'text-slate-300'
+              }`}
+            >
+              {cielOuvertSchedule?.enabled
+                ? `Horaires programmés : ${cielOuvertSchedule.dailyStartTime} → ${cielOuvertSchedule.dailyEndTime} (Kinshasa UTC+1) · Bande dorée et Tables visibles aux heures prévues`
+                : 'Interrupteur Général Coupé : aucun bandeau, aucun bouton ENTRER chez les clients même pendant les heures programmées'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            disabled={togglingCielOuvert}
+            onClick={handleToggleCielOuvertMaster}
+            className={`min-h-[48px] px-6 py-3 rounded-2xl text-xs sm:text-sm font-black shadow-lg transition-transform active:scale-95 flex items-center justify-center gap-2 ${
+              cielOuvertSchedule?.enabled
+                ? 'bg-[#071A3E] hover:bg-black text-white hover:text-red-300'
+                : 'bg-emerald-500 hover:bg-emerald-400 text-[#071A3E]'
+            }`}
+          >
+            {togglingCielOuvert ? (
+              <RefreshCw className="w-4 h-4 animate-spin" />
+            ) : cielOuvertSchedule?.enabled ? (
+              <>
+                <Power className="w-4 h-4 text-red-400" />
+                <span>DÉSACTIVER LE MARCHÉ</span>
+              </>
+            ) : (
+              <>
+                <Radio className="w-4 h-4 text-[#071A3E]" />
+                <span>ACTIVER LE MARCHÉ</span>
+              </>
+            )}
+          </button>
+          {onOpenSitePage && (
+            <button
+              type="button"
+              onClick={() => onOpenSitePage('ciel-ouvert')}
+              className={`min-h-[48px] px-4 py-3 rounded-2xl text-xs font-black shadow border transition-colors ${
+                cielOuvertSchedule?.enabled
+                  ? 'bg-white hover:bg-slate-100 text-[#071A3E] border-amber-300'
+                  : 'bg-white/10 hover:bg-white/20 text-white border-white/20'
+              }`}
+            >
+              Ouvrir Ciel Ouvert
+            </button>
+          )}
         </div>
       </div>
 

@@ -186,6 +186,7 @@ export interface UserAccount {
   providerId?: string;
   companyId?: string;
   adminVisibleCode?: string;
+  codeSecret?: string;
   idDocumentDataUrl?: string;
   diplomaDocUrl?: string;
   diplomaVerified?: boolean;

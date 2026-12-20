@@ -2454,6 +2454,16 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  adminToggleCielOuvert: (enabled?: boolean) =>
+    request<{
+      schedule: CielOuvertScheduleConfig;
+      marketWindow: CielOuvertMarketWindow;
+      formulas: CielOuvertFormulaConfig[];
+    }>('/api/admin/ciel-ouvert/toggle', {
+      method: 'POST',
+      body: JSON.stringify({ enabled }),
+    }),
+
   adminCreateMemberFree: (payload: {
     name: string;
     phone?: string;

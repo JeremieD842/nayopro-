@@ -605,7 +605,7 @@ export interface CielOuvertSessionState {
 }
 
 export function getCielOuvertSessionState(): CielOuvertSessionState {
-  const active = localStorage.getItem('nayopro_ciel_ouvert_active') !== 'false';
+  const active = localStorage.getItem('nayopro_ciel_ouvert_active') === 'true';
   const scheduledAt = localStorage.getItem('nayopro_ciel_ouvert_scheduled') || undefined;
   let tablePrices: CielOuvertSessionState['tablePrices'] = {
     table2h: 5,

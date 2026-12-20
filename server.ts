@@ -13693,8 +13693,16 @@ export async function createApp(
     const db = getDb();
     const prev = db.cielOuvertSchedule || getDefaultCielOuvertSchedule();
     const rawMode = sanitizeText(req.body?.mode, 20).toUpperCase();
-    const mode = rawMode === 'PROGRAMME' || rawMode === 'FERME' || rawMode === 'OUVERT' ? rawMode : prev.mode;
-    const enabled = req.body?.enabled !== undefined ? Boolean(req.body.enabled) : mode !== 'FERME';
+    const incomingMode = rawMode === 'PROGRAMME' || rawMode === 'FERME' || rawMode === 'OUVERT' ? rawMode : undefined;
+    const enabled =
+      req.body?.enabled !== undefined
+        ? Boolean(req.body.enabled)
+        : incomingMode !== undefined
+          ? incomingMode !== 'FERME'
+          : prev.enabled;
+    const mode = incomingMode !== undefined
+      ? (enabled && incomingMode === 'FERME' ? 'PROGRAMME' : incomingMode)
+      : (enabled && prev.mode === 'FERME' ? 'PROGRAMME' : prev.mode);
     const dailyStartTime = /^\d{2}:\d{2}$/.test(String(req.body?.dailyStartTime || ''))
       ? String(req.body.dailyStartTime)
       : prev.dailyStartTime;
@@ -13725,7 +13733,29 @@ export async function createApp(
       updatedAt: new Date().toISOString(),
       updatedBy: BRAND_INFO.founder,
     };
-    addAdminLog('Programmation Marché Ciel Ouvert', `${mode} · ${dailyStartTime}→${dailyEndTime} · ${durationDays}j`);
+    addAdminLog('Programmation Marché Ciel Ouvert', `${enabled ? 'ACTIVÉ' : 'DÉSACTIVÉ'} · ${mode} · ${dailyStartTime}→${dailyEndTime} · ${durationDays}j`);
+    saveDatabase();
+    res.json({
+      schedule: db.cielOuvertSchedule,
+      marketWindow: computeCielOuvertMarketWindow(db.cielOuvertSchedule),
+      formulas: getCielOuvertFormulasList(db.cielOuvertSchedule, db.exchangeRates?.usdToCdf || 2850),
+    });
+  });
+
+  // BOUTON MARCHÉ CIEL OUVERT : [ ACTIVER / DÉSACTIVER ] (Interrupteur Maître Boss)
+  app.post('/api/admin/ciel-ouvert/toggle', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    const prev = db.cielOuvertSchedule || getDefaultCielOuvertSchedule();
+    const enabled = req.body?.enabled !== undefined ? Boolean(req.body.enabled) : !prev.enabled;
+    const mode = prev.mode === 'FERME' && enabled ? 'PROGRAMME' : prev.mode;
+    db.cielOuvertSchedule = {
+      ...prev,
+      enabled,
+      mode,
+      updatedAt: new Date().toISOString(),
+      updatedBy: BRAND_INFO.founder,
+    };
+    addAdminLog('Bouton Marché Ciel Ouvert', enabled ? 'ACTIVÉ (Programmation Automatique en vigueur)' : 'DÉSACTIVÉ (Marché coupé)');
     saveDatabase();
     res.json({
       schedule: db.cielOuvertSchedule,

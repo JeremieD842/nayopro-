@@ -1,6 +1,6 @@
 {
   "adminCredentialHash": "a6ba78adbde1ea7c2c3c79667f86576b:89e9bf7301f7cd3ba73bf725784d02fe9cd5e33970b1485a3c81a44f7641f65a74ebf718a0e7a5dddcf6635d7afc1bbd2fbf8f39716983ddbb5ed0dc0d923db1",
-  "adminPinHash": "8d80f004a32bc7c6d8b08a8e80d3b35a:3848404d130ef4a83fa8b32cfa632c125888d3a969b30b75d2415af48b4c6952a6800696601f3ba858c9787173b070e02c31eda689246a1e028143489fd0e23c",
+  "adminPinHash": "2d312994adafb9d371367598d6dc18c3:485e51c3a603efbf7768202be1dd7cf46cb86e73ff5dce1b87a1945adec55d7c6c40349a1843c3cd5c67696fb85f29229fc5c5d63102d3a15f87bd782c65e258",
   "adminEmailOverride": null,
   "adminPhoneOverride": null,
   "adminIpSecurity": {},
@@ -71,6 +71,8 @@
       "currentCommune": "Gombe",
       "avatarDataUrl": "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80",
       "matricule": "NAYO-CL-9121UX7",
+      "codeSecret": "1234",
+      "adminVisibleCode": "1234",
       "suspended": false,
       "lastActiveAt": "2026-12-20T18:48:17.267Z",
       "createdAt": "2026-12-20T18:44:31.670Z",
@@ -117,7 +119,7 @@
       "role": "ADMIN",
       "name": "Jérémie D.",
       "email": "dimbelejeremie50@gmail.com",
-      "phone": "+243821338794",
+      "phone": "+243 821 338 794",
       "province": "Kinshasa",
       "commune": "Gombe",
       "suspended": false,
@@ -2726,11 +2728,11 @@
     "eurToCdf": 3050
   },
   "visitorStats": {
-    "total": 68,
+    "total": 70,
     "dailyLog": {
       "2026-12-18": 52,
       "2026-12-19": 14,
-      "2026-12-20": 2
+      "2026-12-20": 4
     }
   },
   "broadcasts": [],
@@ -2919,7 +2921,7 @@
   "patronSecurityAlerts": [],
   "cielOuvertSchedule": {
     "enabled": true,
-    "mode": "OUVERT",
+    "mode": "PROGRAMME",
     "dailyStartTime": "08:00",
     "dailyEndTime": "22:00",
     "startDateIso": "2026-12-20",

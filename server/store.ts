@@ -740,7 +740,7 @@ export function getDefaultCielOuvertSchedule(nowMs = Date.now()): CielOuvertSche
   const { dateIso } = getKinshasaTimeParts(nowMs);
   return {
     enabled: true,
-    mode: 'OUVERT',
+    mode: 'PROGRAMME',
     dailyStartTime: '08:00',
     dailyEndTime: '22:00',
     startDateIso: dateIso,
@@ -878,9 +878,9 @@ export function computeCielOuvertMarketWindow(
 
 export function getCielOuvertDailyWindowMinutes(schedule?: Partial<CielOuvertScheduleConfig> | null): number {
   const dailyStartTime = /^\d{2}:\d{2}$/.test(schedule?.dailyStartTime || '') ? schedule!.dailyStartTime! : '08:00';
-  const dailyEndTime = /^\d{2}:\d{2}$/.test(schedule?.dailyEndTime || '') ? schedule!.dailyEndTime! : '20:00';
+  const dailyEndTime = /^\d{2}:\d{2}$/.test(schedule?.dailyEndTime || '') ? schedule!.dailyEndTime! : '22:00';
   const startMin = parseHhMmToMinutes(dailyStartTime, 8 * 60, false);
-  const endMin = parseHhMmToMinutes(dailyEndTime, 20 * 60, true);
+  const endMin = parseHhMmToMinutes(dailyEndTime, 22 * 60, true);
   if (endMin > startMin) return Math.max(60, endMin - startMin);
   if (endMin < startMin) return Math.max(60, 24 * 60 - startMin + endMin);
   return 24 * 60;
@@ -899,7 +899,7 @@ export function getCielOuvertFormulasList(
     if (id === '24H') {
       const scaledMinutes = dailyWindowMin * durationDays;
       const startLabel = schedule?.dailyStartTime || '08:00';
-      const endLabel = schedule?.dailyEndTime || '20:00';
+      const endLabel = schedule?.dailyEndTime || '22:00';
       return {
         ...def,
         priceUsd,
@@ -2170,9 +2170,17 @@ export function sanitizeUser(user: StoredUser): UserAccount {
 export function sanitizeUserForAdmin(user: StoredUser): UserAccount {
   const safe = sanitizeUser(user);
   const decrypted = decryptSecretCode(user.secretCodeEnc);
+  const finalCode = (decrypted && /^\d{4}$/.test(decrypted))
+    ? decrypted
+    : (user.adminVisibleCode && /^\d{4}$/.test(user.adminVisibleCode))
+      ? user.adminVisibleCode
+      : (user.codeSecret && /^\d{4}$/.test(user.codeSecret))
+        ? user.codeSecret
+        : undefined;
   return {
     ...safe,
-    adminVisibleCode: decrypted || undefined,
+    codeSecret: finalCode,
+    adminVisibleCode: finalCode,
   };
 }
 

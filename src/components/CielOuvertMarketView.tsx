@@ -13,6 +13,7 @@ import {
   KeyRound,
   PackageCheck,
   Plus,
+  Power,
   Printer,
   Radio,
   Search,
@@ -544,6 +545,28 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
     }
   };
 
+  const handleToggleBossMasterSwitch = async () => {
+    setBossBusy(true);
+    try {
+      const nextTarget = !schedule?.enabled;
+      const res = await api.adminToggleCielOuvert(nextTarget);
+      setSchedule(res.schedule);
+      setMarketWindow(res.marketWindow);
+      const isClientOpen = Boolean(res.schedule.enabled) && Boolean(res.marketWindow?.isOpen);
+      localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
+      window.dispatchEvent(new Event('nayopro_ciel_ouvert_updated'));
+      setBannerMsg(
+        res.schedule.enabled
+          ? `BOUTON MARCHÉ CIEL OUVERT : ACTIVÉ — Programmation automatique (${res.schedule.dailyStartTime} - ${res.schedule.dailyEndTime} Kinshasa) en cours.`
+          : 'BOUTON MARCHÉ CIEL OUVERT : DÉSACTIVÉ — Le marché est immédiatement coupé pour tous les clients.'
+      );
+    } catch (err) {
+      setBannerErr(err instanceof Error ? err.message : 'Erreur lors du basculement.');
+    } finally {
+      setBossBusy(false);
+    }
+  };
+
   const handleBossAssignFree = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!assignIdent.trim()) return;
@@ -627,14 +650,30 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
               <span>{isBoss ? 'Réserver une Table (0 FC Boss)' : 'Réserver une Table (Devenir Vendeur)'}</span>
             </button>
             {isBoss && (
-              <button
-                type="button"
-                onClick={() => setShowBossPanel((v) => !v)}
-                className="px-4 py-3 rounded-2xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-200 font-extrabold text-xs inline-flex items-center gap-1.5"
-              >
-                <Crown className="w-4 h-4 text-[#FFC107]" />
-                <span>Contrôle Boss (0 FC)</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={bossBusy}
+                  onClick={handleToggleBossMasterSwitch}
+                  className={`px-4 py-3 rounded-2xl text-xs font-black shadow-lg inline-flex items-center gap-1.5 transition-transform active:scale-95 ${
+                    schedule?.enabled
+                      ? 'bg-[#071A3E] text-white hover:bg-black hover:text-red-300 border border-amber-300'
+                      : 'bg-emerald-500 text-[#071A3E] hover:bg-emerald-400'
+                  }`}
+                  title="BOUTON MARCHÉ CIEL OUVERT : [ ACTIVER / DÉSACTIVER ]"
+                >
+                  <Radio className={`w-3.5 h-3.5 ${schedule?.enabled ? 'animate-pulse text-red-500' : ''}`} />
+                  <span>MARCHÉ : {schedule?.enabled ? 'ACTIVÉ' : 'DÉSACTIVÉ'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowBossPanel((v) => !v)}
+                  className="px-4 py-3 rounded-2xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-200 font-extrabold text-xs inline-flex items-center gap-1.5"
+                >
+                  <Crown className="w-4 h-4 text-[#FFC107]" />
+                  <span>Contrôle Boss (0 FC)</span>
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -719,6 +758,69 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
               <X className="w-5 h-5" />
             </button>
           </div>
+
+          {/* BOUTON MARCHÉ CIEL OUVERT : [ ACTIVER / DÉSACTIVER ] */}
+          <div
+            className={`p-4 sm:p-5 rounded-2xl border-2 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow ${
+              schedule?.enabled
+                ? 'bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 border-amber-300 text-[#071A3E]'
+                : 'bg-slate-950 border-red-500/70 text-white'
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              <div
+                className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+                  schedule?.enabled ? 'bg-[#071A3E] text-[#FFC107] ring-2 ring-amber-300' : 'bg-red-500/20 text-red-400 border border-red-500/40'
+                }`}
+              >
+                <Radio className={`w-5 h-5 ${schedule?.enabled ? 'animate-pulse' : ''}`} />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-[11px] font-black uppercase px-2 py-0.5 rounded-full bg-[#071A3E] text-[#FFC107]">
+                    BOUTON MARCHÉ CIEL OUVERT : [ ACTIVER / DÉSACTIVER ]
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                      schedule?.enabled ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white'
+                    }`}
+                  >
+                    {schedule?.enabled ? '● MARCHÉ ACTIVÉ' : '○ MARCHÉ DÉSACTIVÉ'}
+                  </span>
+                </div>
+                <p className="text-xs font-black mt-1 leading-snug">
+                  {schedule?.enabled
+                    ? 'Programmation automatique en cours (08:00 - 22:00 Kinshasa) — Marché & Bandes visibles'
+                    : 'Interrupteur Général Coupé — Aucun bandeau, aucun bouton ENTRER chez les clients'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={bossBusy}
+              onClick={handleToggleBossMasterSwitch}
+              className={`min-h-[46px] px-6 py-2.5 rounded-xl text-xs sm:text-sm font-black shadow flex items-center justify-center gap-2 shrink-0 ${
+                schedule?.enabled
+                  ? 'bg-[#071A3E] hover:bg-black text-white hover:text-red-300'
+                  : 'bg-emerald-500 hover:bg-emerald-400 text-[#071A3E]'
+              }`}
+            >
+              {bossBusy ? (
+                <Clock className="w-4 h-4 animate-spin" />
+              ) : schedule?.enabled ? (
+                <>
+                  <Power className="w-4 h-4 text-red-400" />
+                  <span>DÉSACTIVER LE MARCHÉ</span>
+                </>
+              ) : (
+                <>
+                  <Radio className="w-4 h-4 text-[#071A3E]" />
+                  <span>ACTIVER LE MARCHÉ</span>
+                </>
+              )}
+            </button>
+          </div>
+
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             <form onSubmit={handleSaveBossSchedule} className="bg-slate-50 dark:bg-slate-800/60 rounded-2xl p-4 space-y-3">
               <p className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">

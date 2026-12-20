@@ -111,6 +111,16 @@ export const TopBar: React.FC<TopBarProps> = ({
     const goOnline = () => setIsOnline(true);
     const goOffline = () => setIsOnline(false);
     const syncCielOuvert = () => setCielOuvertActive(getCielOuvertSessionState().active);
+    api
+      .getCielOuvertState()
+      .then((res) => {
+        if (res?.schedule) {
+          const isClientOpen = Boolean(res.schedule.enabled) && Boolean(res.marketWindow?.isOpen);
+          setCielOuvertActive(isClientOpen);
+          localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
+        }
+      })
+      .catch(() => {});
     window.addEventListener('online', goOnline);
     window.addEventListener('offline', goOffline);
     window.addEventListener('nayopro_ciel_ouvert_updated', syncCielOuvert);

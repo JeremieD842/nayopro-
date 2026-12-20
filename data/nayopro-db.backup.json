@@ -1,6 +1,6 @@
 {
   "adminCredentialHash": "a6ba78adbde1ea7c2c3c79667f86576b:89e9bf7301f7cd3ba73bf725784d02fe9cd5e33970b1485a3c81a44f7641f65a74ebf718a0e7a5dddcf6635d7afc1bbd2fbf8f39716983ddbb5ed0dc0d923db1",
-  "adminPinHash": "8d80f004a32bc7c6d8b08a8e80d3b35a:3848404d130ef4a83fa8b32cfa632c125888d3a969b30b75d2415af48b4c6952a6800696601f3ba858c9787173b070e02c31eda689246a1e028143489fd0e23c",
+  "adminPinHash": "2d312994adafb9d371367598d6dc18c3:485e51c3a603efbf7768202be1dd7cf46cb86e73ff5dce1b87a1945adec55d7c6c40349a1843c3cd5c67696fb85f29229fc5c5d63102d3a15f87bd782c65e258",
   "adminEmailOverride": null,
   "adminPhoneOverride": null,
   "adminIpSecurity": {},
@@ -38,7 +38,7 @@
   "matriculeCounters": {
     "CL": 2,
     "EX": 10,
-    "VD": 4,
+    "VD": 3,
     "FO": 0,
     "EN": 4,
     "JB": 2,
@@ -50,36 +50,11 @@
     "DEM": 0,
     "CMD": 0,
     "LOC": 0,
-    "TBL": 11,
+    "TBL": 10,
     "COCMD": 1,
     "COFAC": 1
   },
   "users": [
-    {
-      "id": "usr-1797796883776-b408",
-      "role": "PRESTATAIRE",
-      "name": "Vendeur Final Test",
-      "email": "finalvendeur@nayopro.pro",
-      "phone": "+243820000999",
-      "matricule": "NAYO-VD-0004",
-      "province": "Kinshasa",
-      "commune": "Gombe",
-      "currentProvince": "Kinshasa",
-      "currentCommune": "Gombe",
-      "avatarDataUrl": "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80",
-      "whatsappVerified": true,
-      "hasSecretCode": true,
-      "conditionsAccepted": true,
-      "conditionsAcceptedAt": "2026-12-20T20:01:23.776Z",
-      "suspended": false,
-      "lastActiveAt": "2026-12-20T20:01:23.776Z",
-      "createdAt": "2026-12-20T20:01:23.776Z",
-      "passwordHash": "eb1d23f946a730caef4dc6b5ebe9ce31:33e30a1250b528b5420269f00c6e68b6c2e37ed0cbb5cf47d75e8f8ff18b2df7cb05249635fa8dd55454916a7181c1cba3e32b95c50daf37fa9d3e229f73087a",
-      "secretCodeHash": "e460081d5cbee32e8f58df264cba0261:cd418df6a37b2700b30121d6173a466b34f6f220ea8765ccf64533f14539f3f8041b47569adc7f53ae0adabc8a3e43de2d3ca0ae773913eadc125d65dd929cb8",
-      "secretCodeEnc": "79892876ba0b8311dd199457:09ee147c052e94bba93e3e5cc457a3ba:8408503a",
-      "sessionVersion": 1,
-      "providerId": "prv-1797796883867-94cc"
-    },
     {
       "id": "JgR34kkwR8hRFHxzkC8K",
       "role": "PRESTATAIRE",
@@ -96,6 +71,8 @@
       "currentCommune": "Gombe",
       "avatarDataUrl": "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80",
       "matricule": "NAYO-CL-9121UX7",
+      "codeSecret": "1234",
+      "adminVisibleCode": "1234",
       "suspended": false,
       "lastActiveAt": "2026-12-20T18:48:17.267Z",
       "createdAt": "2026-12-20T18:44:31.670Z",
@@ -146,7 +123,7 @@
       "province": "Kinshasa",
       "commune": "Gombe",
       "suspended": false,
-      "lastActiveAt": "2026-12-20T20:01:23.775Z",
+      "lastActiveAt": "2026-12-12T21:14:52.359Z",
       "createdAt": "2026-11-26T08:02:58.985Z",
       "passwordHash": "a6ba78adbde1ea7c2c3c79667f86576b:89e9bf7301f7cd3ba73bf725784d02fe9cd5e33970b1485a3c81a44f7641f65a74ebf718a0e7a5dddcf6635d7afc1bbd2fbf8f39716983ddbb5ed0dc0d923db1",
       "warned55At": null,
@@ -563,51 +540,6 @@
     }
   ],
   "providers": [
-    {
-      "id": "prv-1797796883867-94cc",
-      "userId": "usr-1797796883776-b408",
-      "accountType": "PRESTATAIRE",
-      "accountCategory": "VENDEUR",
-      "matricule": "NAYO-VD-0004",
-      "name": "Vendeur Final Test",
-      "profession": "Vendeur Marché Ciel Ouvert",
-      "departmentId": "dept-02",
-      "province": "Kinshasa",
-      "commune": "Gombe",
-      "currentProvince": "Kinshasa",
-      "currentCommune": "Gombe",
-      "zones": [
-        "Gombe"
-      ],
-      "canTravel": true,
-      "dispoNow": true,
-      "deliveryToday": true,
-      "priceCdf": null,
-      "priceLabel": "Marché Ciel Ouvert",
-      "description": "Stand officiel créé gratuitement par le Fondateur NAYOpro.",
-      "verified": true,
-      "idVerified": true,
-      "whatsappVerified": true,
-      "verificationTier": "VERIFIE",
-      "availability": "Disponible",
-      "rating": 5,
-      "reviewCount": 1,
-      "viewsCount": 0,
-      "requestsCount": 0,
-      "declaredRevenueCdf": 0,
-      "phone": "+243820000999",
-      "email": "finalvendeur@nayopro.pro",
-      "photoUrl": "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80",
-      "avatarDataUrl": "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80",
-      "avatarKey": "vendeur",
-      "hasContact": true,
-      "realizations": [],
-      "subscriptionStatus": "ACTIF",
-      "subscriptionCategory": "C",
-      "subscriptionStartAt": "2026-12-20T20:01:23.776Z",
-      "subscriptionEndAt": "2027-01-19T20:01:23.867Z",
-      "createdAt": "2026-12-20T20:01:23.776Z"
-    },
     {
       "id": "prv-test-9121",
       "userId": "JgR34kkwR8hRFHxzkC8K",
@@ -2244,13 +2176,6 @@
   ],
   "adminLogs": [
     {
-      "id": "log-1797796883868-c396",
-      "adminName": "Jérémie D. (Admin)",
-      "action": "Inscription Gratuite Boss (Compte Moteur)",
-      "targetLabel": "Vendeur Final Test (NAYO-VD-0004) — Vendeur + TBL-011 · 0 FC",
-      "createdAt": "2026-12-20T20:01:23.868Z"
-    },
-    {
       "id": "log-1797110090355-47ee",
       "adminName": "Jérémie D. (Admin)",
       "action": "Connexion Admin Fondateur sécurisée",
@@ -2803,11 +2728,11 @@
     "eurToCdf": 3050
   },
   "visitorStats": {
-    "total": 68,
+    "total": 70,
     "dailyLog": {
       "2026-12-18": 52,
       "2026-12-19": 14,
-      "2026-12-20": 2
+      "2026-12-20": 4
     }
   },
   "broadcasts": [],
@@ -2996,7 +2921,7 @@
   "patronSecurityAlerts": [],
   "cielOuvertSchedule": {
     "enabled": true,
-    "mode": "OUVERT",
+    "mode": "PROGRAMME",
     "dailyStartTime": "08:00",
     "dailyEndTime": "22:00",
     "startDateIso": "2026-12-20",
@@ -3012,45 +2937,6 @@
     "updatedAt": "2026-12-20T18:44:31.439Z"
   },
   "cielOuvertTables": [
-    {
-      "id": "co-tbl-1797796883867-396a",
-      "tableNumber": "TBL-011",
-      "userId": "usr-1797796883776-b408",
-      "providerId": "prv-1797796883867-94cc",
-      "sellerName": "Vendeur Final Test",
-      "sellerMatricule": "NAYO-VD-0004",
-      "sellerPhone": "+243820000999",
-      "sellerEmail": "finalvendeur@nayopro.pro",
-      "sellerPhotoUrl": "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80",
-      "voterCardRef": "ADMIN-VERIFIE-3776",
-      "province": "Kinshasa",
-      "commune": "Gombe",
-      "formulaId": "10H",
-      "formulaLabel": "Formule 10 Heures (Grande journée)",
-      "durationDays": 1,
-      "maxPhotos": 25,
-      "maxVideos": 6,
-      "maxLiveMinutes": 600,
-      "usedLiveMinutes": 0,
-      "pricePaidUsd": 0,
-      "pricePaidCdf": 0,
-      "isFreeFounderReservation": true,
-      "conditionsAccepted": true,
-      "conditionsAcceptedAt": "2026-12-20T20:01:23.776Z",
-      "status": "ACTIF",
-      "assignedAt": "2026-12-20T20:01:23.776Z",
-      "expiresAt": "2026-12-21T06:01:23.867Z",
-      "photos": [
-        "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80"
-      ],
-      "videos": [],
-      "products": [],
-      "likesCount": 0,
-      "followersCount": 0,
-      "followerUserIds": [],
-      "isLiveNow": false,
-      "liveStartedAt": null
-    },
     {
       "id": "co-tbl-test-9121",
       "tableNumber": "TBL-9121",

@@ -133,19 +133,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [showPwaInfo, setShowPwaInfo] = useState(false);
   const [expertFilter, setExpertFilter] = useState<'all' | 'dispo' | 'proche' | 'pascher'>('all');
   const [cielOuvertActive, setCielOuvertActive] = useState<boolean>(() => {
-    return typeof localStorage === 'undefined' || localStorage.getItem('nayopro_ciel_ouvert_active') !== 'false';
+    return typeof localStorage !== 'undefined' && localStorage.getItem('nayopro_ciel_ouvert_active') === 'true';
   });
   const [cielOuvertLiveCount, setCielOuvertLiveCount] = useState(0);
-  const [cielOuvertHoursLabel, setCielOuvertHoursLabel] = useState<string>('08:00 - 20:00 (Kinshasa)');
+  const [cielOuvertHoursLabel, setCielOuvertHoursLabel] = useState<string>('08:00 - 22:00 (Kinshasa)');
 
   useEffect(() => {
     const handleUpdate = () => {
-      setCielOuvertActive(localStorage.getItem('nayopro_ciel_ouvert_active') !== 'false');
+      setCielOuvertActive(localStorage.getItem('nayopro_ciel_ouvert_active') === 'true');
     };
     api
       .getCielOuvertState()
       .then((res) => {
-        setCielOuvertActive(res.marketWindow.isOpen || res.schedule.mode !== 'FERME');
+        const isClientOpen = Boolean(res.schedule.enabled) && Boolean(res.marketWindow?.isOpen);
+        setCielOuvertActive(isClientOpen);
+        localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
         setCielOuvertLiveCount(res.liveSessions?.length || 0);
         setCielOuvertHoursLabel(`${res.schedule.dailyStartTime} - ${res.schedule.dailyEndTime} (Kinshasa)`);
       })
