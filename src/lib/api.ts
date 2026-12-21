@@ -569,16 +569,15 @@ export const api = {
   }) => request<{ ok: boolean }>('/api/auth/registration-draft', { method: 'POST', body: JSON.stringify(payload) }),
   register: (payload: Record<string, unknown>) =>
     request<AuthResponse>('/api/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
-  codeLogin: (identifier: string, secretCode: string, channel: 'whatsapp' | 'email' | 'sms' = 'whatsapp') =>
+  codeLogin: (identifier: string, secretCode: string, channel: 'email' = 'email') =>
     request<
       Partial<AuthResponse> & {
         requires2FA?: boolean;
         challengeId?: string;
-        channel?: 'whatsapp' | 'email' | 'sms' | 'screen';
+        channel?: 'email' | 'screen';
         expiresInSec?: number;
         deliveryStatus?: string;
         emailMasked?: string;
-        phoneMasked?: string;
         requesterLocation?: {
           ip: string;
           isTest: boolean;
@@ -660,39 +659,38 @@ export const api = {
     identifierOrPayload:
       | string
       | {
-          mode?: 'phone' | 'email';
+          mode?: 'email';
           identifier: string;
           password: string;
-          channel?: 'whatsapp' | 'email' | 'sms';
+          channel?: 'email';
         },
     passwordArg?: string,
-    channelArg: 'whatsapp' | 'email' | 'sms' = 'whatsapp'
+    channelArg: 'email' = 'email'
   ) => {
     const payload =
       typeof identifierOrPayload === 'string'
         ? {
+            mode: 'email',
             identifier: identifierOrPayload,
-            whatsapp: identifierOrPayload,
+            email: identifierOrPayload,
             password: passwordArg || '',
             channel: channelArg,
           }
         : {
-            mode: identifierOrPayload.mode,
+            mode: 'email',
             identifier: identifierOrPayload.identifier,
-            whatsapp: identifierOrPayload.mode === 'phone' ? identifierOrPayload.identifier : undefined,
-            email: identifierOrPayload.mode === 'email' ? identifierOrPayload.identifier : undefined,
+            email: identifierOrPayload.identifier,
             password: identifierOrPayload.password,
-            channel: identifierOrPayload.channel || 'whatsapp',
+            channel: 'email' as const,
           };
     return request<
       Partial<AuthResponse> & {
         requires2FA?: boolean;
         challengeId?: string;
-        channel?: 'whatsapp' | 'email' | 'sms' | 'screen';
+        channel?: 'email' | 'screen';
         expiresInSec?: number;
         deliveryStatus?: string;
         emailMasked?: string;
-        phoneMasked?: string;
         requesterLocation?: {
           ip: string;
           isTest: boolean;
@@ -712,10 +710,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ challengeId, code }),
     }),
-  adminResend2FA: (challengeId: string, channel: 'whatsapp' | 'email' | 'sms') =>
+  adminResend2FA: (challengeId: string, channel: 'email' = 'email') =>
     request<{
       ok: boolean;
-      channel: 'whatsapp' | 'email' | 'sms' | 'screen';
+      channel: 'email' | 'screen';
       expiresInSec: number;
       deliveryStatus: string;
       requesterLocation?: {
@@ -745,7 +743,7 @@ export const api = {
     request<{
       ok: boolean;
       challengeId: string;
-      channel?: 'whatsapp' | 'email' | 'sms' | 'screen';
+      channel?: 'email' | 'screen';
       emailMasked: string;
       expiresInSec: number;
       deliveryStatus: string;
@@ -2394,28 +2392,24 @@ export const api = {
       recoveryAnswerConfigured: boolean;
       channels: {
         email: boolean;
-        whatsapp: boolean;
-        sms: boolean;
-        defaultChannel?: 'whatsapp';
-        activeChannel?: 'whatsapp' | 'email' | 'sms' | 'screen';
+        defaultChannel?: 'email';
+        activeChannel?: 'email' | 'screen';
+        environment?: {
+          projectName: string;
+          envType: string;
+          kService: string;
+          kRevision: string;
+          appUrl: string;
+        };
+        secretsAudit?: Array<{
+          key: string;
+          present: boolean;
+          masked: string;
+          valid: boolean;
+          note: string;
+        }>;
         details?: {
-          whatsapp: {
-            configured: boolean;
-            status: 'ACTIF' | 'NON CONFIGURÉ';
-            isDefault?: boolean;
-            missingKeys?: string[];
-            reason?: string;
-            lastCheckedAt?: string;
-          };
           email: {
-            configured: boolean;
-            status: 'ACTIF' | 'NON CONFIGURÉ';
-            isDefault?: boolean;
-            missingKeys?: string[];
-            reason?: string;
-            lastCheckedAt?: string;
-          };
-          sms: {
             configured: boolean;
             status: 'ACTIF' | 'NON CONFIGURÉ';
             isDefault?: boolean;
@@ -2435,11 +2429,19 @@ export const api = {
         ip: string;
         device: string;
         blocked: boolean;
-        channels: { email: string; whatsapp: string; sms: string };
+        channels: { email: string; whatsapp?: string; sms?: string };
         createdAt: string;
       }>;
       blockedIps: Array<{ ip: string; country: string; blockedUntil: number; strikes: number; lastReason: string }>;
     }>('/api/admin/boss-alerts'),
+  adminTestBossChannels: () =>
+    request<{
+      ok: boolean;
+      results: {
+        email: { status: string; reason: string };
+      };
+      channels: any;
+    }>('/api/admin/boss-alerts/test-channels', { method: 'POST' }),
   adminBlockIpFromAlert: (ip: string, alertId?: string) =>
     request<{ ok: boolean; ip: string; blockedUntil: number }>('/api/admin/boss-alerts/block-ip', {
       method: 'POST',

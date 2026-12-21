@@ -466,11 +466,10 @@ export async function registerUserWithWhatsappThenFirestore(
 export type CodeLoginResult = Partial<AuthResponse> & {
   requires2FA?: boolean;
   challengeId?: string;
-  channel?: 'whatsapp' | 'email' | 'sms' | 'screen';
+  channel?: 'email' | 'screen';
   expiresInSec?: number;
   deliveryStatus?: string;
   emailMasked?: string;
-  phoneMasked?: string;
   requesterLocation?: {
     ip: string;
     isTest: boolean;
@@ -486,7 +485,7 @@ export type CodeLoginResult = Partial<AuthResponse> & {
 export async function loginUserWithWhatsappAndSecretCode(
   identifier: string,
   secretCode: string,
-  channel: 'whatsapp' | 'email' | 'sms' = 'whatsapp'
+  channel: 'email' = 'email'
 ): Promise<CodeLoginResult> {
   const cleanId = identifier.trim();
   const cleanCode = secretCode.trim();

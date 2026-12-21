@@ -1049,7 +1049,7 @@ function detectCountryHeaderSync(req: Request): string {
 // =========================================================================
 // 3 SÉCURITÉS SUPPLÉMENTAIRES : 2FA BOSS + BACKUP 30J + ALERTES TEMPS RÉEL
 // =========================================================================
-type Boss2faChannel = 'whatsapp' | 'email' | 'sms' | 'screen';
+type Boss2faChannel = 'email' | 'screen';
 type BossAlertType =
   | 'BOSS_5_FAILED'
   | 'ADMIN_URL_ATTACK'
@@ -1306,10 +1306,8 @@ function generate6DigitOtp(): string {
   return String(crypto.randomInt(100000, 1000000));
 }
 
-function normalizeBoss2faChannel(raw: unknown): Boss2faChannel {
-  const v = String(raw || 'whatsapp').trim().toLowerCase();
-  if (v === 'email' || v === 'sms' || v === 'whatsapp') return v;
-  return 'whatsapp';
+function normalizeBoss2faChannel(_raw?: unknown): Boss2faChannel {
+  return 'email';
 }
 
 function maskEmailAddress(email: string): string {
@@ -1379,17 +1377,21 @@ function pruneExpiredBoss2faChallenges(now = Date.now()): void {
   }
 }
 
-const bossChannelDiagnostics: Record<
-  'whatsapp' | 'email' | 'sms',
-  { lastAttemptAt?: string; lastStatus?: 'sent' | 'not_configured' | 'failed'; lastReason?: string }
-> = {
-  whatsapp: {},
+const bossChannelDiagnostics: {
+  email: { lastAttemptAt?: string; lastStatus?: 'sent' | 'not_configured' | 'failed'; lastReason?: string };
+} = {
   email: {},
-  sms: {},
 };
 
+function maskSecretLast4(raw?: string | null): { present: boolean; masked: string; length: number } {
+  const val = String(raw || '').trim();
+  if (!val) return { present: false, masked: 'ABSENTE', length: 0 };
+  if (val.length <= 4) return { present: true, masked: `****${val}`, length: val.length };
+  return { present: true, masked: `****${val.slice(-4)}`, length: val.length };
+}
+
 async function sendBossEmailDirect(to: string, subject: string, html: string): Promise<'sent' | 'not_configured' | 'failed'> {
-  const resendKey = process.env.RESEND_API_KEY?.trim();
+  const resendKey = (process.env.RESEND_API_KEY || process.env.RESEND_KEY || '').trim();
   const nowIso = new Date().toISOString();
   if (!resendKey) {
     bossChannelDiagnostics.email = {
@@ -1400,7 +1402,7 @@ async function sendBossEmailDirect(to: string, subject: string, html: string): P
     return 'not_configured';
   }
   try {
-    const fromEmail = process.env.RESEND_FROM_EMAIL?.trim() || 'NAYOpro Sécurité <onboarding@resend.dev>';
+    const fromEmail = process.env.RESEND_FROM_EMAIL?.trim() || 'NAYO PRO <contact@nayopro.pro>';
     const resMail = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
@@ -1413,7 +1415,7 @@ async function sendBossEmailDirect(to: string, subject: string, html: string): P
       bossChannelDiagnostics.email = {
         lastAttemptAt: nowIso,
         lastStatus: 'sent',
-        lastReason: `Email accepté par Resend (${fromEmail.includes('onboarding@resend.dev') ? 'expéditeur test onboarding@resend.dev' : 'domaine personnalisé'}).`,
+        lastReason: `Email accepté par Resend (expéditeur ${fromEmail}).`,
       };
       return 'sent';
     }
@@ -1434,205 +1436,78 @@ async function sendBossEmailDirect(to: string, subject: string, html: string): P
   }
 }
 
-async function sendBossWhatsappDirect(messageBody: string): Promise<'sent' | 'not_configured' | 'failed'> {
-  const token = process.env.WHATSAPP_API_TOKEN?.trim();
-  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
-  const adminWaRaw = process.env.ADMIN_NOTIFICATION_WHATSAPP?.trim();
-  const nowIso = new Date().toISOString();
-  if (!token || !phoneNumberId || !adminWaRaw) {
-    bossChannelDiagnostics.whatsapp = {
-      lastAttemptAt: nowIso,
-      lastStatus: 'not_configured',
-      lastReason: 'Clés Meta WhatsApp manquantes (WHATSAPP_API_TOKEN / WHATSAPP_PHONE_NUMBER_ID / ADMIN_NOTIFICATION_WHATSAPP).',
-    };
-    return 'not_configured';
-  }
-  const toDigits = normalizeKinshasaPhone(adminWaRaw).replace(/[^\d]/g, '');
-  if (toDigits.length < 8) {
-    bossChannelDiagnostics.whatsapp = {
-      lastAttemptAt: nowIso,
-      lastStatus: 'not_configured',
-      lastReason: 'Numéro ADMIN_NOTIFICATION_WHATSAPP invalide.',
-    };
-    return 'not_configured';
-  }
-  try {
-    const resWa = await fetch(`https://graph.facebook.com/v20.0/${encodeURIComponent(phoneNumberId)}/messages`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to: toDigits,
-        type: 'text',
-        text: { preview_url: false, body: messageBody.slice(0, 1500) },
-      }),
-    });
-    if (resWa.ok) {
-      bossChannelDiagnostics.whatsapp = {
-        lastAttemptAt: nowIso,
-        lastStatus: 'sent',
-        lastReason: 'Message envoyé via Meta WhatsApp Cloud API.',
-      };
-      return 'sent';
-    }
-    const errText = (await resWa.text().catch(() => '')).slice(0, 200);
-    bossChannelDiagnostics.whatsapp = {
-      lastAttemptAt: nowIso,
-      lastStatus: 'failed',
-      lastReason: `Erreur Meta WhatsApp HTTP ${resWa.status}${errText ? ` : ${errText}` : ''}`,
-    };
-    return 'failed';
-  } catch (err) {
-    bossChannelDiagnostics.whatsapp = {
-      lastAttemptAt: nowIso,
-      lastStatus: 'failed',
-      lastReason: `Échec réseau WhatsApp : ${err instanceof Error ? err.message.slice(0, 120) : 'inconnu'}`,
-    };
-    return 'failed';
-  }
-}
-
-async function sendBossSmsAlert(messageBody: string): Promise<'sent' | 'not_configured' | 'failed'> {
-  const webhookUrl = process.env.SMS_WEBHOOK_URL?.trim();
-  const smsTo = (process.env.BOSS_SMS_PHONE || process.env.ADMIN_NOTIFICATION_WHATSAPP || '').trim();
-  const nowIso = new Date().toISOString();
-  if (!webhookUrl || !/^https:\/\//i.test(webhookUrl)) {
-    bossChannelDiagnostics.sms = {
-      lastAttemptAt: nowIso,
-      lastStatus: 'not_configured',
-      lastReason: 'Passerelle SMS HTTPS (SMS_WEBHOOK_URL) non configurée dans les Secrets du serveur.',
-    };
-    return 'not_configured';
-  }
-  try {
-    const resSms = await fetch(webhookUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(process.env.SMS_WEBHOOK_TOKEN?.trim()
-          ? { Authorization: `Bearer ${process.env.SMS_WEBHOOK_TOKEN.trim()}` }
-          : {}),
-      },
-      body: JSON.stringify({
-        to: smsTo,
-        message: messageBody.slice(0, 320),
-        source: 'NAYOPRO_BOSS_SECURITY',
-      }),
-    });
-    if (resSms.ok) {
-      bossChannelDiagnostics.sms = {
-        lastAttemptAt: nowIso,
-        lastStatus: 'sent',
-        lastReason: 'SMS transmis via passerelle HTTPS.',
-      };
-      return 'sent';
-    }
-    bossChannelDiagnostics.sms = {
-      lastAttemptAt: nowIso,
-      lastStatus: 'failed',
-      lastReason: `Erreur passerelle SMS HTTP ${resSms.status}.`,
-    };
-    return 'failed';
-  } catch (err) {
-    bossChannelDiagnostics.sms = {
-      lastAttemptAt: nowIso,
-      lastStatus: 'failed',
-      lastReason: `Échec réseau SMS : ${err instanceof Error ? err.message.slice(0, 120) : 'inconnu'}`,
-    };
-    return 'failed';
-  }
-}
-
 function getBossDeliveryChannelsConfigured() {
-  const hasResendKey = Boolean(process.env.RESEND_API_KEY?.trim());
-  const hasResendFrom = Boolean(process.env.RESEND_FROM_EMAIL?.trim());
+  const resendRaw = (process.env.RESEND_API_KEY || process.env.RESEND_KEY || '').trim();
+  const resendFromRaw = (process.env.RESEND_FROM_EMAIL || 'contact@nayopro.pro').trim();
+  const hasResendKey = Boolean(resendRaw);
   const emailFailed = bossChannelDiagnostics.email.lastStatus === 'failed';
   const emailOk = hasResendKey && !emailFailed;
 
-  const waMissing = [
-    ...(!process.env.WHATSAPP_API_TOKEN?.trim() ? ['WHATSAPP_API_TOKEN'] : []),
-    ...(!process.env.WHATSAPP_PHONE_NUMBER_ID?.trim() ? ['WHATSAPP_PHONE_NUMBER_ID'] : []),
-    ...(!process.env.ADMIN_NOTIFICATION_WHATSAPP?.trim() ? ['ADMIN_NOTIFICATION_WHATSAPP'] : []),
-  ];
-  const waFailed = bossChannelDiagnostics.whatsapp.lastStatus === 'failed';
-  const whatsappOk = waMissing.length === 0 && !waFailed;
-
-  const hasSmsWebhook = Boolean(
-    process.env.SMS_WEBHOOK_URL?.trim() && /^https:\/\//i.test(process.env.SMS_WEBHOOK_URL.trim())
-  );
-  const smsFailed = bossChannelDiagnostics.sms.lastStatus === 'failed';
-  const smsOk = hasSmsWebhook && !smsFailed;
-
-  const activeChannel: Boss2faChannel = whatsappOk
-    ? 'whatsapp'
-    : smsOk
-      ? 'sms'
-      : emailOk
-        ? 'email'
-        : 'screen';
-
-  const whatsappReason =
-    waMissing.length > 0
-      ? `Clés Meta WhatsApp manquantes dans Secrets : ${waMissing.join(', ')}.`
-      : waFailed && bossChannelDiagnostics.whatsapp.lastReason
-        ? bossChannelDiagnostics.whatsapp.lastReason
-        : 'Meta WhatsApp Cloud API configurée et prête.';
+  const activeChannel: Boss2faChannel = emailOk ? 'email' : 'screen';
 
   const emailReason = !hasResendKey
     ? 'Clé RESEND_API_KEY absente dans les Secrets du serveur.'
     : emailFailed && bossChannelDiagnostics.email.lastReason
       ? bossChannelDiagnostics.email.lastReason
-      : hasResendFrom
-        ? 'Clé RESEND_API_KEY et domaine expéditeur configurés.'
-        : 'Clé RESEND_API_KEY configurée (expéditeur par défaut onboarding@resend.dev : vérifiez un domaine RESEND_FROM_EMAIL pour une livraison fiable).';
+      : bossChannelDiagnostics.email.lastStatus === 'sent' && bossChannelDiagnostics.email.lastReason
+        ? bossChannelDiagnostics.email.lastReason
+        : `Clé RESEND_API_KEY présente (${maskSecretLast4(resendRaw).masked}) · expéditeur ${resendFromRaw}.`;
 
-  const smsReason = !hasSmsWebhook
-    ? 'Passerelle SMS HTTPS (SMS_WEBHOOK_URL) absente dans les Secrets du serveur.'
-    : smsFailed && bossChannelDiagnostics.sms.lastReason
-      ? bossChannelDiagnostics.sms.lastReason
-      : 'Passerelle SMS HTTPS configurée et prête.';
+  const kService = process.env.K_SERVICE || 'local';
+  const kRevision = process.env.K_REVISION || 'local';
+  const isPublishedEnv = kService.includes('ais-pre-') || process.env.NODE_ENV === 'production';
+
+  const resendMask = maskSecretLast4(resendRaw);
+  const resendFromMask = maskSecretLast4(resendFromRaw);
 
   return {
     email: emailOk,
-    whatsapp: whatsappOk,
-    sms: smsOk,
-    defaultChannel: 'whatsapp' as const,
+    defaultChannel: 'email' as const,
     activeChannel,
-    details: {
-      whatsapp: {
-        configured: whatsappOk,
-        status: whatsappOk ? ('ACTIF' as const) : ('NON CONFIGURÉ' as const),
-        isDefault: true,
-        missingKeys: waMissing,
-        reason: whatsappReason,
-        lastCheckedAt: bossChannelDiagnostics.whatsapp.lastAttemptAt,
+    environment: {
+      projectName: 'NAYO PRO',
+      envType: isPublishedEnv ? 'SERVEUR PUBLIÉ / PARTAGÉ' : 'SERVEUR DÉVELOPPEMENT (ais-dev)',
+      kService,
+      kRevision,
+      appUrl: process.env.APP_URL || '',
+    },
+    secretsAudit: [
+      {
+        key: 'RESEND_API_KEY',
+        present: resendMask.present,
+        masked: resendMask.masked,
+        valid: emailOk,
+        note: !resendMask.present
+          ? 'Absente'
+          : emailFailed
+            ? bossChannelDiagnostics.email.lastReason || 'Erreur Resend'
+            : `Présente (${resendMask.length} car.)`,
       },
+      {
+        key: 'RESEND_FROM_EMAIL',
+        present: resendFromMask.present,
+        masked: resendFromMask.masked,
+        valid: true,
+        note: process.env.RESEND_FROM_EMAIL?.trim()
+          ? `Configurée (${resendFromRaw})`
+          : 'Par défaut : contact@nayopro.pro',
+      },
+    ],
+    details: {
       email: {
         configured: emailOk,
         status: emailOk ? ('ACTIF' as const) : ('NON CONFIGURÉ' as const),
-        isDefault: false,
+        isDefault: true,
         missingKeys: !hasResendKey ? ['RESEND_API_KEY'] : [],
         reason: emailReason,
         lastCheckedAt: bossChannelDiagnostics.email.lastAttemptAt,
-      },
-      sms: {
-        configured: smsOk,
-        status: smsOk ? ('ACTIF' as const) : ('NON CONFIGURÉ' as const),
-        isDefault: false,
-        missingKeys: !hasSmsWebhook ? ['SMS_WEBHOOK_URL'] : [],
-        reason: smsReason,
-        lastCheckedAt: bossChannelDiagnostics.sms.lastAttemptAt,
       },
     },
   };
 }
 
 async function dispatchBoss2faCode(
-  channel: Boss2faChannel,
+  _channel: Boss2faChannel,
   code: string,
   dbState: DatabaseState,
   meta?: {
@@ -1655,11 +1530,6 @@ async function dispatchBoss2faCode(
       : `${geo.ip} · Ville : ${geo.city} · Pays : ${geo.countryName} (${geo.countryCode})`
     : 'Origine vérifiée';
   const deviceLine = meta?.device || 'Appareil';
-
-  const textMsg =
-    purpose === 'reset'
-      ? `[NAYOPRO] CODE POUR RÉINITIALISER TON CODE BOSS : ${code}. Valable 10 minutes. Origine : ${locationLine}.`
-      : `[NAYOPRO] CODE POUR TE CONNECTER (Boss) : ${code}. Valable 10 minutes. Origine : ${locationLine}.`;
 
   const emailSubject =
     purpose === 'reset'
@@ -1694,37 +1564,20 @@ async function dispatchBoss2faCode(
     <p style="font-size:12px;color:#94a3b8;margin:0;">Si vous n'êtes pas à l'origine de cette demande, changez votre code Boss immédiatement.</p>
   </div>`;
 
-  const preferred: Array<'whatsapp' | 'sms' | 'email'> =
-    channel === 'email'
-      ? ['email', 'whatsapp', 'sms']
-      : channel === 'sms'
-        ? ['sms', 'whatsapp', 'email']
-        : ['whatsapp', 'sms', 'email'];
-
-  for (const candidate of preferred) {
-    let status: 'sent' | 'not_configured' | 'failed' = 'not_configured';
-    if (candidate === 'whatsapp') status = await sendBossWhatsappDirect(textMsg);
-    else if (candidate === 'sms') status = await sendBossSmsAlert(textMsg);
-    else status = await sendBossEmailDirect(bossEmail, emailSubject, html);
-
-    if (status === 'sent') {
-      const notice =
-        candidate !== channel && channel !== 'screen'
-          ? `Code NON envoyé via ${channel.toUpperCase()} (canal non configuré). Envoi automatique effectué via ${candidate.toUpperCase()} (valable 10 minutes).`
-          : undefined;
-      return { status: 'sent', actualChannel: candidate, notice };
-    }
+  const status = await sendBossEmailDirect(bossEmail, emailSubject, html);
+  if (status === 'sent') {
+    return { status: 'sent', actualChannel: 'email' };
   }
 
-  const chosenLabel = channel === 'email' ? 'Email' : channel === 'sms' ? 'SMS' : 'WhatsApp';
   if (process.env.NODE_ENV !== 'production') {
-    console.info(`[NAYOPRO-2FA-SCREEN] Code 2FA Boss (${purpose}, mode déblocage écran) : ${code} (valable 10 minutes)`);
+    console.info(`[NAYOPRO-2FA-SCREEN] Code 2FA Boss (${purpose}, secours écran Email) : ${code} (valable 10 minutes)`);
   }
   return {
     status: 'screen_fallback',
     actualChannel: 'screen',
     screenFallbackCode: code,
-    notice: `Code NON envoyé, canal ${chosenLabel} non configuré (ni WhatsApp, ni Email, ni SMS). Voici ton code à l’écran pour entrer (valable 10 minutes), le temps de configurer la clé.`,
+    notice:
+      'Code NON envoyé, Email non configuré. Voici ton code à l’écran pour entrer (valable 10 minutes).',
   };
 }
 
@@ -1791,7 +1644,6 @@ async function createAndSendBoss2faChallenge(
     expiresInSec: Math.round(BOSS_2FA_TTL_MS / 1000),
     deliveryStatus: dispatch.status,
     emailMasked: maskEmailAddress(getEffectiveFounderEmail(dbState)),
-    phoneMasked: maskPhoneNumber(getEffectiveFounderPhone(dbState)),
     requesterLocation: geo,
     ...(dispatch.screenFallbackCode ? { bossScreenCode: dispatch.screenFallbackCode } : {}),
     ...(dispatch.notice ? { notice: dispatch.notice } : {}),
@@ -1878,13 +1730,9 @@ function emitBossRealtimeAlert(params: {
   </div>`;
 
   const bossEmail = getEffectiveFounderEmail(db);
-  void Promise.all([
-    sendBossEmailDirect(bossEmail, `[ALERTE BOSS] ${alertRecord.title}`, emailHtml),
-    sendBossWhatsappDirect(summaryText),
-    sendBossSmsAlert(summaryText),
-  ])
-    .then(([emailSt, waSt, smsSt]) => {
-      alertRecord.channels = { email: emailSt, whatsapp: waSt, sms: smsSt };
+  void sendBossEmailDirect(bossEmail, `[ALERTE BOSS] ${alertRecord.title}`, emailHtml)
+    .then((emailSt) => {
+      alertRecord.channels = { email: emailSt, whatsapp: 'disabled', sms: 'disabled' };
       saveDatabase();
     })
     .catch(() => {});
@@ -3279,6 +3127,29 @@ export async function createApp(
       channels: getBossDeliveryChannelsConfigured(),
       alerts,
       blockedIps,
+    });
+  });
+
+  app.post('/api/admin/boss-alerts/test-channels', requireAuth, requireRole('ADMIN'), async (req, res) => {
+    const db = getDb();
+    const bossEmail = getEffectiveFounderEmail(db);
+    const geo = await resolveIpGeoLocation(req);
+    const when = new Date().toLocaleString('fr-FR', { timeZone: 'Africa/Kinshasa' });
+    const testHtml = `<div style="font-family:sans-serif;padding:20px;background:#04112B;color:#fff;border-radius:12px;">
+      <h2 style="color:#00C2A8;margin-top:0;">TEST DIAGNOSTIC EMAIL BOSS — NAYO PRO</h2>
+      <p>Ce message confirme que l'envoi Email Resend fonctionne bien depuis ce serveur.</p>
+      <p style="font-size:13px;color:#cbd5e1;"><strong>Date :</strong> ${when} (Kinshasa)<br/><strong>Origine :</strong> ${geo.displayLabel}</p>
+    </div>`;
+
+    const emailStatus = await sendBossEmailDirect(bossEmail, '[TEST DIAGNOSTIC] NAYO PRO — Canal Email OK', testHtml);
+
+    const channels = getBossDeliveryChannelsConfigured();
+    res.json({
+      ok: true,
+      results: {
+        email: { status: emailStatus, reason: channels.details.email.reason },
+      },
+      channels,
     });
   });
 
@@ -5589,28 +5460,15 @@ export async function createApp(
         return;
       }
 
-      const rawIdentifier = sanitizeText(
-        req.body?.identifier ?? req.body?.email ?? req.body?.whatsapp ?? req.body?.phone,
-        160
-      );
-      const modeRaw = typeof req.body?.mode === 'string' ? req.body.mode.trim().toLowerCase() : '';
-      const isEmailMode = modeRaw === 'email' || (modeRaw !== 'phone' && rawIdentifier.includes('@'));
-
+      const rawIdentifier = sanitizeText(req.body?.identifier ?? req.body?.email, 160);
       const adminUserInDb = ensureAdminAccount();
       const expectedEmail = getEffectiveFounderEmail(db);
-      const expectedPhone = getEffectiveFounderPhone(db);
 
-      const identifierMatchesFounder = isEmailMode
-        ? Boolean(
-            rawIdentifier &&
-              (isBossEmail(rawIdentifier) || normalizeBossEmail(rawIdentifier) === expectedEmail.toLowerCase())
-          )
-        : Boolean(
-            rawIdentifier &&
-              (isSamePhoneNumber(rawIdentifier, expectedPhone) ||
-                isSamePhoneNumber(rawIdentifier, adminUserInDb.phone) ||
-                isSamePhoneNumber(rawIdentifier, db.siteSettings?.supportWhatsapp))
-          );
+      const identifierMatchesFounder = Boolean(
+        rawIdentifier &&
+          rawIdentifier.includes('@') &&
+          (isBossEmail(rawIdentifier) || normalizeBossEmail(rawIdentifier) === expectedEmail.toLowerCase())
+      );
 
       const recordFailedAttemptAndRespond = async (
         status401Message: string,
@@ -5702,7 +5560,9 @@ export async function createApp(
 
       if (!identifierMatchesFounder) {
         await recordFailedAttemptAndRespond(
-          isEmailMode ? 'Email non trouvé.' : 'Numéro non trouvé.',
+          rawIdentifier && !rawIdentifier.includes('@')
+            ? 'Connexion Boss par Email uniquement (dimbelejeremie50@gmail.com).'
+            : 'Email non trouvé.',
           'IDENTIFIER_NOT_FOUND'
         );
         return;
@@ -6081,7 +5941,7 @@ export async function createApp(
         : deliveryStatus !== 'sent'
           ? {
               notice:
-                'Aucun canal externe (WhatsApp / Email / SMS) configuré et aucune réponse secrète enregistrée. Connectez-vous avec votre code habituel pour accéder au mode test écran Boss.',
+                'Code NON envoyé, Email non configuré et aucune réponse secrète enregistrée. Connectez-vous avec votre code habituel pour utiliser le code à l’écran.',
             }
           : {}),
     });

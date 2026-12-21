@@ -8,14 +8,10 @@ import {
   KeyRound,
   Lock,
   Mail,
-  MessageCircle,
-  Phone,
   RefreshCw,
   ShieldCheck,
-  Smartphone,
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
-import { BRAND_INFO } from '../data/kinshasaData.ts';
 import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/formValidation.ts';
 import { BusyLabel, useActionLock } from '../lib/useActionLock.ts';
 import type { UserAccount } from '../types.ts';
@@ -24,26 +20,21 @@ interface AdminLoginPageProps {
   onAuthenticated: (token: string, user: UserAccount) => void;
 }
 
-type TwoFaChannel = 'whatsapp' | 'email' | 'sms';
-type ActiveTwoFaChannel = TwoFaChannel | 'screen';
-type LoginMode = 'phone' | 'email';
+type ActiveTwoFaChannel = 'email' | 'screen';
 type LoginStep = 'credentials' | 'twofa' | 'recovery' | 'forgot-start' | 'forgot-complete';
 
 export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated }) => {
   const [step, setStep] = useState<LoginStep>('credentials');
-  const [loginMode, setLoginMode] = useState<LoginMode>('phone');
-  const [phoneInput, setPhoneInput] = useState('');
   const [emailInput, setEmailInput] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
-  const [selectedChannel, setSelectedChannel] = useState<TwoFaChannel>('whatsapp');
-  const [activeTwoFaChannel, setActiveTwoFaChannel] = useState<ActiveTwoFaChannel>('whatsapp');
+  const [activeTwoFaChannel, setActiveTwoFaChannel] = useState<ActiveTwoFaChannel>('email');
   const [showAdminPassword, setShowAdminPassword] = useState(false);
 
   const [challengeId, setChallengeId] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [bossScreenCode, setBossScreenCode] = useState<string | null>(null);
   const [twoFaNotice, setTwoFaNotice] = useState<string | null>(null);
-  const [maskedTarget, setMaskedTarget] = useState<{ email?: string; phone?: string }>({});
+  const [maskedEmailTarget, setMaskedEmailTarget] = useState<string | undefined>(undefined);
   const [requesterLocationLabel, setRequesterLocationLabel] = useState<string | null>(null);
   const [expiresAt, setExpiresAt] = useState<number>(0);
   const [remainingSec, setRemainingSec] = useState<number>(0);
@@ -51,7 +42,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
   const [recoveryEmail, setRecoveryEmail] = useState('');
   const [recoveryAnswer, setRecoveryAnswer] = useState('');
 
-  // J'ai oublié mon code (Boss seulement)
+  // J'ai oublié mon code (Boss seulement — Email uniquement)
   const [recoveryInfo, setRecoveryInfo] = useState<{
     question: string;
     answerConfigured: boolean;
@@ -88,7 +79,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
           setAdminBlockedState({ tier: status.blockedTier, until: status.retryUntil });
           setErrorMsg(
             status.blockedTier === '24h'
-              ? "Accès bloqué pendant 24 heures suite à plusieurs tentatives échouées. Utilisez « J'ai oublié mon code » pour débloquer."
+              ? "Accès bloqué pendant 24 heures suite à plusieurs tentatives échouées. Utilisez « J'ai oublié mon code » pour débloquer par Email."
               : "Page bloquée pendant 30 minutes suite à plusieurs tentatives échouées. Utilisez « J'ai oublié mon code » si besoin."
           );
         } else {
@@ -157,16 +148,13 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
       return;
     }
 
-    const activeIdentifier = loginMode === 'email' ? emailInput.trim() : phoneInput.trim();
+    const activeEmail = emailInput.trim();
     const nextErrs: Record<string, string> = {};
     let firstId = '';
 
-    if (!activeIdentifier) {
-      nextErrs.adminIdentifier =
-        loginMode === 'email'
-          ? 'Entrez votre adresse Email Boss.'
-          : 'Entrez votre numéro de téléphone (243... ou +243...).';
-      firstId = loginMode === 'email' ? 'admin-email-input' : 'admin-phone-input';
+    if (!activeEmail || !activeEmail.includes('@')) {
+      nextErrs.adminIdentifier = 'Entrez votre adresse Email Boss (ex : dimbelejeremie50@gmail.com).';
+      firstId = 'admin-email-input';
     }
     if (!adminPassword) {
       nextErrs.adminPassword = 'Entrez votre code / mot de passe.';
@@ -184,18 +172,17 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
       setLoading(true);
       try {
         const res = await api.adminLogin({
-          mode: loginMode,
-          identifier: activeIdentifier,
+          mode: 'email',
+          identifier: activeEmail,
           password: adminPassword,
-          channel: selectedChannel,
+          channel: 'email',
         });
         if (res.requires2FA && res.challengeId) {
-          const ch = res.channel || selectedChannel;
+          const ch: ActiveTwoFaChannel = res.channel === 'screen' ? 'screen' : 'email';
           setChallengeId(res.challengeId);
           setActiveTwoFaChannel(ch);
-          if (ch !== 'screen') setSelectedChannel(ch);
           setExpiresAt(Date.now() + (res.expiresInSec || 600) * 1000);
-          setMaskedTarget({ email: res.emailMasked, phone: res.phoneMasked });
+          setMaskedEmailTarget(res.emailMasked);
           setRequesterLocationLabel(res.requesterLocation?.displayLabel || null);
           setBossScreenCode(res.bossScreenCode || null);
           setTwoFaNotice(res.notice || null);
@@ -205,9 +192,9 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
           setInfoMsg(
             ch === 'screen'
               ? res.notice ||
-                  'Code NON envoyé, canal WhatsApp / Email / SMS non configuré. Voici ton code à l’écran pour entrer (valable 10 minutes), le temps de configurer la clé.'
+                  'Code NON envoyé, Email non configuré. Voici ton code à l’écran pour entrer (valable 10 minutes).'
               : res.notice ||
-                  `Code pour TE CONNECTER envoyé via ${ch === 'email' ? 'Email' : ch === 'whatsapp' ? 'WhatsApp' : 'SMS'}. Valable 10 minutes.`
+                  'Code envoyé par Email (CODE POUR TE CONNECTER). Valable 10 minutes.'
           );
         } else if (res.token && res.user?.role === 'ADMIN') {
           setAdminPassword('');
@@ -255,7 +242,6 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
         if (res.token && res.user?.role === 'ADMIN') {
           setOtpCode('');
           setChallengeId('');
-          setPhoneInput('');
           setEmailInput('');
           onAuthenticated(res.token, res.user);
         } else {
@@ -269,16 +255,16 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
     });
   };
 
-  const handleResend2FA = async (channel: TwoFaChannel) => {
+  const handleResend2FA = async () => {
     if (!challengeId) return;
     setErrorMsg(null);
     setInfoMsg(null);
     await runLocked('boss-2fa-resend', async () => {
       setLoading(true);
       try {
-        const res = await api.adminResend2FA(challengeId, channel);
-        setActiveTwoFaChannel(res.channel);
-        if (res.channel !== 'screen') setSelectedChannel(res.channel);
+        const res = await api.adminResend2FA(challengeId, 'email');
+        const ch: ActiveTwoFaChannel = res.channel === 'screen' ? 'screen' : 'email';
+        setActiveTwoFaChannel(ch);
         setBossScreenCode(res.bossScreenCode || null);
         setExpiresAt(Date.now() + (res.expiresInSec || 600) * 1000);
         if (res.requesterLocation?.displayLabel) {
@@ -287,14 +273,14 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
         setTwoFaNotice(res.notice || null);
         setOtpCode('');
         setInfoMsg(
-          res.channel === 'screen'
+          ch === 'screen'
             ? res.notice ||
-                'Code NON envoyé, canal non configuré. Voici ton nouveau code à l’écran pour entrer (valable 10 minutes), le temps de configurer la clé.'
+                'Code NON envoyé, Email non configuré. Voici ton nouveau code à l’écran pour entrer (valable 10 minutes).'
             : res.notice ||
-                `Nouveau code pour TE CONNECTER envoyé via ${res.channel === 'email' ? 'Email' : res.channel === 'whatsapp' ? 'WhatsApp' : 'SMS'}. Valable 10 minutes.`
+                'Nouveau code envoyé par Email (CODE POUR TE CONNECTER). Valable 10 minutes.'
         );
       } catch (err) {
-        setErrorMsg((err as Error).message || 'Impossible de renvoyer le code.');
+        setErrorMsg((err as Error).message || 'Impossible de renvoyer le code par Email.');
       } finally {
         setLoading(false);
       }
@@ -345,7 +331,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
       try {
         const res = await api.adminForgotCodeStart(forgotEmail.trim(), forgotAnswer.trim());
         setForgotChallengeId(res.challengeId);
-        setMaskedTarget({ email: res.emailMasked });
+        setMaskedEmailTarget(res.emailMasked);
         setRequesterLocationLabel(res.requesterLocation?.displayLabel || null);
         setExpiresAt(Date.now() + (res.expiresInSec || 600) * 1000);
         setForgotScreenCode(res.bossScreenCode || null);
@@ -355,11 +341,10 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
         setInfoMsg(
           res.bossScreenCode
             ? res.notice ||
-                'Code NON envoyé, canal Email non configuré. Voici ton code à l’écran pour réinitialiser (valable 10 minutes), le temps de configurer la clé.'
+                'Code NON envoyé, Email non configuré. Voici ton code à l’écran pour réinitialiser (valable 10 minutes).'
             : res.deliveryStatus === 'sent'
-              ? `Code pour RÉINITIALISER ton code Boss envoyé via ${(res.channel || 'email').toUpperCase()}. Valable 10 minutes.`
-              : res.notice ||
-                  'Code NON envoyé : canal Email / WhatsApp / SMS non configuré et aucune question secrète enregistrée.'
+              ? 'Code pour RÉINITIALISER ton code Boss envoyé par Email. Valable 10 minutes.'
+              : res.notice || 'Code NON envoyé : Email non configuré.'
         );
       } catch (err) {
         setErrorMsg((err as Error).message || "Impossible d'envoyer le code par Email.");
@@ -407,8 +392,6 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
     });
   };
 
-  const waDigits = (BRAND_INFO.phoneRaw || '243821338794').replace(/[^\d]/g, '');
-
   return (
     <div
       data-testid="founder-admin-login-page"
@@ -423,7 +406,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
             NAYOPRO <span className="text-[#00C2A8]">ADMIN BOSS</span>
           </p>
           <p className="text-xs font-semibold text-slate-300">
-            Accès Fondateur — Numéro ou Email + Code + 2FA
+            Sécurité Max — Email uniquement + Code + 2FA Email (10 min)
           </p>
         </div>
 
@@ -432,61 +415,14 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
             <ShieldCheck className="w-5 h-5 text-[#00C2A8] shrink-0" />
             <h1 className="font-display font-extrabold text-lg sm:text-xl text-[#0A2A5E]">
               {step === 'credentials'
-                ? 'Connexion Boss'
+                ? 'Connexion Boss (Email uniquement)'
                 : step === 'twofa'
-                  ? 'Code pour TE CONNECTER'
+                  ? 'CODE POUR TE CONNECTER'
                   : step === 'forgot-start' || step === 'forgot-complete'
-                    ? 'Code pour RÉINITIALISER ton code Boss'
-                    : 'Récupération Boss (téléphone perdu)'}
+                    ? 'CODE POUR RÉINITIALISER TON CODE BOSS'
+                    : 'Accès secours Boss (Question secrète)'}
             </h1>
           </div>
-
-          {step === 'credentials' && (
-            <div
-              role="tablist"
-              aria-label="Méthode de connexion Boss"
-              className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-slate-100 border border-slate-200"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={loginMode === 'phone'}
-                data-testid="boss-login-tab-phone"
-                onClick={() => {
-                  setLoginMode('phone');
-                  setErrorMsg(null);
-                  setFieldErrors({});
-                }}
-                className={`min-h-[48px] rounded-xl text-sm font-black tracking-wide flex items-center justify-center gap-2 transition-all ${
-                  loginMode === 'phone'
-                    ? 'bg-[#0A2A5E] text-white shadow-md'
-                    : 'text-slate-700 hover:bg-white/70'
-                }`}
-              >
-                <Phone className="w-4 h-4 shrink-0" />
-                NUMÉRO
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={loginMode === 'email'}
-                data-testid="boss-login-tab-email"
-                onClick={() => {
-                  setLoginMode('email');
-                  setErrorMsg(null);
-                  setFieldErrors({});
-                }}
-                className={`min-h-[48px] rounded-xl text-sm font-black tracking-wide flex items-center justify-center gap-2 transition-all ${
-                  loginMode === 'email'
-                    ? 'bg-[#0A2A5E] text-white shadow-md'
-                    : 'text-slate-700 hover:bg-white/70'
-                }`}
-              >
-                <Mail className="w-4 h-4 shrink-0" />
-                EMAIL
-              </button>
-            </div>
-          )}
 
           {errorMsg && (
             <div role="alert" className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm font-bold">
@@ -513,67 +449,37 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
 
           {step === 'credentials' && (
             <form noValidate onSubmit={handleSubmitCredentials} className="space-y-4">
-              {loginMode === 'phone' ? (
-                <div>
-                  <label htmlFor="admin-phone-input" className="block text-sm font-bold text-slate-800 mb-1.5">
-                    Numéro de téléphone du Boss
-                  </label>
-                  <input
-                    id="admin-phone-input"
-                    name="adminPhone"
-                    type="tel"
-                    inputMode="tel"
-                    required
-                    disabled={isCurrentlyBlocked}
-                    value={phoneInput}
-                    onChange={(e) => {
-                      setPhoneInput(e.target.value);
-                      if (fieldErrors.adminIdentifier) {
-                        setFieldErrors((prev) => ({ ...prev, adminIdentifier: '' }));
-                      }
-                    }}
-                    placeholder="243... ou +243... ou 08..."
-                    autoComplete="tel"
-                    className={fieldErrorClass(
-                      Boolean(fieldErrors.adminIdentifier),
-                      'w-full min-h-[54px] rounded-2xl border-2 border-slate-300 focus:border-[#0A2A5E] outline-none px-4 py-3.5 text-base font-mono-num font-semibold text-slate-900 bg-white disabled:bg-slate-100 disabled:text-slate-400'
-                    )}
-                  />
-                  <FieldErrorText message={fieldErrors.adminIdentifier} />
-                </div>
-              ) : (
-                <div>
-                  <label htmlFor="admin-email-input" className="block text-sm font-bold text-slate-800 mb-1.5">
-                    Adresse Email du Boss
-                  </label>
-                  <input
-                    id="admin-email-input"
-                    name="adminEmail"
-                    type="email"
-                    inputMode="email"
-                    required
-                    disabled={isCurrentlyBlocked}
-                    value={emailInput}
-                    onChange={(e) => {
-                      setEmailInput(e.target.value);
-                      if (fieldErrors.adminIdentifier) {
-                        setFieldErrors((prev) => ({ ...prev, adminIdentifier: '' }));
-                      }
-                    }}
-                    placeholder="dimbelejeremie50@gmail.com"
-                    autoComplete="email"
-                    className={fieldErrorClass(
-                      Boolean(fieldErrors.adminIdentifier),
-                      'w-full min-h-[54px] rounded-2xl border-2 border-slate-300 focus:border-[#0A2A5E] outline-none px-4 py-3.5 text-base font-semibold text-slate-900 bg-white disabled:bg-slate-100 disabled:text-slate-400'
-                    )}
-                  />
-                  <FieldErrorText message={fieldErrors.adminIdentifier} />
-                </div>
-              )}
+              <div>
+                <label htmlFor="admin-email-input" className="block text-sm font-bold text-slate-800 mb-1.5">
+                  Adresse Email du Boss *
+                </label>
+                <input
+                  id="admin-email-input"
+                  name="adminEmail"
+                  type="email"
+                  inputMode="email"
+                  required
+                  disabled={isCurrentlyBlocked}
+                  value={emailInput}
+                  onChange={(e) => {
+                    setEmailInput(e.target.value);
+                    if (fieldErrors.adminIdentifier) {
+                      setFieldErrors((prev) => ({ ...prev, adminIdentifier: '' }));
+                    }
+                  }}
+                  placeholder="dimbelejeremie50@gmail.com"
+                  autoComplete="email"
+                  className={fieldErrorClass(
+                    Boolean(fieldErrors.adminIdentifier),
+                    'w-full min-h-[54px] rounded-2xl border-2 border-slate-300 focus:border-[#0A2A5E] outline-none px-4 py-3.5 text-base font-semibold text-slate-900 bg-white disabled:bg-slate-100 disabled:text-slate-400'
+                  )}
+                />
+                <FieldErrorText message={fieldErrors.adminIdentifier} />
+              </div>
 
               <div>
                 <label htmlFor="admin-password" className="block text-sm font-bold text-slate-800 mb-1.5">
-                  Code / Mot de passe Boss
+                  Code / Mot de passe Boss *
                 </label>
                 <div className="relative">
                   <input
@@ -606,33 +512,9 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
                 <FieldErrorText message={fieldErrors.adminPassword} />
               </div>
 
-              <div>
-                <p className="text-xs font-bold text-slate-600 mb-1.5">
-                  Recevoir le 2ème code 2FA par (WhatsApp par défaut) :
-                </p>
-                <div className="grid grid-cols-3 gap-2">
-                  {(
-                    [
-                      { id: 'whatsapp', label: 'WhatsApp', icon: <MessageCircle className="w-4 h-4" /> },
-                      { id: 'email', label: 'Email', icon: <Mail className="w-4 h-4" /> },
-                      { id: 'sms', label: 'SMS', icon: <Smartphone className="w-4 h-4" /> },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setSelectedChannel(opt.id)}
-                      className={`min-h-[42px] flex items-center justify-center gap-1.5 px-2 rounded-xl text-xs font-bold border transition-colors ${
-                        selectedChannel === opt.id
-                          ? 'bg-[#0A2A5E] text-white border-[#0A2A5E]'
-                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      {opt.icon}
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
+              <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold text-[#0A2A5E]">
+                <Mail className="w-4 h-4 text-[#00C2A8] shrink-0" />
+                <span>Code 2FA à 6 chiffres envoyé uniquement par Email (valable 10 minutes).</span>
               </div>
 
               <button
@@ -667,20 +549,8 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
                   }}
                   className="text-xs font-semibold text-slate-600 hover:text-[#0A2A5E] hover:underline py-1"
                 >
-                  Téléphone perdu ?
+                  Accès secours (question secrète)
                 </button>
-              </div>
-
-              <div className="pt-2 text-center">
-                <a
-                  href={`https://wa.me/${waDigits}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 hover:text-slate-600 transition-colors"
-                >
-                  <MessageCircle className="w-3 h-3" />
-                  WhatsApp du fondateur
-                </a>
               </div>
             </form>
           )}
@@ -690,21 +560,17 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
               <div className="p-4 rounded-2xl bg-[#071A3E] text-white text-xs space-y-1.5">
                 <p className="font-extrabold text-sm text-[#00C2A8]">
                   {activeTwoFaChannel === 'screen'
-                    ? 'Mode déblocage Boss — Code NON envoyé (affiché à l’écran)'
-                    : 'Code pour TE CONNECTER (valable 10 minutes)'}
+                    ? 'Code NON envoyé, Email non configuré (affiché à l’écran)'
+                    : 'Code envoyé par Email (valable 10 minutes)'}
                 </p>
                 <p className="text-xs text-slate-200">
                   Canal actif :{' '}
                   <strong>
                     {activeTwoFaChannel === 'screen'
-                      ? 'ÉCRAN BOSS (canaux externes non configurés)'
-                      : activeTwoFaChannel.toUpperCase()}
+                      ? 'ÉCRAN BOSS (Email non configuré)'
+                      : 'EMAIL'}
                   </strong>{' '}
-                  {activeTwoFaChannel === 'email' && maskedTarget.email
-                    ? `(${maskedTarget.email})`
-                    : (activeTwoFaChannel === 'whatsapp' || activeTwoFaChannel === 'sms') && maskedTarget.phone
-                      ? `(${maskedTarget.phone})`
-                      : ''}
+                  {activeTwoFaChannel === 'email' && maskedEmailTarget ? `(${maskedEmailTarget})` : ''}
                 </p>
                 {requesterLocationLabel && (
                   <p className="text-xs text-slate-300">
@@ -722,7 +588,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
                   className="p-4 rounded-2xl bg-emerald-50 border-2 border-[#00C2A8] text-[#04112B] space-y-2"
                 >
                   <p className="text-xs font-black uppercase tracking-wide text-emerald-900">
-                    Code NON envoyé, canal non configuré — Code Boss à l&apos;écran (valable 10 minutes)
+                    Code NON envoyé, Email non configuré — Code Boss à l&apos;écran (valable 10 minutes)
                   </p>
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-3xl font-mono-num font-black tracking-[0.25em] text-[#0A2A5E]">
@@ -739,7 +605,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
                   </div>
                   <p className="text-[11px] text-emerald-800 font-semibold">
                     {twoFaNotice ||
-                      "Code NON envoyé (WhatsApp, Email et SMS non configurés). Voici ton code à l'écran pour entrer, le temps de configurer la clé."}
+                      "Code NON envoyé, Email non configuré. Voici ton code à l'écran pour entrer (valable 10 minutes)."}
                   </p>
                 </div>
               )}
@@ -752,7 +618,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
 
               <div>
                 <label htmlFor="boss-2fa-code" className="block text-sm font-bold text-slate-800 mb-1.5">
-                  Code à 6 chiffres *
+                  Code à 6 chiffres reçu par Email *
                 </label>
                 <input
                   id="boss-2fa-code"
@@ -779,25 +645,15 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
                 />
               </button>
 
-              <div className="space-y-2 pt-1">
-                <p className="text-xs font-semibold text-slate-600 text-center">
-                  Renvoyer ou changer de canal :
-                </p>
-                <div className="grid grid-cols-3 gap-2">
-                  {(['whatsapp', 'email', 'sms'] as const).map((ch) => (
-                    <button
-                      key={ch}
-                      type="button"
-                      disabled={loading || isLocked('boss-2fa-resend')}
-                      onClick={() => void handleResend2FA(ch)}
-                      className="min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-[#0A2A5E] flex items-center justify-center gap-1 disabled:opacity-50"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      {ch === 'email' ? 'Email' : ch === 'whatsapp' ? 'WhatsApp' : 'SMS'}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <button
+                type="button"
+                disabled={loading || isLocked('boss-2fa-resend')}
+                onClick={() => void handleResend2FA()}
+                className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-[#0A2A5E] flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Renvoyer le code par Email
+              </button>
 
               <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs">
                 <button
@@ -830,7 +686,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
                   RÉINITIALISER ton code Boss — Email + Question secrète + Code 2FA
                 </p>
                 <p className="text-slate-200 leading-relaxed">
-                  Réservé uniquement au Boss ({recoveryInfo?.emailMasked || 'dim***@gmail.com'}). Un code pour RÉINITIALISER ton code Boss (6 chiffres, valable 10 minutes) sera envoyé sur votre Email.
+                  Réservé uniquement au Boss ({recoveryInfo?.emailMasked || 'dim***@gmail.com'}). Un code pour RÉINITIALISER ton code Boss (6 chiffres, valable 10 minutes) sera envoyé uniquement sur votre Email.
                 </p>
               </div>
 
@@ -899,10 +755,10 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
                 <p className="font-extrabold text-sm text-[#00C2A8] flex items-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4" />
                   {forgotScreenCode
-                    ? 'Mode déblocage Boss — Code NON envoyé (affiché à l’écran)'
+                    ? 'Code NON envoyé, Email non configuré (affiché à l’écran)'
                     : forgotDeliveryStatus === 'sent'
-                      ? `Code pour RÉINITIALISER ton code Boss envoyé sur ${maskedTarget.email || 'dimbelejeremie50@gmail.com'}`
-                      : 'Code NON envoyé : canal Email non configuré'}
+                      ? `Code envoyé par Email sur ${maskedEmailTarget || 'dimbelejeremie50@gmail.com'}`
+                      : 'Code NON envoyé : Email non configuré'}
                 </p>
                 {requesterLocationLabel && (
                   <p className="text-xs text-slate-300">
@@ -917,7 +773,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
               {forgotScreenCode && (
                 <div className="p-4 rounded-2xl bg-emerald-50 border-2 border-[#00C2A8] text-[#04112B] space-y-2">
                   <p className="text-xs font-black uppercase text-emerald-900">
-                    Code NON envoyé, canal Email non configuré — Code à l&apos;écran (valable 10 minutes)
+                    Code NON envoyé, Email non configuré — Code à l&apos;écran (valable 10 minutes)
                   </p>
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-2xl font-mono-num font-black tracking-[0.25em] text-[#0A2A5E]">
@@ -1028,7 +884,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
           {step === 'recovery' && (
             <form onSubmit={handleRecover2FA} className="space-y-4">
               <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 text-xs space-y-1">
-                <p className="font-extrabold text-sm">Récupération sécurisée (téléphone perdu)</p>
+                <p className="font-extrabold text-sm">Récupération sécurisée par Email Boss</p>
                 <p>
                   Fonctionne uniquement avec l’email officiel du Boss (dimbelejeremie50@gmail.com) et votre réponse secrète personnelle.
                 </p>

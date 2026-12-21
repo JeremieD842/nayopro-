@@ -2521,10 +2521,9 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
           if (res.requires2FA && res.challengeId) {
             setBoss2faChallenge({
               challengeId: res.challengeId,
-              channel: res.channel || 'whatsapp',
+              channel: res.channel || 'email',
               expiresAt: Date.now() + (res.expiresInSec || 600) * 1000,
               emailMasked: res.emailMasked,
-              phoneMasked: res.phoneMasked,
               requesterLocationLabel: res.requesterLocation?.displayLabel,
               bossScreenCode: res.bossScreenCode,
               notice: res.notice,

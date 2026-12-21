@@ -1,6 +1,6 @@
 {
-  "adminCredentialHash": "dedb7be426e4c8a8c71e044e17010c41:50b303c5b589a20fdc347814ff501896ac82237b7124598e8fa2c37d17b448489fa990ea8149e500ab2d6063b41892f89fc288a86c0ba6c22f330f5dc6c97b74",
-  "adminPinHash": "b974558260afc9d93465702c78d0bc34:b93b2d738489652f97c9c9656032f57be484969b1d24aafea72e23d4d8fa360e497e9a64dc9740b8abb165a4580051b35c597bd9c57eea332153aeec375cf485",
+  "adminCredentialHash": "fe7c588be2a92d8909df40b1035c9dbf:1efda67dc08a1d7158b80b2945d5cc26de660189997f3d087518ef534097bcc58bbc0bccd4cfc504012c23fa26625d7ac1ee384b9526c1e342a68c00801e1eab",
+  "adminPinHash": "0ffd9814a83349bc36cbc67f87f5a762:3a88bbeb311aa1075211d2396219da7f6b1b075373ae8d9a7200afe946258c83827d4d76fa5c87f522035985948a91fd9af0d10e6c3c2e6669dc3ff1889a894d",
   "adminEmailOverride": null,
   "adminPhoneOverride": null,
   "adminIpSecurity": {},
@@ -119,13 +119,13 @@
       "role": "ADMIN",
       "name": "Jérémie D.",
       "email": "dimbelejeremie50@gmail.com",
-      "phone": "+243 821 338 794",
+      "phone": "+243821338794",
       "province": "Kinshasa",
       "commune": "Gombe",
       "suspended": false,
-      "lastActiveAt": "2026-12-12T21:14:52.359Z",
+      "lastActiveAt": "2026-12-21T15:32:13.725Z",
       "createdAt": "2026-11-26T08:02:58.985Z",
-      "passwordHash": "dedb7be426e4c8a8c71e044e17010c41:50b303c5b589a20fdc347814ff501896ac82237b7124598e8fa2c37d17b448489fa990ea8149e500ab2d6063b41892f89fc288a86c0ba6c22f330f5dc6c97b74",
+      "passwordHash": "fe7c588be2a92d8909df40b1035c9dbf:1efda67dc08a1d7158b80b2945d5cc26de660189997f3d087518ef534097bcc58bbc0bccd4cfc504012c23fa26625d7ac1ee384b9526c1e342a68c00801e1eab",
       "warned55At": null,
       "conditionsAccepted": true,
       "conditionsAcceptedAt": "2026-11-26T08:02:58.985Z",
@@ -2177,6 +2177,102 @@
   ],
   "adminLogs": [
     {
+      "id": "log-1797867134270-6550",
+      "adminName": "dimbelejeremie50@gmail.com",
+      "action": "Demande « J'ai oublié mon code » Boss (2FA)",
+      "targetLabel": "email:sent · 41.243.15.10 (Kinshasa, RDC (Congo-Kinshasa))",
+      "ip": "41.243.15.10",
+      "createdAt": "2026-12-21T15:32:14.270Z"
+    },
+    {
+      "id": "log-1797867133703-cebd",
+      "adminName": "Jérémie D.",
+      "action": "Connexion Boss sécurisée (RÉCUPÉRATION QUESTION SECRÈTE)",
+      "targetLabel": "TEST (127.0.0.1) · Appareil / Navigateur",
+      "ip": "127.0.0.1",
+      "createdAt": "2026-12-21T15:32:13.704Z"
+    },
+    {
+      "id": "log-1797867115975-b7f8",
+      "adminName": "Bouclier Temps Réel Boss",
+      "action": "ALERTE BOSS (RECOVERY_FAILED) : Réponse secrète 2FA Boss incorrecte",
+      "targetLabel": "Tentative de récupération échouée (1/5). · Pays: TEST · IP: 127.0.0.1 · Appareil: Appareil / Navigateur",
+      "ip": "127.0.0.1",
+      "createdAt": "2026-12-21T15:31:55.975Z"
+    },
+    {
+      "id": "log-1797867074012-d8dc",
+      "adminName": "Sécurité 2FA Boss",
+      "action": "2FA Connexion Boss (ADMIN / EMAIL)",
+      "targetLabel": "TEST (127.0.0.1) · Appareil: Appareil / Navigateur",
+      "ip": "127.0.0.1",
+      "createdAt": "2026-12-21T15:31:14.012Z"
+    },
+    {
+      "id": "log-1797867041526-71cc",
+      "adminName": "Bouclier Temps Réel Boss",
+      "action": "ALERTE BOSS (RECOVERY_FAILED) : Question secrète incorrecte (code oublié Boss)",
+      "targetLabel": "Réponse invalide depuis 41.243.15.10 (Kinshasa, RDC (Congo-Kinshasa)). · Pays: Kinshasa, RDC (Congo-Kinshasa) · IP: 41.243.15.10 · Appareil: Appareil / Navigateur",
+      "ip": "41.243.15.10",
+      "createdAt": "2026-12-21T15:30:41.526Z"
+    },
+    {
+      "id": "log-1797867020072-0d7d",
+      "adminName": "Sécurité 2FA Boss",
+      "action": "2FA Connexion Boss (ADMIN / SCREEN)",
+      "targetLabel": "TEST (127.0.0.1) · Appareil: Appareil / Navigateur",
+      "ip": "127.0.0.1",
+      "createdAt": "2026-12-21T15:30:20.072Z"
+    },
+    {
+      "id": "log-1797867014909-41ed",
+      "adminName": "Bouclier Temps Réel Boss",
+      "action": "ALERTE BOSS (RECOVERY_FAILED) : Réponse secrète 2FA Boss incorrecte",
+      "targetLabel": "Tentative de récupération échouée (2/5). · Pays: TEST · IP: 127.0.0.1 · Appareil: Appareil / Navigateur",
+      "ip": "127.0.0.1",
+      "createdAt": "2026-12-21T15:30:14.909Z"
+    },
+    {
+      "id": "log-1797867013953-9b6c",
+      "adminName": "Bouclier Temps Réel Boss",
+      "action": "ALERTE BOSS (RECOVERY_FAILED) : Question secrète incorrecte (code oublié Boss)",
+      "targetLabel": "Réponse invalide depuis 41.243.15.10 (Kinshasa, RDC (Congo-Kinshasa)). · Pays: Kinshasa, RDC (Congo-Kinshasa) · IP: 41.243.15.10 · Appareil: Appareil / Navigateur",
+      "ip": "41.243.15.10",
+      "createdAt": "2026-12-21T15:30:13.953Z"
+    },
+    {
+      "id": "log-1797867012267-5f59",
+      "adminName": "Sécurité 2FA Boss",
+      "action": "2FA Connexion Boss (ADMIN / EMAIL)",
+      "targetLabel": "41.243.15.10 (Kinshasa, RDC (Congo-Kinshasa)) · Appareil: Appareil / Navigateur",
+      "ip": "41.243.15.10",
+      "createdAt": "2026-12-21T15:30:12.267Z"
+    },
+    {
+      "id": "log-1797866177322-776e",
+      "adminName": "Jérémie D.",
+      "action": "Connexion Boss sécurisée (RÉCUPÉRATION QUESTION SECRÈTE)",
+      "targetLabel": "TEST (127.0.0.1) · Appareil / Navigateur",
+      "ip": "127.0.0.1",
+      "createdAt": "2026-12-21T15:16:17.323Z"
+    },
+    {
+      "id": "log-1797866140492-f5ab",
+      "adminName": "Bouclier Temps Réel Boss",
+      "action": "ALERTE BOSS (ADMIN_URL_ATTACK) : Tentative d’accès Admin avec jeton invalide",
+      "targetLabel": "Requête GET /api/admin/boss-alerts rejetée. · Pays: GLOBAL · IP: 127.0.0.1 · Appareil: Appareil / Navigateur",
+      "ip": "127.0.0.1",
+      "createdAt": "2026-12-21T15:15:40.492Z"
+    },
+    {
+      "id": "log-1797866136837-4722",
+      "adminName": "Sécurité 2FA Boss",
+      "action": "2FA Connexion Boss (ADMIN / EMAIL)",
+      "targetLabel": "TEST (127.0.0.1) · Appareil: Appareil / Navigateur",
+      "ip": "127.0.0.1",
+      "createdAt": "2026-12-21T15:15:36.837Z"
+    },
+    {
       "id": "log-1797865404016-2e01",
       "adminName": "Jérémie D.",
       "action": "Connexion Boss sécurisée (2FA ADMIN / SCREEN)",
@@ -3127,7 +3223,7 @@
   "cielOuvertOrders": [],
   "countryRestrictions": {},
   "boss2faRecoveryQuestion": "Quel est le nom de votre plateforme mondiale ?",
-  "boss2faRecoveryAnswerHash": null,
+  "boss2faRecoveryAnswerHash": "3a540c08c7eb5659c68306e0711666de:9b0068958e2e75c4125181df2b7bb84ec32fcfe42da7465006b4c64e19e23188ee27173e5f4ae4a41460132484963136a7133cc3e9cfbf02b9bc79ee5822a6a3",
   "bossKnownDevices": [
     {
       "ip": "127.0.0.1",
@@ -3135,10 +3231,95 @@
       "uaHash": "545ea538461003ef",
       "deviceLabel": "Appareil / Navigateur",
       "firstSeen": "2026-12-21T15:03:24.015Z",
-      "lastSeen": "2026-12-21T15:03:24.015Z"
+      "lastSeen": "2026-12-21T15:32:13.703Z"
     }
   ],
   "bossRealtimeAlerts": [
+    {
+      "id": "bal-1797867115974-ddd141",
+      "type": "RECOVERY_FAILED",
+      "severity": "HIGH",
+      "title": "Réponse secrète 2FA Boss incorrecte",
+      "message": "Tentative de récupération échouée (1/5).",
+      "country": "TEST",
+      "ip": "127.0.0.1",
+      "device": "Appareil / Navigateur",
+      "blocked": false,
+      "channels": {
+        "email": "sent",
+        "whatsapp": "disabled",
+        "sms": "disabled"
+      },
+      "createdAt": "2026-12-21T15:31:55.974Z"
+    },
+    {
+      "id": "bal-1797867041526-9fa91a",
+      "type": "RECOVERY_FAILED",
+      "severity": "HIGH",
+      "title": "Question secrète incorrecte (code oublié Boss)",
+      "message": "Réponse invalide depuis 41.243.15.10 (Kinshasa, RDC (Congo-Kinshasa)).",
+      "country": "Kinshasa, RDC (Congo-Kinshasa)",
+      "ip": "41.243.15.10",
+      "device": "Appareil / Navigateur",
+      "blocked": false,
+      "channels": {
+        "email": "sent",
+        "whatsapp": "disabled",
+        "sms": "disabled"
+      },
+      "createdAt": "2026-12-21T15:30:41.526Z"
+    },
+    {
+      "id": "bal-1797867014909-228a42",
+      "type": "RECOVERY_FAILED",
+      "severity": "HIGH",
+      "title": "Réponse secrète 2FA Boss incorrecte",
+      "message": "Tentative de récupération échouée (2/5).",
+      "country": "TEST",
+      "ip": "127.0.0.1",
+      "device": "Appareil / Navigateur",
+      "blocked": false,
+      "channels": {
+        "email": "sent",
+        "whatsapp": "disabled",
+        "sms": "disabled"
+      },
+      "createdAt": "2026-12-21T15:30:14.909Z"
+    },
+    {
+      "id": "bal-1797867013953-de8576",
+      "type": "RECOVERY_FAILED",
+      "severity": "HIGH",
+      "title": "Question secrète incorrecte (code oublié Boss)",
+      "message": "Réponse invalide depuis 41.243.15.10 (Kinshasa, RDC (Congo-Kinshasa)).",
+      "country": "Kinshasa, RDC (Congo-Kinshasa)",
+      "ip": "41.243.15.10",
+      "device": "Appareil / Navigateur",
+      "blocked": false,
+      "channels": {
+        "email": "sent",
+        "whatsapp": "disabled",
+        "sms": "disabled"
+      },
+      "createdAt": "2026-12-21T15:30:13.953Z"
+    },
+    {
+      "id": "bal-1797866140492-05a5b7",
+      "type": "ADMIN_URL_ATTACK",
+      "severity": "CRITICAL",
+      "title": "Tentative d’accès Admin avec jeton invalide",
+      "message": "Requête GET /api/admin/boss-alerts rejetée.",
+      "country": "GLOBAL",
+      "ip": "127.0.0.1",
+      "device": "Appareil / Navigateur",
+      "blocked": true,
+      "channels": {
+        "email": "pending",
+        "whatsapp": "pending",
+        "sms": "pending"
+      },
+      "createdAt": "2026-12-21T15:15:40.492Z"
+    },
     {
       "id": "bal-1797861256166-0e13d5",
       "type": "BOSS_5_FAILED",
@@ -3157,5 +3338,6 @@
       "createdAt": "2026-12-21T13:54:16.165Z"
     }
   ],
-  "revokedAdminJtis": []
+  "revokedAdminJtis": [],
+  "bossRecoveryAnswerHash": "5fce80f82ce2234b52ed70601943c369:4dfccf4efc1c69f1a4d43375b687c9fad984153fc7b48147ddd2b71623939a963bc3097e02e106f123d65bb834bbde4b4b92a3c270ff0e35a2002c35d865e8de"
 }

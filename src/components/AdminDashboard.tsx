@@ -1345,28 +1345,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     recoveryAnswerConfigured: boolean;
     channels: {
       email: boolean;
-      whatsapp: boolean;
-      sms: boolean;
-      defaultChannel?: 'whatsapp';
-      activeChannel?: 'whatsapp' | 'email' | 'sms' | 'screen';
+      defaultChannel?: 'email';
+      activeChannel?: 'email' | 'screen';
+      environment?: {
+        projectName: string;
+        envType: string;
+        kService: string;
+        kRevision: string;
+        appUrl: string;
+      };
+      secretsAudit?: Array<{
+        key: string;
+        present: boolean;
+        masked: string;
+        valid: boolean;
+        note: string;
+      }>;
       details?: {
-        whatsapp: {
-          configured: boolean;
-          status: 'ACTIF' | 'NON CONFIGURÉ';
-          isDefault?: boolean;
-          missingKeys?: string[];
-          reason?: string;
-          lastCheckedAt?: string;
-        };
         email: {
-          configured: boolean;
-          status: 'ACTIF' | 'NON CONFIGURÉ';
-          isDefault?: boolean;
-          missingKeys?: string[];
-          reason?: string;
-          lastCheckedAt?: string;
-        };
-        sms: {
           configured: boolean;
           status: 'ACTIF' | 'NON CONFIGURÉ';
           isDefault?: boolean;
@@ -1386,12 +1382,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       ip: string;
       device: string;
       blocked: boolean;
-      channels: { email: string; whatsapp: string; sms: string };
+      channels: { email: string; whatsapp?: string; sms?: string };
       createdAt: string;
     }>;
     blockedIps: Array<{ ip: string; country: string; blockedUntil: number; strikes: number; lastReason: string }>;
   } | null>(null);
   const [loadingBossAlerts, setLoadingBossAlerts] = useState(false);
+  const [testingBossChannels, setTestingBossChannels] = useState(false);
   const [blockingAlertIp, setBlockingAlertIp] = useState<string | null>(null);
   const [bossAlertFeedback, setBossAlertFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [recoveryQuestionDraft, setRecoveryQuestionDraft] = useState('Quel est le nom de votre plateforme mondiale ?');
@@ -1433,6 +1430,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setBossAlertFeedback({ kind: 'err', text: (err as Error).message || 'Erreur chargement alertes Boss.' });
     } finally {
       setLoadingBossAlerts(false);
+    }
+  };
+
+  const handleTestBossChannels = async () => {
+    setTestingBossChannels(true);
+    setBossAlertFeedback(null);
+    try {
+      const res = await api.adminTestBossChannels();
+      setBossAlertsData((prev) => (prev ? { ...prev, channels: res.channels } : prev));
+      setBossAlertFeedback({
+        kind: res.results.email.status === 'sent' ? 'ok' : 'err',
+        text: `Résultat test serveur — Email: ${res.results.email.status.toUpperCase()} (${res.results.email.reason})`,
+      });
+    } catch (err) {
+      setBossAlertFeedback({ kind: 'err', text: (err as Error).message || 'Erreur test des canaux.' });
+    } finally {
+      setTestingBossChannels(false);
     }
   };
 
@@ -16771,80 +16785,108 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
 
             <div className="p-3 rounded-2xl bg-white/10 text-xs space-y-1">
               <p className="font-bold text-[#00C2A8]">
-                Canal 2FA par défaut : WhatsApp · Canal actif actuellement :{' '}
+                Canal 2FA unique (Sécurité Max) : Email · Canal actif actuellement :{' '}
                 <span className="text-white underline">
-                  {bossAlertsData?.channels.activeChannel === 'whatsapp'
-                    ? 'WhatsApp'
-                    : bossAlertsData?.channels.activeChannel === 'sms'
-                      ? 'SMS'
-                      : bossAlertsData?.channels.activeChannel === 'email'
-                        ? 'Email'
-                        : 'Écran Boss (mode déblocage — canaux non configurés)'}
+                  {bossAlertsData?.channels.activeChannel === 'email'
+                    ? 'Email (Resend)'
+                    : 'Écran Boss (Email non configuré)'}
                 </span>
               </p>
               <p className="text-[11px] text-slate-200">
-                Bascule automatique sans blocage : WhatsApp → SMS → Email → Code affiché à l’écran (Boss uniquement).
+                Mode Email uniquement : aucun SMS, aucun WhatsApp, aucun numéro de téléphone. Secours sans blocage : code à l’écran (Boss uniquement) si Email non configuré.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-[11px]">
-              {(
-                [
-                  {
-                    key: 'whatsapp' as const,
-                    label: 'WhatsApp (Défaut)',
-                    ok: Boolean(bossAlertsData?.channels.whatsapp),
-                    detail: bossAlertsData?.channels.details?.whatsapp,
-                  },
-                  {
-                    key: 'email' as const,
-                    label: 'Email',
-                    ok: Boolean(bossAlertsData?.channels.email),
-                    detail: bossAlertsData?.channels.details?.email,
-                  },
-                  {
-                    key: 'sms' as const,
-                    label: 'SMS',
-                    ok: Boolean(bossAlertsData?.channels.sms),
-                    detail: bossAlertsData?.channels.details?.sms,
-                  },
-                ] as const
-              ).map((ch) => (
-                <div
-                  key={ch.key}
-                  className={`px-3.5 py-2.5 rounded-xl font-bold space-y-1 border ${
-                    ch.ok
-                      ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
-                      : 'bg-amber-500/15 border-amber-400/30 text-amber-200'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span>{ch.label}</span>
-                    <span
-                      className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
-                        ch.ok ? 'bg-emerald-500 text-slate-950' : 'bg-amber-400 text-slate-950'
-                      }`}
-                    >
-                      {ch.detail?.status || (ch.ok ? 'ACTIF' : 'NON CONFIGURÉ')}
-                    </span>
+            <div className="grid grid-cols-1 gap-2 pt-1 text-[11px]">
+              {(() => {
+                const ok = Boolean(bossAlertsData?.channels.email);
+                const detail = bossAlertsData?.channels.details?.email;
+                return (
+                  <div
+                    className={`px-3.5 py-2.5 rounded-xl font-bold space-y-1 border ${
+                      ok
+                        ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                        : 'bg-amber-500/15 border-amber-400/30 text-amber-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span>Email (Canal unique — contact@nayopro.pro)</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
+                          ok ? 'bg-emerald-500 text-slate-950' : 'bg-amber-400 text-slate-950'
+                        }`}
+                      >
+                        {detail?.status || (ok ? 'ACTIF' : 'NON CONFIGURÉ')}
+                      </span>
+                    </div>
+                    {detail?.reason && (
+                      <p
+                        className={`text-[10px] font-normal leading-snug ${
+                          ok ? 'text-emerald-100/90' : 'text-amber-100/90'
+                        }`}
+                      >
+                        Raison : {detail.reason}
+                      </p>
+                    )}
+                    {!ok && !detail?.reason && detail?.missingKeys && detail.missingKeys.length > 0 && (
+                      <p className="text-[10px] font-normal text-amber-100/80">
+                        Clés manquantes : {detail.missingKeys.join(', ')}
+                      </p>
+                    )}
                   </div>
-                  {ch.detail?.reason && (
-                    <p
-                      className={`text-[10px] font-normal leading-snug ${
-                        ch.ok ? 'text-emerald-100/90' : 'text-amber-100/90'
-                      }`}
-                    >
-                      Raison : {ch.detail.reason}
-                    </p>
-                  )}
-                  {!ch.ok && !ch.detail?.reason && ch.detail?.missingKeys && ch.detail.missingKeys.length > 0 && (
-                    <p className="text-[10px] font-normal text-amber-100/80">
-                      Clés manquantes : {ch.detail.missingKeys.join(', ')}
-                    </p>
-                  )}
-                </div>
-              ))}
+                );
+              })()}
             </div>
+
+            {bossAlertsData?.channels.environment && (
+              <div className="p-3.5 rounded-2xl bg-black/25 border border-white/15 space-y-2.5 text-[11px]">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <p className="font-extrabold text-[#00C2A8]">
+                      Serveur actif : {bossAlertsData.channels.environment.envType}
+                    </p>
+                    <p className="text-[10px] text-slate-300 font-mono-num">
+                      Projet : {bossAlertsData.channels.environment.projectName} · Service : {bossAlertsData.channels.environment.kService} · Révision : {bossAlertsData.channels.environment.kRevision}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleTestBossChannels()}
+                    disabled={testingBossChannels}
+                    className="px-3 py-2 rounded-xl bg-[#00C2A8] hover:bg-[#00a993] text-[#04112B] text-xs font-black shrink-0 disabled:opacity-50"
+                  >
+                    {testingBossChannels ? 'Test en cours...' : "Tester l'envoi Email maintenant"}
+                  </button>
+                </div>
+
+                {bossAlertsData.channels.secretsAudit && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {bossAlertsData.channels.secretsAudit.map((sec) => (
+                      <div
+                        key={sec.key}
+                        className="px-2.5 py-1.5 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-mono-num font-bold text-white truncate">{sec.key}</p>
+                          <p className="text-[10px] text-slate-300 truncate">{sec.note}</p>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-mono-num font-black shrink-0 ${
+                            sec.valid
+                              ? 'bg-emerald-500/25 text-emerald-200'
+                              : sec.present
+                                ? 'bg-amber-500/25 text-amber-200'
+                                : 'bg-red-500/25 text-red-200'
+                          }`}
+                        >
+                          {sec.present ? sec.masked : 'ABSENTE'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {bossAlertFeedback && (
@@ -16929,7 +16971,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
             )}
           </div>
 
-          {/* Question secrète de récupération 2FA (téléphone perdu) */}
+          {/* Question secrète de récupération 2FA (Email Boss) */}
           <form
             onSubmit={handleSave2faRecovery}
             className="bg-white rounded-3xl border border-slate-200 p-5 shadow-sm space-y-3"
@@ -16937,7 +16979,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
             <div className="flex items-center gap-2">
               <KeyRound className="w-5 h-5 text-[#0A2A5E]" />
               <h3 className="text-sm font-black text-[#071A3E]">
-                Question secrète de récupération 2FA Boss (téléphone perdu)
+                Question secrète de récupération 2FA Boss (Email uniquement)
               </h3>
             </div>
             <p className="text-xs text-slate-600">

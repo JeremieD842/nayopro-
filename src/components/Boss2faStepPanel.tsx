@@ -1,14 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Mail, MessageCircle, RefreshCw, ShieldCheck, Smartphone } from 'lucide-react';
+import { ArrowLeft, Mail, RefreshCw, ShieldCheck } from 'lucide-react';
 import { api, setAuthToken } from '../lib/api.ts';
 import type { ExpertProfile, UserAccount } from '../types.ts';
 
 export interface Boss2faChallengeState {
   challengeId: string;
-  channel: 'whatsapp' | 'email' | 'sms' | 'screen';
+  channel: 'email' | 'screen';
   expiresAt: number;
   emailMasked?: string;
-  phoneMasked?: string;
   requesterLocationLabel?: string;
   bossScreenCode?: string;
   notice?: string;
@@ -69,12 +68,12 @@ export const Boss2faStepPanel: React.FC<Boss2faStepPanelProps> = ({
     }
   };
 
-  const handleResend = async (channel: 'whatsapp' | 'email' | 'sms') => {
+  const handleResend = async () => {
     setErrorMsg(null);
     setInfoMsg(null);
     setBusy(true);
     try {
-      const res = await api.adminResend2FA(challenge.challengeId, channel);
+      const res = await api.adminResend2FA(challenge.challengeId, 'email');
       onUpdateChallenge({
         ...challenge,
         channel: res.channel,
@@ -87,12 +86,11 @@ export const Boss2faStepPanel: React.FC<Boss2faStepPanelProps> = ({
       setInfoMsg(
         res.channel === 'screen'
           ? res.notice ||
-              'Code NON envoyé, canal non configuré. Voici ton nouveau code à l’écran pour entrer (valable 10 minutes), le temps de configurer la clé.'
-          : res.notice ||
-              `Nouveau code pour TE CONNECTER envoyé via ${res.channel.toUpperCase()}. Valable 10 minutes.`
+              'Code NON envoyé, Email non configuré. Voici ton code à l’écran pour entrer (valable 10 minutes).'
+          : 'Nouveau code envoyé par Email (valable 10 minutes).'
       );
     } catch (err) {
-      setErrorMsg((err as Error).message || 'Impossible de renvoyer le code.');
+      setErrorMsg((err as Error).message || 'Impossible de renvoyer le code par Email.');
     } finally {
       setBusy(false);
     }
@@ -104,24 +102,19 @@ export const Boss2faStepPanel: React.FC<Boss2faStepPanelProps> = ({
         <p className="font-extrabold text-[#00C2A8] flex items-center gap-1.5">
           <ShieldCheck className="w-4 h-4 shrink-0" />
           {challenge.channel === 'screen'
-            ? 'Mode déblocage Boss — Code NON envoyé (affiché à l’écran)'
-            : 'Code 2FA pour TE CONNECTER (valable 10 minutes)'}
+            ? 'Secours Boss — Code NON envoyé (affiché à l’écran)'
+            : 'Code envoyé par Email (valable 10 minutes)'}
         </p>
         <p className="text-[11px] text-slate-200 leading-relaxed">
           {challenge.channel === 'screen' ? (
             <>
-              Code NON envoyé, canal WhatsApp / Email / SMS non configuré. Voici ton <strong>code à l’écran</strong> pour entrer, le temps de configurer la clé.
+              Code NON envoyé, Email non configuré. Voici ton <strong>code à l’écran</strong> pour entrer (valable 10 minutes).
             </>
           ) : (
             <>
-              1er code validé. Entrez le <strong>2ème code à 6 chiffres</strong> envoyé sur{' '}
-              <strong>{challenge.channel.toUpperCase()}</strong>{' '}
-              {challenge.channel === 'email' && challenge.emailMasked
-                ? `(${challenge.emailMasked})`
-                : challenge.phoneMasked
-                  ? `(${challenge.phoneMasked})`
-                  : ''}{' '}
-              pour entrer.
+              Code envoyé par Email{' '}
+              {challenge.emailMasked ? <strong>({challenge.emailMasked})</strong> : ''}. Entrez les{' '}
+              <strong>6 chiffres</strong> pour entrer.
             </>
           )}
         </p>
@@ -141,7 +134,7 @@ export const Boss2faStepPanel: React.FC<Boss2faStepPanelProps> = ({
           className="p-4 rounded-2xl bg-emerald-50 border-2 border-[#00C2A8] text-[#04112B] space-y-2"
         >
           <p className="text-xs font-black uppercase tracking-wide text-emerald-900">
-            Code NON envoyé, canal non configuré — Code Boss à l’écran (valable 10 minutes)
+            Code NON envoyé, Email non configuré — Code à l’écran (valable 10 minutes)
           </p>
           <div className="flex items-center justify-between gap-3">
             <span className="text-3xl font-mono-num font-black tracking-[0.25em] text-[#0A2A5E]">
@@ -158,7 +151,7 @@ export const Boss2faStepPanel: React.FC<Boss2faStepPanelProps> = ({
           </div>
           <p className="text-[11px] text-emerald-800 font-semibold">
             {challenge.notice ||
-              'Code NON envoyé (WhatsApp, Email et SMS non configurés). Voici ton code à l’écran pour entrer, le temps de configurer la clé.'}
+              'Code NON envoyé, Email non configuré. Voici ton code à l’écran pour entrer (valable 10 minutes).'}
           </p>
         </div>
       )}
@@ -183,7 +176,7 @@ export const Boss2faStepPanel: React.FC<Boss2faStepPanelProps> = ({
 
       <div>
         <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
-          Code 2FA à 6 chiffres *
+          Code à 6 chiffres reçu par Email *
         </label>
         <input
           type="text"
@@ -202,34 +195,19 @@ export const Boss2faStepPanel: React.FC<Boss2faStepPanelProps> = ({
         disabled={busy || otpCode.length !== 6}
         className="w-full min-h-[46px] rounded-xl bg-[#00C2A8] hover:bg-[#00a993] text-[#04112B] text-sm font-black disabled:opacity-60 transition-colors"
       >
-        {busy ? 'Vérification du code...' : 'Valider le code 2FA et entrer'}
+        {busy ? 'Vérification du code...' : 'Valider le code Email et entrer'}
       </button>
 
-      <div className="space-y-1.5">
-        <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 text-center">
-          Renvoyer le code sur :
-        </p>
-        <div className="grid grid-cols-3 gap-2">
-          {(
-            [
-              { id: 'whatsapp', label: 'WhatsApp', icon: <MessageCircle className="w-3 h-3" /> },
-              { id: 'email', label: 'Email', icon: <Mail className="w-3 h-3" /> },
-              { id: 'sms', label: 'SMS', icon: <Smartphone className="w-3 h-3" /> },
-            ] as const
-          ).map((ch) => (
-            <button
-              key={ch.id}
-              type="button"
-              disabled={busy}
-              onClick={() => void handleResend(ch.id)}
-              className="py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-bold text-[#0A2A5E] flex items-center justify-center gap-1 disabled:opacity-50"
-            >
-              <RefreshCw className="w-3 h-3" />
-              {ch.label}
-            </button>
-          ))}
-        </div>
-      </div>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => void handleResend()}
+        className="w-full py-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-[#0A2A5E] flex items-center justify-center gap-1.5 disabled:opacity-50"
+      >
+        <RefreshCw className="w-3.5 h-3.5" />
+        <Mail className="w-3.5 h-3.5" />
+        Renvoyer le code par Email
+      </button>
 
       <button
         type="button"
