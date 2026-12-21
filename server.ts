@@ -1390,19 +1390,47 @@ function maskSecretLast4(raw?: string | null): { present: boolean; masked: strin
   return { present: true, masked: `****${val.slice(-4)}`, length: val.length };
 }
 
+function getResolvedResendApiKey(): string {
+  return (
+    process.env.RESEND_API_KEY ||
+    process.env.RESEND_KEY ||
+    process.env.RESEND_TOKEN ||
+    process.env.RESEND_SECRET ||
+    process.env.RESEND_API_TOKEN ||
+    process.env.VITE_RESEND_API_KEY ||
+    ''
+  ).trim();
+}
+
+function getResolvedResendFromEmail(): string {
+  return (
+    process.env.RESEND_FROM_EMAIL ||
+    process.env.RESEND_FROM ||
+    process.env.RESEND_EMAIL ||
+    process.env.VITE_RESEND_FROM_EMAIL ||
+    ''
+  ).trim() || 'contact@nayopro.pro';
+}
+
 async function sendBossEmailDirect(to: string, subject: string, html: string): Promise<'sent' | 'not_configured' | 'failed'> {
-  const resendKey = (process.env.RESEND_API_KEY || process.env.RESEND_KEY || '').trim();
+  const resendKey = getResolvedResendApiKey();
   const nowIso = new Date().toISOString();
   if (!resendKey) {
+    const isPre =
+      (process.env.APP_URL || '').includes('ais-pre-') ||
+      (process.env.K_SERVICE || '').includes('ais-pre-');
+    const reason = isPre
+      ? "Clé RESEND_API_KEY absente sur le serveur publié (ais-pre-...). Cliquez sur « Publier » pour l'inclure dans le déploiement public."
+      : 'Clé RESEND_API_KEY absente dans les Secrets du serveur.';
     bossChannelDiagnostics.email = {
       lastAttemptAt: nowIso,
       lastStatus: 'not_configured',
-      lastReason: 'Clé RESEND_API_KEY absente dans les Secrets du serveur.',
+      lastReason: reason,
     };
     return 'not_configured';
   }
   try {
-    const fromEmail = process.env.RESEND_FROM_EMAIL?.trim() || 'NAYO PRO <contact@nayopro.pro>';
+    const fromEmail = getResolvedResendFromEmail();
     const resMail = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
@@ -1437,25 +1465,28 @@ async function sendBossEmailDirect(to: string, subject: string, html: string): P
 }
 
 function getBossDeliveryChannelsConfigured() {
-  const resendRaw = (process.env.RESEND_API_KEY || process.env.RESEND_KEY || '').trim();
-  const resendFromRaw = (process.env.RESEND_FROM_EMAIL || 'contact@nayopro.pro').trim();
+  const resendRaw = getResolvedResendApiKey();
+  const resendFromRaw = getResolvedResendFromEmail();
   const hasResendKey = Boolean(resendRaw);
   const emailFailed = bossChannelDiagnostics.email.lastStatus === 'failed';
   const emailOk = hasResendKey && !emailFailed;
 
   const activeChannel: 'email' | 'unconfigured' = emailOk ? 'email' : 'unconfigured';
 
+  const kService = process.env.K_SERVICE || 'local';
+  const kRevision = process.env.K_REVISION || 'local';
+  const appUrl = process.env.APP_URL || '';
+  const isPublishedEnv = kService.includes('ais-pre-') || appUrl.includes('ais-pre-');
+
   const emailReason = !hasResendKey
-    ? 'Clé RESEND_API_KEY absente dans les Secrets du serveur.'
+    ? isPublishedEnv
+      ? 'Clé RESEND_API_KEY absente sur le serveur publié (ais-pre-...). Cliquez sur « Publier » pour l’inclure.'
+      : 'Clé RESEND_API_KEY absente dans les Secrets du serveur développement.'
     : emailFailed && bossChannelDiagnostics.email.lastReason
       ? bossChannelDiagnostics.email.lastReason
       : bossChannelDiagnostics.email.lastStatus === 'sent' && bossChannelDiagnostics.email.lastReason
         ? bossChannelDiagnostics.email.lastReason
         : `Clé RESEND_API_KEY présente (${maskSecretLast4(resendRaw).masked}) · expéditeur ${resendFromRaw}.`;
-
-  const kService = process.env.K_SERVICE || 'local';
-  const kRevision = process.env.K_REVISION || 'local';
-  const isPublishedEnv = kService.includes('ais-pre-') || process.env.NODE_ENV === 'production';
 
   const resendMask = maskSecretLast4(resendRaw);
   const resendFromMask = maskSecretLast4(resendFromRaw);
@@ -1466,10 +1497,13 @@ function getBossDeliveryChannelsConfigured() {
     activeChannel,
     environment: {
       projectName: 'NAYO PRO',
-      envType: isPublishedEnv ? 'SERVEUR PUBLIÉ / PARTAGÉ' : 'SERVEUR DÉVELOPPEMENT (ais-dev)',
+      envType: isPublishedEnv
+        ? 'SERVEUR PUBLIÉ / URL PARTAGÉE (ais-pre-...)'
+        : 'SERVEUR DÉVELOPPEMENT (ais-dev-...)',
       kService,
       kRevision,
-      appUrl: process.env.APP_URL || '',
+      appUrl,
+      isPublished: isPublishedEnv,
     },
     secretsAudit: [
       {
@@ -1478,7 +1512,9 @@ function getBossDeliveryChannelsConfigured() {
         masked: resendMask.masked,
         valid: emailOk,
         note: !resendMask.present
-          ? 'Absente'
+          ? isPublishedEnv
+            ? 'Absente sur le serveur publié — à inclure au moment de Publier'
+            : 'Absente'
           : emailFailed
             ? bossChannelDiagnostics.email.lastReason || 'Erreur Resend'
             : `Présente (${resendMask.length} car.)`,
