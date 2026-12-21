@@ -1,6 +1,6 @@
 {
   "adminCredentialHash": "a6ba78adbde1ea7c2c3c79667f86576b:89e9bf7301f7cd3ba73bf725784d02fe9cd5e33970b1485a3c81a44f7641f65a74ebf718a0e7a5dddcf6635d7afc1bbd2fbf8f39716983ddbb5ed0dc0d923db1",
-  "adminPinHash": "759baafe5d1b6e705d94e2b52f20fd98:5668e4ab332e1a30bd6795b62f06ab1f3daf7aeaaae8071d4d5e78849d63cd6a05213a2642d25be9587e02d05c2e8b8120a0c99ed1710abd77899df148fc00ca",
+  "adminPinHash": "244c79dc4aa2392693761aca3de03892:ac50ad3c53b54f48e5bf70844189a5468cd48b36ce3ce986251846b046f3ad743f143554f933e8b4c4a761b176ccc0beed66492953d3a6f773d33d15645d95a7",
   "adminEmailOverride": null,
   "adminPhoneOverride": null,
   "adminIpSecurity": {},
@@ -2933,6 +2933,12 @@
     "bannerText": "MARCHÉ CIEL OUVERT - EN DIRECT",
     "commissionPercent": 0,
     "priceCurrency": "USD",
+    "formulaPriceCurrencies": {
+      "2H": "USD",
+      "6H": "USD",
+      "10H": "USD",
+      "24H": "USD"
+    },
     "formulaPrices": {
       "2H": 5,
       "6H": 12,

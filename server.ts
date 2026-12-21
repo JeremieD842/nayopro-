@@ -13718,6 +13718,19 @@ export async function createApp(
     const durationDays = Math.max(1, Math.min(30, Math.round(Number(req.body?.durationDays ?? prev.durationDays) || 1)));
     const exchangeRates = db.exchangeRates || { usdToCdf: 2300, eurToCdf: 2650 };
     const priceCurrency = sanitizeText(req.body?.priceCurrency || prev.priceCurrency || 'USD', 10).toUpperCase() || 'USD';
+    const incomingCurrencies = (req.body?.formulaPriceCurrencies || {}) as Record<string, unknown>;
+    const prevCurrencies = prev.formulaPriceCurrencies || {
+      '2H': prev.priceCurrency || 'USD',
+      '6H': prev.priceCurrency || 'USD',
+      '10H': prev.priceCurrency || 'USD',
+      '24H': prev.priceCurrency || 'USD',
+    };
+    const formulaPriceCurrencies: Record<CielOuvertFormulaId, string> = {
+      '2H': sanitizeText(incomingCurrencies['2H'] || req.body?.priceCurrency || prevCurrencies['2H'] || priceCurrency, 10).toUpperCase() || priceCurrency,
+      '6H': sanitizeText(incomingCurrencies['6H'] || req.body?.priceCurrency || prevCurrencies['6H'] || priceCurrency, 10).toUpperCase() || priceCurrency,
+      '10H': sanitizeText(incomingCurrencies['10H'] || req.body?.priceCurrency || prevCurrencies['10H'] || priceCurrency, 10).toUpperCase() || priceCurrency,
+      '24H': sanitizeText(incomingCurrencies['24H'] || req.body?.priceCurrency || prevCurrencies['24H'] || priceCurrency, 10).toUpperCase() || priceCurrency,
+    };
     const incomingPricesUsd = (req.body?.formulaPricesUsd || {}) as Record<string, unknown>;
     const incomingSourcePrices = (req.body?.formulaPrices || {}) as Record<string, unknown>;
     const formulaIds: CielOuvertFormulaId[] = ['2H', '6H', '10H', '24H'];
@@ -13730,10 +13743,10 @@ export async function createApp(
     };
     const formulaPricesUsd: Record<CielOuvertFormulaId, number> = hasSourcePrices
       ? {
-          '2H': Math.max(0.01, convertCurrencyAmountToUsd(formulaPrices['2H'], priceCurrency, exchangeRates)),
-          '6H': Math.max(0.01, convertCurrencyAmountToUsd(formulaPrices['6H'], priceCurrency, exchangeRates)),
-          '10H': Math.max(0.01, convertCurrencyAmountToUsd(formulaPrices['10H'], priceCurrency, exchangeRates)),
-          '24H': Math.max(0.01, convertCurrencyAmountToUsd(formulaPrices['24H'], priceCurrency, exchangeRates)),
+          '2H': Math.max(0.01, convertCurrencyAmountToUsd(formulaPrices['2H'], formulaPriceCurrencies['2H'], exchangeRates)),
+          '6H': Math.max(0.01, convertCurrencyAmountToUsd(formulaPrices['6H'], formulaPriceCurrencies['6H'], exchangeRates)),
+          '10H': Math.max(0.01, convertCurrencyAmountToUsd(formulaPrices['10H'], formulaPriceCurrencies['10H'], exchangeRates)),
+          '24H': Math.max(0.01, convertCurrencyAmountToUsd(formulaPrices['24H'], formulaPriceCurrencies['24H'], exchangeRates)),
         }
       : {
           '2H': Math.max(0.01, Number(incomingPricesUsd['2H'] ?? prev.formulaPricesUsd?.['2H'] ?? DEFAULT_CIEL_OUVERT_PRICES_USD['2H'])),
@@ -13776,6 +13789,7 @@ export async function createApp(
       bannerText,
       commissionPercent,
       priceCurrency,
+      formulaPriceCurrencies,
       formulaPrices,
       formulaPricesUsd,
       formulaLimits,

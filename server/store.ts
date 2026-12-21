@@ -822,6 +822,7 @@ export function getDefaultCielOuvertSchedule(nowMs = Date.now()): CielOuvertSche
     bannerText: 'MARCHÉ CIEL OUVERT - EN DIRECT',
     commissionPercent: 0,
     priceCurrency: 'USD',
+    formulaPriceCurrencies: { '2H': 'USD', '6H': 'USD', '10H': 'USD', '24H': 'USD' },
     formulaPrices: { ...DEFAULT_CIEL_OUVERT_PRICES_USD },
     formulaPricesUsd: { ...DEFAULT_CIEL_OUVERT_PRICES_USD },
     formulaLimits: getDefaultCielOuvertLimits(),
@@ -968,12 +969,14 @@ export function getCielOuvertFormulasList(
   usdToCdf = DEFAULT_EXCHANGE_RATES.usdToCdf
 ): CielOuvertFormulaConfig[] {
   const prices = schedule?.formulaPricesUsd || DEFAULT_CIEL_OUVERT_PRICES_USD;
-  const sourceCurrency = String(schedule?.priceCurrency || 'USD').trim().toUpperCase();
+  const fallbackCurrency = String(schedule?.priceCurrency || 'USD').trim().toUpperCase();
+  const perFormulaCurrencies = schedule?.formulaPriceCurrencies;
   const sourcePrices = schedule?.formulaPrices;
   const durationDays = Math.max(1, Math.min(30, Math.round(Number(schedule?.durationDays) || 1)));
   const dailyWindowMin = getCielOuvertDailyWindowMinutes(schedule);
   return (['2H', '6H', '10H', '24H'] as CielOuvertFormulaId[]).map((id) => {
     const def = getEffectiveCielOuvertFormulaDef(schedule, id);
+    const sourceCurrency = String(perFormulaCurrencies?.[id] || fallbackCurrency || 'USD').trim().toUpperCase();
     const priceUsd = Math.max(0.01, Number(prices[id] ?? DEFAULT_CIEL_OUVERT_PRICES_USD[id]) || DEFAULT_CIEL_OUVERT_PRICES_USD[id]);
     const sourcePrice =
       sourcePrices && Number.isFinite(Number(sourcePrices[id])) && Number(sourcePrices[id]) > 0

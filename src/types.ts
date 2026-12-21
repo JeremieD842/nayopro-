@@ -1692,6 +1692,7 @@ export interface CielOuvertScheduleConfig {
   bannerText?: string;
   commissionPercent?: number;
   priceCurrency?: string; // ex: 'USD', 'EUR', 'CDF', 'XAF', ...
+  formulaPriceCurrencies?: Record<CielOuvertFormulaId, string>;
   formulaPrices?: Record<CielOuvertFormulaId, number>;
   formulaPricesUsd: Record<CielOuvertFormulaId, number>;
   formulaLimits?: Record<CielOuvertFormulaId, CielOuvertFormulaLimits>;

@@ -28,7 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, uploadMediaToCloudinary } from '../lib/api.ts';
-import { useCurrency } from '../lib/currency.tsx';
+import { WORLD_CURRENCIES, useCurrency } from '../lib/currency.tsx';
 import { AI_PHOTO_REJECT_MESSAGE, verifyRealProfilePhotoFile } from '../lib/documentAuthenticity.ts';
 import { isFounderAdminEmail } from '../lib/firebase.ts';
 import { useLanguage } from '../lib/i18n.tsx';
@@ -196,15 +196,28 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
 
   // Boss Admin controls inside Ciel Ouvert
   const [showBossPanel, setShowBossPanel] = useState(false);
-  const [schedMode, setSchedMode] = useState<'OUVERT' | 'PROGRAMME' | 'FERME'>('OUVERT');
+  const [schedMode, setSchedMode] = useState<'OUVERT' | 'PROGRAMME' | 'FERME'>('PROGRAMME');
   const [schedStart, setSchedStart] = useState('08:00');
   const [schedEnd, setSchedEnd] = useState('22:00');
   const [schedDate, setSchedDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [schedDays, setSchedDays] = useState(1);
+  const [schedDays, setSchedDays] = useState(7);
   const [bossBusy, setBossBusy] = useState(false);
   const [assignIdent, setAssignIdent] = useState('NAYO-CL-9121UX7');
   const [assignFormula, setAssignFormula] = useState<CielOuvertFormulaId>('10H');
   const [assignRole, setAssignRole] = useState<'VENDEUR' | 'CLIENT'>('VENDEUR');
+  const [bossPrices, setBossPrices] = useState<Record<CielOuvertFormulaId, string>>({
+    '2H': '5',
+    '6H': '12',
+    '10H': '20',
+    '24H': '35',
+  });
+  const [bossPriceCurrencies, setBossPriceCurrencies] = useState<Record<CielOuvertFormulaId, string>>({
+    '2H': 'USD',
+    '6H': 'USD',
+    '10H': 'USD',
+    '24H': 'USD',
+  });
+  const [priceSaveSuccess, setPriceSaveSuccess] = useState<string | null>(null);
 
   const loadState = useCallback(async () => {
     try {
@@ -224,6 +237,23 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
         setSchedEnd(data.schedule.dailyEndTime);
         setSchedDate(data.schedule.startDateIso);
         setSchedDays(data.schedule.durationDays);
+        const srcPrices = data.schedule.formulaPrices || data.schedule.formulaPricesUsd;
+        if (srcPrices) {
+          setBossPrices({
+            '2H': String(srcPrices['2H'] ?? 5),
+            '6H': String(srcPrices['6H'] ?? 12),
+            '10H': String(srcPrices['10H'] ?? 20),
+            '24H': String(srcPrices['24H'] ?? 35),
+          });
+        }
+        const fallbackCur = String(data.schedule.priceCurrency || 'USD').toUpperCase();
+        const perCur = data.schedule.formulaPriceCurrencies;
+        setBossPriceCurrencies({
+          '2H': String(perCur?.['2H'] || fallbackCur).toUpperCase(),
+          '6H': String(perCur?.['6H'] || fallbackCur).toUpperCase(),
+          '10H': String(perCur?.['10H'] || fallbackCur).toUpperCase(),
+          '24H': String(perCur?.['24H'] || fallbackCur).toUpperCase(),
+        });
       }
     } catch {
       // ignore transient network error
@@ -545,9 +575,44 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
         durationDays: schedDays,
       });
       setBannerMsg(`Programmation Marché mise à jour (${schedMode} · ${schedStart}→${schedEnd} · ${schedDays}j).`);
+      window.dispatchEvent(new Event('nayopro_ciel_ouvert_updated'));
       await loadState();
     } catch (err) {
       setBannerErr(err instanceof Error ? err.message : 'Erreur programmation marché.');
+    } finally {
+      setBossBusy(false);
+    }
+  };
+
+  const handleSaveBossPrices = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBossBusy(true);
+    setBannerErr(null);
+    setPriceSaveSuccess(null);
+    try {
+      const formulaPrices: Record<CielOuvertFormulaId, number> = {
+        '2H': Math.max(0.01, Number(bossPrices['2H']) || 5),
+        '6H': Math.max(0.01, Number(bossPrices['6H']) || 12),
+        '10H': Math.max(0.01, Number(bossPrices['10H']) || 20),
+        '24H': Math.max(0.01, Number(bossPrices['24H']) || 35),
+      };
+      const res = await api.adminUpdateCielOuvertSchedule({
+        priceCurrency: bossPriceCurrencies['2H'] || 'USD',
+        formulaPriceCurrencies: bossPriceCurrencies,
+        formulaPrices,
+      });
+      setSchedule(res.schedule);
+      setMarketWindow(res.marketWindow);
+      setFormulas(res.formulas);
+      window.dispatchEvent(new Event('nayopro_ciel_ouvert_updated'));
+      const summary = (['2H', '6H', '10H', '24H'] as CielOuvertFormulaId[])
+        .map((id) => `${id}: ${formulaPrices[id]} ${bossPriceCurrencies[id]}`)
+        .join(' · ');
+      const msg = `Nouveaux prix enregistrés et actifs immédiatement partout : ${summary}`;
+      setPriceSaveSuccess(msg);
+      setBannerMsg(msg);
+    } catch (err) {
+      setBannerErr(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde des prix.');
     } finally {
       setBossBusy(false);
     }
@@ -698,11 +763,23 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
                   <span className="px-2.5 py-0.5 rounded-lg bg-[#00C2A8] text-[#071A3E] font-black text-xs">
                     {f.id}
                   </span>
-                  <span className="font-black text-sm text-[#FFC107] text-right">
-                    {isBoss
-                      ? `0 FC (Boss · Public: ${formatPrimary(f.priceCdf)})`
-                      : `${formatPrimary(f.priceCdf)}${currency !== 'USD' ? ` · ${f.priceUsd} $` : ''}`}
-                  </span>
+                  <div className="text-right">
+                    <span className="font-black text-sm text-[#FFC107] block">
+                      {f.sourcePrice && f.sourceCurrency
+                        ? `${Number(f.sourcePrice).toLocaleString('fr-FR')} ${f.sourceCurrency}`
+                        : formatPrimary(f.priceCdf)}
+                    </span>
+                    <span className="text-[10px] font-bold text-slate-200 block">
+                      {currency !== (f.sourceCurrency || '').toUpperCase()
+                        ? `≈ ${formatPrimary(f.priceCdf)}`
+                        : `≈ ${f.priceUsd} $ · ${f.priceCdf.toLocaleString('fr-FR')} FC`}
+                    </span>
+                    {isBoss && (
+                      <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-emerald-500/25 border border-emerald-400/40 text-[9px] font-black text-emerald-200 uppercase">
+                        0 FC (Boss uniquement)
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <div>
                   <p className="font-bold text-xs text-white">{f.label}</p>
@@ -831,19 +908,76 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
             </button>
           </div>
 
-          {/* MODIFIER MARCHÉ CIEL OUVERT — PRIX, MONNAIES, HEURES, LIMITES, BANDEAU, COMMISSION */}
-          <BossCielOuvertEditor
-            defaultExpanded={true}
-            compactHeader={true}
-            onSaved={() => {
-              void loadState();
-              setBannerMsg('Modifications Marché Ciel Ouvert enregistrées et actives immédiatement partout.');
-            }}
-          />
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            {/* 1. PROGRAMMER LES HEURES */}
+            <form onSubmit={handleSaveBossSchedule} className="bg-slate-50 dark:bg-slate-800/60 rounded-2xl p-4 space-y-3 border border-slate-200 dark:border-slate-700">
+              <p className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                1. Programmer les heures d’ouverture & durée (Kinshasa UTC+1)
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                <label className="text-xs font-bold space-y-1">
+                  <span>Mode</span>
+                  <select
+                    value={schedMode}
+                    onChange={(e) => setSchedMode(e.target.value as 'OUVERT' | 'PROGRAMME' | 'FERME')}
+                    className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs bg-white text-slate-900"
+                  >
+                    <option value="PROGRAMME">PROGRAMME (Heures)</option>
+                    <option value="OUVERT">OUVERT</option>
+                    <option value="FERME">FERME</option>
+                  </select>
+                </label>
+                <label className="text-xs font-bold space-y-1">
+                  <span>Début (ex: 08:00)</span>
+                  <input
+                    type="time"
+                    value={schedStart}
+                    onChange={(e) => setSchedStart(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs bg-white text-slate-900"
+                  />
+                </label>
+                <label className="text-xs font-bold space-y-1">
+                  <span>Fin (ex: 22:00)</span>
+                  <input
+                    type="time"
+                    value={schedEnd}
+                    onChange={(e) => setSchedEnd(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs bg-white text-slate-900"
+                  />
+                </label>
+                <label className="text-xs font-bold space-y-1">
+                  <span>Date début</span>
+                  <input
+                    type="date"
+                    value={schedDate}
+                    onChange={(e) => setSchedDate(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs bg-white text-slate-900"
+                  />
+                </label>
+                <label className="text-xs font-bold space-y-1">
+                  <span>Nombre de jours</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={schedDays}
+                    onChange={(e) => setSchedDays(Math.max(1, Number(e.target.value) || 1))}
+                    className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs bg-white text-slate-900"
+                  />
+                </label>
+              </div>
+              <button
+                type="submit"
+                disabled={bossBusy}
+                className="px-4 py-2 rounded-xl bg-[#071A3E] text-white font-extrabold text-xs"
+              >
+                Enregistrer les horaires du marché
+              </button>
+            </form>
 
-          <div className="grid grid-cols-1 lg:grid-cols-1 gap-5">
-            <form onSubmit={handleBossAssignFree} className="bg-slate-50 dark:bg-slate-800/60 rounded-2xl p-4 space-y-3">
-              <p className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
+            {/* 2. ATTRIBUER UNE TABLE */}
+            <form onSubmit={handleBossAssignFree} className="bg-slate-50 dark:bg-slate-800/60 rounded-2xl p-4 space-y-3 border border-slate-200 dark:border-slate-700">
+              <p className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-200">
                 2. Attribuer une Table / Changer Formule ou Rôle (0 FC)
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -882,6 +1016,94 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
               </div>
             </form>
           </div>
+
+          {/* 3. MODIFIER LES PRIX DES FORMULES CIEL OUVERT (BIEN VISIBLE, TOUJOURS OUVERT) */}
+          <form
+            onSubmit={handleSaveBossPrices}
+            className="rounded-2xl border-2 border-amber-400 bg-amber-50 dark:bg-slate-800 p-4 sm:p-5 space-y-4 shadow-md"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <h3 className="font-display font-black text-sm sm:text-base uppercase tracking-wide text-[#071A3E] dark:text-[#FFC107]">
+                3. MODIFIER LES PRIX DES FORMULES CIEL OUVERT
+              </h3>
+              <span className="text-[11px] font-bold text-amber-900 dark:text-amber-200">
+                Clients &amp; Vendeurs voient immédiatement les nouveaux prix en haut
+              </span>
+            </div>
+
+            {priceSaveSuccess && (
+              <div className="p-3 rounded-xl bg-emerald-100 border border-emerald-400 text-emerald-950 text-xs font-extrabold flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>{priceSaveSuccess}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {(['2H', '6H', '10H', '24H'] as CielOuvertFormulaId[]).map((fid) => (
+                <div
+                  key={fid}
+                  className="bg-white dark:bg-slate-900 rounded-2xl border border-amber-300 dark:border-slate-700 p-3.5 space-y-2 shadow-sm"
+                >
+                  <p className="text-xs font-black text-[#071A3E] dark:text-white uppercase">
+                    Formule {fid}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      step="any"
+                      min="0.01"
+                      required
+                      aria-label={`Prix Formule ${fid}`}
+                      value={bossPrices[fid]}
+                      onChange={(e) => setBossPrices((prev) => ({ ...prev, [fid]: e.target.value }))}
+                      placeholder="Prix"
+                      className="w-full min-w-0 h-11 rounded-xl border-2 border-slate-300 focus:border-[#00C2A8] focus:outline-none px-3 text-base font-black text-[#071A3E]"
+                    />
+                    <select
+                      aria-label={`Monnaie Formule ${fid}`}
+                      value={bossPriceCurrencies[fid]}
+                      onChange={(e) =>
+                        setBossPriceCurrencies((prev) => ({ ...prev, [fid]: e.target.value }))
+                      }
+                      className="h-11 rounded-xl border-2 border-slate-300 bg-slate-50 px-2 text-xs font-black text-[#071A3E] shrink-0"
+                    >
+                      <option value="USD">USD ($)</option>
+                      <option value="EUR">EUR (€)</option>
+                      <option value="CDF">CDF (FC)</option>
+                      <option value="XAF">XAF (FCFA)</option>
+                      <option value="XOF">XOF (FCFA)</option>
+                      <option value="BRL">BRL (R$)</option>
+                      {WORLD_CURRENCIES.filter(
+                        (c) => !['USD', 'EUR', 'CDF', 'XAF', 'XOF', 'BRL'].includes(c.code)
+                      ).map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.code} ({c.symbol})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <button
+              type="submit"
+              disabled={bossBusy}
+              className="w-full sm:w-auto min-h-[48px] px-7 py-3 rounded-2xl bg-[#071A3E] hover:bg-black text-[#FFC107] font-black text-xs sm:text-sm uppercase tracking-wide shadow-lg disabled:opacity-60"
+            >
+              {bossBusy ? 'Enregistrement en cours...' : 'ENREGISTRER LES NOUVEAUX PRIX'}
+            </button>
+          </form>
+
+          {/* 4. LIMITES, BANDEAU & COMMISSION (OPC) */}
+          <BossCielOuvertEditor
+            defaultExpanded={false}
+            compactHeader={true}
+            onSaved={() => {
+              void loadState();
+              setBannerMsg('Modifications Marché Ciel Ouvert enregistrées et actives immédiatement partout.');
+            }}
+          />
         </div>
       )}
 
