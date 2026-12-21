@@ -1,6 +1,6 @@
 {
   "adminCredentialHash": "a6ba78adbde1ea7c2c3c79667f86576b:89e9bf7301f7cd3ba73bf725784d02fe9cd5e33970b1485a3c81a44f7641f65a74ebf718a0e7a5dddcf6635d7afc1bbd2fbf8f39716983ddbb5ed0dc0d923db1",
-  "adminPinHash": "2d312994adafb9d371367598d6dc18c3:485e51c3a603efbf7768202be1dd7cf46cb86e73ff5dce1b87a1945adec55d7c6c40349a1843c3cd5c67696fb85f29229fc5c5d63102d3a15f87bd782c65e258",
+  "adminPinHash": "759baafe5d1b6e705d94e2b52f20fd98:5668e4ab332e1a30bd6795b62f06ab1f3daf7aeaaae8071d4d5e78849d63cd6a05213a2642d25be9587e02d05c2e8b8120a0c99ed1710abd77899df148fc00ca",
   "adminEmailOverride": null,
   "adminPhoneOverride": null,
   "adminIpSecurity": {},
@@ -743,7 +743,7 @@
           "year": "2025"
         }
       ],
-      "subscriptionStatus": "ACTIF",
+      "subscriptionStatus": "EXPIRÉ",
       "subscriptionStartAt": "2026-11-21T08:02:58.831Z",
       "subscriptionEndAt": "2026-12-21T08:02:58.831Z",
       "createdAt": "2026-09-22T08:02:58.831Z",
@@ -754,7 +754,8 @@
       "verificationTier": "VERIFIE",
       "photoUrl": "/src/assets/images/hero_maman_plombier_1795692850185.jpg",
       "idVerified": true,
-      "whatsappVerified": true
+      "whatsappVerified": true,
+      "dispoNow": false
     },
     {
       "id": "exp-3",
@@ -2728,11 +2729,12 @@
     "eurToCdf": 3050
   },
   "visitorStats": {
-    "total": 70,
+    "total": 71,
     "dailyLog": {
       "2026-12-18": 52,
       "2026-12-19": 14,
-      "2026-12-20": 4
+      "2026-12-20": 4,
+      "2026-12-21": 1
     }
   },
   "broadcasts": [],
@@ -2928,11 +2930,42 @@
     "durationDays": 7,
     "title": "Grand Marché Ciel Ouvert NAYOpro",
     "subtitle": "Ventes en direct TikTok-Live, stock automatique & factures certifiées",
+    "bannerText": "MARCHÉ CIEL OUVERT - EN DIRECT",
+    "commissionPercent": 0,
+    "priceCurrency": "USD",
+    "formulaPrices": {
+      "2H": 5,
+      "6H": 12,
+      "10H": 20,
+      "24H": 35
+    },
     "formulaPricesUsd": {
       "2H": 5,
       "6H": 12,
       "10H": 20,
       "24H": 35
+    },
+    "formulaLimits": {
+      "2H": {
+        "maxPhotos": 5,
+        "maxVideos": 1,
+        "maxLiveMinutes": 120
+      },
+      "6H": {
+        "maxPhotos": 15,
+        "maxVideos": 3,
+        "maxLiveMinutes": 360
+      },
+      "10H": {
+        "maxPhotos": 25,
+        "maxVideos": 6,
+        "maxLiveMinutes": 600
+      },
+      "24H": {
+        "maxPhotos": 40,
+        "maxVideos": 10,
+        "maxLiveMinutes": 1440
+      }
     },
     "updatedAt": "2026-12-20T18:44:31.439Z"
   },

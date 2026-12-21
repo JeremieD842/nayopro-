@@ -298,6 +298,7 @@ import { BillboardPanel } from './BillboardPanel.tsx';
 import { ExpertAvatar } from './BrandVisuals.tsx';
 import { AdminCmsVaultPanel } from './AdminCmsVaultPanel.tsx';
 import { AdminStaffAndBossPanel } from './AdminStaffAndBossPanel.tsx';
+import { BossCielOuvertEditor } from './BossCielOuvertEditor.tsx';
 import { FounderAdminPanel, type AdminEmbeddedSitePage } from './FounderAdminPanel.tsx';
 import type { AdminAccountRoleType } from '../lib/adminLiveBridge.ts';
 import { getAdExactViews, getAdExactVoirClicks, getAdExactWhatsappClicks } from '../lib/pubViews.ts';
@@ -7244,6 +7245,17 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
           )}
         </div>
       </div>
+
+      {/* MODIFIER MARCHÉ CIEL OUVERT (PRIX 4 FORMULES + MONNAIES + HEURES + LIMITES + BANDEAU + COMMISSION) */}
+      <BossCielOuvertEditor
+        defaultExpanded={false}
+        onSaved={(nextSchedule) => {
+          setCielOuvertSchedule(nextSchedule);
+          setActionNotice(
+            `MODIFIER MARCHÉ CIEL OUVERT : enregistré (${nextSchedule.dailyStartTime} → ${nextSchedule.dailyEndTime} Kinshasa · ${nextSchedule.priceCurrency || 'USD'} · Comm: ${nextSchedule.commissionPercent ?? 0}%).`
+          );
+        }}
+      />
 
       {/* BARRE DE RECHERCHE GLOBALE */}
       <div className="bg-white rounded-2xl border border-slate-200 p-3 flex flex-col sm:flex-row sm:items-center gap-3 shadow-sm">

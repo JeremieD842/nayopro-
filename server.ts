@@ -47,9 +47,12 @@ import {
   CIEL_OUVERT_FORMULA_DEFS,
   DEFAULT_CIEL_OUVERT_PRICES_USD,
   computeCielOuvertMarketWindow,
+  convertCurrencyAmountToUsd,
   getCielOuvertDailyWindowMinutes,
   getCielOuvertFormulasList,
+  getDefaultCielOuvertLimits,
   getDefaultCielOuvertSchedule,
+  getEffectiveCielOuvertFormulaDef,
   sanitizePublicCielOuvertTable,
   type AdminIpSecurityRecord,
   type DatabaseState,
@@ -13713,13 +13716,54 @@ export async function createApp(
       ? String(req.body.startDateIso)
       : prev.startDateIso;
     const durationDays = Math.max(1, Math.min(30, Math.round(Number(req.body?.durationDays ?? prev.durationDays) || 1)));
-    const incomingPrices = (req.body?.formulaPricesUsd || {}) as Record<string, unknown>;
-    const formulaPricesUsd: Record<CielOuvertFormulaId, number> = {
-      '2H': Math.max(1, Number(incomingPrices['2H'] ?? prev.formulaPricesUsd?.['2H'] ?? DEFAULT_CIEL_OUVERT_PRICES_USD['2H'])),
-      '6H': Math.max(1, Number(incomingPrices['6H'] ?? prev.formulaPricesUsd?.['6H'] ?? DEFAULT_CIEL_OUVERT_PRICES_USD['6H'])),
-      '10H': Math.max(1, Number(incomingPrices['10H'] ?? prev.formulaPricesUsd?.['10H'] ?? DEFAULT_CIEL_OUVERT_PRICES_USD['10H'])),
-      '24H': Math.max(1, Number(incomingPrices['24H'] ?? prev.formulaPricesUsd?.['24H'] ?? DEFAULT_CIEL_OUVERT_PRICES_USD['24H'])),
+    const exchangeRates = db.exchangeRates || { usdToCdf: 2300, eurToCdf: 2650 };
+    const priceCurrency = sanitizeText(req.body?.priceCurrency || prev.priceCurrency || 'USD', 10).toUpperCase() || 'USD';
+    const incomingPricesUsd = (req.body?.formulaPricesUsd || {}) as Record<string, unknown>;
+    const incomingSourcePrices = (req.body?.formulaPrices || {}) as Record<string, unknown>;
+    const formulaIds: CielOuvertFormulaId[] = ['2H', '6H', '10H', '24H'];
+    const hasSourcePrices = formulaIds.some((id) => incomingSourcePrices[id] !== undefined && Number(incomingSourcePrices[id]) > 0);
+    const formulaPrices: Record<CielOuvertFormulaId, number> = {
+      '2H': Math.max(0.01, Number(hasSourcePrices ? incomingSourcePrices['2H'] : (prev.formulaPrices?.['2H'] ?? incomingPricesUsd['2H'] ?? prev.formulaPricesUsd?.['2H'] ?? DEFAULT_CIEL_OUVERT_PRICES_USD['2H'])) || DEFAULT_CIEL_OUVERT_PRICES_USD['2H']),
+      '6H': Math.max(0.01, Number(hasSourcePrices ? incomingSourcePrices['6H'] : (prev.formulaPrices?.['6H'] ?? incomingPricesUsd['6H'] ?? prev.formulaPricesUsd?.['6H'] ?? DEFAULT_CIEL_OUVERT_PRICES_USD['6H'])) || DEFAULT_CIEL_OUVERT_PRICES_USD['6H']),
+      '10H': Math.max(0.01, Number(hasSourcePrices ? incomingSourcePrices['10H'] : (prev.formulaPrices?.['10H'] ?? incomingPricesUsd['10H'] ?? prev.formulaPricesUsd?.['10H'] ?? DEFAULT_CIEL_OUVERT_PRICES_USD['10H'])) || DEFAULT_CIEL_OUVERT_PRICES_USD['10H']),
+      '24H': Math.max(0.01, Number(hasSourcePrices ? incomingSourcePrices['24H'] : (prev.formulaPrices?.['24H'] ?? incomingPricesUsd['24H'] ?? prev.formulaPricesUsd?.['24H'] ?? DEFAULT_CIEL_OUVERT_PRICES_USD['24H'])) || DEFAULT_CIEL_OUVERT_PRICES_USD['24H']),
     };
+    const formulaPricesUsd: Record<CielOuvertFormulaId, number> = hasSourcePrices
+      ? {
+          '2H': Math.max(0.01, convertCurrencyAmountToUsd(formulaPrices['2H'], priceCurrency, exchangeRates)),
+          '6H': Math.max(0.01, convertCurrencyAmountToUsd(formulaPrices['6H'], priceCurrency, exchangeRates)),
+          '10H': Math.max(0.01, convertCurrencyAmountToUsd(formulaPrices['10H'], priceCurrency, exchangeRates)),
+          '24H': Math.max(0.01, convertCurrencyAmountToUsd(formulaPrices['24H'], priceCurrency, exchangeRates)),
+        }
+      : {
+          '2H': Math.max(0.01, Number(incomingPricesUsd['2H'] ?? prev.formulaPricesUsd?.['2H'] ?? DEFAULT_CIEL_OUVERT_PRICES_USD['2H'])),
+          '6H': Math.max(0.01, Number(incomingPricesUsd['6H'] ?? prev.formulaPricesUsd?.['6H'] ?? DEFAULT_CIEL_OUVERT_PRICES_USD['6H'])),
+          '10H': Math.max(0.01, Number(incomingPricesUsd['10H'] ?? prev.formulaPricesUsd?.['10H'] ?? DEFAULT_CIEL_OUVERT_PRICES_USD['10H'])),
+          '24H': Math.max(0.01, Number(incomingPricesUsd['24H'] ?? prev.formulaPricesUsd?.['24H'] ?? DEFAULT_CIEL_OUVERT_PRICES_USD['24H'])),
+        };
+    const defaultLimits = getDefaultCielOuvertLimits();
+    const prevLimits = prev.formulaLimits || defaultLimits;
+    const incomingLimits = (req.body?.formulaLimits || {}) as Record<string, Record<string, unknown> | undefined>;
+    const sanitizeLimit = (id: CielOuvertFormulaId) => {
+      const inc = incomingLimits[id];
+      const base = prevLimits[id] || defaultLimits[id];
+      return {
+        maxPhotos: Math.max(1, Math.min(500, Math.round(Number(inc?.maxPhotos ?? base.maxPhotos) || base.maxPhotos))),
+        maxVideos: Math.max(0, Math.min(100, Math.round(Number(inc?.maxVideos ?? base.maxVideos) ?? base.maxVideos))),
+        maxLiveMinutes: Math.max(15, Math.min(10080, Math.round(Number(inc?.maxLiveMinutes ?? base.maxLiveMinutes) || base.maxLiveMinutes))),
+      };
+    };
+    const formulaLimits = {
+      '2H': sanitizeLimit('2H'),
+      '6H': sanitizeLimit('6H'),
+      '10H': sanitizeLimit('10H'),
+      '24H': sanitizeLimit('24H'),
+    };
+    const commissionRaw = req.body?.commissionPercent !== undefined ? Number(req.body.commissionPercent) : (prev.commissionPercent ?? 0);
+    const commissionPercent = Number.isFinite(commissionRaw) ? Math.max(0, Math.min(50, Math.round(commissionRaw * 100) / 100)) : 0;
+    const bannerText = req.body?.bannerText !== undefined
+      ? (sanitizeText(req.body.bannerText, 120) || 'MARCHÉ CIEL OUVERT - EN DIRECT')
+      : (prev.bannerText || 'MARCHÉ CIEL OUVERT - EN DIRECT');
     db.cielOuvertSchedule = {
       enabled,
       mode,
@@ -13729,11 +13773,32 @@ export async function createApp(
       durationDays,
       title: sanitizeText(req.body?.title, 140) || prev.title,
       subtitle: sanitizeText(req.body?.subtitle, 240) || prev.subtitle,
+      bannerText,
+      commissionPercent,
+      priceCurrency,
+      formulaPrices,
       formulaPricesUsd,
+      formulaLimits,
       updatedAt: new Date().toISOString(),
       updatedBy: BRAND_INFO.founder,
     };
-    addAdminLog('Programmation Marché Ciel Ouvert', `${enabled ? 'ACTIVÉ' : 'DÉSACTIVÉ'} · ${mode} · ${dailyStartTime}→${dailyEndTime} · ${durationDays}j`);
+    // Propagation immédiate et non-destructive des limites sur les tables actives (aucune donnée supprimée)
+    if (Array.isArray(db.cielOuvertTables)) {
+      for (const tbl of db.cielOuvertTables) {
+        if (tbl.status === 'ACTIF' && formulaLimits[tbl.formulaId]) {
+          tbl.maxPhotos = formulaLimits[tbl.formulaId].maxPhotos;
+          tbl.maxVideos = formulaLimits[tbl.formulaId].maxVideos;
+          tbl.maxLiveMinutes = Math.max(
+            tbl.usedLiveMinutes || 0,
+            tbl.formulaId === '24H' ? formulaLimits['24H'].maxLiveMinutes * (tbl.durationDays || 1) : formulaLimits[tbl.formulaId].maxLiveMinutes
+          );
+        }
+      }
+    }
+    addAdminLog(
+      'Modification Marché Ciel Ouvert',
+      `${enabled ? 'ACTIVÉ' : 'DÉSACTIVÉ'} · ${mode} · ${dailyStartTime}→${dailyEndTime} · ${priceCurrency} (${formulaPrices['2H']}/${formulaPrices['6H']}/${formulaPrices['10H']}/${formulaPrices['24H']}) · Comm: ${commissionPercent}%`
+    );
     saveDatabase();
     res.json({
       schedule: db.cielOuvertSchedule,
@@ -13898,7 +13963,7 @@ export async function createApp(
         provider.verified = true;
       }
 
-      const fDef = CIEL_OUVERT_FORMULA_DEFS[formulaId];
+      const fDef = getEffectiveCielOuvertFormulaDef(db.cielOuvertSchedule, formulaId);
       const requestedTableNumber = sanitizeText(req.body?.tableNumber, 24).toUpperCase();
       const seqNum = (db.matriculeCounters.TBL || 0) + 1;
       db.matriculeCounters.TBL = seqNum;
@@ -13980,7 +14045,7 @@ export async function createApp(
     const formulaId: CielOuvertFormulaId =
       rawFormula === '2H' || rawFormula === '6H' || rawFormula === '10H' || rawFormula === '24H' ? rawFormula : '10H';
     const durationDays = formulaId === '24H' ? Math.max(1, Math.min(30, Math.round(Number(req.body?.durationDays) || 1))) : 1;
-    const fDef = CIEL_OUVERT_FORMULA_DEFS[formulaId];
+    const fDef = getEffectiveCielOuvertFormulaDef(db.cielOuvertSchedule, formulaId);
     const requestedRole = sanitizeText(req.body?.targetRole, 30).toUpperCase();
     const category =
       requestedRole === 'EXPERT' || requestedRole === 'FOURNISSEUR' || requestedRole === 'ENTREPRISE'
@@ -14047,7 +14112,9 @@ export async function createApp(
 
     const liveMinutes =
       formulaId === '24H'
-        ? getCielOuvertDailyWindowMinutes(db.cielOuvertSchedule) * durationDays
+        ? (db.cielOuvertSchedule?.formulaLimits?.['24H']?.maxLiveMinutes
+            ? fDef.maxLiveMinutes * durationDays
+            : getCielOuvertDailyWindowMinutes(db.cielOuvertSchedule) * durationDays)
         : fDef.maxLiveMinutes;
     const expiresAt = new Date(Date.now() + liveMinutes * 60000).toISOString();
     let table = (db.cielOuvertTables || []).find((t) => t.userId === user.id && t.status === 'ACTIF');
@@ -14148,7 +14215,7 @@ export async function createApp(
     const formulaId: CielOuvertFormulaId =
       rawFormula === '2H' || rawFormula === '6H' || rawFormula === '10H' || rawFormula === '24H' ? rawFormula : '2H';
     const durationDays = formulaId === '24H' ? Math.max(1, Math.min(30, Math.round(Number(req.body?.durationDays) || 1))) : 1;
-    const fDef = CIEL_OUVERT_FORMULA_DEFS[formulaId];
+    const fDef = getEffectiveCielOuvertFormulaDef(db.cielOuvertSchedule, formulaId);
     const schedule = db.cielOuvertSchedule || getDefaultCielOuvertSchedule();
     const usdToCdf = db.exchangeRates?.usdToCdf || 2850;
     const baseUsd = schedule.formulaPricesUsd?.[formulaId] ?? DEFAULT_CIEL_OUVERT_PRICES_USD[formulaId];
@@ -14238,7 +14305,9 @@ export async function createApp(
 
     const liveMinutes =
       formulaId === '24H'
-        ? getCielOuvertDailyWindowMinutes(db.cielOuvertSchedule) * durationDays
+        ? (db.cielOuvertSchedule?.formulaLimits?.['24H']?.maxLiveMinutes
+            ? fDef.maxLiveMinutes * durationDays
+            : getCielOuvertDailyWindowMinutes(db.cielOuvertSchedule) * durationDays)
         : fDef.maxLiveMinutes;
     const expiresAt = new Date(Date.now() + liveMinutes * 60000).toISOString();
     const seqNum = (db.matriculeCounters.TBL || 0) + 1;

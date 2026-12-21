@@ -137,21 +137,29 @@ export const HomeView: React.FC<HomeViewProps> = ({
   });
   const [cielOuvertLiveCount, setCielOuvertLiveCount] = useState(0);
   const [cielOuvertHoursLabel, setCielOuvertHoursLabel] = useState<string>('08:00 - 22:00 (Kinshasa)');
+  const [cielOuvertBannerText, setCielOuvertBannerText] = useState<string>('MARCHÉ CIEL OUVERT - EN DIRECT');
+  const [cielOuvertCommission, setCielOuvertCommission] = useState<number>(0);
 
   useEffect(() => {
+    const refreshFromApi = () => {
+      api
+        .getCielOuvertState()
+        .then((res) => {
+          const isClientOpen = Boolean(res.schedule.enabled) && Boolean(res.marketWindow?.isOpen);
+          setCielOuvertActive(isClientOpen);
+          localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
+          setCielOuvertLiveCount(res.liveSessions?.length || 0);
+          setCielOuvertHoursLabel(`${res.schedule.dailyStartTime} - ${res.schedule.dailyEndTime} (Kinshasa)`);
+          setCielOuvertBannerText(res.schedule.bannerText || 'MARCHÉ CIEL OUVERT - EN DIRECT');
+          setCielOuvertCommission(Number(res.schedule.commissionPercent ?? 0));
+        })
+        .catch(() => {});
+    };
     const handleUpdate = () => {
       setCielOuvertActive(localStorage.getItem('nayopro_ciel_ouvert_active') === 'true');
+      refreshFromApi();
     };
-    api
-      .getCielOuvertState()
-      .then((res) => {
-        const isClientOpen = Boolean(res.schedule.enabled) && Boolean(res.marketWindow?.isOpen);
-        setCielOuvertActive(isClientOpen);
-        localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
-        setCielOuvertLiveCount(res.liveSessions?.length || 0);
-        setCielOuvertHoursLabel(`${res.schedule.dailyStartTime} - ${res.schedule.dailyEndTime} (Kinshasa)`);
-      })
-      .catch(() => {});
+    refreshFromApi();
     window.addEventListener('nayopro_ciel_ouvert_updated', handleUpdate);
     window.addEventListener('storage', handleUpdate);
     return () => {
@@ -617,10 +625,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
               <div>
                 <p className="font-display font-black text-sm sm:text-base tracking-tight text-[#071A3E]">
-                  MARCHÉ CIEL OUVERT - EN DIRECT{cielOuvertLiveCount > 0 ? ` · ${cielOuvertLiveCount} LIVE(S)` : ''}
+                  {cielOuvertBannerText}{cielOuvertLiveCount > 0 ? ` · ${cielOuvertLiveCount} LIVE(S)` : ''}
                 </p>
                 <p className="text-[11px] font-semibold opacity-90 mt-0.5">
-                  Formules 2H / 6H / 10H / 24H · {cielOuvertHoursLabel} · 0% Commission →
+                  Formules 2H / 6H / 10H / 24H · {cielOuvertHoursLabel} · {cielOuvertCommission}% Commission →
                 </p>
               </div>
             </div>

@@ -28,9 +28,11 @@ import {
   X,
 } from 'lucide-react';
 import { api, uploadMediaToCloudinary } from '../lib/api.ts';
+import { useCurrency } from '../lib/currency.tsx';
 import { AI_PHOTO_REJECT_MESSAGE, verifyRealProfilePhotoFile } from '../lib/documentAuthenticity.ts';
 import { isFounderAdminEmail } from '../lib/firebase.ts';
 import { useLanguage } from '../lib/i18n.tsx';
+import { BossCielOuvertEditor } from './BossCielOuvertEditor.tsx';
 import type { SubscriptionPlanId } from '../lib/subscriptionSystem.ts';
 import type {
   CielOuvertFormulaConfig,
@@ -106,6 +108,7 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
   onSellerUpgraded,
 }) => {
   useLanguage();
+  const { formatPrimary, currency } = useCurrency();
   const isBoss = Boolean(
     isAdminProp || currentUser?.role === 'ADMIN' || isFounderAdminEmail(currentUser?.email)
   );
@@ -231,10 +234,15 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
 
   useEffect(() => {
     void loadState();
+    const onUpdated = () => void loadState();
+    window.addEventListener('nayopro_ciel_ouvert_updated', onUpdated);
     const poll = window.setInterval(() => {
       void loadState();
     }, 15000);
-    return () => window.clearInterval(poll);
+    return () => {
+      window.removeEventListener('nayopro_ciel_ouvert_updated', onUpdated);
+      window.clearInterval(poll);
+    };
   }, [loadState]);
 
   // WebSocket lobby subscription for instant live updates
@@ -627,14 +635,14 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
               {schedule?.title || 'Grand Marché Ciel Ouvert NAYOpro'}
             </h1>
             <p className="text-xs sm:text-sm text-slate-200">
-              {marketWindow?.reason || 'Horaires programmables Kinshasa · Vrai Live TikTok-style · Code + Facture automatique'}
+              {schedule?.subtitle || marketWindow?.reason || 'Horaires programmables Kinshasa · Vrai Live TikTok-style · Code + Facture automatique'}
             </p>
             {marketWindow && (
               <p className="text-[11px] text-cyan-200 font-semibold flex flex-wrap items-center gap-3">
                 <span>
                   <Calendar className="w-3.5 h-3.5 inline mr-1" />
                   Horaires : {marketWindow.dailyStartTime} → {marketWindow.dailyEndTime} (Kinshasa :{' '}
-                  {marketWindow.kinshasaNowLabel}) · Durée : {marketWindow.durationDays} jour(s)
+                  {marketWindow.kinshasaNowLabel}) · Durée : {marketWindow.durationDays} jour(s) · Commission : {schedule?.commissionPercent ?? 0}%
                 </span>
               </p>
             )}
@@ -690,8 +698,10 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
                   <span className="px-2.5 py-0.5 rounded-lg bg-[#00C2A8] text-[#071A3E] font-black text-xs">
                     {f.id}
                   </span>
-                  <span className="font-black text-sm text-[#FFC107]">
-                    {isBoss ? '0 FC (Boss)' : `${f.priceUsd} $ · ${f.priceCdf.toLocaleString('fr-FR')} FC`}
+                  <span className="font-black text-sm text-[#FFC107] text-right">
+                    {isBoss
+                      ? `0 FC (Boss · Public: ${formatPrimary(f.priceCdf)})`
+                      : `${formatPrimary(f.priceCdf)}${currency !== 'USD' ? ` · ${f.priceUsd} $` : ''}`}
                   </span>
                 </div>
                 <div>
@@ -821,72 +831,17 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            <form onSubmit={handleSaveBossSchedule} className="bg-slate-50 dark:bg-slate-800/60 rounded-2xl p-4 space-y-3">
-              <p className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                1. Programmer les heures d’ouverture & durée (Kinshasa UTC+1)
-              </p>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                <label className="text-xs font-bold space-y-1">
-                  <span>Mode</span>
-                  <select
-                    value={schedMode}
-                    onChange={(e) => setSchedMode(e.target.value as 'OUVERT' | 'PROGRAMME' | 'FERME')}
-                    className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs bg-white text-slate-900"
-                  >
-                    <option value="OUVERT">OUVERT</option>
-                    <option value="PROGRAMME">PROGRAMME (Heures)</option>
-                    <option value="FERME">FERME</option>
-                  </select>
-                </label>
-                <label className="text-xs font-bold space-y-1">
-                  <span>Début (ex: 09:30)</span>
-                  <input
-                    type="time"
-                    value={schedStart}
-                    onChange={(e) => setSchedStart(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs bg-white text-slate-900"
-                  />
-                </label>
-                <label className="text-xs font-bold space-y-1">
-                  <span>Fin (ex: 22:00 / 00:00)</span>
-                  <input
-                    type="time"
-                    value={schedEnd}
-                    onChange={(e) => setSchedEnd(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs bg-white text-slate-900"
-                  />
-                </label>
-                <label className="text-xs font-bold space-y-1">
-                  <span>Date début</span>
-                  <input
-                    type="date"
-                    value={schedDate}
-                    onChange={(e) => setSchedDate(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs bg-white text-slate-900"
-                  />
-                </label>
-                <label className="text-xs font-bold space-y-1">
-                  <span>Nombre de jours</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={30}
-                    value={schedDays}
-                    onChange={(e) => setSchedDays(Math.max(1, Number(e.target.value) || 1))}
-                    className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs bg-white text-slate-900"
-                  />
-                </label>
-              </div>
-              <button
-                type="submit"
-                disabled={bossBusy}
-                className="px-4 py-2 rounded-xl bg-[#071A3E] text-white font-extrabold text-xs"
-              >
-                Enregistrer les horaires du marché
-              </button>
-            </form>
+          {/* MODIFIER MARCHÉ CIEL OUVERT — PRIX, MONNAIES, HEURES, LIMITES, BANDEAU, COMMISSION */}
+          <BossCielOuvertEditor
+            defaultExpanded={true}
+            compactHeader={true}
+            onSaved={() => {
+              void loadState();
+              setBannerMsg('Modifications Marché Ciel Ouvert enregistrées et actives immédiatement partout.');
+            }}
+          />
 
+          <div className="grid grid-cols-1 lg:grid-cols-1 gap-5">
             <form onSubmit={handleBossAssignFree} className="bg-slate-50 dark:bg-slate-800/60 rounded-2xl p-4 space-y-3">
               <p className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
                 2. Attribuer une Table / Changer Formule ou Rôle (0 FC)

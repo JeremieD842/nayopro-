@@ -57,6 +57,7 @@ import { api, getAuthToken } from '../lib/api.ts';
 import { formatPubDate, formatWhatsappDisplay, buildCardWhatsappUrl } from '../lib/cardFormat.ts';
 import { formatSpaced } from '../lib/currency.tsx';
 import { AdminStaffAndBossPanel } from './AdminStaffAndBossPanel.tsx';
+import { BossCielOuvertEditor } from './BossCielOuvertEditor.tsx';
 import { ADMIN_FOUNDER_EMAIL, ensureAdminFirebaseSession, firebaseAuth } from '../lib/firebase.ts';
 import {
   deleteBillboardAdOnline,
@@ -2787,27 +2788,66 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
               </div>
             </div>
 
+            {/* MODIFIER MARCHÉ CIEL OUVERT — PANNEAU COMPLET BOSS */}
+            <BossCielOuvertEditor
+              defaultExpanded={true}
+              onSaved={(nextSchedule) => {
+                setCielOuvertSchedule(nextSchedule);
+                setCielOuvertState((prev) => ({
+                  ...prev,
+                  active: nextSchedule.enabled,
+                  tablePrices: {
+                    ...prev.tablePrices,
+                    table2h: nextSchedule.formulaPricesUsd?.['2H'] ?? prev.tablePrices.table2h,
+                    table6h: nextSchedule.formulaPricesUsd?.['6H'] ?? prev.tablePrices.table6h,
+                    table10h: nextSchedule.formulaPricesUsd?.['10H'] ?? prev.tablePrices.table10h,
+                    table24h: nextSchedule.formulaPricesUsd?.['24H'] ?? prev.tablePrices.table24h,
+                  },
+                }));
+                setFeedbackMsg({
+                  text: `MODIFIER MARCHÉ CIEL OUVERT enregistré : ${nextSchedule.dailyStartTime} → ${nextSchedule.dailyEndTime} Kinshasa · Commission ${nextSchedule.commissionPercent ?? 0}%.`,
+                });
+              }}
+            />
+
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                <p className="text-[11px] font-black text-slate-600 uppercase">Formule 2H</p>
-                <p className="font-mono-num font-black text-xl text-[#071A3E]">{cielOuvertState.tablePrices.table2h} $</p>
-                <p className="text-[10px] text-slate-500 font-semibold mt-0.5">5 photos · 1 vidéo · 2h live</p>
-              </div>
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                <p className="text-[11px] font-black text-slate-600 uppercase">Formule 6H</p>
-                <p className="font-mono-num font-black text-xl text-[#071A3E]">{cielOuvertState.tablePrices.table6h} $</p>
-                <p className="text-[10px] text-slate-500 font-semibold mt-0.5">15 photos · 3 vidéos · 6h live</p>
-              </div>
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                <p className="text-[11px] font-black text-slate-600 uppercase">Formule 10H</p>
-                <p className="font-mono-num font-black text-xl text-[#071A3E]">{cielOuvertState.tablePrices.table10h} $</p>
-                <p className="text-[10px] text-slate-500 font-semibold mt-0.5">25 photos · 6 vidéos · 10h live</p>
-              </div>
-              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200">
-                <p className="text-[11px] font-black text-amber-900 uppercase">Formule 24H</p>
-                <p className="font-mono-num font-black text-xl text-[#071A3E]">{cielOuvertState.tablePrices.table24h} $</p>
-                <p className="text-[10px] text-amber-800 font-semibold mt-0.5">40 photos · 10 vidéos · Heures programmées × jours</p>
-              </div>
+              {(['2H', '6H', '10H', '24H'] as const).map((fid) => {
+                const defaultLims = {
+                  '2H': { maxPhotos: 5, maxVideos: 1, maxLiveMinutes: 120 },
+                  '6H': { maxPhotos: 15, maxVideos: 3, maxLiveMinutes: 360 },
+                  '10H': { maxPhotos: 25, maxVideos: 6, maxLiveMinutes: 600 },
+                  '24H': { maxPhotos: 40, maxVideos: 10, maxLiveMinutes: 1440 },
+                };
+                const lim = cielOuvertSchedule?.formulaLimits?.[fid] || defaultLims[fid];
+                const curCode = cielOuvertSchedule?.priceCurrency || 'USD';
+                const val =
+                  cielOuvertSchedule?.formulaPrices?.[fid] ??
+                  cielOuvertSchedule?.formulaPricesUsd?.[fid] ??
+                  (fid === '2H'
+                    ? cielOuvertState.tablePrices.table2h
+                    : fid === '6H'
+                      ? cielOuvertState.tablePrices.table6h
+                      : fid === '10H'
+                        ? cielOuvertState.tablePrices.table10h
+                        : cielOuvertState.tablePrices.table24h);
+                const hrs = Math.round((lim.maxLiveMinutes / 60) * 10) / 10;
+                return (
+                  <div
+                    key={fid}
+                    className={`p-3.5 rounded-xl border ${fid === '24H' ? 'bg-amber-50 border-amber-200' : 'bg-slate-50 border-slate-200'}`}
+                  >
+                    <p className={`text-[11px] font-black uppercase ${fid === '24H' ? 'text-amber-900' : 'text-slate-600'}`}>
+                      Formule {fid}
+                    </p>
+                    <p className="font-mono-num font-black text-xl text-[#071A3E]">
+                      {Number(val).toLocaleString('fr-FR')} {curCode}
+                    </p>
+                    <p className={`text-[10px] font-semibold mt-0.5 ${fid === '24H' ? 'text-amber-800' : 'text-slate-500'}`}>
+                      {lim.maxPhotos} photos · {lim.maxVideos} vidéo{lim.maxVideos > 1 ? 's' : ''} · {fid === '24H' ? `${cielOuvertSchedule?.dailyStartTime || '08:00'}–${cielOuvertSchedule?.dailyEndTime || '22:00'}` : `${hrs}h live`}
+                    </p>
+                  </div>
+                );
+              })}
             </div>
 
             <table className="w-full text-left border-collapse text-xs">

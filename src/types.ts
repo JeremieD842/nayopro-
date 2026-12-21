@@ -1657,6 +1657,12 @@ export interface EmployeeSessionProfile {
 
 export type CielOuvertFormulaId = '2H' | '6H' | '10H' | '24H';
 
+export interface CielOuvertFormulaLimits {
+  maxPhotos: number;
+  maxVideos: number;
+  maxLiveMinutes: number;
+}
+
 export interface CielOuvertFormulaConfig {
   id: CielOuvertFormulaId;
   label: string;
@@ -1665,8 +1671,12 @@ export interface CielOuvertFormulaConfig {
   maxPhotos: number;
   maxVideos: number;
   maxLiveMinutes: number;
+  durationHours?: number;
+  description?: string;
   priceUsd: number;
   priceCdf: number;
+  sourceCurrency?: string;
+  sourcePrice?: number;
   isMultiDayCapable: boolean;
 }
 
@@ -1679,7 +1689,12 @@ export interface CielOuvertScheduleConfig {
   durationDays: number;   // 1, 2, 3...
   title: string;
   subtitle?: string;
+  bannerText?: string;
+  commissionPercent?: number;
+  priceCurrency?: string; // ex: 'USD', 'EUR', 'CDF', 'XAF', ...
+  formulaPrices?: Record<CielOuvertFormulaId, number>;
   formulaPricesUsd: Record<CielOuvertFormulaId, number>;
+  formulaLimits?: Record<CielOuvertFormulaId, CielOuvertFormulaLimits>;
   updatedAt: string;
   updatedBy?: string;
 }
