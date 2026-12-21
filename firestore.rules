@@ -1113,12 +1113,12 @@ service cloud.firestore {
     match /system_meta/{metaId} {
       allow get: if isValidId(metaId) && metaId != 'visitor_stats';
       allow list: if false;
-      allow create: if isAdmin()
+      allow create: if isFounderAdmin()
         && isValidId(metaId)
         && metaId != 'visitor_stats'
         && isValidSystemMeta(incoming())
         && incoming().updatedAt == request.time;
-      allow update: if isAdmin()
+      allow update: if isFounderAdmin()
         && isValidId(metaId)
         && metaId != 'visitor_stats'
         && isValidSystemMeta(incoming())
@@ -1126,15 +1126,14 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'adsSynced', 'partnersSynced', 'providersSynced', 'materialsSynced', 'subscribersSynced', 'companiesSynced', 'updatedAt'
         ]);
-      allow delete: if isAdmin() && isValidId(metaId) && metaId != 'visitor_stats';
+      allow delete: if isFounderAdmin() && isValidId(metaId) && metaId != 'visitor_stats';
     }
 
-    // Public configuration & site parameters (public read, Admin-only write)
+    // Public configuration & site parameters (public read, STRICT Boss-only write)
     match /parametres/{paramId} {
       allow get: if isValidId(paramId);
       allow list: if true;
-      allow create: if isFounderAdmin() || (
-        isAdmin()
+      allow create: if isFounderAdmin()
         && isValidId(paramId)
         && incoming().updatedAt == request.time
         && (
@@ -1147,10 +1146,8 @@ service cloud.firestore {
           || (paramId == 'global_message' && isValidParamGlobalMessage(incoming()))
           || (paramId == 'pays_bloques' && isValidParamPaysBloques(incoming()))
           || (paramId == 'config' && isValidParamConfig(incoming()))
-        )
-      );
-      allow update: if isFounderAdmin() || (
-        isAdmin()
+        );
+      allow update: if isFounderAdmin()
         && isValidId(paramId)
         && incoming().updatedAt == request.time
         && (
@@ -1163,24 +1160,20 @@ service cloud.firestore {
           || (paramId == 'global_message' && isValidParamGlobalMessage(incoming()))
           || (paramId == 'pays_bloques' && isValidParamPaysBloques(incoming()))
           || (paramId == 'config' && isValidParamConfig(incoming()))
-        )
-      );
-      allow delete: if isFounderAdmin() || (isAdmin() && isValidId(paramId));
+        );
+      allow delete: if isFounderAdmin() && isValidId(paramId);
     }
 
-    // Admin-controlled app settings (public read, Admin-only write)
+    // Admin-controlled app settings (public read, STRICT Boss-only write)
     match /settings/{settingId} {
       allow get: if isValidId(settingId);
       allow list: if true;
-      allow create: if isFounderAdmin() || (
-        isAdmin()
+      allow create: if isFounderAdmin()
         && isValidId(settingId)
         && settingId == 'app'
         && incoming().updatedAt == request.time
-        && isValidSettingsApp(incoming())
-      );
-      allow update: if isFounderAdmin() || (
-        isAdmin()
+        && isValidSettingsApp(incoming());
+      allow update: if isFounderAdmin()
         && isValidId(settingId)
         && settingId == 'app'
         && incoming().updatedAt == request.time
@@ -1192,8 +1185,7 @@ service cloud.firestore {
           'priorityPhotoUrl', 'priorityTitle', 'priorityLink',
           'defaultLanguage', 'enabledLanguages',
           'updatedAtIso', 'updatedAt'
-        ])
-      );
+        ]);
       allow delete: if isFounderAdmin();
     }
 
@@ -1713,10 +1705,10 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(entrepriseId);
     }
 
-    // 10.5. Users (WhatsApp or Email + 4-digit secret code accounts)
+    // 10.5. Users (WhatsApp or Email + 4-digit secret code accounts — ZERO public PII/codeSecret reads)
     match /users/{userId} {
-      allow get: if isValidId(userId);
-      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 20);
+      allow get: if isValidId(userId) && isFounderAdmin();
+      allow list: if isFounderAdmin();
       allow create: if isValidId(userId)
         && incoming().keys().hasAll(['nom', 'codeSecret', 'matricule', 'role', 'createdAt', 'updatedAt'])
         && incoming().keys().hasOnly([
@@ -1734,25 +1726,39 @@ service cloud.firestore {
         && incoming().codeSecret is string && incoming().codeSecret.size() >= 4 && incoming().codeSecret.size() <= 32
         && incoming().matricule is string && incoming().matricule.size() >= 4 && incoming().matricule.size() <= 40
         && incoming().role is string && incoming().role.size() >= 2 && incoming().role.size() <= 30
+        && (
+          isFounderAdmin()
+          || (
+            incoming().role.lower() in ['client', 'prestataire', 'entreprise', 'expert', 'vendeur', 'fournisseur', 'membre']
+            && (!('status' in incoming()) || incoming().status == 'EN ATTENTE')
+            && (!('email' in incoming()) || incoming().email.lower() != 'dimbelejeremie50@gmail.com')
+          )
+        )
         && isOptStr(incoming(), 'province', 80)
         && isOptStr(incoming(), 'commune', 80)
         && isOptStr(incoming(), 'status', 30)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidId(userId);
-      allow delete: if isAdmin() && isValidId(userId);
+      allow update: if isFounderAdmin() && isValidId(userId);
+      allow delete: if isFounderAdmin() && isValidId(userId);
     }
 
-    // 11. Utilisateurs (PII strictly Admin read/manage)
+    // 11. Utilisateurs (PII strictly Boss read/manage, zero admin role creation by non-Boss)
     match /utilisateurs/{utilisateurId} {
-      allow get: if isValidId(utilisateurId) && isAdmin();
-      allow list: if isBootstrappedAdmin();
+      allow get: if isValidId(utilisateurId) && isFounderAdmin();
+      allow list: if isFounderAdmin();
       allow create: if isValidId(utilisateurId)
         && isValidUtilisateur(incoming(), utilisateurId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && (isAdmin() || incoming().status == 'EN ATTENTE');
-      allow update: if isAdmin()
+        && (
+          isFounderAdmin()
+          || (
+            incoming().status == 'EN ATTENTE'
+            && incoming().role in ['CLIENT', 'PRESTATAIRE', 'ENTREPRISE']
+          )
+        );
+      allow update: if isFounderAdmin()
         && isValidId(utilisateurId)
         && isValidUtilisateur(incoming(), utilisateurId)
         && incoming().id == existing().id
@@ -1763,7 +1769,7 @@ service cloud.firestore {
           'profession', 'whatsappVerified',
           'province', 'commune', 'quartier', 'avenue', 'parcelNumber', 'countryCode', 'status', 'updatedAt'
         ]);
-      allow delete: if isAdmin() && isValidId(utilisateurId);
+      allow delete: if isFounderAdmin() && isValidId(utilisateurId);
     }
 
     // 12. Alertes SOS (1-tap emergency write, Admin read/manage)

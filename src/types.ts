@@ -729,6 +729,7 @@ export interface AdminLogEntry {
   adminName: string;
   action: string;
   targetLabel: string;
+  ip?: string;
   createdAt: string;
 }
 

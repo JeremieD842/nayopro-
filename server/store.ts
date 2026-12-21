@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { BOSS_EMAIL, isBossEmail } from '../shared/boss.ts';
 import {
   BRAND_INFO,
   INITIAL_ADMIN_LOGS,
@@ -194,6 +195,29 @@ export interface DatabaseState {
   cielOuvertTables: CielOuvertTableRecord[];
   cielOuvertOrders: CielOuvertOrderRecord[];
   countryRestrictions?: Record<string, CountryRestrictionStatus>;
+  boss2faRecoveryQuestion?: string;
+  boss2faRecoveryAnswerHash?: string | null;
+  bossKnownDevices?: Array<{
+    ip: string;
+    country: string;
+    uaHash: string;
+    deviceLabel: string;
+    firstSeen: string;
+    lastSeen: string;
+  }>;
+  bossRealtimeAlerts?: Array<{
+    id: string;
+    type: 'BOSS_5_FAILED' | 'ADMIN_URL_ATTACK' | 'UNAUTHORIZED_MODIFICATION' | 'BOSS_NEW_DEVICE' | 'COORDINATED_ATTACK' | 'RECOVERY_FAILED';
+    severity: 'HIGH' | 'CRITICAL' | 'INFO';
+    title: string;
+    message: string;
+    country: string;
+    ip: string;
+    device: string;
+    blocked: boolean;
+    channels: { email: string; whatsapp: string; sms: string };
+    createdAt: string;
+  }>;
 }
 
 export const INITIAL_STAFF_POSTS: StaffPostRecord[] = [
@@ -1732,17 +1756,14 @@ const DEMO_TEST_PASSWORDS: Record<string, string> = {
   'entreprise@test.com': '123456',
 };
 
-export const FOUNDER_ADMIN_EMAIL = (
-  process.env.ADMIN_EMAIL?.trim().toLowerCase() || 'dimbelejeremie50@gmail.com'
-);
-export const ADMIN_EMAILS = [FOUNDER_ADMIN_EMAIL] as const;
+export const FOUNDER_ADMIN_EMAIL = BOSS_EMAIL;
+export const ADMIN_EMAILS = [BOSS_EMAIL] as const;
 
-export function getEffectiveFounderEmail(targetDb?: Partial<DatabaseState>): string {
-  const override = targetDb?.adminEmailOverride?.trim().toLowerCase();
-  if (override && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(override)) {
-    return override;
-  }
-  return FOUNDER_ADMIN_EMAIL;
+export { isBossEmail };
+
+export function getEffectiveFounderEmail(_targetDb?: Partial<DatabaseState>): string {
+  // ORDRE SUPRÊME : l'email Boss est unique et immuable (aucun override DB autorisé)
+  return BOSS_EMAIL;
 }
 
 export function getEffectiveFounderPhone(targetDb?: Partial<DatabaseState>): string {
@@ -1764,7 +1785,7 @@ function getEnvAdminPass(): string | null {
 
 function buildAdminUsers(
   adminHash: string,
-  founderEmail = FOUNDER_ADMIN_EMAIL,
+  founderEmail: string = FOUNDER_ADMIN_EMAIL,
   founderPhone = ADMIN_SUPPORT_PHONE
 ): StoredUser[] {
   const now = new Date().toISOString();
@@ -1935,6 +1956,10 @@ function createInitialState(): DatabaseState {
     cielOuvertTables: [],
     cielOuvertOrders: [],
     countryRestrictions: {},
+    boss2faRecoveryQuestion: 'Quel est le nom de votre plateforme mondiale ?',
+    boss2faRecoveryAnswerHash: null,
+    bossKnownDevices: [],
+    bossRealtimeAlerts: [],
   };
   syncMatriculesAndProvinces(state, true);
   return state;
@@ -2137,6 +2162,16 @@ function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
       parsed.countryRestrictions && typeof parsed.countryRestrictions === 'object'
         ? normalizeCountryRestrictions(parsed.countryRestrictions)
         : {},
+    boss2faRecoveryQuestion:
+      typeof parsed.boss2faRecoveryQuestion === 'string' && parsed.boss2faRecoveryQuestion.trim()
+        ? parsed.boss2faRecoveryQuestion.trim().slice(0, 200)
+        : 'Quel est le nom de votre plateforme mondiale ?',
+    boss2faRecoveryAnswerHash:
+      typeof parsed.boss2faRecoveryAnswerHash === 'string' && parsed.boss2faRecoveryAnswerHash.trim()
+        ? parsed.boss2faRecoveryAnswerHash
+        : null,
+    bossKnownDevices: Array.isArray(parsed.bossKnownDevices) ? parsed.bossKnownDevices.slice(0, 50) : [],
+    bossRealtimeAlerts: Array.isArray(parsed.bossRealtimeAlerts) ? parsed.bossRealtimeAlerts.slice(0, 150) : [],
   };
 
   let reencryptedLegacy = false;
@@ -2614,13 +2649,19 @@ export function getMachineryExpiryAlerts(state: DatabaseState = db): Array<{ ren
   return out;
 }
 
-export function addAdminLog(action: string, targetLabel: string, adminName = `${BRAND_INFO.founder} (Admin)`): void {
+export function addAdminLog(
+  action: string,
+  targetLabel: string,
+  adminName = `${BRAND_INFO.founder} (Boss)`,
+  ip?: string
+): void {
   const store = activeDb();
   store.adminLogs.unshift({
     id: `log-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
     adminName,
     action,
     targetLabel,
+    ...(ip ? { ip } : {}),
     createdAt: new Date().toISOString(),
   });
   if (store.adminLogs.length > 250) {

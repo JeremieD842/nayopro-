@@ -110,7 +110,7 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
   useLanguage();
   const { formatPrimary, currency } = useCurrency();
   const isBoss = Boolean(
-    isAdminProp || currentUser?.role === 'ADMIN' || isFounderAdminEmail(currentUser?.email)
+    isFounderAdminEmail(currentUser?.email) || isAdminProp || currentUser?.role === 'ADMIN'
   );
 
   const [loading, setLoading] = useState(true);

@@ -569,8 +569,22 @@ export const api = {
   }) => request<{ ok: boolean }>('/api/auth/registration-draft', { method: 'POST', body: JSON.stringify(payload) }),
   register: (payload: Record<string, unknown>) =>
     request<AuthResponse>('/api/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
-  codeLogin: (identifier: string, secretCode: string) =>
-    request<AuthResponse>('/api/auth/code-login', { method: 'POST', body: JSON.stringify({ identifier, matricule: identifier, secretCode }) }),
+  codeLogin: (identifier: string, secretCode: string, channel: 'email' | 'whatsapp' | 'sms' = 'email') =>
+    request<
+      Partial<AuthResponse> & {
+        requires2FA?: boolean;
+        challengeId?: string;
+        channel?: 'email' | 'whatsapp' | 'sms';
+        expiresInSec?: number;
+        deliveryStatus?: string;
+        emailMasked?: string;
+        phoneMasked?: string;
+        notice?: string;
+      }
+    >('/api/auth/code-login', {
+      method: 'POST',
+      body: JSON.stringify({ identifier, matricule: identifier, secretCode, channel }),
+    }),
   forgotSecretCode: (phone: string, verificationToken?: string, newSecretCode?: string) =>
     request<{ ok: boolean; matricule: string; newSecretCode?: string; message: string }>(
       '/api/auth/forgot-secret-code',
@@ -633,8 +647,45 @@ export const api = {
   ) => request<AuthResponse>('/api/auth/demo-session', { method: 'POST', body: JSON.stringify({ persona }) }),
   adminClaim: (whatsapp: string, password: string) =>
     request<AuthResponse>('/api/auth/admin-claim', { method: 'POST', body: JSON.stringify({ whatsapp, password }) }),
-  adminLogin: (whatsapp: string, password: string) =>
-    request<AuthResponse>('/api/auth/admin-login', { method: 'POST', body: JSON.stringify({ whatsapp, password }) }),
+  adminLogin: (whatsapp: string, password: string, channel: 'email' | 'whatsapp' | 'sms' = 'email') =>
+    request<
+      Partial<AuthResponse> & {
+        requires2FA?: boolean;
+        challengeId?: string;
+        channel?: 'email' | 'whatsapp' | 'sms';
+        expiresInSec?: number;
+        deliveryStatus?: string;
+        emailMasked?: string;
+        phoneMasked?: string;
+        notice?: string;
+      }
+    >('/api/auth/admin-login', { method: 'POST', body: JSON.stringify({ whatsapp, password, channel }) }),
+  adminVerify2FA: (challengeId: string, code: string) =>
+    request<AuthResponse>('/api/auth/admin-2fa/verify', {
+      method: 'POST',
+      body: JSON.stringify({ challengeId, code }),
+    }),
+  adminResend2FA: (challengeId: string, channel: 'email' | 'whatsapp' | 'sms') =>
+    request<{
+      ok: boolean;
+      channel: 'email' | 'whatsapp' | 'sms';
+      expiresInSec: number;
+      deliveryStatus: string;
+      notice?: string;
+    }>('/api/auth/admin-2fa/resend', {
+      method: 'POST',
+      body: JSON.stringify({ challengeId, channel }),
+    }),
+  adminRecover2FA: (email: string, answer: string) =>
+    request<AuthResponse>('/api/auth/admin-2fa/recover', {
+      method: 'POST',
+      body: JSON.stringify({ email, answer }),
+    }),
+  adminUpdate2faRecovery: (question: string, answer: string) =>
+    request<{ ok: boolean; question: string }>('/api/admin/2fa-recovery', {
+      method: 'PUT',
+      body: JSON.stringify({ question, answer }),
+    }),
   adminChangePassword: async (currentPassword: string, newPassword: string) => {
     const res = await request<{ ok: boolean; token?: string; message: string }>('/api/admin/change-password', {
       method: 'POST',
@@ -2195,6 +2246,79 @@ export const api = {
     }>('/api/admin/country-restrictions', {
       method: 'PUT',
       body: JSON.stringify(payload),
+    }),
+  adminListBackups: () =>
+    request<{
+      ok: boolean;
+      backupDirName: string;
+      scheduleLabel: string;
+      retentionMax: number;
+      backups: Array<{
+        filename: string;
+        createdAt: string;
+        sizeBytes: number;
+        reason: string;
+        counts: {
+          users: number;
+          providers: number;
+          orders: number;
+          cielOuvertOrders: number;
+          blockedCountries: number;
+        };
+      }>;
+    }>('/api/admin/backups/list'),
+  adminCreateVaultBackup: () =>
+    request<{ ok: boolean; filename: string; sizeBytes: number; createdAt: string }>('/api/admin/backups/create', {
+      method: 'POST',
+    }),
+  adminRestoreVaultBackup: (filename: string) =>
+    request<{ ok: boolean; restoredFrom: string; preRestoreBackup: string }>(
+      `/api/admin/backups/${encodeURIComponent(filename)}/restore`,
+      { method: 'POST' }
+    ),
+  adminDownloadBackup: async (filename: string): Promise<void> => {
+    const token = getAuthToken();
+    const res = await fetch(`/api/admin/backups/${encodeURIComponent(filename)}/download`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      throw new Error('Téléchargement impossible.');
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+  adminGetBossAlerts: () =>
+    request<{
+      ok: boolean;
+      recoveryQuestion: string;
+      recoveryAnswerConfigured: boolean;
+      channels: { email: boolean; whatsapp: boolean; sms: boolean };
+      alerts: Array<{
+        id: string;
+        type: string;
+        severity: 'HIGH' | 'CRITICAL' | 'INFO';
+        title: string;
+        message: string;
+        country: string;
+        ip: string;
+        device: string;
+        blocked: boolean;
+        channels: { email: string; whatsapp: string; sms: string };
+        createdAt: string;
+      }>;
+      blockedIps: Array<{ ip: string; country: string; blockedUntil: number; strikes: number; lastReason: string }>;
+    }>('/api/admin/boss-alerts'),
+  adminBlockIpFromAlert: (ip: string, alertId?: string) =>
+    request<{ ok: boolean; ip: string; blockedUntil: number }>('/api/admin/boss-alerts/block-ip', {
+      method: 'POST',
+      body: JSON.stringify({ ip, alertId }),
     }),
   getPublications: () => request<{ publications: any[] }>('/api/publications').catch(() => ({ publications: [] })),
   getPubs: () => request<{ ads: any[] }>('/api/ads').catch(() => ({ ads: [] })),

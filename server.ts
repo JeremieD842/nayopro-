@@ -7,6 +7,7 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
 import { WebSocketServer, WebSocket } from 'ws';
+import { BOSS_EMAIL, BOSS_UID, isBossEmail, isSamePhoneNumber } from './shared/boss.ts';
 import {
   ADMIN_SUPPORT_PHONE,
   CLIENT_PREVIEW_USER_ID,
@@ -369,6 +370,8 @@ interface AuthenticatedRequest extends Request {
   authUser?: {
     id: string;
     role: UserRole;
+    email?: string;
+    isBoss?: boolean;
     jti?: string;
     isClientPreview?: boolean;
   };
@@ -953,6 +956,822 @@ function clearAuthFailures(key: string): void {
   authFailureBuckets.delete(key);
 }
 
+// =========================================================================
+// BOUCLIER DE SÉCURITÉ PLANÉTAIRE MULTI-PAYS (Site + Apps Play Store)
+// Détecte et bloque les attaques depuis n'importe quel pays du monde,
+// y compris les attaques coordonnées multi-pays, sans JAMAIS bloquer le Boss.
+// =========================================================================
+interface PlanetaryAttackEvent {
+  ts: number;
+  ip: string;
+  country: string;
+  path: string;
+  reason: string;
+}
+
+interface PlanetaryIpBan {
+  blockedUntil: number;
+  strikes: number;
+  country: string;
+  lastReason: string;
+  updatedAt: number;
+}
+
+const planetaryAttackEvents: PlanetaryAttackEvent[] = [];
+const planetaryBlockedIps = new Map<string, PlanetaryIpBan>();
+let globalShieldUntil = 0;
+let lastGlobalShieldAlertAt = 0;
+const PLANETARY_EVENT_TTL_MS = 10 * 60 * 1000;
+const PLANETARY_COORDINATED_WINDOW_MS = 2 * 60 * 1000;
+const PLANETARY_BAN_30M_MS = 30 * 60 * 1000;
+const PLANETARY_BAN_24H_MS = 24 * 60 * 60 * 1000;
+const PLANETARY_GLOBAL_SHIELD_MS = 10 * 60 * 1000;
+
+function detectCountryHeaderSync(req: Request): string {
+  const candidates = [
+    req.headers['cf-ipcountry'],
+    req.headers['x-vercel-ip-country'],
+    req.headers['x-appengine-country'],
+    req.headers['x-geo-country'],
+    req.headers['x-country-code'],
+  ];
+  for (const rawVal of candidates) {
+    const val = (Array.isArray(rawVal) ? rawVal[0] : rawVal || '').trim().toUpperCase();
+    if (/^[A-Z]{2}$/.test(val) && val !== 'XX' && val !== 'T1') {
+      return val;
+    }
+  }
+  return 'GLOBAL';
+}
+
+// =========================================================================
+// 3 SÉCURITÉS SUPPLÉMENTAIRES : 2FA BOSS + BACKUP 30J + ALERTES TEMPS RÉEL
+// =========================================================================
+type Boss2faChannel = 'email' | 'whatsapp' | 'sms';
+type BossAlertType =
+  | 'BOSS_5_FAILED'
+  | 'ADMIN_URL_ATTACK'
+  | 'UNAUTHORIZED_MODIFICATION'
+  | 'BOSS_NEW_DEVICE'
+  | 'COORDINATED_ATTACK'
+  | 'RECOVERY_FAILED';
+
+const BOSS_2FA_TTL_MS = 5 * 60 * 1000;
+const BOSS_2FA_MAX_ATTEMPTS = 5;
+const BACKUP_RETENTION_MAX = 30;
+const BACKUPS_DIR = path.resolve(
+  process.env.BACKUP_DIR?.trim() || path.join(path.dirname(DATA_DIR), 'nayopro-backups-vault')
+);
+
+interface BossPending2faChallenge {
+  userId: string;
+  targetRole: UserRole;
+  loginFlow: 'admin' | 'code' | 'password' | 'claim';
+  codeHash: string;
+  salt: string;
+  expiresAt: number;
+  attempts: number;
+  channel: Boss2faChannel;
+  ip: string;
+  country: string;
+  device: string;
+  uaHash: string;
+  createdAt: number;
+}
+
+function isBossAccountMatch(
+  dbState: DatabaseState,
+  candidate?: { id?: string | null; email?: string | null; phone?: string | null; role?: string | null } | null,
+  rawIdentifier?: string | null
+): boolean {
+  const founderPhone = getEffectiveFounderPhone(dbState);
+  if (candidate) {
+    if (candidate.role === 'ADMIN') return true;
+    if (candidate.id && candidate.id === BOSS_UID) return true;
+    if (isBossEmail(candidate.email)) return true;
+    if (founderPhone && isSamePhoneNumber(candidate.phone, founderPhone)) return true;
+  }
+  if (rawIdentifier) {
+    if (isBossEmail(rawIdentifier)) return true;
+    if (founderPhone && isSamePhoneNumber(rawIdentifier, founderPhone)) return true;
+  }
+  return false;
+}
+
+const bossPending2faChallenges = new Map<string, BossPending2faChallenge>();
+let lastDailyBackupDateKey = '';
+
+function hashOtpCode(code: string, salt: string): string {
+  return crypto.createHash('sha256').update(`${salt}:${code}`).digest('hex');
+}
+
+function verifyOtpCode(code: string, salt: string, expectedHash: string): boolean {
+  const actual = hashOtpCode(code, salt);
+  if (actual.length !== expectedHash.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(actual, 'utf8'), Buffer.from(expectedHash, 'utf8'));
+}
+
+function generate6DigitOtp(): string {
+  return String(crypto.randomInt(100000, 1000000));
+}
+
+function normalizeBoss2faChannel(raw: unknown): Boss2faChannel {
+  const v = String(raw || 'email').trim().toLowerCase();
+  if (v === 'whatsapp' || v === 'sms') return v;
+  return 'email';
+}
+
+function maskEmailAddress(email: string): string {
+  const [local, domain] = String(email || '').split('@');
+  if (!domain) return '***';
+  const head = local.length > 2 ? `${local.slice(0, 2)}***${local.slice(-1)}` : '***';
+  return `${head}@${domain}`;
+}
+
+function maskPhoneNumber(phone: string): string {
+  const digits = String(phone || '').replace(/[^\d+]/g, '');
+  if (digits.length < 6) return '***';
+  return `${digits.slice(0, 5)}***${digits.slice(-2)}`;
+}
+
+function computeUaHash(req: Request): string {
+  const ua = String(req.headers['user-agent'] || 'unknown');
+  return crypto.createHash('sha256').update(ua).digest('hex').slice(0, 16);
+}
+
+function formatDeviceLabel(req: Request): string {
+  const ua = String(req.headers['user-agent'] || '').slice(0, 260);
+  if (!ua) return 'Appareil inconnu';
+  const os = /android/i.test(ua)
+    ? 'Android'
+    : /iphone|ipad|ipod/i.test(ua)
+      ? 'iOS'
+      : /windows/i.test(ua)
+        ? 'Windows'
+        : /macintosh|mac os x/i.test(ua)
+          ? 'macOS'
+          : /linux/i.test(ua)
+            ? 'Linux'
+            : 'Appareil';
+  const browser = /edg\//i.test(ua)
+    ? 'Edge'
+    : /chrome\//i.test(ua) && !/opr\//i.test(ua)
+      ? 'Chrome'
+      : /firefox\//i.test(ua)
+        ? 'Firefox'
+        : /safari\//i.test(ua) && !/chrome\//i.test(ua)
+          ? 'Safari'
+          : /curl\//i.test(ua)
+            ? 'curl'
+            : 'Navigateur';
+  return `${os} / ${browser}`;
+}
+
+function normalizeRecoveryAnswer(raw: unknown): string {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+function pruneExpiredBoss2faChallenges(now = Date.now()): void {
+  for (const [id, ch] of bossPending2faChallenges.entries()) {
+    if (ch.expiresAt <= now) {
+      bossPending2faChallenges.delete(id);
+    }
+  }
+  if (bossPending2faChallenges.size > 100) {
+    const oldest = Array.from(bossPending2faChallenges.entries()).sort((a, b) => a[1].createdAt - b[1].createdAt);
+    for (let i = 0; i < oldest.length - 100; i++) {
+      bossPending2faChallenges.delete(oldest[i][0]);
+    }
+  }
+}
+
+async function sendBossEmailDirect(to: string, subject: string, html: string): Promise<'sent' | 'not_configured' | 'failed'> {
+  const resendKey = process.env.RESEND_API_KEY?.trim();
+  if (!resendKey) return 'not_configured';
+  try {
+    const fromEmail = process.env.RESEND_FROM_EMAIL?.trim() || 'NAYOpro Sécurité <onboarding@resend.dev>';
+    const resMail = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${resendKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ from: fromEmail, to: [to], subject, html }),
+    });
+    return resMail.ok ? 'sent' : 'failed';
+  } catch {
+    return 'failed';
+  }
+}
+
+async function sendBossWhatsappDirect(messageBody: string): Promise<'sent' | 'not_configured' | 'failed'> {
+  const token = process.env.WHATSAPP_API_TOKEN?.trim();
+  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
+  const adminWaRaw = process.env.ADMIN_NOTIFICATION_WHATSAPP?.trim();
+  if (!token || !phoneNumberId || !adminWaRaw) return 'not_configured';
+  const toDigits = normalizeKinshasaPhone(adminWaRaw).replace(/[^\d]/g, '');
+  if (toDigits.length < 8) return 'not_configured';
+  try {
+    const resWa = await fetch(`https://graph.facebook.com/v20.0/${encodeURIComponent(phoneNumberId)}/messages`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: toDigits,
+        type: 'text',
+        text: { preview_url: false, body: messageBody.slice(0, 1500) },
+      }),
+    });
+    return resWa.ok ? 'sent' : 'failed';
+  } catch {
+    return 'failed';
+  }
+}
+
+async function sendBossSmsAlert(messageBody: string): Promise<'sent' | 'not_configured' | 'failed'> {
+  const webhookUrl = process.env.SMS_WEBHOOK_URL?.trim();
+  const smsTo = (process.env.BOSS_SMS_PHONE || process.env.ADMIN_NOTIFICATION_WHATSAPP || '').trim();
+  if (!webhookUrl || !/^https:\/\//i.test(webhookUrl)) return 'not_configured';
+  try {
+    const resSms = await fetch(webhookUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(process.env.SMS_WEBHOOK_TOKEN?.trim()
+          ? { Authorization: `Bearer ${process.env.SMS_WEBHOOK_TOKEN.trim()}` }
+          : {}),
+      },
+      body: JSON.stringify({
+        to: smsTo,
+        message: messageBody.slice(0, 320),
+        source: 'NAYOPRO_BOSS_SECURITY',
+      }),
+    });
+    return resSms.ok ? 'sent' : 'failed';
+  } catch {
+    return 'failed';
+  }
+}
+
+function getBossDeliveryChannelsConfigured() {
+  return {
+    email: Boolean(process.env.RESEND_API_KEY?.trim()),
+    whatsapp: Boolean(
+      process.env.WHATSAPP_API_TOKEN?.trim() &&
+        process.env.WHATSAPP_PHONE_NUMBER_ID?.trim() &&
+        process.env.ADMIN_NOTIFICATION_WHATSAPP?.trim()
+    ),
+    sms: Boolean(process.env.SMS_WEBHOOK_URL?.trim() && /^https:\/\//i.test(process.env.SMS_WEBHOOK_URL.trim())),
+  };
+}
+
+async function dispatchBoss2faCode(
+  channel: Boss2faChannel,
+  code: string,
+  dbState: DatabaseState
+): Promise<{ status: 'sent' | 'not_configured' | 'failed'; actualChannel: Boss2faChannel; notice?: string }> {
+  const bossEmail = getEffectiveFounderEmail(dbState);
+  const textMsg = `[NAYOPRO BOSS 2FA] Votre code de double vérification est : ${code}. Valable 5 minutes. Ne le partagez jamais.`;
+  const html = `<div style="font-family:sans-serif;padding:20px;background:#04112B;color:#fff;border-radius:12px;">
+    <h2 style="color:#00C2A8;margin-top:0;">NAYO PRO — Double vérification Boss (2FA)</h2>
+    <p>Votre code unique de connexion (valable <strong>5 minutes</strong>) :</p>
+    <p style="font-size:32px;letter-spacing:6px;font-weight:900;background:#0A2A5E;padding:12px 18px;border-radius:10px;display:inline-block;">${code}</p>
+    <p style="font-size:12px;color:#cbd5e1;">Si vous n'êtes pas à l'origine de cette connexion, changez votre mot de passe immédiatement.</p>
+  </div>`;
+
+  let status: 'sent' | 'not_configured' | 'failed' = 'not_configured';
+  let actualChannel: Boss2faChannel = channel;
+  if (channel === 'email') {
+    status = await sendBossEmailDirect(bossEmail, 'Code 2FA Boss NAYO PRO (5 minutes)', html);
+  } else if (channel === 'whatsapp') {
+    status = await sendBossWhatsappDirect(textMsg);
+  } else {
+    status = await sendBossSmsAlert(textMsg);
+  }
+
+  // Si WhatsApp/SMS n'est pas configuré ou échoue, envoi automatique de secours par Email Boss
+  let notice: string | undefined;
+  if (status !== 'sent' && channel !== 'email') {
+    const emailFallback = await sendBossEmailDirect(bossEmail, 'Code 2FA Boss NAYO PRO (5 minutes)', html);
+    if (emailFallback === 'sent') {
+      status = 'sent';
+      actualChannel = 'email';
+      notice = `Le canal ${channel.toUpperCase()} n'est pas encore activé. Le code 2FA a été envoyé automatiquement sur votre email Boss (${maskEmailAddress(bossEmail)}).`;
+    }
+  }
+
+  if (status !== 'sent') {
+    if (process.env.NODE_ENV !== 'production') {
+      console.info(`[NAYOPRO-2FA-DEV] Code 2FA Boss (${channel}) pour ${bossEmail} : ${code} (expire dans 5 min)`);
+    }
+    notice =
+      status === 'not_configured'
+        ? `Le canal ${channel.toUpperCase()} n'est pas encore configuré côté serveur (Secrets). Choisissez un autre canal ou configurez RESEND_API_KEY / WHATSAPP_API_TOKEN / SMS_WEBHOOK_URL.`
+        : `L'envoi via ${channel.toUpperCase()} a échoué. Essayez un autre canal (Email / WhatsApp / SMS).`;
+  }
+  return { status, actualChannel, notice };
+}
+
+async function createAndSendBoss2faChallenge(
+  req: Request,
+  dbState: DatabaseState,
+  opts: {
+    user: StoredUser;
+    loginFlow: 'admin' | 'code' | 'password' | 'claim';
+    channelRaw?: unknown;
+  }
+) {
+  const now = Date.now();
+  pruneExpiredBoss2faChallenges(now);
+  const requestedChannel = normalizeBoss2faChannel(opts.channelRaw);
+  const otpCode = generate6DigitOtp();
+  const salt = crypto.randomBytes(16).toString('hex');
+  const challengeId = crypto.randomBytes(24).toString('hex');
+  const ip = getClientIp(req);
+  const country = detectCountryHeaderSync(req);
+  const device = formatDeviceLabel(req);
+  const uaHash = computeUaHash(req);
+
+  bossPending2faChallenges.set(challengeId, {
+    userId: opts.user.id,
+    targetRole: opts.user.role,
+    loginFlow: opts.loginFlow,
+    codeHash: hashOtpCode(otpCode, salt),
+    salt,
+    expiresAt: now + BOSS_2FA_TTL_MS,
+    attempts: 0,
+    channel: requestedChannel,
+    ip,
+    country,
+    device,
+    uaHash,
+    createdAt: now,
+  });
+
+  const dispatch = await dispatchBoss2faCode(requestedChannel, otpCode, dbState);
+  const stored = bossPending2faChallenges.get(challengeId);
+  if (stored) {
+    stored.channel = dispatch.actualChannel;
+  }
+
+  addAdminLog(
+    `2FA Boss déclenché (${opts.loginFlow.toUpperCase()} / ${dispatch.actualChannel.toUpperCase()})`,
+    `Pays: ${country} · Appareil: ${device}`,
+    'Sécurité 2FA Boss',
+    ip
+  );
+  saveDatabase();
+
+  return {
+    requires2FA: true as const,
+    challengeId,
+    channel: dispatch.actualChannel,
+    expiresInSec: Math.round(BOSS_2FA_TTL_MS / 1000),
+    deliveryStatus: dispatch.status,
+    emailMasked: maskEmailAddress(getEffectiveFounderEmail(dbState)),
+    phoneMasked: maskPhoneNumber(getEffectiveFounderPhone(dbState)),
+    ...(dispatch.notice ? { notice: dispatch.notice } : {}),
+  };
+}
+
+function emitBossRealtimeAlert(params: {
+  type: BossAlertType;
+  severity: 'HIGH' | 'CRITICAL' | 'INFO';
+  title: string;
+  message: string;
+  ip: string;
+  country: string;
+  device: string;
+}): void {
+  const db = getDb();
+  if (!Array.isArray(db.bossRealtimeAlerts)) {
+    db.bossRealtimeAlerts = [];
+  }
+  const nowIso = new Date().toISOString();
+  const safeIp = sanitizeText(params.ip, 80) || 'inconnue';
+  const safeCountry = sanitizeText(params.country, 24) || 'GLOBAL';
+  const safeDevice = sanitizeText(params.device, 120) || 'Appareil inconnu';
+
+  // Anti-spam: éviter de dupliquer exactement le même type + IP en moins de 10s
+  const duplicate = db.bossRealtimeAlerts.find(
+    (a) =>
+      a.type === params.type &&
+      a.ip === safeIp &&
+      Date.now() - new Date(a.createdAt).getTime() < 10_000
+  );
+  if (duplicate) return;
+
+  const alertRecord = {
+    id: `bal-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+    type: params.type,
+    severity: params.severity,
+    title: sanitizeText(params.title, 140),
+    message: sanitizeText(params.message, 400),
+    country: safeCountry,
+    ip: safeIp,
+    device: safeDevice,
+    blocked: Boolean(
+      planetaryBlockedIps.get(safeIp)?.blockedUntil &&
+        planetaryBlockedIps.get(safeIp)!.blockedUntil > Date.now()
+    ),
+    channels: { email: 'pending', whatsapp: 'pending', sms: 'pending' },
+    createdAt: nowIso,
+  };
+  db.bossRealtimeAlerts.unshift(alertRecord);
+  if (db.bossRealtimeAlerts.length > 150) {
+    db.bossRealtimeAlerts = db.bossRealtimeAlerts.slice(0, 150);
+  }
+  addAdminLog(
+    `ALERTE BOSS (${params.type}) : ${alertRecord.title}`,
+    `${alertRecord.message} · Pays: ${safeCountry} · IP: ${safeIp} · Appareil: ${safeDevice}`,
+    'Bouclier Temps Réel Boss',
+    safeIp
+  );
+  saveDatabase();
+
+  const summaryText = [
+    `[ALERTE SÉCURITÉ BOSS NAYO PRO - ${params.severity}]`,
+    alertRecord.title,
+    alertRecord.message,
+    `Quand : ${new Date(nowIso).toLocaleString('fr-FR', { timeZone: 'Africa/Kinshasa' })} (Kinshasa)`,
+    `Pays : ${safeCountry}`,
+    `IP : ${safeIp}`,
+    `Appareil : ${safeDevice}`,
+  ].join('\n');
+
+  const emailHtml = `<div style="font-family:sans-serif;padding:20px;background:#04112B;color:#fff;border-radius:12px;">
+    <h2 style="color:#ef4444;margin-top:0;">ALERTE BOSS NAYO PRO (${params.severity})</h2>
+    <p style="font-weight:bold;font-size:16px;">${alertRecord.title.replace(/</g, '&lt;')}</p>
+    <p>${alertRecord.message.replace(/</g, '&lt;')}</p>
+    <ul style="font-size:13px;color:#e2e8f0;line-height:1.7;">
+      <li><strong>Quand :</strong> ${new Date(nowIso).toLocaleString('fr-FR', { timeZone: 'Africa/Kinshasa' })} (Kinshasa)</li>
+      <li><strong>Pays :</strong> ${safeCountry}</li>
+      <li><strong>IP :</strong> ${safeIp}</li>
+      <li><strong>Appareil :</strong> ${safeDevice}</li>
+    </ul>
+    <p style="font-size:12px;color:#94a3b8;">Ouvrez votre onglet ALERTES BOSS pour bloquer cette IP en 1 clic.</p>
+  </div>`;
+
+  const bossEmail = getEffectiveFounderEmail(db);
+  void Promise.all([
+    sendBossEmailDirect(bossEmail, `[ALERTE BOSS] ${alertRecord.title}`, emailHtml),
+    sendBossWhatsappDirect(summaryText),
+    sendBossSmsAlert(summaryText),
+  ])
+    .then(([emailSt, waSt, smsSt]) => {
+      alertRecord.channels = { email: emailSt, whatsapp: waSt, sms: smsSt };
+      saveDatabase();
+    })
+    .catch(() => {});
+}
+
+function getKinshasaDateTimeParts(date = new Date()): { dateKey: string; hour: string; minute: string; stamp: string } {
+  const fmt = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Africa/Kinshasa',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+  const parts: Record<string, string> = {};
+  for (const p of fmt.formatToParts(date)) {
+    if (p.type !== 'literal') parts[p.type] = p.value;
+  }
+  const dateKey = `${parts.year}-${parts.month}-${parts.day}`;
+  const hour = parts.hour === '24' ? '00' : parts.hour;
+  const minute = parts.minute;
+  const second = parts.second;
+  return { dateKey, hour, minute, stamp: `${dateKey}_${hour}${minute}${second}` };
+}
+
+function ensureBackupsDir(): void {
+  if (!fs.existsSync(BACKUPS_DIR)) {
+    fs.mkdirSync(BACKUPS_DIR, { recursive: true, mode: 0o700 });
+  }
+}
+
+function resolveSafeBackupPath(filename: string): string | null {
+  if (typeof filename !== 'string' || !/^nayopro-backup-[a-zA-Z0-9._-]+\.json$/.test(filename) || filename.includes('..')) {
+    return null;
+  }
+  ensureBackupsDir();
+  const resolved = path.resolve(BACKUPS_DIR, filename);
+  if (!resolved.startsWith(BACKUPS_DIR + path.sep)) return null;
+  if (!fs.existsSync(resolved)) return null;
+  return resolved;
+}
+
+function createPlatformBackup(reason = 'MANUAL'): {
+  filename: string;
+  sizeBytes: number;
+  createdAt: string;
+  counts: {
+    users: number;
+    providers: number;
+    orders: number;
+    cielOuvertOrders: number;
+    blockedCountries: number;
+  };
+} {
+  ensureBackupsDir();
+  const state = getDb();
+  const now = new Date();
+  const { stamp } = getKinshasaDateTimeParts(now);
+  const safeReason = reason.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 28) || 'AUTO';
+  const filename = `nayopro-backup-${stamp}-${safeReason}.json`;
+  const targetPath = path.resolve(BACKUPS_DIR, filename);
+  const tmpPath = `${targetPath}.tmp`;
+
+  const blockedCountries = Object.values(state.countryRestrictions || {}).filter(
+    (s) => s === 'VIEW_ONLY' || s === 'BLOCKED_TOTAL'
+  ).length;
+  const counts = {
+    users: Array.isArray(state.users) ? state.users.length : 0,
+    providers: Array.isArray(state.providers) ? state.providers.length : 0,
+    orders: Array.isArray(state.materialOrders) ? state.materialOrders.length : 0,
+    cielOuvertOrders: Array.isArray(state.cielOuvertOrders) ? state.cielOuvertOrders.length : 0,
+    blockedCountries,
+  };
+
+  const payload = {
+    ...state,
+    _backupMeta: {
+      version: 1,
+      createdAt: now.toISOString(),
+      reason: safeReason,
+      timezone: 'Africa/Kinshasa',
+      counts,
+    },
+  };
+  const serialized = JSON.stringify(payload);
+  fs.writeFileSync(tmpPath, serialized, { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(tmpPath, targetPath);
+  const stat = fs.statSync(targetPath);
+
+  // Conserver strictement les 30 dernières sauvegardes
+  const files = fs
+    .readdirSync(BACKUPS_DIR)
+    .filter((f) => /^nayopro-backup-[a-zA-Z0-9._-]+\.json$/.test(f))
+    .map((f) => ({ name: f, mtime: fs.statSync(path.join(BACKUPS_DIR, f)).mtimeMs }))
+    .sort((a, b) => b.mtime - a.mtime || b.name.localeCompare(a.name));
+  for (let i = BACKUP_RETENTION_MAX; i < files.length; i++) {
+    try {
+      fs.unlinkSync(path.join(BACKUPS_DIR, files[i].name));
+    } catch {
+      // ignore cleanup errors
+    }
+  }
+
+  return { filename, sizeBytes: stat.size, createdAt: now.toISOString(), counts };
+}
+
+function listPlatformBackups() {
+  ensureBackupsDir();
+  const files = fs
+    .readdirSync(BACKUPS_DIR)
+    .filter((f) => /^nayopro-backup-[a-zA-Z0-9._-]+\.json$/.test(f))
+    .map((f) => {
+      const fullPath = path.join(BACKUPS_DIR, f);
+      const stat = fs.statSync(fullPath);
+      let createdAt = stat.mtime.toISOString();
+      let reason = 'AUTO';
+      let counts = { users: 0, providers: 0, orders: 0, cielOuvertOrders: 0, blockedCountries: 0 };
+      try {
+        const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8')) as Partial<DatabaseState> & {
+          _backupMeta?: { createdAt?: string; reason?: string; counts?: typeof counts };
+        };
+        if (parsed._backupMeta?.createdAt) createdAt = parsed._backupMeta.createdAt;
+        if (parsed._backupMeta?.reason) reason = parsed._backupMeta.reason;
+        if (parsed._backupMeta?.counts) {
+          counts = parsed._backupMeta.counts;
+        } else {
+          counts = {
+            users: Array.isArray(parsed.users) ? parsed.users.length : 0,
+            providers: Array.isArray(parsed.providers) ? parsed.providers.length : 0,
+            orders: Array.isArray(parsed.materialOrders) ? parsed.materialOrders.length : 0,
+            cielOuvertOrders: Array.isArray(parsed.cielOuvertOrders) ? parsed.cielOuvertOrders.length : 0,
+            blockedCountries: Object.values(parsed.countryRestrictions || {}).filter(
+              (s) => s === 'VIEW_ONLY' || s === 'BLOCKED_TOTAL'
+            ).length,
+          };
+        }
+      } catch {
+        // leave defaults
+      }
+      return {
+        filename: f,
+        createdAt,
+        sizeBytes: stat.size,
+        reason,
+        counts,
+        mtime: stat.mtimeMs,
+      };
+    })
+    .sort((a, b) => b.mtime - a.mtime || b.filename.localeCompare(a.filename))
+    .slice(0, BACKUP_RETENTION_MAX)
+    .map(({ mtime: _omit, ...rest }) => rest);
+  return files;
+}
+
+function startDailyBackupScheduler(): void {
+  try {
+    ensureBackupsDir();
+    const existing = listPlatformBackups();
+    if (existing.length === 0) {
+      const created = createPlatformBackup('STARTUP_INIT');
+      console.info(`[NAYOPRO-BACKUP] Sauvegarde initiale créée dans ${BACKUPS_DIR}/${created.filename}`);
+    }
+  } catch (err) {
+    console.error('[NAYOPRO-BACKUP] Erreur sauvegarde initiale:', err);
+  }
+  const timer = setInterval(() => {
+    try {
+      const { dateKey, hour, minute } = getKinshasaDateTimeParts(new Date());
+      if (hour === '03' && minute === '00' && lastDailyBackupDateKey !== dateKey) {
+        lastDailyBackupDateKey = dateKey;
+        const created = createPlatformBackup('AUTO_03H_KINSHASA');
+        console.info(`[NAYOPRO-BACKUP] Sauvegarde quotidienne 03:00 Kinshasa créée : ${created.filename}`);
+      }
+    } catch (err) {
+      console.error('[NAYOPRO-BACKUP] Erreur sauvegarde quotidienne:', err);
+    }
+  }, 60_000);
+  if (typeof timer.unref === 'function') timer.unref();
+}
+
+function isRequestAuthenticatedBoss(req: Request): boolean {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
+  const payload = verifySessionToken(authHeader.slice(7).trim());
+  if (!payload || payload.isClientPreview || payload.role !== 'ADMIN') return false;
+  const db = getDb();
+  const user = db.users.find((u) => u.id === payload.sub && u.role === 'ADMIN' && !u.suspended);
+  return Boolean(user && isBossEmail(user.email));
+}
+
+function prunePlanetarySecurity(now = Date.now()): void {
+  while (planetaryAttackEvents.length > 0 && now - planetaryAttackEvents[0].ts > PLANETARY_EVENT_TTL_MS) {
+    planetaryAttackEvents.shift();
+  }
+  if (planetaryAttackEvents.length > 400) {
+    planetaryAttackEvents.splice(0, planetaryAttackEvents.length - 400);
+  }
+  for (const [ip, rec] of planetaryBlockedIps.entries()) {
+    if (rec.blockedUntil <= now && now - rec.updatedAt > PLANETARY_BAN_24H_MS) {
+      planetaryBlockedIps.delete(ip);
+    }
+  }
+}
+
+function recordPlanetaryAttack(req: Request, reason: string, severe = false): void {
+  // Ne jamais pénaliser la session vérifiée du Boss mondial
+  if (isRequestAuthenticatedBoss(req)) return;
+  const now = Date.now();
+  prunePlanetarySecurity(now);
+  const ip = getClientIp(req);
+  const country = detectCountryHeaderSync(req);
+  const reqPath = String(req.originalUrl || req.path || '').slice(0, 180);
+
+  planetaryAttackEvents.push({ ts: now, ip, country, path: reqPath, reason });
+
+  const prev = planetaryBlockedIps.get(ip);
+  const nextStrikes = (prev && now - prev.updatedAt <= PLANETARY_BAN_24H_MS ? prev.strikes : 0) + 1;
+  let blockedUntil = prev?.blockedUntil || 0;
+  if (nextStrikes >= 5) {
+    blockedUntil = now + PLANETARY_BAN_24H_MS;
+  } else if (severe || nextStrikes >= 3) {
+    blockedUntil = Math.max(blockedUntil, now + PLANETARY_BAN_30M_MS);
+  }
+  planetaryBlockedIps.set(ip, {
+    blockedUntil,
+    strikes: nextStrikes,
+    country,
+    lastReason: reason,
+    updatedAt: now,
+  });
+
+  // Détection d'attaque coordonnée mondiale (>= 3 pays distincts en 2 minutes)
+  const recentWindow = planetaryAttackEvents.filter((e) => now - e.ts <= PLANETARY_COORDINATED_WINDOW_MS);
+  const distinctCountries = new Set(recentWindow.map((e) => e.country).filter((c) => c && c !== 'GLOBAL'));
+  if ((distinctCountries.size >= 3 || recentWindow.length >= 12) && now - lastGlobalShieldAlertAt > 60_000) {
+    globalShieldUntil = Math.max(globalShieldUntil, now + PLANETARY_GLOBAL_SHIELD_MS);
+    lastGlobalShieldAlertAt = now;
+    const countryList = Array.from(distinctCountries).join(', ') || 'multi-IP';
+    addAdminLog(
+      'ALERTE MONDIALE : Attaque coordonnée multi-pays bloquée',
+      `Pays détectés : ${countryList} (${recentWindow.length} événements / 2 min)`,
+      'Bouclier Planétaire NAYO PRO',
+      ip
+    );
+    recordPatronSecurityAlert({
+      actorName: `Attaque coordonnée (${countryList})`,
+      actorRoleCode: 'THREAT',
+      attemptedAction: `Bouclier mondial activé 10 min suite à ${recentWindow.length} attaques (${reason})`,
+    });
+    emitBossRealtimeAlert({
+      type: 'COORDINATED_ATTACK',
+      severity: 'CRITICAL',
+      title: `Attaque coordonnée multi-pays (${countryList})`,
+      message: `${recentWindow.length} événements suspects détectés en 2 minutes. Bouclier mondial activé 10 min.`,
+      ip,
+      country: countryList,
+      device: formatDeviceLabel(req),
+    });
+  }
+}
+
+function hasDangerousObjectKeys(val: unknown, depth = 0): boolean {
+  if (!val || typeof val !== 'object' || depth > 5) return false;
+  if (Array.isArray(val)) {
+    for (let i = 0; i < Math.min(val.length, 50); i++) {
+      if (hasDangerousObjectKeys(val[i], depth + 1)) return true;
+    }
+    return false;
+  }
+  for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k.startsWith('$')) {
+      return true;
+    }
+    if (hasDangerousObjectKeys(v, depth + 1)) return true;
+  }
+  return false;
+}
+
+function hasDangerousUrlPayload(rawUrl: string): boolean {
+  if (!rawUrl) return false;
+  let decoded = rawUrl;
+  try {
+    decoded = decodeURIComponent(rawUrl);
+  } catch {
+    decoded = rawUrl;
+  }
+  return (
+    /<script[\s>]|javascript:|vbscript:|data:text\/html/i.test(decoded) ||
+    /\.\.\/|\.\.\\/.test(decoded) ||
+    /(\bunion\b\s+\bselect\b|\bdrop\b\s+\btable\b|'\s*or\s*'?\d+'?\s*=\s*'?\d+|;\s*delete\s+from\s+)/i.test(decoded)
+  );
+}
+
+function planetarySecurityMiddleware(req: Request, res: Response, next: NextFunction): void {
+  if (req.path.startsWith('/admin/media/upload') || req.path.startsWith('/media/upload')) {
+    next();
+    return;
+  }
+  // Boss mondial authentifié (dimbelejeremie50@gmail.com) : accès total depuis TOUS les pays
+  if (isRequestAuthenticatedBoss(req)) {
+    next();
+    return;
+  }
+  const now = Date.now();
+  prunePlanetarySecurity(now);
+  const ip = getClientIp(req);
+  const country = detectCountryHeaderSync(req);
+
+  const ban = planetaryBlockedIps.get(ip);
+  if (ban && ban.blockedUntil > now) {
+    const retrySec = Math.max(60, Math.ceil((ban.blockedUntil - now) / 1000));
+    res.setHeader('Retry-After', String(retrySec));
+    res.status(403).json({
+      error: 'Accès bloqué par le bouclier de sécurité mondial NAYO PRO.',
+      code: 'PLANETARY_IP_BLOCKED',
+      country,
+    });
+    return;
+  }
+
+  if (hasDangerousUrlPayload(req.originalUrl || req.url || '')) {
+    recordPlanetaryAttack(req, 'Charge malveillante URL (XSS/SQLi/Traversal)', true);
+    res.status(403).json({
+      error: 'Requête bloquée par le bouclier de sécurité mondial NAYO PRO.',
+      code: 'PLANETARY_ATTACK_BLOCKED',
+      country,
+    });
+    return;
+  }
+
+  if (req.body && typeof req.body === 'object' && hasDangerousObjectKeys(req.body)) {
+    recordPlanetaryAttack(req, 'Injection NoSQL ou prototype pollution détectée', true);
+    res.status(403).json({
+      error: 'Requête bloquée par le bouclier de sécurité mondial NAYO PRO.',
+      code: 'PLANETARY_INJECTION_BLOCKED',
+      country,
+    });
+    return;
+  }
+
+  next();
+}
+
 function apiRateLimiter(req: Request, res: Response, next: NextFunction): void {
   if (req.path.startsWith('/admin/media/upload')) {
     next();
@@ -1102,6 +1921,18 @@ function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunctio
   }
   const payload = verifySessionToken(token);
   if (!payload) {
+    if (req.path.startsWith('/admin') || req.originalUrl.startsWith('/api/admin')) {
+      recordPlanetaryAttack(req, 'Jeton Admin falsifié ou invalide', true);
+      emitBossRealtimeAlert({
+        type: 'ADMIN_URL_ATTACK',
+        severity: 'CRITICAL',
+        title: 'Tentative d’accès Admin avec jeton invalide',
+        message: `Requête ${req.method} ${req.originalUrl || req.path} rejetée.`,
+        ip: getClientIp(req),
+        country: detectCountryHeaderSync(req),
+        device: formatDeviceLabel(req),
+      });
+    }
     res.status(401).json({ error: 'Session expirée ou invalide. Veuillez vous reconnecter.' });
     return;
   }
@@ -1170,42 +2001,86 @@ function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunctio
   }
   user.lastActiveAt = new Date().toISOString();
   user.warned55At = null;
-  req.authUser = { id: user.id, role: user.role, jti: payload.jti };
+  req.authUser = {
+    id: user.id,
+    role: user.role,
+    email: user.email,
+    isBoss: user.role === 'ADMIN' && isBossEmail(user.email),
+    jti: payload.jti,
+  };
   next();
 }
 
 function requireRole(...roles: UserRole[]) {
   return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
+    const ip = getClientIp(req);
+    const wantsAdminOnly = roles.length === 1 && roles[0] === 'ADMIN';
+
     if (!req.authUser || !roles.includes(req.authUser.role)) {
-      res.status(403).json({ error: 'Accès refusé pour votre rôle.' });
+      if (wantsAdminOnly) {
+        recordPlanetaryAttack(req, `Tentative d'accès Admin par compte ${req.authUser?.role || 'GUEST'}`, true);
+        recordPatronSecurityAlert({
+          actorName: req.authUser?.email || req.authUser?.id || 'Visiteur non autorisé',
+          actorRoleCode: req.authUser?.role || 'GUEST',
+          attemptedAction: `Accès Admin refusé (${req.method} ${req.path}) depuis IP ${ip} (${detectCountryHeaderSync(req)})`,
+        });
+        const isMutating = req.method !== 'GET' && req.method !== 'HEAD';
+        emitBossRealtimeAlert({
+          type: isMutating ? 'UNAUTHORIZED_MODIFICATION' : 'ADMIN_URL_ATTACK',
+          severity: 'CRITICAL',
+          title: isMutating
+            ? 'Tentative de modification réservée au Boss'
+            : 'Tentative d’accès non autorisé à l’Admin',
+          message: `Compte ${req.authUser?.email || req.authUser?.role || 'inconnu'} a tenté ${req.method} ${req.originalUrl || req.path}.`,
+          ip,
+          country: detectCountryHeaderSync(req),
+          device: formatDeviceLabel(req),
+        });
+      }
+      res.status(403).json({
+        error: wantsAdminOnly
+          ? 'Accès strictement réservé au Boss NAYO PRO (dimbelejeremie50@gmail.com).'
+          : 'Accès refusé pour votre rôle.',
+      });
       return;
     }
     if (req.authUser.isClientPreview && (!roles.includes('CLIENT') || roles.includes('ADMIN'))) {
       res.status(403).json({ error: 'Action désactivée en mode Aperçu Client.' });
       return;
     }
-    if (roles.length === 1 && roles[0] === 'ADMIN') {
+    if (wantsAdminOnly) {
       if (req.authUser.isClientPreview) {
-        res.status(403).json({ error: 'Accès réservé uniquement au Fondateur NAYOpro.' });
+        res.status(403).json({ error: 'Accès strictement réservé au Boss NAYO PRO.' });
         return;
       }
       const db = getDb();
-      const ip = getClientIp(req);
-      const ipSec = db.adminIpSecurity?.[ip];
-      if (ipSec && ipSec.bannedUntil > Date.now()) {
-        res.status(403).json({ error: 'Accès bloqué pour cette adresse IP.' });
-        return;
-      }
-      const expectedFounderPhone = normalizeFounderPhone(getEffectiveFounderPhone(db));
       const adminUser = db.users.find(
-        (u) => u.id === req.authUser!.id && u.id === 'usr-admin-owner' && u.role === 'ADMIN' && !u.suspended
+        (u) => u.id === req.authUser!.id && u.role === 'ADMIN' && !u.suspended
       );
-      if (
-        !adminUser ||
-        !expectedFounderPhone ||
-        normalizeFounderPhone(adminUser.phone) !== expectedFounderPhone
-      ) {
-        res.status(403).json({ error: 'Accès réservé uniquement au Fondateur NAYOpro.' });
+      // ORDRE SUPRÊME : seul l'email canonique dimbelejeremie50@gmail.com est Boss MONDIAL.
+      // Jamais bloqué par un changement de numéro, pays ou adresse IP en voyage.
+      if (!adminUser || !isBossEmail(adminUser.email)) {
+        recordPlanetaryAttack(req, `Tentative d'usurpation Boss (${adminUser?.email || req.authUser.email || req.authUser.id})`, true);
+        recordPatronSecurityAlert({
+          actorName: adminUser?.email || req.authUser.email || req.authUser.id,
+          actorRoleCode: adminUser?.role || req.authUser.role,
+          attemptedAction: `Tentative d'usurpation Admin (${req.method} ${req.path}) depuis IP ${ip} (${detectCountryHeaderSync(req)})`,
+        });
+        const isMutating = req.method !== 'GET' && req.method !== 'HEAD';
+        emitBossRealtimeAlert({
+          type: isMutating ? 'UNAUTHORIZED_MODIFICATION' : 'ADMIN_URL_ATTACK',
+          severity: 'CRITICAL',
+          title: isMutating
+            ? 'Tentative de modification réservée au Boss'
+            : 'Tentative d’usurpation d’accès Boss',
+          message: `Compte ${adminUser?.email || req.authUser.email || req.authUser.id} a tenté ${req.method} ${req.originalUrl || req.path}.`,
+          ip,
+          country: detectCountryHeaderSync(req),
+          device: formatDeviceLabel(req),
+        });
+        res.status(403).json({
+          error: 'Accès strictement réservé au Boss NAYO PRO (dimbelejeremie50@gmail.com).',
+        });
         return;
       }
     }
@@ -1336,6 +2211,7 @@ export async function createApp(
     res.setHeader('Pragma', 'no-cache');
     next();
   });
+  app.use('/api', planetarySecurityMiddleware);
   app.use('/api', apiRateLimiter);
 
   function isPhoneBlocked(state: DatabaseState, normalizedPhone: string): boolean {
@@ -1792,6 +2668,227 @@ export async function createApp(
     });
   });
 
+  app.get('/api/admin/boss-verify', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    res.json({
+      ok: true,
+      isBoss: true,
+      email: BOSS_EMAIL,
+      scope: 'GLOBAL',
+      country: detectCountryHeaderSync(req),
+      ip: getClientIp(req),
+      verifiedAt: new Date().toISOString(),
+    });
+  });
+
+  app.get('/api/admin/planetary-security', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    const now = Date.now();
+    prunePlanetarySecurity(now);
+    const blockedIps = Array.from(planetaryBlockedIps.entries())
+      .filter(([, rec]) => rec.blockedUntil > now)
+      .map(([ip, rec]) => ({ ip, ...rec }))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    const recentAttacks = [...planetaryAttackEvents].reverse().slice(0, 100);
+    const countriesSeen = Array.from(new Set(planetaryAttackEvents.map((e) => e.country)));
+    res.json({
+      ok: true,
+      bossGlobalAccess: true,
+      bossCountry: detectCountryHeaderSync(req),
+      globalShieldActive: globalShieldUntil > now,
+      globalShieldUntil: globalShieldUntil > now ? globalShieldUntil : null,
+      blockedIpsCount: blockedIps.length,
+      blockedIps,
+      countriesSeen,
+      recentAttacks,
+    });
+  });
+
+  // =========================================================================
+  // SAUVEGARDES AUTOMATIQUES (DOSSIER SÉPARÉ, 30 DERNIERS JOURS) — BOSS ONLY
+  // =========================================================================
+  app.get('/api/admin/backups/list', requireAuth, requireRole('ADMIN'), (_req, res) => {
+    try {
+      const backups = listPlatformBackups();
+      res.json({
+        ok: true,
+        backupDirName: path.basename(BACKUPS_DIR),
+        scheduleLabel: 'Chaque jour à 03:00 (heure de Kinshasa)',
+        retentionMax: BACKUP_RETENTION_MAX,
+        backups,
+      });
+    } catch (err) {
+      console.error('backups/list error:', err);
+      res.status(500).json({ error: 'Impossible de lire les sauvegardes.' });
+    }
+  });
+
+  app.post('/api/admin/backups/create', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    try {
+      const created = createPlatformBackup('MANUAL_BOSS');
+      addAdminLog(
+        'Sauvegarde manuelle créée',
+        `${created.filename} (${Math.round(created.sizeBytes / 1024)} Ko)`,
+        'Boss NAYO PRO',
+        getClientIp(req)
+      );
+      saveDatabase();
+      res.json({ ok: true, ...created });
+    } catch (err) {
+      console.error('backups/create error:', err);
+      res.status(500).json({ error: 'Impossible de créer la sauvegarde.' });
+    }
+  });
+
+  app.get('/api/admin/backups/:filename/download', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    const filename = String(req.params.filename || '');
+    const safePath = resolveSafeBackupPath(filename);
+    if (!safePath) {
+      res.status(404).json({ error: 'Sauvegarde introuvable.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${path.basename(safePath)}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(safePath);
+  });
+
+  app.post('/api/admin/backups/:filename/restore', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    const filename = String(req.params.filename || '');
+    const safePath = resolveSafeBackupPath(filename);
+    if (!safePath) {
+      res.status(404).json({ error: 'Sauvegarde introuvable.' });
+      return;
+    }
+    try {
+      const raw = fs.readFileSync(safePath, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<DatabaseState> & { _backupMeta?: unknown };
+      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.users)) {
+        res.status(400).json({ error: 'Fichier de sauvegarde invalide.' });
+        return;
+      }
+      const preRestore = createPlatformBackup('PRE_RESTORE');
+      delete parsed._backupMeta;
+      restoreDatabaseFromBackup(parsed);
+      addAdminLog(
+        'Restauration de sauvegarde effectuée',
+        `Restauré depuis ${path.basename(safePath)} (sécurité préalable : ${preRestore.filename})`,
+        'Boss NAYO PRO',
+        getClientIp(req)
+      );
+      saveDatabase();
+      res.json({
+        ok: true,
+        restoredFrom: path.basename(safePath),
+        preRestoreBackup: preRestore.filename,
+      });
+    } catch (err) {
+      console.error('backups/restore error:', err);
+      res.status(500).json({ error: 'Erreur lors de la restauration de la sauvegarde.' });
+    }
+  });
+
+  // =========================================================================
+  // ALERTES TEMPS RÉEL BOSS + BLOCAGE IP 1 CLIC + QUESTION SECRÈTE 2FA
+  // =========================================================================
+  app.get('/api/admin/boss-alerts', requireAuth, requireRole('ADMIN'), (_req, res) => {
+    const db = getDb();
+    const now = Date.now();
+    prunePlanetarySecurity(now);
+    const blockedIps = Array.from(planetaryBlockedIps.entries())
+      .filter(([, rec]) => rec.blockedUntil > now)
+      .map(([ip, rec]) => ({
+        ip,
+        country: rec.country,
+        blockedUntil: rec.blockedUntil,
+        strikes: rec.strikes,
+        lastReason: rec.lastReason,
+      }))
+      .sort((a, b) => b.blockedUntil - a.blockedUntil);
+
+    const blockedSet = new Set(blockedIps.map((b) => b.ip));
+    const alerts = (db.bossRealtimeAlerts || []).map((a) => ({
+      ...a,
+      blocked: Boolean(
+        a.blocked ||
+          blockedSet.has(a.ip) ||
+          (db.adminIpSecurity?.[a.ip]?.bannedUntil && db.adminIpSecurity[a.ip].bannedUntil > now)
+      ),
+    }));
+
+    res.json({
+      ok: true,
+      recoveryQuestion: db.boss2faRecoveryQuestion || 'Quel est le nom de votre plateforme mondiale ?',
+      recoveryAnswerConfigured: Boolean(db.boss2faRecoveryAnswerHash),
+      channels: getBossDeliveryChannelsConfigured(),
+      alerts,
+      blockedIps,
+    });
+  });
+
+  app.post('/api/admin/boss-alerts/block-ip', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    const bossIp = getClientIp(req);
+    const targetIp = sanitizeText(req.body?.ip, 80);
+    const alertId = typeof req.body?.alertId === 'string' ? req.body.alertId : '';
+    if (!targetIp || targetIp === 'inconnue' || targetIp === 'GLOBAL') {
+      res.status(400).json({ error: 'Adresse IP invalide.' });
+      return;
+    }
+    if (targetIp === bossIp) {
+      res.status(400).json({ error: 'Protection active : impossible de bloquer votre propre adresse IP actuelle.' });
+      return;
+    }
+    const now = Date.now();
+    const blockedUntil = now + PLANETARY_BAN_24H_MS;
+    const db = getDb();
+    const matchedAlert = alertId ? (db.bossRealtimeAlerts || []).find((a) => a.id === alertId) : undefined;
+    const country = matchedAlert?.country || 'GLOBAL';
+
+    planetaryBlockedIps.set(targetIp, {
+      blockedUntil,
+      strikes: 10,
+      country,
+      lastReason: 'Bloqué manuellement par le Boss en 1 clic',
+      updatedAt: now,
+    });
+    if (!db.adminIpSecurity || typeof db.adminIpSecurity !== 'object') {
+      db.adminIpSecurity = {};
+    }
+    db.adminIpSecurity[targetIp] = {
+      failures: ADMIN_IP_BAN_5_FAILURES,
+      lockedUntil: blockedUntil,
+      bannedUntil: blockedUntil,
+      updatedAt: now,
+    };
+    if (Array.isArray(db.bossRealtimeAlerts)) {
+      for (const a of db.bossRealtimeAlerts) {
+        if (a.ip === targetIp || (alertId && a.id === alertId)) {
+          a.blocked = true;
+        }
+      }
+    }
+    addAdminLog('Blocage IP manuel Boss (1 clic)', `IP ${targetIp} (${country}) bloquée 24h`, 'Boss NAYO PRO', bossIp);
+    saveDatabase();
+    res.json({ ok: true, ip: targetIp, blockedUntil });
+  });
+
+  app.put('/api/admin/2fa-recovery', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    const question = sanitizeText(req.body?.question, 200);
+    const answerRaw = normalizeRecoveryAnswer(req.body?.answer);
+    if (question.length < 8) {
+      res.status(400).json({ error: 'La question secrète doit contenir au moins 8 caractères.' });
+      return;
+    }
+    if (answerRaw.length < 3) {
+      res.status(400).json({ error: 'La réponse secrète doit contenir au moins 3 caractères.' });
+      return;
+    }
+    const db = getDb();
+    db.boss2faRecoveryQuestion = question;
+    db.boss2faRecoveryAnswerHash = hashPassword(answerRaw);
+    addAdminLog('Question secrète de récupération 2FA mise à jour', 'Boss NAYO PRO', 'Boss NAYO PRO', getClientIp(req));
+    saveDatabase();
+    res.json({ ok: true, question });
+  });
+
   app.get('/api/admin/country-restrictions', requireAuth, requireRole('ADMIN'), (_req, res) => {
     const db = getDb();
     res.json({
@@ -1802,6 +2899,7 @@ export async function createApp(
 
   app.put('/api/admin/country-restrictions', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
     const db = getDb();
+    const ip = getClientIp(req);
     const body = (req.body || {}) as {
       countryCode?: unknown;
       status?: unknown;
@@ -1843,12 +2941,15 @@ export async function createApp(
       typeof body.countryCode === 'string'
         ? `${body.countryCode.trim().toUpperCase()} -> ${String(body.status).trim().toUpperCase()}`
         : `${Object.keys(db.countryRestrictions || {}).length} pays restreint(s)`,
-      adminRecord?.email || adminRecord?.name || 'Admin Boss'
+      adminRecord?.email || BOSS_EMAIL,
+      ip
     );
     saveDatabase();
 
     res.json({
       ok: true,
+      updatedBy: BOSS_EMAIL,
+      ip,
       ...buildCountryRestrictionPayload(db.countryRestrictions),
     });
   });
@@ -2661,6 +3762,13 @@ export async function createApp(
     const name = sanitizeText(req.body?.name, 100);
     const phone = sanitizeText(req.body?.phone, 40);
     const email = sanitizeText(req.body?.email, 160).toLowerCase();
+    if (email && isBossEmail(email)) {
+      recordPlanetaryAttack(req, 'Tentative usurpation email Boss à l’inscription', true);
+      res.status(403).json({
+        error: 'Cette adresse email est réservée au Boss fondateur NAYO PRO.',
+      });
+      return;
+    }
     const normalizedPhone = phone ? normalizeKinshasaPhone(phone) : '';
     const hasValidPhone = normalizedPhone.length >= 8;
     const hasValidEmail = Boolean(email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
@@ -2996,14 +4104,14 @@ export async function createApp(
     const db = getDb();
     let user = db.users.find(
       (u) =>
-        u.role !== 'ADMIN' &&
         !u.inactiveCleanedAt &&
         ((u.matricule && normalizeCodeLoginId(u.matricule) === identifierUpper) ||
           (u.jobMatricule && normalizeCodeLoginId(u.jobMatricule) === identifierUpper) ||
           (u.email && rawIdentifier.includes('@') && u.email.toLowerCase() === identifierLower) ||
-          (normalizedPhone.length >= 8 && u.phone && normalizeKinshasaPhone(u.phone) === normalizedPhone))
+          (normalizedPhone.length >= 8 && u.phone && isSamePhoneNumber(u.phone, rawIdentifier)))
     );
 
+    let firestoreCodeVerified = false;
     if (!user) {
       // Fallback sécurisé côté serveur : vérifier le compte existant directement dans Firestore `users`
       const fsUser = await lookupFirestoreUserForLogin(rawIdentifier);
@@ -3030,7 +4138,8 @@ export async function createApp(
           });
           return;
         }
-        const existingById = db.users.find((u) => u.id === fsUser.id && u.role !== 'ADMIN');
+        firestoreCodeVerified = true;
+        const existingById = db.users.find((u) => u.id === fsUser.id);
         if (existingById) {
           user = existingById;
         } else {
@@ -3066,7 +4175,9 @@ export async function createApp(
       }
     }
 
-    const validSecret = Boolean(user?.secretCodeHash && verifyPassword(secretCode, user.secretCodeHash));
+    const validSecret = Boolean(
+      firestoreCodeVerified || (user?.secretCodeHash && verifyPassword(secretCode, user.secretCodeHash))
+    );
     if (!user || !validSecret) {
       const prev = codeLoginFailures.get(lockKey);
       const count = (prev && prev.lockedUntil <= now ? prev.count : 0) + 1;
@@ -3096,6 +4207,18 @@ export async function createApp(
     user.lastActiveAt = new Date().toISOString();
     user.warned55At = null;
     saveDatabase();
+
+    // ORDRE SUPRÊME 2FA : TOUTE connexion du Boss (243..., +243..., WhatsApp, Email) exige le code 2FA à 6 chiffres.
+    // Les clients normaux ne passent PAS par le 2FA et entrent directement.
+    if (isBossAccountMatch(db, user, rawIdentifier)) {
+      const challengePayload = await createAndSendBoss2faChallenge(req, db, {
+        user,
+        loginFlow: 'code',
+        channelRaw: req.body?.channel,
+      });
+      res.json(challengePayload);
+      return;
+    }
 
     const provider = user.providerId ? db.providers.find((p) => p.id === user.providerId) || null : null;
     const token = signSessionToken(user.id, user.role, getUserSessionVersion(user));
@@ -3688,12 +4811,13 @@ export async function createApp(
     });
   });
 
-  app.post('/api/auth/login', (req, res) => {
+  app.post('/api/auth/login', async (req, res) => {
     const ip = getClientIp(req);
     const identifier = sanitizeText(req.body?.identifier || req.body?.email || req.body?.phone, 160);
     const normalizedPhone = normalizeKinshasaPhone(identifier);
+    const identifierLower = identifier.trim().toLowerCase();
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    const rateKey = `login:${ip}:${normalizedPhone}`;
+    const rateKey = `login:${ip}:${normalizedPhone || identifierLower || 'empty'}`;
     const limit = checkAuthRateLimit(rateKey);
     if (!limit.allowed) {
       res.setHeader('Retry-After', String(limit.retryAfterSec));
@@ -3704,10 +4828,12 @@ export async function createApp(
     }
 
     const db = getDb();
-    // Connexion standard : jamais pour le rôle ADMIN (réservé à la page Admin cachée)
-    const user = normalizedPhone
-      ? db.users.find((u) => u.role !== 'ADMIN' && normalizeKinshasaPhone(u.phone) === normalizedPhone)
-      : undefined;
+    // Reconnaissance unifiée : téléphone 243... / +243... OU email
+    const user = db.users.find(
+      (u) =>
+        (normalizedPhone.length >= 8 && u.phone && isSamePhoneNumber(u.phone, identifier)) ||
+        (identifier.includes('@') && u.email && u.email.toLowerCase() === identifierLower)
+    );
 
     if (!user) {
       recordAuthFailure(rateKey);
@@ -3728,6 +4854,18 @@ export async function createApp(
     }
 
     clearAuthFailures(rateKey);
+
+    // ORDRE SUPRÊME 2FA : TOUTE connexion Boss (Email / 243... / +243... / WhatsApp) exige le code 2FA à 6 chiffres.
+    if (isBossAccountMatch(db, user, identifier)) {
+      const challengePayload = await createAndSendBoss2faChallenge(req, db, {
+        user,
+        loginFlow: 'password',
+        channelRaw: req.body?.channel,
+      });
+      res.json(challengePayload);
+      return;
+    }
+
     const provider = user.providerId ? db.providers.find((p) => p.id === user.providerId) || null : null;
     const token = signSessionToken(user.id, user.role, getUserSessionVersion(user));
     res.json({ token, user: sanitizeUser(user), provider });
@@ -3827,9 +4965,13 @@ export async function createApp(
       saveDatabase();
       clearAuthFailures(rateKey);
 
-      const token = signSessionToken(admin.id, 'ADMIN', getUserSessionVersion(admin));
+      const challengePayload = await createAndSendBoss2faChallenge(req, db, {
+        user: admin,
+        loginFlow: 'claim',
+        channelRaw: req.body?.channel,
+      });
       await sleepMs(Math.max(0, ADMIN_LOGIN_MIN_DELAY_MS - (Date.now() - startedAt)));
-      res.status(201).json({ token, user: sanitizeUser(admin), provider: null });
+      res.status(201).json(challengePayload);
     } catch (err) {
       console.error('admin-claim error:', err);
       await sleepMs(Math.max(0, ADMIN_LOGIN_MIN_DELAY_MS - (Date.now() - startedAt)));
@@ -3867,6 +5009,54 @@ export async function createApp(
       }
 
       if (existingSec && existingSec.lockedUntil > now) {
+        const nextFailures = (existingSec.failures || ADMIN_LOCKOUT_30M_FAILURES) + 1;
+        const whenStr = new Date().toLocaleString('fr-FR');
+        if (!db.adminIpSecurity || typeof db.adminIpSecurity !== 'object') {
+          db.adminIpSecurity = {};
+        }
+        if (nextFailures >= ADMIN_IP_BAN_5_FAILURES) {
+          const bannedUntil = now + ADMIN_IP_BAN_24H_MS;
+          db.adminIpSecurity[ip] = {
+            failures: nextFailures,
+            lockedUntil: bannedUntil,
+            bannedUntil,
+            updatedAt: now,
+          };
+          const country = detectCountryHeaderSync(req);
+          const device = formatDeviceLabel(req);
+          addAdminLog('Alerte Sécurité : IP bannie 24h (5 échecs Admin)', `IP ${ip} (${country}, ${whenStr})`);
+          recordTraceability({
+            category: 'BLOCAGE',
+            actorName: 'Sécurité Admin NAYOpro',
+            actorMatricule: 'ADMIN-SEC',
+            summary: `5 tentatives Admin échouées depuis IP ${ip} (${country}) le ${whenStr} -> IP bloquée 24 heures.`,
+            refCode: 'ADMIN-BAN-24H',
+          });
+          emitBossRealtimeAlert({
+            type: 'BOSS_5_FAILED',
+            severity: 'CRITICAL',
+            title: '5 tentatives échouées sur le compte Boss',
+            message: `L'adresse IP ${ip} a été bloquée 24h après 5 mots de passe incorrects sur la connexion Boss.`,
+            ip,
+            country,
+            device,
+          });
+          saveDatabase();
+          await waitRemainingDelay();
+          res.setHeader('Retry-After', String(Math.ceil(ADMIN_IP_BAN_24H_MS / 1000)));
+          res.status(403).json({
+            error: 'Accès bloqué pendant 24 heures suite à 5 tentatives échouées.',
+            bannedUntil,
+            blockTier: '24h',
+          });
+          return;
+        }
+        db.adminIpSecurity[ip] = {
+          ...existingSec,
+          failures: nextFailures,
+          updatedAt: now,
+        };
+        saveDatabase();
         const retrySec = Math.max(60, Math.ceil((existingSec.lockedUntil - now) / 1000));
         await waitRemainingDelay();
         res.setHeader('Retry-After', String(retrySec));
@@ -3897,9 +5087,9 @@ export async function createApp(
         }
       }
 
-      // Vérifier strictement que le compte Fondateur dans la base correspond bien à ce WhatsApp
+      // Vérifier strictement que le compte Fondateur dans la base correspond bien à l'email Boss
       const adminUserInDb = db.users.find(
-        (u) => u.id === 'usr-admin-owner' && u.role === 'ADMIN' && !u.suspended
+        (u) => u.role === 'ADMIN' && !u.suspended && isBossEmail(u.email)
       );
       const dbFounderPhoneMatches = Boolean(
         adminUserInDb &&
@@ -3930,6 +5120,15 @@ export async function createApp(
             actorMatricule: 'ADMIN-SEC',
             summary: `5 tentatives Admin échouées depuis IP ${ip} le ${whenStr} -> IP bloquée 24 heures.`,
             refCode: 'ADMIN-BAN-24H',
+          });
+          emitBossRealtimeAlert({
+            type: 'BOSS_5_FAILED',
+            severity: 'CRITICAL',
+            title: '5 tentatives échouées sur le compte Boss',
+            message: `L'adresse IP ${ip} a été bloquée 24h après 5 mots de passe incorrects sur la connexion Boss.`,
+            ip,
+            country: detectCountryHeaderSync(req),
+            device: formatDeviceLabel(req),
           });
           saveDatabase();
           await waitRemainingDelay();
@@ -3981,22 +5180,223 @@ export async function createApp(
         return;
       }
 
-      // Succès strict : réinitialisation des compteurs d'échec et émission du jeton serveur ADMIN (24h)
+      // Mot de passe valide -> DOUBLE VÉRIFICATION (2FA) OBLIGATOIRE POUR LE BOSS UNIQUEMENT
       if (db.adminIpSecurity && db.adminIpSecurity[ip]) {
         delete db.adminIpSecurity[ip];
       }
       const admin = ensureAdminAccount();
-      const token = signSessionToken(admin.id, 'ADMIN', getUserSessionVersion(admin));
-      addAdminLog('Connexion Admin Fondateur sécurisée', admin.phone);
-      saveDatabase();
+      const challengePayload = await createAndSendBoss2faChallenge(req, db, {
+        user: admin,
+        loginFlow: 'admin',
+        channelRaw: req.body?.channel,
+      });
 
       await waitRemainingDelay();
-      res.json({ token, user: sanitizeUser(admin), provider: null });
+      res.json(challengePayload);
     } catch (err) {
       console.error('admin-login error:', err);
       await waitRemainingDelay();
       res.status(500).json({ error: 'Erreur lors de la vérification serveur.' });
     }
+  });
+
+  function finalizeBossLoginWithDeviceCheck(
+    req: Request,
+    res: Response,
+    methodLabel: string,
+    target?: { userId: string; targetRole: UserRole }
+  ): void {
+    const db = getDb();
+    const ip = getClientIp(req);
+    const country = detectCountryHeaderSync(req);
+    const device = formatDeviceLabel(req);
+    const uaHash = computeUaHash(req);
+    const nowIso = new Date().toISOString();
+
+    if (db.adminIpSecurity && db.adminIpSecurity[ip]) {
+      delete db.adminIpSecurity[ip];
+    }
+    if (!Array.isArray(db.bossKnownDevices)) {
+      db.bossKnownDevices = [];
+    }
+    const existingDevice = db.bossKnownDevices.find(
+      (d) => d.country === country && d.ip === ip && d.uaHash === uaHash
+    );
+    if (!existingDevice && db.bossKnownDevices.length > 0) {
+      emitBossRealtimeAlert({
+        type: 'BOSS_NEW_DEVICE',
+        severity: 'HIGH',
+        title: 'Connexion Boss depuis un nouvel appareil / pays / IP',
+        message: `Connexion réussie (${methodLabel}) depuis ${country} (${ip}, ${device}).`,
+        ip,
+        country,
+        device,
+      });
+    }
+    if (existingDevice) {
+      existingDevice.lastSeen = nowIso;
+    } else {
+      db.bossKnownDevices.unshift({
+        ip,
+        country,
+        uaHash,
+        deviceLabel: device,
+        firstSeen: nowIso,
+        lastSeen: nowIso,
+      });
+      if (db.bossKnownDevices.length > 50) {
+        db.bossKnownDevices = db.bossKnownDevices.slice(0, 50);
+      }
+    }
+
+    const targetUser =
+      (target && target.userId ? db.users.find((u) => u.id === target.userId) : null) ||
+      ensureAdminAccount();
+    const finalRole: UserRole = target?.targetRole || targetUser.role || 'ADMIN';
+    const token = signSessionToken(targetUser.id, finalRole, getUserSessionVersion(targetUser));
+    const provider =
+      finalRole !== 'ADMIN' && targetUser.providerId
+        ? db.providers.find((p) => p.id === targetUser.providerId) || null
+        : null;
+    addAdminLog(`Connexion Boss sécurisée (${methodLabel})`, `${country} · ${device}`, targetUser.name, ip);
+    saveDatabase();
+    res.json({ token, user: sanitizeUser(targetUser), provider });
+  }
+
+  app.post('/api/auth/admin-2fa/verify', async (req, res) => {
+    const challengeId = typeof req.body?.challengeId === 'string' ? req.body.challengeId.trim() : '';
+    const rawCode = String(req.body?.code || '').replace(/\D/g, '').trim();
+    if (!challengeId || rawCode.length !== 6) {
+      res.status(400).json({ error: 'Entrez le code à 6 chiffres reçu.' });
+      return;
+    }
+    pruneExpiredBoss2faChallenges();
+    const challenge = bossPending2faChallenges.get(challengeId);
+    if (!challenge) {
+      res.status(401).json({ error: 'Code expiré ou session de vérification invalide. Reconnectez-vous.' });
+      return;
+    }
+    if (Date.now() > challenge.expiresAt) {
+      bossPending2faChallenges.delete(challengeId);
+      res.status(401).json({ error: 'Ce code a expiré (5 minutes). Demandez un nouveau code.' });
+      return;
+    }
+    if (!verifyOtpCode(rawCode, challenge.salt, challenge.codeHash)) {
+      challenge.attempts += 1;
+      if (challenge.attempts >= BOSS_2FA_MAX_ATTEMPTS) {
+        bossPending2faChallenges.delete(challengeId);
+        emitBossRealtimeAlert({
+          type: 'BOSS_5_FAILED',
+          severity: 'CRITICAL',
+          title: '5 codes 2FA Boss incorrects',
+          message: `Défi 2FA annulé après 5 essais incorrects.`,
+          ip: getClientIp(req),
+          country: detectCountryHeaderSync(req),
+          device: formatDeviceLabel(req),
+        });
+        res.status(403).json({ error: 'Trop de codes incorrects. Reconnectez-vous depuis le début.' });
+        return;
+      }
+      res.status(401).json({
+        error: `Code 2FA incorrect (${BOSS_2FA_MAX_ATTEMPTS - challenge.attempts} essai(s) restant(s)).`,
+      });
+      return;
+    }
+    const target = { userId: challenge.userId, targetRole: challenge.targetRole };
+    bossPending2faChallenges.delete(challengeId);
+    finalizeBossLoginWithDeviceCheck(
+      req,
+      res,
+      `2FA ${challenge.loginFlow.toUpperCase()} / ${challenge.channel.toUpperCase()}`,
+      target
+    );
+  });
+
+  app.post('/api/auth/admin-2fa/resend', async (req, res) => {
+    const challengeId = typeof req.body?.challengeId === 'string' ? req.body.challengeId.trim() : '';
+    const requestedChannel = normalizeBoss2faChannel(req.body?.channel);
+    pruneExpiredBoss2faChallenges();
+    const challenge = bossPending2faChallenges.get(challengeId);
+    if (!challenge) {
+      res.status(401).json({ error: 'Session de vérification expirée. Reconnectez-vous.' });
+      return;
+    }
+    const db = getDb();
+    const newCode = generate6DigitOtp();
+    const newSalt = crypto.randomBytes(16).toString('hex');
+    challenge.codeHash = hashOtpCode(newCode, newSalt);
+    challenge.salt = newSalt;
+    challenge.expiresAt = Date.now() + BOSS_2FA_TTL_MS;
+    challenge.attempts = 0;
+
+    const dispatch = await dispatchBoss2faCode(requestedChannel, newCode, db);
+    challenge.channel = dispatch.actualChannel;
+    res.json({
+      ok: true,
+      channel: dispatch.actualChannel,
+      expiresInSec: Math.round(BOSS_2FA_TTL_MS / 1000),
+      deliveryStatus: dispatch.status,
+      ...(dispatch.notice ? { notice: dispatch.notice } : {}),
+    });
+  });
+
+  app.post('/api/auth/admin-2fa/recover', async (req, res) => {
+    const ip = getClientIp(req);
+    const now = Date.now();
+    const db = getDb();
+    const existingSec = pruneAndGetAdminIpSecurity(db, ip, now);
+    if (existingSec && existingSec.bannedUntil > now) {
+      res.status(403).json({ error: 'Accès bloqué pendant 24 heures suite à trop de tentatives.' });
+      return;
+    }
+    const emailInput = String(req.body?.email || '').trim().toLowerCase();
+    const answerInput = normalizeRecoveryAnswer(req.body?.answer);
+    if (!isBossEmail(emailInput)) {
+      emitBossRealtimeAlert({
+        type: 'RECOVERY_FAILED',
+        severity: 'HIGH',
+        title: 'Tentative de récupération 2FA avec mauvais email',
+        message: `Email saisi non autorisé : ${sanitizeText(emailInput, 80) || '(vide)'}.`,
+        ip,
+        country: detectCountryHeaderSync(req),
+        device: formatDeviceLabel(req),
+      });
+      res.status(403).json({ error: 'Seul l’email du Boss (dimbelejeremie50@gmail.com) peut récupérer l’accès 2FA.' });
+      return;
+    }
+    if (!db.boss2faRecoveryAnswerHash) {
+      res.status(400).json({
+        error: 'Aucune réponse secrète n’est encore enregistrée. Connectez-vous avec 2FA puis configurez-la dans Alertes Boss.',
+      });
+      return;
+    }
+    if (!answerInput || !verifyPassword(answerInput, db.boss2faRecoveryAnswerHash)) {
+      if (!db.adminIpSecurity || typeof db.adminIpSecurity !== 'object') {
+        db.adminIpSecurity = {};
+      }
+      const nextFailures = (existingSec?.failures || 0) + 1;
+      const bannedUntil = nextFailures >= ADMIN_IP_BAN_5_FAILURES ? now + ADMIN_IP_BAN_24H_MS : 0;
+      db.adminIpSecurity[ip] = {
+        failures: nextFailures,
+        lockedUntil: bannedUntil,
+        bannedUntil,
+        updatedAt: now,
+      };
+      emitBossRealtimeAlert({
+        type: 'RECOVERY_FAILED',
+        severity: bannedUntil ? 'CRITICAL' : 'HIGH',
+        title: 'Réponse secrète 2FA Boss incorrecte',
+        message: `Tentative de récupération échouée (${nextFailures}/5).`,
+        ip,
+        country: detectCountryHeaderSync(req),
+        device: formatDeviceLabel(req),
+      });
+      saveDatabase();
+      await sleepMs(1200);
+      res.status(401).json({ error: 'Réponse secrète incorrecte.' });
+      return;
+    }
+    finalizeBossLoginWithDeviceCheck(req, res, 'RÉCUPÉRATION QUESTION SECRÈTE');
   });
 
   app.post('/api/admin/change-password', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
@@ -14762,10 +16162,17 @@ export async function createApp(
 
   // COMMANDE + PAIEMENT EN LIGNE + STOCK AUTOMATIQUE + CODE UNIQUE + FACTURE OFFICIELLE
   app.post('/api/ciel-ouvert/orders', optionalAuth, (req: AuthenticatedRequest, res) => {
+    const ip = getClientIp(req);
+    const ordLimit = checkPublicActionRateLimit(`co-order:${ip}`, 10, 15 * 60 * 1000);
+    if (!ordLimit.allowed) {
+      res.setHeader('Retry-After', String(ordLimit.retryAfterSec));
+      res.status(429).json({ error: 'Trop de commandes soumises. Patientez quelques minutes.' });
+      return;
+    }
     const db = getDb();
     const tableId = sanitizeText(req.body?.tableId, 128);
     const productId = sanitizeText(req.body?.productId, 128);
-    const quantity = Math.max(1, Math.round(Number(req.body?.quantity) || 1));
+    const quantity = Math.max(1, Math.min(500, Math.round(Number(req.body?.quantity) || 1)));
     const table = (db.cielOuvertTables || []).find((t) => t.id === tableId && t.status === 'ACTIF');
     if (!table) {
       res.status(404).json({ error: 'Stand / Table vendeur introuvable.' });
@@ -14789,19 +16196,56 @@ export async function createApp(
       }
     }
 
+    const ALLOWED_OPERATORS = new Set([
+      'M-Pesa',
+      'Orange Money',
+      'Airtel Money',
+      'MTN MoMo',
+      'Wave',
+      'Carte',
+      'PayPal',
+      'Apple Pay',
+      'Mobile Money',
+    ]);
+    const rawOperator = sanitizeText(req.body?.operator, 40) || 'M-Pesa';
+    const operator = ALLOWED_OPERATORS.has(rawOperator) ? rawOperator : 'Mobile Money';
+    const submittedRef = sanitizeText(req.body?.transactionRef, 80);
+    const transactionRef = submittedRef || `CO-PAY-${Date.now().toString(36).toUpperCase()}`;
+
+    // Anti-faux paiement : une référence ne peut JAMAIS être réutilisée
+    const normRef = transactionRef.trim().toLowerCase();
+    if (
+      submittedRef &&
+      (db.cielOuvertOrders || []).some((o) => (o.transactionRef || '').trim().toLowerCase() === normRef)
+    ) {
+      recordPlanetaryAttack(req, `Réutilisation référence paiement Ciel Ouvert (${submittedRef})`, false);
+      res.status(409).json({
+        error: 'Cette référence de paiement a déjà été utilisée. Paiement refusé.',
+      });
+      return;
+    }
+
     const authUser = req.authUser ? db.users.find((u) => u.id === req.authUser!.id) : undefined;
     const buyerName = sanitizeText(req.body?.buyerName, 120) || authUser?.name || 'Client NAYOpro';
     const buyerPhone = sanitizeText(req.body?.buyerPhone, 40) || authUser?.phone || '+243000000000';
-    const operator = sanitizeText(req.body?.operator, 40) || 'M-Pesa';
-    const transactionRef =
-      sanitizeText(req.body?.transactionRef, 80) || `CO-PAY-${Date.now().toString(36).toUpperCase()}`;
+
+    const totalAmountCdf = product.priceCdf * quantity;
+    // Vérification paiement côté serveur : confirmé uniquement si référence reçue officiellement
+    const matchedReceipt = submittedRef
+      ? (db.payments || []).find(
+          (r) =>
+            r.status === 'Validé' &&
+            String(r.transactionRef || '').trim().toLowerCase() === normRef &&
+            Number(r.paidAmountCdf || r.amountCdf || 0) >= totalAmountCdf
+        )
+      : undefined;
+    const verifiedPaymentStatus: 'PAYÉ' | 'EN ATTENTE' = matchedReceipt ? 'PAYÉ' : 'EN ATTENTE';
 
     product.soldQuantity = (product.soldQuantity || 0) + quantity;
     product.updatedAt = new Date().toISOString();
     const remainingAfterOrder =
       product.stockQuantity === null ? null : Math.max(0, product.stockQuantity - product.soldQuantity);
 
-    const totalAmountCdf = product.priceCdf * quantity;
     const nowIso = new Date().toISOString();
     const orderNumber = generateNextMatricule('COCMD', db);
     const invoiceNumber = generateNextMatricule('COFAC', db);
@@ -14820,7 +16264,7 @@ export async function createApp(
       providerMatricule: table.sellerMatricule,
       providerPhone: table.sellerPhone,
       service: `[Ciel Ouvert ${table.tableNumber}] ${product.name}`,
-      description: `Achat Marché Ciel Ouvert · ${product.name} × ${quantity} · Code retrait ${pickupCode}`,
+      description: `Achat Marché Ciel Ouvert · ${product.name} × ${quantity} · Code retrait ${pickupCode} · Statut paiement: ${verifiedPaymentStatus}`,
       quantity,
       unitPriceCdf: product.priceCdf,
       amountCdf: totalAmountCdf,
@@ -14854,7 +16298,7 @@ export async function createApp(
       buyerPhone,
       operator,
       transactionRef,
-      paymentStatus: 'PAYÉ',
+      paymentStatus: verifiedPaymentStatus,
       pickupCode,
       codeStatus: 'VALIDE',
       invoiceId: invoice.id,
@@ -15052,6 +16496,7 @@ async function startServer(): Promise<void> {
   httpServer.on('request', app);
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`NAYOpro serveur actif sur http://0.0.0.0:${PORT}`);
+    startDailyBackupScheduler();
   });
 }
 

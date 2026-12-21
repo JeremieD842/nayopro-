@@ -338,8 +338,15 @@ export async function registerUserWithWhatsappThenFirestore(
     });
   } catch {
     try {
-      serverAuth = await api.codeLogin(cleanPhone || cleanEmail || localMatricule, cleanSecretCode);
-    } catch {
+      const fallback = await api.codeLogin(cleanPhone || cleanEmail || localMatricule, cleanSecretCode);
+      if (fallback.requires2FA) {
+        throw new Error('Double vérification 2FA requise pour le compte Boss.');
+      }
+      serverAuth = fallback.token && fallback.user ? (fallback as AuthResponse) : null;
+    } catch (fallbackErr) {
+      if (fallbackErr instanceof Error && fallbackErr.message.includes('2FA')) {
+        throw fallbackErr;
+      }
       serverAuth = null;
     }
   }
@@ -456,25 +463,42 @@ export async function registerUserWithWhatsappThenFirestore(
   };
 }
 
+export type CodeLoginResult = Partial<AuthResponse> & {
+  requires2FA?: boolean;
+  challengeId?: string;
+  channel?: 'email' | 'whatsapp' | 'sms';
+  expiresInSec?: number;
+  deliveryStatus?: string;
+  emailMasked?: string;
+  phoneMasked?: string;
+  notice?: string;
+};
+
 export async function loginUserWithWhatsappAndSecretCode(
   identifier: string,
-  secretCode: string
-): Promise<AuthResponse> {
+  secretCode: string,
+  channel: 'email' | 'whatsapp' | 'sms' = 'email'
+): Promise<CodeLoginResult> {
   const cleanId = identifier.trim();
   const cleanCode = secretCode.trim();
 
   if (!cleanId) {
-    throw new Error('Veuillez saisir votre numéro WhatsApp, e-mail ou Matricule NAYOPRO.');
+    throw new Error('Veuillez saisir votre numéro WhatsApp (243... ou +243...), e-mail ou Matricule NAYOPRO.');
   }
   if (!/^\d{4}$/.test(cleanCode)) {
     throw new Error('Le Code Secret doit contenir exactement 4 chiffres.');
   }
 
-  // Toujours passer en priorité par le serveur NAYOpro (vérifie db.users ET Firestore `users`)
-  // pour obtenir un vrai jeton HMAC signé compatible avec l'upload photo Cloudinary et les routes protégées.
+  // Toujours passer par le serveur NAYOpro (vérifie db.users ET Firestore `users`).
+  // Si c'est le Boss, le serveur exige OBLIGATOIREMENT le code 2FA à 6 chiffres avant d'émettre le jeton.
   try {
-    const apiRes = await api.codeLogin(cleanId, cleanCode);
-    setAuthToken(apiRes.token);
+    const apiRes = await api.codeLogin(cleanId, cleanCode, channel);
+    if (apiRes.requires2FA && apiRes.challengeId) {
+      return apiRes;
+    }
+    if (apiRes.token) {
+      setAuthToken(apiRes.token);
+    }
     return apiRes;
   } catch (serverErr) {
     const msg = serverErr instanceof Error ? serverErr.message : '';

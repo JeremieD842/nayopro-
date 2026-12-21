@@ -582,7 +582,9 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
         const rawMessage = err instanceof Error ? err.message : String(err);
         const isTech = /^\s*\{/.test(rawMessage) || /insufficient permissions|permission-denied|auth\//i.test(rawMessage);
         const cleanMessage = isTech
-          ? "Action impossible, vérifiez votre connexion ou contactez l'Admin."
+          ? isAdmin
+            ? 'Session Firebase à rafraîchir ou connexion instable. Reconnectez-vous en Boss si besoin.'
+            : "Action impossible, vérifiez votre connexion ou contactez l'Admin."
           : rawMessage.replace(/^\[[^\]]+\]\s*/, '').trim() || 'Suppression impossible.';
         setDeleteError({
           message: cleanMessage,

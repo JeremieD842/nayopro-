@@ -1,9 +1,16 @@
 {
   "adminCredentialHash": "a6ba78adbde1ea7c2c3c79667f86576b:89e9bf7301f7cd3ba73bf725784d02fe9cd5e33970b1485a3c81a44f7641f65a74ebf718a0e7a5dddcf6635d7afc1bbd2fbf8f39716983ddbb5ed0dc0d923db1",
-  "adminPinHash": "230753da23ba09e05f0828f124c8dc52:febb4b4bb52c98760d7623db93ee082eebd9bc9d9c7b91be299eb6ca5949aa88942cc2115103c5cbee31653c6b675577c829cf08ecb81ee6e40ed50155f020d5",
+  "adminPinHash": "eee2b79a439b7d0c7caad508b527fafc:969470dbe3b095e25e066a56c463769b56c6be537fecb23705270d0daf9ff6eaa0a4e95005a3112b8a8a85051b16e5894fb332474f3d67634cf69404e348915e",
   "adminEmailOverride": null,
   "adminPhoneOverride": null,
-  "adminIpSecurity": {},
+  "adminIpSecurity": {
+    "203.0.113.55": {
+      "failures": 5,
+      "lockedUntil": 1797947656165,
+      "bannedUntil": 1797947656165,
+      "updatedAt": 1797861256165
+    }
+  },
   "blockedPhones": [],
   "blockedAttempts": [],
   "paymentNumbers": [
@@ -46,7 +53,7 @@
     "DEV": 0,
     "FAC": 1,
     "SOS": 0,
-    "TRC": 5,
+    "TRC": 7,
     "DEM": 0,
     "CMD": 0,
     "LOC": 0,
@@ -119,7 +126,7 @@
       "role": "ADMIN",
       "name": "Jérémie D.",
       "email": "dimbelejeremie50@gmail.com",
-      "phone": "+243 821 338 794",
+      "phone": "+243821338794",
       "province": "Kinshasa",
       "commune": "Gombe",
       "suspended": false,
@@ -2177,6 +2184,43 @@
   ],
   "adminLogs": [
     {
+      "id": "log-1797861256166-2fca",
+      "adminName": "Bouclier Temps Réel Boss",
+      "action": "ALERTE BOSS (BOSS_5_FAILED) : 5 tentatives échouées sur le compte Boss",
+      "targetLabel": "L'adresse IP 203.0.113.55 a été bloquée 24h après 5 mots de passe incorrects sur la connexion Boss. · Pays: RU · IP: 203.0.113.55 · Appareil: Appareil / curl",
+      "ip": "203.0.113.55",
+      "createdAt": "2026-12-21T13:54:16.166Z"
+    },
+    {
+      "id": "log-1797861256165-9c69",
+      "adminName": "Jérémie D. (Boss)",
+      "action": "Alerte Sécurité : IP bannie 24h (5 échecs Admin)",
+      "targetLabel": "IP 203.0.113.55 (RU, 21/12/2026 13:54:16)",
+      "createdAt": "2026-12-21T13:54:16.165Z"
+    },
+    {
+      "id": "log-1797861243535-3d8b",
+      "adminName": "Jérémie D. (Boss)",
+      "action": "Alerte Sécurité : 3 échecs connexion Admin",
+      "targetLabel": "IP 203.0.113.55 — bloqué 30 min (21/12/2026 13:54:03)",
+      "createdAt": "2026-12-21T13:54:03.535Z"
+    },
+    {
+      "id": "log-sec-1797860846766",
+      "action": "ALERTE SÉCURITÉ BOSS",
+      "targetLabel": "Attaque coordonnée (RU, CN, BR) (THREAT) : Bouclier mondial activé 10 min suite à 3 attaques (Tentative usurpation email Boss à l’inscription)",
+      "adminName": "Bouclier NAYOPRO",
+      "createdAt": "2026-12-21T13:47:26.766Z"
+    },
+    {
+      "id": "log-1797860846765-5eab",
+      "adminName": "Bouclier Planétaire NAYO PRO",
+      "action": "ALERTE MONDIALE : Attaque coordonnée multi-pays bloquée",
+      "targetLabel": "Pays détectés : RU, CN, BR (3 événements / 2 min)",
+      "ip": "192.0.2.89",
+      "createdAt": "2026-12-21T13:47:26.765Z"
+    },
+    {
       "id": "log-1797110090355-47ee",
       "adminName": "Jérémie D. (Admin)",
       "action": "Connexion Admin Fondateur sécurisée",
@@ -2531,6 +2575,26 @@
   ],
   "urgentBroadcasts": [],
   "traceabilityJournal": [
+    {
+      "id": "trc-1797861256165-5d40",
+      "traceNumber": "NAYO-TRC-0007",
+      "createdAt": "2026-12-21T13:54:16.165Z",
+      "category": "BLOCAGE",
+      "actorName": "Sécurité Admin NAYOpro",
+      "actorMatricule": "ADMIN-SEC",
+      "summary": "5 tentatives Admin échouées depuis IP 203.0.113.55 (RU) le 21/12/2026 13:54:16 -> IP bloquée 24 heures.",
+      "refCode": "ADMIN-BAN-24H"
+    },
+    {
+      "id": "trc-1797861243535-b274",
+      "traceNumber": "NAYO-TRC-0006",
+      "createdAt": "2026-12-21T13:54:03.535Z",
+      "category": "BLOCAGE",
+      "actorName": "Sécurité Admin NAYOpro",
+      "actorMatricule": "ADMIN-SEC",
+      "summary": "3 tentatives Admin échouées depuis IP 203.0.113.55 le 21/12/2026 13:54:03 -> accès bloqué 30 minutes.",
+      "refCode": "ADMIN-LOCK-30M"
+    },
     {
       "id": "trc-1797773949432-aaa8",
       "traceNumber": "NAYO-TRC-0005",
@@ -2920,7 +2984,17 @@
     "delegueCanVerifyCityIds": false,
     "updatedAt": "2026-12-19T10:57:33.484Z"
   },
-  "patronSecurityAlerts": [],
+  "patronSecurityAlerts": [
+    {
+      "id": "sec-al-1797860846766-c697",
+      "actorName": "Attaque coordonnée (RU, CN, BR)",
+      "actorRoleCode": "THREAT",
+      "attemptedAction": "Bouclier mondial activé 10 min suite à 3 attaques (Tentative usurpation email Boss à l’inscription)",
+      "severity": "CRITIQUE",
+      "createdAt": "2026-12-21T13:47:26.766Z",
+      "acknowledged": false
+    }
+  ],
   "cielOuvertSchedule": {
     "enabled": true,
     "mode": "PROGRAMME",
@@ -3043,5 +3117,27 @@
   ],
   "cielOuvertOrders": [],
   "countryRestrictions": {},
+  "boss2faRecoveryQuestion": "Quel est le nom de votre plateforme mondiale ?",
+  "boss2faRecoveryAnswerHash": null,
+  "bossKnownDevices": [],
+  "bossRealtimeAlerts": [
+    {
+      "id": "bal-1797861256166-0e13d5",
+      "type": "BOSS_5_FAILED",
+      "severity": "CRITICAL",
+      "title": "5 tentatives échouées sur le compte Boss",
+      "message": "L'adresse IP 203.0.113.55 a été bloquée 24h après 5 mots de passe incorrects sur la connexion Boss.",
+      "country": "RU",
+      "ip": "203.0.113.55",
+      "device": "Appareil / curl",
+      "blocked": false,
+      "channels": {
+        "email": "sent",
+        "whatsapp": "not_configured",
+        "sms": "not_configured"
+      },
+      "createdAt": "2026-12-21T13:54:16.165Z"
+    }
+  ],
   "revokedAdminJtis": []
 }

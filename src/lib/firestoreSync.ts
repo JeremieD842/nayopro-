@@ -76,6 +76,7 @@ import {
   firestoreDb,
   handleFirestoreError,
   isFirebaseAdminSignedIn,
+  isFounderAdminEmail,
   OperationType,
   subscribeFirebaseAdminAuth,
   waitForFirebaseAuthReady,
@@ -5889,7 +5890,7 @@ export async function syncTestAccountInFirestoreOnline(params: {
       existingRole === 'ADMIN' ||
       existingRole === 'SUPER-ADMIN' ||
       existingRole === 'FONDATEUR' ||
-      existingEmail === 'dimbelejeremie50@gmail.com'
+      isFounderAdminEmail(existingEmail)
     ) {
       return { synced: false, error: 'Compte Moteur Fondateur protégé.' };
     }

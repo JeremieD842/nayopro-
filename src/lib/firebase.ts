@@ -22,9 +22,17 @@ import {
 } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
+import {
+  BOSS_EMAIL,
+  BOSS_ROLES,
+  BOSS_UID,
+  isBossEmail,
+  isBossUser,
+} from '../../shared/boss.ts';
 
-export const ADMIN_FOUNDER_EMAIL = 'dimbelejeremie50@gmail.com';
-export const ADMIN_FOUNDER_UID = 'CBa2erbfivNE3Sdji5Zgc9ruerT2';
+export const ADMIN_FOUNDER_EMAIL = BOSS_EMAIL;
+export const ADMIN_FOUNDER_UID = BOSS_UID;
+export { BOSS_EMAIL, BOSS_UID, isBossEmail, isBossUser };
 
 export const firebaseApp = initializeApp(firebaseConfig);
 const configuredDatabaseId = (firebaseConfig.firestoreDatabaseId || '').trim();
@@ -154,6 +162,11 @@ export function handleFirestoreError(
   } else {
     console.error('Firestore Error:', JSON.stringify(errInfo));
   }
+  if (isFirebaseAdminSignedIn()) {
+    throw new Error(
+      "Synchronisation Firebase momentanément indisponible. Vos droits Boss sont actifs sur le serveur — réessayez ou reconnectez Google si nécessaire."
+    );
+  }
   throw new Error("Action impossible, vérifiez votre connexion ou contactez l'Admin.");
 }
 
@@ -194,20 +207,14 @@ export async function testConnection(options: { forceRefresh?: boolean } = {}): 
 }
 
 export function isFounderAdminEmail(email?: string | null): boolean {
-  return (email || '').trim().toLowerCase() === ADMIN_FOUNDER_EMAIL;
+  return isBossEmail(email);
 }
 
 export function isFirebaseAdminSignedIn(user: User | null = firebaseAuth.currentUser): boolean {
-  return Boolean(
-    user &&
-    (
-      user.uid === ADMIN_FOUNDER_UID ||
-      isFounderAdminEmail(user.email)
-    )
-  );
+  return isBossUser(user ? { email: user.email, uid: user.uid } : null);
 }
 
-export const FOUNDER_ADMIN_ROLES = ['admin', 'super-admin', 'fondateur'] as const;
+export const FOUNDER_ADMIN_ROLES = BOSS_ROLES;
 
 export interface AdminAuthStatusReport {
   connected: boolean;

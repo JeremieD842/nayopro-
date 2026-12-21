@@ -339,7 +339,9 @@ type AdminMenu =
   | 'cms-public'
   | 'private-vault'
   | 'hierarchy-staff'
-  | 'identity-checks';
+  | 'identity-checks'
+  | 'backups'
+  | 'boss-alerts';
 
 type MemberTab = 'TOUS' | 'CLIENTS' | 'EXPERTS' | 'VENDEURS' | 'FOURNISSEURS' | 'POSTULANTS' | 'ENTREPRISES';
 type MemberDateFilter = 'ALL' | 'TODAY' | 'YESTERDAY' | 'WEEK';
@@ -418,6 +420,8 @@ const ADMIN_I18N: Record<
       countries: '20. Gestion des Pays',
       'hierarchy-staff': '21. Hiérarchie & Employés',
       'identity-checks': '22. VÉRIFICATION IDENTITÉ',
+      'boss-alerts': 'ALERTES BOSS',
+      backups: 'SAUVEGARDES',
     },
     dateFilters: { TODAY: "AUJOURD'HUI", YESTERDAY: 'HIER', WEEK: 'CETTE SEMAINE', ALL: 'TOUT' },
     subTabs: {
@@ -460,6 +464,8 @@ const ADMIN_I18N: Record<
       countries: '20. Bokambi Bikolo',
       'hierarchy-staff': '21. Basali & Bokambi',
       'identity-checks': '22. Botali Identité',
+      'boss-alerts': 'ALERTES BOSS',
+      backups: 'SAUVEGARDES',
     },
     dateFilters: { TODAY: 'LELO', YESTERDAY: 'LOBI', WEEK: 'POSO OYO', ALL: 'NYONSO' },
     subTabs: {
@@ -502,6 +508,8 @@ const ADMIN_I18N: Record<
       countries: '20. Usimamizi wa Nchi',
       'hierarchy-staff': '21. Wafanyakazi & Vyeo',
       'identity-checks': '22. UTHIBITISHO WA KITAMBULISHO',
+      'boss-alerts': 'TAHADHARI BOSS',
+      backups: 'NAKALA ZA AKIBA',
     },
     dateFilters: { TODAY: 'LEO', YESTERDAY: 'JANA', WEEK: 'WIKI HII', ALL: 'ZOTE' },
     subTabs: {
@@ -544,6 +552,8 @@ const ADMIN_I18N: Record<
       countries: '20. Country Management',
       'hierarchy-staff': '21. Hierarchy & Staff',
       'identity-checks': '22. IDENTITY VERIFICATION',
+      'boss-alerts': 'BOSS ALERTS',
+      backups: 'BACKUPS',
     },
     dateFilters: { TODAY: 'TODAY', YESTERDAY: 'YESTERDAY', WEEK: 'THIS WEEK', ALL: 'ALL' },
     subTabs: {
@@ -586,6 +596,8 @@ const ADMIN_I18N: Record<
       countries: '20. Gestão de Países',
       'hierarchy-staff': '21. Hierarquia & Equipa',
       'identity-checks': '22. VERIFICAÇÃO IDENTIDADE',
+      'boss-alerts': 'ALERTAS BOSS',
+      backups: 'CÓPIAS DE SEGURANÇA',
     },
     dateFilters: { TODAY: 'HOJE', YESTERDAY: 'ONTEM', WEEK: 'ESTA SEMANA', ALL: 'TUDO' },
     subTabs: {
@@ -628,6 +640,8 @@ const ADMIN_I18N: Record<
       countries: '20. Gestión de Países',
       'hierarchy-staff': '21. Jerarquía & Personal',
       'identity-checks': '22. VERIFICACIÓN IDENTIDAD',
+      'boss-alerts': 'ALERTAS BOSS',
+      backups: 'COPIAS DE SEGURIDAD',
     },
     dateFilters: { TODAY: 'HOY', YESTERDAY: 'AYER', WEEK: 'ESTA SEMANA', ALL: 'TODO' },
     subTabs: {
@@ -1300,6 +1314,175 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [countryFilterStatus, setCountryFilterStatus] = useState<'ALL' | CountryRestrictionStatus>('ALL');
   const [savingBlockedCountries, setSavingBlockedCountries] = useState(false);
   const [updatingCountryCode, setUpdatingCountryCode] = useState<string | null>(null);
+
+  // 3 sécurités supplémentaires : Sauvegardes 30j + Alertes temps réel Boss + Question secrète 2FA
+  const [backupMeta, setBackupMeta] = useState<{
+    backupDirName: string;
+    scheduleLabel: string;
+    retentionMax: number;
+    backups: Array<{
+      filename: string;
+      createdAt: string;
+      sizeBytes: number;
+      reason: string;
+      counts: {
+        users: number;
+        providers: number;
+        orders: number;
+        cielOuvertOrders: number;
+        blockedCountries: number;
+      };
+    }>;
+  } | null>(null);
+  const [loadingBackups, setLoadingBackups] = useState(false);
+  const [creatingBackup, setCreatingBackup] = useState(false);
+  const [confirmRestoreFilename, setConfirmRestoreFilename] = useState<string | null>(null);
+  const [restoringFilename, setRestoringFilename] = useState<string | null>(null);
+  const [backupFeedback, setBackupFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
+  const [bossAlertsData, setBossAlertsData] = useState<{
+    recoveryQuestion: string;
+    recoveryAnswerConfigured: boolean;
+    channels: { email: boolean; whatsapp: boolean; sms: boolean };
+    alerts: Array<{
+      id: string;
+      type: string;
+      severity: 'HIGH' | 'CRITICAL' | 'INFO';
+      title: string;
+      message: string;
+      country: string;
+      ip: string;
+      device: string;
+      blocked: boolean;
+      channels: { email: string; whatsapp: string; sms: string };
+      createdAt: string;
+    }>;
+    blockedIps: Array<{ ip: string; country: string; blockedUntil: number; strikes: number; lastReason: string }>;
+  } | null>(null);
+  const [loadingBossAlerts, setLoadingBossAlerts] = useState(false);
+  const [blockingAlertIp, setBlockingAlertIp] = useState<string | null>(null);
+  const [bossAlertFeedback, setBossAlertFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [recoveryQuestionDraft, setRecoveryQuestionDraft] = useState('Quel est le nom de votre plateforme mondiale ?');
+  const [recoveryAnswerDraft, setRecoveryAnswerDraft] = useState('');
+  const [savingRecovery2fa, setSavingRecovery2fa] = useState(false);
+
+  const refreshBackupsList = async () => {
+    setLoadingBackups(true);
+    try {
+      const res = await api.adminListBackups();
+      setBackupMeta({
+        backupDirName: res.backupDirName,
+        scheduleLabel: res.scheduleLabel,
+        retentionMax: res.retentionMax,
+        backups: res.backups || [],
+      });
+    } catch (err) {
+      setBackupFeedback({ kind: 'err', text: (err as Error).message || 'Erreur chargement sauvegardes.' });
+    } finally {
+      setLoadingBackups(false);
+    }
+  };
+
+  const refreshBossAlerts = async () => {
+    setLoadingBossAlerts(true);
+    try {
+      const res = await api.adminGetBossAlerts();
+      setBossAlertsData({
+        recoveryQuestion: res.recoveryQuestion,
+        recoveryAnswerConfigured: res.recoveryAnswerConfigured,
+        channels: res.channels,
+        alerts: res.alerts || [],
+        blockedIps: res.blockedIps || [],
+      });
+      if (res.recoveryQuestion) {
+        setRecoveryQuestionDraft(res.recoveryQuestion);
+      }
+    } catch (err) {
+      setBossAlertFeedback({ kind: 'err', text: (err as Error).message || 'Erreur chargement alertes Boss.' });
+    } finally {
+      setLoadingBossAlerts(false);
+    }
+  };
+
+  useEffect(() => {
+    if (menu === 'backups') {
+      void refreshBackupsList();
+    } else if (menu === 'boss-alerts') {
+      void refreshBossAlerts();
+    }
+  }, [menu]);
+
+  const handleCreateManualBackup = async () => {
+    setCreatingBackup(true);
+    setBackupFeedback(null);
+    try {
+      const res = await api.adminCreateVaultBackup();
+      setBackupFeedback({ kind: 'ok', text: `Sauvegarde créée : ${res.filename}` });
+      await refreshBackupsList();
+    } catch (err) {
+      setBackupFeedback({ kind: 'err', text: (err as Error).message || 'Impossible de créer la sauvegarde.' });
+    } finally {
+      setCreatingBackup(false);
+    }
+  };
+
+  const handleDownloadBackupFile = async (filename: string) => {
+    setBackupFeedback(null);
+    try {
+      await api.adminDownloadBackup(filename);
+      setBackupFeedback({ kind: 'ok', text: `Téléchargement lancé : ${filename}` });
+    } catch (err) {
+      setBackupFeedback({ kind: 'err', text: (err as Error).message || 'Téléchargement impossible.' });
+    }
+  };
+
+  const handleConfirmRestoreBackup = async (filename: string) => {
+    setRestoringFilename(filename);
+    setBackupFeedback(null);
+    try {
+      const res = await api.adminRestoreVaultBackup(filename);
+      setConfirmRestoreFilename(null);
+      setBackupFeedback({
+        kind: 'ok',
+        text: `Restauration réussie depuis ${res.restoredFrom}. Copie de sécurité préalable : ${res.preRestoreBackup}.`,
+      });
+      await refreshBackupsList();
+    } catch (err) {
+      setBackupFeedback({ kind: 'err', text: (err as Error).message || 'Erreur lors de la restauration.' });
+    } finally {
+      setRestoringFilename(null);
+    }
+  };
+
+  const handleBlockIpFromBossAlert = async (ip: string, alertId?: string) => {
+    setBlockingAlertIp(ip);
+    setBossAlertFeedback(null);
+    try {
+      await api.adminBlockIpFromAlert(ip, alertId);
+      setBossAlertFeedback({ kind: 'ok', text: `IP ${ip} bloquée immédiatement pour 24 heures.` });
+      await refreshBossAlerts();
+    } catch (err) {
+      setBossAlertFeedback({ kind: 'err', text: (err as Error).message || 'Impossible de bloquer cette IP.' });
+    } finally {
+      setBlockingAlertIp(null);
+    }
+  };
+
+  const handleSave2faRecovery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingRecovery2fa(true);
+    setBossAlertFeedback(null);
+    try {
+      const res = await api.adminUpdate2faRecovery(recoveryQuestionDraft.trim(), recoveryAnswerDraft.trim());
+      setRecoveryAnswerDraft('');
+      setBossAlertFeedback({ kind: 'ok', text: `Question secrète enregistrée : "${res.question}"` });
+      await refreshBossAlerts();
+    } catch (err) {
+      setBossAlertFeedback({ kind: 'err', text: (err as Error).message || 'Erreur enregistrement question secrète.' });
+    } finally {
+      setSavingRecovery2fa(false);
+    }
+  };
   const [capturePreviewPayment, setCapturePreviewPayment] = useState<SubscriptionPayment | null>(null);
   const [paymentDecisionBusyId, setPaymentDecisionBusyId] = useState<string | null>(null);
   const [defaultLanguageInput, setDefaultLanguageInput] = useState<SiteLanguage>(defaultLanguage || 'fr');
@@ -1464,12 +1647,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       /^\s*\{/.test(raw) ||
       /missing or insufficient permissions|insufficient permissions|permission-denied|auth\/no-current-user|authInfo|operationType/i.test(raw)
     ) {
-      return "Action impossible, vérifiez votre connexion ou contactez l'Admin.";
+      return 'Session Firebase à rafraîchir ou connexion instable. Vos droits Boss serveur restent actifs — réessayez.';
     }
     return raw || fallback;
   };
 
-  const notifyError = (err: unknown, fallback = "Action impossible, vérifiez votre connexion ou contactez l'Admin.") => {
+  const notifyError = (err: unknown, fallback = 'Action interrompue — vérifiez votre connexion ou rafraîchissez votre session Boss.') => {
     setActionNotice(null);
     setActionError(toCleanFrenchError(err, fallback));
   };
@@ -3367,7 +3550,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return 'Publicité introuvable.';
     }
     if (/permission|insufficient|auth\/no-current-user|authInfo|operationType/i.test(raw)) {
-      return "Action impossible, vérifiez votre connexion ou contactez l'Admin.";
+      return 'Session Firebase à rafraîchir ou connexion instable. Vos droits Boss serveur restent actifs — réessayez.';
     }
     const cleaned = raw
       .replace(/^(Erreur Firebase\s*:\s*)+/i, '')
@@ -6752,6 +6935,18 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
     { id: 'countries', label: tr.menus.countries, icon: <Globe className="w-4 h-4 text-[#071A3E]" />, badge: Object.values(countryStatuses).filter((st) => st === 'VIEW_ONLY' || st === 'BLOCKED_TOTAL').length },
     { id: 'hierarchy-staff', label: tr.menus['hierarchy-staff'], icon: <Users className="w-4 h-4 text-[#00C2A8]" /> },
     { id: 'identity-checks', label: tr.menus['identity-checks'], icon: <FileCheck2 className="w-4 h-4 text-[#FFC107]" /> },
+    {
+      id: 'boss-alerts',
+      label: tr.menus['boss-alerts'],
+      icon: <ShieldAlert className="w-4 h-4 text-red-500" />,
+      badge: bossAlertsData?.alerts.filter((a) => !a.blocked).length || 0,
+    },
+    {
+      id: 'backups',
+      label: tr.menus.backups,
+      icon: <Archive className="w-4 h-4 text-[#00C2A8]" />,
+      badge: backupMeta?.backups.length || 0,
+    },
   ];
 
   const reportWhatsappSummary = dailyReport
@@ -16146,12 +16341,12 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
             const merged = srvRes?.countryStatuses || nextStatuses;
             setCountryStatuses(merged);
             dispatchLocalCountryEvent(merged);
-            try {
-              await saveCountryRestrictionsOnline(merged, {
-                requireGoogleAuth: isFirebaseAdminSignedIn(),
-              });
-            } catch {
-              // Server persistence succeeded; Firebase sync will retry when admin is signed in with Google.
+            if (isFirebaseAdminSignedIn()) {
+              try {
+                await saveCountryRestrictionsOnline(merged, { requireGoogleAuth: true });
+              } catch {
+                // Server persistence succeeded; Firebase sync will retry on next Google refresh.
+              }
             }
             const nextViewOnly = Object.values(merged).filter((st) => st === 'VIEW_ONLY').length;
             const nextBlocked = Object.values(merged).filter((st) => st === 'BLOCKED_TOTAL').length;
@@ -16188,12 +16383,12 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
             const merged = srvRes?.countryStatuses || nextMap;
             setCountryStatuses(merged);
             dispatchLocalCountryEvent(merged);
-            try {
-              await saveCountryRestrictionsOnline(merged, {
-                requireGoogleAuth: isFirebaseAdminSignedIn(),
-              });
-            } catch {
-              // Server persistence succeeded.
+            if (isFirebaseAdminSignedIn()) {
+              try {
+                await saveCountryRestrictionsOnline(merged, { requireGoogleAuth: true });
+              } catch {
+                // Server persistence succeeded.
+              }
             }
             const labelStatus =
               nextStatus === 'BLOCKED_TOTAL'
@@ -16371,6 +16566,334 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
           </div>
         );
       })()}
+
+      {/* ================================================================ */}
+      {/* SAUVEGARDES AUTOMATIQUES (DOSSIER SÉPARÉ, 30 JOURS) — BOSS ONLY */}
+      {/* ================================================================ */}
+      {menu === 'backups' && (
+        <div className="space-y-5">
+          <div className="bg-gradient-to-br from-[#071A3E] to-[#0A2A5E] text-white rounded-3xl p-5 sm:p-6 shadow-xl space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-[#00C2A8]/20 text-[#00C2A8] flex items-center justify-center shrink-0">
+                  <Archive className="w-6 h-6" />
+                </div>
+                <div>
+                  <h2 className="font-display font-black text-lg sm:text-xl">
+                    SAUVEGARDES AUTOMATIQUES (30 JOURS)
+                  </h2>
+                  <p className="text-xs text-slate-200 leading-relaxed">
+                    {backupMeta?.scheduleLabel || 'Chaque jour à 03:00 (heure de Kinshasa)'} · Dossier séparé :{' '}
+                    <span className="font-mono-num text-[#00C2A8] font-bold">
+                      {backupMeta?.backupDirName || 'nayopro-backups-vault'}
+                    </span>
+                  </p>
+                  <p className="text-[11px] text-slate-300 mt-1">
+                    Sauvegarde complète : clients, vendeurs, prix, formules Ciel Ouvert, pays bloqués (Autorisé / Voir Seulement / Bloqué Total), langues, commandes, messages et paramètres Boss.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void refreshBackupsList()}
+                  disabled={loadingBackups}
+                  className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingBackups ? 'animate-spin' : ''}`} />
+                  Actualiser
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCreateManualBackup()}
+                  disabled={creatingBackup}
+                  className="px-4 py-2 rounded-xl bg-[#00C2A8] hover:bg-[#00aa94] text-[#04112B] text-xs font-black flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Archive className="w-4 h-4" />
+                  {creatingBackup ? 'Création...' : 'CRÉER UNE SAUVEGARDE'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {backupFeedback && (
+            <div
+              className={`p-3.5 rounded-2xl text-xs font-bold border ${
+                backupFeedback.kind === 'ok'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-red-50 border-red-200 text-red-700'
+              }`}
+            >
+              {backupFeedback.text}
+            </div>
+          )}
+
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
+              <p className="text-xs font-black text-[#071A3E]">
+                Historique des sauvegardes ({backupMeta?.backups.length || 0} / {backupMeta?.retentionMax || 30} conservées)
+              </p>
+              <span className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
+                <Clock className="w-3.5 h-3.5" />
+                03:00 Kinshasa
+              </span>
+            </div>
+
+            {loadingBackups && !backupMeta ? (
+              <p className="p-6 text-xs text-slate-500 text-center">Chargement des sauvegardes...</p>
+            ) : !backupMeta || backupMeta.backups.length === 0 ? (
+              <p className="p-6 text-xs text-slate-500 text-center">Aucune sauvegarde trouvée.</p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {backupMeta.backups.map((b) => (
+                  <div
+                    key={b.filename}
+                    className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-slate-50/70"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <p className="text-xs font-black text-[#071A3E] break-all">{b.filename}</p>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
+                        <span className="font-semibold">{formatDateTimeFr(b.createdAt)}</span>
+                        <span className="font-mono-num">{(b.sizeBytes / 1024).toFixed(1)} Ko</span>
+                        <span>Type : {b.reason}</span>
+                        <span>
+                          {b.counts.users} comptes · {b.counts.providers} vendeurs/experts · {b.counts.blockedCountries} pays restreints
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadBackupFile(b.filename)}
+                        className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-[#071A3E] text-[11px] font-black flex items-center gap-1"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        TÉLÉCHARGER
+                      </button>
+                      {confirmRestoreFilename === b.filename ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={restoringFilename === b.filename}
+                            onClick={() => void handleConfirmRestoreBackup(b.filename)}
+                            className="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-[11px] font-black disabled:opacity-50"
+                          >
+                            {restoringFilename === b.filename ? 'Restauration...' : 'CONFIRMER RESTAURER'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRestoreFilename(null)}
+                            className="px-2.5 py-1.5 rounded-xl border border-slate-300 text-slate-600 text-[11px] font-bold"
+                          >
+                            Annuler
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRestoreFilename(b.filename)}
+                          className="px-3 py-1.5 rounded-xl bg-[#071A3E] hover:bg-[#0D3678] text-white text-[11px] font-black"
+                        >
+                          RESTAURER
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================ */}
+      {/* ALERTES TEMPS RÉEL BOSS + BLOCAGE IP 1 CLIC + RÉCUPÉRATION 2FA   */}
+      {/* ================================================================ */}
+      {menu === 'boss-alerts' && (
+        <div className="space-y-5">
+          <div className="bg-gradient-to-br from-[#3B0A0A] via-[#071A3E] to-[#0A2A5E] text-white rounded-3xl p-5 sm:p-6 shadow-xl space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-red-500/20 text-red-400 flex items-center justify-center shrink-0">
+                  <ShieldAlert className="w-6 h-6" />
+                </div>
+                <div>
+                  <h2 className="font-display font-black text-lg sm:text-xl">
+                    ALERTES BOSS EN TEMPS RÉEL
+                  </h2>
+                  <p className="text-xs text-slate-200 leading-relaxed">
+                    Surveille automatiquement : 5 échecs mot de passe Boss, accès direct Admin non autorisé, modification interdite, connexion Boss depuis un nouveau pays/appareil, attaque coordonnée mondiale.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void refreshBossAlerts()}
+                disabled={loadingBossAlerts}
+                className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingBossAlerts ? 'animate-spin' : ''}`} />
+                Actualiser
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 pt-1 text-[11px]">
+              {(
+                [
+                  { label: 'Email', ok: Boolean(bossAlertsData?.channels.email) },
+                  { label: 'WhatsApp', ok: Boolean(bossAlertsData?.channels.whatsapp) },
+                  { label: 'SMS', ok: Boolean(bossAlertsData?.channels.sms) },
+                ] as const
+              ).map((ch) => (
+                <div
+                  key={ch.label}
+                  className={`px-3 py-2 rounded-xl font-bold flex items-center justify-between ${
+                    ch.ok ? 'bg-emerald-500/20 text-emerald-200' : 'bg-white/10 text-slate-300'
+                  }`}
+                >
+                  <span>{ch.label}</span>
+                  <span>{ch.ok ? 'ACTIF' : 'Secrets requis'}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {bossAlertFeedback && (
+            <div
+              className={`p-3.5 rounded-2xl text-xs font-bold border ${
+                bossAlertFeedback.kind === 'ok'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-red-50 border-red-200 text-red-700'
+              }`}
+            >
+              {bossAlertFeedback.text}
+            </div>
+          )}
+
+          {/* Liste des alertes en temps réel */}
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+              <p className="text-xs font-black text-[#071A3E]">
+                Journal des alertes ({bossAlertsData?.alerts.length || 0})
+              </p>
+              <span className="text-[11px] font-semibold text-slate-500">
+                Strictement invisible pour les clients
+              </span>
+            </div>
+
+            {loadingBossAlerts && !bossAlertsData ? (
+              <p className="p-6 text-xs text-slate-500 text-center">Chargement des alertes...</p>
+            ) : !bossAlertsData || bossAlertsData.alerts.length === 0 ? (
+              <p className="p-6 text-xs text-emerald-700 font-semibold text-center flex items-center justify-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4" />
+                Aucune alerte critique enregistrée pour le moment.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {bossAlertsData.alerts.map((al) => (
+                  <div
+                    key={al.id}
+                    className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-3"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
+                            al.severity === 'CRITICAL'
+                              ? 'bg-red-100 text-red-700'
+                              : al.severity === 'HIGH'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-blue-100 text-blue-700'
+                          }`}
+                        >
+                          {al.severity}
+                        </span>
+                        <span className="text-xs font-black text-[#071A3E]">{al.title}</span>
+                      </div>
+                      <p className="text-xs text-slate-700">{al.message}</p>
+                      <p className="text-[11px] text-slate-500 font-mono-num">
+                        {formatDateTimeFr(al.createdAt)} · Pays : <strong>{al.country}</strong> · IP :{' '}
+                        <strong>{al.ip}</strong> · Appareil : {al.device}
+                      </p>
+                    </div>
+                    <div className="shrink-0">
+                      {al.blocked ? (
+                        <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-600 text-[11px] font-black">
+                          <Ban className="w-3.5 h-3.5" />
+                          IP BLOQUÉE
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={blockingAlertIp === al.ip}
+                          onClick={() => void handleBlockIpFromBossAlert(al.ip, al.id)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-[11px] font-black disabled:opacity-50"
+                        >
+                          <Ban className="w-3.5 h-3.5" />
+                          {blockingAlertIp === al.ip ? 'Blocage...' : 'BLOQUER CETTE IP'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Question secrète de récupération 2FA (téléphone perdu) */}
+          <form
+            onSubmit={handleSave2faRecovery}
+            className="bg-white rounded-3xl border border-slate-200 p-5 shadow-sm space-y-3"
+          >
+            <div className="flex items-center gap-2">
+              <KeyRound className="w-5 h-5 text-[#0A2A5E]" />
+              <h3 className="text-sm font-black text-[#071A3E]">
+                Question secrète de récupération 2FA Boss (téléphone perdu)
+              </h3>
+            </div>
+            <p className="text-xs text-slate-600">
+              Statut :{' '}
+              <strong className={bossAlertsData?.recoveryAnswerConfigured ? 'text-emerald-700' : 'text-amber-700'}>
+                {bossAlertsData?.recoveryAnswerConfigured
+                  ? 'Configurée et protégée par hachage sécurisé'
+                  : 'Pas encore définie — enregistrez une réponse secrète ci-dessous'}
+              </strong>
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Question secrète</label>
+                <input
+                  type="text"
+                  value={recoveryQuestionDraft}
+                  onChange={(e) => setRecoveryQuestionDraft(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Nouvelle réponse secrète (seul le Boss la connaît)
+                </label>
+                <input
+                  type="password"
+                  value={recoveryAnswerDraft}
+                  onChange={(e) => setRecoveryAnswerDraft(e.target.value)}
+                  placeholder="Entrez votre réponse secrète"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
+                  required
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={savingRecovery2fa}
+              className="px-4 py-2 rounded-xl bg-[#071A3E] hover:bg-[#0D3678] text-white text-xs font-black disabled:opacity-50"
+            >
+              {savingRecovery2fa ? 'Enregistrement...' : 'Enregistrer la question secrète 2FA'}
+            </button>
+          </form>
+        </div>
+      )}
 
       {/* ================================================================ */}
       {/* MODALS (ÉDITION MEMBRE COMPLÈTE, FICHE COMPLÈTE, RESET CODE...) */}

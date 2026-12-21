@@ -17,6 +17,7 @@ import {
 } from '../lib/authRegistration.ts';
 import { saveUtilisateurOnline } from '../lib/firestoreSync.ts';
 import { tx, useLanguage } from '../lib/i18n.tsx';
+import { Boss2faStepPanel, type Boss2faChallengeState } from './Boss2faStepPanel.tsx';
 import type { ExpertProfile, UserAccount } from '../types.ts';
 
 interface AuthBottomDrawerProps {
@@ -51,11 +52,13 @@ export const AuthBottomDrawer: React.FC<AuthBottomDrawerProps> = ({
   const [loginSecret, setLoginSecret] = useState('');
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [boss2faChallenge, setBoss2faChallenge] = useState<Boss2faChallengeState | null>(null);
 
   React.useEffect(() => {
     if (isOpen) {
       setMode(initialMode);
       setErrorMsg(null);
+      setBoss2faChallenge(null);
     }
   }, [isOpen, initialMode]);
 
@@ -170,8 +173,23 @@ export const AuthBottomDrawer: React.FC<AuthBottomDrawerProps> = ({
         loginIdentifier.trim(),
         loginSecret.trim()
       );
-      onClose();
-      onAuthenticated(res.token, res.user, res.provider, false);
+      if (res.requires2FA && res.challengeId) {
+        setBoss2faChallenge({
+          challengeId: res.challengeId,
+          channel: res.channel || 'email',
+          expiresAt: Date.now() + (res.expiresInSec || 300) * 1000,
+          emailMasked: res.emailMasked,
+          phoneMasked: res.phoneMasked,
+          notice: res.notice,
+        });
+        return;
+      }
+      if (res.token && res.user) {
+        onClose();
+        onAuthenticated(res.token, res.user, res.provider || null, false);
+      } else {
+        setErrorMsg('Double vérification requise.');
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Identifiants incorrects.');
     } finally {
@@ -336,11 +354,25 @@ export const AuthBottomDrawer: React.FC<AuthBottomDrawerProps> = ({
               </button>
             </div>
           </form>
+        ) : boss2faChallenge ? (
+          <Boss2faStepPanel
+            challenge={boss2faChallenge}
+            onUpdateChallenge={setBoss2faChallenge}
+            onVerified={(token, user, provider) => {
+              setBoss2faChallenge(null);
+              onClose();
+              onAuthenticated(token, user, provider, false);
+            }}
+            onCancel={() => {
+              setBoss2faChallenge(null);
+              setErrorMsg(null);
+            }}
+          />
         ) : (
           <form onSubmit={(e) => void handleLogin(e)} className="space-y-3.5">
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                Téléphone (+243...), Email ou Code Matricule *
+                Téléphone (243... ou +243...), Email ou Code Matricule *
               </label>
               <div className="relative">
                 <KeyRound className="w-4 h-4 text-[#00C2A8] absolute left-3 top-1/2 -translate-y-1/2" />
@@ -349,7 +381,7 @@ export const AuthBottomDrawer: React.FC<AuthBottomDrawerProps> = ({
                   required
                   value={loginIdentifier}
                   onChange={(e) => setLoginIdentifier(e.target.value)}
-                  placeholder="+243... ou email ou NAYO-CL-..."
+                  placeholder="243... ou +243... ou email ou NAYO-CL-..."
                   className="w-full h-11 pl-9 pr-3 rounded-xl border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white text-sm"
                 />
               </div>

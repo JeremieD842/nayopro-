@@ -69,6 +69,7 @@ import { SITE_LANGUAGES, tx, useLanguage } from '../lib/i18n.tsx';
 import { BusyLabel, useActionLock } from '../lib/useActionLock.ts';
 import { compressPhotoForBillboard, validatePhotoFile } from '../lib/mediaUpload.ts';
 import { compressImageFile } from '../lib/v5Assets.ts';
+import { Boss2faStepPanel, type Boss2faChallengeState } from './Boss2faStepPanel.tsx';
 import type {
   DepartmentItem,
   DocumentAuthenticityResult,
@@ -319,6 +320,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [boss2faChallenge, setBoss2faChallenge] = useState<Boss2faChallengeState | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [broadcasts, setBroadcasts] = useState<BroadcastMessageRecord[]>([]);
   const { isLocked, runLocked } = useActionLock();
@@ -2516,7 +2518,22 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
           const idVal = loginMethod === 'code' ? loginMatricule.trim() : loginPhone.trim();
           const codeVal = loginMethod === 'code' ? loginSecretCode.trim() : (loginPassword.trim() || loginSecretCode.trim());
           const res = await loginUserWithWhatsappAndSecretCode(idVal, codeVal);
-          onAuthenticated(res.token, res.user, res.provider, false);
+          if (res.requires2FA && res.challengeId) {
+            setBoss2faChallenge({
+              challengeId: res.challengeId,
+              channel: res.channel || 'email',
+              expiresAt: Date.now() + (res.expiresInSec || 300) * 1000,
+              emailMasked: res.emailMasked,
+              phoneMasked: res.phoneMasked,
+              notice: res.notice,
+            });
+            return;
+          }
+          if (res.token && res.user) {
+            onAuthenticated(res.token, res.user, res.provider || null, false);
+          } else {
+            setErrorMsg(tx(lang, 'Double vérification 2FA requise.', 'Botali 2FA esengeli.', '2FA verification required.', 'Uthibitisho wa 2FA unahitajika.'));
+          }
         } catch (err) {
           setErrorMsg(
             err instanceof Error
@@ -3772,7 +3789,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                           setLoginPhone(e.target.value);
                           if (fieldErrors.loginPhone) setFieldErrors((prev) => ({ ...prev, loginPhone: '' }));
                         }}
-                        placeholder="+243 812 345 678"
+                        placeholder="243 812 345 678 ou +243 812 345 678"
                         className={fieldErrorClass(Boolean(fieldErrors.loginPhone), 'w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono-num')}
                       />
                       <FieldErrorText message={fieldErrors.loginPhone} />
@@ -3933,6 +3950,25 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
           </form>
         </div>
       </div>
+
+      {boss2faChallenge && (
+        <div className="fixed inset-0 z-[90] bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white rounded-3xl border border-slate-200 p-6 shadow-2xl">
+            <Boss2faStepPanel
+              challenge={boss2faChallenge}
+              onUpdateChallenge={setBoss2faChallenge}
+              onVerified={(token, user, provider) => {
+                setBoss2faChallenge(null);
+                onAuthenticated(token, user, provider, false);
+              }}
+              onCancel={() => {
+                setBoss2faChallenge(null);
+                setErrorMsg(null);
+              }}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };
