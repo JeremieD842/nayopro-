@@ -21,8 +21,14 @@ export function isBossEmail(email?: string | null): boolean {
 export function normalizeBossPhoneDigits(raw?: string | null): string {
   const digits = String(raw ?? '').replace(/[^\d]/g, '');
   if (!digits) return '';
-  if (digits.startsWith('00243')) return `243${digits.slice(5)}`;
-  if (digits.startsWith('243')) return digits;
+  if (digits.startsWith('00243')) {
+    const rest = digits.slice(5);
+    return rest.startsWith('0') && rest.length >= 10 ? `243${rest.slice(1)}` : `243${rest}`;
+  }
+  if (digits.startsWith('243')) {
+    const rest = digits.slice(3);
+    return rest.startsWith('0') && rest.length >= 10 ? `243${rest.slice(1)}` : digits;
+  }
   if (digits.startsWith('00242')) return `242${digits.slice(5)}`;
   if (digits.startsWith('242')) return digits;
   if (digits.startsWith('0') && digits.length >= 9) return `243${digits.slice(1)}`;

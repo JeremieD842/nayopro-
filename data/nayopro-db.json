@@ -1,16 +1,9 @@
 {
-  "adminCredentialHash": "a6ba78adbde1ea7c2c3c79667f86576b:89e9bf7301f7cd3ba73bf725784d02fe9cd5e33970b1485a3c81a44f7641f65a74ebf718a0e7a5dddcf6635d7afc1bbd2fbf8f39716983ddbb5ed0dc0d923db1",
-  "adminPinHash": "eee2b79a439b7d0c7caad508b527fafc:969470dbe3b095e25e066a56c463769b56c6be537fecb23705270d0daf9ff6eaa0a4e95005a3112b8a8a85051b16e5894fb332474f3d67634cf69404e348915e",
+  "adminCredentialHash": "dedb7be426e4c8a8c71e044e17010c41:50b303c5b589a20fdc347814ff501896ac82237b7124598e8fa2c37d17b448489fa990ea8149e500ab2d6063b41892f89fc288a86c0ba6c22f330f5dc6c97b74",
+  "adminPinHash": "b974558260afc9d93465702c78d0bc34:b93b2d738489652f97c9c9656032f57be484969b1d24aafea72e23d4d8fa360e497e9a64dc9740b8abb165a4580051b35c597bd9c57eea332153aeec375cf485",
   "adminEmailOverride": null,
   "adminPhoneOverride": null,
-  "adminIpSecurity": {
-    "203.0.113.55": {
-      "failures": 5,
-      "lockedUntil": 1797947656165,
-      "bannedUntil": 1797947656165,
-      "updatedAt": 1797861256165
-    }
-  },
+  "adminIpSecurity": {},
   "blockedPhones": [],
   "blockedAttempts": [],
   "paymentNumbers": [
@@ -126,13 +119,13 @@
       "role": "ADMIN",
       "name": "Jérémie D.",
       "email": "dimbelejeremie50@gmail.com",
-      "phone": "+243821338794",
+      "phone": "+243 821 338 794",
       "province": "Kinshasa",
       "commune": "Gombe",
       "suspended": false,
       "lastActiveAt": "2026-12-12T21:14:52.359Z",
       "createdAt": "2026-11-26T08:02:58.985Z",
-      "passwordHash": "a6ba78adbde1ea7c2c3c79667f86576b:89e9bf7301f7cd3ba73bf725784d02fe9cd5e33970b1485a3c81a44f7641f65a74ebf718a0e7a5dddcf6635d7afc1bbd2fbf8f39716983ddbb5ed0dc0d923db1",
+      "passwordHash": "dedb7be426e4c8a8c71e044e17010c41:50b303c5b589a20fdc347814ff501896ac82237b7124598e8fa2c37d17b448489fa990ea8149e500ab2d6063b41892f89fc288a86c0ba6c22f330f5dc6c97b74",
       "warned55At": null,
       "conditionsAccepted": true,
       "conditionsAcceptedAt": "2026-11-26T08:02:58.985Z",
@@ -2184,6 +2177,22 @@
   ],
   "adminLogs": [
     {
+      "id": "log-1797865404016-2e01",
+      "adminName": "Jérémie D.",
+      "action": "Connexion Boss sécurisée (2FA ADMIN / SCREEN)",
+      "targetLabel": "TEST (127.0.0.1) · Appareil / Navigateur",
+      "ip": "127.0.0.1",
+      "createdAt": "2026-12-21T15:03:24.016Z"
+    },
+    {
+      "id": "log-1797865402001-cd2b",
+      "adminName": "Sécurité 2FA Boss",
+      "action": "2FA Connexion Boss (ADMIN / SCREEN)",
+      "targetLabel": "TEST (127.0.0.1) · Appareil: Appareil / Navigateur",
+      "ip": "127.0.0.1",
+      "createdAt": "2026-12-21T15:03:22.002Z"
+    },
+    {
       "id": "log-1797861256166-2fca",
       "adminName": "Bouclier Temps Réel Boss",
       "action": "ALERTE BOSS (BOSS_5_FAILED) : 5 tentatives échouées sur le compte Boss",
@@ -3119,7 +3128,16 @@
   "countryRestrictions": {},
   "boss2faRecoveryQuestion": "Quel est le nom de votre plateforme mondiale ?",
   "boss2faRecoveryAnswerHash": null,
-  "bossKnownDevices": [],
+  "bossKnownDevices": [
+    {
+      "ip": "127.0.0.1",
+      "country": "TEST",
+      "uaHash": "545ea538461003ef",
+      "deviceLabel": "Appareil / Navigateur",
+      "firstSeen": "2026-12-21T15:03:24.015Z",
+      "lastSeen": "2026-12-21T15:03:24.015Z"
+    }
+  ],
   "bossRealtimeAlerts": [
     {
       "id": "bal-1797861256166-0e13d5",

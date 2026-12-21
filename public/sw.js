@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nayopro-v10-admin-fresh';
+const CACHE_NAME = 'nayopro-v11-boss-10min';
 const SHELL_ASSETS = ['/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (event) => {

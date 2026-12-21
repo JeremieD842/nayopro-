@@ -7,7 +7,7 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
 import { WebSocketServer, WebSocket } from 'ws';
-import { BOSS_EMAIL, BOSS_UID, isBossEmail, isSamePhoneNumber } from './shared/boss.ts';
+import { BOSS_EMAIL, BOSS_UID, isBossEmail, isSamePhoneNumber, normalizeBossEmail } from './shared/boss.ts';
 import {
   ADMIN_SUPPORT_PHONE,
   CLIENT_PREVIEW_USER_ID,
@@ -899,7 +899,49 @@ function normalizeIpAddress(rawIp: string | undefined): string {
   return trimmed.startsWith('::ffff:') ? trimmed.slice(7) : trimmed;
 }
 
+function isTestOrLocalIp(rawIp: string): boolean {
+  const clean = rawIp.replace(/^::ffff:/i, '').trim().toLowerCase();
+  if (!clean || clean === 'unknown' || clean === '::1' || clean === 'localhost') return true;
+  if (
+    clean.startsWith('127.') ||
+    clean.startsWith('10.') ||
+    clean.startsWith('192.168.') ||
+    clean.startsWith('169.254.')
+  ) {
+    return true;
+  }
+  if (clean.startsWith('fc') || clean.startsWith('fd') || clean.startsWith('fe80:')) return true;
+  const m172 = clean.match(/^172\.(\d+)\./);
+  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true;
+  // RFC 5737 TEST-NET ranges (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24)
+  if (clean.startsWith('192.0.2.') || clean.startsWith('198.51.100.') || clean.startsWith('203.0.113.')) {
+    return true;
+  }
+  if (clean.startsWith('198.18.') || clean.startsWith('198.19.')) return true;
+  return false;
+}
+
 function getClientIp(req: Request): string {
+  const cfIp = req.headers['cf-connecting-ip'];
+  const trueIp = req.headers['true-client-ip'];
+  const realIp = req.headers['x-real-ip'];
+  const singleHeaderIp = normalizeIpAddress(
+    (Array.isArray(cfIp) ? cfIp[0] : cfIp) ||
+      (Array.isArray(trueIp) ? trueIp[0] : trueIp) ||
+      (Array.isArray(realIp) ? realIp[0] : realIp)
+  );
+  if (singleHeaderIp && singleHeaderIp !== 'unknown') {
+    return singleHeaderIp;
+  }
+  const xff = req.headers['x-forwarded-for'];
+  const xffList = (Array.isArray(xff) ? xff.join(',') : String(xff || ''))
+    .split(',')
+    .map((s) => normalizeIpAddress(s))
+    .filter((ip) => ip && ip !== 'unknown');
+  if (xffList.length > 0) {
+    const firstPublic = xffList.find((ip) => !isTestOrLocalIp(ip));
+    return firstPublic || xffList[0];
+  }
   return normalizeIpAddress(req.ip || req.socket.remoteAddress);
 }
 
@@ -1007,7 +1049,7 @@ function detectCountryHeaderSync(req: Request): string {
 // =========================================================================
 // 3 SÉCURITÉS SUPPLÉMENTAIRES : 2FA BOSS + BACKUP 30J + ALERTES TEMPS RÉEL
 // =========================================================================
-type Boss2faChannel = 'email' | 'whatsapp' | 'sms';
+type Boss2faChannel = 'whatsapp' | 'email' | 'sms' | 'screen';
 type BossAlertType =
   | 'BOSS_5_FAILED'
   | 'ADMIN_URL_ATTACK'
@@ -1016,17 +1058,193 @@ type BossAlertType =
   | 'COORDINATED_ATTACK'
   | 'RECOVERY_FAILED';
 
-const BOSS_2FA_TTL_MS = 5 * 60 * 1000;
+const BOSS_2FA_TTL_MS = 10 * 60 * 1000;
 const BOSS_2FA_MAX_ATTEMPTS = 5;
 const BACKUP_RETENTION_MAX = 30;
 const BACKUPS_DIR = path.resolve(
   process.env.BACKUP_DIR?.trim() || path.join(path.dirname(DATA_DIR), 'nayopro-backups-vault')
 );
 
+interface IpGeoLocationInfo {
+  ip: string;
+  isTest: boolean;
+  countryCode: string;
+  countryName: string;
+  city: string;
+  displayLabel: string;
+}
+
+const ipGeoDetailCache = new Map<
+  string,
+  { countryCode: string; countryName: string; city: string; expiresAt: number }
+>();
+
+const ISO_COUNTRY_NAMES_FR: Record<string, string> = {
+  CD: 'RDC (Congo-Kinshasa)',
+  CG: 'Congo-Brazzaville',
+  FR: 'France',
+  BE: 'Belgique',
+  US: 'États-Unis',
+  CA: 'Canada',
+  GB: 'Royaume-Uni',
+  CH: 'Suisse',
+  CM: 'Cameroun',
+  CI: "Côte d'Ivoire",
+  SN: 'Sénégal',
+  GA: 'Gabon',
+  AO: 'Angola',
+  KE: 'Kenya',
+  RW: 'Rwanda',
+  ZA: 'Afrique du Sud',
+  DE: 'Allemagne',
+  IT: 'Italie',
+  ES: 'Espagne',
+  AE: 'Émirats Arabes Unis',
+  CN: 'Chine',
+  BR: 'Brésil',
+  MA: 'Maroc',
+  NG: 'Nigeria',
+};
+
+async function resolveIpGeoLocation(req: Request): Promise<IpGeoLocationInfo> {
+  const ip = getClientIp(req);
+  const explicitTestHeader = String(req.headers['x-nayopro-test'] || '').trim() === '1';
+  if (explicitTestHeader || isTestOrLocalIp(ip)) {
+    return {
+      ip,
+      isTest: true,
+      countryCode: 'TEST',
+      countryName: 'TEST',
+      city: 'TEST',
+      displayLabel: `TEST (${ip})`,
+    };
+  }
+
+  let countryCode = detectCountryHeaderSync(req);
+  if (countryCode === 'GLOBAL') countryCode = '';
+  let city = '';
+  const cityHeaderCandidates = [
+    req.headers['cf-ipcity'],
+    req.headers['x-appengine-city'],
+    req.headers['x-vercel-ip-city'],
+    req.headers['x-geo-city'],
+  ];
+  for (const rawCity of cityHeaderCandidates) {
+    const val = decodeURIComponent(String(Array.isArray(rawCity) ? rawCity[0] : rawCity || '')).trim();
+    if (val && val.toUpperCase() !== 'XX' && val !== '?') {
+      city = val;
+      break;
+    }
+  }
+
+  const cached = ipGeoDetailCache.get(ip);
+  if (cached && cached.expiresAt > Date.now()) {
+    countryCode = countryCode || cached.countryCode;
+    city = city || cached.city;
+    const countryName = cached.countryName || ISO_COUNTRY_NAMES_FR[countryCode] || countryCode || 'Inconnu';
+    const finalCity = city || 'Ville inconnue';
+    return {
+      ip,
+      isTest: false,
+      countryCode: countryCode || 'INCONNU',
+      countryName,
+      city: finalCity,
+      displayLabel: `${ip} (${finalCity}, ${countryName})`,
+    };
+  }
+
+  let countryName = countryCode ? ISO_COUNTRY_NAMES_FR[countryCode] || countryCode : '';
+  if (!countryCode || !city) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 1800);
+      const geoRes = await fetch(`https://ipapi.co/${encodeURIComponent(ip)}/json/`, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'NAYOpro-GeoGuard/1.0' },
+      });
+      clearTimeout(timer);
+      if (geoRes.ok) {
+        const j = (await geoRes.json()) as {
+          country_code?: string;
+          country_name?: string;
+          city?: string;
+          error?: boolean;
+        };
+        if (!j.error) {
+          if (!countryCode && typeof j.country_code === 'string' && /^[A-Z]{2}$/i.test(j.country_code)) {
+            countryCode = j.country_code.toUpperCase();
+          }
+          if (typeof j.country_name === 'string' && j.country_name.trim()) {
+            countryName = ISO_COUNTRY_NAMES_FR[countryCode] || j.country_name.trim();
+          }
+          if (!city && typeof j.city === 'string' && j.city.trim()) {
+            city = j.city.trim();
+          }
+        }
+      }
+    } catch {
+      // fallback below
+    }
+  }
+
+  if (!countryCode || !city) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 1800);
+      const geoRes2 = await fetch(`https://ipwho.is/${encodeURIComponent(ip)}`, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'NAYOpro-GeoGuard/1.0' },
+      });
+      clearTimeout(timer);
+      if (geoRes2.ok) {
+        const j2 = (await geoRes2.json()) as {
+          success?: boolean;
+          country_code?: string;
+          country?: string;
+          city?: string;
+        };
+        if (j2.success !== false) {
+          if (!countryCode && typeof j2.country_code === 'string' && /^[A-Z]{2}$/i.test(j2.country_code)) {
+            countryCode = j2.country_code.toUpperCase();
+          }
+          if (!countryName && typeof j2.country === 'string' && j2.country.trim()) {
+            countryName = ISO_COUNTRY_NAMES_FR[countryCode] || j2.country.trim();
+          }
+          if (!city && typeof j2.city === 'string' && j2.city.trim()) {
+            city = j2.city.trim();
+          }
+        }
+      }
+    } catch {
+      // best effort
+    }
+  }
+
+  const finalCountryCode = countryCode || 'INCONNU';
+  const finalCountryName = countryName || ISO_COUNTRY_NAMES_FR[finalCountryCode] || finalCountryCode;
+  const finalCity = city || 'Ville inconnue';
+  ipGeoDetailCache.set(ip, {
+    countryCode: finalCountryCode,
+    countryName: finalCountryName,
+    city: finalCity,
+    expiresAt: Date.now() + 60 * 60 * 1000,
+  });
+
+  return {
+    ip,
+    isTest: false,
+    countryCode: finalCountryCode,
+    countryName: finalCountryName,
+    city: finalCity,
+    displayLabel: `${ip} (${finalCity}, ${finalCountryName})`,
+  };
+}
+
 interface BossPending2faChallenge {
   userId: string;
   targetRole: UserRole;
   loginFlow: 'admin' | 'code' | 'password' | 'claim';
+  purpose: 'login' | 'reset';
   codeHash: string;
   salt: string;
   expiresAt: number;
@@ -1034,6 +1252,8 @@ interface BossPending2faChallenge {
   channel: Boss2faChannel;
   ip: string;
   country: string;
+  city: string;
+  isTest: boolean;
   device: string;
   uaHash: string;
   createdAt: number;
@@ -1059,6 +1279,17 @@ function isBossAccountMatch(
 }
 
 const bossPending2faChallenges = new Map<string, BossPending2faChallenge>();
+interface BossPendingForgotChallenge {
+  challengeId: string;
+  email: string;
+  codeHash: string;
+  salt: string;
+  expiresAt: number;
+  attempts: number;
+  ip: string;
+  createdAt: number;
+}
+const bossPendingForgotChallenges = new Map<string, BossPendingForgotChallenge>();
 let lastDailyBackupDateKey = '';
 
 function hashOtpCode(code: string, salt: string): string {
@@ -1076,9 +1307,9 @@ function generate6DigitOtp(): string {
 }
 
 function normalizeBoss2faChannel(raw: unknown): Boss2faChannel {
-  const v = String(raw || 'email').trim().toLowerCase();
-  if (v === 'whatsapp' || v === 'sms') return v;
-  return 'email';
+  const v = String(raw || 'whatsapp').trim().toLowerCase();
+  if (v === 'email' || v === 'sms' || v === 'whatsapp') return v;
+  return 'whatsapp';
 }
 
 function maskEmailAddress(email: string): string {
@@ -1148,9 +1379,26 @@ function pruneExpiredBoss2faChallenges(now = Date.now()): void {
   }
 }
 
+const bossChannelDiagnostics: Record<
+  'whatsapp' | 'email' | 'sms',
+  { lastAttemptAt?: string; lastStatus?: 'sent' | 'not_configured' | 'failed'; lastReason?: string }
+> = {
+  whatsapp: {},
+  email: {},
+  sms: {},
+};
+
 async function sendBossEmailDirect(to: string, subject: string, html: string): Promise<'sent' | 'not_configured' | 'failed'> {
   const resendKey = process.env.RESEND_API_KEY?.trim();
-  if (!resendKey) return 'not_configured';
+  const nowIso = new Date().toISOString();
+  if (!resendKey) {
+    bossChannelDiagnostics.email = {
+      lastAttemptAt: nowIso,
+      lastStatus: 'not_configured',
+      lastReason: 'Clé RESEND_API_KEY absente dans les Secrets du serveur.',
+    };
+    return 'not_configured';
+  }
   try {
     const fromEmail = process.env.RESEND_FROM_EMAIL?.trim() || 'NAYOpro Sécurité <onboarding@resend.dev>';
     const resMail = await fetch('https://api.resend.com/emails', {
@@ -1161,8 +1409,27 @@ async function sendBossEmailDirect(to: string, subject: string, html: string): P
       },
       body: JSON.stringify({ from: fromEmail, to: [to], subject, html }),
     });
-    return resMail.ok ? 'sent' : 'failed';
-  } catch {
+    if (resMail.ok) {
+      bossChannelDiagnostics.email = {
+        lastAttemptAt: nowIso,
+        lastStatus: 'sent',
+        lastReason: `Email accepté par Resend (${fromEmail.includes('onboarding@resend.dev') ? 'expéditeur test onboarding@resend.dev' : 'domaine personnalisé'}).`,
+      };
+      return 'sent';
+    }
+    const errText = (await resMail.text().catch(() => '')).slice(0, 220);
+    bossChannelDiagnostics.email = {
+      lastAttemptAt: nowIso,
+      lastStatus: 'failed',
+      lastReason: `Erreur Resend HTTP ${resMail.status}${errText ? ` : ${errText}` : ''}`,
+    };
+    return 'failed';
+  } catch (err) {
+    bossChannelDiagnostics.email = {
+      lastAttemptAt: nowIso,
+      lastStatus: 'failed',
+      lastReason: `Échec réseau Resend : ${err instanceof Error ? err.message.slice(0, 120) : 'inconnu'}`,
+    };
     return 'failed';
   }
 }
@@ -1171,9 +1438,24 @@ async function sendBossWhatsappDirect(messageBody: string): Promise<'sent' | 'no
   const token = process.env.WHATSAPP_API_TOKEN?.trim();
   const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
   const adminWaRaw = process.env.ADMIN_NOTIFICATION_WHATSAPP?.trim();
-  if (!token || !phoneNumberId || !adminWaRaw) return 'not_configured';
+  const nowIso = new Date().toISOString();
+  if (!token || !phoneNumberId || !adminWaRaw) {
+    bossChannelDiagnostics.whatsapp = {
+      lastAttemptAt: nowIso,
+      lastStatus: 'not_configured',
+      lastReason: 'Clés Meta WhatsApp manquantes (WHATSAPP_API_TOKEN / WHATSAPP_PHONE_NUMBER_ID / ADMIN_NOTIFICATION_WHATSAPP).',
+    };
+    return 'not_configured';
+  }
   const toDigits = normalizeKinshasaPhone(adminWaRaw).replace(/[^\d]/g, '');
-  if (toDigits.length < 8) return 'not_configured';
+  if (toDigits.length < 8) {
+    bossChannelDiagnostics.whatsapp = {
+      lastAttemptAt: nowIso,
+      lastStatus: 'not_configured',
+      lastReason: 'Numéro ADMIN_NOTIFICATION_WHATSAPP invalide.',
+    };
+    return 'not_configured';
+  }
   try {
     const resWa = await fetch(`https://graph.facebook.com/v20.0/${encodeURIComponent(phoneNumberId)}/messages`, {
       method: 'POST',
@@ -1189,8 +1471,27 @@ async function sendBossWhatsappDirect(messageBody: string): Promise<'sent' | 'no
         text: { preview_url: false, body: messageBody.slice(0, 1500) },
       }),
     });
-    return resWa.ok ? 'sent' : 'failed';
-  } catch {
+    if (resWa.ok) {
+      bossChannelDiagnostics.whatsapp = {
+        lastAttemptAt: nowIso,
+        lastStatus: 'sent',
+        lastReason: 'Message envoyé via Meta WhatsApp Cloud API.',
+      };
+      return 'sent';
+    }
+    const errText = (await resWa.text().catch(() => '')).slice(0, 200);
+    bossChannelDiagnostics.whatsapp = {
+      lastAttemptAt: nowIso,
+      lastStatus: 'failed',
+      lastReason: `Erreur Meta WhatsApp HTTP ${resWa.status}${errText ? ` : ${errText}` : ''}`,
+    };
+    return 'failed';
+  } catch (err) {
+    bossChannelDiagnostics.whatsapp = {
+      lastAttemptAt: nowIso,
+      lastStatus: 'failed',
+      lastReason: `Échec réseau WhatsApp : ${err instanceof Error ? err.message.slice(0, 120) : 'inconnu'}`,
+    };
     return 'failed';
   }
 }
@@ -1198,7 +1499,15 @@ async function sendBossWhatsappDirect(messageBody: string): Promise<'sent' | 'no
 async function sendBossSmsAlert(messageBody: string): Promise<'sent' | 'not_configured' | 'failed'> {
   const webhookUrl = process.env.SMS_WEBHOOK_URL?.trim();
   const smsTo = (process.env.BOSS_SMS_PHONE || process.env.ADMIN_NOTIFICATION_WHATSAPP || '').trim();
-  if (!webhookUrl || !/^https:\/\//i.test(webhookUrl)) return 'not_configured';
+  const nowIso = new Date().toISOString();
+  if (!webhookUrl || !/^https:\/\//i.test(webhookUrl)) {
+    bossChannelDiagnostics.sms = {
+      lastAttemptAt: nowIso,
+      lastStatus: 'not_configured',
+      lastReason: 'Passerelle SMS HTTPS (SMS_WEBHOOK_URL) non configurée dans les Secrets du serveur.',
+    };
+    return 'not_configured';
+  }
   try {
     const resSms = await fetch(webhookUrl, {
       method: 'POST',
@@ -1214,69 +1523,209 @@ async function sendBossSmsAlert(messageBody: string): Promise<'sent' | 'not_conf
         source: 'NAYOPRO_BOSS_SECURITY',
       }),
     });
-    return resSms.ok ? 'sent' : 'failed';
-  } catch {
+    if (resSms.ok) {
+      bossChannelDiagnostics.sms = {
+        lastAttemptAt: nowIso,
+        lastStatus: 'sent',
+        lastReason: 'SMS transmis via passerelle HTTPS.',
+      };
+      return 'sent';
+    }
+    bossChannelDiagnostics.sms = {
+      lastAttemptAt: nowIso,
+      lastStatus: 'failed',
+      lastReason: `Erreur passerelle SMS HTTP ${resSms.status}.`,
+    };
+    return 'failed';
+  } catch (err) {
+    bossChannelDiagnostics.sms = {
+      lastAttemptAt: nowIso,
+      lastStatus: 'failed',
+      lastReason: `Échec réseau SMS : ${err instanceof Error ? err.message.slice(0, 120) : 'inconnu'}`,
+    };
     return 'failed';
   }
 }
 
 function getBossDeliveryChannelsConfigured() {
+  const hasResendKey = Boolean(process.env.RESEND_API_KEY?.trim());
+  const hasResendFrom = Boolean(process.env.RESEND_FROM_EMAIL?.trim());
+  const emailFailed = bossChannelDiagnostics.email.lastStatus === 'failed';
+  const emailOk = hasResendKey && !emailFailed;
+
+  const waMissing = [
+    ...(!process.env.WHATSAPP_API_TOKEN?.trim() ? ['WHATSAPP_API_TOKEN'] : []),
+    ...(!process.env.WHATSAPP_PHONE_NUMBER_ID?.trim() ? ['WHATSAPP_PHONE_NUMBER_ID'] : []),
+    ...(!process.env.ADMIN_NOTIFICATION_WHATSAPP?.trim() ? ['ADMIN_NOTIFICATION_WHATSAPP'] : []),
+  ];
+  const waFailed = bossChannelDiagnostics.whatsapp.lastStatus === 'failed';
+  const whatsappOk = waMissing.length === 0 && !waFailed;
+
+  const hasSmsWebhook = Boolean(
+    process.env.SMS_WEBHOOK_URL?.trim() && /^https:\/\//i.test(process.env.SMS_WEBHOOK_URL.trim())
+  );
+  const smsFailed = bossChannelDiagnostics.sms.lastStatus === 'failed';
+  const smsOk = hasSmsWebhook && !smsFailed;
+
+  const activeChannel: Boss2faChannel = whatsappOk
+    ? 'whatsapp'
+    : smsOk
+      ? 'sms'
+      : emailOk
+        ? 'email'
+        : 'screen';
+
+  const whatsappReason =
+    waMissing.length > 0
+      ? `Clés Meta WhatsApp manquantes dans Secrets : ${waMissing.join(', ')}.`
+      : waFailed && bossChannelDiagnostics.whatsapp.lastReason
+        ? bossChannelDiagnostics.whatsapp.lastReason
+        : 'Meta WhatsApp Cloud API configurée et prête.';
+
+  const emailReason = !hasResendKey
+    ? 'Clé RESEND_API_KEY absente dans les Secrets du serveur.'
+    : emailFailed && bossChannelDiagnostics.email.lastReason
+      ? bossChannelDiagnostics.email.lastReason
+      : hasResendFrom
+        ? 'Clé RESEND_API_KEY et domaine expéditeur configurés.'
+        : 'Clé RESEND_API_KEY configurée (expéditeur par défaut onboarding@resend.dev : vérifiez un domaine RESEND_FROM_EMAIL pour une livraison fiable).';
+
+  const smsReason = !hasSmsWebhook
+    ? 'Passerelle SMS HTTPS (SMS_WEBHOOK_URL) absente dans les Secrets du serveur.'
+    : smsFailed && bossChannelDiagnostics.sms.lastReason
+      ? bossChannelDiagnostics.sms.lastReason
+      : 'Passerelle SMS HTTPS configurée et prête.';
+
   return {
-    email: Boolean(process.env.RESEND_API_KEY?.trim()),
-    whatsapp: Boolean(
-      process.env.WHATSAPP_API_TOKEN?.trim() &&
-        process.env.WHATSAPP_PHONE_NUMBER_ID?.trim() &&
-        process.env.ADMIN_NOTIFICATION_WHATSAPP?.trim()
-    ),
-    sms: Boolean(process.env.SMS_WEBHOOK_URL?.trim() && /^https:\/\//i.test(process.env.SMS_WEBHOOK_URL.trim())),
+    email: emailOk,
+    whatsapp: whatsappOk,
+    sms: smsOk,
+    defaultChannel: 'whatsapp' as const,
+    activeChannel,
+    details: {
+      whatsapp: {
+        configured: whatsappOk,
+        status: whatsappOk ? ('ACTIF' as const) : ('NON CONFIGURÉ' as const),
+        isDefault: true,
+        missingKeys: waMissing,
+        reason: whatsappReason,
+        lastCheckedAt: bossChannelDiagnostics.whatsapp.lastAttemptAt,
+      },
+      email: {
+        configured: emailOk,
+        status: emailOk ? ('ACTIF' as const) : ('NON CONFIGURÉ' as const),
+        isDefault: false,
+        missingKeys: !hasResendKey ? ['RESEND_API_KEY'] : [],
+        reason: emailReason,
+        lastCheckedAt: bossChannelDiagnostics.email.lastAttemptAt,
+      },
+      sms: {
+        configured: smsOk,
+        status: smsOk ? ('ACTIF' as const) : ('NON CONFIGURÉ' as const),
+        isDefault: false,
+        missingKeys: !hasSmsWebhook ? ['SMS_WEBHOOK_URL'] : [],
+        reason: smsReason,
+        lastCheckedAt: bossChannelDiagnostics.sms.lastAttemptAt,
+      },
+    },
   };
 }
 
 async function dispatchBoss2faCode(
   channel: Boss2faChannel,
   code: string,
-  dbState: DatabaseState
-): Promise<{ status: 'sent' | 'not_configured' | 'failed'; actualChannel: Boss2faChannel; notice?: string }> {
+  dbState: DatabaseState,
+  meta?: {
+    purpose?: 'login' | 'reset';
+    geo?: IpGeoLocationInfo;
+    device?: string;
+  }
+): Promise<{
+  status: 'sent' | 'screen_fallback';
+  actualChannel: Boss2faChannel;
+  screenFallbackCode?: string;
+  notice?: string;
+}> {
   const bossEmail = getEffectiveFounderEmail(dbState);
-  const textMsg = `[NAYOPRO BOSS 2FA] Votre code de double vérification est : ${code}. Valable 5 minutes. Ne le partagez jamais.`;
-  const html = `<div style="font-family:sans-serif;padding:20px;background:#04112B;color:#fff;border-radius:12px;">
-    <h2 style="color:#00C2A8;margin-top:0;">NAYO PRO — Double vérification Boss (2FA)</h2>
-    <p>Votre code unique de connexion (valable <strong>5 minutes</strong>) :</p>
-    <p style="font-size:32px;letter-spacing:6px;font-weight:900;background:#0A2A5E;padding:12px 18px;border-radius:10px;display:inline-block;">${code}</p>
-    <p style="font-size:12px;color:#cbd5e1;">Si vous n'êtes pas à l'origine de cette connexion, changez votre mot de passe immédiatement.</p>
+  const purpose = meta?.purpose === 'reset' ? 'reset' : 'login';
+  const geo = meta?.geo;
+  const locationLine = geo
+    ? geo.isTest
+      ? `TEST (IP test : ${geo.ip} · Ville : TEST · Pays : TEST)`
+      : `${geo.ip} · Ville : ${geo.city} · Pays : ${geo.countryName} (${geo.countryCode})`
+    : 'Origine vérifiée';
+  const deviceLine = meta?.device || 'Appareil';
+
+  const textMsg =
+    purpose === 'reset'
+      ? `[NAYOPRO] CODE POUR RÉINITIALISER TON CODE BOSS : ${code}. Valable 10 minutes. Origine : ${locationLine}.`
+      : `[NAYOPRO] CODE POUR TE CONNECTER (Boss) : ${code}. Valable 10 minutes. Origine : ${locationLine}.`;
+
+  const emailSubject =
+    purpose === 'reset'
+      ? 'Code pour RÉINITIALISER ton code Boss — NAYO PRO (10 minutes)'
+      : 'Code pour TE CONNECTER — NAYO PRO (10 minutes)';
+
+  const badgeHtml =
+    purpose === 'reset'
+      ? `<div style="display:inline-block;background:#F59E0B;color:#04112B;padding:8px 14px;border-radius:8px;font-weight:900;font-size:12px;letter-spacing:0.5px;margin-bottom:12px;">MOT DE PASSE OUBLIÉ — RÉINITIALISATION</div>`
+      : `<div style="display:inline-block;background:#00C2A8;color:#04112B;padding:8px 14px;border-radius:8px;font-weight:900;font-size:12px;letter-spacing:0.5px;margin-bottom:12px;">CONNEXION NORMALE BOSS</div>`;
+
+  const bigTitle =
+    purpose === 'reset'
+      ? 'CODE POUR RÉINITIALISER TON CODE BOSS'
+      : 'CODE POUR TE CONNECTER';
+
+  const purposeDesc =
+    purpose === 'reset'
+      ? "Utilisez ce code à 6 chiffres uniquement dans l'écran <strong>« J'ai oublié mon code »</strong> pour changer votre mot de passe Boss (valable <strong>10 minutes</strong>)."
+      : 'Utilisez ce code à 6 chiffres pour <strong>valider votre connexion</strong> au compte Boss NAYO PRO (valable <strong>10 minutes</strong>).';
+
+  const html = `<div style="font-family:sans-serif;padding:24px;background:#04112B;color:#fff;border-radius:14px;">
+    ${badgeHtml}
+    <h1 style="font-size:26px;line-height:1.25;color:#ffffff;margin:0 0 12px 0;font-weight:900;">${bigTitle}</h1>
+    <p style="font-size:14px;color:#e2e8f0;margin:0 0 16px 0;">${purposeDesc}</p>
+    <p style="font-size:36px;letter-spacing:8px;font-weight:900;background:#0A2A5E;color:#00C2A8;padding:16px 22px;border-radius:12px;display:inline-block;margin:0 0 18px 0;">${code}</p>
+    <div style="background:#0A1D42;padding:12px 16px;border-radius:10px;font-size:13px;color:#cbd5e1;margin-bottom:12px;">
+      <p style="margin:0 0 4px 0;"><strong>Origine :</strong> ${locationLine}</p>
+      <p style="margin:0 0 4px 0;"><strong>Appareil :</strong> ${deviceLine}</p>
+      <p style="margin:0;"><strong>Durée de validité :</strong> 10 minutes</p>
+    </div>
+    <p style="font-size:12px;color:#94a3b8;margin:0;">Si vous n'êtes pas à l'origine de cette demande, changez votre code Boss immédiatement.</p>
   </div>`;
 
-  let status: 'sent' | 'not_configured' | 'failed' = 'not_configured';
-  let actualChannel: Boss2faChannel = channel;
-  if (channel === 'email') {
-    status = await sendBossEmailDirect(bossEmail, 'Code 2FA Boss NAYO PRO (5 minutes)', html);
-  } else if (channel === 'whatsapp') {
-    status = await sendBossWhatsappDirect(textMsg);
-  } else {
-    status = await sendBossSmsAlert(textMsg);
-  }
+  const preferred: Array<'whatsapp' | 'sms' | 'email'> =
+    channel === 'email'
+      ? ['email', 'whatsapp', 'sms']
+      : channel === 'sms'
+        ? ['sms', 'whatsapp', 'email']
+        : ['whatsapp', 'sms', 'email'];
 
-  // Si WhatsApp/SMS n'est pas configuré ou échoue, envoi automatique de secours par Email Boss
-  let notice: string | undefined;
-  if (status !== 'sent' && channel !== 'email') {
-    const emailFallback = await sendBossEmailDirect(bossEmail, 'Code 2FA Boss NAYO PRO (5 minutes)', html);
-    if (emailFallback === 'sent') {
-      status = 'sent';
-      actualChannel = 'email';
-      notice = `Le canal ${channel.toUpperCase()} n'est pas encore activé. Le code 2FA a été envoyé automatiquement sur votre email Boss (${maskEmailAddress(bossEmail)}).`;
+  for (const candidate of preferred) {
+    let status: 'sent' | 'not_configured' | 'failed' = 'not_configured';
+    if (candidate === 'whatsapp') status = await sendBossWhatsappDirect(textMsg);
+    else if (candidate === 'sms') status = await sendBossSmsAlert(textMsg);
+    else status = await sendBossEmailDirect(bossEmail, emailSubject, html);
+
+    if (status === 'sent') {
+      const notice =
+        candidate !== channel && channel !== 'screen'
+          ? `Code NON envoyé via ${channel.toUpperCase()} (canal non configuré). Envoi automatique effectué via ${candidate.toUpperCase()} (valable 10 minutes).`
+          : undefined;
+      return { status: 'sent', actualChannel: candidate, notice };
     }
   }
 
-  if (status !== 'sent') {
-    if (process.env.NODE_ENV !== 'production') {
-      console.info(`[NAYOPRO-2FA-DEV] Code 2FA Boss (${channel}) pour ${bossEmail} : ${code} (expire dans 5 min)`);
-    }
-    notice =
-      status === 'not_configured'
-        ? `Le canal ${channel.toUpperCase()} n'est pas encore configuré côté serveur (Secrets). Choisissez un autre canal ou configurez RESEND_API_KEY / WHATSAPP_API_TOKEN / SMS_WEBHOOK_URL.`
-        : `L'envoi via ${channel.toUpperCase()} a échoué. Essayez un autre canal (Email / WhatsApp / SMS).`;
+  const chosenLabel = channel === 'email' ? 'Email' : channel === 'sms' ? 'SMS' : 'WhatsApp';
+  if (process.env.NODE_ENV !== 'production') {
+    console.info(`[NAYOPRO-2FA-SCREEN] Code 2FA Boss (${purpose}, mode déblocage écran) : ${code} (valable 10 minutes)`);
   }
-  return { status, actualChannel, notice };
+  return {
+    status: 'screen_fallback',
+    actualChannel: 'screen',
+    screenFallbackCode: code,
+    notice: `Code NON envoyé, canal ${chosenLabel} non configuré (ni WhatsApp, ni Email, ni SMS). Voici ton code à l’écran pour entrer (valable 10 minutes), le temps de configurer la clé.`,
+  };
 }
 
 async function createAndSendBoss2faChallenge(
@@ -1294,8 +1743,7 @@ async function createAndSendBoss2faChallenge(
   const otpCode = generate6DigitOtp();
   const salt = crypto.randomBytes(16).toString('hex');
   const challengeId = crypto.randomBytes(24).toString('hex');
-  const ip = getClientIp(req);
-  const country = detectCountryHeaderSync(req);
+  const geo = await resolveIpGeoLocation(req);
   const device = formatDeviceLabel(req);
   const uaHash = computeUaHash(req);
 
@@ -1303,29 +1751,36 @@ async function createAndSendBoss2faChallenge(
     userId: opts.user.id,
     targetRole: opts.user.role,
     loginFlow: opts.loginFlow,
+    purpose: 'login',
     codeHash: hashOtpCode(otpCode, salt),
     salt,
     expiresAt: now + BOSS_2FA_TTL_MS,
     attempts: 0,
     channel: requestedChannel,
-    ip,
-    country,
+    ip: geo.ip,
+    country: geo.isTest ? 'TEST' : geo.countryName,
+    city: geo.city,
+    isTest: geo.isTest,
     device,
     uaHash,
     createdAt: now,
   });
 
-  const dispatch = await dispatchBoss2faCode(requestedChannel, otpCode, dbState);
+  const dispatch = await dispatchBoss2faCode(requestedChannel, otpCode, dbState, {
+    purpose: 'login',
+    geo,
+    device,
+  });
   const stored = bossPending2faChallenges.get(challengeId);
   if (stored) {
     stored.channel = dispatch.actualChannel;
   }
 
   addAdminLog(
-    `2FA Boss déclenché (${opts.loginFlow.toUpperCase()} / ${dispatch.actualChannel.toUpperCase()})`,
-    `Pays: ${country} · Appareil: ${device}`,
+    `2FA Connexion Boss (${opts.loginFlow.toUpperCase()} / ${dispatch.actualChannel.toUpperCase()})`,
+    `${geo.displayLabel} · Appareil: ${device}`,
     'Sécurité 2FA Boss',
-    ip
+    geo.ip
   );
   saveDatabase();
 
@@ -1337,6 +1792,8 @@ async function createAndSendBoss2faChallenge(
     deliveryStatus: dispatch.status,
     emailMasked: maskEmailAddress(getEffectiveFounderEmail(dbState)),
     phoneMasked: maskPhoneNumber(getEffectiveFounderPhone(dbState)),
+    requesterLocation: geo,
+    ...(dispatch.screenFallbackCode ? { bossScreenCode: dispatch.screenFallbackCode } : {}),
     ...(dispatch.notice ? { notice: dispatch.notice } : {}),
   };
 }
@@ -1356,7 +1813,8 @@ function emitBossRealtimeAlert(params: {
   }
   const nowIso = new Date().toISOString();
   const safeIp = sanitizeText(params.ip, 80) || 'inconnue';
-  const safeCountry = sanitizeText(params.country, 24) || 'GLOBAL';
+  const safeCountry =
+    sanitizeText(params.country, 64) || (isTestOrLocalIp(safeIp) ? 'TEST' : 'Inconnu');
   const safeDevice = sanitizeText(params.device, 120) || 'Appareil inconnu';
 
   // Anti-spam: éviter de dupliquer exactement le même type + IP en moins de 10s
@@ -4085,7 +4543,13 @@ export async function createApp(
     const identifierLower = rawIdentifier.trim().toLowerCase();
     const normalizedPhone = normalizeKinshasaPhone(rawIdentifier);
     const secretCode = sanitizeText(req.body?.secretCode, 10).replace(/\s+/g, '');
-    const lockKey = `${ip}:${identifierUpper || normalizedPhone || 'empty'}`;
+    const canonicalLockId =
+      normalizedPhone.length >= 8
+        ? normalizedPhone
+        : rawIdentifier.includes('@')
+          ? identifierLower
+          : identifierUpper || 'empty';
+    const lockKey = `${ip}:${canonicalLockId}`;
     const existingLock = codeLoginFailures.get(lockKey);
     const now = Date.now();
     if (existingLock && existingLock.lockedUntil > now) {
@@ -4111,38 +4575,31 @@ export async function createApp(
           (normalizedPhone.length >= 8 && u.phone && isSamePhoneNumber(u.phone, rawIdentifier)))
     );
 
+    const isBossCandidate = isBossAccountMatch(db, user, rawIdentifier);
+    if (!user && isBossCandidate) {
+      user = ensureAdminAccount();
+    }
+
     let firestoreCodeVerified = false;
+    let firestoreMatchedUser = false;
     if (!user) {
       // Fallback sécurisé côté serveur : vérifier le compte existant directement dans Firestore `users`
       const fsUser = await lookupFirestoreUserForLogin(rawIdentifier);
       if (fsUser) {
+        firestoreMatchedUser = true;
         if (fsUser.suspended) {
           res.status(403).json({
             error: `Ce compte est bloqué par la sécurité NAYOpro. Contactez l'Administrateur NAYOpro : ${BRAND_INFO.phoneDisplay}.`,
           });
           return;
         }
-        if (!fsUser.codeSecret || !timingSafeEqualSecret(fsUser.codeSecret, secretCode)) {
-          const prev = codeLoginFailures.get(lockKey);
-          const count = (prev && prev.lockedUntil <= now ? prev.count : 0) + 1;
-          if (count >= CODE_MAX_FAILURES) {
-            codeLoginFailures.set(lockKey, { count, lockedUntil: now + CODE_LOCKOUT_MS });
-            res.status(429).json({
-              error: '3 tentatives incorrectes : accès bloqué pendant 10 minutes pour votre sécurité.',
-            });
-            return;
-          }
-          codeLoginFailures.set(lockKey, { count, lockedUntil: 0 });
-          res.status(401).json({
-            error: `Identifiant ou Code Secret incorrect (${CODE_MAX_FAILURES - count} essai(s) restant(s)).`,
-          });
-          return;
+        if (fsUser.codeSecret && timingSafeEqualSecret(fsUser.codeSecret, secretCode)) {
+          firestoreCodeVerified = true;
         }
-        firestoreCodeVerified = true;
         const existingById = db.users.find((u) => u.id === fsUser.id);
         if (existingById) {
           user = existingById;
-        } else {
+        } else if (firestoreCodeVerified) {
           const nowIso = new Date().toISOString();
           const syncedUser: StoredUser = {
             id: fsUser.id,
@@ -4175,9 +4632,39 @@ export async function createApp(
       }
     }
 
-    const validSecret = Boolean(
+    if (!user && !firestoreMatchedUser) {
+      const notFoundMsg = rawIdentifier.includes('@')
+        ? 'Email non trouvé.'
+        : normalizedPhone.length >= 8
+          ? 'Numéro non trouvé.'
+          : 'Identifiant ou Code Matricule non trouvé.';
+      res.status(401).json({ error: notFoundMsg, reason: 'IDENTIFIER_NOT_FOUND' });
+      return;
+    }
+
+    let validSecret = Boolean(
       firestoreCodeVerified || (user?.secretCodeHash && verifyPassword(secretCode, user.secretCodeHash))
     );
+
+    if (!validSecret && isBossAccountMatch(db, user, rawIdentifier)) {
+      const envPin = process.env.ADMIN_PIN?.trim();
+      const envPass = !db.adminCredentialOverriddenAt ? process.env.ADMIN_PASSCODE?.trim() : '';
+      if (
+        (envPin && timingSafeEqualSecret(secretCode, envPin)) ||
+        (envPass && timingSafeEqualSecret(secretCode, envPass)) ||
+        (db.adminPinHash && verifyPassword(secretCode, db.adminPinHash)) ||
+        (db.adminCredentialHash && verifyPassword(secretCode, db.adminCredentialHash)) ||
+        (user?.passwordHash && verifyPassword(secretCode, user.passwordHash))
+      ) {
+        validSecret = true;
+      } else {
+        const fsBossUser = await lookupFirestoreUserForLogin(rawIdentifier);
+        if (fsBossUser?.codeSecret && timingSafeEqualSecret(fsBossUser.codeSecret, secretCode)) {
+          validSecret = true;
+        }
+      }
+    }
+
     if (!user || !validSecret) {
       const prev = codeLoginFailures.get(lockKey);
       const count = (prev && prev.lockedUntil <= now ? prev.count : 0) + 1;
@@ -4185,21 +4672,26 @@ export async function createApp(
         codeLoginFailures.set(lockKey, { count, lockedUntil: now + CODE_LOCKOUT_MS });
         res.status(429).json({
           error: '3 tentatives incorrectes : accès bloqué pendant 10 minutes pour votre sécurité.',
+          reason: 'WRONG_CODE',
         });
         return;
       }
       codeLoginFailures.set(lockKey, { count, lockedUntil: 0 });
       res.status(401).json({
-        error: `Identifiant ou Code Secret incorrect (${CODE_MAX_FAILURES - count} essai(s) restant(s)).`,
+        error: `Code incorrect (${CODE_MAX_FAILURES - count} essai(s) restant(s)).`,
+        reason: 'WRONG_CODE',
       });
       return;
     }
 
-    if (user.suspended) {
+    if (user.suspended && !isBossAccountMatch(db, user, rawIdentifier)) {
       res.status(403).json({
         error: `Ce compte est bloqué par la sécurité NAYOpro. Contactez l'Administrateur NAYOpro : ${BRAND_INFO.phoneDisplay}.`,
       });
       return;
+    }
+    if (user.suspended && isBossAccountMatch(db, user, rawIdentifier)) {
+      user.suspended = false;
     }
 
     codeLoginFailures.delete(lockKey);
@@ -4828,29 +5320,55 @@ export async function createApp(
     }
 
     const db = getDb();
-    // Reconnaissance unifiée : téléphone 243... / +243... OU email
-    const user = db.users.find(
+    // Reconnaissance unifiée : téléphone 243... / +243... / 00243... / 08... OU email
+    let user = db.users.find(
       (u) =>
         (normalizedPhone.length >= 8 && u.phone && isSamePhoneNumber(u.phone, identifier)) ||
         (identifier.includes('@') && u.email && u.email.toLowerCase() === identifierLower)
     );
+    const isBossCandidate = isBossAccountMatch(db, user, identifier);
+    if (!user && isBossCandidate) {
+      user = ensureAdminAccount();
+    }
 
     if (!user) {
       recordAuthFailure(rateKey);
-      res.status(401).json({ error: 'Numéro de téléphone ou mot de passe incorrect.' });
+      res.status(401).json({
+        error: identifier.includes('@') ? 'Email non trouvé.' : 'Numéro non trouvé.',
+        reason: 'IDENTIFIER_NOT_FOUND',
+      });
       return;
     }
 
-    if (!user.passwordHash || !verifyPassword(password, user.passwordHash)) {
+    let validPass = Boolean(user.passwordHash && verifyPassword(password, user.passwordHash));
+    if (!validPass && isBossCandidate && password.length > 0) {
+      const envPass = !db.adminCredentialOverriddenAt ? process.env.ADMIN_PASSCODE?.trim() : '';
+      const envPin = process.env.ADMIN_PIN?.trim();
+      if (
+        (envPass && timingSafeEqualSecret(password, envPass)) ||
+        (db.adminCredentialHash && verifyPassword(password, db.adminCredentialHash)) ||
+        (/^\d{4}$/.test(password) && envPin && timingSafeEqualSecret(password, envPin)) ||
+        (/^\d{4}$/.test(password) && db.adminPinHash && verifyPassword(password, db.adminPinHash)) ||
+        (/^\d{4}$/.test(password) && user.secretCodeHash && verifyPassword(password, user.secretCodeHash))
+      ) {
+        validPass = true;
+      }
+    }
+
+    if (!validPass) {
       recordAuthFailure(rateKey);
-      res.status(401).json({ error: 'Numéro de téléphone ou mot de passe incorrect.' });
+      res.status(401).json({ error: 'Code incorrect.', reason: 'WRONG_CODE' });
       return;
     }
-    if (user.suspended) {
+    if (user.suspended && !isBossCandidate) {
       res.status(403).json({
         error: `Ce compte est bloqué par la sécurité NAYOpro. Contactez l'Administrateur NAYOpro : ${BRAND_INFO.phoneDisplay}.`,
       });
       return;
+    }
+    if (user.suspended && isBossCandidate) {
+      user.suspended = false;
+      saveDatabase();
     }
 
     clearAuthFailures(rateKey);
@@ -4979,8 +5497,8 @@ export async function createApp(
     }
   });
 
-  // CONNEXION ADMIN SÉCURISÉE (2 CLÉS UNIQUEMENT : WhatsApp Fondateur + Mot de passe Admin)
-  // Délai 2s obligatoire par tentative · 3 échecs = blocage 30 min · 5 échecs = bannissement IP 24h · Zéro fuite d'indice
+  // CONNEXION ADMIN SÉCURISÉE (Numéro 243.../+243.../00243.../08... OU Email Boss dimbelejeremie50@gmail.com + Code)
+  // Délai 2s obligatoire par tentative · 3 échecs = blocage 30 min · 5 échecs = bannissement IP 24h · Diagnostic clair
   app.post('/api/auth/admin-login', async (req, res) => {
     const startedAt = Date.now();
     const waitRemainingDelay = async () => {
@@ -5001,7 +5519,8 @@ export async function createApp(
         await waitRemainingDelay();
         res.setHeader('Retry-After', String(retrySec));
         res.status(403).json({
-          error: 'Accès bloqué pendant 24 heures suite à plusieurs tentatives échouées.',
+          error:
+            "Accès bloqué pendant 24 heures suite à plusieurs tentatives échouées. Utilisez « J'ai oublié mon code » (Email Boss + 2FA) pour débloquer immédiatement.",
           bannedUntil: existingSec.bannedUntil,
           blockTier: '24h',
         });
@@ -5045,7 +5564,8 @@ export async function createApp(
           await waitRemainingDelay();
           res.setHeader('Retry-After', String(Math.ceil(ADMIN_IP_BAN_24H_MS / 1000)));
           res.status(403).json({
-            error: 'Accès bloqué pendant 24 heures suite à 5 tentatives échouées.',
+            error:
+              "Accès bloqué pendant 24 heures suite à 5 tentatives échouées. Utilisez « J'ai oublié mon code » (Email Boss + 2FA) pour débloquer immédiatement.",
             bannedUntil,
             blockTier: '24h',
           });
@@ -5061,42 +5581,41 @@ export async function createApp(
         await waitRemainingDelay();
         res.setHeader('Retry-After', String(retrySec));
         res.status(429).json({
-          error: 'Accès bloqué pendant 30 minutes suite à plusieurs tentatives échouées.',
+          error:
+            "Accès bloqué pendant 30 minutes suite à plusieurs tentatives échouées. Utilisez « J'ai oublié mon code » (Email Boss + 2FA) si besoin.",
           lockedUntil: existingSec.lockedUntil,
           blockTier: '30m',
         });
         return;
       }
 
-      const submittedPhone = normalizeFounderPhone(req.body?.whatsapp ?? req.body?.phone);
-      const expectedPhone = normalizeFounderPhone(getEffectiveFounderPhone(db));
-      const phoneMatchesFounder = Boolean(
-        submittedPhone.length >= 8 &&
-          expectedPhone.length >= 8 &&
-          timingSafeEqualSecret(submittedPhone, expectedPhone)
+      const rawIdentifier = sanitizeText(
+        req.body?.identifier ?? req.body?.email ?? req.body?.whatsapp ?? req.body?.phone,
+        160
       );
+      const modeRaw = typeof req.body?.mode === 'string' ? req.body.mode.trim().toLowerCase() : '';
+      const isEmailMode = modeRaw === 'email' || (modeRaw !== 'phone' && rawIdentifier.includes('@'));
 
-      const password = typeof req.body?.password === 'string' ? req.body.password : '';
-      const envPass = process.env.ADMIN_PASSCODE?.trim();
-      let validPass = false;
-      if (password.length > 0) {
-        if (envPass && envPass.length > 0) {
-          validPass = timingSafeEqualSecret(password, envPass);
-        } else if (db.adminCredentialHash) {
-          validPass = verifyPassword(password, db.adminCredentialHash);
-        }
-      }
+      const adminUserInDb = ensureAdminAccount();
+      const expectedEmail = getEffectiveFounderEmail(db);
+      const expectedPhone = getEffectiveFounderPhone(db);
 
-      // Vérifier strictement que le compte Fondateur dans la base correspond bien à l'email Boss
-      const adminUserInDb = db.users.find(
-        (u) => u.role === 'ADMIN' && !u.suspended && isBossEmail(u.email)
-      );
-      const dbFounderPhoneMatches = Boolean(
-        adminUserInDb &&
-          normalizeFounderPhone(adminUserInDb.phone) === expectedPhone
-      );
+      const identifierMatchesFounder = isEmailMode
+        ? Boolean(
+            rawIdentifier &&
+              (isBossEmail(rawIdentifier) || normalizeBossEmail(rawIdentifier) === expectedEmail.toLowerCase())
+          )
+        : Boolean(
+            rawIdentifier &&
+              (isSamePhoneNumber(rawIdentifier, expectedPhone) ||
+                isSamePhoneNumber(rawIdentifier, adminUserInDb.phone) ||
+                isSamePhoneNumber(rawIdentifier, db.siteSettings?.supportWhatsapp))
+          );
 
-      if (!phoneMatchesFounder || !validPass || !dbFounderPhoneMatches) {
+      const recordFailedAttemptAndRespond = async (
+        status401Message: string,
+        reason: 'IDENTIFIER_NOT_FOUND' | 'WRONG_CODE'
+      ) => {
         if (!db.adminIpSecurity || typeof db.adminIpSecurity !== 'object') {
           db.adminIpSecurity = {};
         }
@@ -5134,7 +5653,8 @@ export async function createApp(
           await waitRemainingDelay();
           res.setHeader('Retry-After', String(Math.ceil(ADMIN_IP_BAN_24H_MS / 1000)));
           res.status(403).json({
-            error: 'Accès bloqué pendant 24 heures suite à 5 tentatives échouées.',
+            error:
+              "Accès bloqué pendant 24 heures suite à 5 tentatives échouées. Utilisez « J'ai oublié mon code » (Email Boss + 2FA) pour débloquer immédiatement.",
             bannedUntil,
             blockTier: '24h',
           });
@@ -5161,7 +5681,8 @@ export async function createApp(
           await waitRemainingDelay();
           res.setHeader('Retry-After', String(Math.ceil(ADMIN_LOCKOUT_30M_MS / 1000)));
           res.status(429).json({
-            error: 'Accès bloqué pendant 30 minutes suite à 3 essais ratés.',
+            error:
+              "Accès bloqué pendant 30 minutes suite à 3 essais ratés. Utilisez « J'ai oublié mon code » si besoin.",
             lockedUntil,
             blockTier: '30m',
           });
@@ -5176,17 +5697,47 @@ export async function createApp(
         };
         saveDatabase();
         await waitRemainingDelay();
-        res.status(401).json({ error: 'Identifiants incorrects.' });
+        res.status(401).json({ error: status401Message, reason });
+      };
+
+      if (!identifierMatchesFounder) {
+        await recordFailedAttemptAndRespond(
+          isEmailMode ? 'Email non trouvé.' : 'Numéro non trouvé.',
+          'IDENTIFIER_NOT_FOUND'
+        );
         return;
       }
 
-      // Mot de passe valide -> DOUBLE VÉRIFICATION (2FA) OBLIGATOIRE POUR LE BOSS UNIQUEMENT
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      const envPass = !db.adminCredentialOverriddenAt ? process.env.ADMIN_PASSCODE?.trim() : '';
+      const envPin = process.env.ADMIN_PIN?.trim();
+      let validPass = false;
+      if (password.length > 0) {
+        if (envPass && timingSafeEqualSecret(password, envPass)) {
+          validPass = true;
+        } else if (db.adminCredentialHash && verifyPassword(password, db.adminCredentialHash)) {
+          validPass = true;
+        } else if (adminUserInDb.passwordHash && verifyPassword(password, adminUserInDb.passwordHash)) {
+          validPass = true;
+        } else if (/^\d{4}$/.test(password)) {
+          if (envPin && timingSafeEqualSecret(password, envPin)) validPass = true;
+          else if (db.adminPinHash && verifyPassword(password, db.adminPinHash)) validPass = true;
+          else if (adminUserInDb.secretCodeHash && verifyPassword(password, adminUserInDb.secretCodeHash)) validPass = true;
+        }
+      }
+
+      if (!validPass) {
+        await recordFailedAttemptAndRespond('Code incorrect.', 'WRONG_CODE');
+        return;
+      }
+
+      // Identifiant + 1er code valides -> DOUBLE VÉRIFICATION (2FA) OBLIGATOIRE POUR LE BOSS UNIQUEMENT
       if (db.adminIpSecurity && db.adminIpSecurity[ip]) {
         delete db.adminIpSecurity[ip];
       }
-      const admin = ensureAdminAccount();
+      clearCodeLoginFailuresForUser({ rawIdentifier, user: adminUserInDb });
       const challengePayload = await createAndSendBoss2faChallenge(req, db, {
-        user: admin,
+        user: adminUserInDb,
         loginFlow: 'admin',
         channelRaw: req.body?.channel,
       });
@@ -5200,15 +5751,16 @@ export async function createApp(
     }
   });
 
-  function finalizeBossLoginWithDeviceCheck(
+  async function finalizeBossLoginWithDeviceCheck(
     req: Request,
     res: Response,
     methodLabel: string,
     target?: { userId: string; targetRole: UserRole }
-  ): void {
+  ): Promise<void> {
     const db = getDb();
-    const ip = getClientIp(req);
-    const country = detectCountryHeaderSync(req);
+    const geo = await resolveIpGeoLocation(req);
+    const ip = geo.ip;
+    const country = geo.isTest ? 'TEST' : `${geo.city}, ${geo.countryName}`;
     const device = formatDeviceLabel(req);
     const uaHash = computeUaHash(req);
     const nowIso = new Date().toISOString();
@@ -5222,12 +5774,12 @@ export async function createApp(
     const existingDevice = db.bossKnownDevices.find(
       (d) => d.country === country && d.ip === ip && d.uaHash === uaHash
     );
-    if (!existingDevice && db.bossKnownDevices.length > 0) {
+    if (!existingDevice && db.bossKnownDevices.length > 0 && !geo.isTest) {
       emitBossRealtimeAlert({
         type: 'BOSS_NEW_DEVICE',
         severity: 'HIGH',
         title: 'Connexion Boss depuis un nouvel appareil / pays / IP',
-        message: `Connexion réussie (${methodLabel}) depuis ${country} (${ip}, ${device}).`,
+        message: `Connexion réussie (${methodLabel}) depuis ${geo.displayLabel}, ${device}.`,
         ip,
         country,
         device,
@@ -5258,7 +5810,7 @@ export async function createApp(
       finalRole !== 'ADMIN' && targetUser.providerId
         ? db.providers.find((p) => p.id === targetUser.providerId) || null
         : null;
-    addAdminLog(`Connexion Boss sécurisée (${methodLabel})`, `${country} · ${device}`, targetUser.name, ip);
+    addAdminLog(`Connexion Boss sécurisée (${methodLabel})`, `${geo.displayLabel} · ${device}`, targetUser.name, ip);
     saveDatabase();
     res.json({ token, user: sanitizeUser(targetUser), provider });
   }
@@ -5278,20 +5830,21 @@ export async function createApp(
     }
     if (Date.now() > challenge.expiresAt) {
       bossPending2faChallenges.delete(challengeId);
-      res.status(401).json({ error: 'Ce code a expiré (5 minutes). Demandez un nouveau code.' });
+      res.status(401).json({ error: 'Ce code a expiré (10 minutes). Demandez un nouveau code.' });
       return;
     }
     if (!verifyOtpCode(rawCode, challenge.salt, challenge.codeHash)) {
       challenge.attempts += 1;
       if (challenge.attempts >= BOSS_2FA_MAX_ATTEMPTS) {
         bossPending2faChallenges.delete(challengeId);
+        const geo = await resolveIpGeoLocation(req);
         emitBossRealtimeAlert({
           type: 'BOSS_5_FAILED',
           severity: 'CRITICAL',
           title: '5 codes 2FA Boss incorrects',
-          message: `Défi 2FA annulé après 5 essais incorrects.`,
-          ip: getClientIp(req),
-          country: detectCountryHeaderSync(req),
+          message: `Défi 2FA annulé après 5 essais incorrects (${geo.displayLabel}).`,
+          ip: geo.ip,
+          country: geo.isTest ? 'TEST' : `${geo.city}, ${geo.countryName}`,
           device: formatDeviceLabel(req),
         });
         res.status(403).json({ error: 'Trop de codes incorrects. Reconnectez-vous depuis le début.' });
@@ -5304,7 +5857,7 @@ export async function createApp(
     }
     const target = { userId: challenge.userId, targetRole: challenge.targetRole };
     bossPending2faChallenges.delete(challengeId);
-    finalizeBossLoginWithDeviceCheck(
+    await finalizeBossLoginWithDeviceCheck(
       req,
       res,
       `2FA ${challenge.loginFlow.toUpperCase()} / ${challenge.channel.toUpperCase()}`,
@@ -5322,26 +5875,39 @@ export async function createApp(
       return;
     }
     const db = getDb();
+    const geo = await resolveIpGeoLocation(req);
+    const device = formatDeviceLabel(req);
     const newCode = generate6DigitOtp();
     const newSalt = crypto.randomBytes(16).toString('hex');
     challenge.codeHash = hashOtpCode(newCode, newSalt);
     challenge.salt = newSalt;
     challenge.expiresAt = Date.now() + BOSS_2FA_TTL_MS;
     challenge.attempts = 0;
+    challenge.ip = geo.ip;
+    challenge.country = geo.isTest ? 'TEST' : geo.countryName;
+    challenge.city = geo.city;
+    challenge.isTest = geo.isTest;
 
-    const dispatch = await dispatchBoss2faCode(requestedChannel, newCode, db);
+    const dispatch = await dispatchBoss2faCode(requestedChannel, newCode, db, {
+      purpose: challenge.purpose || 'login',
+      geo,
+      device,
+    });
     challenge.channel = dispatch.actualChannel;
     res.json({
       ok: true,
       channel: dispatch.actualChannel,
       expiresInSec: Math.round(BOSS_2FA_TTL_MS / 1000),
       deliveryStatus: dispatch.status,
+      requesterLocation: geo,
+      ...(dispatch.screenFallbackCode ? { bossScreenCode: dispatch.screenFallbackCode } : {}),
       ...(dispatch.notice ? { notice: dispatch.notice } : {}),
     });
   });
 
   app.post('/api/auth/admin-2fa/recover', async (req, res) => {
-    const ip = getClientIp(req);
+    const geo = await resolveIpGeoLocation(req);
+    const ip = geo.ip;
     const now = Date.now();
     const db = getDb();
     const existingSec = pruneAndGetAdminIpSecurity(db, ip, now);
@@ -5358,7 +5924,7 @@ export async function createApp(
         title: 'Tentative de récupération 2FA avec mauvais email',
         message: `Email saisi non autorisé : ${sanitizeText(emailInput, 80) || '(vide)'}.`,
         ip,
-        country: detectCountryHeaderSync(req),
+        country: geo.isTest ? 'TEST' : `${geo.city}, ${geo.countryName}`,
         device: formatDeviceLabel(req),
       });
       res.status(403).json({ error: 'Seul l’email du Boss (dimbelejeremie50@gmail.com) peut récupérer l’accès 2FA.' });
@@ -5388,7 +5954,7 @@ export async function createApp(
         title: 'Réponse secrète 2FA Boss incorrecte',
         message: `Tentative de récupération échouée (${nextFailures}/5).`,
         ip,
-        country: detectCountryHeaderSync(req),
+        country: geo.isTest ? 'TEST' : `${geo.city}, ${geo.countryName}`,
         device: formatDeviceLabel(req),
       });
       saveDatabase();
@@ -5396,7 +5962,201 @@ export async function createApp(
       res.status(401).json({ error: 'Réponse secrète incorrecte.' });
       return;
     }
-    finalizeBossLoginWithDeviceCheck(req, res, 'RÉCUPÉRATION QUESTION SECRÈTE');
+    await finalizeBossLoginWithDeviceCheck(req, res, 'RÉCUPÉRATION QUESTION SECRÈTE');
+  });
+
+  app.get('/api/auth/admin-recovery-info', (_req, res) => {
+    const db = getDb();
+    res.json({
+      question: db.boss2faRecoveryQuestion || 'Quel est le nom de votre plateforme mondiale ?',
+      answerConfigured: Boolean(db.boss2faRecoveryAnswerHash),
+      emailMasked: maskEmailAddress(getEffectiveFounderEmail(db)),
+    });
+  });
+
+  app.post('/api/auth/admin-forgot-code/start', async (req, res) => {
+    const geo = await resolveIpGeoLocation(req);
+    const ip = geo.ip;
+    const device = formatDeviceLabel(req);
+    const rateKey = `forgot-boss:${ip}`;
+    const limit = checkAuthRateLimit(rateKey);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
+      res.status(429).json({
+        error: `Trop de demandes de réinitialisation. Patientez ${Math.ceil(limit.retryAfterSec / 60)} minute(s).`,
+      });
+      return;
+    }
+
+    const db = getDb();
+    const emailInput = String(req.body?.email || '').trim().toLowerCase();
+    if (!isBossEmail(emailInput)) {
+      recordAuthFailure(rateKey);
+      emitBossRealtimeAlert({
+        type: 'RECOVERY_FAILED',
+        severity: 'HIGH',
+        title: "Tentative « J'ai oublié mon code » avec mauvais email",
+        message: `Email non autorisé : ${sanitizeText(emailInput, 80) || '(vide)'}.`,
+        ip,
+        country: geo.isTest ? 'TEST' : `${geo.city}, ${geo.countryName}`,
+        device,
+      });
+      res.status(403).json({
+        error: `Seul l'email officiel du Boss (${BOSS_EMAIL}) est autorisé pour cette récupération.`,
+      });
+      return;
+    }
+
+    const answerConfigured = Boolean(db.boss2faRecoveryAnswerHash);
+    if (answerConfigured && db.boss2faRecoveryAnswerHash) {
+      const answerInput = normalizeRecoveryAnswer(req.body?.answer);
+      if (!answerInput || !verifyPassword(answerInput, db.boss2faRecoveryAnswerHash)) {
+        recordAuthFailure(rateKey);
+        emitBossRealtimeAlert({
+          type: 'RECOVERY_FAILED',
+          severity: 'HIGH',
+          title: 'Question secrète incorrecte (code oublié Boss)',
+          message: `Réponse invalide depuis ${geo.displayLabel}.`,
+          ip,
+          country: geo.isTest ? 'TEST' : `${geo.city}, ${geo.countryName}`,
+          device,
+        });
+        await sleepMs(900);
+        res.status(401).json({ error: 'Réponse à la question secrète incorrecte.' });
+        return;
+      }
+    }
+
+    const now = Date.now();
+    for (const [id, item] of bossPendingForgotChallenges.entries()) {
+      if (item.expiresAt <= now) bossPendingForgotChallenges.delete(id);
+    }
+
+    const bossEmail = getEffectiveFounderEmail(db);
+    const code = generate6DigitOtp();
+    const salt = crypto.randomBytes(16).toString('hex');
+    const challengeId = crypto.randomBytes(24).toString('hex');
+    bossPendingForgotChallenges.set(challengeId, {
+      challengeId,
+      email: bossEmail,
+      codeHash: hashOtpCode(code, salt),
+      salt,
+      expiresAt: now + BOSS_2FA_TTL_MS,
+      attempts: 0,
+      ip,
+      createdAt: now,
+    });
+
+    const dispatch = await dispatchBoss2faCode('email', code, db, {
+      purpose: 'reset',
+      geo,
+      device,
+    });
+    const allowScreenFallback = Boolean(answerConfigured && dispatch.screenFallbackCode);
+    const deliveryStatus = allowScreenFallback
+      ? 'screen_fallback'
+      : dispatch.status === 'sent'
+        ? 'sent'
+        : 'not_configured';
+
+    addAdminLog(
+      "Demande « J'ai oublié mon code » Boss (2FA)",
+      `${dispatch.actualChannel}:${deliveryStatus} · ${geo.displayLabel}`,
+      BOSS_EMAIL,
+      ip
+    );
+    saveDatabase();
+    res.json({
+      ok: true,
+      challengeId,
+      channel: allowScreenFallback ? 'screen' : dispatch.actualChannel,
+      emailMasked: maskEmailAddress(bossEmail),
+      expiresInSec: Math.round(BOSS_2FA_TTL_MS / 1000),
+      deliveryStatus,
+      answerConfigured,
+      requesterLocation: geo,
+      ...(allowScreenFallback ? { bossScreenCode: dispatch.screenFallbackCode } : {}),
+      ...(dispatch.notice
+        ? { notice: dispatch.notice }
+        : deliveryStatus !== 'sent'
+          ? {
+              notice:
+                'Aucun canal externe (WhatsApp / Email / SMS) configuré et aucune réponse secrète enregistrée. Connectez-vous avec votre code habituel pour accéder au mode test écran Boss.',
+            }
+          : {}),
+    });
+  });
+
+  app.post('/api/auth/admin-forgot-code/complete', async (req, res) => {
+    const challengeId = typeof req.body?.challengeId === 'string' ? req.body.challengeId.trim() : '';
+    const rawCode = String(req.body?.code || '').replace(/\D/g, '').trim();
+    const newCode = typeof req.body?.newCode === 'string' ? req.body.newCode.trim() : '';
+    const newSecretAnswer = typeof req.body?.newSecretAnswer === 'string' ? req.body.newSecretAnswer.trim() : '';
+
+    if (!challengeId || rawCode.length !== 6) {
+      res.status(400).json({ error: 'Entrez le code à 6 chiffres reçu sur votre Email.' });
+      return;
+    }
+    if (newCode.length < 4 || newCode.length > 128) {
+      res.status(400).json({ error: 'Le nouveau code doit contenir au moins 4 caractères (ou 4 chiffres).' });
+      return;
+    }
+
+    const challenge = bossPendingForgotChallenges.get(challengeId);
+    if (!challenge) {
+      res.status(401).json({ error: 'Session expirée ou invalide. Recommencez.' });
+      return;
+    }
+    if (Date.now() > challenge.expiresAt) {
+      bossPendingForgotChallenges.delete(challengeId);
+      res.status(401).json({ error: 'Ce code a expiré (10 minutes). Demandez un nouveau code.' });
+      return;
+    }
+    if (!verifyOtpCode(rawCode, challenge.salt, challenge.codeHash)) {
+      challenge.attempts += 1;
+      if (challenge.attempts >= BOSS_2FA_MAX_ATTEMPTS) {
+        bossPendingForgotChallenges.delete(challengeId);
+        res.status(403).json({ error: 'Trop de codes incorrects. Recommencez.' });
+        return;
+      }
+      res.status(401).json({
+        error: `Code 2FA incorrect (${BOSS_2FA_MAX_ATTEMPTS - challenge.attempts} essai(s) restant(s)).`,
+      });
+      return;
+    }
+
+    bossPendingForgotChallenges.delete(challengeId);
+    const db = getDb();
+    const ip = getClientIp(req);
+    const hashed = hashPassword(newCode);
+    db.adminCredentialHash = hashed;
+    db.adminCredentialOverriddenAt = new Date().toISOString();
+    const admin = ensureAdminAccount();
+    admin.passwordHash = hashed;
+    admin.suspended = false;
+    if (/^\d{4}$/.test(newCode)) {
+      db.adminPinHash = hashed;
+      admin.secretCodeHash = hashed;
+      admin.secretCodeEnc = encryptSecretCode(newCode);
+      admin.hasSecretCode = true;
+    }
+    if (newSecretAnswer.length >= 2) {
+      db.boss2faRecoveryAnswerHash = hashPassword(normalizeRecoveryAnswer(newSecretAnswer));
+    }
+    if (db.adminIpSecurity && db.adminIpSecurity[ip]) {
+      delete db.adminIpSecurity[ip];
+    }
+    planetaryBlockedIps.delete(ip);
+    clearCodeLoginFailuresForUser({ rawIdentifier: admin.phone, user: admin });
+    clearCodeLoginFailuresForUser({ rawIdentifier: BOSS_EMAIL, user: admin });
+    invalidateUserSessions(admin);
+    addAdminLog('Code Boss réinitialisé via Email + 2FA', admin.phone, admin.name, ip);
+    saveDatabase();
+
+    await finalizeBossLoginWithDeviceCheck(req, res, 'RÉINITIALISATION CODE + 2FA EMAIL', {
+      userId: admin.id,
+      targetRole: 'ADMIN',
+    });
   });
 
   app.post('/api/admin/change-password', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {

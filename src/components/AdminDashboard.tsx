@@ -1343,7 +1343,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [bossAlertsData, setBossAlertsData] = useState<{
     recoveryQuestion: string;
     recoveryAnswerConfigured: boolean;
-    channels: { email: boolean; whatsapp: boolean; sms: boolean };
+    channels: {
+      email: boolean;
+      whatsapp: boolean;
+      sms: boolean;
+      defaultChannel?: 'whatsapp';
+      activeChannel?: 'whatsapp' | 'email' | 'sms' | 'screen';
+      details?: {
+        whatsapp: {
+          configured: boolean;
+          status: 'ACTIF' | 'NON CONFIGURÉ';
+          isDefault?: boolean;
+          missingKeys?: string[];
+          reason?: string;
+          lastCheckedAt?: string;
+        };
+        email: {
+          configured: boolean;
+          status: 'ACTIF' | 'NON CONFIGURÉ';
+          isDefault?: boolean;
+          missingKeys?: string[];
+          reason?: string;
+          lastCheckedAt?: string;
+        };
+        sms: {
+          configured: boolean;
+          status: 'ACTIF' | 'NON CONFIGURÉ';
+          isDefault?: boolean;
+          missingKeys?: string[];
+          reason?: string;
+          lastCheckedAt?: string;
+        };
+      };
+    };
     alerts: Array<{
       id: string;
       type: string;
@@ -16737,22 +16769,79 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 pt-1 text-[11px]">
+            <div className="p-3 rounded-2xl bg-white/10 text-xs space-y-1">
+              <p className="font-bold text-[#00C2A8]">
+                Canal 2FA par défaut : WhatsApp · Canal actif actuellement :{' '}
+                <span className="text-white underline">
+                  {bossAlertsData?.channels.activeChannel === 'whatsapp'
+                    ? 'WhatsApp'
+                    : bossAlertsData?.channels.activeChannel === 'sms'
+                      ? 'SMS'
+                      : bossAlertsData?.channels.activeChannel === 'email'
+                        ? 'Email'
+                        : 'Écran Boss (mode déblocage — canaux non configurés)'}
+                </span>
+              </p>
+              <p className="text-[11px] text-slate-200">
+                Bascule automatique sans blocage : WhatsApp → SMS → Email → Code affiché à l’écran (Boss uniquement).
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-[11px]">
               {(
                 [
-                  { label: 'Email', ok: Boolean(bossAlertsData?.channels.email) },
-                  { label: 'WhatsApp', ok: Boolean(bossAlertsData?.channels.whatsapp) },
-                  { label: 'SMS', ok: Boolean(bossAlertsData?.channels.sms) },
+                  {
+                    key: 'whatsapp' as const,
+                    label: 'WhatsApp (Défaut)',
+                    ok: Boolean(bossAlertsData?.channels.whatsapp),
+                    detail: bossAlertsData?.channels.details?.whatsapp,
+                  },
+                  {
+                    key: 'email' as const,
+                    label: 'Email',
+                    ok: Boolean(bossAlertsData?.channels.email),
+                    detail: bossAlertsData?.channels.details?.email,
+                  },
+                  {
+                    key: 'sms' as const,
+                    label: 'SMS',
+                    ok: Boolean(bossAlertsData?.channels.sms),
+                    detail: bossAlertsData?.channels.details?.sms,
+                  },
                 ] as const
               ).map((ch) => (
                 <div
-                  key={ch.label}
-                  className={`px-3 py-2 rounded-xl font-bold flex items-center justify-between ${
-                    ch.ok ? 'bg-emerald-500/20 text-emerald-200' : 'bg-white/10 text-slate-300'
+                  key={ch.key}
+                  className={`px-3.5 py-2.5 rounded-xl font-bold space-y-1 border ${
+                    ch.ok
+                      ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                      : 'bg-amber-500/15 border-amber-400/30 text-amber-200'
                   }`}
                 >
-                  <span>{ch.label}</span>
-                  <span>{ch.ok ? 'ACTIF' : 'Secrets requis'}</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>{ch.label}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
+                        ch.ok ? 'bg-emerald-500 text-slate-950' : 'bg-amber-400 text-slate-950'
+                      }`}
+                    >
+                      {ch.detail?.status || (ch.ok ? 'ACTIF' : 'NON CONFIGURÉ')}
+                    </span>
+                  </div>
+                  {ch.detail?.reason && (
+                    <p
+                      className={`text-[10px] font-normal leading-snug ${
+                        ch.ok ? 'text-emerald-100/90' : 'text-amber-100/90'
+                      }`}
+                    >
+                      Raison : {ch.detail.reason}
+                    </p>
+                  )}
+                  {!ch.ok && !ch.detail?.reason && ch.detail?.missingKeys && ch.detail.missingKeys.length > 0 && (
+                    <p className="text-[10px] font-normal text-amber-100/80">
+                      Clés manquantes : {ch.detail.missingKeys.join(', ')}
+                    </p>
+                  )}
                 </div>
               ))}
             </div>

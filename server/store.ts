@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { BOSS_EMAIL, isBossEmail } from '../shared/boss.ts';
+import { BOSS_EMAIL, isBossEmail, isSamePhoneNumber } from '../shared/boss.ts';
 import {
   BRAND_INFO,
   INITIAL_ADMIN_LOGS,
@@ -135,6 +135,7 @@ export interface AdminIpSecurityRecord {
 
 export interface DatabaseState {
   adminCredentialHash: string | null;
+  adminCredentialOverriddenAt?: string | null;
   adminPinHash: string | null;
   adminEmailOverride: string | null;
   adminPhoneOverride?: string | null;
@@ -1974,12 +1975,17 @@ function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
   const envPassOverride = getEnvAdminPass();
   const hasExistingAdminHash =
     typeof parsed.adminCredentialHash === 'string' && parsed.adminCredentialHash.includes(':');
+  const hasOverriddenAdminCred = Boolean(parsed.adminCredentialOverriddenAt && hasExistingAdminHash);
   const needsAdminSync = Boolean(
-    envPassOverride && (!hasExistingAdminHash || !verifyPassword(envPassOverride, parsed.adminCredentialHash!))
+    !hasOverriddenAdminCred &&
+      envPassOverride &&
+      (!hasExistingAdminHash || !verifyPassword(envPassOverride, parsed.adminCredentialHash!))
   );
-  const syncedAdminHash: string | null = envPassOverride
-    ? (needsAdminSync ? hashPassword(envPassOverride) : parsed.adminCredentialHash!)
-    : (hasExistingAdminHash ? parsed.adminCredentialHash! : null);
+  const syncedAdminHash: string | null = hasOverriddenAdminCred
+    ? parsed.adminCredentialHash!
+    : envPassOverride
+      ? (needsAdminSync ? hashPassword(envPassOverride) : parsed.adminCredentialHash!)
+      : (hasExistingAdminHash ? parsed.adminCredentialHash! : null);
   const envPinOverride = process.env.ADMIN_PIN?.trim();
   const syncedAdminPinHash =
     envPinOverride && /^\d{4}$/.test(envPinOverride)
@@ -2976,6 +2982,14 @@ export function computeSecurityAlerts(): AdminSecurityAlerts {
 export function ensureAdminAccount(): StoredUser {
   const effectiveEmail = getEffectiveFounderEmail(db);
   const effectivePhone = getEffectiveFounderPhone(db);
+  let blockedCleaned = false;
+  if (Array.isArray(db.blockedPhones)) {
+    const filtered = db.blockedPhones.filter((bp) => !isSamePhoneNumber(bp, effectivePhone));
+    if (filtered.length !== db.blockedPhones.length) {
+      db.blockedPhones = filtered;
+      blockedCleaned = true;
+    }
+  }
   let admin = db.users.find((u) => u.role === 'ADMIN' && u.email.trim().toLowerCase() === effectiveEmail);
   if (!admin) {
     admin = db.users.find((u) => u.role === 'ADMIN');
@@ -3004,7 +3018,7 @@ export function ensureAdminAccount(): StoredUser {
     db.users.unshift(admin);
     saveDatabase();
   } else {
-    let dirty = false;
+    let dirty = blockedCleaned;
     if (admin.suspended) {
       admin.suspended = false;
       dirty = true;
