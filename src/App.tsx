@@ -71,6 +71,8 @@ import {
   resolveSubscriptionConfig,
   useCurrency,
 } from './lib/currency.tsx';
+import { CountryLanguageProvider } from './lib/countryLanguageContext.tsx';
+import { CountryLanguageEntryModal } from './components/CountryLanguageEntryModal.tsx';
 import {
   APP_SITE_VERSION,
   DEFAULT_PUB_ZONE_PRICING,
@@ -2595,8 +2597,11 @@ export default function App() {
   const [exchangeRates, setExchangeRates] = useState<ExchangeRates>(DEFAULT_EXCHANGE_RATES);
 
   return (
-    <CurrencyProvider rates={exchangeRates}>
-      <AppContent exchangeRates={exchangeRates} onRatesUpdated={setExchangeRates} />
-    </CurrencyProvider>
+    <CountryLanguageProvider>
+      <CurrencyProvider rates={exchangeRates}>
+        <AppContent exchangeRates={exchangeRates} onRatesUpdated={setExchangeRates} />
+        <CountryLanguageEntryModal />
+      </CurrencyProvider>
+    </CountryLanguageProvider>
   );
 }

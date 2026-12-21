@@ -82,6 +82,28 @@ const SUPPORT_STRINGS: Record<
     send: 'Enviar',
     offlineNote: 'Nuestros expertos responden en directo.',
   },
+  zh: {
+    title: 'NAYOpro 客户支持',
+    greeting: '您好！请问有什么可以帮您的？',
+    q1: '我有疑问',
+    q2: '告诉我更多',
+    q3: '支付问题',
+    q4: '联系创始人',
+    placeholder: '在此输入并按回车...',
+    send: '发送',
+    offlineNote: '我们的专家和管理员随时在线回复。',
+  },
+  ar: {
+    title: 'دعم عملاء NAYOpro',
+    greeting: 'مرحباً! كيف يمكننا مساعدتك؟',
+    q1: 'لدي سؤال',
+    q2: 'أخبرني بالمزيد',
+    q3: 'مشكلة في الدفع',
+    q4: 'التحدث إلى المؤسس',
+    placeholder: 'اكتب هنا واضغط إدخال...',
+    send: 'إرسال',
+    offlineNote: 'خبراؤنا ومسؤولينا يردون مباشرة.',
+  },
 };
 
 export const TawkChatButton: React.FC = () => {

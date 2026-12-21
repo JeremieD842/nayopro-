@@ -44,6 +44,7 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import { DRC_PROVINCES, DRC_PROVINCE_CITIES } from '../data/kinshasaData.ts';
+import { useCountryLanguage } from '../lib/countryLanguageContext.tsx';
 import type {
   BillboardAd,
   CielOuvertScheduleConfig,
@@ -352,6 +353,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
   externalOpenInscrireTick,
   externalInscrireRole,
 }) => {
+  const { customLanguages, addCustomLanguage, removeCustomLanguage } = useCountryLanguage();
   const [products, setProducts] = useState<MaterialItem[]>([]);
   const [cvs, setCvs] = useState<CvItem[]>([]);
   const [experts, setExperts] = useState<ExpertProfile[]>([]);
@@ -3125,6 +3127,73 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                     className="w-full p-3 rounded-xl border border-slate-300 text-xs"
                   />
                 </div>
+              </div>
+            </div>
+
+            <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-4">
+              <h4 className="font-display font-extrabold text-sm text-[#071A3E] border-b pb-2 flex items-center justify-between">
+                <span>GÉRER LES LANGUES AFFICHÉES À L&apos;ENTRÉE (Boss Exclusif)</span>
+                <span className="text-xs font-mono text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded">Actif</span>
+              </h4>
+              <p className="text-xs text-slate-500">
+                Le Boss peut ajouter, supprimer ou réorganiser les langues affichées à l&apos;entrée du site (Français + English + [ + ]). Le bouton [ + ] reste toujours à la fin.
+              </p>
+              <div className="flex flex-wrap gap-2 pt-1">
+                {['Français', 'English', ...customLanguages.map(l => l.name)].map((langName, idx) => (
+                  <div key={langName} className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-bold text-slate-800 border border-slate-200">
+                    <span>{idx === 0 ? '🇫🇷' : idx === 1 ? '🇬🇧' : '🌐'}</span>
+                    <span>{langName}</span>
+                    {idx > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = customLanguages.find(l => l.name === langName);
+                          if (target) removeCustomLanguage(target.code);
+                        }}
+                        className="text-red-500 hover:text-red-700 font-black ml-1"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                ))}
+                <div className="px-3 py-1.5 rounded-xl bg-dashed border border-[#1490A8] text-xs font-black text-[#1490A8]">
+                  [ + ] Autres (Toujours à la fin)
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <input
+                  type="text"
+                  placeholder="Code (ex: zh, pt, es, ar)..."
+                  id="new-lang-code"
+                  className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
+                />
+                <input
+                  type="text"
+                  placeholder="Nom (ex: Chinois Mandarin)..."
+                  id="new-lang-name"
+                  className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const codeEl = document.getElementById('new-lang-code') as HTMLInputElement;
+                    const nameEl = document.getElementById('new-lang-name') as HTMLInputElement;
+                    if (codeEl?.value && nameEl?.value) {
+                      addCustomLanguage({
+                        code: codeEl.value.trim().toLowerCase(),
+                        name: nameEl.value.trim(),
+                        flag: '🌐',
+                      });
+                      codeEl.value = '';
+                      nameEl.value = '';
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl bg-[#1490A8] text-white text-xs font-bold shadow-xs hover:opacity-90"
+                >
+                  + Ajouter une langue
+                </button>
               </div>
             </div>
 
