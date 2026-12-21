@@ -20,19 +20,16 @@ interface AdminLoginPageProps {
   onAuthenticated: (token: string, user: UserAccount) => void;
 }
 
-type ActiveTwoFaChannel = 'email' | 'screen';
 type LoginStep = 'credentials' | 'twofa' | 'recovery' | 'forgot-start' | 'forgot-complete';
 
 export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated }) => {
   const [step, setStep] = useState<LoginStep>('credentials');
   const [emailInput, setEmailInput] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
-  const [activeTwoFaChannel, setActiveTwoFaChannel] = useState<ActiveTwoFaChannel>('email');
   const [showAdminPassword, setShowAdminPassword] = useState(false);
 
   const [challengeId, setChallengeId] = useState('');
   const [otpCode, setOtpCode] = useState('');
-  const [bossScreenCode, setBossScreenCode] = useState<string | null>(null);
   const [twoFaNotice, setTwoFaNotice] = useState<string | null>(null);
   const [maskedEmailTarget, setMaskedEmailTarget] = useState<string | undefined>(undefined);
   const [requesterLocationLabel, setRequesterLocationLabel] = useState<string | null>(null);
@@ -42,7 +39,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
   const [recoveryEmail, setRecoveryEmail] = useState('');
   const [recoveryAnswer, setRecoveryAnswer] = useState('');
 
-  // J'ai oublié mon code (Boss seulement — Email uniquement)
+  // J'ai oublié mon code (Boss seulement — Email uniquement, jamais de code affiché à l'écran)
   const [recoveryInfo, setRecoveryInfo] = useState<{
     question: string;
     answerConfigured: boolean;
@@ -52,12 +49,10 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
   const [forgotAnswer, setForgotAnswer] = useState('');
   const [forgotChallengeId, setForgotChallengeId] = useState('');
   const [forgotOtpCode, setForgotOtpCode] = useState('');
-  const [forgotScreenCode, setForgotScreenCode] = useState<string | null>(null);
   const [forgotNewCode, setForgotNewCode] = useState('');
   const [forgotNewSecretAnswer, setForgotNewSecretAnswer] = useState('');
   const [showForgotNewCode, setShowForgotNewCode] = useState(false);
   const [forgotNotice, setForgotNotice] = useState<string | null>(null);
-  const [forgotDeliveryStatus, setForgotDeliveryStatus] = useState<string | null>(null);
 
   const [adminBlockedState, setAdminBlockedState] = useState<{
     tier: '30m' | '24h';
@@ -117,7 +112,6 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
     setErrorMsg(null);
     setInfoMsg(null);
     setForgotNotice(null);
-    setForgotDeliveryStatus(null);
     setForgotAnswer('');
     setForgotOtpCode('');
     setForgotNewCode('');
@@ -178,23 +172,20 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
           channel: 'email',
         });
         if (res.requires2FA && res.challengeId) {
-          const ch: ActiveTwoFaChannel = res.channel === 'screen' ? 'screen' : 'email';
           setChallengeId(res.challengeId);
-          setActiveTwoFaChannel(ch);
           setExpiresAt(Date.now() + (res.expiresInSec || 600) * 1000);
           setMaskedEmailTarget(res.emailMasked);
           setRequesterLocationLabel(res.requesterLocation?.displayLabel || null);
-          setBossScreenCode(res.bossScreenCode || null);
-          setTwoFaNotice(res.notice || null);
+          setTwoFaNotice(
+            res.notice ||
+              'Code envoyé par Email à dimbelejeremie50@gmail.com, valable 10 minutes. Va ouvrir ton Email pour voir le code.'
+          );
           setOtpCode('');
           setAdminPassword('');
           setStep('twofa');
           setInfoMsg(
-            ch === 'screen'
-              ? res.notice ||
-                  'Code NON envoyé, Email non configuré. Voici ton code à l’écran pour entrer (valable 10 minutes).'
-              : res.notice ||
-                  'Code envoyé par Email (CODE POUR TE CONNECTER). Valable 10 minutes.'
+            res.notice ||
+              'Code envoyé par Email à dimbelejeremie50@gmail.com, valable 10 minutes. Va ouvrir ton Email pour voir le code.'
           );
         } else if (res.token && res.user?.role === 'ADMIN') {
           setAdminPassword('');
@@ -263,24 +254,24 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
       setLoading(true);
       try {
         const res = await api.adminResend2FA(challengeId, 'email');
-        const ch: ActiveTwoFaChannel = res.channel === 'screen' ? 'screen' : 'email';
-        setActiveTwoFaChannel(ch);
-        setBossScreenCode(res.bossScreenCode || null);
         setExpiresAt(Date.now() + (res.expiresInSec || 600) * 1000);
         if (res.requesterLocation?.displayLabel) {
           setRequesterLocationLabel(res.requesterLocation.displayLabel);
         }
-        setTwoFaNotice(res.notice || null);
+        setTwoFaNotice(
+          res.notice ||
+            'Nouveau code envoyé par Email à dimbelejeremie50@gmail.com, valable 10 minutes. Va ouvrir ton Email pour voir le code.'
+        );
         setOtpCode('');
         setInfoMsg(
-          ch === 'screen'
-            ? res.notice ||
-                'Code NON envoyé, Email non configuré. Voici ton nouveau code à l’écran pour entrer (valable 10 minutes).'
-            : res.notice ||
-                'Nouveau code envoyé par Email (CODE POUR TE CONNECTER). Valable 10 minutes.'
+          res.notice ||
+            'Nouveau code envoyé par Email à dimbelejeremie50@gmail.com, valable 10 minutes. Va ouvrir ton Email pour voir le code.'
         );
       } catch (err) {
-        setErrorMsg((err as Error).message || 'Impossible de renvoyer le code par Email.');
+        setErrorMsg(
+          (err as Error).message ||
+            'Code NON envoyé, Email non configuré. Vérifie RESEND_API_KEY, ne peux pas entrer sans Email.'
+        );
       } finally {
         setLoading(false);
       }
@@ -334,20 +325,20 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
         setMaskedEmailTarget(res.emailMasked);
         setRequesterLocationLabel(res.requesterLocation?.displayLabel || null);
         setExpiresAt(Date.now() + (res.expiresInSec || 600) * 1000);
-        setForgotScreenCode(res.bossScreenCode || null);
-        setForgotNotice(res.notice || null);
-        setForgotDeliveryStatus(res.deliveryStatus || null);
+        setForgotNotice(
+          res.notice ||
+            'Code pour RÉINITIALISER ton code Boss envoyé par Email à dimbelejeremie50@gmail.com, valable 10 minutes. Va ouvrir ton Email pour voir le code.'
+        );
         setStep('forgot-complete');
         setInfoMsg(
-          res.bossScreenCode
-            ? res.notice ||
-                'Code NON envoyé, Email non configuré. Voici ton code à l’écran pour réinitialiser (valable 10 minutes).'
-            : res.deliveryStatus === 'sent'
-              ? 'Code pour RÉINITIALISER ton code Boss envoyé par Email. Valable 10 minutes.'
-              : res.notice || 'Code NON envoyé : Email non configuré.'
+          res.notice ||
+            'Code pour RÉINITIALISER ton code Boss envoyé par Email à dimbelejeremie50@gmail.com, valable 10 minutes. Va ouvrir ton Email pour voir le code.'
         );
       } catch (err) {
-        setErrorMsg((err as Error).message || "Impossible d'envoyer le code par Email.");
+        setErrorMsg(
+          (err as Error).message ||
+            'Code NON envoyé, Email non configuré. Vérifie RESEND_API_KEY, ne peux pas entrer sans Email.'
+        );
       } finally {
         setLoading(false);
       }
@@ -514,7 +505,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
 
               <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold text-[#0A2A5E]">
                 <Mail className="w-4 h-4 text-[#00C2A8] shrink-0" />
-                <span>Code 2FA à 6 chiffres envoyé uniquement par Email (valable 10 minutes).</span>
+                <span>Code 2FA à 6 chiffres envoyé uniquement dans votre Email (jamais affiché à l&apos;écran).</span>
               </div>
 
               <button
@@ -559,18 +550,10 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
             <form onSubmit={handleVerify2FA} className="space-y-4">
               <div className="p-4 rounded-2xl bg-[#071A3E] text-white text-xs space-y-1.5">
                 <p className="font-extrabold text-sm text-[#00C2A8]">
-                  {activeTwoFaChannel === 'screen'
-                    ? 'Code NON envoyé, Email non configuré (affiché à l’écran)'
-                    : 'Code envoyé par Email (valable 10 minutes)'}
+                  Code envoyé par Email à dimbelejeremie50@gmail.com
                 </p>
-                <p className="text-xs text-slate-200">
-                  Canal actif :{' '}
-                  <strong>
-                    {activeTwoFaChannel === 'screen'
-                      ? 'ÉCRAN BOSS (Email non configuré)'
-                      : 'EMAIL'}
-                  </strong>{' '}
-                  {activeTwoFaChannel === 'email' && maskedEmailTarget ? `(${maskedEmailTarget})` : ''}
+                <p className="text-xs text-slate-200 leading-relaxed">
+                  Canal unique : <strong>EMAIL</strong> {maskedEmailTarget ? `(${maskedEmailTarget})` : ''}. Valable 10 minutes. Va ouvrir ton Email pour voir le code.
                 </p>
                 {requesterLocationLabel && (
                   <p className="text-xs text-slate-300">
@@ -582,36 +565,8 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
                 </p>
               </div>
 
-              {bossScreenCode && (
-                <div
-                  data-testid="boss-2fa-screen-code-box"
-                  className="p-4 rounded-2xl bg-emerald-50 border-2 border-[#00C2A8] text-[#04112B] space-y-2"
-                >
-                  <p className="text-xs font-black uppercase tracking-wide text-emerald-900">
-                    Code NON envoyé, Email non configuré — Code Boss à l&apos;écran (valable 10 minutes)
-                  </p>
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-3xl font-mono-num font-black tracking-[0.25em] text-[#0A2A5E]">
-                      {bossScreenCode}
-                    </span>
-                    <button
-                      type="button"
-                      data-testid="boss-2fa-fill-code-btn"
-                      onClick={() => setOtpCode(bossScreenCode)}
-                      className="px-3.5 py-2.5 rounded-xl bg-[#0A2A5E] text-white text-xs font-black hover:bg-[#0D3678]"
-                    >
-                      Remplir ce code
-                    </button>
-                  </div>
-                  <p className="text-[11px] text-emerald-800 font-semibold">
-                    {twoFaNotice ||
-                      "Code NON envoyé, Email non configuré. Voici ton code à l'écran pour entrer (valable 10 minutes)."}
-                  </p>
-                </div>
-              )}
-
-              {twoFaNotice && !bossScreenCode && (
-                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold">
+              {twoFaNotice && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold">
                   {twoFaNotice}
                 </div>
               )}
@@ -754,11 +709,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
               <div className="p-4 rounded-2xl bg-[#071A3E] text-white text-xs space-y-1">
                 <p className="font-extrabold text-sm text-[#00C2A8] flex items-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4" />
-                  {forgotScreenCode
-                    ? 'Code NON envoyé, Email non configuré (affiché à l’écran)'
-                    : forgotDeliveryStatus === 'sent'
-                      ? `Code envoyé par Email sur ${maskedEmailTarget || 'dimbelejeremie50@gmail.com'}`
-                      : 'Code NON envoyé : Email non configuré'}
+                  Code pour RÉINITIALISER ton code Boss envoyé par Email ({maskedEmailTarget || 'dimbelejeremie50@gmail.com'})
                 </p>
                 {requesterLocationLabel && (
                   <p className="text-xs text-slate-300">
@@ -770,28 +721,8 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
                 </p>
               </div>
 
-              {forgotScreenCode && (
-                <div className="p-4 rounded-2xl bg-emerald-50 border-2 border-[#00C2A8] text-[#04112B] space-y-2">
-                  <p className="text-xs font-black uppercase text-emerald-900">
-                    Code NON envoyé, Email non configuré — Code à l&apos;écran (valable 10 minutes)
-                  </p>
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-2xl font-mono-num font-black tracking-[0.25em] text-[#0A2A5E]">
-                      {forgotScreenCode}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setForgotOtpCode(forgotScreenCode)}
-                      className="px-3 py-2 rounded-xl bg-[#0A2A5E] text-white text-xs font-black"
-                    >
-                      Remplir ce code
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {forgotNotice && !forgotScreenCode && (
-                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold">
+              {forgotNotice && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold">
                   {forgotNotice}
                 </div>
               )}

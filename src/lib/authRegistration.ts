@@ -466,7 +466,7 @@ export async function registerUserWithWhatsappThenFirestore(
 export type CodeLoginResult = Partial<AuthResponse> & {
   requires2FA?: boolean;
   challengeId?: string;
-  channel?: 'email' | 'screen';
+  channel?: 'email';
   expiresInSec?: number;
   deliveryStatus?: string;
   emailMasked?: string;
@@ -478,7 +478,6 @@ export type CodeLoginResult = Partial<AuthResponse> & {
     city: string;
     displayLabel: string;
   };
-  bossScreenCode?: string;
   notice?: string;
 };
 

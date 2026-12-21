@@ -5,11 +5,10 @@ import type { ExpertProfile, UserAccount } from '../types.ts';
 
 export interface Boss2faChallengeState {
   challengeId: string;
-  channel: 'email' | 'screen';
+  channel: 'email';
   expiresAt: number;
   emailMasked?: string;
   requesterLocationLabel?: string;
-  bossScreenCode?: string;
   notice?: string;
 }
 
@@ -76,21 +75,21 @@ export const Boss2faStepPanel: React.FC<Boss2faStepPanelProps> = ({
       const res = await api.adminResend2FA(challenge.challengeId, 'email');
       onUpdateChallenge({
         ...challenge,
-        channel: res.channel,
+        channel: 'email',
         expiresAt: Date.now() + (res.expiresInSec || 600) * 1000,
         requesterLocationLabel: res.requesterLocation?.displayLabel || challenge.requesterLocationLabel,
-        bossScreenCode: res.bossScreenCode,
         notice: res.notice,
       });
       setOtpCode('');
       setInfoMsg(
-        res.channel === 'screen'
-          ? res.notice ||
-              'Code NON envoyé, Email non configuré. Voici ton code à l’écran pour entrer (valable 10 minutes).'
-          : 'Nouveau code envoyé par Email (valable 10 minutes).'
+        res.notice ||
+          'Code envoyé par Email à dimbelejeremie50@gmail.com, valable 10 minutes. Va ouvrir ton Email pour voir le code.'
       );
     } catch (err) {
-      setErrorMsg((err as Error).message || 'Impossible de renvoyer le code par Email.');
+      setErrorMsg(
+        (err as Error).message ||
+          'Code NON envoyé, Email non configuré. Vérifie RESEND_API_KEY, ne peux pas entrer sans Email.'
+      );
     } finally {
       setBusy(false);
     }
@@ -101,22 +100,10 @@ export const Boss2faStepPanel: React.FC<Boss2faStepPanelProps> = ({
       <div className="p-3.5 rounded-2xl bg-[#071A3E] text-white text-xs space-y-1">
         <p className="font-extrabold text-[#00C2A8] flex items-center gap-1.5">
           <ShieldCheck className="w-4 h-4 shrink-0" />
-          {challenge.channel === 'screen'
-            ? 'Secours Boss — Code NON envoyé (affiché à l’écran)'
-            : 'Code envoyé par Email (valable 10 minutes)'}
+          Code envoyé par Email (valable 10 minutes)
         </p>
         <p className="text-[11px] text-slate-200 leading-relaxed">
-          {challenge.channel === 'screen' ? (
-            <>
-              Code NON envoyé, Email non configuré. Voici ton <strong>code à l’écran</strong> pour entrer (valable 10 minutes).
-            </>
-          ) : (
-            <>
-              Code envoyé par Email{' '}
-              {challenge.emailMasked ? <strong>({challenge.emailMasked})</strong> : ''}. Entrez les{' '}
-              <strong>6 chiffres</strong> pour entrer.
-            </>
-          )}
+          Code envoyé par Email à <strong>dimbelejeremie50@gmail.com</strong>, valable 10 minutes. Va ouvrir ton Email pour voir le code.
         </p>
         {challenge.requesterLocationLabel && (
           <p className="text-[11px] text-slate-300">
@@ -128,36 +115,8 @@ export const Boss2faStepPanel: React.FC<Boss2faStepPanelProps> = ({
         </p>
       </div>
 
-      {challenge.bossScreenCode && (
-        <div
-          data-testid="boss-2fa-screen-code-box"
-          className="p-4 rounded-2xl bg-emerald-50 border-2 border-[#00C2A8] text-[#04112B] space-y-2"
-        >
-          <p className="text-xs font-black uppercase tracking-wide text-emerald-900">
-            Code NON envoyé, Email non configuré — Code à l’écran (valable 10 minutes)
-          </p>
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-3xl font-mono-num font-black tracking-[0.25em] text-[#0A2A5E]">
-              {challenge.bossScreenCode}
-            </span>
-            <button
-              type="button"
-              data-testid="boss-2fa-fill-code-btn"
-              onClick={() => setOtpCode(challenge.bossScreenCode || '')}
-              className="px-3 py-2 rounded-xl bg-[#0A2A5E] text-white text-xs font-black hover:bg-[#0D3678]"
-            >
-              Remplir ce code
-            </button>
-          </div>
-          <p className="text-[11px] text-emerald-800 font-semibold">
-            {challenge.notice ||
-              'Code NON envoyé, Email non configuré. Voici ton code à l’écran pour entrer (valable 10 minutes).'}
-          </p>
-        </div>
-      )}
-
-      {challenge.notice && !challenge.bossScreenCode && (
-        <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-semibold">
+      {challenge.notice && (
+        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-[11px] font-semibold">
           {challenge.notice}
         </div>
       )}

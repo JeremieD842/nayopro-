@@ -1346,7 +1346,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     channels: {
       email: boolean;
       defaultChannel?: 'email';
-      activeChannel?: 'email' | 'screen';
+      activeChannel?: 'email' | 'unconfigured';
       environment?: {
         projectName: string;
         envType: string;
@@ -16785,15 +16785,15 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
 
             <div className="p-3 rounded-2xl bg-white/10 text-xs space-y-1">
               <p className="font-bold text-[#00C2A8]">
-                Canal 2FA unique (Sécurité Max) : Email · Canal actif actuellement :{' '}
+                Canal 2FA unique (Sécurité Max) : Email · État actuel :{' '}
                 <span className="text-white underline">
                   {bossAlertsData?.channels.activeChannel === 'email'
-                    ? 'Email (Resend)'
-                    : 'Écran Boss (Email non configuré)'}
+                    ? 'Email (Resend ACTIF)'
+                    : 'NON CONFIGURÉ — Connexion 2FA Boss bloquée tant que Email manque'}
                 </span>
               </p>
               <p className="text-[11px] text-slate-200">
-                Mode Email uniquement : aucun SMS, aucun WhatsApp, aucun numéro de téléphone. Secours sans blocage : code à l’écran (Boss uniquement) si Email non configuré.
+                Mode Sécurité Max : aucun code n’est jamais affiché à l’écran, aucun SMS, aucun WhatsApp, aucun numéro de téléphone. Sans Email actif, la connexion Boss est bloquée.
               </p>
             </div>
 

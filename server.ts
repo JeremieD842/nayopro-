@@ -1049,7 +1049,7 @@ function detectCountryHeaderSync(req: Request): string {
 // =========================================================================
 // 3 SÉCURITÉS SUPPLÉMENTAIRES : 2FA BOSS + BACKUP 30J + ALERTES TEMPS RÉEL
 // =========================================================================
-type Boss2faChannel = 'email' | 'screen';
+type Boss2faChannel = 'email';
 type BossAlertType =
   | 'BOSS_5_FAILED'
   | 'ADMIN_URL_ATTACK'
@@ -1443,7 +1443,7 @@ function getBossDeliveryChannelsConfigured() {
   const emailFailed = bossChannelDiagnostics.email.lastStatus === 'failed';
   const emailOk = hasResendKey && !emailFailed;
 
-  const activeChannel: Boss2faChannel = emailOk ? 'email' : 'screen';
+  const activeChannel: 'email' | 'unconfigured' = emailOk ? 'email' : 'unconfigured';
 
   const emailReason = !hasResendKey
     ? 'Clé RESEND_API_KEY absente dans les Secrets du serveur.'
@@ -1516,9 +1516,8 @@ async function dispatchBoss2faCode(
     device?: string;
   }
 ): Promise<{
-  status: 'sent' | 'screen_fallback';
+  status: 'sent' | 'failed';
   actualChannel: Boss2faChannel;
-  screenFallbackCode?: string;
   notice?: string;
 }> {
   const bossEmail = getEffectiveFounderEmail(dbState);
@@ -1569,15 +1568,11 @@ async function dispatchBoss2faCode(
     return { status: 'sent', actualChannel: 'email' };
   }
 
-  if (process.env.NODE_ENV !== 'production') {
-    console.info(`[NAYOPRO-2FA-SCREEN] Code 2FA Boss (${purpose}, secours écran Email) : ${code} (valable 10 minutes)`);
-  }
   return {
-    status: 'screen_fallback',
-    actualChannel: 'screen',
-    screenFallbackCode: code,
+    status: 'failed',
+    actualChannel: 'email',
     notice:
-      'Code NON envoyé, Email non configuré. Voici ton code à l’écran pour entrer (valable 10 minutes).',
+      'Code NON envoyé, Email non configuré. Vérifie RESEND_API_KEY, ne peux pas entrer sans Email.',
   };
 }
 
@@ -1600,6 +1595,28 @@ async function createAndSendBoss2faChallenge(
   const device = formatDeviceLabel(req);
   const uaHash = computeUaHash(req);
 
+  const dispatch = await dispatchBoss2faCode(requestedChannel, otpCode, dbState, {
+    purpose: 'login',
+    geo,
+    device,
+  });
+
+  if (dispatch.status !== 'sent') {
+    addAdminLog(
+      `2FA Boss BLOQUÉ — Email non envoyé (${opts.loginFlow.toUpperCase()})`,
+      `${geo.displayLabel} · Appareil: ${device}`,
+      'Sécurité 2FA Boss',
+      geo.ip
+    );
+    saveDatabase();
+    return {
+      blocked: true as const,
+      error:
+        dispatch.notice ||
+        'Code NON envoyé, Email non configuré. Vérifie RESEND_API_KEY, ne peux pas entrer sans Email.',
+    };
+  }
+
   bossPending2faChallenges.set(challengeId, {
     userId: opts.user.id,
     targetRole: opts.user.role,
@@ -1609,7 +1626,7 @@ async function createAndSendBoss2faChallenge(
     salt,
     expiresAt: now + BOSS_2FA_TTL_MS,
     attempts: 0,
-    channel: requestedChannel,
+    channel: 'email',
     ip: geo.ip,
     country: geo.isTest ? 'TEST' : geo.countryName,
     city: geo.city,
@@ -1619,34 +1636,24 @@ async function createAndSendBoss2faChallenge(
     createdAt: now,
   });
 
-  const dispatch = await dispatchBoss2faCode(requestedChannel, otpCode, dbState, {
-    purpose: 'login',
-    geo,
-    device,
-  });
-  const stored = bossPending2faChallenges.get(challengeId);
-  if (stored) {
-    stored.channel = dispatch.actualChannel;
-  }
-
   addAdminLog(
-    `2FA Connexion Boss (${opts.loginFlow.toUpperCase()} / ${dispatch.actualChannel.toUpperCase()})`,
+    `2FA Connexion Boss (${opts.loginFlow.toUpperCase()} / EMAIL)`,
     `${geo.displayLabel} · Appareil: ${device}`,
     'Sécurité 2FA Boss',
     geo.ip
   );
   saveDatabase();
 
+  const bossEmail = getEffectiveFounderEmail(dbState);
   return {
     requires2FA: true as const,
     challengeId,
-    channel: dispatch.actualChannel,
+    channel: 'email' as const,
     expiresInSec: Math.round(BOSS_2FA_TTL_MS / 1000),
-    deliveryStatus: dispatch.status,
-    emailMasked: maskEmailAddress(getEffectiveFounderEmail(dbState)),
+    deliveryStatus: 'sent' as const,
+    emailMasked: maskEmailAddress(bossEmail),
     requesterLocation: geo,
-    ...(dispatch.screenFallbackCode ? { bossScreenCode: dispatch.screenFallbackCode } : {}),
-    ...(dispatch.notice ? { notice: dispatch.notice } : {}),
+    notice: `Code envoyé par Email à ${bossEmail}, valable 10 minutes. Va ouvrir ton Email pour voir le code.`,
   };
 }
 
@@ -4571,14 +4578,26 @@ export async function createApp(
     user.warned55At = null;
     saveDatabase();
 
-    // ORDRE SUPRÊME 2FA : TOUTE connexion du Boss (243..., +243..., WhatsApp, Email) exige le code 2FA à 6 chiffres.
-    // Les clients normaux ne passent PAS par le 2FA et entrent directement.
     if (isBossAccountMatch(db, user, rawIdentifier)) {
+      if (!rawIdentifier.includes('@')) {
+        res.status(401).json({
+          error: `Connexion Boss par Email uniquement (${BOSS_EMAIL}).`,
+        });
+        return;
+      }
       const challengePayload = await createAndSendBoss2faChallenge(req, db, {
         user,
         loginFlow: 'code',
         channelRaw: req.body?.channel,
       });
+      if ('blocked' in challengePayload) {
+        res.status(503).json({
+          error: challengePayload.error,
+          emailConfigured: false,
+          blocked: true,
+        });
+        return;
+      }
       res.json(challengePayload);
       return;
     }
@@ -5244,13 +5263,26 @@ export async function createApp(
 
     clearAuthFailures(rateKey);
 
-    // ORDRE SUPRÊME 2FA : TOUTE connexion Boss (Email / 243... / +243... / WhatsApp) exige le code 2FA à 6 chiffres.
     if (isBossAccountMatch(db, user, identifier)) {
+      if (!identifier.includes('@')) {
+        res.status(401).json({
+          error: `Connexion Boss par Email uniquement (${BOSS_EMAIL}).`,
+        });
+        return;
+      }
       const challengePayload = await createAndSendBoss2faChallenge(req, db, {
         user,
         loginFlow: 'password',
         channelRaw: req.body?.channel,
       });
+      if ('blocked' in challengePayload) {
+        res.status(503).json({
+          error: challengePayload.error,
+          emailConfigured: false,
+          blocked: true,
+        });
+        return;
+      }
       res.json(challengePayload);
       return;
     }
@@ -5360,6 +5392,14 @@ export async function createApp(
         channelRaw: req.body?.channel,
       });
       await sleepMs(Math.max(0, ADMIN_LOGIN_MIN_DELAY_MS - (Date.now() - startedAt)));
+      if ('blocked' in challengePayload) {
+        res.status(503).json({
+          error: challengePayload.error,
+          emailConfigured: false,
+          blocked: true,
+        });
+        return;
+      }
       res.status(201).json(challengePayload);
     } catch (err) {
       console.error('admin-claim error:', err);
@@ -5603,6 +5643,14 @@ export async function createApp(
       });
 
       await waitRemainingDelay();
+      if ('blocked' in challengePayload) {
+        res.status(503).json({
+          error: challengePayload.error,
+          emailConfigured: false,
+          blocked: true,
+        });
+        return;
+      }
       res.json(challengePayload);
     } catch (err) {
       console.error('admin-login error:', err);
@@ -5739,6 +5787,24 @@ export async function createApp(
     const device = formatDeviceLabel(req);
     const newCode = generate6DigitOtp();
     const newSalt = crypto.randomBytes(16).toString('hex');
+
+    const dispatch = await dispatchBoss2faCode(requestedChannel, newCode, db, {
+      purpose: challenge.purpose || 'login',
+      geo,
+      device,
+    });
+    if (dispatch.status !== 'sent') {
+      bossPending2faChallenges.delete(challengeId);
+      res.status(503).json({
+        error:
+          dispatch.notice ||
+          'Code NON envoyé, Email non configuré. Vérifie RESEND_API_KEY, ne peux pas entrer sans Email.',
+        emailConfigured: false,
+        blocked: true,
+      });
+      return;
+    }
+
     challenge.codeHash = hashOtpCode(newCode, newSalt);
     challenge.salt = newSalt;
     challenge.expiresAt = Date.now() + BOSS_2FA_TTL_MS;
@@ -5747,21 +5813,15 @@ export async function createApp(
     challenge.country = geo.isTest ? 'TEST' : geo.countryName;
     challenge.city = geo.city;
     challenge.isTest = geo.isTest;
-
-    const dispatch = await dispatchBoss2faCode(requestedChannel, newCode, db, {
-      purpose: challenge.purpose || 'login',
-      geo,
-      device,
-    });
-    challenge.channel = dispatch.actualChannel;
+    challenge.channel = 'email';
+    const bossEmail = getEffectiveFounderEmail(db);
     res.json({
       ok: true,
-      channel: dispatch.actualChannel,
+      channel: 'email' as const,
       expiresInSec: Math.round(BOSS_2FA_TTL_MS / 1000),
-      deliveryStatus: dispatch.status,
+      deliveryStatus: 'sent',
       requesterLocation: geo,
-      ...(dispatch.screenFallbackCode ? { bossScreenCode: dispatch.screenFallbackCode } : {}),
-      ...(dispatch.notice ? { notice: dispatch.notice } : {}),
+      notice: `Nouveau code envoyé par Email à ${bossEmail}, valable 10 minutes. Va ouvrir ton Email pour voir le code.`,
     });
   });
 
@@ -5896,6 +5956,31 @@ export async function createApp(
     const code = generate6DigitOtp();
     const salt = crypto.randomBytes(16).toString('hex');
     const challengeId = crypto.randomBytes(24).toString('hex');
+
+    const dispatch = await dispatchBoss2faCode('email', code, db, {
+      purpose: 'reset',
+      geo,
+      device,
+    });
+
+    if (dispatch.status !== 'sent') {
+      addAdminLog(
+        "Demande « J'ai oublié mon code » Boss BLOQUÉE (Email non envoyé)",
+        `${geo.displayLabel} · Appareil: ${device}`,
+        BOSS_EMAIL,
+        ip
+      );
+      saveDatabase();
+      res.status(503).json({
+        error:
+          dispatch.notice ||
+          'Code NON envoyé, Email non configuré. Vérifie RESEND_API_KEY, ne peux pas entrer sans Email.',
+        emailConfigured: false,
+        blocked: true,
+      });
+      return;
+    }
+
     bossPendingForgotChallenges.set(challengeId, {
       challengeId,
       email: bossEmail,
@@ -5907,21 +5992,9 @@ export async function createApp(
       createdAt: now,
     });
 
-    const dispatch = await dispatchBoss2faCode('email', code, db, {
-      purpose: 'reset',
-      geo,
-      device,
-    });
-    const allowScreenFallback = Boolean(answerConfigured && dispatch.screenFallbackCode);
-    const deliveryStatus = allowScreenFallback
-      ? 'screen_fallback'
-      : dispatch.status === 'sent'
-        ? 'sent'
-        : 'not_configured';
-
     addAdminLog(
-      "Demande « J'ai oublié mon code » Boss (2FA)",
-      `${dispatch.actualChannel}:${deliveryStatus} · ${geo.displayLabel}`,
+      "Demande « J'ai oublié mon code » Boss (2FA Email)",
+      `email:sent · ${geo.displayLabel}`,
       BOSS_EMAIL,
       ip
     );
@@ -5929,21 +6002,13 @@ export async function createApp(
     res.json({
       ok: true,
       challengeId,
-      channel: allowScreenFallback ? 'screen' : dispatch.actualChannel,
+      channel: 'email' as const,
       emailMasked: maskEmailAddress(bossEmail),
       expiresInSec: Math.round(BOSS_2FA_TTL_MS / 1000),
-      deliveryStatus,
+      deliveryStatus: 'sent',
       answerConfigured,
       requesterLocation: geo,
-      ...(allowScreenFallback ? { bossScreenCode: dispatch.screenFallbackCode } : {}),
-      ...(dispatch.notice
-        ? { notice: dispatch.notice }
-        : deliveryStatus !== 'sent'
-          ? {
-              notice:
-                'Code NON envoyé, Email non configuré et aucune réponse secrète enregistrée. Connectez-vous avec votre code habituel pour utiliser le code à l’écran.',
-            }
-          : {}),
+      notice: `Code pour RÉINITIALISER ton code Boss envoyé par Email à ${bossEmail}, valable 10 minutes. Va ouvrir ton Email pour voir le code.`,
     });
   });
 

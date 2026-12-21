@@ -180,7 +180,6 @@ export const AuthBottomDrawer: React.FC<AuthBottomDrawerProps> = ({
           expiresAt: Date.now() + (res.expiresInSec || 600) * 1000,
           emailMasked: res.emailMasked,
           requesterLocationLabel: res.requesterLocation?.displayLabel,
-          bossScreenCode: res.bossScreenCode,
           notice: res.notice,
         });
         return;

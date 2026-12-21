@@ -574,7 +574,7 @@ export const api = {
       Partial<AuthResponse> & {
         requires2FA?: boolean;
         challengeId?: string;
-        channel?: 'email' | 'screen';
+        channel?: 'email';
         expiresInSec?: number;
         deliveryStatus?: string;
         emailMasked?: string;
@@ -586,7 +586,6 @@ export const api = {
           city: string;
           displayLabel: string;
         };
-        bossScreenCode?: string;
         notice?: string;
       }
     >('/api/auth/code-login', {
@@ -687,7 +686,7 @@ export const api = {
       Partial<AuthResponse> & {
         requires2FA?: boolean;
         challengeId?: string;
-        channel?: 'email' | 'screen';
+        channel?: 'email';
         expiresInSec?: number;
         deliveryStatus?: string;
         emailMasked?: string;
@@ -699,7 +698,6 @@ export const api = {
           city: string;
           displayLabel: string;
         };
-        bossScreenCode?: string;
         notice?: string;
         reason?: string;
       }
@@ -713,7 +711,7 @@ export const api = {
   adminResend2FA: (challengeId: string, channel: 'email' = 'email') =>
     request<{
       ok: boolean;
-      channel: 'email' | 'screen';
+      channel: 'email';
       expiresInSec: number;
       deliveryStatus: string;
       requesterLocation?: {
@@ -724,7 +722,6 @@ export const api = {
         city: string;
         displayLabel: string;
       };
-      bossScreenCode?: string;
       notice?: string;
     }>('/api/auth/admin-2fa/resend', {
       method: 'POST',
@@ -743,7 +740,7 @@ export const api = {
     request<{
       ok: boolean;
       challengeId: string;
-      channel?: 'email' | 'screen';
+      channel?: 'email';
       emailMasked: string;
       expiresInSec: number;
       deliveryStatus: string;
@@ -756,7 +753,6 @@ export const api = {
         city: string;
         displayLabel: string;
       };
-      bossScreenCode?: string;
       notice?: string;
     }>('/api/auth/admin-forgot-code/start', {
       method: 'POST',
@@ -2393,7 +2389,7 @@ export const api = {
       channels: {
         email: boolean;
         defaultChannel?: 'email';
-        activeChannel?: 'email' | 'screen';
+        activeChannel?: 'email' | 'unconfigured';
         environment?: {
           projectName: string;
           envType: string;

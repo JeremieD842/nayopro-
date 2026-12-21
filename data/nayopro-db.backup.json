@@ -1,6 +1,6 @@
 {
   "adminCredentialHash": "fe7c588be2a92d8909df40b1035c9dbf:1efda67dc08a1d7158b80b2945d5cc26de660189997f3d087518ef534097bcc58bbc0bccd4cfc504012c23fa26625d7ac1ee384b9526c1e342a68c00801e1eab",
-  "adminPinHash": "0ffd9814a83349bc36cbc67f87f5a762:3a88bbeb311aa1075211d2396219da7f6b1b075373ae8d9a7200afe946258c83827d4d76fa5c87f522035985948a91fd9af0d10e6c3c2e6669dc3ff1889a894d",
+  "adminPinHash": "7d0e16c39fabf4e4ce60e8d00274bb32:fa706111b9c406a5cb74996bd96503d8277d5e82ed32ac5bf01d131e2b378a15547a19b5d9b527503655adb74f1bb0e286fed2bd56e4140f92479448e2887759",
   "adminEmailOverride": null,
   "adminPhoneOverride": null,
   "adminIpSecurity": {},
@@ -2177,6 +2177,46 @@
   ],
   "adminLogs": [
     {
+      "id": "log-1797867621995-d7f5",
+      "adminName": "dimbelejeremie50@gmail.com",
+      "action": "Demande « J'ai oublié mon code » Boss BLOQUÉE (Email non envoyé)",
+      "targetLabel": "TEST (127.0.0.1) · Appareil: Appareil / Navigateur",
+      "ip": "127.0.0.1",
+      "createdAt": "2026-12-21T15:40:21.995Z"
+    },
+    {
+      "id": "log-1797867619884-2a2e",
+      "adminName": "Sécurité 2FA Boss",
+      "action": "2FA Boss BLOQUÉ — Email non envoyé (ADMIN)",
+      "targetLabel": "TEST (127.0.0.1) · Appareil: Appareil / Navigateur",
+      "ip": "127.0.0.1",
+      "createdAt": "2026-12-21T15:40:19.884Z"
+    },
+    {
+      "id": "log-1797867616277-a82a",
+      "adminName": "Jérémie D.",
+      "action": "Connexion Boss sécurisée (RÉCUPÉRATION QUESTION SECRÈTE)",
+      "targetLabel": "TEST (127.0.0.1) · Appareil / Navigateur",
+      "ip": "127.0.0.1",
+      "createdAt": "2026-12-21T15:40:16.277Z"
+    },
+    {
+      "id": "log-1797867616227-15e4",
+      "adminName": "dimbelejeremie50@gmail.com",
+      "action": "Demande « J'ai oublié mon code » Boss (2FA Email)",
+      "targetLabel": "email:sent · 41.243.15.10 (Kinshasa, RDC (Congo-Kinshasa))",
+      "ip": "41.243.15.10",
+      "createdAt": "2026-12-21T15:40:16.227Z"
+    },
+    {
+      "id": "log-1797867614401-8d65",
+      "adminName": "Sécurité 2FA Boss",
+      "action": "2FA Connexion Boss (ADMIN / EMAIL)",
+      "targetLabel": "41.243.15.10 (Kinshasa, RDC (Congo-Kinshasa)) · Appareil: Appareil / Navigateur",
+      "ip": "41.243.15.10",
+      "createdAt": "2026-12-21T15:40:14.401Z"
+    },
+    {
       "id": "log-1797867134270-6550",
       "adminName": "dimbelejeremie50@gmail.com",
       "action": "Demande « J'ai oublié mon code » Boss (2FA)",
@@ -3223,7 +3263,7 @@
   "cielOuvertOrders": [],
   "countryRestrictions": {},
   "boss2faRecoveryQuestion": "Quel est le nom de votre plateforme mondiale ?",
-  "boss2faRecoveryAnswerHash": "3a540c08c7eb5659c68306e0711666de:9b0068958e2e75c4125181df2b7bb84ec32fcfe42da7465006b4c64e19e23188ee27173e5f4ae4a41460132484963136a7133cc3e9cfbf02b9bc79ee5822a6a3",
+  "boss2faRecoveryAnswerHash": "85176b670f58e8300354295edd794d2b:ac3ab4a0dfecc7e03f0883aed13060c796b60b43d321c1b5522552407395439f3a685132d1c770a0b953c86881bcec685abc8499046529b6176ae4b32c4340cc",
   "bossKnownDevices": [
     {
       "ip": "127.0.0.1",
@@ -3231,7 +3271,7 @@
       "uaHash": "545ea538461003ef",
       "deviceLabel": "Appareil / Navigateur",
       "firstSeen": "2026-12-21T15:03:24.015Z",
-      "lastSeen": "2026-12-21T15:32:13.703Z"
+      "lastSeen": "2026-12-21T15:40:16.276Z"
     }
   ],
   "bossRealtimeAlerts": [
