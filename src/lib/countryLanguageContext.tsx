@@ -105,6 +105,8 @@ export function getCountryInfo(countryCode: string): CountryInfo {
 interface CountryLanguageContextValue {
   country: CountryInfo;
   setCountry: (code: string) => void;
+  detectedCountryCode: string | null;
+  ipDetectedFrom: string | null;
   language: SiteLanguage;
   setLanguage: (lang: SiteLanguage) => void;
   entryCompleted: boolean;
@@ -118,6 +120,8 @@ interface CountryLanguageContextValue {
 const CountryLanguageContext = createContext<CountryLanguageContextValue>({
   country: COUNTRIES_DATABASE['CD'],
   setCountry: () => {},
+  detectedCountryCode: null,
+  ipDetectedFrom: null,
   language: 'fr',
   setLanguage: () => {},
   entryCompleted: false,
@@ -134,6 +138,8 @@ export const CountryLanguageProvider: React.FC<{ children: React.ReactNode }> = 
     const saved = localStorage.getItem('nayopro_selected_country');
     return saved ? getCountryInfo(saved) : COUNTRIES_DATABASE['CD'];
   });
+  const [detectedCountryCode, setDetectedCountryCode] = useState<string | null>(null);
+  const [ipDetectedFrom, setIpDetectedFrom] = useState<string | null>(null);
 
   const [language, setLanguageState] = useState<SiteLanguage>(() => {
     if (typeof window === 'undefined') return 'fr';
@@ -158,6 +164,27 @@ export const CountryLanguageProvider: React.FC<{ children: React.ReactNode }> = 
       return [];
     }
   });
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/public/country-access')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active || !data || typeof data.detectedCountryCode !== 'string') return;
+        const code = data.detectedCountryCode.trim().toUpperCase();
+        if (!code) return;
+        setDetectedCountryCode(code);
+        setIpDetectedFrom(typeof data.detectedFrom === 'string' ? data.detectedFrom : null);
+        // If user hasn't manually completed entry yet, pre-fill country from IP detection
+        if (localStorage.getItem('nayopro_entry_completed') !== 'true') {
+          setCountryState(getCountryInfo(code));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const setCountry = (code: string) => {
     const info = getCountryInfo(code);
@@ -199,6 +226,8 @@ export const CountryLanguageProvider: React.FC<{ children: React.ReactNode }> = 
       value={{
         country,
         setCountry,
+        detectedCountryCode,
+        ipDetectedFrom,
         language,
         setLanguage,
         entryCompleted,

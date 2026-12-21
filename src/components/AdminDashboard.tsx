@@ -124,7 +124,7 @@ import {
   fetchAppSettingsDocOnline,
   fetchBannersOnline,
   fetchBillboardAdByIdOnline,
-  fetchBlockedCountriesOnline,
+  fetchCountryRestrictionsOnline,
   fetchBroadcastsOnline,
   fetchOnlineBillboardAds,
   fetchOnlinePartners,
@@ -151,7 +151,7 @@ import {
   publishPartnerOnline,
   publishProviderAndSubscriberOnline,
   saveAppSettingsDocOnline,
-  saveBlockedCountriesOnline,
+  saveCountryRestrictionsOnline,
   saveBroadcastMessageOnline,
   saveDepartmentsOnline,
   saveExchangeRatesOnline,
@@ -165,7 +165,8 @@ import {
   saveSiteSettingsOnline,
   subscribeAbonnementsOnline,
   subscribeBlockedAttemptsOnline,
-  subscribeBlockedCountriesOnline,
+  subscribeCountryRestrictionsOnline,
+  type CountryRestrictionStatus,
   subscribeOnlineBillboardAds,
   subscribePaiementsRecusOnline,
   subscribeReclamationsOnline,
@@ -1294,10 +1295,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [globalMsgSubtitleInput, setGlobalMsgSubtitleInput] = useState("Inscription gratuite - Abonnement payant à partir de Janvier");
   const [globalMsgEnabledInput, setGlobalMsgEnabledInput] = useState(true);
   const [savingPricingRates, setSavingPricingRates] = useState(false);
-  const [blockedCountryCodes, setBlockedCountryCodes] = useState<string[]>([]);
+  const [countryStatuses, setCountryStatuses] = useState<Record<string, CountryRestrictionStatus>>({});
   const [countrySearchQuery, setCountrySearchQuery] = useState('');
-  const [countryFilterOnlyBlocked, setCountryFilterOnlyBlocked] = useState(false);
+  const [countryFilterStatus, setCountryFilterStatus] = useState<'ALL' | CountryRestrictionStatus>('ALL');
   const [savingBlockedCountries, setSavingBlockedCountries] = useState(false);
+  const [updatingCountryCode, setUpdatingCountryCode] = useState<string | null>(null);
   const [capturePreviewPayment, setCapturePreviewPayment] = useState<SubscriptionPayment | null>(null);
   const [paymentDecisionBusyId, setPaymentDecisionBusyId] = useState<string | null>(null);
   const [defaultLanguageInput, setDefaultLanguageInput] = useState<SiteLanguage>(defaultLanguage || 'fr');
@@ -1624,9 +1626,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       silent ? Promise.resolve(null) : fetchPaymentNumbersOnline().catch(() => null),
       silent ? Promise.resolve(null) : fetchPubZonePricingOnline().catch(() => null),
       silent ? Promise.resolve(null) : fetchGlobalMessageOnline().catch(() => null),
-      silent ? Promise.resolve(null) : fetchBlockedCountriesOnline().catch(() => null),
+      silent ? Promise.resolve(null) : fetchCountryRestrictionsOnline().catch(() => null),
+      silent ? Promise.resolve(null) : api.adminGetCountryRestrictions().catch(() => null),
     ])
-      .then(([res, repRes, vStats, [fsBroadcasts, srvBroadcasts], appCfg, fsBanners, fsPartners, fsPricingRates, fsPayNumbers, fsPubZonePricing, fsGlobalMsg, fsBlockedCountries]) => {
+      .then(([res, repRes, vStats, [fsBroadcasts, srvBroadcasts], appCfg, fsBanners, fsPartners, fsPricingRates, fsPayNumbers, fsPubZonePricing, fsGlobalMsg, fsCountryStatuses, srvCountryRestrictions]) => {
         setServerVerifiedAdmin(true);
         setErrorMsg(null);
         if (Array.isArray(res?.deletedBillboardAdIds)) {
@@ -1652,7 +1655,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         if (vStats) setVisitorStats(vStats);
         if (fsBanners) setBannersList(fsBanners);
         if (fsPartners) setPartnersFirestoreList(fsPartners);
-        if (Array.isArray(fsBlockedCountries)) setBlockedCountryCodes(fsBlockedCountries);
+        if (fsCountryStatuses || srvCountryRestrictions?.countryStatuses) {
+          setCountryStatuses((prev) => ({
+            ...prev,
+            ...(fsCountryStatuses || {}),
+            ...(srvCountryRestrictions?.countryStatuses || {}),
+          }));
+        }
         if (fsPubZonePricing || res.adZonePricing) {
           setAdZonePricing(fsPubZonePricing || res.adZonePricing || DEFAULT_PUB_ZONE_PRICING);
         }
@@ -1813,8 +1822,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         subscribeReclamationsOnline((items) => {
           setFirestoreReclamations(Array.isArray(items) ? items : []);
         }),
-        subscribeBlockedCountriesOnline((codes) => {
-          setBlockedCountryCodes(Array.isArray(codes) ? codes : []);
+        subscribeCountryRestrictionsOnline((statuses) => {
+          if (statuses && typeof statuses === 'object') {
+            setCountryStatuses((prev) => ({ ...prev, ...statuses }));
+          }
         })
       );
     };
@@ -6738,7 +6749,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
     { id: 'settings', label: tr.menus.settings, icon: <Settings className="w-4 h-4" /> },
     { id: 'cms-public', label: tr.menus['cms-public'], icon: <Sparkles className="w-4 h-4 text-[#00C2A8]" /> },
     { id: 'private-vault', label: tr.menus['private-vault'], icon: <Lock className="w-4 h-4 text-amber-500" /> },
-    { id: 'countries', label: tr.menus.countries, icon: <Globe className="w-4 h-4 text-[#071A3E]" />, badge: blockedCountryCodes.length },
+    { id: 'countries', label: tr.menus.countries, icon: <Globe className="w-4 h-4 text-[#071A3E]" />, badge: Object.values(countryStatuses).filter((st) => st === 'VIEW_ONLY' || st === 'BLOCKED_TOTAL').length },
     { id: 'hierarchy-staff', label: tr.menus['hierarchy-staff'], icon: <Users className="w-4 h-4 text-[#00C2A8]" /> },
     { id: 'identity-checks', label: tr.menus['identity-checks'], icon: <FileCheck2 className="w-4 h-4 text-[#FFC107]" /> },
   ];
@@ -16106,8 +16117,13 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
 
       {menu === 'countries' && (() => {
         const q = countrySearchQuery.trim().toLowerCase();
+        const viewOnlyCount = Object.values(countryStatuses).filter((st) => st === 'VIEW_ONLY').length;
+        const blockedTotalCount = Object.values(countryStatuses).filter((st) => st === 'BLOCKED_TOTAL').length;
+        const authorizedCount = Math.max(0, WORLD_COUNTRIES.length - viewOnlyCount - blockedTotalCount);
+
         const filteredCountries = WORLD_COUNTRIES.filter((c) => {
-          if (countryFilterOnlyBlocked && !blockedCountryCodes.includes(c.code)) return false;
+          const st: CountryRestrictionStatus = countryStatuses[c.code.toUpperCase()] || 'AUTHORIZED';
+          if (countryFilterStatus !== 'ALL' && st !== countryFilterStatus) return false;
           if (!q) return true;
           return (
             c.name.toLowerCase().includes(q) ||
@@ -16116,35 +16132,83 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
           );
         });
 
-        const persistBlockedCountries = async (nextCodes: string[]) => {
+        const dispatchLocalCountryEvent = (nextMap: Record<string, CountryRestrictionStatus>) => {
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('nayopro_country_restrictions_updated', { detail: nextMap }));
+          }
+        };
+
+        const persistAllCountryStatuses = async (nextStatuses: Record<string, CountryRestrictionStatus>) => {
           setSavingBlockedCountries(true);
+          setErrorMsg(null);
           try {
-            const saved = await saveBlockedCountriesOnline(nextCodes, {
-              requireGoogleAuth: isFirebaseAdminSignedIn(),
-            });
-            setBlockedCountryCodes(saved);
+            const srvRes = await api.adminUpdateCountryRestrictions({ countryStatuses: nextStatuses });
+            const merged = srvRes?.countryStatuses || nextStatuses;
+            setCountryStatuses(merged);
+            dispatchLocalCountryEvent(merged);
+            try {
+              await saveCountryRestrictionsOnline(merged, {
+                requireGoogleAuth: isFirebaseAdminSignedIn(),
+              });
+            } catch {
+              // Server persistence succeeded; Firebase sync will retry when admin is signed in with Google.
+            }
+            const nextViewOnly = Object.values(merged).filter((st) => st === 'VIEW_ONLY').length;
+            const nextBlocked = Object.values(merged).filter((st) => st === 'BLOCKED_TOTAL').length;
             notifySuccess(
               tx(
                 lang,
-                `Gestion des pays enregistrée dans Firebase (parametres/pays_bloques · ${saved.length} pays bloqué(s))`,
-                `Bokambi bikolo ebombami na Firebase (${saved.length} ekangami)`,
-                `Country management saved in Firebase (parametres/pays_bloques · ${saved.length} blocked)`
+                `Restrictions pays enregistrées (${nextViewOnly} Voir Seulement · ${nextBlocked} Bloqué Total).`,
+                `Bokambi bikolo ebombami (${nextViewOnly} Kotala kaka · ${nextBlocked} Ekangami nyonso).`,
+                `Country restrictions saved (${nextViewOnly} View Only · ${nextBlocked} Blocked Total).`
               )
             );
           } catch (err) {
-            setErrorMsg(err instanceof Error ? err.message : 'Erreur sauvegarde Firebase pays_bloques.');
+            setErrorMsg(err instanceof Error ? err.message : 'Erreur sauvegarde restrictions pays.');
           } finally {
             setSavingBlockedCountries(false);
           }
         };
 
-        const toggleCountryBlocked = (code: string) => {
-          const exists = blockedCountryCodes.includes(code);
-          const next = exists
-            ? blockedCountryCodes.filter((c) => c !== code)
-            : [...blockedCountryCodes, code];
-          setBlockedCountryCodes(next);
-          void persistBlockedCountries(next);
+        const setSingleCountryStatus = async (code: string, nextStatus: CountryRestrictionStatus) => {
+          const upper = code.trim().toUpperCase();
+          const prevStatuses = countryStatuses;
+          const nextMap: Record<string, CountryRestrictionStatus> = { ...prevStatuses };
+          if (nextStatus === 'AUTHORIZED') {
+            delete nextMap[upper];
+          } else {
+            nextMap[upper] = nextStatus;
+          }
+          setCountryStatuses(nextMap);
+          dispatchLocalCountryEvent(nextMap);
+          setUpdatingCountryCode(upper);
+          setErrorMsg(null);
+          try {
+            const srvRes = await api.adminUpdateCountryRestrictions({ countryCode: upper, status: nextStatus });
+            const merged = srvRes?.countryStatuses || nextMap;
+            setCountryStatuses(merged);
+            dispatchLocalCountryEvent(merged);
+            try {
+              await saveCountryRestrictionsOnline(merged, {
+                requireGoogleAuth: isFirebaseAdminSignedIn(),
+              });
+            } catch {
+              // Server persistence succeeded.
+            }
+            const labelStatus =
+              nextStatus === 'BLOCKED_TOTAL'
+                ? 'BLOQUÉ TOTAL'
+                : nextStatus === 'VIEW_ONLY'
+                ? 'VOIR SEULEMENT'
+                : 'AUTORISÉ';
+            notifySuccess(`${upper} → ${labelStatus}`);
+          } catch (err) {
+            setCountryStatuses(prevStatuses);
+            dispatchLocalCountryEvent(prevStatuses);
+            setErrorMsg(err instanceof Error ? err.message : 'Erreur mise à jour du pays.');
+          } finally {
+            setUpdatingCountryCode(null);
+          }
         };
 
         return (
@@ -16153,80 +16217,103 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
                 <div>
                   <p className="text-xs font-extrabold text-[#00C2A8] uppercase tracking-wider">
-                    {tx(lang, 'Contrôle Inscription Mondiale', 'Bokonzi ya Bokomi na Mokili', 'Global Registration Control')}
+                    {tx(lang, 'Contrôle d’accès par IP · 2 niveaux de blocage', 'Bokonzi na IP · Bitabe 2 ya kokanga', 'IP Access Control · 2 Blocking Levels')}
                   </p>
                   <h2 className="font-display font-extrabold text-xl text-[#071A3E] flex items-center gap-2">
                     <Globe className="w-5 h-5 text-[#00C2A8]" />
-                    <span>{tx(lang, 'Gestion des Pays', 'Bokambi Bikolo', 'Country Management')}</span>
+                    <span>{tx(lang, 'BLOQUER / DÉBLOQUER UN PAYS', 'KANGA / FUNGOLA EKOLO', 'BLOCK / UNBLOCK A COUNTRY')}</span>
                   </h2>
-                  <p className="text-xs text-slate-600 mt-0.5">
+                  <p className="text-xs text-slate-600 mt-1 max-w-2xl leading-relaxed">
                     {tx(
                       lang,
-                      'Cochez "Bloquer ce pays" pour empêcher l’inscription depuis ce pays. Sauvegardé en temps réel dans Firebase (parametres/pays_bloques).',
-                      'Tia elembo "Bloquer ce pays" mpo na kopekisa bokomi na ekolo yango.',
-                      'Check "Block this country" to disable registration for that country. Saved in Firebase (parametres/pays_bloques).'
+                      'Détection automatique par IP / connexion avant le choix du pays. Choisissez pour chaque pays : AUTORISÉ (normal), VOIR SEULEMENT (navigation sans inscription/commande/achat/message) ou BLOQUÉ TOTAL (aucun accès au site). Seul le Boss peut modifier.',
+                      'IP ekoyebana liboso ya kopona ekolo. Pona mpo na ekolo nyonso: AUTORISÉ, VOIR SEULEMENT, to BLOQUÉ TOTAL.',
+                      'Detected automatically by IP/connection before country selection. Choose per country: AUTHORIZED, VIEW ONLY (browse without signup/order/buy/message), or BLOCKED TOTAL (no access). Boss only.'
                     )}
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-extrabold text-[#071A3E] font-mono-num">
-                    {WORLD_COUNTRIES.length} pays · {blockedCountryCodes.length} bloqué(s)
+                  <span className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-extrabold text-emerald-800 font-mono-num">
+                    ✅ {authorizedCount}
+                  </span>
+                  <span className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-extrabold text-amber-800 font-mono-num">
+                    👁️ {viewOnlyCount}
+                  </span>
+                  <span className="px-3 py-1.5 rounded-xl bg-red-50 border border-red-200 text-xs font-extrabold text-red-800 font-mono-num">
+                    🚫 {blockedTotalCount}
                   </span>
                   <button
                     type="button"
                     disabled={savingBlockedCountries}
-                    onClick={() => void persistBlockedCountries(blockedCountryCodes)}
+                    onClick={() => void persistAllCountryStatuses(countryStatuses)}
                     className="px-4 py-2 rounded-xl bg-[#071A3E] text-white text-xs font-extrabold hover:bg-[#0A2A5E] disabled:opacity-60"
                   >
                     {savingBlockedCountries
                       ? tx(lang, 'Enregistrement...', 'Ezali kobomba...', 'Saving...')
-                      : tx(lang, 'ENREGISTRER PAYS BLOQUÉS', 'BOMBA BIKOLO EKANGAMI', 'SAVE BLOCKED COUNTRIES')}
+                      : tx(lang, 'ENREGISTRER TOUT', 'BOMBA NYONSO', 'SAVE ALL')}
                   </button>
                 </div>
               </div>
 
-              <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
+              <div className="flex flex-col lg:flex-row gap-2.5 lg:items-center">
                 <div className="relative flex-1">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={countrySearchQuery}
                     onChange={(e) => setCountrySearchQuery(e.target.value)}
-                    placeholder={tx(lang, 'Rechercher un pays ou indicatif (+243, France, +1, Congo...)...', 'Luka ekolo to nimero (+243, France...)...', 'Search country or dialing code (+243, France, +1...)...')}
+                    placeholder={tx(lang, 'Rechercher un pays ou indicatif (+243, Cameroun, France, +1...)...', 'Luka ekolo to nimero (+243, France...)...', 'Search country or dialing code (+243, France, +1...)...')}
                     className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2 text-sm"
                   />
                 </div>
-                <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-[#071A3E] cursor-pointer shrink-0">
-                  <input
-                    type="checkbox"
-                    checked={countryFilterOnlyBlocked}
-                    onChange={(e) => setCountryFilterOnlyBlocked(e.target.checked)}
-                    className="w-4 h-4 accent-red-600"
-                  />
-                  <span>{tx(lang, 'Bloqués uniquement', 'Ekangami kaka', 'Blocked only')} ({blockedCountryCodes.length})</span>
-                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: 'ALL', label: `Tous (${WORLD_COUNTRIES.length})` },
+                      { id: 'AUTHORIZED', label: `✅ Autorisés (${authorizedCount})` },
+                      { id: 'VIEW_ONLY', label: `👁️ Voir Seulement (${viewOnlyCount})` },
+                      { id: 'BLOCKED_TOTAL', label: `🚫 Bloqués Total (${blockedTotalCount})` },
+                    ] as const
+                  ).map((flt) => (
+                    <button
+                      key={flt.id}
+                      type="button"
+                      onClick={() => setCountryFilterStatus(flt.id)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border transition-colors ${
+                        countryFilterStatus === flt.id
+                          ? 'bg-[#071A3E] text-[#FFC107] border-[#071A3E]'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {flt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-[540px] overflow-y-auto pr-1">
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 max-h-[580px] overflow-y-auto pr-1">
                 {filteredCountries.length === 0 ? (
                   <p className="col-span-full text-center text-sm text-slate-500 py-8">
                     {tx(lang, 'Aucun pays trouvé.', 'Ekolo moko te emonani.', 'No country found.')}
                   </p>
                 ) : (
                   filteredCountries.map((country) => {
-                    const isBlocked = blockedCountryCodes.includes(country.code);
+                    const status: CountryRestrictionStatus = countryStatuses[country.code.toUpperCase()] || 'AUTHORIZED';
+                    const isBusy = updatingCountryCode === country.code.toUpperCase() || savingBlockedCountries;
                     return (
                       <div
                         key={country.code}
-                        className={`flex items-center justify-between gap-2 p-3 rounded-xl border transition-colors ${
-                          isBlocked
+                        className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3.5 rounded-xl border transition-colors ${
+                          status === 'BLOCKED_TOTAL'
                             ? 'bg-red-50 border-red-300'
+                            : status === 'VIEW_ONLY'
+                            ? 'bg-amber-50 border-amber-300'
                             : 'bg-slate-50/70 border-slate-200 hover:border-[#00C2A8]'
                         }`}
                       >
-                        <div className="min-w-0 flex items-center gap-2">
-                          <span className="text-lg shrink-0" aria-hidden="true">{country.flag}</span>
+                        <div className="min-w-0 flex items-center gap-2.5">
+                          <span className="text-xl shrink-0" aria-hidden="true">{country.flag}</span>
                           <div className="min-w-0">
                             <p className="text-xs font-extrabold text-[#071A3E] truncate">
                               {country.name}
@@ -16236,17 +16323,45 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
                             </p>
                           </div>
                         </div>
-                        <label className="flex items-center gap-1.5 text-[11px] font-extrabold cursor-pointer shrink-0 select-none">
-                          <input
-                            type="checkbox"
-                            checked={isBlocked}
-                            onChange={() => toggleCountryBlocked(country.code)}
-                            className="w-4 h-4 accent-red-600"
-                          />
-                          <span className={isBlocked ? 'text-red-700' : 'text-slate-700'}>
-                            {tx(lang, 'Bloquer ce pays', 'Kanga ekolo oyo', 'Block country')}
-                          </span>
-                        </label>
+
+                        <div className="grid grid-cols-3 gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void setSingleCountryStatus(country.code, 'AUTHORIZED')}
+                            className={`px-2.5 py-1.5 rounded-lg text-[10px] sm:text-[11px] font-black transition-all border disabled:opacity-60 whitespace-nowrap ${
+                              status === 'AUTHORIZED'
+                                ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs'
+                                : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-400 hover:text-emerald-700'
+                            }`}
+                          >
+                            ✅ AUTORISÉ
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void setSingleCountryStatus(country.code, 'VIEW_ONLY')}
+                            className={`px-2.5 py-1.5 rounded-lg text-[10px] sm:text-[11px] font-black transition-all border disabled:opacity-60 whitespace-nowrap ${
+                              status === 'VIEW_ONLY'
+                                ? 'bg-amber-500 text-[#071A3E] border-amber-600 shadow-xs'
+                                : 'bg-white text-slate-700 border-slate-200 hover:border-amber-400 hover:text-amber-700'
+                            }`}
+                          >
+                            👁️ VOIR SEULEMENT
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void setSingleCountryStatus(country.code, 'BLOCKED_TOTAL')}
+                            className={`px-2.5 py-1.5 rounded-lg text-[10px] sm:text-[11px] font-black transition-all border disabled:opacity-60 whitespace-nowrap ${
+                              status === 'BLOCKED_TOTAL'
+                                ? 'bg-red-600 text-white border-red-700 shadow-xs'
+                                : 'bg-white text-slate-700 border-slate-200 hover:border-red-400 hover:text-red-700'
+                            }`}
+                          >
+                            🚫 BLOQUÉ TOTAL
+                          </button>
+                        </div>
                       </div>
                     );
                   })

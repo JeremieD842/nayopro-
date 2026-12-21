@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Globe, Check, ChevronRight, Search, Sparkles } from 'lucide-react';
 import { useCountryLanguage, COUNTRIES_DATABASE } from '../lib/countryLanguageContext.tsx';
 import { WORLD_COUNTRIES } from '../data/worldCountries.ts';
@@ -6,12 +6,19 @@ import type { SiteLanguage } from '../types.ts';
 import { SITE_LANGUAGES } from '../lib/i18n.tsx';
 
 export const CountryLanguageEntryModal: React.FC = () => {
-  const { entryCompleted, completeEntry, customLanguages } = useCountryLanguage();
+  const { entryCompleted, completeEntry, customLanguages, detectedCountryCode } = useCountryLanguage();
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [selectedLang, setSelectedLang] = useState<SiteLanguage>('fr');
-  const [selectedCountryCode, setSelectedCountryCode] = useState<string>('CD');
+  const [selectedCountryCode, setSelectedCountryCode] = useState<string>(detectedCountryCode || 'CD');
+  const [hasManuallyPickedCountry, setHasManuallyPickedCountry] = useState<boolean>(false);
   const [showAllLangsModal, setShowAllLangsModal] = useState<boolean>(false);
   const [countrySearch, setCountrySearch] = useState<string>('');
+
+  useEffect(() => {
+    if (detectedCountryCode && !hasManuallyPickedCountry) {
+      setSelectedCountryCode(detectedCountryCode.toUpperCase());
+    }
+  }, [detectedCountryCode, hasManuallyPickedCountry]);
 
   if (entryCompleted) return null;
 
@@ -32,7 +39,10 @@ export const CountryLanguageEntryModal: React.FC = () => {
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#071A3E]/80 backdrop-blur-md flex items-center justify-center p-4">
+    <div
+      data-allow-view-only="true"
+      className="fixed inset-0 z-50 bg-[#071A3E]/80 backdrop-blur-md flex items-center justify-center p-4"
+    >
       <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 max-w-xl w-full p-6 sm:p-8 space-y-6 animate-in fade-in zoom-in-95 overflow-hidden relative">
         <div className="absolute top-0 left-0 right-0 h-2 bg-gradient-to-r from-[#1490A8] via-[#FFC107] to-[#00C2A8]" />
 
@@ -121,9 +131,18 @@ export const CountryLanguageEntryModal: React.FC = () => {
         {/* STEP 2 : CHOISIS TON PAYS */}
         {step === 2 && (
           <div className="space-y-4 animate-in fade-in">
-            <h3 className="font-display font-black text-lg text-slate-800 dark:text-slate-100 text-center">
-              Étape 2 : Choisis ton pays / Choose your country
-            </h3>
+            <div className="text-center space-y-1">
+              <h3 className="font-display font-black text-lg text-slate-800 dark:text-slate-100 text-center">
+                Étape 2 : Choisis ton pays / Choose your country
+              </h3>
+              {detectedCountryCode && (
+                <p className="text-xs font-bold text-[#1490A8]">
+                  📍 Pays détecté automatiquement :{' '}
+                  {WORLD_COUNTRIES.find((c) => c.code === detectedCountryCode.toUpperCase())?.flag}{' '}
+                  {WORLD_COUNTRIES.find((c) => c.code === detectedCountryCode.toUpperCase())?.name || detectedCountryCode.toUpperCase()}
+                </p>
+              )}
+            </div>
             <div className="relative">
               <Search className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-400" />
               <input
@@ -141,7 +160,10 @@ export const CountryLanguageEntryModal: React.FC = () => {
                   <button
                     key={c.code}
                     type="button"
-                    onClick={() => setSelectedCountryCode(c.code)}
+                    onClick={() => {
+                      setHasManuallyPickedCountry(true);
+                      setSelectedCountryCode(c.code);
+                    }}
                     className={`w-full flex items-center justify-between px-4 py-3 rounded-xl text-left transition-all ${
                       active
                         ? 'bg-[#071A3E] text-[#FFC107] font-black shadow-md'

@@ -71,7 +71,7 @@ import {
   resolveSubscriptionConfig,
   useCurrency,
 } from './lib/currency.tsx';
-import { CountryLanguageProvider } from './lib/countryLanguageContext.tsx';
+import { CountryLanguageProvider, useCountryLanguage } from './lib/countryLanguageContext.tsx';
 import { CountryLanguageEntryModal } from './components/CountryLanguageEntryModal.tsx';
 import {
   APP_SITE_VERSION,
@@ -108,6 +108,9 @@ import {
   subscribeRuntimeConfigOnline,
   subscribeSiteSettingsOnline,
   syncServerDeletedAdIds,
+  fetchCountryRestrictionsOnline,
+  subscribeCountryRestrictionsOnline,
+  type CountryRestrictionStatus,
   type SystemCatalogMeta,
 } from './lib/firestoreSync.ts';
 import { subscribePublishedCmsContents } from './lib/cmsService.ts';
@@ -145,6 +148,81 @@ import type {
   UserAccount,
   VisitorGeoZone,
 } from './types.ts';
+import { WORLD_COUNTRIES } from './data/worldCountries.ts';
+
+const COUNTRY_BLOCK_MESSAGES: Record<string, {
+  totalTitle: string;
+  totalBody: string;
+  viewOnlyTitle: string;
+  viewOnlyBody: string;
+  viewOnlyBanner: string;
+  closeLabel: string;
+}> = {
+  fr: {
+    totalTitle: 'Service non disponible',
+    totalBody: "Désolé, ce service n'est pas disponible dans votre pays",
+    viewOnlyTitle: 'Mode consultation uniquement',
+    viewOnlyBody: "Désolé, ce service n'est pas encore disponible dans votre pays",
+    viewOnlyBanner: "Mode lecture seule : vous pouvez parcourir le site, mais l'inscription, les commandes, les achats et les messages ne sont pas encore disponibles dans votre pays.",
+    closeLabel: 'Fermer',
+  },
+  en: {
+    totalTitle: 'Service not available',
+    totalBody: 'Sorry, this service is not available in your country',
+    viewOnlyTitle: 'View-only mode',
+    viewOnlyBody: 'Sorry, this service is not yet available in your country',
+    viewOnlyBanner: 'View-only mode: you can browse the site, but sign-up, orders, purchases, and messages are not yet available in your country.',
+    closeLabel: 'Close',
+  },
+  ln: {
+    totalTitle: 'Mosala ezali te',
+    totalBody: 'Bolimbisi, mosala oyo ezali te na ekolo na yo',
+    viewOnlyTitle: 'Kotala kaka',
+    viewOnlyBody: 'Bolimbisi, mosala oyo ezali naino te na ekolo na yo',
+    viewOnlyBanner: 'Kotala kaka: okoki kotala site, kasi komikomisa, kosomba, kotinda message ezali naino te na ekolo na yo.',
+    closeLabel: 'Kanga',
+  },
+  sw: {
+    totalTitle: 'Huduma haipatikani',
+    totalBody: 'Samahani, huduma hii haipatikani katika nchi yako',
+    viewOnlyTitle: 'Hali ya kutazama tu',
+    viewOnlyBody: 'Samahani, huduma hii bado haipatikani katika nchi yako',
+    viewOnlyBanner: 'Hali ya kutazama tu: unaweza kuvinjari tovuti, lakini usajili, maagizo, manunuzi na ujumbe bado havipatikani katika nchi yako.',
+    closeLabel: 'Funga',
+  },
+  pt: {
+    totalTitle: 'Serviço indisponível',
+    totalBody: 'Desculpe, este serviço não está disponível no seu país',
+    viewOnlyTitle: 'Apenas visualização',
+    viewOnlyBody: 'Desculpe, este serviço ainda não está disponível no seu país',
+    viewOnlyBanner: 'Modo apenas visualização: pode navegar no site, mas registo, encomendas, compras e mensagens ainda não estão disponíveis no seu país.',
+    closeLabel: 'Fechar',
+  },
+  es: {
+    totalTitle: 'Servicio no disponible',
+    totalBody: 'Lo sentimos, este servicio no está disponible en tu país',
+    viewOnlyTitle: 'Solo visualización',
+    viewOnlyBody: 'Lo sentimos, este servicio aún no está disponible en tu país',
+    viewOnlyBanner: 'Modo solo lectura: puedes explorar el sitio, pero el registro, pedidos, compras y mensajes aún no están disponibles en tu país.',
+    closeLabel: 'Cerrar',
+  },
+  zh: {
+    totalTitle: '服务不可用',
+    totalBody: '抱歉，此服务在您的国家/地区不可用',
+    viewOnlyTitle: '仅限浏览',
+    viewOnlyBody: '抱歉，此服务在您的国家/地区暂未开放',
+    viewOnlyBanner: '仅限浏览模式：您可以浏览网站，但注册、下单、购买和发送消息在您的国家/地区暂未开放。',
+    closeLabel: '关闭',
+  },
+  ar: {
+    totalTitle: 'الخدمة غير متوفرة',
+    totalBody: 'عذراً، هذه الخدمة غير متوفرة في بلدك',
+    viewOnlyTitle: 'وضع العرض فقط',
+    viewOnlyBody: 'عذراً، هذه الخدمة غير متاحة بعد في بلدك',
+    viewOnlyBanner: 'وضع العرض فقط: يمكنك تصفح الموقع، لكن التسجيل والطلبات والشراء والرسائل غير متاحة بعد في بلدك.',
+    closeLabel: 'إغلاق',
+  },
+};
 
 function isHiddenAdminUrl(pathname?: string): boolean {
   if (typeof window === 'undefined') return false;
@@ -209,6 +287,62 @@ interface AppContentProps {
 function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   const { lang, tr, syncAdminLanguageConfig } = useLanguage();
   const { currency } = useCurrency();
+  const { country, detectedCountryCode } = useCountryLanguage();
+  const [countryStatuses, setCountryStatuses] = useState<Record<string, CountryRestrictionStatus>>({});
+  const [serverDetectedCountryCode, setServerDetectedCountryCode] = useState<string | null>(null);
+  const [viewOnlyBlockedOpen, setViewOnlyBlockedOpen] = useState(false);
+  const isViewOnlyRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    const loadFromServer = () => {
+      api
+        .getPublicCountryAccess()
+        .then((res) => {
+          if (!active || !res) return;
+          if (typeof res.detectedCountryCode === 'string' && res.detectedCountryCode.trim()) {
+            setServerDetectedCountryCode(res.detectedCountryCode.trim().toUpperCase());
+          }
+          if (res.countryStatuses && typeof res.countryStatuses === 'object') {
+            setCountryStatuses((prev) => ({
+              ...prev,
+              ...res.countryStatuses,
+            }));
+          }
+        })
+        .catch(() => {});
+    };
+
+    loadFromServer();
+    fetchCountryRestrictionsOnline()
+      .then((statuses) => {
+        if (!active || !statuses) return;
+        setCountryStatuses((prev) => ({ ...prev, ...statuses }));
+      })
+      .catch(() => {});
+
+    const unsub = subscribeCountryRestrictionsOnline((statuses) => {
+      if (!active || !statuses) return;
+      setCountryStatuses(statuses);
+    });
+
+    const onUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<Record<string, CountryRestrictionStatus> | undefined>).detail;
+      if (detail && typeof detail === 'object') {
+        setCountryStatuses(detail);
+      } else {
+        loadFromServer();
+      }
+    };
+    window.addEventListener('nayopro_country_restrictions_updated', onUpdated);
+
+    return () => {
+      active = false;
+      if (unsub) unsub();
+      window.removeEventListener('nayopro_country_restrictions_updated', onUpdated);
+    };
+  }, []);
+
   const onlineFlagsRef = useRef<SystemCatalogMeta>({
     adsSynced: false,
     partnersSynced: false,
@@ -1046,6 +1180,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   };
 
   const handleOpenUpgrade = (mode: 'expert' | 'seller' | 'company', focusId?: string) => {
+    if (isViewOnlyRef.current) {
+      setViewOnlyBlockedOpen(true);
+      return;
+    }
     if (!currentUser) {
       setAuthDrawerMode('client');
       setAuthDrawerOpen(true);
@@ -1088,6 +1226,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   };
 
   const handleOrderMaterial = (material: MaterialItem) => {
+    if (isViewOnlyRef.current) {
+      setViewOnlyBlockedOpen(true);
+      return;
+    }
     api
       .createMaterialOrder({
         materialId: material.id,
@@ -1122,6 +1264,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     contextType: 'EXPERT' | 'VENDEUR' | 'ENTREPRISE' | 'MARCHE' | 'EMPLOI';
     initialMessage?: string;
   }) => {
+    if (isViewOnlyRef.current) {
+      setViewOnlyBlockedOpen(true);
+      return;
+    }
     if (!currentUser) {
       setAuthDrawerMode('client');
       setAuthDrawerOpen(true);
@@ -1408,6 +1554,70 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       ? prioritySplash.link.trim()
       : undefined;
 
+  const effectiveCountryCode = (
+    serverDetectedCountryCode ||
+    detectedCountryCode ||
+    country.code ||
+    'CD'
+  ).toUpperCase();
+  const effectiveCountryInfo =
+    WORLD_COUNTRIES.find((c) => c.code.toUpperCase() === effectiveCountryCode) || {
+      code: effectiveCountryCode,
+      name: country.name,
+      flag: country.flag,
+      dialCode: country.dialCode,
+    };
+  const isBossOrAdminRoute =
+    isSecretAdminRoute || isAuthenticatedAdmin || isFounderAdminEmail(currentUser?.email);
+  const currentCountryStatus: CountryRestrictionStatus =
+    countryStatuses[effectiveCountryCode] || 'AUTHORIZED';
+  const isBlockedTotal = currentCountryStatus === 'BLOCKED_TOTAL' && !isBossOrAdminRoute;
+  const isViewOnly = currentCountryStatus === 'VIEW_ONLY' && !isBossOrAdminRoute;
+  isViewOnlyRef.current = isViewOnly;
+
+  const blockCopy = COUNTRY_BLOCK_MESSAGES[lang] || COUNTRY_BLOCK_MESSAGES.fr;
+
+  useEffect(() => {
+    if (!isViewOnly) return;
+    const RESTRICTED_ACTION_RE =
+      /s['’]?inscrire|inscription|se connecter|connexion|sign\s*up|register|log\s*in|sign\s*in|commander|order|acheter|buy|devenir\s+(vendeur|expert|entreprise|membre)|become\s+(a\s+)?(seller|expert|company)|r[eé]server(\s+une\s+table)?|reserve|envoyer|send|contacter|contact|message|discuter|chat|publier|publish|postuler|apply|payer|pay|souscrire|subscribe|demander\s+un\s+devis|request\s+quote|ajouter\s+au\s+panier|add\s+to\s+cart|cr[eé]er\s+un\s+compte|create\s+account|komikomisa|kosomba|tinda\s+message|usajili|nunua|agiza/i;
+
+    const handleClickCapture = (ev: MouseEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest('[data-allow-view-only="true"]')) return;
+      const control = target.closest('button, a, [role="button"]') as HTMLElement | null;
+      if (!control) return;
+      if (control.getAttribute('data-allow-view-only') === 'true') return;
+      const label = `${control.textContent || ''} ${control.getAttribute('aria-label') || ''} ${control.getAttribute('title') || ''}`
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!label) return;
+      if (RESTRICTED_ACTION_RE.test(label)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        setViewOnlyBlockedOpen(true);
+      }
+    };
+
+    const handleSubmitCapture = (ev: SubmitEvent) => {
+      const form = ev.target as HTMLFormElement | null;
+      if (!form) return;
+      if (form.getAttribute('role') === 'search') return;
+      if (form.closest('[data-allow-view-only="true"]')) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      setViewOnlyBlockedOpen(true);
+    };
+
+    document.addEventListener('click', handleClickCapture, true);
+    document.addEventListener('submit', handleSubmitCapture, true);
+    return () => {
+      document.removeEventListener('click', handleClickCapture, true);
+      document.removeEventListener('submit', handleSubmitCapture, true);
+    };
+  }, [isViewOnly]);
+
   if (isTestUploadUrl(currentPathname) && isAuthenticatedAdmin) {
     return <TestUploadPage />;
   }
@@ -1415,6 +1625,36 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   // ROUTE ADMIN SECRÈTE : si non connecté en Admin, afficher DIRECTEMENT la page Connexion Admin (aucune redirection /login ou clients)
   if (isLocked) {
     return <AdminLoginPage onAuthenticated={handleAdminAuthenticated} />;
+  }
+
+  // BLOCAGE TOTAL PAR PAYS (IP / connexion détectée avant choix manuel)
+  if (isBlockedTotal) {
+    return (
+      <div
+        className="fixed inset-0 z-[200] bg-[#071A3E] flex items-center justify-center p-6 text-white text-center"
+        dir={String(lang) === 'ar' ? 'rtl' : 'ltr'}
+      >
+        <div className="max-w-md w-full bg-slate-900 border-2 border-red-500 rounded-3xl p-8 space-y-6 shadow-2xl">
+          <div className="w-16 h-16 rounded-full bg-red-500/20 text-red-400 flex items-center justify-center mx-auto text-3xl font-black">
+            🚫
+          </div>
+          <div className="space-y-2.5">
+            <h1 className="font-display font-black text-2xl text-red-400">
+              {blockCopy.totalTitle}
+            </h1>
+            <p className="text-base font-bold text-white leading-relaxed">
+              {blockCopy.totalBody}
+            </p>
+            <p className="text-xs font-semibold text-slate-300">
+              {effectiveCountryInfo.flag} {effectiveCountryInfo.name} ({effectiveCountryInfo.code})
+            </p>
+          </div>
+          <div className="pt-4 border-t border-slate-800 text-[11px] text-slate-400 font-mono">
+            NAYOPRO · {effectiveCountryInfo.code} · {effectiveCountryInfo.dialCode}
+          </div>
+        </div>
+      </div>
+    );
   }
 
   const sharedModals = (
@@ -1428,6 +1668,11 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
           referenceCommune={referenceCommune}
           onClose={() => setSelectedExpert(null)}
           onRequireAuth={() => {
+            if (isViewOnlyRef.current) {
+              setSelectedExpert(null);
+              setViewOnlyBlockedOpen(true);
+              return;
+            }
             setSelectedExpert(null);
             setAuthDrawerMode('client');
             setAuthDrawerOpen(true);
@@ -1462,6 +1707,11 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
             })
           }
           onOpenQuoteFlow={(exp) => {
+            if (isViewOnlyRef.current) {
+              setSelectedExpert(null);
+              setViewOnlyBlockedOpen(true);
+              return;
+            }
             setSelectedExpert(null);
             setQuoteFlowProvider(exp);
           }}
@@ -2020,16 +2270,33 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
           </div>
         </div>
       )}
+      {isViewOnly && (
+        <div
+          data-allow-view-only="true"
+          className="bg-amber-500 text-[#071A3E] px-4 py-2 text-center text-xs sm:text-sm font-extrabold border-b border-amber-600/30 z-40"
+          dir={String(lang) === 'ar' ? 'rtl' : 'ltr'}
+        >
+          👁️ {effectiveCountryInfo.flag} {effectiveCountryInfo.name} — {blockCopy.viewOnlyBanner}
+        </div>
+      )}
       {!isLocked && (
         <TopBar
           activeTab={activeTab}
           onNavigate={navigateTo}
           onOpenAuth={(mode) => {
+            if (isViewOnlyRef.current) {
+              setViewOnlyBlockedOpen(true);
+              return;
+            }
             setAuthDrawerMode(mode);
             setAuthDrawerOpen(true);
           }}
           onScrollHomeSection={handleScrollHomeSection}
           onOpenConversations={() => {
+            if (isViewOnlyRef.current) {
+              setViewOnlyBlockedOpen(true);
+              return;
+            }
             if (!currentUser) {
               setAuthDrawerMode('client');
               setAuthDrawerOpen(true);
@@ -2589,6 +2856,39 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       )}
 
       {sharedModals}
+
+      {viewOnlyBlockedOpen && (
+        <div
+          data-allow-view-only="true"
+          className="fixed inset-0 z-[220] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+          dir={String(lang) === 'ar' ? 'rtl' : 'ltr'}
+        >
+          <div className="max-w-md w-full bg-white dark:bg-slate-900 border-2 border-amber-500 rounded-3xl p-6 sm:p-7 text-center shadow-2xl space-y-4">
+            <div className="w-14 h-14 rounded-full bg-amber-100 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto text-2xl">
+              👁️
+            </div>
+            <h3 className="font-display font-black text-xl text-[#071A3E] dark:text-white">
+              {blockCopy.viewOnlyTitle}
+            </h3>
+            <p className="text-sm font-bold text-slate-700 dark:text-slate-200 leading-relaxed">
+              {blockCopy.viewOnlyBody}
+            </p>
+            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              {effectiveCountryInfo.flag} {effectiveCountryInfo.name} ({effectiveCountryInfo.code})
+            </p>
+            <button
+              type="button"
+              data-allow-view-only="true"
+              onClick={() => setViewOnlyBlockedOpen(false)}
+              className="w-full py-3 rounded-xl bg-[#071A3E] text-[#FFC107] font-display font-black text-sm hover:opacity-95 transition-opacity"
+            >
+              {blockCopy.closeLabel}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!isLocked && !isBlockedTotal && <CountryLanguageEntryModal />}
     </div>
   );
 }
@@ -2600,7 +2900,6 @@ export default function App() {
     <CountryLanguageProvider>
       <CurrencyProvider rates={exchangeRates}>
         <AppContent exchangeRates={exchangeRates} onRatesUpdated={setExchangeRates} />
-        <CountryLanguageEntryModal />
       </CurrencyProvider>
     </CountryLanguageProvider>
   );

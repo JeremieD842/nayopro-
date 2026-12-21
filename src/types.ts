@@ -3,6 +3,8 @@ export type CurrencyCode = 'CDF' | 'USD' | 'EUR';
 export type AppLanguage = 'fr' | 'en' | 'ln' | 'sw' | 'pt' | 'es';
 export type SiteLanguage = 'fr' | 'en' | 'ln' | 'sw' | 'pt' | 'es';
 
+export type CountryRestrictionStatus = 'AUTHORIZED' | 'VIEW_ONLY' | 'BLOCKED_TOTAL';
+
 export type CatalogPhase = 'Phase 1' | 'Phase 2' | 'Phase 3' | 'Phase 4';
 
 export interface ExchangeRates {

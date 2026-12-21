@@ -53,6 +53,7 @@ import {
   getDefaultCielOuvertLimits,
   getDefaultCielOuvertSchedule,
   getEffectiveCielOuvertFormulaDef,
+  normalizeCountryRestrictions,
   sanitizePublicCielOuvertTable,
   type AdminIpSecurityRecord,
   type DatabaseState,
@@ -80,6 +81,7 @@ import type {
   ContactMessageRecord,
   ConversationMessage,
   ConversationThread,
+  CountryRestrictionStatus,
   CurrencyCode,
   EspacePost,
   EspacePostType,
@@ -1692,6 +1694,163 @@ export async function createApp(
   app.get('/api/public/broadcasts', (_req, res) => {
     const db = getDb();
     res.json({ broadcasts: db.broadcasts || [] });
+  });
+
+  // =========================================================================
+  // CONTRÔLE D'ACCÈS PAR PAYS (3 NIVEAUX : AUTHORIZED / VIEW_ONLY / BLOCKED_TOTAL)
+  // Détection par IP / en-têtes proxy avant le choix manuel du pays.
+  // =========================================================================
+  const ipCountryCache = new Map<string, { code: string; expiresAt: number }>();
+
+  const isPrivateOrLocalIp = (ip: string): boolean => {
+    const clean = ip.replace(/^::ffff:/, '').trim();
+    if (!clean || clean === '127.0.0.1' || clean === '::1' || clean === 'localhost') return true;
+    if (clean.startsWith('10.') || clean.startsWith('192.168.') || clean.startsWith('169.254.')) return true;
+    const m172 = clean.match(/^172\.(\d+)\./);
+    if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true;
+    return false;
+  };
+
+  const detectCountryFromRequest = async (
+    req: Request
+  ): Promise<{ code: string; detectedFrom: string }> => {
+    const headerCandidates: Array<[string, string | string[] | undefined]> = [
+      ['cf-ipcountry', req.headers['cf-ipcountry']],
+      ['x-vercel-ip-country', req.headers['x-vercel-ip-country']],
+      ['x-appengine-country', req.headers['x-appengine-country']],
+      ['x-geo-country', req.headers['x-geo-country']],
+      ['x-country-code', req.headers['x-country-code']],
+    ];
+    for (const [headerName, rawVal] of headerCandidates) {
+      const val = (Array.isArray(rawVal) ? rawVal[0] : rawVal || '').trim().toUpperCase();
+      if (/^[A-Z]{2}$/.test(val) && val !== 'XX' && val !== 'T1') {
+        return { code: val, detectedFrom: headerName };
+      }
+    }
+
+    const fwd = req.headers['x-forwarded-for'];
+    const rawIp = (Array.isArray(fwd) ? fwd[0] : fwd || req.ip || req.socket?.remoteAddress || '')
+      .split(',')[0]
+      .trim()
+      .replace(/^::ffff:/, '');
+
+    if (!rawIp || isPrivateOrLocalIp(rawIp)) {
+      return { code: 'CD', detectedFrom: 'local-default' };
+    }
+
+    const cached = ipCountryCache.get(rawIp);
+    if (cached && cached.expiresAt > Date.now()) {
+      return { code: cached.code, detectedFrom: 'ip-cache' };
+    }
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 1800);
+      const geoRes = await fetch(`https://ipapi.co/${encodeURIComponent(rawIp)}/country/`, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'NAYOpro-GeoGuard/1.0' },
+      });
+      clearTimeout(timer);
+      if (geoRes.ok) {
+        const text = (await geoRes.text()).trim().toUpperCase();
+        if (/^[A-Z]{2}$/.test(text) && text !== 'XX') {
+          ipCountryCache.set(rawIp, { code: text, expiresAt: Date.now() + 60 * 60 * 1000 });
+          return { code: text, detectedFrom: 'ip-lookup' };
+        }
+      }
+    } catch {
+      // ignore timeout/network failure and fall back cleanly
+    }
+
+    return { code: 'CD', detectedFrom: 'fallback-default' };
+  };
+
+  const buildCountryRestrictionPayload = (
+    raw: Record<string, CountryRestrictionStatus> | undefined
+  ) => {
+    const countryStatuses = normalizeCountryRestrictions(raw);
+    const blockedCountryCodes = Object.entries(countryStatuses)
+      .filter(([, st]) => st === 'BLOCKED_TOTAL')
+      .map(([code]) => code);
+    const viewOnlyCountryCodes = Object.entries(countryStatuses)
+      .filter(([, st]) => st === 'VIEW_ONLY')
+      .map(([code]) => code);
+    return { countryStatuses, blockedCountryCodes, viewOnlyCountryCodes };
+  };
+
+  app.get('/api/public/country-access', async (req, res) => {
+    const db = getDb();
+    const { code: detectedCountryCode, detectedFrom } = await detectCountryFromRequest(req);
+    const payload = buildCountryRestrictionPayload(db.countryRestrictions);
+    const status: CountryRestrictionStatus =
+      payload.countryStatuses[detectedCountryCode] || 'AUTHORIZED';
+    res.json({
+      detectedCountryCode,
+      detectedFrom,
+      status,
+      ...payload,
+    });
+  });
+
+  app.get('/api/admin/country-restrictions', requireAuth, requireRole('ADMIN'), (_req, res) => {
+    const db = getDb();
+    res.json({
+      ok: true,
+      ...buildCountryRestrictionPayload(db.countryRestrictions),
+    });
+  });
+
+  app.put('/api/admin/country-restrictions', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    const db = getDb();
+    const body = (req.body || {}) as {
+      countryCode?: unknown;
+      status?: unknown;
+      countryStatuses?: unknown;
+    };
+
+    const nextMap: Record<string, CountryRestrictionStatus> = normalizeCountryRestrictions(
+      db.countryRestrictions
+    );
+
+    if (body.countryStatuses && typeof body.countryStatuses === 'object' && !Array.isArray(body.countryStatuses)) {
+      const incoming = normalizeCountryRestrictions(body.countryStatuses as Record<string, unknown>);
+      db.countryRestrictions = incoming;
+    } else if (typeof body.countryCode === 'string' && typeof body.status === 'string') {
+      const code = body.countryCode.trim().toUpperCase();
+      const status = body.status.trim().toUpperCase();
+      if (!/^[A-Z]{2,3}$/.test(code)) {
+        res.status(400).json({ error: 'Code pays invalide.' });
+        return;
+      }
+      if (status !== 'AUTHORIZED' && status !== 'VIEW_ONLY' && status !== 'BLOCKED_TOTAL') {
+        res.status(400).json({ error: 'Statut invalide (AUTHORIZED | VIEW_ONLY | BLOCKED_TOTAL).' });
+        return;
+      }
+      if (status === 'AUTHORIZED') {
+        delete nextMap[code];
+      } else {
+        nextMap[code] = status;
+      }
+      db.countryRestrictions = nextMap;
+    } else {
+      res.status(400).json({ error: 'Paramètres invalides.' });
+      return;
+    }
+
+    const adminRecord = db.users.find((u) => u.id === req.authUser?.id);
+    addAdminLog(
+      'COUNTRY_RESTRICTIONS_UPDATED',
+      typeof body.countryCode === 'string'
+        ? `${body.countryCode.trim().toUpperCase()} -> ${String(body.status).trim().toUpperCase()}`
+        : `${Object.keys(db.countryRestrictions || {}).length} pays restreint(s)`,
+      adminRecord?.email || adminRecord?.name || 'Admin Boss'
+    );
+    saveDatabase();
+
+    res.json({
+      ok: true,
+      ...buildCountryRestrictionPayload(db.countryRestrictions),
+    });
   });
 
   // REDIRECTION PRIVÉE WHATSAPP / APPEL NORMAL (ne jamais exposer les vrais numéros dans le DOM public)

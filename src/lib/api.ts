@@ -2166,6 +2166,36 @@ export const api = {
       return { province: '', ville: '', pays: 'RDC' };
     }
   },
+  getPublicCountryAccess: () =>
+    request<{
+      detectedCountryCode: string;
+      detectedFrom: string;
+      status: 'AUTHORIZED' | 'VIEW_ONLY' | 'BLOCKED_TOTAL';
+      countryStatuses: Record<string, 'AUTHORIZED' | 'VIEW_ONLY' | 'BLOCKED_TOTAL'>;
+      blockedCountryCodes: string[];
+      viewOnlyCountryCodes: string[];
+    }>('/api/public/country-access'),
+  adminGetCountryRestrictions: () =>
+    request<{
+      ok: boolean;
+      countryStatuses: Record<string, 'AUTHORIZED' | 'VIEW_ONLY' | 'BLOCKED_TOTAL'>;
+      blockedCountryCodes: string[];
+      viewOnlyCountryCodes: string[];
+    }>('/api/admin/country-restrictions'),
+  adminUpdateCountryRestrictions: (payload: {
+    countryCode?: string;
+    status?: 'AUTHORIZED' | 'VIEW_ONLY' | 'BLOCKED_TOTAL';
+    countryStatuses?: Record<string, 'AUTHORIZED' | 'VIEW_ONLY' | 'BLOCKED_TOTAL'>;
+  }) =>
+    request<{
+      ok: boolean;
+      countryStatuses: Record<string, 'AUTHORIZED' | 'VIEW_ONLY' | 'BLOCKED_TOTAL'>;
+      blockedCountryCodes: string[];
+      viewOnlyCountryCodes: string[];
+    }>('/api/admin/country-restrictions', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
   getPublications: () => request<{ publications: any[] }>('/api/publications').catch(() => ({ publications: [] })),
   getPubs: () => request<{ ads: any[] }>('/api/ads').catch(() => ({ ads: [] })),
   getUsers: () => request<{ users: any[] }>('/api/admin/overview').then((r) => ({ users: r.users || [] })).catch(() => ({ users: [] })),

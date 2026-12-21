@@ -89,6 +89,7 @@ import type {
   CielOuvertMarketWindow,
   CielOuvertTableRecord,
   CielOuvertOrderRecord,
+  CountryRestrictionStatus,
 } from '../src/types.ts';
 
 export interface StoredPostAccessCode extends PostAccessCodeRecord {
@@ -192,6 +193,7 @@ export interface DatabaseState {
   cielOuvertSchedule: CielOuvertScheduleConfig;
   cielOuvertTables: CielOuvertTableRecord[];
   cielOuvertOrders: CielOuvertOrderRecord[];
+  countryRestrictions?: Record<string, CountryRestrictionStatus>;
 }
 
 export const INITIAL_STAFF_POSTS: StaffPostRecord[] = [
@@ -1932,6 +1934,7 @@ function createInitialState(): DatabaseState {
     cielOuvertSchedule: getDefaultCielOuvertSchedule(),
     cielOuvertTables: [],
     cielOuvertOrders: [],
+    countryRestrictions: {},
   };
   syncMatriculesAndProvinces(state, true);
   return state;
@@ -2130,6 +2133,10 @@ function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
         : initial.cielOuvertSchedule,
     cielOuvertTables: Array.isArray(parsed.cielOuvertTables) ? parsed.cielOuvertTables : [],
     cielOuvertOrders: Array.isArray(parsed.cielOuvertOrders) ? parsed.cielOuvertOrders : [],
+    countryRestrictions:
+      parsed.countryRestrictions && typeof parsed.countryRestrictions === 'object'
+        ? normalizeCountryRestrictions(parsed.countryRestrictions)
+        : {},
   };
 
   let reencryptedLegacy = false;
@@ -2968,4 +2975,21 @@ export function ensureAdminAccount(): StoredUser {
     if (dirty) saveDatabase();
   }
   return admin;
+}
+
+export function normalizeCountryRestrictions(
+  raw: Record<string, unknown> | undefined | null
+): Record<string, CountryRestrictionStatus> {
+  const clean: Record<string, CountryRestrictionStatus> = {};
+  if (!raw || typeof raw !== 'object') return clean;
+  for (const [k, v] of Object.entries(raw)) {
+    const code = String(k || '').trim().toUpperCase();
+    if (!/^[A-Z]{2,3}$/.test(code)) continue;
+    if (v === 'AUTHORIZED' || v === 'VIEW_ONLY' || v === 'BLOCKED_TOTAL') {
+      if (v !== 'AUTHORIZED') {
+        clean[code] = v;
+      }
+    }
+  }
+  return clean;
 }

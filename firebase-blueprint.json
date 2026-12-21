@@ -655,11 +655,12 @@
     },
     "ParametrePaysBloques": {
       "title": "ParametrePaysBloques",
-      "description": "List of blocked country ISO codes for registration stored in parametres/pays_bloques.",
+      "description": "3-level country access restrictions (AUTHORIZED, VIEW_ONLY, BLOCKED_TOTAL) and legacy blocked ISO codes stored in parametres/pays_bloques.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 32 },
-        "blockedCountryCodes": { "type": "array", "description": "ISO country codes blocked from signup." },
+        "blockedCountryCodes": { "type": "array", "description": "ISO country codes with BLOCKED_TOTAL status." },
+        "countryStatuses": { "type": "object", "description": "Map of ISO country code to AUTHORIZED | VIEW_ONLY | BLOCKED_TOTAL." },
         "updatedAtIso": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

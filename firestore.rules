@@ -790,11 +790,12 @@ service cloud.firestore {
 
     function isValidParamPaysBloques(data) {
       return data.keys().hasAll(['blockedCountryCodes', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'blockedCountryCodes', 'updatedAtIso', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'blockedCountryCodes', 'countryStatuses', 'updatedAtIso', 'updatedAt'])
         && (!('id' in data) || data.id == 'pays_bloques')
         && data.blockedCountryCodes is list
         && data.blockedCountryCodes.size() <= 300
         && (data.blockedCountryCodes.size() == 0 || data.blockedCountryCodes[0] is string)
+        && (!('countryStatuses' in data) || (data.countryStatuses is map && data.countryStatuses.size() <= 300))
         && isOptStr(data, 'updatedAtIso', 64)
         && data.updatedAt is timestamp;
     }

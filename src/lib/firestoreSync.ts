@@ -4798,6 +4798,94 @@ export function subscribeGlobalMessageOnline(
   );
 }
 
+export type CountryRestrictionStatus = 'AUTHORIZED' | 'VIEW_ONLY' | 'BLOCKED_TOTAL';
+
+export function parseCountryRestrictionsDoc(d: Record<string, unknown>): Record<string, CountryRestrictionStatus> {
+  const result: Record<string, CountryRestrictionStatus> = {};
+  if (d.countryStatuses && typeof d.countryStatuses === 'object') {
+    const raw = d.countryStatuses as Record<string, unknown>;
+    for (const [k, v] of Object.entries(raw)) {
+      if (typeof v === 'string' && ['AUTHORIZED', 'VIEW_ONLY', 'BLOCKED_TOTAL'].includes(v)) {
+        result[k.trim().toUpperCase()] = v as CountryRestrictionStatus;
+      }
+    }
+  }
+  if (Array.isArray(d.blockedCountryCodes)) {
+    for (const c of d.blockedCountryCodes) {
+      if (typeof c === 'string' && c.trim().length > 0) {
+        const upper = c.trim().toUpperCase();
+        if (!result[upper]) {
+          result[upper] = 'BLOCKED_TOTAL';
+        }
+      }
+    }
+  }
+  return result;
+}
+
+export async function saveCountryRestrictionsOnline(
+  countryStatuses: Record<string, CountryRestrictionStatus>,
+  options: { requireGoogleAuth?: boolean } = {}
+): Promise<Record<string, CountryRestrictionStatus>> {
+  if (options.requireGoogleAuth !== false) {
+    const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
+    if (!hasFsAdmin) return countryStatuses;
+  }
+  const clean: Record<string, CountryRestrictionStatus> = {};
+  for (const [k, v] of Object.entries(countryStatuses || {})) {
+    if (k && ['AUTHORIZED', 'VIEW_ONLY', 'BLOCKED_TOTAL'].includes(v)) {
+      clean[k.trim().toUpperCase()] = v as CountryRestrictionStatus;
+    }
+  }
+  const updatedAtIso = new Date().toISOString();
+  const refDoc = doc(firestoreDb, COLLECTIONS.parametres, 'pays_bloques');
+  try {
+    const blockedCodes = Object.entries(clean)
+      .filter(([_, st]) => st === 'BLOCKED_TOTAL')
+      .map(([code]) => code);
+    await setDoc(refDoc, {
+      id: 'pays_bloques',
+      countryStatuses: clean,
+      blockedCountryCodes: blockedCodes,
+      updatedAtIso,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `${COLLECTIONS.parametres}/pays_bloques`);
+  }
+  return clean;
+}
+
+export async function fetchCountryRestrictionsOnline(): Promise<Record<string, CountryRestrictionStatus>> {
+  try {
+    const refDoc = doc(firestoreDb, COLLECTIONS.parametres, 'pays_bloques');
+    const snap = await getDoc(refDoc);
+    if (!snap.exists()) return {};
+    return parseCountryRestrictionsDoc(snap.data() as Record<string, unknown>);
+  } catch {
+    return {};
+  }
+}
+
+export function subscribeCountryRestrictionsOnline(
+  onUpdate: (statuses: Record<string, CountryRestrictionStatus>) => void
+): () => void {
+  const refDoc = doc(firestoreDb, COLLECTIONS.parametres, 'pays_bloques');
+  return onSnapshot(
+    refDoc,
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate({});
+        return;
+      }
+      onUpdate(parseCountryRestrictionsDoc(snap.data() as Record<string, unknown>));
+    },
+    (err) => {
+      console.warn('Firestore pays_bloques listener notice:', err);
+    }
+  );
+}
+
 export function parseBlockedCountriesDoc(d: Record<string, unknown>): string[] {
   if (!Array.isArray(d.blockedCountryCodes)) return [];
   return Array.from(
