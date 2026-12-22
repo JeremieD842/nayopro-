@@ -3,6 +3,7 @@ import { BookOpen, Search, Filter, ShieldCheck, UserCheck, Calendar, BookMarked,
 import EspaceAuteur from './EspaceAuteur';
 import LecteurLivre from './LecteurLivre';
 import MesLivres from './MesLivres';
+import { INITIAL_DEPARTMENTS } from '../data/kinshasaData.ts';
 
 interface BookItem {
   id: string;
@@ -190,7 +191,7 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({ onBackToMain
         {activeTab === 'catalogue' ? (
           <div>
             {/* Recherche & Filtres avancés */}
-            <div className="bg-slate-900/90 backdrop-blur-md p-5 rounded-3xl border border-slate-800 mb-8 grid grid-cols-1 md:grid-cols-4 gap-4 shadow-2xl">
+            <div className="bg-slate-900/90 backdrop-blur-md p-5 rounded-3xl border border-slate-800 mb-8 grid grid-cols-1 md:grid-cols-5 gap-4 shadow-2xl">
               <div className="relative">
                 <Search className="absolute left-4 top-3.5 w-5 h-5 text-slate-400" />
                 <input
@@ -226,6 +227,21 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({ onBackToMain
                   {customLanguages.map((l) => (
                     <option key={l} value={l}>
                       Langue : {l.toUpperCase()}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <select
+                  value={selectedDepartment}
+                  onChange={(e) => setSelectedDepartment(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-2xl px-4 py-3 text-sm text-slate-100 focus:outline-none focus:border-blue-500 transition"
+                >
+                  <option value="TOUS">Tous les départements (20)</option>
+                  {INITIAL_DEPARTMENTS.map((dept) => (
+                    <option key={dept.id} value={dept.id}>
+                      {dept.name}
                     </option>
                   ))}
                 </select>

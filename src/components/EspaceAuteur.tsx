@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { UserCheck, ShieldCheck, PenTool, CheckCircle, AlertCircle, RefreshCw } from 'lucide-react';
+import { INITIAL_DEPARTMENTS } from '../data/kinshasaData.ts';
 
 interface EspaceAuteurProps {
   onSubmitted?: () => void;
@@ -14,7 +15,8 @@ export const EspaceAuteur: React.FC<EspaceAuteurProps> = ({ onSubmitted }) => {
   const [summary, setSummary] = useState('');
   const [language, setLanguage] = useState('fr');
   const [category, setCategory] = useState('Science & Technologie');
-  const [departmentId, setDepartmentId] = useState('dept-1');
+  const [departmentId, setDepartmentId] = useState(INITIAL_DEPARTMENTS[0]?.id || 'dept-01');
+  const [subServiceId, setSubServiceId] = useState(INITIAL_DEPARTMENTS[0]?.services[0] || '');
   const [priceUsd, setPriceUsd] = useState<number>(5);
   const [priceCdf, setPriceCdf] = useState<number>(14000);
   const [publicationDate, setPublicationDate] = useState('');
@@ -119,6 +121,7 @@ export const EspaceAuteur: React.FC<EspaceAuteurProps> = ({ onSubmitted }) => {
         language,
         category,
         departmentId,
+        subServiceId,
         priceCdf: Number(priceCdf) || 0,
         priceUsd: Number(priceUsd) || 0,
         publicationDate,
@@ -239,6 +242,43 @@ export const EspaceAuteur: React.FC<EspaceAuteurProps> = ({ onSubmitted }) => {
               <option value="Droit & Politique">Droit & Politique</option>
               <option value="Santé & Sciences Médicales">Santé & Sciences Médicales</option>
               <option value="Jeunesse & Éducation">Jeunesse & Éducation</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">Département Nayo Pro relié *</label>
+            <select
+              value={departmentId}
+              onChange={(e) => {
+                const newDept = e.target.value;
+                setDepartmentId(newDept);
+                const deptObj = INITIAL_DEPARTMENTS.find((d) => d.id === newDept);
+                if (deptObj && deptObj.services.length > 0) {
+                  setSubServiceId(deptObj.services[0]);
+                }
+              }}
+              className="w-full bg-slate-950 border border-slate-700 rounded-2xl px-4 py-3 text-sm text-slate-100 focus:outline-none focus:border-blue-500"
+            >
+              {INITIAL_DEPARTMENTS.map((dept) => (
+                <option key={dept.id} value={dept.id}>
+                  {dept.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">Sous-service spécifique *</label>
+            <select
+              value={subServiceId}
+              onChange={(e) => setSubServiceId(e.target.value)}
+              className="w-full bg-slate-950 border border-slate-700 rounded-2xl px-4 py-3 text-sm text-slate-100 focus:outline-none focus:border-blue-500"
+            >
+              {(INITIAL_DEPARTMENTS.find((d) => d.id === departmentId)?.services || []).map((srv) => (
+                <option key={srv} value={srv}>
+                  {srv}
+                </option>
+              ))}
             </select>
           </div>
 

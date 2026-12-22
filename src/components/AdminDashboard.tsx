@@ -37,7 +37,9 @@ import {
   UserPlus,
   Users,
   X,
+  BookOpen,
 } from 'lucide-react';
+import { AdminBibliothequePanel } from './AdminBibliothequePanel.tsx';
 import {
   api,
   type AdminMemberDossierResponse,
@@ -906,6 +908,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       icon: <Archive className="w-4 h-4 text-[#00C2A8]" />,
       badge: boss.backupMeta?.backups.length || 0,
     },
+    {
+      id: 'bibliotheque-admin',
+      label: tr.menus['bibliotheque-admin'],
+      icon: <BookOpen className="w-4 h-4 text-blue-400" />,
+    },
   ];
 
   return (
@@ -1641,6 +1648,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       )}
 
       {menu === 'countries' && <AdminCountriesSection core={core} ops={ops} />}
+      {menu === 'bibliotheque-admin' && <AdminBibliothequePanel />}
 
       <AdminModals core={core} ops={ops} members={members} boss={boss} ads={ads} />
     </div>

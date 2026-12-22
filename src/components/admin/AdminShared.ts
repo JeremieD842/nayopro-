@@ -65,7 +65,8 @@ export type AdminMenu =
   | 'hierarchy-staff'
   | 'identity-checks'
   | 'backups'
-  | 'boss-alerts';
+  | 'boss-alerts'
+  | 'bibliotheque-admin';
 
 export type MemberTab = 'TOUS' | 'CLIENTS' | 'EXPERTS' | 'VENDEURS' | 'FOURNISSEURS' | 'POSTULANTS' | 'ENTREPRISES';
 export type MemberDateFilter = 'ALL' | 'TODAY' | 'YESTERDAY' | 'WEEK';
@@ -515,6 +516,7 @@ export const ADMIN_I18N: Record<
       'identity-checks': '22. VÉRIFICATION IDENTITÉ',
       'boss-alerts': 'ALERTES BOSS',
       backups: 'SAUVEGARDES',
+      'bibliotheque-admin': '23. Bibliothèque (Validation)',
     },
     dateFilters: { TODAY: "AUJOURD'HUI", YESTERDAY: 'HIER', WEEK: 'CETTE SEMAINE', ALL: 'TOUT' },
     subTabs: {
@@ -559,6 +561,7 @@ export const ADMIN_I18N: Record<
       'identity-checks': '22. Botali Identité',
       'boss-alerts': 'ALERTES BOSS',
       backups: 'SAUVEGARDES',
+      'bibliotheque-admin': '23. Bibliothèque (Validation)',
     },
     dateFilters: { TODAY: 'LELO', YESTERDAY: 'LOBI', WEEK: 'POSO OYO', ALL: 'NYONSO' },
     subTabs: {
@@ -603,6 +606,7 @@ export const ADMIN_I18N: Record<
       'identity-checks': '22. UTHIBITISHO WA KITAMBULISHO',
       'boss-alerts': 'TAHADHARI BOSS',
       backups: 'NAKALA ZA AKIBA',
+      'bibliotheque-admin': '23. Maktaba (Validation)',
     },
     dateFilters: { TODAY: 'LEO', YESTERDAY: 'JANA', WEEK: 'WIKI HII', ALL: 'ZOTE' },
     subTabs: {
@@ -647,6 +651,7 @@ export const ADMIN_I18N: Record<
       'identity-checks': '22. IDENTITY VERIFICATION',
       'boss-alerts': 'BOSS ALERTS',
       backups: 'BACKUPS',
+      'bibliotheque-admin': '23. Library (Validation)',
     },
     dateFilters: { TODAY: 'TODAY', YESTERDAY: 'YESTERDAY', WEEK: 'THIS WEEK', ALL: 'ALL' },
     subTabs: {
@@ -691,6 +696,7 @@ export const ADMIN_I18N: Record<
       'identity-checks': '22. VERIFICAÇÃO IDENTIDADE',
       'boss-alerts': 'ALERTAS BOSS',
       backups: 'CÓPIAS DE SEGURANÇA',
+      'bibliotheque-admin': '23. Biblioteca (Validação)',
     },
     dateFilters: { TODAY: 'HOJE', YESTERDAY: 'ONTEM', WEEK: 'ESTA SEMANA', ALL: 'TUDO' },
     subTabs: {
@@ -735,6 +741,7 @@ export const ADMIN_I18N: Record<
       'identity-checks': '22. VERIFICACIÓN IDENTIDAD',
       'boss-alerts': 'ALERTAS BOSS',
       backups: 'COPIAS DE SEGURIDAD',
+      'bibliotheque-admin': '23. Biblioteca (Validación)',
     },
     dateFilters: { TODAY: 'HOY', YESTERDAY: 'AYER', WEEK: 'ESTA SEMANA', ALL: 'TODO' },
     subTabs: {
