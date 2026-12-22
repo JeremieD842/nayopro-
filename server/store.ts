@@ -219,6 +219,13 @@ export interface DatabaseState {
     channels: { email: string; whatsapp: string; sms: string };
     createdAt: string;
   }>;
+  bossSettings?: {
+    resendApiKey?: string;
+    resendApiKeyEnc?: string;
+    resendFromEmail?: string;
+    updatedAt?: string;
+    updatedBy?: string;
+  };
 }
 
 export const INITIAL_STAFF_POSTS: StaffPostRecord[] = [
@@ -1961,6 +1968,12 @@ function createInitialState(): DatabaseState {
     boss2faRecoveryAnswerHash: null,
     bossKnownDevices: [],
     bossRealtimeAlerts: [],
+    bossSettings: {
+      resendApiKey: '',
+      resendApiKeyEnc: '',
+      resendFromEmail: 'contact@nayopro.pro',
+      updatedAt: new Date().toISOString(),
+    },
   };
   syncMatriculesAndProvinces(state, true);
   return state;
@@ -2178,6 +2191,21 @@ function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
         : null,
     bossKnownDevices: Array.isArray(parsed.bossKnownDevices) ? parsed.bossKnownDevices.slice(0, 50) : [],
     bossRealtimeAlerts: Array.isArray(parsed.bossRealtimeAlerts) ? parsed.bossRealtimeAlerts.slice(0, 150) : [],
+    bossSettings:
+      parsed.bossSettings && typeof parsed.bossSettings === 'object'
+        ? {
+            resendApiKey:
+              typeof parsed.bossSettings.resendApiKey === 'string' ? parsed.bossSettings.resendApiKey.trim() : '',
+            resendApiKeyEnc:
+              typeof parsed.bossSettings.resendApiKeyEnc === 'string' ? parsed.bossSettings.resendApiKeyEnc.trim() : '',
+            resendFromEmail:
+              typeof parsed.bossSettings.resendFromEmail === 'string' && parsed.bossSettings.resendFromEmail.trim()
+                ? parsed.bossSettings.resendFromEmail.trim()
+                : 'contact@nayopro.pro',
+            updatedAt: typeof parsed.bossSettings.updatedAt === 'string' ? parsed.bossSettings.updatedAt : undefined,
+            updatedBy: typeof parsed.bossSettings.updatedBy === 'string' ? parsed.bossSettings.updatedBy : undefined,
+          }
+        : initial.bossSettings,
   };
 
   let reencryptedLegacy = false;

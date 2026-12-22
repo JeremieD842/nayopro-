@@ -20,13 +20,23 @@ interface AdminLoginPageProps {
   onAuthenticated: (token: string, user: UserAccount) => void;
 }
 
-type LoginStep = 'credentials' | 'twofa' | 'recovery' | 'forgot-start' | 'forgot-complete';
+type LoginStep = 'credentials' | 'twofa' | 'recovery' | 'forgot-start' | 'forgot-complete' | 'emergency-email-setup';
 
 export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated }) => {
   const [step, setStep] = useState<LoginStep>('credentials');
   const [emailInput, setEmailInput] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
   const [showAdminPassword, setShowAdminPassword] = useState(false);
+
+  // Configuration d'urgence de la clé email Resend (Base de données)
+  const [emergencyBossPassword, setEmergencyBossPassword] = useState('');
+  const [emergencyBossEmail, setEmergencyBossEmail] = useState('dimbelejeremie50@gmail.com');
+  const [emergencyUnlockToken, setEmergencyUnlockToken] = useState<string | null>(null);
+  const [emergencyResendApiKey, setEmergencyResendApiKey] = useState('');
+  const [emergencyResendFromEmail, setEmergencyResendFromEmail] = useState('contact@nayopro.pro');
+  const [unlockingEmergency, setUnlockingEmergency] = useState(false);
+  const [savingEmergency, setSavingEmergency] = useState(false);
+  const [canConfigureEmailKey, setCanConfigureEmailKey] = useState(false);
 
   const [challengeId, setChallengeId] = useState('');
   const [otpCode, setOtpCode] = useState('');
@@ -38,6 +48,12 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
 
   const [recoveryEmail, setRecoveryEmail] = useState('');
   const [recoveryAnswer, setRecoveryAnswer] = useState('');
+  const [loadingRecoveryInfo, setLoadingRecoveryInfo] = useState(false);
+  const [showSetRecoveryForm, setShowSetRecoveryForm] = useState(false);
+  const [newRecoveryQuestion, setNewRecoveryQuestion] = useState('');
+  const [newRecoveryAnswer, setNewRecoveryAnswer] = useState('');
+  const [newRecoveryBossPassword, setNewRecoveryBossPassword] = useState('');
+  const [savingNewRecovery, setSavingNewRecovery] = useState(false);
 
   // J'ai oublié mon code (Boss seulement — Email uniquement, jamais de code affiché à l'écran)
   const [recoveryInfo, setRecoveryInfo] = useState<{
@@ -128,6 +144,72 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
     }
   };
 
+  const openRecoveryFlow = async () => {
+    setErrorMsg(null);
+    setInfoMsg(null);
+    setRecoveryAnswer('');
+    setShowSetRecoveryForm(false);
+    if (emailInput.trim().includes('@') && !recoveryEmail.trim()) {
+      setRecoveryEmail(emailInput.trim());
+    }
+    setStep('recovery');
+    setLoadingRecoveryInfo(true);
+    try {
+      const info = await api.adminGetRecoveryInfo();
+      setRecoveryInfo(info);
+    } catch (err) {
+      setErrorMsg((err as Error).message || 'Impossible de charger votre question secrète.');
+    } finally {
+      setLoadingRecoveryInfo(false);
+    }
+  };
+
+  const handleSetupRecoveryQuestion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setInfoMsg(null);
+    const targetEmail = (recoveryEmail || emailInput).trim();
+    if (!targetEmail || !targetEmail.includes('@')) {
+      setErrorMsg('Entrez votre adresse Email Boss (dimbelejeremie50@gmail.com).');
+      return;
+    }
+    if (!newRecoveryBossPassword.trim()) {
+      setErrorMsg('Entrez votre code ou mot de passe Boss pour valider.');
+      return;
+    }
+    if (newRecoveryQuestion.trim().length < 5) {
+      setErrorMsg('La question secrète doit contenir au moins 5 caractères.');
+      return;
+    }
+    if (newRecoveryAnswer.trim().length < 3) {
+      setErrorMsg('La réponse secrète doit contenir au moins 3 caractères.');
+      return;
+    }
+    setSavingNewRecovery(true);
+    try {
+      const res = await api.adminSetupRecoveryQuestion({
+        email: targetEmail,
+        password: newRecoveryBossPassword,
+        question: newRecoveryQuestion.trim(),
+        answer: newRecoveryAnswer.trim(),
+      });
+      setRecoveryInfo({
+        question: res.question,
+        answerConfigured: true,
+        emailMasked: res.emailMasked,
+      });
+      setShowSetRecoveryForm(false);
+      setNewRecoveryBossPassword('');
+      setNewRecoveryQuestion('');
+      setNewRecoveryAnswer('');
+      setInfoMsg(res.message || 'Question secrète enregistrée. Vous pouvez maintenant y répondre.');
+    } catch (err) {
+      setErrorMsg((err as Error).message || 'Impossible d’enregistrer la question secrète.');
+    } finally {
+      setSavingNewRecovery(false);
+    }
+  };
+
   const handleSubmitCredentials = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
@@ -199,6 +281,8 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
           blockTier?: '30m' | '24h';
           lockedUntil?: number | null;
           bannedUntil?: number | null;
+          canConfigureKey?: boolean;
+          emailConfigured?: boolean;
         };
         if (typedErr.blockTier === '24h') {
           setAdminBlockedState({
@@ -211,7 +295,15 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
             until: typedErr.lockedUntil || Date.now() + 30 * 60 * 1000,
           });
         }
-        setErrorMsg(typedErr.message || 'Code incorrect.');
+        const msg = typedErr.message || 'Code incorrect.';
+        if (
+          typedErr.canConfigureKey ||
+          typedErr.emailConfigured === false ||
+          msg.toLowerCase().includes('email non configur')
+        ) {
+          setCanConfigureEmailKey(true);
+        }
+        setErrorMsg(msg);
       } finally {
         setLoading(false);
       }
@@ -268,10 +360,13 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
             'Nouveau code envoyé par Email à dimbelejeremie50@gmail.com, valable 10 minutes. Va ouvrir ton Email pour voir le code.'
         );
       } catch (err) {
-        setErrorMsg(
+        const msg =
           (err as Error).message ||
-            'Code NON envoyé, Email non configuré. Vérifie RESEND_API_KEY, ne peux pas entrer sans Email.'
-        );
+          'Email non configuré. Va dans Réglages Boss > Email, entre ta clé Resend une fois.';
+        if (msg.toLowerCase().includes('email non configur')) {
+          setCanConfigureEmailKey(true);
+        }
+        setErrorMsg(msg);
       } finally {
         setLoading(false);
       }
@@ -335,10 +430,13 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
             'Code pour RÉINITIALISER ton code Boss envoyé par Email à dimbelejeremie50@gmail.com, valable 10 minutes. Va ouvrir ton Email pour voir le code.'
         );
       } catch (err) {
-        setErrorMsg(
+        const msg =
           (err as Error).message ||
-            'Code NON envoyé, Email non configuré. Vérifie RESEND_API_KEY, ne peux pas entrer sans Email.'
-        );
+          'Email non configuré. Va dans Réglages Boss > Email, entre ta clé Resend une fois.';
+        if (msg.toLowerCase().includes('email non configur')) {
+          setCanConfigureEmailKey(true);
+        }
+        setErrorMsg(msg);
       } finally {
         setLoading(false);
       }
@@ -383,6 +481,70 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
     });
   };
 
+  const handleUnlockEmergencyEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setInfoMsg(null);
+    const targetEmail = (emergencyBossEmail || emailInput).trim();
+    const pass = emergencyBossPassword.trim() || adminPassword.trim();
+    if (!targetEmail || !targetEmail.includes('@')) {
+      setErrorMsg('Entrez votre adresse Email Boss (dimbelejeremie50@gmail.com).');
+      return;
+    }
+    if (!pass) {
+      setErrorMsg('Entrez votre code ou mot de passe Boss pour débloquer la configuration.');
+      return;
+    }
+    setUnlockingEmergency(true);
+    try {
+      const res = await api.adminEmailSetupUnlock({
+        email: targetEmail,
+        password: pass,
+      });
+      setEmergencyUnlockToken(res.unlockToken);
+      setInfoMsg(res.message || 'Authentification Boss réussie. Saisissez votre clé API Resend.');
+    } catch (err) {
+      setErrorMsg((err as Error).message || 'Code Boss incorrect.');
+    } finally {
+      setUnlockingEmergency(false);
+    }
+  };
+
+  const handleSaveEmergencyEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setInfoMsg(null);
+    if (!emergencyUnlockToken) {
+      setErrorMsg('Veuillez d’abord débloquer la configuration avec votre code Boss.');
+      return;
+    }
+    if (!emergencyResendApiKey.trim() || emergencyResendApiKey.trim().length < 10) {
+      setErrorMsg('Entrez une clé API Resend valide (au moins 10 caractères, ex: re_123456789...).');
+      return;
+    }
+    setSavingEmergency(true);
+    try {
+      const res = await api.adminEmailSetupSave({
+        unlockToken: emergencyUnlockToken,
+        resendApiKey: emergencyResendApiKey.trim(),
+        resendFromEmail: emergencyResendFromEmail.trim() || 'contact@nayopro.pro',
+      });
+      setInfoMsg(
+        res.message ||
+          'Clé Resend enregistrée dans la base de données avec succès ! Vous pouvez maintenant vous connecter.'
+      );
+      setEmergencyUnlockToken(null);
+      setEmergencyResendApiKey('');
+      setEmergencyBossPassword('');
+      setCanConfigureEmailKey(false);
+      setStep('credentials');
+    } catch (err) {
+      setErrorMsg((err as Error).message || 'Erreur lors de l’enregistrement de la clé.');
+    } finally {
+      setSavingEmergency(false);
+    }
+  };
+
   return (
     <div
       data-testid="founder-admin-login-page"
@@ -411,13 +573,31 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
                   ? 'CODE POUR TE CONNECTER'
                   : step === 'forgot-start' || step === 'forgot-complete'
                     ? 'CODE POUR RÉINITIALISER TON CODE BOSS'
-                    : 'Accès secours Boss (Question secrète)'}
+                    : step === 'emergency-email-setup'
+                      ? 'RÉGLAGES EMAIL BOSS (BASE DE DONNÉES)'
+                      : 'Accès secours Boss (Question secrète)'}
             </h1>
           </div>
 
           {errorMsg && (
-            <div role="alert" className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm font-bold">
-              {errorMsg}
+            <div role="alert" className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm font-bold space-y-2.5">
+              <p>{errorMsg}</p>
+              {(canConfigureEmailKey || errorMsg.toLowerCase().includes('email non configur')) &&
+                step !== 'emergency-email-setup' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmergencyBossEmail(emailInput.trim() || 'dimbelejeremie50@gmail.com');
+                      setEmergencyBossPassword(adminPassword);
+                      setErrorMsg(null);
+                      setInfoMsg(null);
+                      setStep('emergency-email-setup');
+                    }}
+                    className="w-full py-2.5 px-3 rounded-xl bg-[#0A2A5E] hover:bg-[#0D3678] text-white text-xs font-black transition-colors"
+                  >
+                    Configurer la clé Email maintenant
+                  </button>
+                )}
             </div>
           )}
 
@@ -533,11 +713,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setErrorMsg(null);
-                    setInfoMsg(null);
-                    setStep('recovery');
-                  }}
+                  onClick={() => void openRecoveryFlow()}
                   className="text-xs font-semibold text-slate-600 hover:text-[#0A2A5E] hover:underline py-1"
                 >
                   Accès secours (question secrète)
@@ -813,7 +989,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
           )}
 
           {step === 'recovery' && (
-            <form onSubmit={handleRecover2FA} className="space-y-4">
+            <div className="space-y-4">
               <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 text-xs space-y-1">
                 <p className="font-extrabold text-sm">Récupération sécurisée par Email Boss</p>
                 <p>
@@ -821,47 +997,251 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
                 </p>
               </div>
 
-              <div>
-                <label htmlFor="boss-recovery-email" className="block text-sm font-bold text-slate-800 mb-1.5">
-                  Email du Boss *
-                </label>
-                <input
-                  id="boss-recovery-email"
-                  type="email"
-                  required
-                  value={recoveryEmail}
-                  onChange={(e) => setRecoveryEmail(e.target.value)}
-                  placeholder="dimbelejeremie50@gmail.com"
-                  className="w-full min-h-[54px] rounded-2xl border-2 border-slate-300 focus:border-[#0A2A5E] outline-none px-4 py-3.5 text-base font-semibold text-slate-900 bg-white"
-                />
-              </div>
+              {loadingRecoveryInfo ? (
+                <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200 text-center text-sm font-bold text-slate-600">
+                  Chargement de votre question secrète...
+                </div>
+              ) : recoveryInfo?.answerConfigured && recoveryInfo?.question?.trim() ? (
+                <form onSubmit={handleRecover2FA} className="space-y-4">
+                  <div
+                    data-testid="boss-recovery-question-box"
+                    className="p-4 sm:p-5 rounded-2xl bg-[#071A3E] text-white border-2 border-[#00C2A8] space-y-1.5 shadow-md"
+                  >
+                    <p className="text-[11px] font-black uppercase tracking-wider text-[#00C2A8]">
+                      Question secrète enregistrée
+                    </p>
+                    <p className="text-lg sm:text-xl font-black leading-snug text-white">
+                      Question : {recoveryInfo.question}
+                    </p>
+                  </div>
 
-              <div>
-                <label htmlFor="boss-recovery-answer" className="block text-sm font-bold text-slate-800 mb-1.5">
-                  Réponse à votre question secrète *
-                </label>
-                <input
-                  id="boss-recovery-answer"
-                  type="password"
-                  required
-                  value={recoveryAnswer}
-                  onChange={(e) => setRecoveryAnswer(e.target.value)}
-                  placeholder="Votre réponse secrète"
-                  className="w-full min-h-[54px] rounded-2xl border-2 border-slate-300 focus:border-[#0A2A5E] outline-none px-4 py-3.5 text-base font-semibold text-slate-900 bg-white"
-                />
-              </div>
+                  <div>
+                    <label htmlFor="boss-recovery-email" className="block text-sm font-bold text-slate-800 mb-1.5">
+                      Email du Boss *
+                    </label>
+                    <input
+                      id="boss-recovery-email"
+                      type="email"
+                      required
+                      value={recoveryEmail}
+                      onChange={(e) => setRecoveryEmail(e.target.value)}
+                      placeholder="dimbelejeremie50@gmail.com"
+                      className="w-full min-h-[54px] rounded-2xl border-2 border-slate-300 focus:border-[#0A2A5E] outline-none px-4 py-3.5 text-base font-semibold text-slate-900 bg-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="boss-recovery-answer" className="block text-sm font-bold text-slate-800 mb-1.5">
+                      Ta réponse *
+                    </label>
+                    <input
+                      id="boss-recovery-answer"
+                      type="password"
+                      required
+                      value={recoveryAnswer}
+                      onChange={(e) => setRecoveryAnswer(e.target.value)}
+                      placeholder="Entrez ta réponse à la question ci-dessus"
+                      className="w-full min-h-[54px] rounded-2xl border-2 border-slate-300 focus:border-[#0A2A5E] outline-none px-4 py-3.5 text-base font-semibold text-slate-900 bg-white"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={loading || isLocked('boss-2fa-recover')}
+                    className="w-full min-h-[54px] rounded-2xl bg-[#0A2A5E] text-white text-base font-black hover:bg-[#0D3678] disabled:opacity-60"
+                  >
+                    <BusyLabel
+                      busy={loading || isLocked('boss-2fa-recover')}
+                      label="RÉCUPÉRER MON ACCÈS BOSS"
+                      loadingText="Vérification..."
+                    />
+                  </button>
+                </form>
+              ) : !showSetRecoveryForm ? (
+                <div className="p-5 rounded-2xl bg-slate-50 border-2 border-dashed border-slate-300 text-center space-y-3">
+                  <p className="text-sm font-bold text-slate-800">
+                    Aucune question secrète n&apos;est encore enregistrée pour ce compte Boss.
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="boss-define-recovery-question-btn"
+                    onClick={() => {
+                      setErrorMsg(null);
+                      setInfoMsg(null);
+                      setNewRecoveryQuestion(recoveryInfo?.question || '');
+                      setShowSetRecoveryForm(true);
+                    }}
+                    className="w-full min-h-[52px] rounded-2xl bg-[#00C2A8] text-[#04112B] text-sm font-black hover:bg-[#00a993] transition-colors"
+                  >
+                    Définir ma question secrète
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handleSetupRecoveryQuestion} className="space-y-4">
+                  <div>
+                    <label htmlFor="new-recovery-email" className="block text-sm font-bold text-slate-800 mb-1.5">
+                      Email du Boss *
+                    </label>
+                    <input
+                      id="new-recovery-email"
+                      type="email"
+                      required
+                      value={recoveryEmail}
+                      onChange={(e) => setRecoveryEmail(e.target.value)}
+                      placeholder="dimbelejeremie50@gmail.com"
+                      className="w-full min-h-[50px] rounded-2xl border-2 border-slate-300 focus:border-[#0A2A5E] outline-none px-4 py-3 text-sm font-semibold text-slate-900 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="new-recovery-boss-pass" className="block text-sm font-bold text-slate-800 mb-1.5">
+                      Code / Mot de passe Boss *
+                    </label>
+                    <input
+                      id="new-recovery-boss-pass"
+                      type="password"
+                      required
+                      value={newRecoveryBossPassword}
+                      onChange={(e) => setNewRecoveryBossPassword(e.target.value)}
+                      placeholder="Votre code ou mot de passe Boss"
+                      className="w-full min-h-[50px] rounded-2xl border-2 border-slate-300 focus:border-[#0A2A5E] outline-none px-4 py-3 text-sm font-semibold text-slate-900 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="new-recovery-question" className="block text-sm font-bold text-slate-800 mb-1.5">
+                      Votre nouvelle question secrète *
+                    </label>
+                    <input
+                      id="new-recovery-question"
+                      type="text"
+                      required
+                      value={newRecoveryQuestion}
+                      onChange={(e) => setNewRecoveryQuestion(e.target.value)}
+                      placeholder="Ex : Quel est le nom de votre plateforme mondiale ?"
+                      className="w-full min-h-[50px] rounded-2xl border-2 border-slate-300 focus:border-[#0A2A5E] outline-none px-4 py-3 text-sm font-semibold text-slate-900 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="new-recovery-answer" className="block text-sm font-bold text-slate-800 mb-1.5">
+                      Votre réponse secrète *
+                    </label>
+                    <input
+                      id="new-recovery-answer"
+                      type="password"
+                      required
+                      value={newRecoveryAnswer}
+                      onChange={(e) => setNewRecoveryAnswer(e.target.value)}
+                      placeholder="Votre réponse (minimum 3 caractères)"
+                      className="w-full min-h-[50px] rounded-2xl border-2 border-slate-300 focus:border-[#0A2A5E] outline-none px-4 py-3 text-sm font-semibold text-slate-900 bg-white"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={savingNewRecovery}
+                    className="w-full min-h-[52px] rounded-2xl bg-[#00C2A8] text-[#04112B] text-sm font-black hover:bg-[#00a993] disabled:opacity-60"
+                  >
+                    {savingNewRecovery ? 'Enregistrement...' : 'ENREGISTRER MA QUESTION SECRÈTE'}
+                  </button>
+                </form>
+              )}
 
               <button
-                type="submit"
-                disabled={loading || isLocked('boss-2fa-recover')}
-                className="w-full min-h-[54px] rounded-2xl bg-[#0A2A5E] text-white text-base font-black hover:bg-[#0D3678] disabled:opacity-60"
+                type="button"
+                onClick={() => {
+                  setErrorMsg(null);
+                  setInfoMsg(null);
+                  setShowSetRecoveryForm(false);
+                  setStep('credentials');
+                }}
+                className="w-full text-center text-xs font-bold text-slate-600 hover:text-[#0A2A5E] flex items-center justify-center gap-1"
               >
-                <BusyLabel
-                  busy={loading || isLocked('boss-2fa-recover')}
-                  label="RÉCUPÉRER MON ACCÈS BOSS"
-                  loadingText="Vérification..."
-                />
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Retour à la connexion
               </button>
+            </div>
+          )}
+
+          {step === 'emergency-email-setup' && (
+            <div className="space-y-4">
+              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold leading-relaxed">
+                Enregistrez votre clé <strong>RESEND_API_KEY</strong> une seule fois directement dans la base de données sécurisée (chiffrée AES-256). Elle restera active sur Développement et sur Publié sans repasser par les Secrets Publish.
+              </div>
+
+              {!emergencyUnlockToken ? (
+                <form onSubmit={handleUnlockEmergencyEmail} className="space-y-4">
+                  <div>
+                    <label htmlFor="emergency-boss-email" className="block text-sm font-bold text-slate-800 mb-1.5">
+                      Email du Boss *
+                    </label>
+                    <input
+                      id="emergency-boss-email"
+                      type="email"
+                      required
+                      value={emergencyBossEmail}
+                      onChange={(e) => setEmergencyBossEmail(e.target.value)}
+                      placeholder="dimbelejeremie50@gmail.com"
+                      className="w-full min-h-[50px] rounded-2xl border-2 border-slate-300 focus:border-[#0A2A5E] outline-none px-4 py-3 text-sm font-semibold text-slate-900 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="emergency-boss-pass" className="block text-sm font-bold text-slate-800 mb-1.5">
+                      Code / Mot de passe Boss *
+                    </label>
+                    <input
+                      id="emergency-boss-pass"
+                      type="password"
+                      required
+                      value={emergencyBossPassword}
+                      onChange={(e) => setEmergencyBossPassword(e.target.value)}
+                      placeholder="Votre code ou mot de passe Boss"
+                      className="w-full min-h-[50px] rounded-2xl border-2 border-slate-300 focus:border-[#0A2A5E] outline-none px-4 py-3 text-sm font-semibold text-slate-900 bg-white"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={unlockingEmergency}
+                    className="w-full min-h-[52px] rounded-2xl bg-[#0A2A5E] text-white text-sm font-black hover:bg-[#0D3678] disabled:opacity-60"
+                  >
+                    {unlockingEmergency ? 'Vérification...' : 'DÉBLOQUER LES RÉGLAGES EMAIL'}
+                  </button>
+                </form>
+              ) : (
+                <form onSubmit={handleSaveEmergencyEmail} className="space-y-4">
+                  <div>
+                    <label htmlFor="emergency-resend-key" className="block text-sm font-bold text-slate-800 mb-1.5">
+                      Clé API Resend (RESEND_API_KEY) *
+                    </label>
+                    <input
+                      id="emergency-resend-key"
+                      type="password"
+                      required
+                      value={emergencyResendApiKey}
+                      onChange={(e) => setEmergencyResendApiKey(e.target.value)}
+                      placeholder="re_..."
+                      className="w-full min-h-[50px] rounded-2xl border-2 border-slate-300 focus:border-[#0A2A5E] outline-none px-4 py-3 text-sm font-mono-num font-semibold text-slate-900 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="emergency-resend-from" className="block text-sm font-bold text-slate-800 mb-1.5">
+                      Email expéditeur (RESEND_FROM_EMAIL)
+                    </label>
+                    <input
+                      id="emergency-resend-from"
+                      type="email"
+                      value={emergencyResendFromEmail}
+                      onChange={(e) => setEmergencyResendFromEmail(e.target.value)}
+                      placeholder="contact@nayopro.pro"
+                      className="w-full min-h-[50px] rounded-2xl border-2 border-slate-300 focus:border-[#0A2A5E] outline-none px-4 py-3 text-sm font-semibold text-slate-900 bg-white"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={savingEmergency}
+                    className="w-full min-h-[52px] rounded-2xl bg-[#00C2A8] text-[#04112B] text-sm font-black hover:bg-[#00a993] disabled:opacity-60"
+                  >
+                    {savingEmergency ? 'Enregistrement...' : 'ENREGISTRER DANS LA BASE DE DONNÉES'}
+                  </button>
+                </form>
+              )}
 
               <button
                 type="button"
@@ -875,7 +1255,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
                 <ArrowLeft className="w-3.5 h-3.5" />
                 Retour à la connexion
               </button>
-            </form>
+            </div>
           )}
         </div>
       </div>

@@ -88,7 +88,7 @@ export const Boss2faStepPanel: React.FC<Boss2faStepPanelProps> = ({
     } catch (err) {
       setErrorMsg(
         (err as Error).message ||
-          'Code NON envoyé, Email non configuré. Vérifie RESEND_API_KEY, ne peux pas entrer sans Email.'
+          'Email non configuré. Va dans Réglages Boss > Email, entre ta clé Resend une fois.'
       );
     } finally {
       setBusy(false);

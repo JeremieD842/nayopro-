@@ -1377,6 +1377,23 @@ function pruneExpiredBoss2faChallenges(now = Date.now()): void {
   }
 }
 
+const bossEmailUnlockTokens = new Map<string, { expiresAt: number; ip: string }>();
+
+function verifyBossCredential(password: string, dbState: DatabaseState, user?: StoredUser): boolean {
+  if (!password) return false;
+  const envPass = !dbState.adminCredentialOverriddenAt ? process.env.ADMIN_PASSCODE?.trim() : '';
+  const envPin = process.env.ADMIN_PIN?.trim();
+  if (user?.passwordHash && verifyPassword(password, user.passwordHash)) return true;
+  if (envPass && timingSafeEqualSecret(password, envPass)) return true;
+  if (dbState.adminCredentialHash && verifyPassword(password, dbState.adminCredentialHash)) return true;
+  if (/^\d{4}$/.test(password)) {
+    if (envPin && timingSafeEqualSecret(password, envPin)) return true;
+    if (dbState.adminPinHash && verifyPassword(password, dbState.adminPinHash)) return true;
+    if (user?.secretCodeHash && verifyPassword(password, user.secretCodeHash)) return true;
+  }
+  return false;
+}
+
 const bossChannelDiagnostics: {
   email: { lastAttemptAt?: string; lastStatus?: 'sent' | 'not_configured' | 'failed'; lastReason?: string };
 } = {
@@ -1390,7 +1407,7 @@ function maskSecretLast4(raw?: string | null): { present: boolean; masked: strin
   return { present: true, masked: `****${val.slice(-4)}`, length: val.length };
 }
 
-function getResolvedResendApiKey(): string {
+function getEnvResendApiKey(): string {
   return (
     process.env.RESEND_API_KEY ||
     process.env.RESEND_KEY ||
@@ -1402,7 +1419,7 @@ function getResolvedResendApiKey(): string {
   ).trim();
 }
 
-function getResolvedResendFromEmail(): string {
+function getEnvResendFromEmail(): string {
   return (
     process.env.RESEND_FROM_EMAIL ||
     process.env.RESEND_FROM ||
@@ -1412,25 +1429,111 @@ function getResolvedResendFromEmail(): string {
   ).trim() || 'contact@nayopro.pro';
 }
 
+function getResendApiKeySource(passedState?: DatabaseState): {
+  key: string;
+  source: 'database' | 'environment' | 'none';
+  sourceLabel: string;
+  fromEmail: string;
+} {
+  let state = passedState;
+  if (!state) {
+    try {
+      state = getDb();
+    } catch {
+      // db might not be loaded yet
+    }
+  }
+
+  // 1. Priorité absolue : Base de données (chiffrée AES-256-GCM ou plain)
+  let dbKey = '';
+  if (state?.bossSettings?.resendApiKeyEnc) {
+    try {
+      dbKey = decryptSecretCode(state.bossSettings.resendApiKeyEnc)?.trim() || '';
+    } catch {
+      dbKey = '';
+    }
+  }
+  if (!dbKey && state?.bossSettings?.resendApiKey) {
+    dbKey = state.bossSettings.resendApiKey.trim();
+  }
+  if (dbKey) {
+    const fromEmail = (state?.bossSettings?.resendFromEmail || '').trim() || getEnvResendFromEmail();
+    return {
+      key: dbKey,
+      source: 'database',
+      sourceLabel: 'Base de données locale (chiffrée)',
+      fromEmail,
+    };
+  }
+
+  // 2. Priorité secondaire : Variable d'environnement (process.env)
+  const envKey = getEnvResendApiKey();
+  if (envKey) {
+    const fromEmail = (state?.bossSettings?.resendFromEmail || '').trim() || getEnvResendFromEmail();
+    return {
+      key: envKey,
+      source: 'environment',
+      sourceLabel: 'Variable d’environnement (process.env)',
+      fromEmail,
+    };
+  }
+
+  return {
+    key: '',
+    source: 'none',
+    sourceLabel: 'Non configuré',
+    fromEmail: (state?.bossSettings?.resendFromEmail || '').trim() || getEnvResendFromEmail(),
+  };
+}
+
+function getResolvedResendApiKey(passedState?: DatabaseState): string {
+  return getResendApiKeySource(passedState).key;
+}
+
+function getResolvedResendFromEmail(passedState?: DatabaseState): string {
+  return getResendApiKeySource(passedState).fromEmail;
+}
+
+function autoMigrateResendKeyToDb(state: DatabaseState): boolean {
+  const envKey = getEnvResendApiKey();
+  const envFrom = getEnvResendFromEmail();
+  if (!envKey) return false;
+
+  const existingDbKey =
+    (state.bossSettings?.resendApiKeyEnc ? decryptSecretCode(state.bossSettings.resendApiKeyEnc) : '') ||
+    state.bossSettings?.resendApiKey ||
+    '';
+
+  if (!existingDbKey.trim()) {
+    if (!state.bossSettings) {
+      state.bossSettings = {};
+    }
+    state.bossSettings.resendApiKey = envKey;
+    state.bossSettings.resendApiKeyEnc = encryptSecretCode(envKey);
+    state.bossSettings.resendFromEmail = envFrom || 'contact@nayopro.pro';
+    state.bossSettings.updatedAt = new Date().toISOString();
+    state.bossSettings.updatedBy = 'auto-migration-env';
+    saveDatabase(state);
+    console.log('[AUTO-MIGRATION] RESEND_API_KEY sauvegardée dans data/nayopro-db.json pour le serveur publié.');
+    return true;
+  }
+  return false;
+}
+
 async function sendBossEmailDirect(to: string, subject: string, html: string): Promise<'sent' | 'not_configured' | 'failed'> {
-  const resendKey = getResolvedResendApiKey();
+  const info = getResendApiKeySource();
+  const resendKey = info.key;
   const nowIso = new Date().toISOString();
   if (!resendKey) {
-    const isPre =
-      (process.env.APP_URL || '').includes('ais-pre-') ||
-      (process.env.K_SERVICE || '').includes('ais-pre-');
-    const reason = isPre
-      ? "Clé RESEND_API_KEY absente sur le serveur publié (ais-pre-...). Cliquez sur « Publier » pour l'inclure dans le déploiement public."
-      : 'Clé RESEND_API_KEY absente dans les Secrets du serveur.';
     bossChannelDiagnostics.email = {
       lastAttemptAt: nowIso,
       lastStatus: 'not_configured',
-      lastReason: reason,
+      lastReason: 'Email non configuré. Va dans Réglages Boss > Email, entre ta clé Resend une fois.',
     };
     return 'not_configured';
   }
   try {
-    const fromEmail = getResolvedResendFromEmail();
+    const fromEmail = info.fromEmail;
     const resMail = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
@@ -1443,7 +1546,7 @@ async function sendBossEmailDirect(to: string, subject: string, html: string): P
       bossChannelDiagnostics.email = {
         lastAttemptAt: nowIso,
         lastStatus: 'sent',
-        lastReason: `Email accepté par Resend (expéditeur ${fromEmail}).`,
+        lastReason: `Email accepté par Resend (source: ${info.sourceLabel}, expéditeur ${fromEmail}).`,
       };
       return 'sent';
     }
@@ -1465,8 +1568,9 @@ async function sendBossEmailDirect(to: string, subject: string, html: string): P
 }
 
 function getBossDeliveryChannelsConfigured() {
-  const resendRaw = getResolvedResendApiKey();
-  const resendFromRaw = getResolvedResendFromEmail();
+  const resendInfo = getResendApiKeySource();
+  const resendRaw = resendInfo.key;
+  const resendFromRaw = resendInfo.fromEmail;
   const hasResendKey = Boolean(resendRaw);
   const emailFailed = bossChannelDiagnostics.email.lastStatus === 'failed';
   const emailOk = hasResendKey && !emailFailed;
@@ -1479,22 +1583,33 @@ function getBossDeliveryChannelsConfigured() {
   const isPublishedEnv = kService.includes('ais-pre-') || appUrl.includes('ais-pre-');
 
   const emailReason = !hasResendKey
-    ? isPublishedEnv
-      ? 'Clé RESEND_API_KEY absente sur le serveur publié (ais-pre-...). Cliquez sur « Publier » pour l’inclure.'
-      : 'Clé RESEND_API_KEY absente dans les Secrets du serveur développement.'
+    ? 'Email non configuré. Va dans Réglages Boss > Email, entre ta clé Resend une fois.'
     : emailFailed && bossChannelDiagnostics.email.lastReason
       ? bossChannelDiagnostics.email.lastReason
       : bossChannelDiagnostics.email.lastStatus === 'sent' && bossChannelDiagnostics.email.lastReason
         ? bossChannelDiagnostics.email.lastReason
-        : `Clé RESEND_API_KEY présente (${maskSecretLast4(resendRaw).masked}) · expéditeur ${resendFromRaw}.`;
+        : `Clé active (${resendInfo.sourceLabel} · ${maskSecretLast4(resendRaw).masked}) · expéditeur ${resendFromRaw}.`;
 
   const resendMask = maskSecretLast4(resendRaw);
   const resendFromMask = maskSecretLast4(resendFromRaw);
+
+  let dbHasKey = false;
+  try {
+    const dbState = getDb();
+    dbHasKey = Boolean(dbState?.bossSettings?.resendApiKey || dbState?.bossSettings?.resendApiKeyEnc);
+  } catch {
+    // db not ready
+  }
+  const envHasKey = Boolean(getEnvResendApiKey());
 
   return {
     email: emailOk,
     defaultChannel: 'email' as const,
     activeChannel,
+    source: resendInfo.source,
+    sourceLabel: resendInfo.sourceLabel,
+    dbConfigured: dbHasKey,
+    envConfigured: envHasKey,
     environment: {
       projectName: 'NAYO PRO',
       envType: isPublishedEnv
@@ -1507,26 +1622,31 @@ function getBossDeliveryChannelsConfigured() {
     },
     secretsAudit: [
       {
-        key: 'RESEND_API_KEY',
-        present: resendMask.present,
-        masked: resendMask.masked,
-        valid: emailOk,
-        note: !resendMask.present
-          ? isPublishedEnv
-            ? 'Absente sur le serveur publié — à inclure au moment de Publier'
-            : 'Absente'
-          : emailFailed
-            ? bossChannelDiagnostics.email.lastReason || 'Erreur Resend'
-            : `Présente (${resendMask.length} car.)`,
+        key: 'RESEND_API_KEY (Base de données locale)',
+        present: dbHasKey,
+        masked: dbHasKey ? maskSecretLast4(resendRaw).masked : 'non configurée',
+        valid: dbHasKey,
+        note: dbHasKey
+          ? 'Enregistrée de manière permanente dans la base de données (active même sans Secrets Publish).'
+          : 'Non enregistrée dans la base de données (utilise la variable d’environnement si disponible).',
+      },
+      {
+        key: 'RESEND_API_KEY (Variables d’environnement)',
+        present: envHasKey,
+        masked: envHasKey ? maskSecretLast4(getEnvResendApiKey()).masked : 'absente',
+        valid: envHasKey,
+        note: envHasKey
+          ? 'Présente dans process.env'
+          : isPublishedEnv
+            ? 'Absente dans process.env sur le serveur publié.'
+            : 'Absente dans process.env',
       },
       {
         key: 'RESEND_FROM_EMAIL',
         present: resendFromMask.present,
         masked: resendFromMask.masked,
         valid: true,
-        note: process.env.RESEND_FROM_EMAIL?.trim()
-          ? `Configurée (${resendFromRaw})`
-          : 'Par défaut : contact@nayopro.pro',
+        note: resendFromRaw,
       },
     ],
     details: {
@@ -1534,6 +1654,8 @@ function getBossDeliveryChannelsConfigured() {
         configured: emailOk,
         status: emailOk ? ('ACTIF' as const) : ('NON CONFIGURÉ' as const),
         isDefault: true,
+        source: resendInfo.source,
+        sourceLabel: resendInfo.sourceLabel,
         missingKeys: !hasResendKey ? ['RESEND_API_KEY'] : [],
         reason: emailReason,
         lastCheckedAt: bossChannelDiagnostics.email.lastAttemptAt,
@@ -1608,7 +1730,7 @@ async function dispatchBoss2faCode(
     status: 'failed',
     actualChannel: 'email',
     notice:
-      'Code NON envoyé, Email non configuré. Vérifie RESEND_API_KEY, ne peux pas entrer sans Email.',
+      'Email non configuré. Va dans Réglages Boss > Email, entre ta clé Resend une fois.',
   };
 }
 
@@ -1647,9 +1769,10 @@ async function createAndSendBoss2faChallenge(
     saveDatabase();
     return {
       blocked: true as const,
+      canConfigureKey: true,
       error:
         dispatch.notice ||
-        'Code NON envoyé, Email non configuré. Vérifie RESEND_API_KEY, ne peux pas entrer sans Email.',
+        'Email non configuré. Va dans Réglages Boss > Email, entre ta clé Resend une fois.',
     };
   }
 
@@ -2480,6 +2603,14 @@ export async function createApp(
   }
   app.disable('x-powered-by');
 
+  try {
+    const initialDb = getDb();
+    ensureAdminAccount();
+    autoMigrateResendKeyToDb(initialDb);
+  } catch (err) {
+    console.error('Erreur initialisation db/migration:', err);
+  }
+
   // Redirection HTTPS en production & en-têtes de sécurité stricts
   app.use((req, res, next) => {
     if (
@@ -2572,10 +2703,10 @@ export async function createApp(
   }
 
   async function sendResendEmail(to: string, subject: string, html: string): Promise<boolean> {
-    const resendKey = process.env.RESEND_API_KEY?.trim();
+    const resendKey = getResolvedResendApiKey();
     if (!resendKey) return false;
     try {
-      const fromEmail = process.env.RESEND_FROM_EMAIL?.trim() || 'NAYOpro Sécurité <onboarding@resend.dev>';
+      const fromEmail = getResolvedResendFromEmail();
       const resMail = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
@@ -2591,7 +2722,7 @@ export async function createApp(
   }
 
   function getAdminNotificationChannelsConfig(state?: DatabaseState): AdminNotificationChannelsConfig {
-    const emailConfigured = Boolean(process.env.RESEND_API_KEY?.trim());
+    const emailConfigured = Boolean(getResolvedResendApiKey(state));
     const waToken = process.env.WHATSAPP_API_TOKEN?.trim();
     const waPhoneId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
     const waTarget = process.env.ADMIN_NOTIFICATION_WHATSAPP?.trim();
@@ -3163,11 +3294,27 @@ export async function createApp(
       ),
     }));
 
+    const emailInfo = getResendApiKeySource(db);
+    const emailMask = maskSecretLast4(emailInfo.key);
+    const dbHasKey = Boolean(db?.bossSettings?.resendApiKey || db?.bossSettings?.resendApiKeyEnc);
+    const envHasKey = Boolean(getEnvResendApiKey());
+
     res.json({
       ok: true,
       recoveryQuestion: db.boss2faRecoveryQuestion || 'Quel est le nom de votre plateforme mondiale ?',
       recoveryAnswerConfigured: Boolean(db.boss2faRecoveryAnswerHash),
       channels: getBossDeliveryChannelsConfigured(),
+      bossEmailSettings: {
+        source: emailInfo.source,
+        sourceLabel: emailInfo.sourceLabel,
+        hasKey: Boolean(emailInfo.key),
+        maskedKey: emailMask.masked,
+        fromEmail: emailInfo.fromEmail,
+        dbConfigured: dbHasKey,
+        envConfigured: envHasKey,
+        updatedAt: db.bossSettings?.updatedAt || null,
+        updatedBy: db.bossSettings?.updatedBy || null,
+      },
       alerts,
       blockedIps,
     });
@@ -3259,6 +3406,212 @@ export async function createApp(
     addAdminLog('Question secrète de récupération 2FA mise à jour', 'Boss NAYO PRO', 'Boss NAYO PRO', getClientIp(req));
     saveDatabase();
     res.json({ ok: true, question });
+  });
+
+  // =========================================================================
+  // RÉGLAGES EMAIL BOSS (BASE DE DONNÉES EN PRIORITÉ 1, ENV EN PRIORITÉ 2)
+  // =========================================================================
+
+  app.get('/api/admin/boss-email-settings', requireAuth, requireRole('ADMIN'), (_req, res) => {
+    const db = getDb();
+    const info = getResendApiKeySource(db);
+    const mask = maskSecretLast4(info.key);
+    const dbHasKey = Boolean(db?.bossSettings?.resendApiKey || db?.bossSettings?.resendApiKeyEnc);
+    const envHasKey = Boolean(getEnvResendApiKey());
+
+    res.json({
+      ok: true,
+      source: info.source,
+      sourceLabel: info.sourceLabel,
+      hasKey: Boolean(info.key),
+      maskedKey: mask.masked,
+      keyLength: mask.length,
+      fromEmail: info.fromEmail,
+      dbConfigured: dbHasKey,
+      envConfigured: envHasKey,
+      updatedAt: db.bossSettings?.updatedAt || null,
+      updatedBy: db.bossSettings?.updatedBy || null,
+    });
+  });
+
+  app.put('/api/admin/boss-email-settings', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    const db = getDb();
+    const rawKey = typeof req.body?.resendApiKey === 'string' ? req.body.resendApiKey.trim() : '';
+    const rawFrom = typeof req.body?.resendFromEmail === 'string' ? req.body.resendFromEmail.trim() : '';
+
+    if (!db.bossSettings) {
+      db.bossSettings = {};
+    }
+
+    if (rawKey && !rawKey.startsWith('****')) {
+      if (rawKey.length < 10) {
+        res.status(400).json({ error: 'Clé API Resend invalide (doit faire au moins 10 caractères).' });
+        return;
+      }
+      db.bossSettings.resendApiKey = rawKey;
+      db.bossSettings.resendApiKeyEnc = encryptSecretCode(rawKey);
+    }
+
+    if (rawFrom) {
+      if (!rawFrom.includes('@')) {
+        res.status(400).json({ error: 'Adresse Email expéditeur invalide.' });
+        return;
+      }
+      db.bossSettings.resendFromEmail = rawFrom;
+    }
+
+    db.bossSettings.updatedAt = new Date().toISOString();
+    db.bossSettings.updatedBy = req.authUser?.id ? 'boss' : 'admin';
+    saveDatabase(db);
+
+    addAdminLog(
+      'Réglages Email Boss mis à jour en base de données',
+      `Expéditeur: ${db.bossSettings.resendFromEmail || 'contact@nayopro.pro'}`,
+      'Configuration Boss',
+      getClientIp(req)
+    );
+
+    const info = getResendApiKeySource(db);
+    const mask = maskSecretLast4(info.key);
+    res.json({
+      ok: true,
+      message: 'Réglages Email Boss enregistrés dans la base de données avec succès !',
+      source: info.source,
+      sourceLabel: info.sourceLabel,
+      hasKey: Boolean(info.key),
+      maskedKey: mask.masked,
+      fromEmail: info.fromEmail,
+      updatedAt: db.bossSettings.updatedAt,
+    });
+  });
+
+  app.post('/api/admin/boss-email-settings/test', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res) => {
+    const db = getDb();
+    const bossEmail = getEffectiveFounderEmail(db);
+    const info = getResendApiKeySource(db);
+    if (!info.key) {
+      res.status(400).json({
+        error: 'Aucune clé API Resend n’est configurée (ni en base de données, ni en variable d’environnement).',
+      });
+      return;
+    }
+
+    const geo = await resolveIpGeoLocation(req);
+    const when = new Date().toLocaleString('fr-FR', { timeZone: 'Africa/Kinshasa' });
+    const testHtml = `<div style="font-family:sans-serif;padding:22px;background:#04112B;color:#fff;border-radius:12px;">
+      <h2 style="color:#00C2A8;margin-top:0;">TEST EMAIL BOSS NAYO PRO — RÉGLAGES EN BASE</h2>
+      <p>Félicitations Boss ! L'envoi d'emails via Resend fonctionne parfaitement.</p>
+      <div style="background:#0A1D42;padding:12px 16px;border-radius:10px;font-size:13px;color:#cbd5e1;margin-bottom:12px;">
+        <p style="margin:0 0 4px 0;"><strong>Source de la clé :</strong> ${info.sourceLabel} (${maskSecretLast4(info.key).masked})</p>
+        <p style="margin:0 0 4px 0;"><strong>Expéditeur :</strong> ${info.fromEmail}</p>
+        <p style="margin:0 0 4px 0;"><strong>Destinataire :</strong> ${bossEmail}</p>
+        <p style="margin:0 0 4px 0;"><strong>Date Kinshasa :</strong> ${when}</p>
+        <p style="margin:0;"><strong>Origine :</strong> ${geo.displayLabel}</p>
+      </div>
+      <p style="font-size:12px;color:#94a3b8;margin:0;">NAYO PRO — Plateforme Mondiale des Experts du Congo & de la Diaspora</p>
+    </div>`;
+
+    const status = await sendBossEmailDirect(bossEmail, '[TEST CONFIRMATION] NAYO PRO — Réglages Email opérationnels', testHtml);
+    if (status === 'sent') {
+      res.json({
+        ok: true,
+        message: `Email test envoyé avec succès à ${bossEmail} !`,
+        details: {
+          to: bossEmail,
+          from: info.fromEmail,
+          source: info.sourceLabel,
+        },
+      });
+    } else {
+      res.status(502).json({
+        error: bossChannelDiagnostics.email.lastReason || 'Échec de l’envoi de l’email test via Resend.',
+      });
+    }
+  });
+
+  // =========================================================================
+  // DÉBLOCAGE D'URGENCE DE LA CLÉ EMAIL (ÉCRAN DE CONNEXION SANS BLOCAGE 2FA)
+  // =========================================================================
+
+  app.post('/api/auth/admin-email-setup-unlock', (req, res) => {
+    const ip = getClientIp(req);
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!isBossEmail(email)) {
+      res.status(403).json({ error: 'Accès réservé exclusivement au compte Boss.' });
+      return;
+    }
+
+    const db = getDb();
+    const bossUser = db.users.find((u) => isBossEmail(u.email));
+    const valid = verifyBossCredential(password, db, bossUser);
+
+    if (!valid) {
+      res.status(401).json({ error: 'Code ou mot de passe Boss incorrect.' });
+      return;
+    }
+
+    const token = crypto.randomBytes(32).toString('hex');
+    bossEmailUnlockTokens.set(token, {
+      expiresAt: Date.now() + 15 * 60 * 1000,
+      ip,
+    });
+
+    res.json({
+      ok: true,
+      unlockToken: token,
+      message: 'Déblocage réussi. Vous pouvez maintenant enregistrer la clé Resend.',
+    });
+  });
+
+  app.put('/api/auth/admin-email-setup', (req, res) => {
+    const unlockToken = typeof req.body?.unlockToken === 'string' ? req.body.unlockToken.trim() : '';
+    const rawKey = typeof req.body?.resendApiKey === 'string' ? req.body.resendApiKey.trim() : '';
+    const rawFrom = typeof req.body?.resendFromEmail === 'string' ? req.body.resendFromEmail.trim() : '';
+
+    if (!unlockToken || !bossEmailUnlockTokens.has(unlockToken)) {
+      res.status(401).json({ error: 'Session de déblocage expirée ou invalide. Veuillez ressaisir votre code Boss.' });
+      return;
+    }
+
+    const rec = bossEmailUnlockTokens.get(unlockToken)!;
+    if (Date.now() > rec.expiresAt) {
+      bossEmailUnlockTokens.delete(unlockToken);
+      res.status(401).json({ error: 'Session de déblocage expirée.' });
+      return;
+    }
+
+    if (!rawKey || rawKey.length < 10) {
+      res.status(400).json({ error: 'Clé API Resend invalide (doit contenir au moins 10 caractères).' });
+      return;
+    }
+
+    const db = getDb();
+    if (!db.bossSettings) {
+      db.bossSettings = {};
+    }
+
+    db.bossSettings.resendApiKey = rawKey;
+    db.bossSettings.resendApiKeyEnc = encryptSecretCode(rawKey);
+    db.bossSettings.resendFromEmail = (rawFrom && rawFrom.includes('@')) ? rawFrom : 'contact@nayopro.pro';
+    db.bossSettings.updatedAt = new Date().toISOString();
+    db.bossSettings.updatedBy = 'boss-emergency-setup';
+    saveDatabase(db);
+
+    bossEmailUnlockTokens.delete(unlockToken);
+
+    addAdminLog(
+      'Clé Resend enregistrée en base via déblocage d’urgence Boss',
+      `Expéditeur: ${db.bossSettings.resendFromEmail}`,
+      'Configuration Secours Boss',
+      getClientIp(req)
+    );
+
+    res.json({
+      ok: true,
+      message: 'Clé Resend enregistrée avec succès dans la base de données ! Vous pouvez maintenant vous connecter.',
+    });
   });
 
   app.get('/api/admin/country-restrictions', requireAuth, requireRole('ADMIN'), (_req, res) => {
@@ -5834,8 +6187,9 @@ export async function createApp(
       res.status(503).json({
         error:
           dispatch.notice ||
-          'Code NON envoyé, Email non configuré. Vérifie RESEND_API_KEY, ne peux pas entrer sans Email.',
+          'Email non configuré. Va dans Réglages Boss > Email, entre ta clé Resend une fois.',
         emailConfigured: false,
+        canConfigureKey: true,
         blocked: true,
       });
       return;
@@ -5930,6 +6284,74 @@ export async function createApp(
     });
   });
 
+  app.post('/api/auth/admin-recovery-setup', async (req, res) => {
+    const geo = await resolveIpGeoLocation(req);
+    const ip = geo.ip;
+    const rateKey = `recovery-setup:${ip}`;
+    const limit = checkAuthRateLimit(rateKey);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
+      res.status(429).json({
+        error: `Trop de tentatives. Patientez ${Math.ceil(limit.retryAfterSec / 60)} minute(s).`,
+      });
+      return;
+    }
+
+    const db = getDb();
+    if (db.boss2faRecoveryAnswerHash) {
+      res.status(403).json({
+        error: 'Une question secrète est déjà enregistrée. Modifiez-la depuis Alertes Boss après connexion.',
+      });
+      return;
+    }
+
+    const emailInput = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    const question = sanitizeText(req.body?.question, 180);
+    const answerRaw = normalizeRecoveryAnswer(req.body?.answer);
+
+    if (!isBossEmail(emailInput)) {
+      recordAuthFailure(rateKey);
+      res.status(403).json({ error: 'Seul l’email officiel du Boss (dimbelejeremie50@gmail.com) est autorisé.' });
+      return;
+    }
+
+    const bossUser = db.users.find((u) => isBossEmail(u.email));
+    if (!verifyBossCredential(password, db, bossUser)) {
+      recordAuthFailure(rateKey);
+      await sleepMs(800);
+      res.status(401).json({ error: 'Code ou mot de passe Boss incorrect.' });
+      return;
+    }
+
+    if (!question || question.length < 5) {
+      res.status(400).json({ error: 'La question secrète doit contenir au moins 5 caractères.' });
+      return;
+    }
+    if (!answerRaw || answerRaw.length < 3) {
+      res.status(400).json({ error: 'La réponse secrète doit contenir au moins 3 caractères.' });
+      return;
+    }
+
+    db.boss2faRecoveryQuestion = question;
+    db.boss2faRecoveryAnswerHash = hashPassword(answerRaw);
+    addAdminLog(
+      'Question secrète de secours Boss définie',
+      'Configuration initiale depuis Accès secours',
+      'Boss NAYO PRO',
+      ip
+    );
+    saveDatabase(db);
+
+    res.json({
+      ok: true,
+      question,
+      answerConfigured: true,
+      emailMasked: maskEmailAddress(getEffectiveFounderEmail(db)),
+      message: 'Question secrète enregistrée avec succès.',
+    });
+  });
+
   app.post('/api/auth/admin-forgot-code/start', async (req, res) => {
     const geo = await resolveIpGeoLocation(req);
     const ip = geo.ip;
@@ -6010,8 +6432,9 @@ export async function createApp(
       res.status(503).json({
         error:
           dispatch.notice ||
-          'Code NON envoyé, Email non configuré. Vérifie RESEND_API_KEY, ne peux pas entrer sans Email.',
+          'Email non configuré. Va dans Réglages Boss > Email, entre ta clé Resend une fois.',
         emailConfigured: false,
+        canConfigureKey: true,
         blocked: true,
       });
       return;

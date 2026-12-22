@@ -736,6 +736,22 @@ export const api = {
     request<{ question: string; answerConfigured: boolean; emailMasked: string }>(
       '/api/auth/admin-recovery-info'
     ),
+  adminSetupRecoveryQuestion: (data: {
+    email: string;
+    password: string;
+    question: string;
+    answer: string;
+  }) =>
+    request<{
+      ok: boolean;
+      question: string;
+      answerConfigured: boolean;
+      emailMasked: string;
+      message: string;
+    }>('/api/auth/admin-recovery-setup', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
   adminForgotCodeStart: (email: string, answer?: string) =>
     request<{
       ok: boolean;
@@ -2390,6 +2406,10 @@ export const api = {
         email: boolean;
         defaultChannel?: 'email';
         activeChannel?: 'email' | 'unconfigured';
+        source?: 'database' | 'environment' | 'none';
+        sourceLabel?: string;
+        dbConfigured?: boolean;
+        envConfigured?: boolean;
         environment?: {
           projectName: string;
           envType: string;
@@ -2409,11 +2429,24 @@ export const api = {
             configured: boolean;
             status: 'ACTIF' | 'NON CONFIGURÉ';
             isDefault?: boolean;
+            source?: 'database' | 'environment' | 'none';
+            sourceLabel?: string;
             missingKeys?: string[];
             reason?: string;
             lastCheckedAt?: string;
           };
         };
+      };
+      bossEmailSettings?: {
+        source: 'database' | 'environment' | 'none';
+        sourceLabel: string;
+        hasKey: boolean;
+        maskedKey: string;
+        fromEmail: string;
+        dbConfigured: boolean;
+        envConfigured: boolean;
+        updatedAt?: string | null;
+        updatedBy?: string | null;
       };
       alerts: Array<{
         id: string;
@@ -2442,6 +2475,57 @@ export const api = {
     request<{ ok: boolean; ip: string; blockedUntil: number }>('/api/admin/boss-alerts/block-ip', {
       method: 'POST',
       body: JSON.stringify({ ip, alertId }),
+    }),
+  adminGetBossEmailSettings: () =>
+    request<{
+      ok: boolean;
+      source: 'database' | 'environment' | 'none';
+      sourceLabel: string;
+      hasKey: boolean;
+      maskedKey: string;
+      keyLength: number;
+      fromEmail: string;
+      dbConfigured: boolean;
+      envConfigured: boolean;
+      updatedAt?: string | null;
+      updatedBy?: string | null;
+    }>('/api/admin/boss-email-settings'),
+  adminUpdateBossEmailSettings: (data: { resendApiKey: string; resendFromEmail?: string }) =>
+    request<{
+      ok: boolean;
+      message: string;
+      source: string;
+      sourceLabel: string;
+      hasKey: boolean;
+      maskedKey: string;
+      fromEmail: string;
+      updatedAt?: string;
+    }>('/api/admin/boss-email-settings', {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  adminTestBossEmailSettings: () =>
+    request<{
+      ok: boolean;
+      message: string;
+      details?: { to: string; from: string; source: string };
+    }>('/api/admin/boss-email-settings/test', { method: 'POST' }),
+  adminEmailSetupUnlock: (data: { email: string; password: string }) =>
+    request<{
+      ok: boolean;
+      unlockToken: string;
+      message: string;
+    }>('/api/auth/admin-email-setup-unlock', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  adminEmailSetupSave: (data: { unlockToken: string; resendApiKey: string; resendFromEmail?: string }) =>
+    request<{
+      ok: boolean;
+      message: string;
+    }>('/api/auth/admin-email-setup', {
+      method: 'PUT',
+      body: JSON.stringify(data),
     }),
   getPublications: () => request<{ publications: any[] }>('/api/publications').catch(() => ({ publications: [] })),
   getPubs: () => request<{ ads: any[] }>('/api/ads').catch(() => ({ ads: [] })),

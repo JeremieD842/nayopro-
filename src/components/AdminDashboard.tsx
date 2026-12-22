@@ -1395,6 +1395,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [recoveryAnswerDraft, setRecoveryAnswerDraft] = useState('');
   const [savingRecovery2fa, setSavingRecovery2fa] = useState(false);
 
+  // Réglages Email Boss (Base de données — priorité 1, variable d'env — priorité 2)
+  const [bossEmailSettings, setBossEmailSettings] = useState<{
+    source: 'database' | 'environment' | 'none';
+    sourceLabel: string;
+    hasKey: boolean;
+    maskedKey: string;
+    fromEmail: string;
+    dbConfigured: boolean;
+    envConfigured: boolean;
+    updatedAt?: string | null;
+    updatedBy?: string | null;
+  } | null>(null);
+  const [bossEmailKeyDraft, setBossEmailKeyDraft] = useState('');
+  const [bossEmailFromDraft, setBossEmailFromDraft] = useState('contact@nayopro.pro');
+  const [savingBossEmailSettings, setSavingBossEmailSettings] = useState(false);
+  const [testingBossEmailSettings, setTestingBossEmailSettings] = useState(false);
+  const [bossEmailFeedback, setBossEmailFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
   const refreshBackupsList = async () => {
     setLoadingBackups(true);
     try {
@@ -1425,6 +1443,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
       if (res.recoveryQuestion) {
         setRecoveryQuestionDraft(res.recoveryQuestion);
+      }
+      if (res.bossEmailSettings) {
+        setBossEmailSettings(res.bossEmailSettings);
+        if (res.bossEmailSettings.fromEmail) {
+          setBossEmailFromDraft(res.bossEmailSettings.fromEmail);
+        }
       }
     } catch (err) {
       setBossAlertFeedback({ kind: 'err', text: (err as Error).message || 'Erreur chargement alertes Boss.' });
@@ -1527,6 +1551,51 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setBossAlertFeedback({ kind: 'err', text: (err as Error).message || 'Erreur enregistrement question secrète.' });
     } finally {
       setSavingRecovery2fa(false);
+    }
+  };
+
+  const handleSaveBossEmailSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingBossEmailSettings(true);
+    setBossEmailFeedback(null);
+    try {
+      const res = await api.adminUpdateBossEmailSettings({
+        resendApiKey: bossEmailKeyDraft.trim(),
+        resendFromEmail: bossEmailFromDraft.trim() || 'contact@nayopro.pro',
+      });
+      setBossEmailKeyDraft('');
+      setBossEmailFeedback({
+        kind: 'ok',
+        text: res.message || `Clé Email enregistrée en base (${res.maskedKey}) · Expéditeur : ${res.fromEmail}.`,
+      });
+      await refreshBossAlerts();
+    } catch (err) {
+      setBossEmailFeedback({
+        kind: 'err',
+        text: (err as Error).message || 'Erreur lors de l’enregistrement des réglages Email.',
+      });
+    } finally {
+      setSavingBossEmailSettings(false);
+    }
+  };
+
+  const handleTestBossEmailSettings = async () => {
+    setTestingBossEmailSettings(true);
+    setBossEmailFeedback(null);
+    try {
+      const res = await api.adminTestBossEmailSettings();
+      setBossEmailFeedback({
+        kind: 'ok',
+        text: res.message || 'Email test envoyé avec succès !',
+      });
+      await refreshBossAlerts();
+    } catch (err) {
+      setBossEmailFeedback({
+        kind: 'err',
+        text: (err as Error).message || 'Échec de l’envoi de l’email test.',
+      });
+    } finally {
+      setTestingBossEmailSettings(false);
     }
   };
   const [capturePreviewPayment, setCapturePreviewPayment] = useState<SubscriptionPayment | null>(null);
@@ -16900,6 +16969,107 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
               {bossAlertFeedback.text}
             </div>
           )}
+
+          {/* Réglages Email Boss (Base de données — Priorité 1, indépendante des Secrets Publish) */}
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-[#0A2A5E] text-[#00C2A8] flex items-center justify-center shrink-0">
+                  <KeyRound className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-display font-black text-base text-[#071A3E]">
+                    RÉGLAGES EMAIL BOSS (BASE DE DONNÉES)
+                  </h3>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Entrez votre clé Resend une seule fois ici. Elle est chiffrée (AES-256) dans la base de données et fonctionne sur Développement et Publié sans repasser par Publish / Secrets.
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`px-3 py-1 rounded-xl text-[11px] font-black shrink-0 ${
+                  bossEmailSettings?.source === 'database'
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : bossEmailSettings?.source === 'environment'
+                      ? 'bg-blue-100 text-blue-800'
+                      : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                {bossEmailSettings?.source === 'database'
+                  ? `SOURCE : BASE DE DONNÉES (${bossEmailSettings.maskedKey})`
+                  : bossEmailSettings?.source === 'environment'
+                    ? `SOURCE : ENV (${bossEmailSettings.maskedKey})`
+                    : 'NON CONFIGURÉ'}
+              </span>
+            </div>
+
+            {bossEmailFeedback && (
+              <div
+                className={`p-3 rounded-2xl text-xs font-bold border ${
+                  bossEmailFeedback.kind === 'ok'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-red-50 border-red-200 text-red-700'
+                }`}
+              >
+                {bossEmailFeedback.text}
+              </div>
+            )}
+
+            <form onSubmit={handleSaveBossEmailSettings} className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label htmlFor="boss-resend-key-input" className="block text-xs font-bold text-slate-700 mb-1">
+                  RESEND_API_KEY
+                </label>
+                <input
+                  id="boss-resend-key-input"
+                  type="password"
+                  value={bossEmailKeyDraft}
+                  onChange={(e) => setBossEmailKeyDraft(e.target.value)}
+                  placeholder={
+                    bossEmailSettings?.hasKey
+                      ? `Clé actuelle : ${bossEmailSettings.maskedKey} (laisser vide pour garder)`
+                      : 're_...'
+                  }
+                  className="w-full min-h-[46px] rounded-xl border border-slate-300 focus:border-[#0A2A5E] outline-none px-3.5 py-2.5 text-sm font-mono-num text-slate-900 bg-white"
+                />
+              </div>
+              <div>
+                <label htmlFor="boss-resend-from-input" className="block text-xs font-bold text-slate-700 mb-1">
+                  RESEND_FROM_EMAIL
+                </label>
+                <input
+                  id="boss-resend-from-input"
+                  type="email"
+                  value={bossEmailFromDraft}
+                  onChange={(e) => setBossEmailFromDraft(e.target.value)}
+                  placeholder="contact@nayopro.pro"
+                  className="w-full min-h-[46px] rounded-xl border border-slate-300 focus:border-[#0A2A5E] outline-none px-3.5 py-2.5 text-sm font-semibold text-slate-900 bg-white"
+                />
+              </div>
+              <div className="sm:col-span-2 flex flex-wrap items-center gap-2.5 pt-1">
+                <button
+                  type="submit"
+                  disabled={savingBossEmailSettings}
+                  className="px-4 py-2.5 rounded-xl bg-[#0A2A5E] hover:bg-[#0D3678] text-white text-xs font-black disabled:opacity-50"
+                >
+                  {savingBossEmailSettings ? 'Enregistrement...' : 'Enregistrer en base de données'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleTestBossEmailSettings()}
+                  disabled={testingBossEmailSettings}
+                  className="px-4 py-2.5 rounded-xl bg-[#00C2A8] hover:bg-[#00a993] text-[#04112B] text-xs font-black disabled:opacity-50"
+                >
+                  {testingBossEmailSettings ? 'Envoi test...' : 'Envoyer un Email test'}
+                </button>
+                {bossEmailSettings?.updatedAt && (
+                  <span className="text-[11px] text-slate-500">
+                    Dernière mise à jour : {formatDateTimeFr(bossEmailSettings.updatedAt)}
+                  </span>
+                )}
+              </div>
+            </form>
+          </div>
 
           {/* Liste des alertes en temps réel */}
           <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">

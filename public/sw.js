@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nayopro-v13-no-screen-otp';
+const CACHE_NAME = 'nayopro-v15-recovery-question-fix';
 const SHELL_ASSETS = ['/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (event) => {
