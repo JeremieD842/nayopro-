@@ -1,3 +1,4 @@
+// VERROU BOSS - NE JAMAIS MODIFIER SANS ORDRE DU BOSS - Voir ADMIN_LOCK.md - Ne jamais perdre fichiers, clients, vues, visites, panneaux, TV.
 import crypto from 'node:crypto';
 import type { Express } from 'express';
 import {

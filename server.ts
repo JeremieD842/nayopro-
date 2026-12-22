@@ -1,3 +1,4 @@
+// VERROU BOSS - NE JAMAIS MODIFIER SANS ORDRE DU BOSS - Voir ADMIN_LOCK.md - Ne jamais perdre fichiers, clients, vues, visites, panneaux, TV.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -26,6 +27,7 @@ import {
   sanitizeText,
   sendResendEmail,
   startDailyBackupScheduler,
+  unblockBossOnStartup,
 } from './server/serverContext.ts';
 import { ensureAdminAccount, getDb } from './server/store.ts';
 
@@ -47,6 +49,7 @@ export async function createApp(
   try {
     const initialDb = getDb();
     ensureAdminAccount();
+    unblockBossOnStartup(initialDb);
     autoMigrateResendKeyToDb(initialDb);
   } catch (err) {
     console.error('Erreur initialisation db/migration:', err);

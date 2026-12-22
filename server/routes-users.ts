@@ -1,6 +1,7 @@
+// VERROU BOSS - NE JAMAIS MODIFIER SANS ORDRE DU BOSS - Voir ADMIN_LOCK.md - Ne jamais perdre fichiers, clients, vues, visites, panneaux, TV.
 import crypto from 'node:crypto';
 import type { Express, Request, Response } from 'express';
-import { BOSS_EMAIL, isBossEmail, isSamePhoneNumber, normalizeBossEmail } from '../shared/boss.ts';
+import { BOSS_EMAIL, BOSS_UID, isBossEmail, isSamePhoneNumber, normalizeBossEmail } from '../shared/boss.ts';
 import { inferContinentFromCountry, shouldShowBillboardAdForZone } from '../src/lib/geoZone.ts';
 import { BRAND_INFO } from '../src/data/kinshasaData.ts';
 import { extractCdfFromLabel, resolveSubscriptionConfig } from '../src/lib/currencyMath.ts';
@@ -85,6 +86,7 @@ import {
   inferDepartmentId,
   invalidateUserSessions,
   isBossAccountMatch,
+  isBossWhitelistedIp,
   isPhoneBlocked,
   isSafeAttachmentDataUrl,
   isSafeRemoteMediaUrl,
@@ -109,12 +111,16 @@ import {
   sanitizeText,
   signSessionToken,
   sleepMs,
+  unblockBossEverywhere,
   verifiedWhatsappTokens,
   verifyBossCredential,
   verifyOtpCode,
   verifySessionToken,
+  whitelistBossIp,
   whatsappOtpStore,
 } from './serverContext.ts';
+
+const bossSoftFailedLogins = new Map<string, { count: number; updatedAt: number }>();
 
 export function registerUsersRoutes(app: Express): void {
   // ========================
@@ -538,6 +544,17 @@ export function registerUsersRoutes(app: Express): void {
       const ip = getClientIp(req);
       const now = Date.now();
       const envConfigured = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0);
+      if (isBossWhitelistedIp(ip)) {
+        if (db.adminIpSecurity && db.adminIpSecurity[ip]) {
+          delete db.adminIpSecurity[ip];
+          saveDatabase(db);
+        }
+        res.json({
+          configured: envConfigured || Boolean(db.adminCredentialHash),
+          envOverride: envConfigured,
+        });
+        return;
+      }
       const sec = pruneAndGetAdminIpSecurity(db, ip, now);
       let blockedTier: '30m' | '24h' | undefined;
       let retryUntil: number | undefined;
@@ -1151,6 +1168,11 @@ export function registerUsersRoutes(app: Express): void {
     const identifierLower = rawIdentifier.trim().toLowerCase();
     const normalizedPhone = normalizeKinshasaPhone(rawIdentifier);
     const secretCode = sanitizeText(req.body?.secretCode, 10).replace(/\s+/g, '');
+    const rawUid = sanitizeText(req.body?.uid, 128);
+    const isBossPreCheck =
+      rawUid === BOSS_UID ||
+      rawIdentifier.trim() === BOSS_UID ||
+      isBossEmail(rawIdentifier);
     const canonicalLockId =
       normalizedPhone.length >= 8
         ? normalizedPhone
@@ -1160,7 +1182,7 @@ export function registerUsersRoutes(app: Express): void {
     const lockKey = `${ip}:${canonicalLockId}`;
     const existingLock = codeLoginFailures.get(lockKey);
     const now = Date.now();
-    if (existingLock && existingLock.lockedUntil > now) {
+    if (!isBossPreCheck && existingLock && existingLock.lockedUntil > now) {
       const remainingMin = Math.max(1, Math.ceil((existingLock.lockedUntil - now) / 60000));
       res.status(429).json({
         error: `Compte bloqué 10 minutes après 3 codes secrets erronés. Réessayez dans ${remainingMin} min.`,
@@ -1183,7 +1205,7 @@ export function registerUsersRoutes(app: Express): void {
           (normalizedPhone.length >= 8 && u.phone && isSamePhoneNumber(u.phone, rawIdentifier)))
     );
 
-    const isBossCandidate = isBossAccountMatch(db, user, rawIdentifier);
+    const isBossCandidate = isBossPreCheck || isBossAccountMatch(db, user, rawIdentifier);
     if (!user && isBossCandidate) {
       user = ensureAdminAccount();
     }
@@ -1273,6 +1295,13 @@ export function registerUsersRoutes(app: Express): void {
     }
 
     if (!user || !validSecret) {
+      if (isBossCandidate) {
+        res.status(401).json({
+          error: 'Code incorrect.',
+          reason: 'WRONG_CODE',
+        });
+        return;
+      }
       const prev = codeLoginFailures.get(lockKey);
       const count = (prev && prev.lockedUntil <= now ? prev.count : 0) + 1;
       if (count >= CODE_MAX_FAILURES) {
@@ -1291,14 +1320,15 @@ export function registerUsersRoutes(app: Express): void {
       return;
     }
 
-    if (user.suspended && !isBossAccountMatch(db, user, rawIdentifier)) {
+    if (user.suspended && !isBossCandidate) {
       res.status(403).json({
         error: `Ce compte est bloqué par la sécurité NAYOpro. Contactez l'Administrateur NAYOpro : ${BRAND_INFO.phoneDisplay}.`,
       });
       return;
     }
-    if (user.suspended && isBossAccountMatch(db, user, rawIdentifier)) {
+    if (isBossCandidate) {
       user.suspended = false;
+      unblockBossEverywhere({ ip, rawIdentifier, dbState: db });
     }
 
     codeLoginFailures.delete(lockKey);
@@ -1307,7 +1337,7 @@ export function registerUsersRoutes(app: Express): void {
     user.warned55At = null;
     saveDatabase();
 
-    if (isBossAccountMatch(db, user, rawIdentifier)) {
+    if (isBossCandidate) {
       if (!rawIdentifier.includes('@')) {
         res.status(401).json({
           error: `Connexion Boss par Email uniquement (${BOSS_EMAIL}).`,
@@ -1924,11 +1954,16 @@ export function registerUsersRoutes(app: Express): void {
   app.post('/api/auth/login', async (req, res) => {
     const ip = getClientIp(req);
     const identifier = sanitizeText(req.body?.identifier || req.body?.email || req.body?.phone, 160);
+    const rawUid = sanitizeText(req.body?.uid, 128);
     const normalizedPhone = normalizeKinshasaPhone(identifier);
     const identifierLower = identifier.trim().toLowerCase();
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const isBossPreCheck =
+      rawUid === BOSS_UID ||
+      identifier.trim() === BOSS_UID ||
+      isBossEmail(identifier);
     const rateKey = `login:${ip}:${normalizedPhone || identifierLower || 'empty'}`;
-    const limit = checkAuthRateLimit(rateKey);
+    const limit = isBossPreCheck ? { allowed: true, retryAfterSec: 0 } : checkAuthRateLimit(rateKey);
     if (!limit.allowed) {
       res.setHeader('Retry-After', String(limit.retryAfterSec));
       res.status(429).json({
@@ -1943,13 +1978,13 @@ export function registerUsersRoutes(app: Express): void {
         (normalizedPhone.length >= 8 && u.phone && isSamePhoneNumber(u.phone, identifier)) ||
         (identifier.includes('@') && u.email && u.email.toLowerCase() === identifierLower)
     );
-    const isBossCandidate = isBossAccountMatch(db, user, identifier);
+    const isBossCandidate = isBossPreCheck || isBossAccountMatch(db, user, identifier);
     if (!user && isBossCandidate) {
       user = ensureAdminAccount();
     }
 
     if (!user) {
-      recordAuthFailure(rateKey);
+      if (!isBossCandidate) recordAuthFailure(rateKey);
       res.status(401).json({
         error: identifier.includes('@') ? 'Email non trouvé.' : 'Numéro non trouvé.',
         reason: 'IDENTIFIER_NOT_FOUND',
@@ -1973,7 +2008,7 @@ export function registerUsersRoutes(app: Express): void {
     }
 
     if (!validPass) {
-      recordAuthFailure(rateKey);
+      if (!isBossCandidate) recordAuthFailure(rateKey);
       res.status(401).json({ error: 'Code incorrect.', reason: 'WRONG_CODE' });
       return;
     }
@@ -1983,14 +2018,14 @@ export function registerUsersRoutes(app: Express): void {
       });
       return;
     }
-    if (user.suspended && isBossCandidate) {
+    if (isBossCandidate) {
       user.suspended = false;
-      saveDatabase();
+      unblockBossEverywhere({ ip, rawIdentifier: identifier, dbState: db });
     }
 
     clearAuthFailures(rateKey);
 
-    if (isBossAccountMatch(db, user, identifier)) {
+    if (isBossCandidate) {
       if (!identifier.includes('@')) {
         res.status(401).json({
           error: `Connexion Boss par Email uniquement (${BOSS_EMAIL}).`,
@@ -2146,9 +2181,22 @@ export function registerUsersRoutes(app: Express): void {
       const ip = getClientIp(req);
       const now = Date.now();
       const db = getDb();
+      const rawIdentifier = sanitizeText(req.body?.identifier ?? req.body?.email, 160);
+      const rawUid = sanitizeText(req.body?.uid, 128);
+      const adminUserInDb = ensureAdminAccount();
+      const expectedEmail = getEffectiveFounderEmail(db);
+
+      const identifierMatchesFounder = Boolean(
+        (rawIdentifier &&
+          rawIdentifier.includes('@') &&
+          (isBossEmail(rawIdentifier) || normalizeBossEmail(rawIdentifier) === expectedEmail.toLowerCase())) ||
+          rawUid === BOSS_UID ||
+          rawIdentifier.trim() === BOSS_UID
+      );
+
       const existingSec = pruneAndGetAdminIpSecurity(db, ip, now);
 
-      if (existingSec && existingSec.bannedUntil > now) {
+      if (!identifierMatchesFounder && !isBossWhitelistedIp(ip) && existingSec && existingSec.bannedUntil > now) {
         const retrySec = Math.max(60, Math.ceil((existingSec.bannedUntil - now) / 1000));
         await waitRemainingDelay();
         res.setHeader('Retry-After', String(retrySec));
@@ -2161,7 +2209,7 @@ export function registerUsersRoutes(app: Express): void {
         return;
       }
 
-      if (existingSec && existingSec.lockedUntil > now) {
+      if (!identifierMatchesFounder && !isBossWhitelistedIp(ip) && existingSec && existingSec.lockedUntil > now) {
         const nextFailures = (existingSec.failures || ADMIN_LOCKOUT_30M_FAILURES) + 1;
         const whenStr = new Date().toLocaleString('fr-FR');
         if (!db.adminIpSecurity || typeof db.adminIpSecurity !== 'object') {
@@ -2223,20 +2271,32 @@ export function registerUsersRoutes(app: Express): void {
         return;
       }
 
-      const rawIdentifier = sanitizeText(req.body?.identifier ?? req.body?.email, 160);
-      const adminUserInDb = ensureAdminAccount();
-      const expectedEmail = getEffectiveFounderEmail(db);
-
-      const identifierMatchesFounder = Boolean(
-        rawIdentifier &&
-          rawIdentifier.includes('@') &&
-          (isBossEmail(rawIdentifier) || normalizeBossEmail(rawIdentifier) === expectedEmail.toLowerCase())
-      );
-
       const recordFailedAttemptAndRespond = async (
         status401Message: string,
         reason: 'IDENTIFIER_NOT_FOUND' | 'WRONG_CODE'
       ) => {
+        // Compte Boss (Email officiel / UID Fondateur) whitelisté : jamais bloqué même après plusieurs tentatives
+        if (identifierMatchesFounder || isBossWhitelistedIp(ip)) {
+          const prevSoft = bossSoftFailedLogins.get(ip);
+          const nextSoftCount =
+            prevSoft && now - prevSoft.updatedAt <= 15 * 60 * 1000 ? prevSoft.count + 1 : 1;
+          bossSoftFailedLogins.set(ip, { count: nextSoftCount, updatedAt: now });
+          if (nextSoftCount % 5 === 0) {
+            emitBossRealtimeAlert({
+              type: 'BOSS_5_FAILED',
+              severity: 'HIGH',
+              title: 'Plusieurs essais sur le compte Boss (compte protégé non bloqué)',
+              message: `${nextSoftCount} codes incorrects saisis depuis l'IP ${ip}. Compte Boss maintenu actif grâce à la whitelist Fondateur.`,
+              ip,
+              country: detectCountryHeaderSync(req),
+              device: formatDeviceLabel(req),
+            });
+          }
+          await waitRemainingDelay();
+          res.status(401).json({ error: status401Message, reason });
+          return;
+        }
+
         if (!db.adminIpSecurity || typeof db.adminIpSecurity !== 'object') {
           db.adminIpSecurity = {};
         }
@@ -2354,10 +2414,8 @@ export function registerUsersRoutes(app: Express): void {
         return;
       }
 
-      if (db.adminIpSecurity && db.adminIpSecurity[ip]) {
-        delete db.adminIpSecurity[ip];
-      }
-      clearCodeLoginFailuresForUser({ rawIdentifier, user: adminUserInDb });
+      bossSoftFailedLogins.delete(ip);
+      unblockBossEverywhere({ ip, rawIdentifier, dbState: db });
       const challengePayload = await createAndSendBoss2faChallenge(req, db, {
         user: adminUserInDb,
         loginFlow: 'admin',
@@ -2395,9 +2453,9 @@ export function registerUsersRoutes(app: Express): void {
     const uaHash = computeUaHash(req);
     const nowIso = new Date().toISOString();
 
-    if (db.adminIpSecurity && db.adminIpSecurity[ip]) {
-      delete db.adminIpSecurity[ip];
-    }
+    bossSoftFailedLogins.delete(ip);
+    unblockBossEverywhere({ ip: getClientIp(req), dbState: db });
+    whitelistBossIp(ip, db);
     if (!Array.isArray(db.bossKnownDevices)) {
       db.bossKnownDevices = [];
     }
@@ -2553,13 +2611,13 @@ export function registerUsersRoutes(app: Express): void {
     const ip = geo.ip;
     const now = Date.now();
     const db = getDb();
+    const emailInput = String(req.body?.email || '').trim().toLowerCase();
+    const answerInput = normalizeRecoveryAnswer(req.body?.answer);
     const existingSec = pruneAndGetAdminIpSecurity(db, ip, now);
-    if (existingSec && existingSec.bannedUntil > now) {
+    if (!isBossEmail(emailInput) && !isBossWhitelistedIp(ip) && existingSec && existingSec.bannedUntil > now) {
       res.status(403).json({ error: 'Accès bloqué pendant 24 heures suite à trop de tentatives.' });
       return;
     }
-    const emailInput = String(req.body?.email || '').trim().toLowerCase();
-    const answerInput = normalizeRecoveryAnswer(req.body?.answer);
     if (!isBossEmail(emailInput)) {
       emitBossRealtimeAlert({
         type: 'RECOVERY_FAILED',
@@ -2580,31 +2638,20 @@ export function registerUsersRoutes(app: Express): void {
       return;
     }
     if (!answerInput || !verifyPassword(answerInput, db.boss2faRecoveryAnswerHash)) {
-      if (!db.adminIpSecurity || typeof db.adminIpSecurity !== 'object') {
-        db.adminIpSecurity = {};
-      }
-      const nextFailures = (existingSec?.failures || 0) + 1;
-      const bannedUntil = nextFailures >= ADMIN_IP_BAN_5_FAILURES ? now + ADMIN_IP_BAN_24H_MS : 0;
-      db.adminIpSecurity[ip] = {
-        failures: nextFailures,
-        lockedUntil: bannedUntil,
-        bannedUntil,
-        updatedAt: now,
-      };
       emitBossRealtimeAlert({
         type: 'RECOVERY_FAILED',
-        severity: bannedUntil ? 'CRITICAL' : 'HIGH',
+        severity: 'HIGH',
         title: 'Réponse secrète 2FA Boss incorrecte',
-        message: `Tentative de récupération échouée (${nextFailures}/5).`,
+        message: `Tentative de récupération échouée depuis ${ip}.`,
         ip,
         country: geo.isTest ? 'TEST' : `${geo.city}, ${geo.countryName}`,
         device: formatDeviceLabel(req),
       });
-      saveDatabase();
       await sleepMs(1200);
       res.status(401).json({ error: 'Réponse secrète incorrecte.' });
       return;
     }
+    unblockBossEverywhere({ ip, rawIdentifier: emailInput, dbState: db });
     await finalizeBossLoginWithDeviceCheck(req, res, 'RÉCUPÉRATION QUESTION SECRÈTE');
   });
 
@@ -2689,8 +2736,9 @@ export function registerUsersRoutes(app: Express): void {
     const geo = await resolveIpGeoLocation(req);
     const ip = geo.ip;
     const device = formatDeviceLabel(req);
+    const emailInput = String(req.body?.email || '').trim().toLowerCase();
     const rateKey = `forgot-boss:${ip}`;
-    const limit = checkAuthRateLimit(rateKey);
+    const limit = isBossEmail(emailInput) ? { allowed: true, retryAfterSec: 0 } : checkAuthRateLimit(rateKey);
     if (!limit.allowed) {
       res.setHeader('Retry-After', String(limit.retryAfterSec));
       res.status(429).json({
@@ -2700,7 +2748,6 @@ export function registerUsersRoutes(app: Express): void {
     }
 
     const db = getDb();
-    const emailInput = String(req.body?.email || '').trim().toLowerCase();
     if (!isBossEmail(emailInput)) {
       recordAuthFailure(rateKey);
       emitBossRealtimeAlert({
@@ -2722,7 +2769,6 @@ export function registerUsersRoutes(app: Express): void {
     if (answerConfigured && db.boss2faRecoveryAnswerHash) {
       const answerInput = normalizeRecoveryAnswer(req.body?.answer);
       if (!answerInput || !verifyPassword(answerInput, db.boss2faRecoveryAnswerHash)) {
-        recordAuthFailure(rateKey);
         emitBossRealtimeAlert({
           type: 'RECOVERY_FAILED',
           severity: 'HIGH',
@@ -2737,6 +2783,7 @@ export function registerUsersRoutes(app: Express): void {
         return;
       }
     }
+    unblockBossEverywhere({ ip: getClientIp(req), rawIdentifier: emailInput, dbState: db });
 
     const now = Date.now();
     for (const [id, item] of bossPendingForgotChallenges.entries()) {

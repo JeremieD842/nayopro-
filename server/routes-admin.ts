@@ -1,8 +1,9 @@
+// VERROU BOSS - NE JAMAIS MODIFIER SANS ORDRE DU BOSS - Voir ADMIN_LOCK.md - Ne jamais perdre fichiers, clients, vues, visites, panneaux, TV.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Express } from 'express';
-import { BOSS_EMAIL } from '../shared/boss.ts';
+import { BOSS_EMAIL, BOSS_UID } from '../shared/boss.ts';
 import { isExpertVerifiedStrict } from '../src/data/kinshasaData.ts';
 import {
   resolvePaymentNumbers,
@@ -22,6 +23,7 @@ import {
   BACKUPS_DIR,
   CLIENT_PREVIEW_TTL_MS,
   bossChannelDiagnostics,
+  bossWhitelistedIps,
   buildCountryRestrictionPayload,
   clientPreviewSandboxes,
   createPlatformBackup,
@@ -32,6 +34,7 @@ import {
   getEnvResendApiKey,
   getResendApiKeySource,
   getUserSessionVersion,
+  isBossWhitelistedIp,
   listPlatformBackups,
   maskSecretLast4,
   normalizeCodeLoginId,
@@ -49,6 +52,8 @@ import {
   sanitizeText,
   sendBossEmailDirect,
   signSessionToken,
+  unblockBossEverywhere,
+  whitelistBossIp,
 } from './serverContext.ts';
 import {
   CLIENT_PREVIEW_USER_ID,
@@ -77,29 +82,37 @@ import { normalizeKinshasaPhone } from '../src/lib/geo.ts';
 
 export function registerAdminRoutes(app: Express): void {
   app.get('/api/admin/boss-verify', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    const ip = getClientIp(req);
+    whitelistBossIp(ip);
     res.json({
       ok: true,
       isBoss: true,
+      uid: BOSS_UID,
       email: BOSS_EMAIL,
       scope: 'GLOBAL',
+      whitelisted: true,
       country: detectCountryHeaderSync(req),
-      ip: getClientIp(req),
+      ip,
       verifiedAt: new Date().toISOString(),
     });
   });
 
   app.get('/api/admin/planetary-security', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
     const now = Date.now();
+    const ip = getClientIp(req);
+    whitelistBossIp(ip);
     prunePlanetarySecurity(now);
     const blockedIps = Array.from(planetaryBlockedIps.entries())
-      .filter(([, rec]) => rec.blockedUntil > now)
-      .map(([ip, rec]) => ({ ip, ...rec }))
+      .filter(([entryIp, rec]) => rec.blockedUntil > now && !isBossWhitelistedIp(entryIp))
+      .map(([entryIp, rec]) => ({ ip: entryIp, ...rec }))
       .sort((a, b) => b.updatedAt - a.updatedAt);
     const recentAttacks = [...planetaryAttackEvents].reverse().slice(0, 100);
     const countriesSeen = Array.from(new Set(planetaryAttackEvents.map((e) => e.country)));
     res.json({
       ok: true,
       bossGlobalAccess: true,
+      bossWhitelisted: true,
+      whitelistedIpsCount: bossWhitelistedIps.size,
       bossCountry: detectCountryHeaderSync(req),
       globalShieldActive: planetaryShieldState.globalShieldUntil > now,
       globalShieldUntil: planetaryShieldState.globalShieldUntil > now ? planetaryShieldState.globalShieldUntil : null,
@@ -108,6 +121,21 @@ export function registerAdminRoutes(app: Express): void {
       countriesSeen,
       recentAttacks,
     });
+  });
+
+  app.post('/api/admin/planetary-security/unblock', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    const targetIp = sanitizeText(req.body?.ip, 80);
+    const db = getDb();
+    if (targetIp) {
+      planetaryBlockedIps.delete(targetIp);
+      if (db.adminIpSecurity && db.adminIpSecurity[targetIp]) {
+        delete db.adminIpSecurity[targetIp];
+      }
+      saveDatabase(db);
+    } else {
+      unblockBossEverywhere({ ip: getClientIp(req), dbState: db });
+    }
+    res.json({ ok: true, unblockedIp: targetIp || getClientIp(req) });
   });
 
   // =========================================================================

@@ -12,6 +12,7 @@ import {
   addAdminLog,
   decryptSecretCode,
   encryptSecretCode,
+  ensureAdminAccount,
   getDb,
   getEffectiveFounderEmail,
   getEffectiveFounderPhone,
@@ -907,6 +908,7 @@ export interface PlanetaryIpBan {
 
 export const planetaryAttackEvents: PlanetaryAttackEvent[] = [];
 export const planetaryBlockedIps = new Map<string, PlanetaryIpBan>();
+export const bossWhitelistedIps = new Set<string>();
 export const planetaryShieldState = {
   globalShieldUntil: 0,
   lastGlobalShieldAlertAt: 0,
@@ -916,6 +918,140 @@ export const PLANETARY_COORDINATED_WINDOW_MS = 2 * 60 * 1000;
 export const PLANETARY_BAN_30M_MS = 30 * 60 * 1000;
 export const PLANETARY_BAN_24H_MS = 24 * 60 * 60 * 1000;
 export const PLANETARY_GLOBAL_SHIELD_MS = 10 * 60 * 1000;
+
+export function isBossUserIdentity(
+  user?: { id?: string | null; email?: string | null; uid?: string | null } | null
+): boolean {
+  if (!user) return false;
+  if (user.uid === BOSS_UID || user.id === BOSS_UID) return true;
+  return isBossEmail(user.email);
+}
+
+export function isBossWhitelistedIp(ip: string): boolean {
+  const clean = normalizeIpAddress(ip);
+  if (!clean || clean === 'unknown') return false;
+  return bossWhitelistedIps.has(clean);
+}
+
+export function whitelistBossIp(rawIp: string, dbState?: DatabaseState): void {
+  const ip = normalizeIpAddress(rawIp);
+  if (!ip || ip === 'unknown') return;
+  bossWhitelistedIps.add(ip);
+  planetaryBlockedIps.delete(ip);
+  const state = dbState || getDb();
+  if (state.adminIpSecurity && state.adminIpSecurity[ip]) {
+    delete state.adminIpSecurity[ip];
+  }
+}
+
+export function unblockBossEverywhere(opts: {
+  ip?: string;
+  rawIdentifier?: string;
+  dbState?: DatabaseState;
+} = {}): void {
+  const state = opts.dbState || getDb();
+  const admin = ensureAdminAccount();
+  admin.suspended = false;
+  admin.role = 'ADMIN';
+
+  const ip = opts.ip ? normalizeIpAddress(opts.ip) : '';
+  if (ip && ip !== 'unknown') {
+    whitelistBossIp(ip, state);
+    for (const key of Array.from(authFailureBuckets.keys())) {
+      if (key.includes(`:${ip}:`) || key.endsWith(`:${ip}`) || key.includes(BOSS_EMAIL)) {
+        authFailureBuckets.delete(key);
+      }
+    }
+  } else {
+    for (const key of Array.from(authFailureBuckets.keys())) {
+      if (key.includes(BOSS_EMAIL) || key.startsWith('forgot-boss:')) {
+        authFailureBuckets.delete(key);
+      }
+    }
+  }
+
+  for (const knownIp of Array.from(bossWhitelistedIps)) {
+    planetaryBlockedIps.delete(knownIp);
+    if (state.adminIpSecurity && state.adminIpSecurity[knownIp]) {
+      delete state.adminIpSecurity[knownIp];
+    }
+  }
+
+  clearCodeLoginFailuresForUser({ rawIdentifier: opts.rawIdentifier || BOSS_EMAIL, user: admin });
+  clearCodeLoginFailuresForUser({ rawIdentifier: BOSS_UID, user: admin });
+  saveDatabase(state);
+}
+
+export function unblockBossOnStartup(dbState?: DatabaseState): void {
+  const state = dbState || getDb();
+  const admin = ensureAdminAccount();
+  admin.suspended = false;
+  admin.role = 'ADMIN';
+
+  if (Array.isArray(state.bossKnownDevices)) {
+    for (const dev of state.bossKnownDevices) {
+      if (dev?.ip) {
+        const clean = normalizeIpAddress(dev.ip);
+        if (clean && clean !== 'unknown') {
+          bossWhitelistedIps.add(clean);
+          planetaryBlockedIps.delete(clean);
+        }
+      }
+    }
+  }
+
+  // Réinitialise tout blocage temporaire sur le bouclier et les compteurs d'échecs Admin au démarrage
+  state.adminIpSecurity = {};
+  planetaryBlockedIps.clear();
+  authFailureBuckets.clear();
+  clearCodeLoginFailuresForUser({ rawIdentifier: BOSS_EMAIL, user: admin });
+  clearCodeLoginFailuresForUser({ rawIdentifier: BOSS_UID, user: admin });
+  saveDatabase(state);
+}
+
+function isBossAuthFlowRequest(req: Request): boolean {
+  const p = String(req.path || req.originalUrl || '');
+  if (
+    p === '/health' ||
+    p === '/api/health' ||
+    p.startsWith('/auth/admin-') ||
+    p.startsWith('/api/auth/admin-')
+  ) {
+    return true;
+  }
+  if (p === '/auth/login' || p === '/api/auth/login' || p === '/auth/code-login' || p === '/api/auth/code-login') {
+    const body = req.body as Record<string, unknown> | undefined;
+    if (body && typeof body === 'object') {
+      const candidateId = typeof body.identifier === 'string'
+        ? body.identifier
+        : typeof body.email === 'string'
+          ? body.email
+          : typeof body.matricule === 'string'
+            ? body.matricule
+            : '';
+      const candidateUid = typeof body.uid === 'string' ? body.uid.trim() : '';
+      if (candidateUid === BOSS_UID || isBossEmail(candidateId) || candidateId.trim() === BOSS_UID) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isStaleAdminTokenShape(token: string): boolean {
+  const parts = token.split('.');
+  if (parts.length !== 2 || !parts[0]) return false;
+  try {
+    const parsed = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8')) as Partial<TokenPayload>;
+    return Boolean(
+      parsed &&
+        typeof parsed.sub === 'string' &&
+        (parsed.role === 'ADMIN' || parsed.sub === 'usr-admin-owner' || parsed.sub === BOSS_UID)
+    );
+  } catch {
+    return false;
+  }
+}
 
 export function detectCountryHeaderSync(req: Request): string {
   const candidates = [
@@ -1960,8 +2096,14 @@ export function isRequestAuthenticatedBoss(req: Request): boolean {
   const payload = verifySessionToken(authHeader.slice(7).trim());
   if (!payload || payload.isClientPreview || payload.role !== 'ADMIN') return false;
   const db = getDb();
-  const user = db.users.find((u) => u.id === payload.sub && u.role === 'ADMIN' && !u.suspended);
-  return Boolean(user && isBossEmail(user.email));
+  const user = db.users.find((u) => u.id === payload.sub && u.role === 'ADMIN');
+  if (!user || !isBossUserIdentity(user)) return false;
+  if (user.suspended) {
+    user.suspended = false;
+    saveDatabase(db);
+  }
+  whitelistBossIp(getClientIp(req), db);
+  return true;
 }
 
 export function prunePlanetarySecurity(now = Date.now()): void {
@@ -1972,7 +2114,7 @@ export function prunePlanetarySecurity(now = Date.now()): void {
     planetaryAttackEvents.splice(0, planetaryAttackEvents.length - 400);
   }
   for (const [ip, rec] of planetaryBlockedIps.entries()) {
-    if (rec.blockedUntil <= now && now - rec.updatedAt > PLANETARY_BAN_24H_MS) {
+    if (isBossWhitelistedIp(ip) || (rec.blockedUntil <= now && now - rec.updatedAt > PLANETARY_BAN_24H_MS)) {
       planetaryBlockedIps.delete(ip);
     }
   }
@@ -1981,8 +2123,9 @@ export function prunePlanetarySecurity(now = Date.now()): void {
 export function recordPlanetaryAttack(req: Request, reason: string, severe = false): void {
   if (isRequestAuthenticatedBoss(req)) return;
   const now = Date.now();
-  prunePlanetarySecurity(now);
   const ip = getClientIp(req);
+  if (isBossWhitelistedIp(ip)) return;
+  prunePlanetarySecurity(now);
   const country = detectCountryHeaderSync(req);
   const reqPath = String(req.originalUrl || req.path || '').slice(0, 180);
 
@@ -2078,12 +2221,18 @@ export function planetarySecurityMiddleware(req: Request, res: Response, next: N
     return;
   }
   const now = Date.now();
-  prunePlanetarySecurity(now);
   const ip = getClientIp(req);
+  if (isBossWhitelistedIp(ip)) {
+    planetaryBlockedIps.delete(ip);
+    next();
+    return;
+  }
+  prunePlanetarySecurity(now);
   const country = detectCountryHeaderSync(req);
 
+  const isBossFlow = isBossAuthFlowRequest(req);
   const ban = planetaryBlockedIps.get(ip);
-  if (ban && ban.blockedUntil > now) {
+  if (ban && ban.blockedUntil > now && !isBossFlow) {
     const retrySec = Math.max(60, Math.ceil((ban.blockedUntil - now) / 1000));
     res.setHeader('Retry-After', String(retrySec));
     res.status(403).json({
@@ -2118,11 +2267,15 @@ export function planetarySecurityMiddleware(req: Request, res: Response, next: N
 }
 
 export function apiRateLimiter(req: Request, res: Response, next: NextFunction): void {
-  if (req.path.startsWith('/admin/media/upload')) {
+  if (req.path.startsWith('/admin/media/upload') || isRequestAuthenticatedBoss(req)) {
     next();
     return;
   }
   const ip = getClientIp(req);
+  if (isBossWhitelistedIp(ip) || isBossAuthFlowRequest(req)) {
+    next();
+    return;
+  }
   const now = Date.now();
   pruneRateBuckets(apiRequestBuckets, now);
   const bucket = apiRequestBuckets.get(ip);
@@ -2266,8 +2419,9 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
   }
   const payload = verifySessionToken(token);
   if (!payload) {
-    if (req.path.startsWith('/admin') || req.originalUrl.startsWith('/api/admin')) {
-      recordPlanetaryAttack(req, 'Jeton Admin falsifié ou invalide', true);
+    const staleAdminToken = isStaleAdminTokenShape(token);
+    if (!staleAdminToken && (req.path.startsWith('/admin') || req.originalUrl.startsWith('/api/admin'))) {
+      recordPlanetaryAttack(req, 'Jeton Admin falsifié ou invalide', false);
       emitBossRealtimeAlert({
         type: 'ADMIN_URL_ATTACK',
         severity: 'CRITICAL',
@@ -2303,12 +2457,18 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
     res.status(401).json({ error: 'Session invalide ou expirée. Veuillez vous reconnecter.' });
     return;
   }
+  const isBossCaller = user.role === 'ADMIN' && isBossUserIdentity(user);
   if (user.suspended) {
-    res.status(403).json({
-      error: 'Compte Bloqué - Tentative de fraude',
-      code: 'ACCOUNT_BLOCKED_FRAUD',
-    });
-    return;
+    if (isBossCaller) {
+      user.suspended = false;
+      saveDatabase(db);
+    } else {
+      res.status(403).json({
+        error: 'Compte Bloqué - Tentative de fraude',
+        code: 'ACCOUNT_BLOCKED_FRAUD',
+      });
+      return;
+    }
   }
   if ((payload.v ?? 1) !== getUserSessionVersion(user)) {
     if (payload.jti) adminSessionActivity.delete(payload.jti);
@@ -2344,13 +2504,16 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
       res.setHeader('Access-Control-Expose-Headers', 'X-Admin-Session-Token');
     }
   }
+  if (isBossCaller) {
+    whitelistBossIp(getClientIp(req), db);
+  }
   user.lastActiveAt = new Date().toISOString();
   user.warned55At = null;
   req.authUser = {
     id: user.id,
     role: user.role,
     email: user.email,
-    isBoss: user.role === 'ADMIN' && isBossEmail(user.email),
+    isBoss: isBossCaller,
     jti: payload.jti,
   };
   next();
@@ -2362,8 +2525,8 @@ export function requireRole(...roles: UserRole[]) {
     const wantsAdminOnly = roles.length === 1 && roles[0] === 'ADMIN';
 
     if (!req.authUser || !roles.includes(req.authUser.role)) {
-      if (wantsAdminOnly) {
-        recordPlanetaryAttack(req, `Tentative d'accès Admin par compte ${req.authUser?.role || 'GUEST'}`, true);
+      if (wantsAdminOnly && !isBossWhitelistedIp(ip)) {
+        recordPlanetaryAttack(req, `Tentative d'accès Admin par compte ${req.authUser?.role || 'GUEST'}`, false);
         recordPatronSecurityAlert({
           actorName: req.authUser?.email || req.authUser?.id || 'Visiteur non autorisé',
           actorRoleCode: req.authUser?.role || 'GUEST',
@@ -2400,10 +2563,12 @@ export function requireRole(...roles: UserRole[]) {
       }
       const db = getDb();
       const adminUser = db.users.find(
-        (u) => u.id === req.authUser!.id && u.role === 'ADMIN' && !u.suspended
+        (u) => u.id === req.authUser!.id && u.role === 'ADMIN'
       );
-      if (!adminUser || !isBossEmail(adminUser.email)) {
-        recordPlanetaryAttack(req, `Tentative d'usurpation Boss (${adminUser?.email || req.authUser.email || req.authUser.id})`, true);
+      if (!adminUser || !isBossUserIdentity(adminUser)) {
+        if (!isBossWhitelistedIp(ip)) {
+          recordPlanetaryAttack(req, `Tentative d'usurpation Boss (${adminUser?.email || req.authUser.email || req.authUser.id})`, true);
+        }
         recordPatronSecurityAlert({
           actorName: adminUser?.email || req.authUser.email || req.authUser.id,
           actorRoleCode: adminUser?.role || req.authUser.role,
@@ -2425,6 +2590,10 @@ export function requireRole(...roles: UserRole[]) {
           error: 'Accès strictement réservé au Boss NAYO PRO (dimbelejeremie50@gmail.com).',
         });
         return;
+      }
+      if (adminUser.suspended) {
+        adminUser.suspended = false;
+        saveDatabase(db);
       }
     }
     next();

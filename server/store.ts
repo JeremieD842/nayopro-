@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { BOSS_EMAIL, isBossEmail, isSamePhoneNumber } from '../shared/boss.ts';
+import { BOSS_EMAIL, BOSS_UID, isBossEmail, isSamePhoneNumber } from '../shared/boss.ts';
 import {
   BRAND_INFO,
   INITIAL_ADMIN_LOGS,
@@ -3064,10 +3064,16 @@ export function ensureAdminAccount(): StoredUser {
       blockedCleaned = true;
     }
   }
-  let admin = db.users.find((u) => u.role === 'ADMIN' && u.email.trim().toLowerCase() === effectiveEmail);
+  let admin = db.users.find(
+    (u) =>
+      u.id === BOSS_UID ||
+      (u.role === 'ADMIN' && u.email.trim().toLowerCase() === effectiveEmail) ||
+      isBossEmail(u.email)
+  );
   if (!admin) {
     admin = db.users.find((u) => u.role === 'ADMIN');
     if (admin) {
+      admin.role = 'ADMIN';
       admin.email = effectiveEmail;
       admin.phone = effectivePhone;
       admin.suspended = false;
@@ -3093,6 +3099,14 @@ export function ensureAdminAccount(): StoredUser {
     saveDatabase();
   } else {
     let dirty = blockedCleaned;
+    if (admin.role !== 'ADMIN') {
+      admin.role = 'ADMIN';
+      dirty = true;
+    }
+    if (admin.email.trim().toLowerCase() !== effectiveEmail) {
+      admin.email = effectiveEmail;
+      dirty = true;
+    }
     if (admin.suspended) {
       admin.suspended = false;
       dirty = true;
