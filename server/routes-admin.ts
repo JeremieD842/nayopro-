@@ -1,0 +1,1177 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Express } from 'express';
+import { BOSS_EMAIL } from '../shared/boss.ts';
+import { isExpertVerifiedStrict } from '../src/data/kinshasaData.ts';
+import {
+  resolvePaymentNumbers,
+  resolveSubscriptionConfig,
+  sanitizeCategoryPricing,
+} from '../src/lib/currencyMath.ts';
+import type {
+  AccountCategory,
+  CountryRestrictionStatus,
+  SubscriptionStatus,
+  UserRole,
+} from '../src/types.ts';
+import {
+  type AuthenticatedRequest,
+  ADMIN_IP_BAN_5_FAILURES,
+  BACKUP_RETENTION_MAX,
+  BACKUPS_DIR,
+  CLIENT_PREVIEW_TTL_MS,
+  bossChannelDiagnostics,
+  buildCountryRestrictionPayload,
+  clientPreviewSandboxes,
+  createPlatformBackup,
+  detectCountryHeaderSync,
+  getAdminNotificationChannelsConfig,
+  getBossDeliveryChannelsConfigured,
+  getClientIp,
+  getEnvResendApiKey,
+  getResendApiKeySource,
+  getUserSessionVersion,
+  listPlatformBackups,
+  maskSecretLast4,
+  normalizeCodeLoginId,
+  normalizeRecoveryAnswer,
+  planetaryAttackEvents,
+  planetaryBlockedIps,
+  planetaryShieldState,
+  PLANETARY_BAN_24H_MS,
+  pruneExpiredPreviewSandboxes,
+  prunePlanetarySecurity,
+  requireAuth,
+  requireRole,
+  resolveIpGeoLocation,
+  resolveSafeBackupPath,
+  sanitizeText,
+  sendBossEmailDirect,
+  signSessionToken,
+} from './serverContext.ts';
+import {
+  CLIENT_PREVIEW_USER_ID,
+  addAdminLog,
+  computeAdminDailySeries,
+  computePlatformStats,
+  computeSecurityAlerts,
+  createIsolatedPreviewState,
+  encryptSecretCode,
+  generateNextMatricule,
+  getDb,
+  getEffectiveFounderEmail,
+  getEffectiveFounderPhone,
+  getMachineryExpiryAlerts,
+  getPartnerExpiryAlerts,
+  hashPassword,
+  normalizeCountryRestrictions,
+  resolveBillboardAds,
+  restoreDatabaseFromBackup,
+  sanitizeUser,
+  sanitizeUserForAdmin,
+  saveDatabase,
+  type DatabaseState,
+} from './store.ts';
+import { normalizeKinshasaPhone } from '../src/lib/geo.ts';
+
+export function registerAdminRoutes(app: Express): void {
+  app.get('/api/admin/boss-verify', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    res.json({
+      ok: true,
+      isBoss: true,
+      email: BOSS_EMAIL,
+      scope: 'GLOBAL',
+      country: detectCountryHeaderSync(req),
+      ip: getClientIp(req),
+      verifiedAt: new Date().toISOString(),
+    });
+  });
+
+  app.get('/api/admin/planetary-security', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    const now = Date.now();
+    prunePlanetarySecurity(now);
+    const blockedIps = Array.from(planetaryBlockedIps.entries())
+      .filter(([, rec]) => rec.blockedUntil > now)
+      .map(([ip, rec]) => ({ ip, ...rec }))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    const recentAttacks = [...planetaryAttackEvents].reverse().slice(0, 100);
+    const countriesSeen = Array.from(new Set(planetaryAttackEvents.map((e) => e.country)));
+    res.json({
+      ok: true,
+      bossGlobalAccess: true,
+      bossCountry: detectCountryHeaderSync(req),
+      globalShieldActive: planetaryShieldState.globalShieldUntil > now,
+      globalShieldUntil: planetaryShieldState.globalShieldUntil > now ? planetaryShieldState.globalShieldUntil : null,
+      blockedIpsCount: blockedIps.length,
+      blockedIps,
+      countriesSeen,
+      recentAttacks,
+    });
+  });
+
+  // =========================================================================
+  // SAUVEGARDES AUTOMATIQUES (DOSSIER SÉPARÉ, 30 DERNIERS JOURS) — BOSS ONLY
+  // =========================================================================
+  app.get('/api/admin/backups/list', requireAuth, requireRole('ADMIN'), (_req, res) => {
+    try {
+      const backups = listPlatformBackups();
+      res.json({
+        ok: true,
+        backupDirName: path.basename(BACKUPS_DIR),
+        scheduleLabel: 'Chaque jour à 03:00 (heure de Kinshasa)',
+        retentionMax: BACKUP_RETENTION_MAX,
+        backups,
+      });
+    } catch (err) {
+      console.error('backups/list error:', err);
+      res.status(500).json({ error: 'Impossible de lire les sauvegardes.' });
+    }
+  });
+
+  app.post('/api/admin/backups/create', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    try {
+      const created = createPlatformBackup('MANUAL_BOSS');
+      addAdminLog(
+        'Sauvegarde manuelle créée',
+        `${created.filename} (${Math.round(created.sizeBytes / 1024)} Ko)`,
+        'Boss NAYO PRO',
+        getClientIp(req)
+      );
+      saveDatabase();
+      res.json({ ok: true, ...created });
+    } catch (err) {
+      console.error('backups/create error:', err);
+      res.status(500).json({ error: 'Impossible de créer la sauvegarde.' });
+    }
+  });
+
+  app.get('/api/admin/backups/:filename/download', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    const filename = String(req.params.filename || '');
+    const safePath = resolveSafeBackupPath(filename);
+    if (!safePath) {
+      res.status(404).json({ error: 'Sauvegarde introuvable.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${path.basename(safePath)}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(safePath);
+  });
+
+  app.post('/api/admin/backups/:filename/restore', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    const filename = String(req.params.filename || '');
+    const safePath = resolveSafeBackupPath(filename);
+    if (!safePath) {
+      res.status(404).json({ error: 'Sauvegarde introuvable.' });
+      return;
+    }
+    try {
+      const raw = fs.readFileSync(safePath, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<DatabaseState> & { _backupMeta?: unknown };
+      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.users)) {
+        res.status(400).json({ error: 'Fichier de sauvegarde invalide.' });
+        return;
+      }
+      const preRestore = createPlatformBackup('PRE_RESTORE');
+      delete parsed._backupMeta;
+      restoreDatabaseFromBackup(parsed);
+      addAdminLog(
+        'Restauration de sauvegarde effectuée',
+        `Restauré depuis ${path.basename(safePath)} (sécurité préalable : ${preRestore.filename})`,
+        'Boss NAYO PRO',
+        getClientIp(req)
+      );
+      saveDatabase();
+      res.json({
+        ok: true,
+        restoredFrom: path.basename(safePath),
+        preRestoreBackup: preRestore.filename,
+      });
+    } catch (err) {
+      console.error('backups/restore error:', err);
+      res.status(500).json({ error: 'Erreur lors de la restauration de la sauvegarde.' });
+    }
+  });
+
+  // =========================================================================
+  // ALERTES TEMPS RÉEL BOSS + BLOCAGE IP 1 CLIC + QUESTION SECRÈTE 2FA
+  // =========================================================================
+  app.get('/api/admin/boss-alerts', requireAuth, requireRole('ADMIN'), (_req, res) => {
+    const db = getDb();
+    const now = Date.now();
+    prunePlanetarySecurity(now);
+    const blockedIps = Array.from(planetaryBlockedIps.entries())
+      .filter(([, rec]) => rec.blockedUntil > now)
+      .map(([ip, rec]) => ({
+        ip,
+        country: rec.country,
+        blockedUntil: rec.blockedUntil,
+        strikes: rec.strikes,
+        lastReason: rec.lastReason,
+      }))
+      .sort((a, b) => b.blockedUntil - a.blockedUntil);
+
+    const blockedSet = new Set(blockedIps.map((b) => b.ip));
+    const alerts = (db.bossRealtimeAlerts || []).map((a) => ({
+      ...a,
+      blocked: Boolean(
+        a.blocked ||
+          blockedSet.has(a.ip) ||
+          (db.adminIpSecurity?.[a.ip]?.bannedUntil && db.adminIpSecurity[a.ip].bannedUntil > now)
+      ),
+    }));
+
+    const emailInfo = getResendApiKeySource(db);
+    const emailMask = maskSecretLast4(emailInfo.key);
+    const dbHasKey = Boolean(db?.bossSettings?.resendApiKey || db?.bossSettings?.resendApiKeyEnc);
+    const envHasKey = Boolean(getEnvResendApiKey());
+
+    res.json({
+      ok: true,
+      recoveryQuestion: db.boss2faRecoveryQuestion || 'Quel est le nom de votre plateforme mondiale ?',
+      recoveryAnswerConfigured: Boolean(db.boss2faRecoveryAnswerHash),
+      channels: getBossDeliveryChannelsConfigured(),
+      bossEmailSettings: {
+        source: emailInfo.source,
+        sourceLabel: emailInfo.sourceLabel,
+        hasKey: Boolean(emailInfo.key),
+        maskedKey: emailMask.masked,
+        fromEmail: emailInfo.fromEmail,
+        dbConfigured: dbHasKey,
+        envConfigured: envHasKey,
+        updatedAt: db.bossSettings?.updatedAt || null,
+        updatedBy: db.bossSettings?.updatedBy || null,
+      },
+      alerts,
+      blockedIps,
+    });
+  });
+
+  app.post('/api/admin/boss-alerts/test-channels', requireAuth, requireRole('ADMIN'), async (req, res) => {
+    const db = getDb();
+    const bossEmail = getEffectiveFounderEmail(db);
+    const geo = await resolveIpGeoLocation(req);
+    const when = new Date().toLocaleString('fr-FR', { timeZone: 'Africa/Kinshasa' });
+    const testHtml = `<div style="font-family:sans-serif;padding:20px;background:#04112B;color:#fff;border-radius:12px;">
+      <h2 style="color:#00C2A8;margin-top:0;">TEST DIAGNOSTIC EMAIL BOSS — NAYO PRO</h2>
+      <p>Ce message confirme que l'envoi Email Resend fonctionne bien depuis ce serveur.</p>
+      <p style="font-size:13px;color:#cbd5e1;"><strong>Date :</strong> ${when} (Kinshasa)<br/><strong>Origine :</strong> ${geo.displayLabel}</p>
+    </div>`;
+
+    const emailStatus = await sendBossEmailDirect(bossEmail, '[TEST DIAGNOSTIC] NAYO PRO — Canal Email OK', testHtml);
+
+    const channels = getBossDeliveryChannelsConfigured();
+    res.json({
+      ok: true,
+      results: {
+        email: { status: emailStatus, reason: channels.details.email.reason },
+      },
+      channels,
+    });
+  });
+
+  app.post('/api/admin/boss-alerts/block-ip', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    const bossIp = getClientIp(req);
+    const targetIp = sanitizeText(req.body?.ip, 80);
+    const alertId = typeof req.body?.alertId === 'string' ? req.body.alertId : '';
+    if (!targetIp || targetIp === 'inconnue' || targetIp === 'GLOBAL') {
+      res.status(400).json({ error: 'Adresse IP invalide.' });
+      return;
+    }
+    if (targetIp === bossIp) {
+      res.status(400).json({ error: 'Protection active : impossible de bloquer votre propre adresse IP actuelle.' });
+      return;
+    }
+    const now = Date.now();
+    const blockedUntil = now + PLANETARY_BAN_24H_MS;
+    const db = getDb();
+    const matchedAlert = alertId ? (db.bossRealtimeAlerts || []).find((a) => a.id === alertId) : undefined;
+    const country = matchedAlert?.country || 'GLOBAL';
+
+    planetaryBlockedIps.set(targetIp, {
+      blockedUntil,
+      strikes: 10,
+      country,
+      lastReason: 'Bloqué manuellement par le Boss en 1 clic',
+      updatedAt: now,
+    });
+    if (!db.adminIpSecurity || typeof db.adminIpSecurity !== 'object') {
+      db.adminIpSecurity = {};
+    }
+    db.adminIpSecurity[targetIp] = {
+      failures: ADMIN_IP_BAN_5_FAILURES,
+      lockedUntil: blockedUntil,
+      bannedUntil: blockedUntil,
+      updatedAt: now,
+    };
+    if (Array.isArray(db.bossRealtimeAlerts)) {
+      for (const a of db.bossRealtimeAlerts) {
+        if (a.ip === targetIp || (alertId && a.id === alertId)) {
+          a.blocked = true;
+        }
+      }
+    }
+    addAdminLog('Blocage IP manuel Boss (1 clic)', `IP ${targetIp} (${country}) bloquée 24h`, 'Boss NAYO PRO', bossIp);
+    saveDatabase();
+    res.json({ ok: true, ip: targetIp, blockedUntil });
+  });
+
+  app.put('/api/admin/2fa-recovery', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    const question = sanitizeText(req.body?.question, 200);
+    const answerRaw = normalizeRecoveryAnswer(req.body?.answer);
+    if (question.length < 8) {
+      res.status(400).json({ error: 'La question secrète doit contenir au moins 8 caractères.' });
+      return;
+    }
+    if (answerRaw.length < 3) {
+      res.status(400).json({ error: 'La réponse secrète doit contenir au moins 3 caractères.' });
+      return;
+    }
+    const db = getDb();
+    db.boss2faRecoveryQuestion = question;
+    db.boss2faRecoveryAnswerHash = hashPassword(answerRaw);
+    addAdminLog('Question secrète de récupération 2FA mise à jour', 'Boss NAYO PRO', 'Boss NAYO PRO', getClientIp(req));
+    saveDatabase();
+    res.json({ ok: true, question });
+  });
+
+  // =========================================================================
+  // RÉGLAGES EMAIL BOSS (BASE DE DONNÉES EN PRIORITÉ 1, ENV EN PRIORITÉ 2)
+  // =========================================================================
+  app.get('/api/admin/boss-email-settings', requireAuth, requireRole('ADMIN'), (_req, res) => {
+    const db = getDb();
+    const info = getResendApiKeySource(db);
+    const mask = maskSecretLast4(info.key);
+    const dbHasKey = Boolean(db?.bossSettings?.resendApiKey || db?.bossSettings?.resendApiKeyEnc);
+    const envHasKey = Boolean(getEnvResendApiKey());
+
+    res.json({
+      ok: true,
+      source: info.source,
+      sourceLabel: info.sourceLabel,
+      hasKey: Boolean(info.key),
+      maskedKey: mask.masked,
+      keyLength: mask.length,
+      fromEmail: info.fromEmail,
+      dbConfigured: dbHasKey,
+      envConfigured: envHasKey,
+      updatedAt: db.bossSettings?.updatedAt || null,
+      updatedBy: db.bossSettings?.updatedBy || null,
+    });
+  });
+
+  app.put('/api/admin/boss-email-settings', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    const db = getDb();
+    const rawKey = typeof req.body?.resendApiKey === 'string' ? req.body.resendApiKey.trim() : '';
+    const rawFrom = typeof req.body?.resendFromEmail === 'string' ? req.body.resendFromEmail.trim() : '';
+
+    if (!db.bossSettings) {
+      db.bossSettings = {};
+    }
+
+    if (rawKey && !rawKey.startsWith('****')) {
+      if (rawKey.length < 10) {
+        res.status(400).json({ error: 'Clé API Resend invalide (doit faire au moins 10 caractères).' });
+        return;
+      }
+      db.bossSettings.resendApiKey = rawKey;
+      db.bossSettings.resendApiKeyEnc = encryptSecretCode(rawKey);
+    }
+
+    if (rawFrom) {
+      if (!rawFrom.includes('@')) {
+        res.status(400).json({ error: 'Adresse Email expéditeur invalide.' });
+        return;
+      }
+      db.bossSettings.resendFromEmail = rawFrom;
+    }
+
+    db.bossSettings.updatedAt = new Date().toISOString();
+    db.bossSettings.updatedBy = req.authUser?.id ? 'boss' : 'admin';
+    saveDatabase(db);
+
+    addAdminLog(
+      'Réglages Email Boss mis à jour en base de données',
+      `Expéditeur: ${db.bossSettings.resendFromEmail || 'contact@nayopro.pro'}`,
+      'Configuration Boss',
+      getClientIp(req)
+    );
+
+    const info = getResendApiKeySource(db);
+    const mask = maskSecretLast4(info.key);
+    res.json({
+      ok: true,
+      message: 'Réglages Email Boss enregistrés dans la base de données avec succès !',
+      source: info.source,
+      sourceLabel: info.sourceLabel,
+      hasKey: Boolean(info.key),
+      maskedKey: mask.masked,
+      fromEmail: info.fromEmail,
+      updatedAt: db.bossSettings.updatedAt,
+    });
+  });
+
+  app.post('/api/admin/boss-email-settings/test', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res) => {
+    const db = getDb();
+    const bossEmail = getEffectiveFounderEmail(db);
+    const info = getResendApiKeySource(db);
+    if (!info.key) {
+      res.status(400).json({
+        error: 'Aucune clé API Resend n’est configurée (ni en base de données, ni en variable d’environnement).',
+      });
+      return;
+    }
+
+    const geo = await resolveIpGeoLocation(req);
+    const when = new Date().toLocaleString('fr-FR', { timeZone: 'Africa/Kinshasa' });
+    const testHtml = `<div style="font-family:sans-serif;padding:22px;background:#04112B;color:#fff;border-radius:12px;">
+      <h2 style="color:#00C2A8;margin-top:0;">TEST EMAIL BOSS NAYO PRO — RÉGLAGES EN BASE</h2>
+      <p>Félicitations Boss ! L'envoi d'emails via Resend fonctionne parfaitement.</p>
+      <div style="background:#0A1D42;padding:12px 16px;border-radius:10px;font-size:13px;color:#cbd5e1;margin-bottom:12px;">
+        <p style="margin:0 0 4px 0;"><strong>Source de la clé :</strong> ${info.sourceLabel} (${maskSecretLast4(info.key).masked})</p>
+        <p style="margin:0 0 4px 0;"><strong>Expéditeur :</strong> ${info.fromEmail}</p>
+        <p style="margin:0 0 4px 0;"><strong>Destinataire :</strong> ${bossEmail}</p>
+        <p style="margin:0 0 4px 0;"><strong>Date Kinshasa :</strong> ${when}</p>
+        <p style="margin:0;"><strong>Origine :</strong> ${geo.displayLabel}</p>
+      </div>
+      <p style="font-size:12px;color:#94a3b8;margin:0;">NAYO PRO — Plateforme Mondiale des Experts du Congo & de la Diaspora</p>
+    </div>`;
+
+    const status = await sendBossEmailDirect(bossEmail, '[TEST CONFIRMATION] NAYO PRO — Réglages Email opérationnels', testHtml);
+    if (status === 'sent') {
+      res.json({
+        ok: true,
+        message: `Email test envoyé avec succès à ${bossEmail} !`,
+        details: {
+          to: bossEmail,
+          from: info.fromEmail,
+          source: info.sourceLabel,
+        },
+      });
+    } else {
+      res.status(502).json({
+        error: bossChannelDiagnostics.email.lastReason || 'Échec de l’envoi de l’email test via Resend.',
+      });
+    }
+  });
+
+  app.get('/api/admin/country-restrictions', requireAuth, requireRole('ADMIN'), (_req, res) => {
+    const db = getDb();
+    res.json({
+      ok: true,
+      ...buildCountryRestrictionPayload(db.countryRestrictions),
+    });
+  });
+
+  app.put('/api/admin/country-restrictions', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    const db = getDb();
+    const ip = getClientIp(req);
+    const body = (req.body || {}) as {
+      countryCode?: unknown;
+      status?: unknown;
+      countryStatuses?: unknown;
+    };
+
+    const nextMap: Record<string, CountryRestrictionStatus> = normalizeCountryRestrictions(
+      db.countryRestrictions
+    );
+
+    if (body.countryStatuses && typeof body.countryStatuses === 'object' && !Array.isArray(body.countryStatuses)) {
+      const incoming = normalizeCountryRestrictions(body.countryStatuses as Record<string, unknown>);
+      db.countryRestrictions = incoming;
+    } else if (typeof body.countryCode === 'string' && typeof body.status === 'string') {
+      const code = body.countryCode.trim().toUpperCase();
+      const status = body.status.trim().toUpperCase();
+      if (!/^[A-Z]{2,3}$/.test(code)) {
+        res.status(400).json({ error: 'Code pays invalide.' });
+        return;
+      }
+      if (status !== 'AUTHORIZED' && status !== 'VIEW_ONLY' && status !== 'BLOCKED_TOTAL') {
+        res.status(400).json({ error: 'Statut invalide (AUTHORIZED | VIEW_ONLY | BLOCKED_TOTAL).' });
+        return;
+      }
+      if (status === 'AUTHORIZED') {
+        delete nextMap[code];
+      } else {
+        nextMap[code] = status;
+      }
+      db.countryRestrictions = nextMap;
+    } else {
+      res.status(400).json({ error: 'Paramètres invalides.' });
+      return;
+    }
+
+    const adminRecord = db.users.find((u) => u.id === req.authUser?.id);
+    addAdminLog(
+      'COUNTRY_RESTRICTIONS_UPDATED',
+      typeof body.countryCode === 'string'
+        ? `${body.countryCode.trim().toUpperCase()} -> ${String(body.status).trim().toUpperCase()}`
+        : `${Object.keys(db.countryRestrictions || {}).length} pays restreint(s)`,
+      adminRecord?.email || BOSS_EMAIL,
+      ip
+    );
+    saveDatabase();
+
+    res.json({
+      ok: true,
+      updatedBy: BOSS_EMAIL,
+      ip,
+      ...buildCountryRestrictionPayload(db.countryRestrictions),
+    });
+  });
+
+  app.get('/api/admin/overview', requireAuth, requireRole('ADMIN'), (_req, res) => {
+    try {
+      const db = getDb();
+      const stats = computePlatformStats();
+      const securityAlerts = computeSecurityAlerts();
+      const safeConversations = Array.isArray(db.conversations)
+        ? [...db.conversations].sort((a, b) => (Date.parse(b?.lastMessageAt || '') || 0) - (Date.parse(a?.lastMessageAt || '') || 0))
+        : [];
+      res.json({
+        stats,
+        dailySeries: computeAdminDailySeries(7),
+        securityAlerts,
+        providers: Array.isArray(db.providers) ? db.providers : [],
+        materials: Array.isArray(db.materials) ? db.materials : [],
+        materialOrders: db.materialOrders || [],
+        machineryFleet: db.machineryFleet || [],
+        machineryRentals: db.machineryRentals || [],
+        marketingPosters: db.marketingPosters || [],
+        partnerExpiryAlerts: getPartnerExpiryAlerts(db),
+        machineryExpiryAlerts: getMachineryExpiryAlerts(db),
+        payments: Array.isArray(db.payments) ? db.payments : [],
+        quotes: Array.isArray(db.quotes) ? db.quotes : [],
+        jobs: Array.isArray(db.jobs) ? db.jobs : [],
+        applications: Array.isArray(db.applications) ? db.applications : [],
+        departments: Array.isArray(db.departments) ? db.departments : [],
+        reports: Array.isArray(db.reports) ? db.reports : [],
+        reviews: Array.isArray(db.reviews) ? db.reviews : [],
+        users: (Array.isArray(db.users) ? db.users : []).map(sanitizeUserForAdmin),
+        logs: Array.isArray(db.adminLogs) ? db.adminLogs : [],
+        billboardAds: resolveBillboardAds(db, false),
+        deletedBillboardAdIds: Array.isArray(db.deletedBillboardAdIds) ? db.deletedBillboardAdIds : [],
+        partners: db.partners || [],
+        problemRequests: db.problemRequests || [],
+        contactMessages: db.contactMessages || [],
+        adminNotifications: db.adminNotifications || [],
+        notificationChannels: getAdminNotificationChannelsConfig(db),
+        registrationDrafts: db.registrationDrafts || [],
+        blockedPhones: db.blockedPhones || [],
+        blockedAttempts: db.blockedAttempts || [],
+        paymentNumbers: resolvePaymentNumbers(db.subscriptionConfig),
+        adminPhone: getEffectiveFounderPhone(db),
+        conversations: safeConversations,
+        invoices: db.invoices || [],
+        espacePosts: db.espacePosts || [],
+        waitingDemands: db.waitingDemands || [],
+        urgentBroadcasts: db.urgentBroadcasts || [],
+        traceabilityJournal: db.traceabilityJournal || [],
+        callLogs: db.callLogs || [],
+        sosAlerts: db.sosAlerts || [],
+        cvLogs: db.cvLogs || [],
+        assistantMetrics: db.assistantMetrics,
+        subscriptionConfig: resolveSubscriptionConfig(db.subscriptionConfig),
+        siteSettings: db.siteSettings,
+        exchangeRates: db.exchangeRates,
+        visitorStats: db.visitorStats || { total: 0, dailyLog: {} },
+        broadcasts: db.broadcasts || [],
+      });
+    } catch (err) {
+      console.error('/api/admin/overview error:', err);
+      res.status(500).json({ error: 'Erreur lors du chargement des données Administrateur.' });
+    }
+  });
+
+  app.post('/api/admin/enter-client-mode', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    if (req.authUser?.isClientPreview) {
+      res.status(403).json({ error: 'Déjà en mode Aperçu Client.' });
+      return;
+    }
+    const db = getDb();
+    const adminUser = db.users.find((u) => u.id === req.authUser!.id && u.role === 'ADMIN' && !u.suspended);
+    if (!adminUser) {
+      res.status(403).json({ error: 'Accès réservé uniquement au Fondateur NAYOpro.' });
+      return;
+    }
+    const now = Date.now();
+    pruneExpiredPreviewSandboxes(now);
+    const jti = `prev-${crypto.randomBytes(12).toString('hex')}`;
+    const adminSessionVersion = getUserSessionVersion(adminUser);
+    const previewState = createIsolatedPreviewState();
+    const clientUser = previewState.users.find((u) => u.id === CLIENT_PREVIEW_USER_ID);
+    if (!clientUser) {
+      res.status(500).json({ error: 'Impossible d’initialiser la session Aperçu Client.' });
+      return;
+    }
+    clientPreviewSandboxes.set(jti, {
+      jti,
+      adminUserId: adminUser.id,
+      adminSessionVersion,
+      state: previewState,
+      createdAt: now,
+      expiresAt: now + CLIENT_PREVIEW_TTL_MS,
+    });
+    const clientToken = signSessionToken(CLIENT_PREVIEW_USER_ID, 'CLIENT', adminSessionVersion, {
+      isClientPreview: true,
+      ttlMs: CLIENT_PREVIEW_TTL_MS,
+      jti,
+    });
+    res.json({
+      ok: true,
+      clientToken,
+      clientUser: sanitizeUser(clientUser),
+      expiresInSec: Math.floor(CLIENT_PREVIEW_TTL_MS / 1000),
+    });
+  });
+
+  app.post('/api/admin/broadcasts', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    const message = sanitizeText(req.body?.message, 1500);
+    if (!message) {
+      res.status(400).json({ error: 'Écrivez un message de diffusion.' });
+      return;
+    }
+    if (!Array.isArray(db.broadcasts)) db.broadcasts = [];
+    const broadcast = {
+      id: `bc_${Date.now()}`,
+      message,
+      sender: sanitizeText(req.body?.sender, 120) || 'Adem NAYOpro (Fondateur)',
+      createdAt: new Date().toISOString(),
+    };
+    db.broadcasts.unshift(broadcast);
+    db.broadcasts = db.broadcasts.slice(0, 100);
+    addAdminLog('Message Diffusion Globale', message.slice(0, 80));
+    saveDatabase();
+    res.status(201).json({ broadcast, broadcasts: db.broadcasts, logs: db.adminLogs });
+  });
+
+  app.post('/api/admin/sync-firestore-members', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    const remoteUsers = Array.isArray(req.body?.users) ? req.body.users : [];
+    const remoteProviders = Array.isArray(req.body?.providers) ? req.body.providers : [];
+    let addedUsers = 0;
+    let addedProviders = 0;
+
+    for (const ru of remoteUsers) {
+      if (!ru || typeof ru !== 'object') continue;
+      const r = ru as Record<string, unknown>;
+      const id = sanitizeText(r.id, 128);
+      const name = sanitizeText(r.name, 160);
+      const phone = sanitizeText(r.phone, 40);
+      const email = sanitizeText(r.email, 160);
+      if (!id || !name || id === 'usr-client-demo' || email.toLowerCase() === 'client@test.com' || /client\s*d[eé]mo/i.test(name)) {
+        continue;
+      }
+      const normPhone = normalizeKinshasaPhone(phone);
+      const normEmail = email.trim().toLowerCase();
+      const rawRemoteCode = sanitizeText(r.adminVisibleCode, 16).replace(/\s+/g, '');
+      const validRemoteCode = /^\d{4}$/.test(rawRemoteCode) ? rawRemoteCode : '';
+      const cleanMatricule = sanitizeText(r.matricule, 60).replace(/\s+/g, '').toUpperCase() || undefined;
+      const existingUser = db.users.find(
+        (u) =>
+          u.id === id ||
+          (cleanMatricule && u.matricule && normalizeCodeLoginId(u.matricule) === normalizeCodeLoginId(cleanMatricule)) ||
+          (normPhone.length >= 8 && normalizeKinshasaPhone(u.phone) === normPhone) ||
+          (normEmail.length >= 4 && (u.email || '').trim().toLowerCase() === normEmail)
+      );
+      if (!existingUser) {
+        const rawRole = sanitizeText(r.role, 20);
+        const role: UserRole = rawRole === 'ENTREPRISE' || rawRole === 'PRESTATAIRE' ? rawRole : 'CLIENT';
+        db.users.unshift({
+          id,
+          role,
+          name,
+          email: email || '',
+          phone,
+          whatsappVerified: Boolean(r.whatsappVerified ?? true),
+          hasSecretCode: Boolean(validRemoteCode),
+          matricule: cleanMatricule,
+          province: sanitizeText(r.province, 80) || 'Kinshasa',
+          commune: sanitizeText(r.commune, 80) || 'Gombe',
+          quartier: sanitizeText(r.quartier, 100) || undefined,
+          avenue: sanitizeText(r.avenue, 120) || undefined,
+          parcelNumber: sanitizeText(r.parcelNumber, 40) || undefined,
+          cvSummary: sanitizeText(r.cvSummary, 300) || undefined,
+          suspended: Boolean(r.suspended),
+          createdAt: sanitizeText(r.createdAt, 64) || new Date().toISOString(),
+          passwordHash: hashPassword(validRemoteCode || crypto.randomBytes(24).toString('hex')),
+          ...(validRemoteCode
+            ? {
+                secretCodeHash: hashPassword(validRemoteCode),
+                secretCodeEnc: encryptSecretCode(validRemoteCode),
+              }
+            : {}),
+        });
+        addedUsers += 1;
+      } else if (existingUser.role !== 'ADMIN') {
+        if (cleanMatricule && !existingUser.matricule) {
+          existingUser.matricule = cleanMatricule;
+          addedUsers += 1;
+        }
+        if (validRemoteCode && (!existingUser.secretCodeEnc || !existingUser.secretCodeHash)) {
+          existingUser.secretCodeHash = hashPassword(validRemoteCode);
+          existingUser.secretCodeEnc = encryptSecretCode(validRemoteCode);
+          existingUser.hasSecretCode = true;
+          addedUsers += 1;
+        }
+      }
+    }
+
+    for (const rp of remoteProviders) {
+      if (!rp || typeof rp !== 'object') continue;
+      const p = rp as Record<string, unknown>;
+      const id = sanitizeText(p.id, 128);
+      const name = sanitizeText(p.name, 160);
+      if (!id || !name) continue;
+      const exists = db.providers.some((existing) => existing.id === id);
+      if (!exists) {
+        const accountCategoryRaw = sanitizeText(p.accountCategory, 20);
+        const accountCategory: AccountCategory =
+          accountCategoryRaw === 'VENDEUR' || accountCategoryRaw === 'FOURNISSEUR' || accountCategoryRaw === 'ENTREPRISE'
+            ? accountCategoryRaw
+            : 'EXPERT';
+        db.providers.unshift({
+          id,
+          userId: sanitizeText(p.userId, 128) || id,
+          accountType: accountCategory === 'ENTREPRISE' ? 'ENTREPRISE' : 'PRESTATAIRE',
+          accountCategory,
+          matricule: sanitizeText(p.matricule, 60) || undefined,
+          name,
+          profession: sanitizeText(p.profession, 160) || 'Expert Kinshasa',
+          departmentId: sanitizeText(p.departmentId, 60) || 'dept-01',
+          province: sanitizeText(p.province, 80) || 'Kinshasa',
+          commune: sanitizeText(p.commune, 80) || 'Gombe',
+          quartier: sanitizeText(p.quartier, 100) || undefined,
+          zones: Array.isArray(p.zones) ? (p.zones as string[]) : [sanitizeText(p.commune, 80) || 'Gombe'],
+          phone: sanitizeText(p.phone, 40) || '',
+          email: sanitizeText(p.email, 160) || '',
+          priceCdf: typeof p.priceCdf === 'number' ? p.priceCdf : null,
+          priceLabel: sanitizeText(p.priceLabel, 100) || 'Prix sur devis',
+          description: sanitizeText(p.description, 500) || '',
+          verified: Boolean(p.verified),
+          idVerified: Boolean(p.idVerified),
+          whatsappVerified: Boolean(p.whatsappVerified),
+          availability: p.availability === 'Occupé' ? 'Occupé' : 'Disponible',
+          rating: typeof p.rating === 'number' ? p.rating : 0,
+          reviewCount: typeof p.reviewCount === 'number' ? p.reviewCount : 0,
+          viewsCount: typeof p.viewsCount === 'number' ? p.viewsCount : 0,
+          requestsCount: typeof p.requestsCount === 'number' ? p.requestsCount : 0,
+          declaredRevenueCdf: 0,
+          avatarKey: sanitizeText(p.avatarKey, 60) || 'plombier',
+          avatarDataUrl: typeof p.avatarDataUrl === 'string' ? p.avatarDataUrl : undefined,
+          realizations: [],
+          subscriptionStatus: (sanitizeText(p.subscriptionStatus, 20) as SubscriptionStatus) || 'EN ATTENTE',
+          subscriptionStartAt: typeof p.subscriptionStartAt === 'string' ? p.subscriptionStartAt : null,
+          subscriptionEndAt: typeof p.subscriptionEndAt === 'string' ? p.subscriptionEndAt : null,
+          createdAt: sanitizeText(p.createdAt, 64) || new Date().toISOString(),
+        });
+        addedProviders += 1;
+      }
+    }
+
+    if (addedUsers > 0 || addedProviders > 0) {
+      saveDatabase();
+    }
+    res.json({
+      ok: true,
+      addedUsers,
+      addedProviders,
+      users: db.users.map(sanitizeUserForAdmin),
+      providers: db.providers,
+      stats: computePlatformStats(),
+    });
+  });
+
+  function normalizeReportLang(raw: unknown): 'fr' | 'ln' | 'en' | 'sw' | 'pt' | 'es' {
+    const val = String(raw || 'fr').trim().toLowerCase();
+    return val === 'ln' || val === 'en' || val === 'sw' || val === 'pt' || val === 'es' ? val : 'fr';
+  }
+
+  function buildDailyNayoReport(promptQuery?: string, rawLang?: unknown) {
+    const db = getDb();
+    const lang = normalizeReportLang(rawLang);
+    const trRep = (fr: string, ln: string, en: string, sw: string, pt: string, es: string): string => {
+      if (lang === 'ln') return ln;
+      if (lang === 'en') return en;
+      if (lang === 'sw') return sw;
+      if (lang === 'pt') return pt;
+      if (lang === 'es') return es;
+      return fr;
+    };
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const missingServices = db.assistantMetrics?.missingServiceRequests || [];
+    const uxFeedback = db.assistantMetrics?.uxFeedbackNotes || [];
+    const praisedExperts = db.providers
+      .filter((p) => p.subscriptionStatus === 'ACTIF' && p.rating >= 4.5)
+      .sort((a, b) => b.rating - a.rating || b.reviewCount - a.reviewCount)
+      .slice(0, 8)
+      .map((p) => ({
+        providerId: p.id,
+        name: p.name,
+        matricule: p.matricule || 'NAYO-EX',
+        rating: p.rating,
+        reviewCount: p.reviewCount,
+      }));
+    const changesToday = [
+      ...db.providers
+        .filter((p) => p.createdAt.startsWith(todayIso))
+        .slice(0, 6)
+        .map((p) => ({
+          label: `${trRep('Nouveau', 'Ya sika', 'New', 'Mpya', 'Novo', 'Nuevo')} ${p.accountCategory}`,
+          detail: `${p.name} (${p.profession} · ${p.commune})`,
+          at: p.createdAt,
+        })),
+      ...(db.adminLogs || [])
+        .slice(0, 6)
+        .map((l) => ({ label: l.action, detail: l.targetLabel, at: l.createdAt })),
+    ].slice(0, 10);
+    const quotesAccepted = db.quotes.filter((q) => q.status === 'Acceptée' || q.status === 'Terminée').length;
+    const complaintsCount = db.reports.filter((r) => r.status === 'Ouvert').length;
+    const pendingMissing = missingServices.filter((m) => !m.addedToCatalog);
+    const qLower = (promptQuery || '').toLowerCase();
+    const isMissingQuery =
+      qLower.includes('manq') ||
+      qLower.includes('missing') ||
+      qLower.includes('ezang') ||
+      qLower.includes('kosa') ||
+      qLower.includes('falta');
+    const answerPrompt = isMissingQuery
+      ? pendingMissing.length > 0
+        ? trRep(
+            `Aujourd'hui, les clients ont demandé ${pendingMissing.length} service(s) manquant(s) : ${pendingMissing.map((m) => `${m.label} (${m.count}x à ${m.lastCommune || 'RDC'})`).join(', ')}. Voulez-vous ajouter ces services au catalogue ?`,
+            `Lelo, ba clients basɛngi misala ${pendingMissing.length} oyo ezangi : ${pendingMissing.map((m) => `${m.label} (${m.count}x na ${m.lastCommune || 'RDC'})`).join(', ')}. Olingi kobakisa misala oyo na catalogue ?`,
+            `Today, clients requested ${pendingMissing.length} missing service(s): ${pendingMissing.map((m) => `${m.label} (${m.count}x in ${m.lastCommune || 'DRC'})`).join(', ')}. Would you like to add these services to the catalog?`,
+            `Leo, wateja wameomba huduma ${pendingMissing.length} ambazo hazipo: ${pendingMissing.map((m) => `${m.label} (${m.count}x katika ${m.lastCommune || 'DRC'})`).join(', ')}. Ungependa kuongeza huduma hizi kwenye orodha?`,
+            `Hoje, os clientes pediram ${pendingMissing.length} serviço(s) em falta: ${pendingMissing.map((m) => `${m.label} (${m.count}x em ${m.lastCommune || 'RDC'})`).join(', ')}. Deseja adicionar estes serviços ao catálogo?`,
+            `Hoy, los clientes solicitaron ${pendingMissing.length} servicio(s) faltante(s): ${pendingMissing.map((m) => `${m.label} (${m.count}x en ${m.lastCommune || 'RDC'})`).join(', ')}. ¿Deseas añadir estos servicios al catálogo?`
+          )
+        : trRep(
+            "Aucun nouveau service manquant en attente aujourd'hui : les 20 départements couvrent toutes les recherches.",
+            "Mosala mosusu ya sika oyo ezangi ezali te lelo : bitape 20 ekoki mpo na boluki nyonso.",
+            'No new missing services pending today: all 20 departments cover every search.',
+            'Hakuna huduma mpya zinazokosekana leo: idara 20 zinakidhi mahitaji yote.',
+            'Nenhum novo serviço em falta hoje: os 20 departamentos cobrem todas as pesquisas.',
+            'No hay nuevos servicios faltantes hoy: los 20 departamentos cubren todas las búsquedas.'
+          )
+      : trRep(
+          `Rapport du jour : ${db.assistantMetrics?.helpedCount || 0} clients aidés, ${quotesAccepted} devis acceptés, ${pendingMissing.length} service(s) manquant(s) à valider, ${complaintsCount} plainte(s) ouverte(s), ${praisedExperts.length} expert(s) félicité(s).`,
+          `Lapolo ya lelo : ba clients ${db.assistantMetrics?.helpedCount || 0} basungami, ba devis ${quotesAccepted} endimami, misala ${pendingMissing.length} ezangi, makambo ${complaintsCount} efungwami, ba experts ${praisedExperts.length} bapambolami.`,
+          `Daily Report: ${db.assistantMetrics?.helpedCount || 0} clients helped, ${quotesAccepted} accepted quotes, ${pendingMissing.length} missing service(s) to review, ${complaintsCount} open complaint(s), ${praisedExperts.length} top-rated expert(s).`,
+          `Ripoti ya leo: wateja ${db.assistantMetrics?.helpedCount || 0} wamesaidiwa, makadirio ${quotesAccepted} yamekubaliwa, huduma ${pendingMissing.length} zinakosekana, malalamiko ${complaintsCount} wazi, wataalamu ${praisedExperts.length} bora.`,
+          `Relatório do dia: ${db.assistantMetrics?.helpedCount || 0} clientes ajudados, ${quotesAccepted} orçamentos aceites, ${pendingMissing.length} serviço(s) em falta, ${complaintsCount} reclamação(ões) em aberto, ${praisedExperts.length} especialista(s) elogiado(s).`,
+          `Informe del día: ${db.assistantMetrics?.helpedCount || 0} clientes ayudados, ${quotesAccepted} presupuestos aceptados, ${pendingMissing.length} servicio(s) faltante(s), ${complaintsCount} queja(s) abierta(s), ${praisedExperts.length} experto(s) destacado(s).`
+        );
+
+    const dateLocale = lang === 'en' ? 'en-US' : lang === 'pt' ? 'pt-PT' : lang === 'es' ? 'es-ES' : lang === 'sw' ? 'sw-KE' : 'fr-FR';
+    return {
+      dateLabel: new Date().toLocaleDateString(dateLocale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }),
+      summaryCounts: {
+        clientsHelped: db.assistantMetrics?.helpedCount || 0,
+        quotesAccepted,
+        missingServicesCount: pendingMissing.length,
+        complaintsCount,
+        praisedCount: praisedExperts.length,
+        callsLoggedCount: (db.callLogs || []).length,
+        voiceSearchCount: db.assistantMetrics?.voiceSearchCount || 0,
+        photoSearchCount: db.assistantMetrics?.photoSearchCount || 0,
+      },
+      missingServices,
+      uxFeedback,
+      changesToday,
+      praisedExperts,
+      answerPrompt,
+    };
+  }
+
+  app.get('/api/admin/nayo-report', requireAuth, requireRole('ADMIN'), (req, res) => {
+    res.json({ report: buildDailyNayoReport(undefined, req.query?.lang) });
+  });
+
+  app.post('/api/admin/nayo-report/query', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const q = sanitizeText(req.body?.question, 240);
+    res.json({ report: buildDailyNayoReport(q, req.body?.lang) });
+  });
+
+  app.post('/api/admin/nayo-report/add-missing-service', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    const missingId = sanitizeText(req.body?.missingId, 60);
+    const approve = Boolean(req.body?.approve);
+    const departmentId = sanitizeText(req.body?.departmentId, 60) || 'dept-06';
+    const list = db.assistantMetrics?.missingServiceRequests || [];
+    const idx = list.findIndex((m) => m.id === missingId);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Demande de service manquante introuvable.' });
+      return;
+    }
+    const item = list[idx];
+    if (approve) {
+      const dept = db.departments.find((d) => d.id === departmentId) || db.departments[0];
+      if (dept && !dept.services.some((s) => s.toLowerCase() === item.label.toLowerCase())) {
+        dept.services.push(item.label);
+      }
+      item.addedToCatalog = true;
+      addAdminLog('Ajout Service depuis Rapport NAYO', `${item.label} -> ${dept?.name || departmentId}`);
+    } else {
+      list.splice(idx, 1);
+      addAdminLog('Refus Service Rapport NAYO', item.label);
+    }
+    saveDatabase();
+    res.json({ report: buildDailyNayoReport(undefined, req.body?.lang), departments: db.departments, logs: db.adminLogs });
+  });
+
+  app.post('/api/admin/providers/:id/verify-tier', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    const provider = db.providers.find((p) => p.id === req.params.id);
+    if (!provider) {
+      res.status(404).json({ error: 'Prestataire introuvable.' });
+      return;
+    }
+    const owner = db.users.find((u) => u.id === provider.userId);
+    if (typeof req.body?.idVerified === 'boolean') {
+      provider.idVerified = req.body.idVerified;
+    } else if (typeof req.body?.approve === 'boolean') {
+      provider.idVerified = req.body.approve;
+    }
+    if (typeof req.body?.whatsappVerified === 'boolean') {
+      provider.whatsappVerified = req.body.whatsappVerified;
+      if (owner) owner.whatsappVerified = req.body.whatsappVerified;
+    }
+    const approve = typeof req.body?.approve === 'boolean' ? req.body.approve : Boolean(provider.idVerified);
+    provider.verificationTier = approve ? 'VERIFIE' : 'NIVEAU_1';
+    provider.verified = isExpertVerifiedStrict(provider, owner);
+    addAdminLog(
+      provider.verified ? 'Validation Badge Expert Vérifié (Photo + ID + WhatsApp)' : 'Mise à jour Vérification Expert',
+      `${provider.name} (${provider.matricule || ''})`
+    );
+    saveDatabase();
+    res.json({ provider, logs: db.adminLogs });
+  });
+
+  app.patch('/api/admin/exchange-rates', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    const usdToCdf = Number(req.body?.usdToCdf);
+    const eurToCdf = Number(req.body?.eurToCdf);
+    if (!Number.isFinite(usdToCdf) || usdToCdf < 100 || usdToCdf > 1_000_000) {
+      res.status(400).json({ error: 'Taux Dollar ($) invalide.' });
+      return;
+    }
+    if (!Number.isFinite(eurToCdf) || eurToCdf < 100 || eurToCdf > 1_000_000) {
+      res.status(400).json({ error: 'Taux Euro (€) invalide.' });
+      return;
+    }
+    db.exchangeRates = {
+      usdToCdf: Math.round(usdToCdf),
+      eurToCdf: Math.round(eurToCdf),
+      updatedAt: new Date().toISOString(),
+    };
+    addAdminLog(
+      'Mise à jour Taux de Change',
+      `1 $ = ${db.exchangeRates.usdToCdf} CDF · 1 € = ${db.exchangeRates.eurToCdf} CDF`
+    );
+    saveDatabase();
+    res.json({
+      exchangeRates: db.exchangeRates,
+      stats: computePlatformStats(),
+      logs: db.adminLogs,
+    });
+  });
+
+  app.post('/api/admin/providers/:id/action', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    const db = getDb();
+    const provider = db.providers.find((p) => p.id === req.params.id);
+    if (!provider) {
+      res.status(404).json({ error: 'Prestataire / Entreprise introuvable.' });
+      return;
+    }
+    const action = sanitizeText(req.body?.action, 30);
+    const now = new Date();
+    const days = db.subscriptionConfig.durationDays || 30;
+
+    if (action === 'ACTIVER') {
+      const end = new Date(now.getTime() + days * 86400000);
+      provider.subscriptionStatus = 'ACTIF';
+      provider.subscriptionStartAt = now.toISOString();
+      provider.subscriptionEndAt = end.toISOString();
+      provider.verified = true;
+      for (const pay of db.payments) {
+        if (pay.providerId === provider.id && pay.status === 'En attente') {
+          pay.status = 'Validé';
+          pay.validatedAt = now.toISOString();
+        }
+      }
+      addAdminLog(`Activation Abonnement ${days} jours`, `${provider.name} (${provider.commune})`);
+    } else if (action === 'PROLONGER') {
+      const baseTime =
+        provider.subscriptionEndAt && Date.parse(provider.subscriptionEndAt) > now.getTime()
+          ? Date.parse(provider.subscriptionEndAt)
+          : now.getTime();
+      const end = new Date(baseTime + days * 86400000);
+      if (!provider.subscriptionStartAt) provider.subscriptionStartAt = now.toISOString();
+      provider.subscriptionStatus = 'ACTIF';
+      provider.subscriptionEndAt = end.toISOString();
+      provider.verified = true;
+      addAdminLog(`Prolongation Abonnement +${days} jours`, `${provider.name}`);
+    } else if (action === 'SUSPENDRE') {
+      provider.subscriptionStatus = 'SUSPENDU';
+      addAdminLog('Suspension Profil', `${provider.name}`);
+    } else if (action === 'DESACTIVER') {
+      provider.subscriptionStatus = 'INACTIF';
+      addAdminLog('Désactivation Profil', `${provider.name}`);
+    } else {
+      res.status(400).json({ error: 'Action admin inconnue.' });
+      return;
+    }
+
+    saveDatabase();
+    res.json({ provider, stats: computePlatformStats(), logs: db.adminLogs, payments: db.payments });
+  });
+
+  app.post('/api/admin/jobs/:id/action', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    const job = db.jobs.find((j) => j.id === req.params.id);
+    if (!job) {
+      res.status(404).json({ error: "Offre d'emploi introuvable." });
+      return;
+    }
+    const action = sanitizeText(req.body?.action, 20);
+    if (action === 'VALIDER') job.status = 'VALIDÉE';
+    else if (action === 'REFUSER') job.status = 'REFUSÉE';
+    else if (action === 'SUSPENDRE') job.status = 'SUSPENDUE';
+    else {
+      res.status(400).json({ error: 'Action offre invalide.' });
+      return;
+    }
+    addAdminLog(`Modération Offre (${job.status})`, `${job.title} — ${job.companyName}`);
+    saveDatabase();
+    res.json({ job, stats: computePlatformStats(), logs: db.adminLogs });
+  });
+
+  app.post('/api/admin/applicants/:id/action', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    const targetId = sanitizeText(req.params.id, 80);
+    const action = sanitizeText(req.body?.action, 20);
+    if (action !== 'ACTIVER' && action !== 'SUSPENDRE') {
+      res.status(400).json({ error: 'Action postulant invalide (ACTIVER ou SUSPENDRE).' });
+      return;
+    }
+
+    const targetApp = db.applications.find(
+      (a) => a.id === targetId || (a.matricule && a.matricule.toUpperCase() === targetId.toUpperCase())
+    );
+    const targetUser =
+      db.users.find(
+        (u) =>
+          u.id === targetId ||
+          (u.jobMatricule && u.jobMatricule.toUpperCase() === targetId.toUpperCase()) ||
+          (targetApp?.candidateUserId && u.id === targetApp.candidateUserId)
+      ) || null;
+
+    if (!targetApp && !targetUser) {
+      res.status(404).json({ error: 'Postulant Emploi introuvable.' });
+      return;
+    }
+
+    const nextStatus = action === 'ACTIVER' ? ('ACTIF' as const) : ('EN ATTENTE' as const);
+    let label = targetApp?.fullName || targetUser?.name || targetId;
+
+    if (targetUser) {
+      if (!targetUser.jobMatricule) {
+        targetUser.jobMatricule = generateNextMatricule('JB');
+      }
+      targetUser.jobStatus = nextStatus;
+      label = `${targetUser.name} (${targetUser.jobMatricule})`;
+    }
+
+    const matchMatricule = targetUser?.jobMatricule || targetApp?.matricule;
+    for (const appItem of db.applications) {
+      if (
+        appItem.id === targetId ||
+        (targetUser && appItem.candidateUserId === targetUser.id) ||
+        (matchMatricule && appItem.matricule === matchMatricule)
+      ) {
+        appItem.paymentStatus = nextStatus;
+        if (!appItem.matricule && matchMatricule) {
+          appItem.matricule = matchMatricule;
+        }
+      }
+    }
+
+    addAdminLog(
+      action === 'ACTIVER' ? 'Activation Postulant Emploi' : 'Mise en attente Postulant Emploi',
+      label
+    );
+    saveDatabase();
+    res.json({
+      ok: true,
+      users: db.users.map(sanitizeUser),
+      applications: db.applications,
+      stats: computePlatformStats(),
+      logs: db.adminLogs,
+    });
+  });
+
+  app.patch('/api/admin/subscription-config', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    const cur = resolveSubscriptionConfig(db.subscriptionConfig);
+    const categoryPricing = req.body?.categoryPricing
+      ? sanitizeCategoryPricing(req.body.categoryPricing)
+      : cur.categoryPricing;
+    const nextExpert = req.body?.priceExpertCdf !== undefined ? Number(req.body.priceExpertCdf) : categoryPricing.EXPERT.C;
+    const nextVendeur = req.body?.priceVendeurCdf !== undefined ? Number(req.body.priceVendeurCdf) : categoryPricing.VENDEUR.C;
+    const nextFournisseur =
+      req.body?.priceFournisseurCdf !== undefined ? Number(req.body.priceFournisseurCdf) : categoryPricing.FOURNISSEUR.C;
+    const nextEntreprise =
+      req.body?.priceEntrepriseCdf !== undefined ? Number(req.body.priceEntrepriseCdf) : categoryPricing.ENTREPRISE.C;
+    const nextMonthly =
+      req.body?.monthlyPriceCdf !== undefined ? Number(req.body.monthlyPriceCdf) : nextExpert;
+    const days = req.body?.durationDays !== undefined ? Number(req.body.durationDays) : cur.durationDays;
+
+    if (!Number.isFinite(nextMonthly) || nextMonthly < 500 || !Number.isFinite(days) || days < 1) {
+      res.status(400).json({ error: 'Tarif ou durée invalide.' });
+      return;
+    }
+
+    db.subscriptionConfig = {
+      ...cur,
+      monthlyPriceCdf: Math.round(nextMonthly),
+      durationDays: Math.round(days),
+      categoryPricing,
+      priceExpertCdf: Math.max(500, Math.round(Number(nextExpert) || 10000)),
+      priceVendeurCdf: Math.max(500, Math.round(Number(nextVendeur) || 10000)),
+      priceFournisseurCdf: Math.max(500, Math.round(Number(nextFournisseur) || 15000)),
+      priceEntrepriseCdf: Math.max(500, Math.round(Number(nextEntreprise) || 25000)),
+      mpesaNumber:
+        typeof req.body?.mpesaNumber === 'string' && sanitizeText(req.body.mpesaNumber, 40)
+          ? sanitizeText(req.body.mpesaNumber, 40)
+          : cur.mpesaNumber,
+      mpesaName:
+        typeof req.body?.mpesaName === 'string' && sanitizeText(req.body.mpesaName, 80)
+          ? sanitizeText(req.body.mpesaName, 80)
+          : cur.mpesaName,
+      freeUntilJanuary:
+        typeof req.body?.freeUntilJanuary === 'boolean' ? req.body.freeUntilJanuary : cur.freeUntilJanuary,
+    };
+
+    if (req.body?.usdToCdf !== undefined && Number(req.body.usdToCdf) >= 100) {
+      db.exchangeRates.usdToCdf = Math.round(Number(req.body.usdToCdf));
+      db.exchangeRates.updatedAt = new Date().toISOString();
+    }
+    if (req.body?.eurToCdf !== undefined && Number(req.body.eurToCdf) >= 100) {
+      db.exchangeRates.eurToCdf = Math.round(Number(req.body.eurToCdf));
+      db.exchangeRates.updatedAt = new Date().toISOString();
+    }
+
+    addAdminLog(
+      'Mise à jour PRIX + TAUX',
+      `Expert=${categoryPricing.EXPERT.C} · Vendeur=${categoryPricing.VENDEUR.C} · Fournisseur=${categoryPricing.FOURNISSEUR.C} · Entreprise=${categoryPricing.ENTREPRISE.C} CDF | 1$=${db.exchangeRates.usdToCdf} | 1€=${db.exchangeRates.eurToCdf}`
+    );
+    saveDatabase();
+    res.json({
+      subscriptionConfig: resolveSubscriptionConfig(db.subscriptionConfig),
+      exchangeRates: db.exchangeRates,
+      logs: db.adminLogs,
+    });
+  });
+}

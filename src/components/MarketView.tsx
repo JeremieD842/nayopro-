@@ -60,6 +60,7 @@ import { MaterialVisual } from './BrandVisuals.tsx';
 import { DrcLocationFields } from './DrcLocationFields.tsx';
 import { PaymentMethodsPanel } from './PaymentMethodsPanel.tsx';
 import { SubscriptionStatusWidget } from './SubscriptionStatusWidget.tsx';
+import { GlobalCommerceHub } from './GlobalCommerceHub.tsx';
 import type { SubscriptionPlanId } from '../lib/subscriptionSystem.ts';
 
 export type MarketTabFilter = 'Tout' | 'Matériaux' | 'Location Grue' | 'Boutique';
@@ -80,6 +81,7 @@ interface MarketViewProps {
   onBecomeSeller: () => void;
   onMachineryBooked?: () => void;
   onOpenSubscription?: (planId?: SubscriptionPlanId) => void;
+  onOpenExperts?: () => void;
 }
 
 interface MarketCategoryDef {
@@ -119,6 +121,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
   onBecomeSeller,
   onMachineryBooked,
   onOpenSubscription,
+  onOpenExperts,
 }) => {
   const { lang, t, tr, lightMode } = useLanguage();
   const [activeCatTab, setActiveCatTab] = useState<MarketTabFilter>(initialCatTab);
@@ -751,6 +754,11 @@ export const MarketView: React.FC<MarketViewProps> = ({
 
   return (
     <div id="marche" className="max-w-7xl mx-auto px-4 lg:px-8 py-6 space-y-6 scroll-mt-24">
+      <GlobalCommerceHub
+        currentUser={currentUser || null}
+        onOpenAuth={onBecomeSeller}
+        onOpenExperts={onOpenExperts}
+      />
       {/* En-tête Marché */}
       <div className="bg-[#071A3E] text-white rounded-3xl p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
         <div>

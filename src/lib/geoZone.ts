@@ -1,10 +1,20 @@
-// Geo-targeting and secret zone filtering for NAYOPRO Panneau Publicitaire.
-// Secret rule: Visitors NEVER see badges or labels such as "Par Province", "Par Pays", "International".
-// In case of any missing info, never block or crash: default to showing ads cleanly.
+// Geo-targeting and secret 5-zone filtering for NAYO.PRO Panneau Publicitaire.
+// Secret rule: Visitors NEVER see badges or labels such as "INTERNATIONAL", "CONTINENTAL", "NATIONAL", "PROVINCIAL", "VILLE", continent, country, or province.
+// In case of any missing info, never crash: default cleanly to RDC / Kinshasa.
 
-import type { BillboardAd, UserAccount, VisitorGeoZone } from '../types.ts';
+import type { BillboardAd, SecretAdZone5, UserAccount, VisitorGeoZone } from '../types.ts';
 import type { GeoPoint } from './geo.ts';
 import { DRC_PROVINCES, DRC_PROVINCE_CITIES } from '../data/kinshasaData.ts';
+
+export type ContinentName = 'Afrique' | 'Europe' | 'Amérique' | 'Asie' | 'Océanie';
+
+export const BILLBOARD_CONTINENT_OPTIONS: ContinentName[] = [
+  'Afrique',
+  'Europe',
+  'Amérique',
+  'Asie',
+  'Océanie',
+];
 
 export const BILLBOARD_COUNTRY_OPTIONS: string[] = [
   'RDC',
@@ -12,19 +22,154 @@ export const BILLBOARD_COUNTRY_OPTIONS: string[] = [
   'Cameroun',
   'Angola',
   'Gabon',
-  'Côte d\'Ivoire',
+  "Côte d'Ivoire",
   'Sénégal',
-  'Belgique',
+  'Afrique du Sud',
+  'Maroc',
+  'Nigeria',
   'France',
+  'Belgique',
+  'Suisse',
+  'Royaume-Uni',
+  'Allemagne',
+  'Turquie',
   'Canada',
   'États-Unis',
-  'Afrique du Sud',
+  'Brésil',
+  'Chine',
+  'Émirats arabes unis',
+  'Inde',
+  'Japon',
+  'Australie',
 ];
+
+export const COUNTRY_TO_CONTINENT: Record<string, ContinentName> = {
+  rdc: 'Afrique',
+  cd: 'Afrique',
+  'congo': 'Afrique',
+  'congo brazzaville': 'Afrique',
+  'république du congo': 'Afrique',
+  'république démocratique du congo': 'Afrique',
+  cameroun: 'Afrique',
+  cm: 'Afrique',
+  angola: 'Afrique',
+  ao: 'Afrique',
+  gabon: 'Afrique',
+  ga: 'Afrique',
+  "côte d'ivoire": 'Afrique',
+  ci: 'Afrique',
+  sénégal: 'Afrique',
+  sn: 'Afrique',
+  'afrique du sud': 'Afrique',
+  za: 'Afrique',
+  maroc: 'Afrique',
+  ma: 'Afrique',
+  nigeria: 'Afrique',
+  ng: 'Afrique',
+  france: 'Europe',
+  fr: 'Europe',
+  belgique: 'Europe',
+  be: 'Europe',
+  suisse: 'Europe',
+  ch: 'Europe',
+  'royaume-uni': 'Europe',
+  gb: 'Europe',
+  uk: 'Europe',
+  allemagne: 'Europe',
+  de: 'Europe',
+  turquie: 'Asie',
+  turkey: 'Asie',
+  tr: 'Asie',
+  canada: 'Amérique',
+  ca: 'Amérique',
+  'états-unis': 'Amérique',
+  usa: 'Amérique',
+  us: 'Amérique',
+  brésil: 'Amérique',
+  br: 'Amérique',
+  chine: 'Asie',
+  cn: 'Asie',
+  'émirats arabes unis': 'Asie',
+  ae: 'Asie',
+  inde: 'Asie',
+  in: 'Asie',
+  japon: 'Asie',
+  jp: 'Asie',
+  australie: 'Océanie',
+  au: 'Océanie',
+};
+
+export const COUNTRY_PROVINCES_MAP: Record<string, string[]> = {
+  RDC: [...DRC_PROVINCES],
+  'Congo Brazzaville': ['Brazzaville', 'Pointe-Noire', 'Dolisie', 'Nkayi', 'Owando'],
+  Cameroun: ['Littoral', 'Centre', 'Ouest', 'Nord', 'Sud'],
+  "Côte d'Ivoire": ['Abidjan', 'Yamoussoukro', 'Bouaké', 'San-Pédro'],
+  France: ['Île-de-France', 'Auvergne-Rhône-Alpes', 'Provence-Alpes-Côte d’Azur', 'Nouvelle-Aquitaine', 'Occitanie', 'Hauts-de-France'],
+  Belgique: ['Bruxelles-Capitale', 'Wallonie', 'Flandre'],
+  Turquie: ['Istanbul', 'Ankara', 'Izmir', 'Bursa', 'Antalya'],
+  Canada: ['Québec', 'Ontario', 'Colombie-Britannique', 'Alberta'],
+  'États-Unis': ['New York', 'California', 'Texas', 'Florida', 'Illinois'],
+  Chine: ['Guangdong', 'Zhejiang', 'Shanghai', 'Beijing', 'Jiangsu'],
+};
+
+export const PROVINCE_CITIES_MAP: Record<string, string[]> = {
+  ...DRC_PROVINCE_CITIES,
+  Brazzaville: ['Brazzaville', 'Poto-Poto', 'Bacongo', 'Moungali', 'Talangaï'],
+  'Pointe-Noire': ['Pointe-Noire', 'Loandjili', 'Lumumba'],
+  Littoral: ['Douala', 'Bonabéri', 'Nkongsamba'],
+  Centre: ['Yaoundé', 'Mbalmayo'],
+  Abidjan: ['Cocody', 'Plateau', 'Yopougon', 'Marcory', 'Treichville'],
+  'Île-de-France': ['Paris', 'Boulogne-Billancourt', 'Saint-Denis', 'Créteil', 'Nanterre'],
+  'Auvergne-Rhône-Alpes': ['Lyon', 'Grenoble', 'Saint-Étienne'],
+  'Bruxelles-Capitale': ['Bruxelles', 'Ixelles', 'Schaerbeek', 'Anderlecht'],
+  Wallonie: ['Liège', 'Charleroi', 'Namur'],
+  Istanbul: ['Istanbul', 'Fatih', 'Kadıköy', 'Beşiktaş', 'Merter'],
+  Québec: ['Montréal', 'Québec', 'Laval'],
+  Ontario: ['Toronto', 'Ottawa', 'Mississauga'],
+  Guangdong: ['Guangzhou', 'Shenzhen', 'Foshan', 'Dongguan'],
+  Zhejiang: ['Yiwu', 'Hangzhou', 'Ningbo'],
+};
+
+export function inferContinentFromCountry(country?: string): ContinentName {
+  const key = (country || '').trim().toLowerCase();
+  if (!key) return 'Afrique';
+  if (COUNTRY_TO_CONTINENT[key]) return COUNTRY_TO_CONTINENT[key];
+  for (const [k, c] of Object.entries(COUNTRY_TO_CONTINENT)) {
+    if (key.includes(k) || k.includes(key)) return c;
+  }
+  return 'Afrique';
+}
+
+export function getProvincesForCountry(country?: string): string[] {
+  const c = (country || 'RDC').trim();
+  return COUNTRY_PROVINCES_MAP[c] || [c];
+}
+
+export function getCitiesForProvince(province?: string): string[] {
+  const p = (province || 'Kinshasa').trim();
+  return PROVINCE_CITIES_MAP[p] || [p];
+}
+
+export function normalizeSecretAdZone(raw?: string): SecretAdZone5 {
+  const v = String(raw || '').toUpperCase().trim();
+  if (v === 'CONTINENTAL') return 'CONTINENTAL';
+  if (v === 'NATIONAL' || v === 'PAYS') return 'NATIONAL';
+  if (v === 'PROVINCIAL' || v === 'PROVINCE') return 'PROVINCIAL';
+  if (v === 'VILLE') return 'VILLE';
+  return 'INTERNATIONAL';
+}
 
 export const BILLBOARD_PROVINCE_OPTIONS: string[] = [...DRC_PROVINCES];
 
 export const BILLBOARD_TOP_CITY_OPTIONS: string[] = [
   'Kinshasa',
+  'Gombe',
+  'Lingwala',
+  'Ngaliema',
+  'Kalamu',
+  'Bandalungwa',
+  'Lemba',
+  'Limete',
   'Lubumbashi',
   'Goma',
   'Kisangani',
@@ -45,78 +190,110 @@ export const BILLBOARD_TOP_CITY_OPTIONS: string[] = [
   'Moanda',
   'Kalemie',
   'Isiro',
-  'Gemena',
-  'Zongo',
-  'Beni',
-  'Butembo',
   'Brazzaville',
   'Pointe-Noire',
   'Dolisie',
-  'Paris (France)',
-  'Bruxelles (Belgique)',
+  'Paris',
+  'Lyon',
+  'Bruxelles',
+  'Liège',
+  'Istanbul',
+  'Douala',
+  'Abidjan',
+  'Montréal',
+  'Toronto',
+  'Guangzhou',
+  'Yiwu',
 ];
+
+function normToken(v?: string): string {
+  return String(v || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function tokenMatch(a?: string, b?: string): boolean {
+  const na = normToken(a);
+  const nb = normToken(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  if (na.length >= 4 && nb.length >= 4) {
+    return na.includes(nb) || nb.includes(na);
+  }
+  return false;
+}
 
 export function resolveProvinceAndCountryFromCity(
   cityOrProvince?: string,
   provinceHint?: string,
   countryHint?: string
-): { province: string; pays: string; ville: string } {
+): { province: string; pays: string; ville: string; continent: ContinentName } {
   const input = (cityOrProvince || '').trim();
   const prov = (provinceHint || '').trim();
   const country = (countryHint || 'RDC').trim();
 
   if (!input && !prov) {
-    return { province: 'Kinshasa', pays: country || 'RDC', ville: 'Kinshasa' };
+    return {
+      province: 'Kinshasa',
+      pays: country || 'RDC',
+      ville: 'Kinshasa',
+      continent: inferContinentFromCountry(country || 'RDC'),
+    };
   }
 
-  // Handle combined labels like "Lubumbashi - Ruashi", "Kinshasa - Bandal", "Brazzaville - Poto-Poto"
   const parts = input.split(' - ').map((s) => s.trim()).filter(Boolean);
   const baseToken = parts[0] || input;
   const subToken = parts[1] || '';
 
   const inferCountry = (resolvedProvince: string) => {
-    if (resolvedProvince === 'Congo-Brazzaville') return 'Congo Brazzaville';
+    if (resolvedProvince === 'Congo-Brazzaville' || resolvedProvince === 'Brazzaville') return 'Congo Brazzaville';
+    if (resolvedProvince === 'Île-de-France' || resolvedProvince === 'Auvergne-Rhône-Alpes') return 'France';
+    if (resolvedProvince === 'Bruxelles-Capitale' || resolvedProvince === 'Wallonie') return 'Belgique';
+    if (resolvedProvince === 'Istanbul') return 'Turquie';
     if (resolvedProvince === 'International') return 'International';
     return country || 'RDC';
   };
 
-  // Check if input or baseToken is a known province/region
-  const matchingProvince = DRC_PROVINCES.find(
-    (p) =>
-      p.toLowerCase() === input.toLowerCase() ||
-      p.toLowerCase() === baseToken.toLowerCase() ||
-      p.toLowerCase().replace(/[^a-z]/g, '') === input.toLowerCase().replace(/[^a-z]/g, '')
+  const matchingProvince = Object.keys(PROVINCE_CITIES_MAP).find(
+    (p) => normToken(p) === normToken(input) || normToken(p) === normToken(baseToken)
   );
   if (matchingProvince) {
+    const resolvedCountry = inferCountry(matchingProvince);
     const defaultCity =
-      subToken && subToken.toLowerCase() !== 'rdc'
+      subToken && normToken(subToken) !== 'rdc'
         ? subToken
-        : DRC_PROVINCE_CITIES[matchingProvince]?.[0] || matchingProvince;
+        : PROVINCE_CITIES_MAP[matchingProvince]?.[0] || matchingProvince;
     return {
       province: matchingProvince,
-      pays: inferCountry(matchingProvince),
+      pays: resolvedCountry,
       ville: defaultCity,
+      continent: inferContinentFromCountry(resolvedCountry),
     };
   }
 
-  // Check if input or baseToken is a known city/commune under any region
-  for (const [pName, cities] of Object.entries(DRC_PROVINCE_CITIES)) {
+  for (const [pName, cities] of Object.entries(PROVINCE_CITIES_MAP)) {
     const exactMatch = cities.find(
-      (c) => c.toLowerCase() === input.toLowerCase() || c.toLowerCase() === baseToken.toLowerCase()
+      (c) => normToken(c) === normToken(input) || normToken(c) === normToken(baseToken)
     );
     if (exactMatch) {
+      const resolvedCountry = inferCountry(pName);
       return {
         province: pName,
-        pays: inferCountry(pName),
-        ville: cities.includes(input) ? input : exactMatch,
+        pays: resolvedCountry,
+        ville: exactMatch,
+        continent: inferContinentFromCountry(resolvedCountry),
       };
     }
   }
 
+  const resolvedCountry = inferCountry(prov || input || 'Kinshasa');
   return {
     province: prov || input || 'Kinshasa',
-    pays: inferCountry(prov || input || 'Kinshasa'),
+    pays: resolvedCountry,
     ville: input || prov || 'Kinshasa',
+    continent: inferContinentFromCountry(resolvedCountry),
   };
 }
 
@@ -132,46 +309,60 @@ export function formatViewsCountFr(count: number): string {
 
 export function shouldShowBillboardAdForZone(
   ad: BillboardAd,
-  visitorZone?: VisitorGeoZone
+  visitorZone?: VisitorGeoZone & { continent?: string }
 ): boolean {
-  // If ad has no secret zone or is INTERNATIONAL, show everywhere to all visitors
-  if (!ad.zone_secrete || ad.zone_secrete === 'INTERNATIONAL') {
+  const zone = normalizeSecretAdZone(ad.zone_secrete);
+
+  // 1. INTERNATIONAL = Monde entier (5 continents)
+  if (zone === 'INTERNATIONAL') {
     return true;
   }
 
-  // If no visitor zone info is known, NEVER hide the ad (user rule: le panneau ne doit JAMAIS être bloqué par la géo)
-  if (!visitorZone) {
-    return true;
+  // Fallback safe: if no visitor zone is provided, default to RDC / Kinshasa / Afrique
+  const visitorPays = (visitorZone?.pays || 'RDC').trim();
+  const visitorContinent =
+    visitorZone?.continent || inferContinentFromCountry(visitorPays || 'RDC');
+  const visitorProvince = (visitorZone?.province || '').trim();
+  const visitorVille = (visitorZone?.ville || '').trim();
+
+  // 2. CONTINENTAL = 1 continent seulement (Afrique / Europe / Amérique / Asie / Océanie)
+  if (zone === 'CONTINENTAL') {
+    const targetContinent = (
+      ad.continent_secret || inferContinentFromCountry(ad.pays_secret || 'RDC')
+    ).trim();
+    return tokenMatch(visitorContinent, targetContinent);
   }
 
-  const visitorProvince = (visitorZone.province || '').toLowerCase().trim();
-  const visitorPays = (visitorZone.pays || '').toLowerCase().trim();
-  const visitorVille = (visitorZone.ville || '').toLowerCase().trim();
-
-  if (ad.zone_secrete === 'PROVINCE') {
-    const targetProvince = (ad.province_secrete || ad.targetProvince || '').toLowerCase().trim();
-    const targetVille = (ad.ville_secrete || ad.targetCommune || '').toLowerCase().trim();
-    if (!targetProvince && !targetVille) return true;
-    if (targetProvince && visitorProvince && (visitorProvince.includes(targetProvince) || targetProvince.includes(visitorProvince))) {
-      return true;
-    }
-    if (targetVille && visitorVille && (visitorVille.includes(targetVille) || targetVille.includes(visitorVille))) {
-      return true;
-    }
-    // If visitor province is not known, default to showing
-    if (!visitorProvince && !visitorVille) return true;
-    return false;
+  // 3. NATIONAL = 1 pays seulement
+  if (zone === 'NATIONAL') {
+    const targetPays = (ad.pays_secret || 'RDC').trim();
+    return tokenMatch(visitorPays, targetPays);
   }
 
-  if (ad.zone_secrete === 'PAYS') {
-    const targetPays = (ad.pays_secret || '').toLowerCase().trim();
-    if (!targetPays) return true;
-    if (visitorPays && (visitorPays.includes(targetPays) || targetPays.includes(visitorPays))) {
+  // 4. PROVINCIAL = 1 province d'un pays (ou TOUTES LES PROVINCES => comme NATIONAL)
+  if (zone === 'PROVINCIAL') {
+    const targetPays = (ad.pays_secret || 'RDC').trim();
+    if (!tokenMatch(visitorPays, targetPays)) return false;
+    if (ad.allProvinces || !ad.province_secrete || normToken(ad.province_secrete) === 'toutes') {
       return true;
     }
-    // Default to RDC
-    if (!visitorPays || visitorPays === 'rdc' || targetPays === 'rdc') return true;
-    return false;
+    const targetProvince = (ad.province_secrete || ad.targetProvince || '').trim();
+    if (!visitorProvince) return false;
+    return tokenMatch(visitorProvince, targetProvince) || tokenMatch(visitorVille, targetProvince);
+  }
+
+  // 5. VILLE = 1 ville/commune précise (ex: RDC > Kinshasa > Gombe)
+  if (zone === 'VILLE') {
+    const targetPays = (ad.pays_secret || 'RDC').trim();
+    if (targetPays && !tokenMatch(visitorPays, targetPays)) return false;
+    const targetProvince = (ad.province_secrete || ad.targetProvince || '').trim();
+    if (targetProvince && visitorProvince && !tokenMatch(visitorProvince, targetProvince) && !tokenMatch(visitorVille, targetProvince)) {
+      return false;
+    }
+    const targetVille = (ad.ville_secrete || ad.targetCommune || '').trim();
+    if (!targetVille) return true;
+    if (!visitorVille && !visitorProvince) return false;
+    return tokenMatch(visitorVille, targetVille) || tokenMatch(visitorProvince, targetVille);
   }
 
   return true;
@@ -180,77 +371,92 @@ export function shouldShowBillboardAdForZone(
 export interface DetectVisitorZoneSilentOptions {
   currentUser?: UserAccount | null;
   gpsCoords?: GeoPoint | null;
-  ipGeo?: { province?: string; ville?: string; pays?: string } | null;
+  ipGeo?: { province?: string; ville?: string; pays?: string; continent?: string } | null;
   referenceProvince?: string;
   referenceCommune?: string;
 }
 
-export function detectVisitorZoneSilent(options: DetectVisitorZoneSilentOptions = {}): VisitorGeoZone {
+export function detectVisitorZoneSilent(
+  options: DetectVisitorZoneSilentOptions = {}
+): VisitorGeoZone & { continent?: ContinentName } {
   try {
-    // 1) Priority: User account if logged in
+    // 1) Province / Ville / Pays déclarés à l'inscription
     if (options.currentUser) {
       const u = options.currentUser;
+      const pays = u.country || 'RDC';
       const prov = u.currentProvince || u.province;
       const com = u.currentCommune || u.commune;
-      if (prov || com) {
+      if (prov || com || u.country) {
+        const resolved = resolveProvinceAndCountryFromCity(com || prov || '', prov, pays);
         return {
-          province: prov || 'Kinshasa',
-          ville: com || 'Kinshasa',
-          pays: 'RDC',
+          province: prov || resolved.province || 'Kinshasa',
+          ville: com || resolved.ville || 'Kinshasa',
+          pays: pays || resolved.pays || 'RDC',
+          continent: inferContinentFromCountry(pays || resolved.pays || 'RDC'),
           zone: 'PROVINCE',
           source: 'account',
         };
       }
     }
 
-    // 2) Priority: Reference province / commune if manually chosen
+    // 2) Référence locale / GPS accepté (si caché en localStorage ou fourni)
     if (options.referenceProvince || options.referenceCommune) {
+      const resolved = resolveProvinceAndCountryFromCity(
+        options.referenceCommune || options.referenceProvince || '',
+        options.referenceProvince
+      );
       return {
-        province: options.referenceProvince || 'Kinshasa',
-        ville: options.referenceCommune || options.referenceProvince || 'Kinshasa',
-        pays: 'RDC',
+        province: options.referenceProvince || resolved.province,
+        ville: options.referenceCommune || resolved.ville,
+        pays: resolved.pays || 'RDC',
+        continent: resolved.continent,
         zone: 'PROVINCE',
         source: 'manual',
       };
     }
 
-    // 3) Priority: IP geo hint if provided
+    // 3) Pays / Ville de connexion IP
     if (options.ipGeo && (options.ipGeo.province || options.ipGeo.ville || options.ipGeo.pays)) {
+      const pays = options.ipGeo.pays || 'RDC';
       return {
         province: options.ipGeo.province || 'Kinshasa',
-        ville: options.ipGeo.ville || 'Kinshasa',
-        pays: options.ipGeo.pays || 'RDC',
+        ville: options.ipGeo.ville || options.ipGeo.province || 'Kinshasa',
+        pays,
+        continent: (options.ipGeo.continent as ContinentName) || inferContinentFromCountry(pays),
         zone: options.ipGeo.province ? 'PROVINCE' : 'PAYS',
         source: 'ip',
       };
     }
 
-    // 4) Check localStorage cached geo
+    // 4) Cache navigateur
     if (typeof localStorage !== 'undefined') {
       const cached = localStorage.getItem('nayo_user_geo');
       if (cached) {
         try {
           const parsed = JSON.parse(cached);
           if (parsed && typeof parsed === 'object') {
+            const pays = parsed.pays || 'RDC';
             return {
               province: parsed.province || 'Kinshasa',
               ville: parsed.ville || parsed.commune || 'Kinshasa',
-              pays: parsed.pays || 'RDC',
+              pays,
+              continent: (parsed.continent as ContinentName) || inferContinentFromCountry(pays),
               zone: 'PROVINCE',
               source: 'cached',
             };
           }
         } catch {
-          // ignore JSON parse error
+          // ignore
         }
       }
     }
 
-    // 5) Default fallback: Kinshasa, RDC (never crash, never block)
+    // 5) Défaut : RDC / Kinshasa / Afrique
     return {
       province: 'Kinshasa',
       ville: 'Gombe',
       pays: 'RDC',
+      continent: 'Afrique',
       zone: 'PROVINCE',
       source: 'default',
     };
@@ -259,6 +465,7 @@ export function detectVisitorZoneSilent(options: DetectVisitorZoneSilentOptions 
       province: 'Kinshasa',
       ville: 'Gombe',
       pays: 'RDC',
+      continent: 'Afrique',
       zone: 'PROVINCE',
       source: 'fallback',
     };

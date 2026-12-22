@@ -999,9 +999,11 @@ export async function publishBillboardAdOnline(
     targetProvince: ad.targetProvince ? ad.targetProvince.slice(0, 80) : undefined,
     targetCommune: ad.targetCommune ? ad.targetCommune.slice(0, 80) : undefined,
     zone_secrete: ad.zone_secrete || undefined,
+    continent_secret: ad.continent_secret ? ad.continent_secret.slice(0, 60) : undefined,
     province_secrete: ad.province_secrete ? ad.province_secrete.slice(0, 100) : undefined,
     pays_secret: ad.pays_secret ? ad.pays_secret.slice(0, 100) : undefined,
     ville_secrete: ad.ville_secrete ? ad.ville_secrete.slice(0, 100) : undefined,
+    allProvinces: typeof ad.allProvinces === 'boolean' ? ad.allProvinces : undefined,
     pinnedTop: Boolean(ad.pinnedTop),
     visualKey: (ad.visualKey || 'batiment').slice(0, 60),
     durationDays: typeof ad.durationDays === 'number' ? ad.durationDays : 30,
@@ -1126,9 +1128,11 @@ export async function updateBillboardAdOnline(
     targetProvince?: string;
     targetCommune?: string;
     zone_secrete?: BillboardAd['zone_secrete'];
+    continent_secret?: string;
     province_secrete?: string;
     pays_secret?: string;
     ville_secrete?: string;
+    allProvinces?: boolean;
     durationDays?: BillboardAd['durationDays'];
     pinnedTop?: boolean;
     imageUrl?: string;
@@ -1304,9 +1308,11 @@ export async function updateBillboardAdOnline(
     targetProvince: patch.targetProvince || (raw.targetProvince ? String(raw.targetProvince) : undefined),
     targetCommune: patch.targetCommune || (raw.targetCommune ? String(raw.targetCommune) : undefined),
     zone_secrete: patch.zone_secrete || (raw.zone_secrete as BillboardAd['zone_secrete']) || undefined,
+    continent_secret: patch.continent_secret !== undefined ? patch.continent_secret : (raw.continent_secret ? String(raw.continent_secret) : undefined),
     province_secrete: patch.province_secrete !== undefined ? patch.province_secrete : (raw.province_secrete ? String(raw.province_secrete) : undefined),
     pays_secret: patch.pays_secret !== undefined ? patch.pays_secret : (raw.pays_secret ? String(raw.pays_secret) : undefined),
     ville_secrete: patch.ville_secrete !== undefined ? patch.ville_secrete : (raw.ville_secrete ? String(raw.ville_secrete) : undefined),
+    allProvinces: typeof patch.allProvinces === 'boolean' ? patch.allProvinces : (typeof raw.allProvinces === 'boolean' ? raw.allProvinces : undefined),
     durationDays: patch.durationDays || (typeof raw.durationDays === 'number' ? raw.durationDays : 30),
     pinnedTop: typeof patch.pinnedTop === 'boolean' ? patch.pinnedTop : Boolean(raw.pinnedTop),
     imageUrl: toBoundedUrlField(finalImageUrl, DEFAULT_NAYO_AD_IMAGE),
@@ -2005,12 +2011,12 @@ function mergeDualAdLists(panneauAds: BillboardAd[] = [], campagnesAds: Billboar
 export async function fetchOnlineBillboardAds(adminMode = false): Promise<BillboardAd[]> {
   try {
     const canReadAll = adminMode && isFirebaseAdminSignedIn();
-    const adsQuery = canReadAll
-      ? query(collection(firestoreDb, COLLECTIONS.publicites))
-      : query(
-          collection(firestoreDb, COLLECTIONS.publicites),
-          where('status', 'in', ['ACTIVE', 'active'])
-        );
+    if (!canReadAll) {
+      // Les champs secrets de ciblage étant strictement réservés à l'Admin dans Firestore,
+      // les visiteurs publics reçoivent leurs pubs filtrées sans champs secrets via /api/public/bootstrap.
+      return [];
+    }
+    const adsQuery = query(collection(firestoreDb, COLLECTIONS.publicites));
     const snap = await getDocs(adsQuery);
     const adList = await Promise.all(
       (snap?.docs || []).map((d) => hydrateBillboardAdFromDoc((d.data() || {}) as Record<string, unknown>, d.id))
@@ -2039,15 +2045,14 @@ export function subscribeOnlineBillboardAds(
   const safeLimit = Math.max(20, Math.min(500, limitCount || 20));
   let pubSeq = 0;
   const canReadAll = adminMode && isFirebaseAdminSignedIn();
+  if (!canReadAll) {
+    // Les visiteurs publics reçoivent les pubs filtrées sans champs secrets via /api/public/bootstrap.
+    return () => {};
+  }
 
   const unsubPubs = subscribeFirestoreCollectionShared(
     COLLECTIONS.publicites,
-    canReadAll
-      ? { limitCount: safeLimit }
-      : {
-          limitCount: safeLimit,
-          whereClauses: [{ field: 'status', op: 'in', value: ['ACTIVE', 'active'] }],
-        },
+    { limitCount: safeLimit },
     (payload) => {
       const seq = ++pubSeq;
       void Promise.all(

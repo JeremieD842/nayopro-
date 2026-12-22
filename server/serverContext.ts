@@ -1,0 +1,3108 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import dotenv from 'dotenv';
+import type { NextFunction, Request, Response } from 'express';
+import { GoogleGenAI } from '@google/genai';
+import { BOSS_EMAIL, BOSS_UID, isBossEmail, isSamePhoneNumber } from '../shared/boss.ts';
+import {
+  ADMIN_SUPPORT_PHONE,
+  CLIENT_PREVIEW_USER_ID,
+  DATA_DIR,
+  addAdminLog,
+  decryptSecretCode,
+  encryptSecretCode,
+  getDb,
+  getEffectiveFounderEmail,
+  getEffectiveFounderPhone,
+  getPrimaryVaultKey,
+  normalizeCountryRestrictions,
+  recordTraceability,
+  isInPreviewStore,
+  runInPreviewStore,
+  saveDatabase,
+  timingSafeEqualSecret,
+  verifyPassword,
+  type AdminIpSecurityRecord,
+  type DatabaseState,
+  type StoredPostAccessCode,
+  type StoredUser,
+} from './store.ts';
+import { ADMIN_SECRET_PATH_SHA256 } from '../src/lib/security.ts';
+import type {
+  AdminNotificationChannelStatus,
+  AdminNotificationChannelsConfig,
+  AdminNotificationItem,
+  AdminNotificationTargetMenu,
+  AdminNotificationType,
+  BillboardAd,
+  BlockedAttemptRecord,
+  CountryRestrictionStatus,
+  DocumentAuthenticityResult,
+  EspacePost,
+  ExpertProfile,
+  FraudReasonCode,
+  IdentityDocumentType,
+  PatronSecurityAlert,
+  ReportItem,
+  StaffHierarchyLevel,
+  StaffPostRecord,
+  StaffRoleCode,
+  UserRole,
+} from '../src/types.ts';
+import { normalizeKinshasaPhone } from '../src/lib/geo.ts';
+
+export function normalizeSearchStr(val: string): string {
+  return val
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+export function inferDepartmentId(
+  profession: string,
+  departments: Array<{ id: string; name: string; services: string[] }>
+): string {
+  const q = normalizeSearchStr(profession);
+  if (!q) return 'dept-01';
+  for (const dep of departments) {
+    if (dep.services.some((s) => q.includes(normalizeSearchStr(s)) || normalizeSearchStr(s).includes(q))) {
+      return dep.id;
+    }
+    if (q.includes(normalizeSearchStr(dep.name.replace(/^\d+\.\s*/, '')))) {
+      return dep.id;
+    }
+  }
+  const keywordMap: Array<[string, string]> = [
+    ['plomb', 'dept-09'],
+    ['forage', 'dept-09'],
+    ['surpresseur', 'dept-09'],
+    ['citerne', 'dept-09'],
+    ['mecanic', 'dept-07'],
+    ['garage', 'dept-07'],
+    ['auto', 'dept-07'],
+    ['moto', 'dept-07'],
+    ['peint', 'dept-01'],
+    ['macon', 'dept-01'],
+    ['menuis', 'dept-01'],
+    ['carrel', 'dept-01'],
+    ['materiaux', 'dept-02'],
+    ['sable', 'dept-02'],
+    ['ciment', 'dept-02'],
+    ['quincaill', 'dept-02'],
+    ['location', 'dept-03'],
+    ['groupe', 'dept-03'],
+    ['engin', 'dept-03'],
+    ['excavat', 'dept-03'],
+    ['immo', 'dept-04'],
+    ['geometre', 'dept-04'],
+    ['courtier', 'dept-04'],
+    ['architect', 'dept-05'],
+    ['frigor', 'dept-06'],
+    ['clim', 'dept-06'],
+    ['froid', 'dept-06'],
+    ['serrur', 'dept-06'],
+    ['camera', 'dept-06'],
+    ['alarme', 'dept-06'],
+    ['soudeur', 'dept-17'],
+    ['usine', 'dept-17'],
+    ['mine', 'dept-17'],
+    ['industr', 'dept-17'],
+    ['solaire', 'dept-08'],
+    ['panneau', 'dept-08'],
+    ['electr', 'dept-08'],
+    ['nettoy', 'dept-10'],
+    ['jardin', 'dept-10'],
+    ['gardien', 'dept-10'],
+    ['sentinelle', 'dept-10'],
+    ['secur', 'dept-10'],
+    ['nounou', 'dept-11'],
+    ['baby', 'dept-11'],
+    ['repetiteur', 'dept-11'],
+    ['meuble', 'dept-11'],
+    ['coiff', 'dept-12'],
+    ['esthet', 'dept-12'],
+    ['coutur', 'dept-12'],
+    ['tailleur', 'dept-12'],
+    ['infirmier', 'dept-12'],
+    ['kine', 'dept-12'],
+    ['garde malade', 'dept-12'],
+    ['developp', 'dept-13'],
+    ['informat', 'dept-13'],
+    ['reseau', 'dept-13'],
+    ['marketing', 'dept-14'],
+    ['photo', 'dept-14'],
+    ['design', 'dept-14'],
+    ['coursier', 'dept-15'],
+    ['chauffeur', 'dept-15'],
+    ['livreur', 'dept-15'],
+    ['demenag', 'dept-15'],
+    ['taxi', 'dept-15'],
+    ['agri', 'dept-16'],
+    ['elev', 'dept-16'],
+    ['veterin', 'dept-16'],
+    ['grossiste', 'dept-18'],
+    ['commerce', 'dept-18'],
+    ['comptab', 'dept-19'],
+    ['avocat', 'dept-19'],
+    ['juriste', 'dept-19'],
+    ['foncier', 'dept-19'],
+    ['fiscal', 'dept-19'],
+    ['traiteur', 'dept-20'],
+    ['cuisin', 'dept-20'],
+    ['dj', 'dept-20'],
+    ['decor', 'dept-20'],
+  ];
+  for (const [kw, depId] of keywordMap) {
+    if (q.includes(kw)) return depId;
+  }
+  return 'dept-01';
+}
+
+dotenv.config();
+
+export const PORT = Number(process.env.PORT) || 3000;
+export const TOKEN_TTL_MS = 1000 * 60 * 60 * 24; // 24 heures
+
+export const ADMIN_IDLE_TIMEOUT_MS = 24 * 60 * 60 * 1000; // 24 heures de session Admin persistante
+export const EMPLOYEE_IDLE_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes d'inactivité employé
+export const CLIENT_PREVIEW_TTL_MS = 24 * 60 * 60 * 1000; // 24 heures d'aperçu Client isolé
+export const IS_SERVERLESS_RUNTIME = Boolean(
+  process.env.VERCEL || process.env.NOW_REGION || process.env.AWS_LAMBDA_FUNCTION_NAME
+);
+export const adminSessionActivity = new Map<string, number>();
+export const employeeSessionActivity = new Map<string, number>();
+
+let cachedDerivedSessionSecret: string | null = null;
+export function getSessionSecret(): string {
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret) return envSecret;
+  if (cachedDerivedSessionSecret) return cachedDerivedSessionSecret;
+  try {
+    const vaultSeed = getPrimaryVaultKey().toString('hex');
+    cachedDerivedSessionSecret = crypto
+      .createHmac('sha256', vaultSeed)
+      .update('nayopro-session-hmac-v2')
+      .digest('hex');
+    return cachedDerivedSessionSecret;
+  } catch {
+    cachedDerivedSessionSecret = crypto
+      .createHash('sha256')
+      .update('nayopro-session-fallback-2026')
+      .digest('hex');
+    return cachedDerivedSessionSecret;
+  }
+}
+
+export function sleepMs(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function normalizeFounderPhone(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const rawDigits = trimmed.replace(/[^\d]/g, '');
+  if (rawDigits.startsWith('00') && !rawDigits.startsWith('00243')) {
+    return rawDigits.slice(2);
+  }
+  return normalizeKinshasaPhone(trimmed);
+}
+
+export function isStrongAdminPassword(password: string): boolean {
+  return (
+    password.length >= 12 &&
+    /[A-Z]/.test(password) &&
+    /[a-z]/.test(password) &&
+    /\d/.test(password) &&
+    /[^A-Za-z0-9]/.test(password)
+  );
+}
+
+export function isSecretAdminRequestPath(reqPath: string): boolean {
+  const raw = String(reqPath || '').trim();
+  if (!raw) return false;
+  const trimmed = raw.replace(/\/+$/, '').toLowerCase();
+  if (!trimmed || trimmed === '/') return false;
+  const normalized = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  const envSecretRaw = process.env.ADMIN_SECRET_PATH?.trim().replace(/\/+$/, '').toLowerCase();
+  if (envSecretRaw && envSecretRaw.length >= 16) {
+    const envSecret = envSecretRaw.startsWith('/') ? envSecretRaw : `/${envSecretRaw}`;
+    return timingSafeEqualSecret(normalized, envSecret);
+  }
+  const digest = crypto.createHash('sha256').update(normalized).digest('hex');
+  return timingSafeEqualSecret(digest, ADMIN_SECRET_PATH_SHA256);
+}
+
+export interface ClientPreviewSandboxRecord {
+  jti: string;
+  adminUserId: string;
+  adminSessionVersion: number;
+  state: DatabaseState;
+  createdAt: number;
+  expiresAt: number;
+}
+export const clientPreviewSandboxes = new Map<string, ClientPreviewSandboxRecord>();
+
+export interface TokenPayload {
+  sub: string;
+  role: UserRole;
+  exp: number;
+  iat?: number;
+  jti?: string;
+  v?: number;
+  isClientPreview?: boolean;
+}
+
+export interface AuthenticatedRequest extends Request {
+  authUser?: {
+    id: string;
+    role: UserRole;
+    email?: string;
+    isBoss?: boolean;
+    jti?: string;
+    isClientPreview?: boolean;
+  };
+}
+
+export function getUserSessionVersion(user?: StoredUser | null): number {
+  const raw = user?.sessionVersion;
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : 1;
+}
+
+export function invalidateUserSessions(user: StoredUser, previousJti?: string): void {
+  user.sessionVersion = getUserSessionVersion(user) + 1;
+  if (previousJti) {
+    adminSessionActivity.delete(previousJti);
+  }
+  if (user.role === 'ADMIN') {
+    for (const [sandboxKey, entry] of clientPreviewSandboxes.entries()) {
+      if (entry.adminUserId === user.id) {
+        clientPreviewSandboxes.delete(sandboxKey);
+      }
+    }
+  }
+}
+
+export function pruneExpiredPreviewSandboxes(now = Date.now()): void {
+  for (const [key, entry] of clientPreviewSandboxes.entries()) {
+    if (now > entry.expiresAt) {
+      clientPreviewSandboxes.delete(key);
+    }
+  }
+}
+
+export function resolvePreviewSandbox(payload: TokenPayload): DatabaseState | null {
+  if (!payload.isClientPreview || payload.role !== 'CLIENT' || payload.sub !== CLIENT_PREVIEW_USER_ID || !payload.jti) {
+    return null;
+  }
+  const entry = clientPreviewSandboxes.get(payload.jti);
+  if (!entry || Date.now() > entry.expiresAt) {
+    clientPreviewSandboxes.delete(payload.jti);
+    return null;
+  }
+  const realDb = getDb();
+  const adminUser = realDb.users.find((u) => u.id === entry.adminUserId && u.role === 'ADMIN' && !u.suspended);
+  if (
+    !adminUser ||
+    getUserSessionVersion(adminUser) !== entry.adminSessionVersion ||
+    (payload.v ?? 1) !== entry.adminSessionVersion
+  ) {
+    clientPreviewSandboxes.delete(payload.jti);
+    return null;
+  }
+  return entry.state;
+}
+
+export function signSessionToken(
+  userId: string,
+  role: UserRole,
+  sessionVersion = 1,
+  options?: { isClientPreview?: boolean; ttlMs?: number; jti?: string }
+): string {
+  const now = Date.now();
+  const jti = options?.jti || crypto.randomBytes(12).toString('hex');
+  const isClientPreview = Boolean(options?.isClientPreview);
+  if (role === 'ADMIN' && !isClientPreview) {
+    adminSessionActivity.set(jti, now);
+  }
+  const defaultTtl = role === 'ADMIN' && !isClientPreview ? ADMIN_IDLE_TIMEOUT_MS : TOKEN_TTL_MS;
+  const payload: TokenPayload = {
+    sub: userId,
+    role,
+    iat: now,
+    exp: now + (options?.ttlMs ?? defaultTtl),
+    jti,
+    v: sessionVersion,
+    ...(isClientPreview ? { isClientPreview: true } : {}),
+  };
+  const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const signature = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
+  return `${encoded}.${signature}`;
+}
+
+export function verifySessionToken(token: string): TokenPayload | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  if (!encoded || !sig) return null;
+  const expectedSig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expectedSig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as TokenPayload;
+    if (!parsed.sub || !parsed.role || typeof parsed.exp !== 'number') return null;
+    if (Date.now() > parsed.exp) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export interface EmployeeTokenPayload {
+  kind: 'EMPLOYEE';
+  dossierId: string;
+  postId: string;
+  accessCodeId: string;
+  accessCode: string;
+  roleCode: StaffRoleCode;
+  hierarchyLevel: StaffHierarchyLevel;
+  cityOrCountry: string;
+  jti: string;
+  iat: number;
+  exp: number;
+}
+
+export interface EmployeeAuthenticatedRequest extends Request {
+  employeeAuth?: {
+    dossierId: string;
+    postId: string;
+    accessCodeId: string;
+    accessCode: string;
+    employeeName: string;
+    roleCode: StaffRoleCode;
+    hierarchyLevel: StaffHierarchyLevel;
+    cityOrCountry: string;
+    jti: string;
+  };
+}
+
+export function signEmployeeToken(params: {
+  dossierId: string;
+  postId: string;
+  accessCodeId: string;
+  accessCode: string;
+  roleCode: StaffRoleCode;
+  hierarchyLevel: StaffHierarchyLevel;
+  cityOrCountry: string;
+}): { token: string; jti: string } {
+  const now = Date.now();
+  const jti = crypto.randomBytes(12).toString('hex');
+  employeeSessionActivity.set(jti, now);
+  const payload: EmployeeTokenPayload = {
+    kind: 'EMPLOYEE',
+    dossierId: params.dossierId,
+    postId: params.postId,
+    accessCodeId: params.accessCodeId,
+    accessCode: params.accessCode,
+    roleCode: params.roleCode,
+    hierarchyLevel: params.hierarchyLevel,
+    cityOrCountry: params.cityOrCountry,
+    jti,
+    iat: now,
+    exp: now + EMPLOYEE_IDLE_TIMEOUT_MS,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
+  return { token: `${encoded}.${sig}`, jti };
+}
+
+export function verifyEmployeeToken(token: string): EmployeeTokenPayload | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  if (!encoded || !sig) return null;
+  const expectedSig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expectedSig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as EmployeeTokenPayload;
+    if (parsed.kind !== 'EMPLOYEE' || !parsed.dossierId || !parsed.accessCodeId || typeof parsed.exp !== 'number') {
+      return null;
+    }
+    if (Date.now() > parsed.exp) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function recordPatronSecurityAlert(params: {
+  actorName: string;
+  actorRoleCode: string;
+  accessCode?: string;
+  attemptedAction: string;
+  severity?: 'CRITIQUE' | 'HAUTE';
+}): void {
+  const db = getDb();
+  const alert: PatronSecurityAlert = {
+    id: `sec-al-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    actorName: sanitizeText(params.actorName, 100) || 'Employé inconnu',
+    actorRoleCode: sanitizeText(params.actorRoleCode, 50) || 'EMPLOYE',
+    accessCode: params.accessCode ? sanitizeText(params.accessCode, 40) : undefined,
+    attemptedAction: sanitizeText(params.attemptedAction, 260),
+    severity: params.severity || 'CRITIQUE',
+    createdAt: new Date().toISOString(),
+    acknowledged: false,
+  };
+  db.patronSecurityAlerts.unshift(alert);
+  if (db.patronSecurityAlerts.length > 300) db.patronSecurityAlerts = db.patronSecurityAlerts.slice(0, 300);
+  db.adminLogs.unshift({
+    id: `log-sec-${Date.now()}`,
+    action: 'ALERTE SÉCURITÉ BOSS',
+    targetLabel: `${alert.actorName} (${alert.actorRoleCode}) : ${alert.attemptedAction}`,
+    adminName: 'Bouclier NAYOPRO',
+    createdAt: alert.createdAt,
+  });
+  saveDatabase();
+}
+
+export function sanitizeAccessCodePublic(rec: StoredPostAccessCode): Omit<StoredPostAccessCode, 'passwordHash'> {
+  const { passwordHash: _omit, ...rest } = rec;
+  return rest;
+}
+
+export function extractEmployeeTokenFromReq(req: Request): EmployeeTokenPayload | null {
+  const empHeader = typeof req.headers['x-employee-token'] === 'string' ? req.headers['x-employee-token'].trim() : '';
+  if (empHeader) {
+    return verifyEmployeeToken(empHeader);
+  }
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    return verifyEmployeeToken(authHeader.slice(7).trim());
+  }
+  return null;
+}
+
+export function requireEmployeeAuth(req: EmployeeAuthenticatedRequest, res: Response, next: NextFunction): void {
+  const payload = extractEmployeeTokenFromReq(req);
+  if (!payload) {
+    res.status(401).json({ error: 'Session employé invalide ou expirée (30 min d’inactivité).' });
+    return;
+  }
+  const now = Date.now();
+  const lastActivity = employeeSessionActivity.get(payload.jti) ?? payload.iat;
+  if (!lastActivity || now - lastActivity > EMPLOYEE_IDLE_TIMEOUT_MS) {
+    employeeSessionActivity.delete(payload.jti);
+    res.status(401).json({ error: 'Déconnexion automatique après 30 minutes d’inactivité.' });
+    return;
+  }
+  const db = getDb();
+  const codeRec = db.postAccessCodes.find((c) => c.id === payload.accessCodeId);
+  const dossier = db.employeeDossiers.find((d) => d.id === payload.dossierId);
+  const post = db.staffPosts.find((p) => p.id === payload.postId);
+  if (!codeRec || codeRec.status !== 'ACTIF' || !dossier || dossier.status !== 'ACTIF' || !post || post.status === 'DESACTIVE') {
+    employeeSessionActivity.delete(payload.jti);
+    res.status(403).json({
+      error: 'Code d’accès révoqué ou poste désactivé par le Patron.',
+      code: 'EMPLOYEE_ACCESS_REVOKED',
+    });
+    return;
+  }
+  employeeSessionActivity.set(payload.jti, now);
+  req.employeeAuth = {
+    dossierId: dossier.id,
+    postId: post.id,
+    accessCodeId: codeRec.id,
+    accessCode: codeRec.accessCode,
+    employeeName: dossier.fullName,
+    roleCode: post.roleCode,
+    hierarchyLevel: post.hierarchyLevel,
+    cityOrCountry: post.cityOrCountry,
+    jti: payload.jti,
+  };
+  next();
+}
+
+export const VALID_ID_DOC_TYPES: IdentityDocumentType[] = [
+  'CARTE_ELECTEUR',
+  'CARTE_IDENTITE',
+  'PASSEPORT',
+  'PERMIS_TRAVAIL',
+  'PERMIS_CONDUIRE',
+];
+
+export function buildCityCodeFromPost(title: string, cityOrCountry: string, roleCode: StaffRoleCode): string {
+  const cleanCity = cityOrCountry
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Za-z]/g, '')
+    .toUpperCase();
+  if (roleCode === 'SECRETAIRE_GENERALE') return 'SEC';
+  if (roleCode === 'DIRECTEUR_ADJOINT') return 'DGA';
+  if (roleCode === 'COMPTABLE_FINANCIER') return 'CMP';
+  if (roleCode === 'DIRECTEUR_NATIONAL_RDC') return 'NAT';
+  if (roleCode === 'DIRECTEUR_INTERNATIONAL') return 'INT';
+  if (roleCode === 'DIRECTEUR_PROVINCIAL') return cleanCity.slice(0, 3) || 'PRV';
+  if (roleCode === 'MARKETING') return 'MKT';
+  if (roleCode === 'RECEPTIONNISTE') return 'RCP';
+  if (roleCode === 'AGENT_TERRAIN') return 'AGT';
+  if (cleanCity.length >= 3) return cleanCity.slice(0, 3);
+  const cleanTitle = title.replace(/[^A-Za-z]/g, '').toUpperCase();
+  return cleanTitle.slice(0, 3) || 'EMP';
+}
+
+export function generateNextPostAccessCode(db: DatabaseState, post: StaffPostRecord): { accessCode: string; sequenceNumber: number } {
+  const cityPrefix = buildCityCodeFromPost(post.title, post.cityOrCountry, post.roleCode);
+  const existingForPost = db.postAccessCodes.filter((c) => c.postId === post.id);
+  const maxSeq = existingForPost.reduce((acc, item) => Math.max(acc, item.sequenceNumber || 0), 0);
+  const nextSeq = maxSeq + 1;
+  const seqLabel = String(nextSeq).padStart(3, '0');
+  return {
+    accessCode: `NAYO-${cityPrefix}-${seqLabel}`,
+    sequenceNumber: nextSeq,
+  };
+}
+
+export function getNextTargetRoleForReport(roleCode: StaffRoleCode): StaffRoleCode {
+  switch (roleCode) {
+    case 'AGENT_TERRAIN':
+      return 'DELEGUE_COMMERCIAL';
+    case 'DELEGUE_COMMERCIAL':
+      return 'DIRECTEUR_PROVINCIAL';
+    case 'DIRECTEUR_PROVINCIAL':
+      return 'DIRECTEUR_NATIONAL_RDC';
+    case 'DIRECTEUR_NATIONAL_RDC':
+    case 'DIRECTEUR_INTERNATIONAL':
+      return 'DIRECTEUR_ADJOINT';
+    case 'DIRECTEUR_ADJOINT':
+    case 'COMPTABLE_FINANCIER':
+    case 'MARKETING':
+    case 'RECEPTIONNISTE':
+      return 'SECRETAIRE_GENERALE';
+    case 'SECRETAIRE_GENERALE':
+      return 'PATRON_FONDATEUR';
+    default:
+      return 'SECRETAIRE_GENERALE';
+  }
+}
+
+export async function analyzeDocumentServerAuthenticity(
+  dataUrl: string,
+  docKind: 'IDENTITY' | 'DIPLOMA',
+  clientSignals: string[] = []
+): Promise<DocumentAuthenticityResult> {
+  const nowIso = new Date().toISOString();
+  const base64Match = dataUrl.match(/^data:(image\/[a-z0-9.+-]+|application\/pdf);base64,([A-Za-z0-9+/=]+)$/i);
+  if (!base64Match) {
+    return {
+      verdict: 'DOCUMENT_NON_AUTHENTIQUE',
+      confidence: 0.92,
+      message: 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL',
+      signals: ['FORMAT_INVALIDE', ...clientSignals],
+      checkedBy: 'CLIENT_HEURISTICS',
+      checkedAt: nowIso,
+    };
+  }
+  const mimeType = base64Match[1].toLowerCase();
+  const base64Payload = base64Match[2];
+  const rawBuffer = Buffer.from(base64Payload, 'base64');
+  const asciiProbe = rawBuffer.subarray(0, Math.min(rawBuffer.length, 65536)).toString('latin1').toLowerCase();
+
+  const suspiciousTokens = [
+    'photoshop',
+    'midjourney',
+    'dall-e',
+    'openai',
+    'chatgpt',
+    'stable diffusion',
+    'comfyui',
+    'canva',
+    'illustrator',
+    'gimp',
+    'c2pa',
+    'firefly',
+    'imagen',
+    'bing image',
+  ];
+  const foundSuspicious = suspiciousTokens.filter((tok) => asciiProbe.includes(tok));
+  if (foundSuspicious.length > 0) {
+    return {
+      verdict: 'DOCUMENT_NON_AUTHENTIQUE',
+      confidence: 0.95,
+      message: 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL',
+      signals: [...foundSuspicious.map((s) => `TAG_${s.toUpperCase()}`), ...clientSignals],
+      checkedBy: 'CLIENT_HEURISTICS',
+      checkedAt: nowIso,
+    };
+  }
+
+  // Inspection Gemini Vision via Interactions API si GEMINI_API_KEY est configurée et fichier image
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  if (geminiKey && mimeType.startsWith('image/') && rawBuffer.length > 1024 && rawBuffer.length <= 4_500_000) {
+    try {
+      const ai = new GoogleGenAI({
+        apiKey: geminiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+      const interaction = await ai.interactions.create({
+        model: 'gemini-4-hydrogen',
+        system_instruction:
+          'You are an anti-fraud document authenticity inspector. Distinguish genuine smartphone/camera photos of physical ID cards or diplomas (natural lighting, perspective, paper/plastic grain, real background) from AI-generated images, obvious digital mockups/Photoshop edits, flat blank computer templates, or synthetic illustrations. Be balanced: real imperfect phone photos of genuine cards must return DOCUMENT_AUTHENTIQUE.',
+        input: [
+          {
+            type: 'image',
+            mime_type: mimeType,
+            data: base64Payload,
+          },
+          {
+            type: 'text',
+            text: `Inspect this uploaded ${docKind === 'DIPLOMA' ? 'diploma/certificate' : 'identity document'} photo. Return JSON with verdict: DOCUMENT_AUTHENTIQUE if it looks like a real photo of a physical document; DOCUMENT_NON_AUTHENTIQUE if clearly AI-generated, digitally fabricated, blank, or edited screenshot; EN_ATTENTE_VERIFICATION_MANUELLE if blurry or uncertain.`,
+          },
+        ],
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              verdict: {
+                type: 'string',
+                enum: ['DOCUMENT_AUTHENTIQUE', 'DOCUMENT_NON_AUTHENTIQUE', 'EN_ATTENTE_VERIFICATION_MANUELLE'],
+              },
+              confidence: { type: 'number' },
+              reason: { type: 'string' },
+            },
+            required: ['verdict', 'confidence', 'reason'],
+          },
+        },
+        store: false,
+      });
+
+      const rawText = interaction.output_text || '';
+      const parsed = JSON.parse(rawText) as {
+        verdict?: DocumentAuthenticityResult['verdict'];
+        confidence?: number;
+        reason?: string;
+      };
+      if (
+        parsed.verdict === 'DOCUMENT_AUTHENTIQUE' ||
+        parsed.verdict === 'DOCUMENT_NON_AUTHENTIQUE' ||
+        parsed.verdict === 'EN_ATTENTE_VERIFICATION_MANUELLE'
+      ) {
+        return {
+          verdict: parsed.verdict,
+          confidence: typeof parsed.confidence === 'number' ? Math.max(0, Math.min(1, parsed.confidence)) : 0.8,
+          message:
+            parsed.verdict === 'DOCUMENT_NON_AUTHENTIQUE'
+              ? 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL'
+              : parsed.verdict === 'DOCUMENT_AUTHENTIQUE'
+                ? 'DOCUMENT AUTHENTIQUE'
+                : 'EN ATTENTE VÉRIFICATION MANUELLE',
+          signals: [...clientSignals, parsed.reason ? `AI:${parsed.reason.slice(0, 100)}` : 'GEMINI_CHECK'],
+          checkedBy: 'HYBRID',
+          checkedAt: nowIso,
+        };
+      }
+    } catch {
+      // fallback to deterministic heuristics if Gemini unavailable
+    }
+  }
+
+  // Fallback déterministe si Gemini indisponible ou fichier PDF
+  const hasRejectionClientSignal =
+    clientSignals.some((s) => s.startsWith('REJECT_') || s.startsWith('SYNTHETIC_') || s === 'SOFTWARE_EDITOR_EXIF_MARKER') ||
+    (clientSignals.includes('SUSPECT_FILENAME_AI_MARKER') && clientSignals.includes('LOW_RESOLUTION_THUMBNAIL'));
+  if (hasRejectionClientSignal) {
+    return {
+      verdict: 'DOCUMENT_NON_AUTHENTIQUE',
+      confidence: 0.86,
+      message: 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL',
+      signals: clientSignals,
+      checkedBy: 'CLIENT_HEURISTICS',
+      checkedAt: nowIso,
+    };
+  }
+  const hasCameraMetadata = asciiProbe.includes('exif') || asciiProbe.includes('jfif');
+  if (clientSignals.some((s) => s.startsWith('WARN_')) && !hasCameraMetadata) {
+    return {
+      verdict: 'EN_ATTENTE_VERIFICATION_MANUELLE',
+      confidence: 0.6,
+      message: 'EN ATTENTE VÉRIFICATION MANUELLE',
+      signals: clientSignals,
+      checkedBy: 'CLIENT_HEURISTICS',
+      checkedAt: nowIso,
+    };
+  }
+  if (mimeType === 'application/pdf') {
+    return {
+      verdict: 'EN_ATTENTE_VERIFICATION_MANUELLE',
+      confidence: 0.68,
+      message: 'EN ATTENTE VÉRIFICATION MANUELLE',
+      signals: ['PDF_UPLOAD', ...clientSignals],
+      checkedBy: 'CLIENT_HEURISTICS',
+      checkedAt: nowIso,
+    };
+  }
+  return {
+    verdict: 'DOCUMENT_AUTHENTIQUE',
+    confidence: hasCameraMetadata ? 0.88 : 0.76,
+    message: 'DOCUMENT AUTHENTIQUE',
+    signals: hasCameraMetadata ? ['CAMERA_METADATA_OK', ...clientSignals] : ['PHOTO_CHECKS_OK', ...clientSignals],
+    checkedBy: 'CLIENT_HEURISTICS',
+    checkedAt: nowIso,
+  };
+}
+
+// Limitation des tentatives de connexion (Rate Limiting anti brute-force & anti-abus)
+export interface RateBucket {
+  count: number;
+  resetAt: number;
+}
+const authFailureBuckets = new Map<string, RateBucket>();
+const apiRequestBuckets = new Map<string, RateBucket>();
+const publicActionBuckets = new Map<string, RateBucket>();
+const AUTH_MAX_FAILURES = 5;
+const AUTH_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+const API_MAX_REQUESTS = 180;
+const API_WINDOW_MS = 60 * 1000; // 1 minute
+const MAX_RATE_BUCKET_ENTRIES = 10_000;
+
+function pruneRateBuckets(map: Map<string, RateBucket>, now: number): void {
+  if (map.size <= MAX_RATE_BUCKET_ENTRIES) return;
+  for (const [k, v] of map.entries()) {
+    if (now > v.resetAt || map.size > MAX_RATE_BUCKET_ENTRIES) {
+      map.delete(k);
+    }
+    if (map.size <= Math.floor(MAX_RATE_BUCKET_ENTRIES * 0.8)) break;
+  }
+}
+
+export function normalizeIpAddress(rawIp: string | undefined): string {
+  if (!rawIp) return 'unknown';
+  const trimmed = rawIp.trim();
+  if (!trimmed) return 'unknown';
+  return trimmed.startsWith('::ffff:') ? trimmed.slice(7) : trimmed;
+}
+
+export function isTestOrLocalIp(rawIp: string): boolean {
+  const clean = rawIp.replace(/^::ffff:/i, '').trim().toLowerCase();
+  if (!clean || clean === 'unknown' || clean === '::1' || clean === 'localhost') return true;
+  if (
+    clean.startsWith('127.') ||
+    clean.startsWith('10.') ||
+    clean.startsWith('192.168.') ||
+    clean.startsWith('169.254.')
+  ) {
+    return true;
+  }
+  if (clean.startsWith('fc') || clean.startsWith('fd') || clean.startsWith('fe80:')) return true;
+  const m172 = clean.match(/^172\.(\d+)\./);
+  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true;
+  if (clean.startsWith('192.0.2.') || clean.startsWith('198.51.100.') || clean.startsWith('203.0.113.')) {
+    return true;
+  }
+  if (clean.startsWith('198.18.') || clean.startsWith('198.19.')) return true;
+  return false;
+}
+
+export function getClientIp(req: Request): string {
+  const cfIp = req.headers['cf-connecting-ip'];
+  const trueIp = req.headers['true-client-ip'];
+  const realIp = req.headers['x-real-ip'];
+  const singleHeaderIp = normalizeIpAddress(
+    (Array.isArray(cfIp) ? cfIp[0] : cfIp) ||
+      (Array.isArray(trueIp) ? trueIp[0] : trueIp) ||
+      (Array.isArray(realIp) ? realIp[0] : realIp)
+  );
+  if (singleHeaderIp && singleHeaderIp !== 'unknown') {
+    return singleHeaderIp;
+  }
+  const xff = req.headers['x-forwarded-for'];
+  const xffList = (Array.isArray(xff) ? xff.join(',') : String(xff || ''))
+    .split(',')
+    .map((s) => normalizeIpAddress(s))
+    .filter((ip) => ip && ip !== 'unknown');
+  if (xffList.length > 0) {
+    const firstPublic = xffList.find((ip) => !isTestOrLocalIp(ip));
+    return firstPublic || xffList[0];
+  }
+  return normalizeIpAddress(req.ip || req.socket.remoteAddress);
+}
+
+export function getClientFingerprint(req: Request, userId?: string): string {
+  const ip = getClientIp(req);
+  const ua = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : '';
+  const uaHash = crypto.createHash('sha256').update(ua).digest('hex').slice(0, 16);
+  return userId ? `${ip}_${uaHash}_${userId}` : `${ip}_${uaHash}`;
+}
+
+export function checkPublicActionRateLimit(
+  key: string,
+  maxRequests: number,
+  windowMs: number
+): { allowed: boolean; retryAfterSec: number } {
+  const now = Date.now();
+  pruneRateBuckets(publicActionBuckets, now);
+  const bucket = publicActionBuckets.get(key);
+  if (!bucket || now > bucket.resetAt) {
+    publicActionBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return { allowed: true, retryAfterSec: 0 };
+  }
+  if (bucket.count >= maxRequests) {
+    return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)) };
+  }
+  bucket.count += 1;
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+export function checkAuthRateLimit(key: string): { allowed: boolean; retryAfterSec: number } {
+  const now = Date.now();
+  const bucket = authFailureBuckets.get(key);
+  if (!bucket || now > bucket.resetAt) {
+    return { allowed: true, retryAfterSec: 0 };
+  }
+  if (bucket.count >= AUTH_MAX_FAILURES) {
+    return { allowed: false, retryAfterSec: Math.ceil((bucket.resetAt - now) / 1000) };
+  }
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+export function recordAuthFailure(key: string): void {
+  const now = Date.now();
+  pruneRateBuckets(authFailureBuckets, now);
+  const bucket = authFailureBuckets.get(key);
+  if (!bucket || now > bucket.resetAt) {
+    authFailureBuckets.set(key, { count: 1, resetAt: now + AUTH_WINDOW_MS });
+  } else {
+    bucket.count += 1;
+  }
+}
+
+export function clearAuthFailures(key: string): void {
+  authFailureBuckets.delete(key);
+}
+
+// =========================================================================
+// BOUCLIER DE SÉCURITÉ PLANÉTAIRE MULTI-PAYS (Site + Apps Play Store)
+// =========================================================================
+export interface PlanetaryAttackEvent {
+  ts: number;
+  ip: string;
+  country: string;
+  path: string;
+  reason: string;
+}
+
+export interface PlanetaryIpBan {
+  blockedUntil: number;
+  strikes: number;
+  country: string;
+  lastReason: string;
+  updatedAt: number;
+}
+
+export const planetaryAttackEvents: PlanetaryAttackEvent[] = [];
+export const planetaryBlockedIps = new Map<string, PlanetaryIpBan>();
+export const planetaryShieldState = {
+  globalShieldUntil: 0,
+  lastGlobalShieldAlertAt: 0,
+};
+export const PLANETARY_EVENT_TTL_MS = 10 * 60 * 1000;
+export const PLANETARY_COORDINATED_WINDOW_MS = 2 * 60 * 1000;
+export const PLANETARY_BAN_30M_MS = 30 * 60 * 1000;
+export const PLANETARY_BAN_24H_MS = 24 * 60 * 60 * 1000;
+export const PLANETARY_GLOBAL_SHIELD_MS = 10 * 60 * 1000;
+
+export function detectCountryHeaderSync(req: Request): string {
+  const candidates = [
+    req.headers['cf-ipcountry'],
+    req.headers['x-vercel-ip-country'],
+    req.headers['x-appengine-country'],
+    req.headers['x-geo-country'],
+    req.headers['x-country-code'],
+  ];
+  for (const rawVal of candidates) {
+    const val = (Array.isArray(rawVal) ? rawVal[0] : rawVal || '').trim().toUpperCase();
+    if (/^[A-Z]{2}$/.test(val) && val !== 'XX' && val !== 'T1') {
+      return val;
+    }
+  }
+  return 'GLOBAL';
+}
+
+// =========================================================================
+// 3 SÉCURITÉS SUPPLÉMENTAIRES : 2FA BOSS + BACKUP 30J + ALERTES TEMPS RÉEL
+// =========================================================================
+export type Boss2faChannel = 'email';
+export type BossAlertType =
+  | 'BOSS_5_FAILED'
+  | 'ADMIN_URL_ATTACK'
+  | 'UNAUTHORIZED_MODIFICATION'
+  | 'BOSS_NEW_DEVICE'
+  | 'COORDINATED_ATTACK'
+  | 'RECOVERY_FAILED';
+
+export const BOSS_2FA_TTL_MS = 10 * 60 * 1000;
+export const BOSS_2FA_MAX_ATTEMPTS = 5;
+export const BACKUP_RETENTION_MAX = 30;
+export const BACKUPS_DIR = path.resolve(
+  process.env.BACKUP_DIR?.trim() || path.join(path.dirname(DATA_DIR), 'nayopro-backups-vault')
+);
+
+export interface IpGeoLocationInfo {
+  ip: string;
+  isTest: boolean;
+  countryCode: string;
+  countryName: string;
+  city: string;
+  displayLabel: string;
+}
+
+const ipGeoDetailCache = new Map<
+  string,
+  { countryCode: string; countryName: string; city: string; expiresAt: number }
+>();
+
+const ISO_COUNTRY_NAMES_FR: Record<string, string> = {
+  CD: 'RDC (Congo-Kinshasa)',
+  CG: 'Congo-Brazzaville',
+  FR: 'France',
+  BE: 'Belgique',
+  US: 'États-Unis',
+  CA: 'Canada',
+  GB: 'Royaume-Uni',
+  CH: 'Suisse',
+  CM: 'Cameroun',
+  CI: "Côte d'Ivoire",
+  SN: 'Sénégal',
+  GA: 'Gabon',
+  AO: 'Angola',
+  KE: 'Kenya',
+  RW: 'Rwanda',
+  ZA: 'Afrique du Sud',
+  DE: 'Allemagne',
+  IT: 'Italie',
+  ES: 'Espagne',
+  AE: 'Émirats Arabes Unis',
+  CN: 'Chine',
+  BR: 'Brésil',
+  MA: 'Maroc',
+  NG: 'Nigeria',
+};
+
+export async function resolveIpGeoLocation(req: Request): Promise<IpGeoLocationInfo> {
+  const ip = getClientIp(req);
+  const explicitTestHeader = String(req.headers['x-nayopro-test'] || '').trim() === '1';
+  if (explicitTestHeader || isTestOrLocalIp(ip)) {
+    return {
+      ip,
+      isTest: true,
+      countryCode: 'TEST',
+      countryName: 'TEST',
+      city: 'TEST',
+      displayLabel: `TEST (${ip})`,
+    };
+  }
+
+  let countryCode = detectCountryHeaderSync(req);
+  if (countryCode === 'GLOBAL') countryCode = '';
+  let city = '';
+  const cityHeaderCandidates = [
+    req.headers['cf-ipcity'],
+    req.headers['x-appengine-city'],
+    req.headers['x-vercel-ip-city'],
+    req.headers['x-geo-city'],
+  ];
+  for (const rawCity of cityHeaderCandidates) {
+    const val = decodeURIComponent(String(Array.isArray(rawCity) ? rawCity[0] : rawCity || '')).trim();
+    if (val && val.toUpperCase() !== 'XX' && val !== '?') {
+      city = val;
+      break;
+    }
+  }
+
+  const cached = ipGeoDetailCache.get(ip);
+  if (cached && cached.expiresAt > Date.now()) {
+    countryCode = countryCode || cached.countryCode;
+    city = city || cached.city;
+    const countryName = cached.countryName || ISO_COUNTRY_NAMES_FR[countryCode] || countryCode || 'Inconnu';
+    const finalCity = city || 'Ville inconnue';
+    return {
+      ip,
+      isTest: false,
+      countryCode: countryCode || 'INCONNU',
+      countryName,
+      city: finalCity,
+      displayLabel: `${ip} (${finalCity}, ${countryName})`,
+    };
+  }
+
+  let countryName = countryCode ? ISO_COUNTRY_NAMES_FR[countryCode] || countryCode : '';
+  if (!countryCode || !city) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 1800);
+      const geoRes = await fetch(`https://ipapi.co/${encodeURIComponent(ip)}/json/`, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'NAYOpro-GeoGuard/1.0' },
+      });
+      clearTimeout(timer);
+      if (geoRes.ok) {
+        const j = (await geoRes.json()) as {
+          country_code?: string;
+          country_name?: string;
+          city?: string;
+          error?: boolean;
+        };
+        if (!j.error) {
+          if (!countryCode && typeof j.country_code === 'string' && /^[A-Z]{2}$/i.test(j.country_code)) {
+            countryCode = j.country_code.toUpperCase();
+          }
+          if (typeof j.country_name === 'string' && j.country_name.trim()) {
+            countryName = ISO_COUNTRY_NAMES_FR[countryCode] || j.country_name.trim();
+          }
+          if (!city && typeof j.city === 'string' && j.city.trim()) {
+            city = j.city.trim();
+          }
+        }
+      }
+    } catch {
+      // fallback below
+    }
+  }
+
+  if (!countryCode || !city) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 1800);
+      const geoRes2 = await fetch(`https://ipwho.is/${encodeURIComponent(ip)}`, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'NAYOpro-GeoGuard/1.0' },
+      });
+      clearTimeout(timer);
+      if (geoRes2.ok) {
+        const j2 = (await geoRes2.json()) as {
+          success?: boolean;
+          country_code?: string;
+          country?: string;
+          city?: string;
+        };
+        if (j2.success !== false) {
+          if (!countryCode && typeof j2.country_code === 'string' && /^[A-Z]{2}$/i.test(j2.country_code)) {
+            countryCode = j2.country_code.toUpperCase();
+          }
+          if (!countryName && typeof j2.country === 'string' && j2.country.trim()) {
+            countryName = ISO_COUNTRY_NAMES_FR[countryCode] || j2.country.trim();
+          }
+          if (!city && typeof j2.city === 'string' && j2.city.trim()) {
+            city = j2.city.trim();
+          }
+        }
+      }
+    } catch {
+      // best effort
+    }
+  }
+
+  const finalCountryCode = countryCode || 'INCONNU';
+  const finalCountryName = countryName || ISO_COUNTRY_NAMES_FR[finalCountryCode] || finalCountryCode;
+  const finalCity = city || 'Ville inconnue';
+  ipGeoDetailCache.set(ip, {
+    countryCode: finalCountryCode,
+    countryName: finalCountryName,
+    city: finalCity,
+    expiresAt: Date.now() + 60 * 60 * 1000,
+  });
+
+  return {
+    ip,
+    isTest: false,
+    countryCode: finalCountryCode,
+    countryName: finalCountryName,
+    city: finalCity,
+    displayLabel: `${ip} (${finalCity}, ${finalCountryName})`,
+  };
+}
+
+export interface BossPending2faChallenge {
+  userId: string;
+  targetRole: UserRole;
+  loginFlow: 'admin' | 'code' | 'password' | 'claim';
+  purpose: 'login' | 'reset';
+  codeHash: string;
+  salt: string;
+  expiresAt: number;
+  attempts: number;
+  channel: Boss2faChannel;
+  ip: string;
+  country: string;
+  city: string;
+  isTest: boolean;
+  device: string;
+  uaHash: string;
+  createdAt: number;
+}
+
+export function isBossAccountMatch(
+  dbState: DatabaseState,
+  candidate?: { id?: string | null; email?: string | null; phone?: string | null; role?: string | null } | null,
+  rawIdentifier?: string | null
+): boolean {
+  const founderPhone = getEffectiveFounderPhone(dbState);
+  if (candidate) {
+    if (candidate.role === 'ADMIN') return true;
+    if (candidate.id && candidate.id === BOSS_UID) return true;
+    if (isBossEmail(candidate.email)) return true;
+    if (founderPhone && isSamePhoneNumber(candidate.phone, founderPhone)) return true;
+  }
+  if (rawIdentifier) {
+    if (isBossEmail(rawIdentifier)) return true;
+    if (founderPhone && isSamePhoneNumber(rawIdentifier, founderPhone)) return true;
+  }
+  return false;
+}
+
+export const bossPending2faChallenges = new Map<string, BossPending2faChallenge>();
+export interface BossPendingForgotChallenge {
+  challengeId: string;
+  email: string;
+  codeHash: string;
+  salt: string;
+  expiresAt: number;
+  attempts: number;
+  ip: string;
+  createdAt: number;
+}
+export const bossPendingForgotChallenges = new Map<string, BossPendingForgotChallenge>();
+let lastDailyBackupDateKey = '';
+
+export function hashOtpCode(code: string, salt: string): string {
+  return crypto.createHash('sha256').update(`${salt}:${code}`).digest('hex');
+}
+
+export function verifyOtpCode(code: string, salt: string, expectedHash: string): boolean {
+  const actual = hashOtpCode(code, salt);
+  if (actual.length !== expectedHash.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(actual, 'utf8'), Buffer.from(expectedHash, 'utf8'));
+}
+
+export function generate6DigitOtp(): string {
+  return String(crypto.randomInt(100000, 1000000));
+}
+
+export function normalizeBoss2faChannel(_raw?: unknown): Boss2faChannel {
+  return 'email';
+}
+
+export function maskEmailAddress(email: string): string {
+  const [local, domain] = String(email || '').split('@');
+  if (!domain) return '***';
+  const head = local.length > 2 ? `${local.slice(0, 2)}***${local.slice(-1)}` : '***';
+  return `${head}@${domain}`;
+}
+
+export function maskPhoneNumber(phone: string): string {
+  const digits = String(phone || '').replace(/[^\d+]/g, '');
+  if (digits.length < 6) return '***';
+  return `${digits.slice(0, 5)}***${digits.slice(-2)}`;
+}
+
+export function computeUaHash(req: Request): string {
+  const ua = String(req.headers['user-agent'] || 'unknown');
+  return crypto.createHash('sha256').update(ua).digest('hex').slice(0, 16);
+}
+
+export function formatDeviceLabel(req: Request): string {
+  const ua = String(req.headers['user-agent'] || '').slice(0, 260);
+  if (!ua) return 'Appareil inconnu';
+  const os = /android/i.test(ua)
+    ? 'Android'
+    : /iphone|ipad|ipod/i.test(ua)
+      ? 'iOS'
+      : /windows/i.test(ua)
+        ? 'Windows'
+        : /macintosh|mac os x/i.test(ua)
+          ? 'macOS'
+          : /linux/i.test(ua)
+            ? 'Linux'
+            : 'Appareil';
+  const browser = /edg\//i.test(ua)
+    ? 'Edge'
+    : /chrome\//i.test(ua) && !/opr\//i.test(ua)
+      ? 'Chrome'
+      : /firefox\//i.test(ua)
+        ? 'Firefox'
+        : /safari\//i.test(ua) && !/chrome\//i.test(ua)
+          ? 'Safari'
+          : /curl\//i.test(ua)
+            ? 'curl'
+            : 'Navigateur';
+  return `${os} / ${browser}`;
+}
+
+export function normalizeRecoveryAnswer(raw: unknown): string {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+export function pruneExpiredBoss2faChallenges(now = Date.now()): void {
+  for (const [id, ch] of bossPending2faChallenges.entries()) {
+    if (ch.expiresAt <= now) {
+      bossPending2faChallenges.delete(id);
+    }
+  }
+  if (bossPending2faChallenges.size > 100) {
+    const oldest = Array.from(bossPending2faChallenges.entries()).sort((a, b) => a[1].createdAt - b[1].createdAt);
+    for (let i = 0; i < oldest.length - 100; i++) {
+      bossPending2faChallenges.delete(oldest[i][0]);
+    }
+  }
+}
+
+export const bossEmailUnlockTokens = new Map<string, { expiresAt: number; ip: string }>();
+
+export function verifyBossCredential(password: string, dbState: DatabaseState, user?: StoredUser): boolean {
+  if (!password) return false;
+  const envPass = !dbState.adminCredentialOverriddenAt ? process.env.ADMIN_PASSCODE?.trim() : '';
+  const envPin = process.env.ADMIN_PIN?.trim();
+  if (user?.passwordHash && verifyPassword(password, user.passwordHash)) return true;
+  if (envPass && timingSafeEqualSecret(password, envPass)) return true;
+  if (dbState.adminCredentialHash && verifyPassword(password, dbState.adminCredentialHash)) return true;
+  if (/^\d{4}$/.test(password)) {
+    if (envPin && timingSafeEqualSecret(password, envPin)) return true;
+    if (dbState.adminPinHash && verifyPassword(password, dbState.adminPinHash)) return true;
+    if (user?.secretCodeHash && verifyPassword(password, user.secretCodeHash)) return true;
+  }
+  return false;
+}
+
+export const bossChannelDiagnostics: {
+  email: { lastAttemptAt?: string; lastStatus?: 'sent' | 'not_configured' | 'failed'; lastReason?: string };
+} = {
+  email: {},
+};
+
+export function maskSecretLast4(raw?: string | null): { present: boolean; masked: string; length: number } {
+  const val = String(raw || '').trim();
+  if (!val) return { present: false, masked: 'ABSENTE', length: 0 };
+  if (val.length <= 4) return { present: true, masked: `****${val}`, length: val.length };
+  return { present: true, masked: `****${val.slice(-4)}`, length: val.length };
+}
+
+export function getEnvResendApiKey(): string {
+  return (
+    process.env.RESEND_API_KEY ||
+    process.env.RESEND_KEY ||
+    process.env.RESEND_TOKEN ||
+    process.env.RESEND_SECRET ||
+    process.env.RESEND_API_TOKEN ||
+    process.env.VITE_RESEND_API_KEY ||
+    ''
+  ).trim();
+}
+
+export function getEnvResendFromEmail(): string {
+  return (
+    process.env.RESEND_FROM_EMAIL ||
+    process.env.RESEND_FROM ||
+    process.env.RESEND_EMAIL ||
+    process.env.VITE_RESEND_FROM_EMAIL ||
+    ''
+  ).trim() || 'contact@nayopro.pro';
+}
+
+export function getResendApiKeySource(passedState?: DatabaseState): {
+  key: string;
+  source: 'database' | 'environment' | 'none';
+  sourceLabel: string;
+  fromEmail: string;
+} {
+  let state = passedState;
+  if (!state) {
+    try {
+      state = getDb();
+    } catch {
+      // db might not be loaded yet
+    }
+  }
+
+  let dbKey = '';
+  if (state?.bossSettings?.resendApiKeyEnc) {
+    try {
+      dbKey = decryptSecretCode(state.bossSettings.resendApiKeyEnc)?.trim() || '';
+    } catch {
+      dbKey = '';
+    }
+  }
+  if (!dbKey && state?.bossSettings?.resendApiKey) {
+    dbKey = state.bossSettings.resendApiKey.trim();
+  }
+  if (dbKey) {
+    const fromEmail = (state?.bossSettings?.resendFromEmail || '').trim() || getEnvResendFromEmail();
+    return {
+      key: dbKey,
+      source: 'database',
+      sourceLabel: 'Base de données locale (chiffrée)',
+      fromEmail,
+    };
+  }
+
+  const envKey = getEnvResendApiKey();
+  if (envKey) {
+    const fromEmail = (state?.bossSettings?.resendFromEmail || '').trim() || getEnvResendFromEmail();
+    return {
+      key: envKey,
+      source: 'environment',
+      sourceLabel: 'Variable d’environnement (process.env)',
+      fromEmail,
+    };
+  }
+
+  return {
+    key: '',
+    source: 'none',
+    sourceLabel: 'Non configuré',
+    fromEmail: (state?.bossSettings?.resendFromEmail || '').trim() || getEnvResendFromEmail(),
+  };
+}
+
+export function getResolvedResendApiKey(passedState?: DatabaseState): string {
+  return getResendApiKeySource(passedState).key;
+}
+
+export function getResolvedResendFromEmail(passedState?: DatabaseState): string {
+  return getResendApiKeySource(passedState).fromEmail;
+}
+
+export function autoMigrateResendKeyToDb(state: DatabaseState): boolean {
+  const envKey = getEnvResendApiKey();
+  const envFrom = getEnvResendFromEmail();
+  if (!envKey) return false;
+
+  const existingDbKey =
+    (state.bossSettings?.resendApiKeyEnc ? decryptSecretCode(state.bossSettings.resendApiKeyEnc) : '') ||
+    state.bossSettings?.resendApiKey ||
+    '';
+
+  if (!existingDbKey.trim()) {
+    if (!state.bossSettings) {
+      state.bossSettings = {};
+    }
+    state.bossSettings.resendApiKey = envKey;
+    state.bossSettings.resendApiKeyEnc = encryptSecretCode(envKey);
+    state.bossSettings.resendFromEmail = envFrom || 'contact@nayopro.pro';
+    state.bossSettings.updatedAt = new Date().toISOString();
+    state.bossSettings.updatedBy = 'auto-migration-env';
+    saveDatabase(state);
+    console.log('[AUTO-MIGRATION] RESEND_API_KEY sauvegardée dans data/nayopro-db.json pour le serveur publié.');
+    return true;
+  }
+  return false;
+}
+
+export async function sendBossEmailDirect(to: string, subject: string, html: string): Promise<'sent' | 'not_configured' | 'failed'> {
+  const info = getResendApiKeySource();
+  const resendKey = info.key;
+  const nowIso = new Date().toISOString();
+  if (!resendKey) {
+    bossChannelDiagnostics.email = {
+      lastAttemptAt: nowIso,
+      lastStatus: 'not_configured',
+      lastReason: 'Email non configuré. Va dans Réglages Boss > Email, entre ta clé Resend une fois.',
+    };
+    return 'not_configured';
+  }
+  try {
+    const fromEmail = info.fromEmail;
+    const resMail = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${resendKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ from: fromEmail, to: [to], subject, html }),
+    });
+    if (resMail.ok) {
+      bossChannelDiagnostics.email = {
+        lastAttemptAt: nowIso,
+        lastStatus: 'sent',
+        lastReason: `Email accepté par Resend (source: ${info.sourceLabel}, expéditeur ${fromEmail}).`,
+      };
+      return 'sent';
+    }
+    const errText = (await resMail.text().catch(() => '')).slice(0, 220);
+    bossChannelDiagnostics.email = {
+      lastAttemptAt: nowIso,
+      lastStatus: 'failed',
+      lastReason: `Erreur Resend HTTP ${resMail.status}${errText ? ` : ${errText}` : ''}`,
+    };
+    return 'failed';
+  } catch (err) {
+    bossChannelDiagnostics.email = {
+      lastAttemptAt: nowIso,
+      lastStatus: 'failed',
+      lastReason: `Échec réseau Resend : ${err instanceof Error ? err.message.slice(0, 120) : 'inconnu'}`,
+    };
+    return 'failed';
+  }
+}
+
+export function getBossDeliveryChannelsConfigured() {
+  const resendInfo = getResendApiKeySource();
+  const resendRaw = resendInfo.key;
+  const resendFromRaw = resendInfo.fromEmail;
+  const hasResendKey = Boolean(resendRaw);
+  const emailFailed = bossChannelDiagnostics.email.lastStatus === 'failed';
+  const emailOk = hasResendKey && !emailFailed;
+
+  const activeChannel: 'email' | 'unconfigured' = emailOk ? 'email' : 'unconfigured';
+
+  const kService = process.env.K_SERVICE || 'local';
+  const kRevision = process.env.K_REVISION || 'local';
+  const appUrl = process.env.APP_URL || '';
+  const isPublishedEnv = kService.includes('ais-pre-') || appUrl.includes('ais-pre-');
+
+  const emailReason = !hasResendKey
+    ? 'Email non configuré. Va dans Réglages Boss > Email, entre ta clé Resend une fois.'
+    : emailFailed && bossChannelDiagnostics.email.lastReason
+      ? bossChannelDiagnostics.email.lastReason
+      : bossChannelDiagnostics.email.lastStatus === 'sent' && bossChannelDiagnostics.email.lastReason
+        ? bossChannelDiagnostics.email.lastReason
+        : `Clé active (${resendInfo.sourceLabel} · ${maskSecretLast4(resendRaw).masked}) · expéditeur ${resendFromRaw}.`;
+
+  const resendFromMask = maskSecretLast4(resendFromRaw);
+
+  let dbHasKey = false;
+  try {
+    const dbState = getDb();
+    dbHasKey = Boolean(dbState?.bossSettings?.resendApiKey || dbState?.bossSettings?.resendApiKeyEnc);
+  } catch {
+    // db not ready
+  }
+  const envHasKey = Boolean(getEnvResendApiKey());
+
+  return {
+    email: emailOk,
+    defaultChannel: 'email' as const,
+    activeChannel,
+    source: resendInfo.source,
+    sourceLabel: resendInfo.sourceLabel,
+    dbConfigured: dbHasKey,
+    envConfigured: envHasKey,
+    environment: {
+      projectName: 'NAYO PRO',
+      envType: isPublishedEnv
+        ? 'SERVEUR PUBLIÉ / URL PARTAGÉE (ais-pre-...)'
+        : 'SERVEUR DÉVELOPPEMENT (ais-dev-...)',
+      kService,
+      kRevision,
+      appUrl,
+      isPublished: isPublishedEnv,
+    },
+    secretsAudit: [
+      {
+        key: 'RESEND_API_KEY (Base de données locale)',
+        present: dbHasKey,
+        masked: dbHasKey ? maskSecretLast4(resendRaw).masked : 'non configurée',
+        valid: dbHasKey,
+        note: dbHasKey
+          ? 'Enregistrée de manière permanente dans la base de données (active même sans Secrets Publish).'
+          : 'Non enregistrée dans la base de données (utilise la variable d’environnement si disponible).',
+      },
+      {
+        key: 'RESEND_API_KEY (Variables d’environnement)',
+        present: envHasKey,
+        masked: envHasKey ? maskSecretLast4(getEnvResendApiKey()).masked : 'absente',
+        valid: envHasKey,
+        note: envHasKey
+          ? 'Présente dans process.env'
+          : isPublishedEnv
+            ? 'Absente dans process.env sur le serveur publié.'
+            : 'Absente dans process.env',
+      },
+      {
+        key: 'RESEND_FROM_EMAIL',
+        present: resendFromMask.present,
+        masked: resendFromMask.masked,
+        valid: true,
+        note: resendFromRaw,
+      },
+    ],
+    details: {
+      email: {
+        configured: emailOk,
+        status: emailOk ? ('ACTIF' as const) : ('NON CONFIGURÉ' as const),
+        isDefault: true,
+        source: resendInfo.source,
+        sourceLabel: resendInfo.sourceLabel,
+        missingKeys: !hasResendKey ? ['RESEND_API_KEY'] : [],
+        reason: emailReason,
+        lastCheckedAt: bossChannelDiagnostics.email.lastAttemptAt,
+      },
+    },
+  };
+}
+
+export async function dispatchBoss2faCode(
+  _channel: Boss2faChannel,
+  code: string,
+  dbState: DatabaseState,
+  meta?: {
+    purpose?: 'login' | 'reset';
+    geo?: IpGeoLocationInfo;
+    device?: string;
+  }
+): Promise<{
+  status: 'sent' | 'failed';
+  actualChannel: Boss2faChannel;
+  notice?: string;
+}> {
+  const bossEmail = getEffectiveFounderEmail(dbState);
+  const purpose = meta?.purpose === 'reset' ? 'reset' : 'login';
+  const geo = meta?.geo;
+  const locationLine = geo
+    ? geo.isTest
+      ? `TEST (IP test : ${geo.ip} · Ville : TEST · Pays : TEST)`
+      : `${geo.ip} · Ville : ${geo.city} · Pays : ${geo.countryName} (${geo.countryCode})`
+    : 'Origine vérifiée';
+  const deviceLine = meta?.device || 'Appareil';
+
+  const emailSubject =
+    purpose === 'reset'
+      ? 'Code pour RÉINITIALISER ton code Boss — NAYO PRO (10 minutes)'
+      : 'Code pour TE CONNECTER — NAYO PRO (10 minutes)';
+
+  const badgeHtml =
+    purpose === 'reset'
+      ? `<div style="display:inline-block;background:#F59E0B;color:#04112B;padding:8px 14px;border-radius:8px;font-weight:900;font-size:12px;letter-spacing:0.5px;margin-bottom:12px;">MOT DE PASSE OUBLIÉ — RÉINITIALISATION</div>`
+      : `<div style="display:inline-block;background:#00C2A8;color:#04112B;padding:8px 14px;border-radius:8px;font-weight:900;font-size:12px;letter-spacing:0.5px;margin-bottom:12px;">CONNEXION NORMALE BOSS</div>`;
+
+  const bigTitle =
+    purpose === 'reset'
+      ? 'CODE POUR RÉINITIALISER TON CODE BOSS'
+      : 'CODE POUR TE CONNECTER';
+
+  const purposeDesc =
+    purpose === 'reset'
+      ? "Utilisez ce code à 6 chiffres uniquement dans l'écran <strong>« J'ai oublié mon code »</strong> pour changer votre mot de passe Boss (valable <strong>10 minutes</strong>)."
+      : 'Utilisez ce code à 6 chiffres pour <strong>valider votre connexion</strong> au compte Boss NAYO PRO (valable <strong>10 minutes</strong>).';
+
+  const html = `<div style="font-family:sans-serif;padding:24px;background:#04112B;color:#fff;border-radius:14px;">
+    ${badgeHtml}
+    <h1 style="font-size:26px;line-height:1.25;color:#ffffff;margin:0 0 12px 0;font-weight:900;">${bigTitle}</h1>
+    <p style="font-size:14px;color:#e2e8f0;margin:0 0 16px 0;">${purposeDesc}</p>
+    <p style="font-size:36px;letter-spacing:8px;font-weight:900;background:#0A2A5E;color:#00C2A8;padding:16px 22px;border-radius:12px;display:inline-block;margin:0 0 18px 0;">${code}</p>
+    <div style="background:#0A1D42;padding:12px 16px;border-radius:10px;font-size:13px;color:#cbd5e1;margin-bottom:12px;">
+      <p style="margin:0 0 4px 0;"><strong>Origine :</strong> ${locationLine}</p>
+      <p style="margin:0 0 4px 0;"><strong>Appareil :</strong> ${deviceLine}</p>
+      <p style="margin:0;"><strong>Durée de validité :</strong> 10 minutes</p>
+    </div>
+    <p style="font-size:12px;color:#94a3b8;margin:0;">Si vous n'êtes pas à l'origine de cette demande, changez votre code Boss immédiatement.</p>
+  </div>`;
+
+  const status = await sendBossEmailDirect(bossEmail, emailSubject, html);
+  if (status === 'sent') {
+    return { status: 'sent', actualChannel: 'email' };
+  }
+
+  return {
+    status: 'failed',
+    actualChannel: 'email',
+    notice:
+      'Email non configuré. Va dans Réglages Boss > Email, entre ta clé Resend une fois.',
+  };
+}
+
+export async function createAndSendBoss2faChallenge(
+  req: Request,
+  dbState: DatabaseState,
+  opts: {
+    user: StoredUser;
+    loginFlow: 'admin' | 'code' | 'password' | 'claim';
+    channelRaw?: unknown;
+  }
+) {
+  const now = Date.now();
+  pruneExpiredBoss2faChallenges(now);
+  const requestedChannel = normalizeBoss2faChannel(opts.channelRaw);
+  const otpCode = generate6DigitOtp();
+  const salt = crypto.randomBytes(16).toString('hex');
+  const challengeId = crypto.randomBytes(24).toString('hex');
+  const geo = await resolveIpGeoLocation(req);
+  const device = formatDeviceLabel(req);
+  const uaHash = computeUaHash(req);
+
+  const dispatch = await dispatchBoss2faCode(requestedChannel, otpCode, dbState, {
+    purpose: 'login',
+    geo,
+    device,
+  });
+
+  if (dispatch.status !== 'sent') {
+    addAdminLog(
+      `2FA Boss BLOQUÉ — Email non envoyé (${opts.loginFlow.toUpperCase()})`,
+      `${geo.displayLabel} · Appareil: ${device}`,
+      'Sécurité 2FA Boss',
+      geo.ip
+    );
+    saveDatabase();
+    return {
+      blocked: true as const,
+      canConfigureKey: true,
+      error:
+        dispatch.notice ||
+        'Email non configuré. Va dans Réglages Boss > Email, entre ta clé Resend une fois.',
+    };
+  }
+
+  bossPending2faChallenges.set(challengeId, {
+    userId: opts.user.id,
+    targetRole: opts.user.role,
+    loginFlow: opts.loginFlow,
+    purpose: 'login',
+    codeHash: hashOtpCode(otpCode, salt),
+    salt,
+    expiresAt: now + BOSS_2FA_TTL_MS,
+    attempts: 0,
+    channel: 'email',
+    ip: geo.ip,
+    country: geo.isTest ? 'TEST' : geo.countryName,
+    city: geo.city,
+    isTest: geo.isTest,
+    device,
+    uaHash,
+    createdAt: now,
+  });
+
+  addAdminLog(
+    `2FA Connexion Boss (${opts.loginFlow.toUpperCase()} / EMAIL)`,
+    `${geo.displayLabel} · Appareil: ${device}`,
+    'Sécurité 2FA Boss',
+    geo.ip
+  );
+  saveDatabase();
+
+  const bossEmail = getEffectiveFounderEmail(dbState);
+  return {
+    requires2FA: true as const,
+    challengeId,
+    channel: 'email' as const,
+    expiresInSec: Math.round(BOSS_2FA_TTL_MS / 1000),
+    deliveryStatus: 'sent' as const,
+    emailMasked: maskEmailAddress(bossEmail),
+    requesterLocation: geo,
+    notice: `Code envoyé par Email à ${bossEmail}, valable 10 minutes. Va ouvrir ton Email pour voir le code.`,
+  };
+}
+
+export function emitBossRealtimeAlert(params: {
+  type: BossAlertType;
+  severity: 'HIGH' | 'CRITICAL' | 'INFO';
+  title: string;
+  message: string;
+  ip: string;
+  country: string;
+  device: string;
+}): void {
+  const db = getDb();
+  if (!Array.isArray(db.bossRealtimeAlerts)) {
+    db.bossRealtimeAlerts = [];
+  }
+  const nowIso = new Date().toISOString();
+  const safeIp = sanitizeText(params.ip, 80) || 'inconnue';
+  const safeCountry =
+    sanitizeText(params.country, 64) || (isTestOrLocalIp(safeIp) ? 'TEST' : 'Inconnu');
+  const safeDevice = sanitizeText(params.device, 120) || 'Appareil inconnu';
+
+  const duplicate = db.bossRealtimeAlerts.find(
+    (a) =>
+      a.type === params.type &&
+      a.ip === safeIp &&
+      Date.now() - new Date(a.createdAt).getTime() < 10_000
+  );
+  if (duplicate) return;
+
+  const alertRecord = {
+    id: `bal-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+    type: params.type,
+    severity: params.severity,
+    title: sanitizeText(params.title, 140),
+    message: sanitizeText(params.message, 400),
+    country: safeCountry,
+    ip: safeIp,
+    device: safeDevice,
+    blocked: Boolean(
+      planetaryBlockedIps.get(safeIp)?.blockedUntil &&
+        planetaryBlockedIps.get(safeIp)!.blockedUntil > Date.now()
+    ),
+    channels: { email: 'pending', whatsapp: 'pending', sms: 'pending' },
+    createdAt: nowIso,
+  };
+  db.bossRealtimeAlerts.unshift(alertRecord);
+  if (db.bossRealtimeAlerts.length > 150) {
+    db.bossRealtimeAlerts = db.bossRealtimeAlerts.slice(0, 150);
+  }
+  addAdminLog(
+    `ALERTE BOSS (${params.type}) : ${alertRecord.title}`,
+    `${alertRecord.message} · Pays: ${safeCountry} · IP: ${safeIp} · Appareil: ${safeDevice}`,
+    'Bouclier Temps Réel Boss',
+    safeIp
+  );
+  saveDatabase();
+
+  const emailHtml = `<div style="font-family:sans-serif;padding:20px;background:#04112B;color:#fff;border-radius:12px;">
+    <h2 style="color:#ef4444;margin-top:0;">ALERTE BOSS NAYO PRO (${params.severity})</h2>
+    <p style="font-weight:bold;font-size:16px;">${alertRecord.title.replace(/</g, '&lt;')}</p>
+    <p>${alertRecord.message.replace(/</g, '&lt;')}</p>
+    <ul style="font-size:13px;color:#e2e8f0;line-height:1.7;">
+      <li><strong>Quand :</strong> ${new Date(nowIso).toLocaleString('fr-FR', { timeZone: 'Africa/Kinshasa' })} (Kinshasa)</li>
+      <li><strong>Pays :</strong> ${safeCountry}</li>
+      <li><strong>IP :</strong> ${safeIp}</li>
+      <li><strong>Appareil :</strong> ${safeDevice}</li>
+    </ul>
+    <p style="font-size:12px;color:#94a3b8;">Ouvrez votre onglet ALERTES BOSS pour bloquer cette IP en 1 clic.</p>
+  </div>`;
+
+  const bossEmail = getEffectiveFounderEmail(db);
+  void sendBossEmailDirect(bossEmail, `[ALERTE BOSS] ${alertRecord.title}`, emailHtml)
+    .then((emailSt) => {
+      alertRecord.channels = { email: emailSt, whatsapp: 'disabled', sms: 'disabled' };
+      saveDatabase();
+    })
+    .catch(() => {});
+}
+
+export function getKinshasaDateTimeParts(date = new Date()): { dateKey: string; hour: string; minute: string; stamp: string } {
+  const fmt = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Africa/Kinshasa',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+  const parts: Record<string, string> = {};
+  for (const p of fmt.formatToParts(date)) {
+    if (p.type !== 'literal') parts[p.type] = p.value;
+  }
+  const dateKey = `${parts.year}-${parts.month}-${parts.day}`;
+  const hour = parts.hour === '24' ? '00' : parts.hour;
+  const minute = parts.minute;
+  const second = parts.second;
+  return { dateKey, hour, minute, stamp: `${dateKey}_${hour}${minute}${second}` };
+}
+
+export function ensureBackupsDir(): void {
+  if (!fs.existsSync(BACKUPS_DIR)) {
+    fs.mkdirSync(BACKUPS_DIR, { recursive: true, mode: 0o700 });
+  }
+}
+
+export function resolveSafeBackupPath(filename: string): string | null {
+  if (typeof filename !== 'string' || !/^nayopro-backup-[a-zA-Z0-9._-]+\.json$/.test(filename) || filename.includes('..')) {
+    return null;
+  }
+  ensureBackupsDir();
+  const resolved = path.resolve(BACKUPS_DIR, filename);
+  if (!resolved.startsWith(BACKUPS_DIR + path.sep)) return null;
+  if (!fs.existsSync(resolved)) return null;
+  return resolved;
+}
+
+export function createPlatformBackup(reason = 'MANUAL'): {
+  filename: string;
+  sizeBytes: number;
+  createdAt: string;
+  counts: {
+    users: number;
+    providers: number;
+    orders: number;
+    cielOuvertOrders: number;
+    blockedCountries: number;
+  };
+} {
+  ensureBackupsDir();
+  const state = getDb();
+  const now = new Date();
+  const { stamp } = getKinshasaDateTimeParts(now);
+  const safeReason = reason.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 28) || 'AUTO';
+  const filename = `nayopro-backup-${stamp}-${safeReason}.json`;
+  const targetPath = path.resolve(BACKUPS_DIR, filename);
+  const tmpPath = `${targetPath}.tmp`;
+
+  const blockedCountries = Object.values(state.countryRestrictions || {}).filter(
+    (s) => s === 'VIEW_ONLY' || s === 'BLOCKED_TOTAL'
+  ).length;
+  const counts = {
+    users: Array.isArray(state.users) ? state.users.length : 0,
+    providers: Array.isArray(state.providers) ? state.providers.length : 0,
+    orders: Array.isArray(state.materialOrders) ? state.materialOrders.length : 0,
+    cielOuvertOrders: Array.isArray(state.cielOuvertOrders) ? state.cielOuvertOrders.length : 0,
+    blockedCountries,
+  };
+
+  const payload = {
+    ...state,
+    _backupMeta: {
+      version: 1,
+      createdAt: now.toISOString(),
+      reason: safeReason,
+      timezone: 'Africa/Kinshasa',
+      counts,
+    },
+  };
+  const serialized = JSON.stringify(payload);
+  fs.writeFileSync(tmpPath, serialized, { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(tmpPath, targetPath);
+  const stat = fs.statSync(targetPath);
+
+  const files = fs
+    .readdirSync(BACKUPS_DIR)
+    .filter((f) => /^nayopro-backup-[a-zA-Z0-9._-]+\.json$/.test(f))
+    .map((f) => ({ name: f, mtime: fs.statSync(path.join(BACKUPS_DIR, f)).mtimeMs }))
+    .sort((a, b) => b.mtime - a.mtime || b.name.localeCompare(a.name));
+  for (let i = BACKUP_RETENTION_MAX; i < files.length; i++) {
+    try {
+      fs.unlinkSync(path.join(BACKUPS_DIR, files[i].name));
+    } catch {
+      // ignore cleanup errors
+    }
+  }
+
+  return { filename, sizeBytes: stat.size, createdAt: now.toISOString(), counts };
+}
+
+export function listPlatformBackups() {
+  ensureBackupsDir();
+  const files = fs
+    .readdirSync(BACKUPS_DIR)
+    .filter((f) => /^nayopro-backup-[a-zA-Z0-9._-]+\.json$/.test(f))
+    .map((f) => {
+      const fullPath = path.join(BACKUPS_DIR, f);
+      const stat = fs.statSync(fullPath);
+      let createdAt = stat.mtime.toISOString();
+      let reason = 'AUTO';
+      let counts = { users: 0, providers: 0, orders: 0, cielOuvertOrders: 0, blockedCountries: 0 };
+      try {
+        const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8')) as Partial<DatabaseState> & {
+          _backupMeta?: { createdAt?: string; reason?: string; counts?: typeof counts };
+        };
+        if (parsed._backupMeta?.createdAt) createdAt = parsed._backupMeta.createdAt;
+        if (parsed._backupMeta?.reason) reason = parsed._backupMeta.reason;
+        if (parsed._backupMeta?.counts) {
+          counts = parsed._backupMeta.counts;
+        } else {
+          counts = {
+            users: Array.isArray(parsed.users) ? parsed.users.length : 0,
+            providers: Array.isArray(parsed.providers) ? parsed.providers.length : 0,
+            orders: Array.isArray(parsed.materialOrders) ? parsed.materialOrders.length : 0,
+            cielOuvertOrders: Array.isArray(parsed.cielOuvertOrders) ? parsed.cielOuvertOrders.length : 0,
+            blockedCountries: Object.values(parsed.countryRestrictions || {}).filter(
+              (s) => s === 'VIEW_ONLY' || s === 'BLOCKED_TOTAL'
+            ).length,
+          };
+        }
+      } catch {
+        // leave defaults
+      }
+      return {
+        filename: f,
+        createdAt,
+        sizeBytes: stat.size,
+        reason,
+        counts,
+        mtime: stat.mtimeMs,
+      };
+    })
+    .sort((a, b) => b.mtime - a.mtime || b.filename.localeCompare(a.filename))
+    .slice(0, BACKUP_RETENTION_MAX)
+    .map(({ mtime: _omit, ...rest }) => rest);
+  return files;
+}
+
+export function startDailyBackupScheduler(): void {
+  try {
+    ensureBackupsDir();
+    const existing = listPlatformBackups();
+    if (existing.length === 0) {
+      const created = createPlatformBackup('STARTUP_INIT');
+      console.info(`[NAYOPRO-BACKUP] Sauvegarde initiale créée dans ${BACKUPS_DIR}/${created.filename}`);
+    }
+  } catch (err) {
+    console.error('[NAYOPRO-BACKUP] Erreur sauvegarde initiale:', err);
+  }
+  const timer = setInterval(() => {
+    try {
+      const { dateKey, hour, minute } = getKinshasaDateTimeParts(new Date());
+      if (hour === '03' && minute === '00' && lastDailyBackupDateKey !== dateKey) {
+        lastDailyBackupDateKey = dateKey;
+        const created = createPlatformBackup('AUTO_03H_KINSHASA');
+        console.info(`[NAYOPRO-BACKUP] Sauvegarde quotidienne 03:00 Kinshasa créée : ${created.filename}`);
+      }
+    } catch (err) {
+      console.error('[NAYOPRO-BACKUP] Erreur sauvegarde quotidienne:', err);
+    }
+  }, 60_000);
+  if (typeof timer.unref === 'function') timer.unref();
+}
+
+export function isRequestAuthenticatedBoss(req: Request): boolean {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
+  const payload = verifySessionToken(authHeader.slice(7).trim());
+  if (!payload || payload.isClientPreview || payload.role !== 'ADMIN') return false;
+  const db = getDb();
+  const user = db.users.find((u) => u.id === payload.sub && u.role === 'ADMIN' && !u.suspended);
+  return Boolean(user && isBossEmail(user.email));
+}
+
+export function prunePlanetarySecurity(now = Date.now()): void {
+  while (planetaryAttackEvents.length > 0 && now - planetaryAttackEvents[0].ts > PLANETARY_EVENT_TTL_MS) {
+    planetaryAttackEvents.shift();
+  }
+  if (planetaryAttackEvents.length > 400) {
+    planetaryAttackEvents.splice(0, planetaryAttackEvents.length - 400);
+  }
+  for (const [ip, rec] of planetaryBlockedIps.entries()) {
+    if (rec.blockedUntil <= now && now - rec.updatedAt > PLANETARY_BAN_24H_MS) {
+      planetaryBlockedIps.delete(ip);
+    }
+  }
+}
+
+export function recordPlanetaryAttack(req: Request, reason: string, severe = false): void {
+  if (isRequestAuthenticatedBoss(req)) return;
+  const now = Date.now();
+  prunePlanetarySecurity(now);
+  const ip = getClientIp(req);
+  const country = detectCountryHeaderSync(req);
+  const reqPath = String(req.originalUrl || req.path || '').slice(0, 180);
+
+  planetaryAttackEvents.push({ ts: now, ip, country, path: reqPath, reason });
+
+  const prev = planetaryBlockedIps.get(ip);
+  const nextStrikes = (prev && now - prev.updatedAt <= PLANETARY_BAN_24H_MS ? prev.strikes : 0) + 1;
+  let blockedUntil = prev?.blockedUntil || 0;
+  if (nextStrikes >= 5) {
+    blockedUntil = now + PLANETARY_BAN_24H_MS;
+  } else if (severe || nextStrikes >= 3) {
+    blockedUntil = Math.max(blockedUntil, now + PLANETARY_BAN_30M_MS);
+  }
+  planetaryBlockedIps.set(ip, {
+    blockedUntil,
+    strikes: nextStrikes,
+    country,
+    lastReason: reason,
+    updatedAt: now,
+  });
+
+  const recentWindow = planetaryAttackEvents.filter((e) => now - e.ts <= PLANETARY_COORDINATED_WINDOW_MS);
+  const distinctCountries = new Set(recentWindow.map((e) => e.country).filter((c) => c && c !== 'GLOBAL'));
+  if ((distinctCountries.size >= 3 || recentWindow.length >= 12) && now - planetaryShieldState.lastGlobalShieldAlertAt > 60_000) {
+    planetaryShieldState.globalShieldUntil = Math.max(
+      planetaryShieldState.globalShieldUntil,
+      now + PLANETARY_GLOBAL_SHIELD_MS
+    );
+    planetaryShieldState.lastGlobalShieldAlertAt = now;
+    const countryList = Array.from(distinctCountries).join(', ') || 'multi-IP';
+    addAdminLog(
+      'ALERTE MONDIALE : Attaque coordonnée multi-pays bloquée',
+      `Pays détectés : ${countryList} (${recentWindow.length} événements / 2 min)`,
+      'Bouclier Planétaire NAYO PRO',
+      ip
+    );
+    recordPatronSecurityAlert({
+      actorName: `Attaque coordonnée (${countryList})`,
+      actorRoleCode: 'THREAT',
+      attemptedAction: `Bouclier mondial activé 10 min suite à ${recentWindow.length} attaques (${reason})`,
+    });
+    emitBossRealtimeAlert({
+      type: 'COORDINATED_ATTACK',
+      severity: 'CRITICAL',
+      title: `Attaque coordonnée multi-pays (${countryList})`,
+      message: `${recentWindow.length} événements suspects détectés en 2 minutes. Bouclier mondial activé 10 min.`,
+      ip,
+      country: countryList,
+      device: formatDeviceLabel(req),
+    });
+  }
+}
+
+function hasDangerousObjectKeys(val: unknown, depth = 0): boolean {
+  if (!val || typeof val !== 'object' || depth > 5) return false;
+  if (Array.isArray(val)) {
+    for (let i = 0; i < Math.min(val.length, 50); i++) {
+      if (hasDangerousObjectKeys(val[i], depth + 1)) return true;
+    }
+    return false;
+  }
+  for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k.startsWith('$')) {
+      return true;
+    }
+    if (hasDangerousObjectKeys(v, depth + 1)) return true;
+  }
+  return false;
+}
+
+function hasDangerousUrlPayload(rawUrl: string): boolean {
+  if (!rawUrl) return false;
+  let decoded = rawUrl;
+  try {
+    decoded = decodeURIComponent(rawUrl);
+  } catch {
+    decoded = rawUrl;
+  }
+  return (
+    /<script[\s>]|javascript:|vbscript:|data:text\/html/i.test(decoded) ||
+    /\.\.\/|\.\.\\/.test(decoded) ||
+    /(\bunion\b\s+\bselect\b|\bdrop\b\s+\btable\b|'\s*or\s*'?\d+'?\s*=\s*'?\d+|;\s*delete\s+from\s+)/i.test(decoded)
+  );
+}
+
+export function planetarySecurityMiddleware(req: Request, res: Response, next: NextFunction): void {
+  if (req.path.startsWith('/admin/media/upload') || req.path.startsWith('/media/upload')) {
+    next();
+    return;
+  }
+  if (isRequestAuthenticatedBoss(req)) {
+    next();
+    return;
+  }
+  const now = Date.now();
+  prunePlanetarySecurity(now);
+  const ip = getClientIp(req);
+  const country = detectCountryHeaderSync(req);
+
+  const ban = planetaryBlockedIps.get(ip);
+  if (ban && ban.blockedUntil > now) {
+    const retrySec = Math.max(60, Math.ceil((ban.blockedUntil - now) / 1000));
+    res.setHeader('Retry-After', String(retrySec));
+    res.status(403).json({
+      error: 'Accès bloqué par le bouclier de sécurité mondial NAYO PRO.',
+      code: 'PLANETARY_IP_BLOCKED',
+      country,
+    });
+    return;
+  }
+
+  if (hasDangerousUrlPayload(req.originalUrl || req.url || '')) {
+    recordPlanetaryAttack(req, 'Charge malveillante URL (XSS/SQLi/Traversal)', true);
+    res.status(403).json({
+      error: 'Requête bloquée par le bouclier de sécurité mondial NAYO PRO.',
+      code: 'PLANETARY_ATTACK_BLOCKED',
+      country,
+    });
+    return;
+  }
+
+  if (req.body && typeof req.body === 'object' && hasDangerousObjectKeys(req.body)) {
+    recordPlanetaryAttack(req, 'Injection NoSQL ou prototype pollution détectée', true);
+    res.status(403).json({
+      error: 'Requête bloquée par le bouclier de sécurité mondial NAYO PRO.',
+      code: 'PLANETARY_INJECTION_BLOCKED',
+      country,
+    });
+    return;
+  }
+
+  next();
+}
+
+export function apiRateLimiter(req: Request, res: Response, next: NextFunction): void {
+  if (req.path.startsWith('/admin/media/upload')) {
+    next();
+    return;
+  }
+  const ip = getClientIp(req);
+  const now = Date.now();
+  pruneRateBuckets(apiRequestBuckets, now);
+  const bucket = apiRequestBuckets.get(ip);
+  if (!bucket || now > bucket.resetAt) {
+    apiRequestBuckets.set(ip, { count: 1, resetAt: now + API_WINDOW_MS });
+    next();
+    return;
+  }
+  if (bucket.count >= API_MAX_REQUESTS) {
+    res.status(429).json({ error: 'Trop de requêtes. Veuillez patienter un instant.' });
+    return;
+  }
+  bucket.count += 1;
+  next();
+}
+
+export function resolveTrustedPublicOrigin(req: Request): string {
+  const configuredAppUrl = process.env.APP_URL?.trim();
+  if (configuredAppUrl && /^https?:\/\/[^\s<>"']+$/i.test(configuredAppUrl)) {
+    return configuredAppUrl.replace(/\/+$/, '');
+  }
+  const rawHost = String((req.headers['x-forwarded-host'] as string | undefined) || req.headers.host || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (!/^[a-z0-9.-]+(:\d+)?$/.test(rawHost)) {
+    return '';
+  }
+  const hostnameOnly = rawHost.split(':')[0];
+  const extraHost = process.env.APP_HOST?.trim().toLowerCase();
+  const isTrustedHost =
+    hostnameOnly === 'localhost' ||
+    hostnameOnly === '127.0.0.1' ||
+    hostnameOnly === 'nayo.pro' ||
+    hostnameOnly.endsWith('.nayo.pro') ||
+    hostnameOnly === 'nayopro.pro' ||
+    hostnameOnly.endsWith('.nayopro.pro') ||
+    hostnameOnly.endsWith('.run.app') ||
+    Boolean(extraHost && hostnameOnly === extraHost);
+  if (!isTrustedHost) {
+    return '';
+  }
+  const protoHeader = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const proto = protoHeader === 'http' && (hostnameOnly === 'localhost' || hostnameOnly === '127.0.0.1') ? 'http' : 'https';
+  return `${proto}://${rawHost}`;
+}
+
+export function sanitizeText(val: unknown, maxLen = 400): string {
+  if (typeof val !== 'string') return '';
+  return val.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, maxLen);
+}
+
+export function isValidEmail(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) && email.length <= 160;
+}
+
+export function isSafeAttachmentDataUrl(val: unknown): string | undefined {
+  if (typeof val !== 'string' || !val) return undefined;
+  const trimmed = val.trim();
+  if (trimmed.length > 2_800_000) return undefined;
+  if (
+    /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed) ||
+    /^data:application\/pdf;base64,[A-Za-z0-9+/=]+$/i.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return undefined;
+}
+
+export function isSafeMediaDataUrl(val: unknown): string | undefined {
+  const imgOrPdf = isSafeAttachmentDataUrl(val);
+  if (imgOrPdf) return imgOrPdf;
+  if (typeof val !== 'string' || !val) return undefined;
+  const trimmed = val.trim();
+  if (trimmed.length > 5_200_000) return undefined;
+  if (
+    /^data:video\/(mp4|webm|quicktime);base64,[A-Za-z0-9+/=]+$/i.test(trimmed) ||
+    /^data:audio\/(mpeg|mp3|wav|x-wav|ogg|webm|mp4|x-m4a|aac);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return undefined;
+}
+
+export function isSafeRemoteMediaUrl(val: unknown): string | undefined {
+  if (typeof val !== 'string' || !val) return undefined;
+  const trimmed = val.trim();
+  if (!trimmed || trimmed.length > 2048) return undefined;
+  if (/^https:\/\/[^\s<>"']+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^\/media\/panneau_publicitaire\/[a-zA-Z0-9._-]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/media\/panneau_publicitaire\/[a-zA-Z0-9._-]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return undefined;
+}
+
+export function escapeHtmlSafe(val: string): string {
+  return val
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+  const empAttempt = extractEmployeeTokenFromReq(req);
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    if (empAttempt) {
+      recordPatronSecurityAlert({
+        actorName: empAttempt.dossierId,
+        actorRoleCode: empAttempt.roleCode,
+        accessCode: empAttempt.accessCode,
+        attemptedAction: `Tentative d'accès route protégée ${req.method} ${req.path}`,
+      });
+      res.status(403).json({ error: 'VUE BOSS - NON AUTORISÉE', code: 'BOSS_VIEW_FORBIDDEN' });
+      return;
+    }
+    res.status(401).json({ error: 'Authentification requise.' });
+    return;
+  }
+  const token = authHeader.slice(7).trim();
+  const empDirect = verifyEmployeeToken(token);
+  if (empDirect) {
+    recordPatronSecurityAlert({
+      actorName: empDirect.dossierId,
+      actorRoleCode: empDirect.roleCode,
+      accessCode: empDirect.accessCode,
+      attemptedAction: `Tentative d'accès non autorisé route ${req.method} ${req.path}`,
+    });
+    res.status(403).json({ error: 'VUE BOSS - NON AUTORISÉE', code: 'BOSS_VIEW_FORBIDDEN' });
+    return;
+  }
+  const payload = verifySessionToken(token);
+  if (!payload) {
+    if (req.path.startsWith('/admin') || req.originalUrl.startsWith('/api/admin')) {
+      recordPlanetaryAttack(req, 'Jeton Admin falsifié ou invalide', true);
+      emitBossRealtimeAlert({
+        type: 'ADMIN_URL_ATTACK',
+        severity: 'CRITICAL',
+        title: 'Tentative d’accès Admin avec jeton invalide',
+        message: `Requête ${req.method} ${req.originalUrl || req.path} rejetée.`,
+        ip: getClientIp(req),
+        country: detectCountryHeaderSync(req),
+        device: formatDeviceLabel(req),
+      });
+    }
+    res.status(401).json({ error: 'Session expirée ou invalide. Veuillez vous reconnecter.' });
+    return;
+  }
+  if (payload.isClientPreview) {
+    const previewState = resolvePreviewSandbox(payload);
+    if (!previewState) {
+      res.status(401).json({ error: 'Session Aperçu Client expirée ou révoquée.' });
+      return;
+    }
+    const previewUser = previewState.users.find((u) => u.id === CLIENT_PREVIEW_USER_ID && !u.suspended);
+    if (!previewUser) {
+      res.status(401).json({ error: 'Compte Aperçu Client introuvable.' });
+      return;
+    }
+    previewUser.lastActiveAt = new Date().toISOString();
+    req.authUser = { id: previewUser.id, role: 'CLIENT', jti: payload.jti, isClientPreview: true };
+    runInPreviewStore(previewState, () => next());
+    return;
+  }
+  const db = getDb();
+  const user = db.users.find((u) => u.id === payload.sub);
+  if (!user) {
+    res.status(401).json({ error: 'Session invalide ou expirée. Veuillez vous reconnecter.' });
+    return;
+  }
+  if (user.suspended) {
+    res.status(403).json({
+      error: 'Compte Bloqué - Tentative de fraude',
+      code: 'ACCOUNT_BLOCKED_FRAUD',
+    });
+    return;
+  }
+  if ((payload.v ?? 1) !== getUserSessionVersion(user)) {
+    if (payload.jti) adminSessionActivity.delete(payload.jti);
+    res.status(401).json({ error: 'Session révoquée ou expirée. Veuillez vous reconnecter.' });
+    return;
+  }
+  if (payload.role === 'ADMIN' && user.role === 'ADMIN') {
+    const now = Date.now();
+    if (
+      payload.jti &&
+      Array.isArray(db.revokedAdminJtis) &&
+      db.revokedAdminJtis.some((entry) => entry && entry.jti === payload.jti && entry.exp > now)
+    ) {
+      adminSessionActivity.delete(payload.jti);
+      res.status(401).json({ error: 'Session révoquée ou expirée. Veuillez vous reconnecter.' });
+      return;
+    }
+    const lastActivity = (payload.jti ? adminSessionActivity.get(payload.jti) : undefined) ?? payload.iat;
+    if (!lastActivity || now - lastActivity > ADMIN_IDLE_TIMEOUT_MS) {
+      if (payload.jti) adminSessionActivity.delete(payload.jti);
+      res.status(401).json({ error: "Session administrateur expirée après 24 heures d'inactivité." });
+      return;
+    }
+    if (payload.jti) {
+      adminSessionActivity.set(payload.jti, now);
+    }
+    if (!payload.iat || now - payload.iat >= 60_000) {
+      const refreshedToken = signSessionToken(user.id, 'ADMIN', getUserSessionVersion(user), {
+        jti: payload.jti,
+        ttlMs: ADMIN_IDLE_TIMEOUT_MS,
+      });
+      res.setHeader('X-Admin-Session-Token', refreshedToken);
+      res.setHeader('Access-Control-Expose-Headers', 'X-Admin-Session-Token');
+    }
+  }
+  user.lastActiveAt = new Date().toISOString();
+  user.warned55At = null;
+  req.authUser = {
+    id: user.id,
+    role: user.role,
+    email: user.email,
+    isBoss: user.role === 'ADMIN' && isBossEmail(user.email),
+    jti: payload.jti,
+  };
+  next();
+}
+
+export function requireRole(...roles: UserRole[]) {
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
+    const ip = getClientIp(req);
+    const wantsAdminOnly = roles.length === 1 && roles[0] === 'ADMIN';
+
+    if (!req.authUser || !roles.includes(req.authUser.role)) {
+      if (wantsAdminOnly) {
+        recordPlanetaryAttack(req, `Tentative d'accès Admin par compte ${req.authUser?.role || 'GUEST'}`, true);
+        recordPatronSecurityAlert({
+          actorName: req.authUser?.email || req.authUser?.id || 'Visiteur non autorisé',
+          actorRoleCode: req.authUser?.role || 'GUEST',
+          attemptedAction: `Accès Admin refusé (${req.method} ${req.path}) depuis IP ${ip} (${detectCountryHeaderSync(req)})`,
+        });
+        const isMutating = req.method !== 'GET' && req.method !== 'HEAD';
+        emitBossRealtimeAlert({
+          type: isMutating ? 'UNAUTHORIZED_MODIFICATION' : 'ADMIN_URL_ATTACK',
+          severity: 'CRITICAL',
+          title: isMutating
+            ? 'Tentative de modification réservée au Boss'
+            : 'Tentative d’accès non autorisé à l’Admin',
+          message: `Compte ${req.authUser?.email || req.authUser?.role || 'inconnu'} a tenté ${req.method} ${req.originalUrl || req.path}.`,
+          ip,
+          country: detectCountryHeaderSync(req),
+          device: formatDeviceLabel(req),
+        });
+      }
+      res.status(403).json({
+        error: wantsAdminOnly
+          ? 'Accès strictement réservé au Boss NAYO PRO (dimbelejeremie50@gmail.com).'
+          : 'Accès refusé pour votre rôle.',
+      });
+      return;
+    }
+    if (req.authUser.isClientPreview && (!roles.includes('CLIENT') || roles.includes('ADMIN'))) {
+      res.status(403).json({ error: 'Action désactivée en mode Aperçu Client.' });
+      return;
+    }
+    if (wantsAdminOnly) {
+      if (req.authUser.isClientPreview) {
+        res.status(403).json({ error: 'Accès strictement réservé au Boss NAYO PRO.' });
+        return;
+      }
+      const db = getDb();
+      const adminUser = db.users.find(
+        (u) => u.id === req.authUser!.id && u.role === 'ADMIN' && !u.suspended
+      );
+      if (!adminUser || !isBossEmail(adminUser.email)) {
+        recordPlanetaryAttack(req, `Tentative d'usurpation Boss (${adminUser?.email || req.authUser.email || req.authUser.id})`, true);
+        recordPatronSecurityAlert({
+          actorName: adminUser?.email || req.authUser.email || req.authUser.id,
+          actorRoleCode: adminUser?.role || req.authUser.role,
+          attemptedAction: `Tentative d'usurpation Admin (${req.method} ${req.path}) depuis IP ${ip} (${detectCountryHeaderSync(req)})`,
+        });
+        const isMutating = req.method !== 'GET' && req.method !== 'HEAD';
+        emitBossRealtimeAlert({
+          type: isMutating ? 'UNAUTHORIZED_MODIFICATION' : 'ADMIN_URL_ATTACK',
+          severity: 'CRITICAL',
+          title: isMutating
+            ? 'Tentative de modification réservée au Boss'
+            : 'Tentative d’usurpation d’accès Boss',
+          message: `Compte ${adminUser?.email || req.authUser.email || req.authUser.id} a tenté ${req.method} ${req.originalUrl || req.path}.`,
+          ip,
+          country: detectCountryHeaderSync(req),
+          device: formatDeviceLabel(req),
+        });
+        res.status(403).json({
+          error: 'Accès strictement réservé au Boss NAYO PRO (dimbelejeremie50@gmail.com).',
+        });
+        return;
+      }
+    }
+    next();
+  };
+}
+
+export function optionalAuth(req: AuthenticatedRequest, _res: Response, next: NextFunction): void {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const payload = verifySessionToken(authHeader.slice(7).trim());
+    if (payload) {
+      if (payload.isClientPreview) {
+        const previewState = resolvePreviewSandbox(payload);
+        if (previewState) {
+          const previewUser = previewState.users.find((u) => u.id === CLIENT_PREVIEW_USER_ID && !u.suspended);
+          if (previewUser) {
+            req.authUser = { id: previewUser.id, role: 'CLIENT', jti: payload.jti, isClientPreview: true };
+            runInPreviewStore(previewState, () => next());
+            return;
+          }
+        }
+        next();
+        return;
+      }
+      const db = getDb();
+      const user = db.users.find((u) => u.id === payload.sub && !u.suspended);
+      if (user && (payload.v ?? 1) === getUserSessionVersion(user)) {
+        req.authUser = { id: user.id, role: user.role, jti: payload.jti };
+      }
+    }
+  }
+  next();
+}
+
+export function isPhoneBlocked(state: DatabaseState, normalizedPhone: string): boolean {
+  if (!normalizedPhone) return false;
+  if ((state.blockedPhones || []).some((bp) => normalizeKinshasaPhone(bp) === normalizedPhone)) {
+    return true;
+  }
+  return state.users.some((u) => u.suspended && !u.inactiveCleanedAt && normalizeKinshasaPhone(u.phone) === normalizedPhone);
+}
+
+export async function sendResendEmail(to: string, subject: string, html: string): Promise<boolean> {
+  const resendKey = getResolvedResendApiKey();
+  if (!resendKey) return false;
+  try {
+    const fromEmail = getResolvedResendFromEmail();
+    const resMail = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${resendKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ from: fromEmail, to: [to], subject, html }),
+    });
+    return resMail.ok;
+  } catch {
+    return false;
+  }
+}
+
+export function getAdminNotificationChannelsConfig(state?: DatabaseState): AdminNotificationChannelsConfig {
+  const emailConfigured = Boolean(getResolvedResendApiKey(state));
+  const waToken = process.env.WHATSAPP_API_TOKEN?.trim();
+  const waPhoneId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
+  const waTarget = process.env.ADMIN_NOTIFICATION_WHATSAPP?.trim();
+  const whatsappConfigured = Boolean(waToken && waPhoneId && waTarget);
+  const email = getEffectiveFounderEmail(state);
+  const [localPart, domainPart] = email.split('@');
+  const maskedLocal =
+    localPart && localPart.length > 2
+      ? `${localPart.slice(0, 2)}***${localPart.slice(-1)}`
+      : '***';
+  return {
+    emailConfigured,
+    whatsappConfigured,
+    founderEmailMasked: domainPart ? `${maskedLocal}@${domainPart}` : undefined,
+    whatsappTargetConfigured: Boolean(waTarget),
+  };
+}
+
+export async function sendAdminWhatsappAlert(messageBody: string): Promise<AdminNotificationChannelStatus> {
+  const token = process.env.WHATSAPP_API_TOKEN?.trim();
+  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
+  const adminWaRaw = process.env.ADMIN_NOTIFICATION_WHATSAPP?.trim();
+  if (!token || !phoneNumberId || !adminWaRaw) {
+    return 'not_configured';
+  }
+  const toDigits = normalizeKinshasaPhone(adminWaRaw).replace(/[^\d]/g, '');
+  if (toDigits.length < 8) {
+    return 'not_configured';
+  }
+  try {
+    const resWa = await fetch(`https://graph.facebook.com/v20.0/${encodeURIComponent(phoneNumberId)}/messages`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: toDigits,
+        type: 'text',
+        text: {
+          preview_url: false,
+          body: messageBody.slice(0, 1500),
+        },
+      }),
+    });
+    return resWa.ok ? 'sent' : 'failed';
+  } catch {
+    return 'failed';
+  }
+}
+
+export function notifyAdminClientEvent(
+  state: DatabaseState,
+  opts: {
+    type: AdminNotificationType;
+    title: string;
+    summary: string;
+    clientName: string;
+    clientPhone?: string;
+    commune?: string;
+    refCode?: string;
+    targetMenu: AdminNotificationTargetMenu;
+    emailSubject?: string;
+    emailHtml?: string;
+    whatsappText?: string;
+  }
+): AdminNotificationItem {
+  if (!Array.isArray(state.adminNotifications)) {
+    state.adminNotifications = [];
+  }
+  const channelsCfg = getAdminNotificationChannelsConfig(state);
+  const notif: AdminNotificationItem = {
+    id: `notif-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    type: opts.type,
+    title: opts.title.slice(0, 140),
+    summary: opts.summary.slice(0, 320),
+    clientName: opts.clientName.slice(0, 120),
+    clientPhone: opts.clientPhone ? opts.clientPhone.slice(0, 40) : undefined,
+    commune: opts.commune ? opts.commune.slice(0, 80) : undefined,
+    refCode: opts.refCode ? opts.refCode.slice(0, 60) : undefined,
+    targetMenu: opts.targetMenu,
+    read: false,
+    channels: {
+      inApp: true,
+      email: channelsCfg.emailConfigured ? 'failed' : 'not_configured',
+      whatsapp: channelsCfg.whatsappConfigured ? 'failed' : 'not_configured',
+    },
+    createdAt: new Date().toISOString(),
+  };
+  state.adminNotifications.unshift(notif);
+  if (state.adminNotifications.length > 200) {
+    state.adminNotifications = state.adminNotifications.slice(0, 200);
+  }
+
+  if (!isInPreviewStore()) {
+    const founderEmail = getEffectiveFounderEmail(state);
+    if (channelsCfg.emailConfigured) {
+      const subject = opts.emailSubject || `[NAYOpro] ${opts.title}`;
+      const html =
+        opts.emailHtml ||
+        `<p><strong>${escapeHtmlSafe(opts.title)}</strong></p><p>${escapeHtmlSafe(opts.summary)}</p><p>Client : ${escapeHtmlSafe(opts.clientName)}${opts.clientPhone ? ` · WhatsApp : ${escapeHtmlSafe(opts.clientPhone)}` : ''}${opts.commune ? ` · Commune : ${escapeHtmlSafe(opts.commune)}` : ''}</p>`;
+      void sendResendEmail(founderEmail, subject, html).then((ok) => {
+        notif.channels.email = ok ? 'sent' : 'failed';
+        saveDatabase(state);
+      });
+    }
+    if (channelsCfg.whatsappConfigured) {
+      const waText =
+        opts.whatsappText ||
+        `NAYOpro Admin — ${opts.title}\n${opts.summary}\nClient : ${opts.clientName}${opts.clientPhone ? ` (${opts.clientPhone})` : ''}${opts.commune ? ` · ${opts.commune}` : ''}`;
+      void sendAdminWhatsappAlert(waText).then((waStatus) => {
+        notif.channels.whatsapp = waStatus;
+        saveDatabase(state);
+      });
+    }
+  }
+
+  return notif;
+}
+
+export function autoPauseOnThreeReports(
+  state: DatabaseState,
+  opts: {
+    targetType: ReportItem['targetType'];
+    targetId: string;
+    reportedUser?: DatabaseState['users'][number];
+    provider?: ExpertProfile;
+    ad?: BillboardAd;
+    espacePost?: EspacePost;
+  }
+): boolean {
+  const { targetType, targetId, reportedUser, provider, ad, espacePost } = opts;
+  const openMatching = state.reports.filter((r) => {
+    if (r.status !== 'Ouvert') return false;
+    if (targetType === 'ad' && r.targetType === 'ad' && r.targetId === targetId) return true;
+    if (targetType === 'espace' && r.targetType === 'espace' && r.targetId === targetId) return true;
+    if (reportedUser && r.reportedUserId === reportedUser.id) return true;
+    if (provider && r.providerId === provider.id) return true;
+    return Boolean(targetId && r.targetId === targetId);
+  });
+  const distinctReporters = new Set(
+    openMatching
+      .map((r) => r.reporterUserId)
+      .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+  );
+  if (distinctReporters.size < 3) return false;
+
+  if (ad && ad.status === 'ACTIVE') {
+    ad.status = 'EN PAUSE';
+    ad.reportsCount = distinctReporters.size;
+  }
+  if (espacePost && !espacePost.hidden) {
+    espacePost.hidden = true;
+  }
+  const label = ad?.title || espacePost?.title || reportedUser?.name || provider?.name || targetId;
+  addAdminLog('Revue Urgente Automatique (3 signalements distincts)', `${targetType.toUpperCase()} — ${label}`);
+  recordTraceability({
+    category: 'BLOCAGE',
+    actorName: 'Sécurité Automatique NAYOpro',
+    actorMatricule: 'SYSTEM-3-REPORTS',
+    targetName: label,
+    targetMatricule: reportedUser?.matricule || provider?.matricule || targetId,
+    summary: `Alerte modération automatique après ${distinctReporters.size} signalements distincts (mise en pause préventive du contenu).`,
+    refCode: targetId,
+  });
+  return true;
+}
+
+export function blockUserAndRecordFraud(
+  db: DatabaseState,
+  user: DatabaseState['users'][number],
+  provider: ExpertProfile | null | undefined,
+  opts: {
+    operator: string;
+    transactionRef: string;
+    paidAmountCdf?: number;
+    recipientPhone?: string;
+    reasonCode: FraudReasonCode;
+    detail: string;
+  }
+): BlockedAttemptRecord {
+  const normPhone = normalizeKinshasaPhone(user.phone);
+  user.suspended = true;
+  if (!Array.isArray(db.blockedPhones)) db.blockedPhones = [];
+  if (normPhone && !db.blockedPhones.includes(normPhone)) {
+    db.blockedPhones.unshift(normPhone);
+  }
+  if (provider) {
+    provider.subscriptionStatus = 'SUSPENDU';
+    provider.dispoNow = false;
+    for (const a of db.billboardAds) {
+      if (a.providerId === provider.id && a.status === 'ACTIVE') {
+        a.status = 'SUSPENDUE';
+      }
+    }
+  }
+  const attempt: BlockedAttemptRecord = {
+    id: `blk-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    userId: user.id,
+    userName: user.name,
+    userPhone: user.phone,
+    accountCategory: provider?.accountCategory,
+    operator: opts.operator,
+    transactionRef: opts.transactionRef,
+    paidAmountCdf: opts.paidAmountCdf,
+    recipientPhone: opts.recipientPhone,
+    reasonCode: opts.reasonCode,
+    detail: opts.detail,
+    reviewed: false,
+    createdAt: new Date().toISOString(),
+  };
+  if (!Array.isArray(db.blockedAttempts)) {
+    db.blockedAttempts = [];
+  }
+  db.blockedAttempts.unshift(attempt);
+  if (db.blockedAttempts.length > 300) {
+    db.blockedAttempts = db.blockedAttempts.slice(0, 300);
+  }
+
+  addAdminLog(
+    'ALERTE SÉCURITÉ - TENTATIVE DE PIRATAGE',
+    `Nom : ${user.name} - Numéro : ${user.phone} - Date : ${new Date().toLocaleString('fr-FR')} - Ce qu'il a essayé : ${opts.detail}`
+  );
+  recordTraceability({
+    category: 'BLOCAGE',
+    actorUserId: user.id,
+    actorName: user.name,
+    actorMatricule: user.matricule,
+    actorPhone: user.phone,
+    targetName: provider?.name || user.name,
+    targetMatricule: provider?.matricule || user.matricule,
+    summary: `Compte bloqué définitivement pour tentative de fraude (${opts.reasonCode}) : ${opts.detail}`,
+    refCode: opts.transactionRef,
+  });
+  saveDatabase();
+  return attempt;
+}
+
+const ipCountryCache = new Map<string, { code: string; expiresAt: number }>();
+
+const isPrivateOrLocalIp = (ip: string): boolean => {
+  const clean = ip.replace(/^::ffff:/, '').trim();
+  if (!clean || clean === '127.0.0.1' || clean === '::1' || clean === 'localhost') return true;
+  if (clean.startsWith('10.') || clean.startsWith('192.168.') || clean.startsWith('169.254.')) return true;
+  const m172 = clean.match(/^172\.(\d+)\./);
+  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true;
+  return false;
+};
+
+export const detectCountryFromRequest = async (
+  req: Request
+): Promise<{ code: string; detectedFrom: string }> => {
+  const headerCandidates: Array<[string, string | string[] | undefined]> = [
+    ['cf-ipcountry', req.headers['cf-ipcountry']],
+    ['x-vercel-ip-country', req.headers['x-vercel-ip-country']],
+    ['x-appengine-country', req.headers['x-appengine-country']],
+    ['x-geo-country', req.headers['x-geo-country']],
+    ['x-country-code', req.headers['x-country-code']],
+  ];
+  for (const [headerName, rawVal] of headerCandidates) {
+    const val = (Array.isArray(rawVal) ? rawVal[0] : rawVal || '').trim().toUpperCase();
+    if (/^[A-Z]{2}$/.test(val) && val !== 'XX' && val !== 'T1') {
+      return { code: val, detectedFrom: headerName };
+    }
+  }
+
+  const fwd = req.headers['x-forwarded-for'];
+  const rawIp = (Array.isArray(fwd) ? fwd[0] : fwd || req.ip || req.socket?.remoteAddress || '')
+    .split(',')[0]
+    .trim()
+    .replace(/^::ffff:/, '');
+
+  if (!rawIp || isPrivateOrLocalIp(rawIp)) {
+    return { code: 'CD', detectedFrom: 'local-default' };
+  }
+
+  const cached = ipCountryCache.get(rawIp);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { code: cached.code, detectedFrom: 'ip-cache' };
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1800);
+    const geoRes = await fetch(`https://ipapi.co/${encodeURIComponent(rawIp)}/country/`, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'NAYOpro-GeoGuard/1.0' },
+    });
+    clearTimeout(timer);
+    if (geoRes.ok) {
+      const text = (await geoRes.text()).trim().toUpperCase();
+      if (/^[A-Z]{2}$/.test(text) && text !== 'XX') {
+        ipCountryCache.set(rawIp, { code: text, expiresAt: Date.now() + 60 * 60 * 1000 });
+        return { code: text, detectedFrom: 'ip-lookup' };
+      }
+    }
+  } catch {
+    // ignore timeout/network failure and fall back cleanly
+  }
+
+  return { code: 'CD', detectedFrom: 'fallback-default' };
+};
+
+export const buildCountryRestrictionPayload = (
+  raw: Record<string, CountryRestrictionStatus> | undefined
+) => {
+  const countryStatuses = normalizeCountryRestrictions(raw);
+  const blockedCountryCodes = Object.entries(countryStatuses)
+    .filter(([, st]) => st === 'BLOCKED_TOTAL')
+    .map(([code]) => code);
+  const viewOnlyCountryCodes = Object.entries(countryStatuses)
+    .filter(([, st]) => st === 'VIEW_ONLY')
+    .map(([code]) => code);
+  return { countryStatuses, blockedCountryCodes, viewOnlyCountryCodes };
+};
+
+export const ADMIN_LOCKOUT_30M_FAILURES = 3;
+export const ADMIN_LOCKOUT_30M_MS = 30 * 60 * 1000;
+export const ADMIN_IP_BAN_5_FAILURES = 5;
+export const ADMIN_IP_BAN_24H_MS = 24 * 60 * 60 * 1000;
+export const ADMIN_LOGIN_MIN_DELAY_MS = 2000;
+
+export function pruneAndGetAdminIpSecurity(state: DatabaseState, ip: string, now: number): AdminIpSecurityRecord | null {
+  if (!state.adminIpSecurity || typeof state.adminIpSecurity !== 'object') {
+    state.adminIpSecurity = {};
+  }
+  for (const [k, rec] of Object.entries(state.adminIpSecurity)) {
+    if (
+      !rec ||
+      (rec.bannedUntil <= now && rec.lockedUntil <= now && now - rec.updatedAt > ADMIN_IP_BAN_24H_MS)
+    ) {
+      delete state.adminIpSecurity[k];
+    }
+  }
+  return state.adminIpSecurity[ip] || null;
+}
+
+export const whatsappOtpStore = new Map<string, { codeHash: string; expiresAt: number; attempts: number }>();
+export const verifiedWhatsappTokens = new Map<string, { normalizedPhone: string; expiresAt: number }>();
+export const codeLoginFailures = new Map<string, { count: number; lockedUntil: number }>();
+export const CODE_MAX_FAILURES = 3;
+export const CODE_LOCKOUT_MS = 10 * 60 * 1000;
+
+export function normalizeCodeLoginId(raw: unknown): string {
+  return String(raw || '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/g, '-')
+    .trim()
+    .replace(/\s+/g, '')
+    .toUpperCase();
+}
+
+function buildIdentifierLockSuffixes(opts: {
+  rawIdentifier?: string;
+  user?: Pick<StoredUser, 'id' | 'matricule' | 'jobMatricule' | 'email' | 'phone'> | null;
+}): Set<string> {
+  const suffixes = new Set<string>();
+  const addCandidate = (val?: string | null) => {
+    const clean = (val || '').trim();
+    if (!clean) return;
+    const normId = normalizeCodeLoginId(clean);
+    if (normId) suffixes.add(normId);
+    const upper = clean.toUpperCase().replace(/\s+/g, '');
+    if (upper) suffixes.add(upper);
+    const normPhone = normalizeKinshasaPhone(clean);
+    if (normPhone && normPhone.length >= 8) suffixes.add(normPhone);
+    if (clean.includes('@')) suffixes.add(clean.toLowerCase());
+  };
+  addCandidate(opts.rawIdentifier);
+  if (opts.user) {
+    addCandidate(opts.user.id);
+    addCandidate(opts.user.matricule);
+    addCandidate(opts.user.jobMatricule);
+    addCandidate(opts.user.email);
+    addCandidate(opts.user.phone);
+  }
+  return suffixes;
+}
+
+export function clearCodeLoginFailuresForUser(opts: {
+  rawIdentifier?: string;
+  user?: Pick<StoredUser, 'id' | 'matricule' | 'jobMatricule' | 'email' | 'phone'> | null;
+}): number {
+  const suffixes = buildIdentifierLockSuffixes(opts);
+  let cleared = 0;
+  for (const key of Array.from(codeLoginFailures.keys())) {
+    const idx = key.indexOf(':');
+    const keySuffix = idx >= 0 ? key.slice(idx + 1) : key;
+    const keyUpper = normalizeCodeLoginId(keySuffix);
+    if (suffixes.has(keySuffix) || suffixes.has(keyUpper)) {
+      codeLoginFailures.delete(key);
+      cleared += 1;
+    }
+  }
+  return cleared;
+}
+
+export function getCodeLoginFailureStatsForUser(opts: {
+  rawIdentifier?: string;
+  user?: Pick<StoredUser, 'id' | 'matricule' | 'jobMatricule' | 'email' | 'phone'> | null;
+}): { failureCount: number; locked: boolean; lockedUntil: number; attemptsRemaining: number } {
+  const suffixes = buildIdentifierLockSuffixes(opts);
+  const now = Date.now();
+  let maxCount = 0;
+  let maxLockedUntil = 0;
+  for (const [key, entry] of codeLoginFailures.entries()) {
+    const idx = key.indexOf(':');
+    const keySuffix = idx >= 0 ? key.slice(idx + 1) : key;
+    const keyUpper = normalizeCodeLoginId(keySuffix);
+    if (suffixes.has(keySuffix) || suffixes.has(keyUpper)) {
+      if (entry.lockedUntil > now) {
+        maxLockedUntil = Math.max(maxLockedUntil, entry.lockedUntil);
+        maxCount = Math.max(maxCount, entry.count);
+      } else if (entry.lockedUntil === 0) {
+        maxCount = Math.max(maxCount, entry.count);
+      }
+    }
+  }
+  const locked = maxLockedUntil > now;
+  const failureCount = Math.min(CODE_MAX_FAILURES, maxCount);
+  return {
+    failureCount,
+    locked,
+    lockedUntil: locked ? maxLockedUntil : 0,
+    attemptsRemaining: locked ? 0 : Math.max(0, CODE_MAX_FAILURES - failureCount),
+  };
+}
+
+export const AI_PHOTO_REJECT_MESSAGE =
+  'Veuillez mettre une vraie photo prise avec votre appareil photo, pas une image générée par IA';
+
+function readServerFirebaseConfig(): { projectId: string; databaseId: string; apiKey: string } | null {
+  try {
+    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    if (!fs.existsSync(cfgPath)) return null;
+    const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+      projectId?: string;
+      firestoreDatabaseId?: string;
+      apiKey?: string;
+    };
+    if (!parsed.projectId || !parsed.firestoreDatabaseId || !parsed.apiKey) return null;
+    return {
+      projectId: parsed.projectId,
+      databaseId: parsed.firestoreDatabaseId,
+      apiKey: parsed.apiKey,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function extractFsString(field: unknown): string {
+  if (!field || typeof field !== 'object') return '';
+  const v = (field as { stringValue?: unknown }).stringValue;
+  return typeof v === 'string' ? v : '';
+}
+
+function extractFsBool(field: unknown): boolean {
+  if (!field || typeof field !== 'object') return false;
+  return Boolean((field as { booleanValue?: unknown }).booleanValue);
+}
+
+export async function lookupFirestoreUserForLogin(rawIdentifier: string): Promise<{
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+  matricule: string;
+  role: UserRole;
+  province: string;
+  commune: string;
+  codeSecret: string;
+  suspended: boolean;
+  avatarDataUrl?: string;
+  companyLogoDataUrl?: string;
+} | null> {
+  const fbCfg = readServerFirebaseConfig();
+  if (!fbCfg) return null;
+  const cleanId = rawIdentifier.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+  if (!cleanId) return null;
+
+  const normalizedMatricule = normalizeCodeLoginId(cleanId);
+  const candidates: Array<{ field: string; value: string }> = [
+    { field: 'matricule', value: normalizedMatricule },
+  ];
+  const phoneNoSpaces = cleanId.replace(/\s+/g, '');
+  if (phoneNoSpaces.replace(/\D/g, '').length >= 8) {
+    candidates.push({ field: 'telephone', value: phoneNoSpaces });
+    const normPhone = normalizeKinshasaPhone(phoneNoSpaces);
+    if (normPhone && normPhone !== phoneNoSpaces) {
+      candidates.push({ field: 'telephone', value: normPhone });
+    }
+    if (normPhone && !normPhone.startsWith('+') && normPhone.length >= 9) {
+      candidates.push({ field: 'telephone', value: `+${normPhone}` });
+    }
+  }
+  if (cleanId.includes('@')) {
+    candidates.push({ field: 'email', value: cleanId.toLowerCase() });
+  }
+
+  const endpoint = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbCfg.projectId)}/databases/${encodeURIComponent(fbCfg.databaseId)}/documents:runQuery?key=${encodeURIComponent(fbCfg.apiKey)}`;
+
+  for (const c of candidates) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'users' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: c.field },
+                op: 'EQUAL',
+                value: { stringValue: c.value },
+              },
+            },
+            limit: 1,
+          },
+        }),
+      });
+      if (!res.ok) continue;
+      const rows = (await res.json()) as Array<{
+        document?: { name?: string; fields?: Record<string, unknown> };
+      }>;
+      const doc = Array.isArray(rows) ? rows.find((r) => r.document?.name && r.document?.fields)?.document : undefined;
+      if (!doc || !doc.name || !doc.fields) continue;
+      const docId = doc.name.split('/').pop() || '';
+      if (!docId) continue;
+      const f = doc.fields;
+      const roleRaw = extractFsString(f.role).toUpperCase();
+      const role: UserRole =
+        roleRaw === 'ENTREPRISE'
+          ? 'ENTREPRISE'
+          : roleRaw === 'PRESTATAIRE' ||
+              roleRaw === 'VENDEUR' ||
+              roleRaw === 'EXPERT' ||
+              roleRaw === 'FOURNISSEUR'
+            ? 'PRESTATAIRE'
+            : 'CLIENT';
+      return {
+        id: docId,
+        name: extractFsString(f.nom) || extractFsString(f.name) || cleanId,
+        phone: extractFsString(f.telephone) || extractFsString(f.phone),
+        email: extractFsString(f.email).toLowerCase(),
+        matricule: extractFsString(f.matricule) || 'NAYO-CL',
+        role,
+        province: extractFsString(f.province) || 'Kinshasa',
+        commune: extractFsString(f.commune) || 'Gombe',
+        codeSecret: extractFsString(f.codeSecret) || extractFsString(f.secretCode),
+        suspended: extractFsBool(f.suspended) || extractFsString(f.status).toUpperCase() === 'BLOQUÉ',
+        avatarDataUrl:
+          isSafeRemoteMediaUrl(extractFsString(f.avatarDataUrl)) ||
+          isSafeAttachmentDataUrl(extractFsString(f.avatarDataUrl)),
+        companyLogoDataUrl:
+          isSafeRemoteMediaUrl(extractFsString(f.companyLogoDataUrl)) ||
+          isSafeAttachmentDataUrl(extractFsString(f.companyLogoDataUrl)),
+      };
+    } catch {
+      // ignore network timeout on one candidate and try next
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  if (/^[a-zA-Z0-9_-]{4,128}$/.test(cleanId)) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      const docEndpoint = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbCfg.projectId)}/databases/${encodeURIComponent(fbCfg.databaseId)}/documents/users/${encodeURIComponent(cleanId)}?key=${encodeURIComponent(fbCfg.apiKey)}`;
+      const res = await fetch(docEndpoint, { signal: controller.signal });
+      if (res.ok) {
+        const doc = (await res.json()) as { name?: string; fields?: Record<string, unknown> };
+        if (doc?.name && doc?.fields) {
+          const f = doc.fields;
+          const roleRaw = extractFsString(f.role).toUpperCase();
+          const role: UserRole =
+            roleRaw === 'ENTREPRISE'
+              ? 'ENTREPRISE'
+              : roleRaw === 'PRESTATAIRE' ||
+                  roleRaw === 'VENDEUR' ||
+                  roleRaw === 'EXPERT' ||
+                  roleRaw === 'FOURNISSEUR'
+                ? 'PRESTATAIRE'
+                : 'CLIENT';
+          return {
+            id: cleanId,
+            name: extractFsString(f.nom) || extractFsString(f.name) || cleanId,
+            phone: extractFsString(f.telephone) || extractFsString(f.phone),
+            email: extractFsString(f.email).toLowerCase(),
+            matricule: normalizeCodeLoginId(extractFsString(f.matricule) || 'NAYO-CL'),
+            role,
+            province: extractFsString(f.province) || 'Kinshasa',
+            commune: extractFsString(f.commune) || 'Gombe',
+            codeSecret: extractFsString(f.codeSecret) || extractFsString(f.secretCode),
+            suspended: extractFsBool(f.suspended) || extractFsString(f.status).toUpperCase() === 'BLOQUÉ',
+            avatarDataUrl:
+              isSafeRemoteMediaUrl(extractFsString(f.avatarDataUrl)) ||
+              isSafeAttachmentDataUrl(extractFsString(f.avatarDataUrl)),
+            companyLogoDataUrl:
+              isSafeRemoteMediaUrl(extractFsString(f.companyLogoDataUrl)) ||
+              isSafeAttachmentDataUrl(extractFsString(f.companyLogoDataUrl)),
+          };
+        }
+      }
+    } catch {
+      // ignore doc lookup timeout
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  return null;
+}

@@ -82,10 +82,12 @@
         "targetScope": { "type": "string", "enum": ["RDC", "PROVINCE", "COMMUNE"] },
         "targetProvince": { "type": "string", "maxLength": 80 },
         "targetCommune": { "type": "string", "maxLength": 80 },
-        "zone_secrete": { "type": "string", "enum": ["PROVINCE", "PAYS", "INTERNATIONAL"] },
+        "zone_secrete": { "type": "string", "enum": ["INTERNATIONAL", "CONTINENTAL", "NATIONAL", "PROVINCIAL", "VILLE", "PROVINCE", "PAYS"] },
+        "continent_secret": { "type": "string", "maxLength": 80 },
         "province_secrete": { "type": "string", "maxLength": 100 },
         "pays_secret": { "type": "string", "maxLength": 100 },
         "ville_secrete": { "type": "string", "maxLength": 100 },
+        "allProvinces": { "type": "boolean" },
         "pinnedTop": { "type": "boolean" },
         "visualKey": { "type": "string", "maxLength": 60 },
         "durationDays": { "type": "number" },
@@ -159,10 +161,12 @@
         "targetScope": { "type": "string", "enum": ["RDC", "PROVINCE", "COMMUNE"] },
         "targetProvince": { "type": "string", "maxLength": 80 },
         "targetCommune": { "type": "string", "maxLength": 80 },
-        "zone_secrete": { "type": "string", "enum": ["PROVINCE", "PAYS", "INTERNATIONAL"] },
+        "zone_secrete": { "type": "string", "enum": ["INTERNATIONAL", "CONTINENTAL", "NATIONAL", "PROVINCIAL", "VILLE", "PROVINCE", "PAYS"] },
+        "continent_secret": { "type": "string", "maxLength": 80 },
         "province_secrete": { "type": "string", "maxLength": 100 },
         "pays_secret": { "type": "string", "maxLength": 100 },
         "ville_secrete": { "type": "string", "maxLength": 100 },
+        "allProvinces": { "type": "boolean" },
         "pinnedTop": { "type": "boolean" },
         "visualKey": { "type": "string", "maxLength": 60 },
         "durationDays": { "type": "number" },
@@ -1065,6 +1069,46 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "directeurAdjointCanValidateIds", "secretaireCanPrepareIdList", "delegueCanVerifyCityIds", "updatedAt"]
+    },
+    "Signalement": {
+      "title": "Signalement",
+      "description": "User-submitted security or moderation reports. Create requires auth; read/update/delete Admin only.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 160 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "targetType": { "type": "string", "maxLength": 60 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "message": { "type": "string", "maxLength": 1000 },
+        "question": { "type": "string", "maxLength": 1000 },
+        "details": { "type": "string", "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["NOUVEAU", "EN_COURS", "TRAITE"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reason", "createdAt"]
+    },
+    "RemarqueClient": {
+      "title": "RemarqueClient",
+      "description": "Client feedback and assistant remarks. Create requires auth; read/update/delete Admin only.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 60 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "question": { "type": "string", "maxLength": 1000 },
+        "reply": { "type": "string", "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["NOUVEAU", "LU", "TRAITE"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["message", "createdAt"]
     }
   },
   "firestore": {
@@ -1239,6 +1283,14 @@
     "/autorisations_patron/{authId}": {
       "schema": { "$ref": "#/entities/PatronDelegatedAuth" },
       "description": "Patron delegation permissions for identity verification."
+    },
+    "/signalements/{sigId}": {
+      "schema": { "$ref": "#/entities/Signalement" },
+      "description": "User-submitted security reports (auth create, Admin-only read/manage)."
+    },
+    "/remarques_clients/{remId}": {
+      "schema": { "$ref": "#/entities/RemarqueClient" },
+      "description": "Client feedback and chat remarks (auth create, Admin-only read/manage)."
     }
   }
 }

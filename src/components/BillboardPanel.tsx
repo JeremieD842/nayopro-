@@ -522,7 +522,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
           onAdViewed?.(adId, baseViews + 1);
         }
       });
-    }, 3100);
+    }, 1500);
 
     return () => window.clearTimeout(timer);
   }, [viewerAd?.id, current?.id, isBannerInView, standbyOpen, onAdViewed]);

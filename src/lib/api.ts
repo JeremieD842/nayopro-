@@ -17,6 +17,13 @@ import type {
   BillboardAd,
   BlockedAttemptRecord,
   CallTraceEntry,
+  ChatRemarqueClient,
+  ChatSignalement,
+  CommerceDispute,
+  CommerceOrder,
+  CommerceOrderStatus,
+  CommerceProduct,
+  CommerceReview,
   CategoryPriceMatrix,
   ContactMessageRecord,
   ConversationMessage,
@@ -480,6 +487,8 @@ export interface AdImpactItem {
   dateDebut?: string;
   dateFin?: string;
   zone_secrete?: string;
+  continent_secret?: string;
+  allProvinces?: boolean;
   province_secrete?: string;
   pays_secret?: string;
   ville_secrete?: string;
@@ -1205,7 +1214,9 @@ export const api = {
     targetScope: 'RDC' | 'PROVINCE' | 'COMMUNE';
     targetProvince?: string;
     targetCommune?: string;
-    zone_secrete?: 'PROVINCE' | 'PAYS' | 'INTERNATIONAL';
+    zone_secrete?: 'INTERNATIONAL' | 'CONTINENTAL' | 'NATIONAL' | 'PROVINCIAL' | 'VILLE' | 'PROVINCE' | 'PAYS';
+    continent_secret?: string;
+    allProvinces?: boolean;
     province_secrete?: string;
     pays_secret?: string;
     ville_secrete?: string;
@@ -2970,6 +2981,250 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ code }),
     }),
+
+  // ========================
+  // PARTIE 1 : CHAT NAYO.PRO INTÉGRÉ + DOUBLE GARDIEN + 3 COUPS
+  // ========================
+  chatAssistant: (payload: { message: string; visitorId?: string; firstName?: string }) =>
+    request<{
+      ok: boolean;
+      reply: string;
+      category?: string;
+      understood?: boolean;
+      needsWhatsappFollowup?: boolean;
+      whatsappUrl?: string;
+      detectedFirstName?: string;
+      strikeCount?: number;
+      blocked?: boolean;
+    }>('/api/chat/assistant', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  adminGetChatReports: () =>
+    request<{
+      ok: boolean;
+      summary21h: {
+        scheduledHour: string;
+        generatedAt: string;
+        totalConversationsToday: number;
+        totalConversationsAll: number;
+        signalementsToday: number;
+        handoffCount: number;
+        misunderstoodCount: number;
+        topQuestions: Array<{ question: string; count: number }>;
+        advantages: string[];
+        disadvantages: string[];
+        remarksToFix: Array<{ id: string; question: string; userName: string; createdAt: string }>;
+      };
+      remarquesClients: ChatRemarqueClient[];
+      signalements: ChatSignalement[];
+      blockedIdentities: Array<{
+        key: string;
+        strikes: number;
+        blocked: boolean;
+        blockedAt?: string;
+        reason?: string;
+        userName?: string;
+        userEmail?: string;
+      }>;
+    }>('/api/admin/chat-reports'),
+  adminUnblockChatIdentity: (key: string) =>
+    request<{ ok: boolean }>('/api/admin/chat-reports/unblock', {
+      method: 'POST',
+      body: JSON.stringify({ key }),
+    }),
+
+  // ========================
+  // PARTIE 2 : COMMERCE MONDIAL & ESCROW 80% / 20%
+  // ========================
+  commerceDeliveryPartners: () =>
+    request<{
+      ok: boolean;
+      partners: Array<{ id: string; name: string; coverage: string; delay: string; type: string; badge: string }>;
+      ratesFromUsd: Record<string, number>;
+    }>('/api/commerce/delivery-partners'),
+  commerceCatalog: (params?: { q?: string; country?: string; category?: string; verifiedOnly?: boolean; maxPrice?: number }) => {
+    const sp = new URLSearchParams();
+    if (params?.q) sp.set('q', params.q);
+    if (params?.country) sp.set('country', params.country);
+    if (params?.category) sp.set('category', params.category);
+    if (params?.verifiedOnly) sp.set('verifiedOnly', 'true');
+    if (params?.maxPrice) sp.set('maxPrice', String(params.maxPrice));
+    const qs = sp.toString();
+    return request<{
+      ok: boolean;
+      products: Array<CommerceProduct & { isTopSeller?: boolean }>;
+      ratesFromUsd: Record<string, number>;
+    }>(`/api/commerce/catalog${qs ? `?${qs}` : ''}`);
+  },
+  commerceMyProducts: () =>
+    request<{
+      ok: boolean;
+      products: CommerceProduct[];
+      sellerRating: number;
+      canPublish: boolean;
+      verified: boolean;
+      blockedLowRating: boolean;
+      disputeLosses: number;
+    }>('/api/commerce/my-products'),
+  commerceCreateProduct: (payload: {
+    name: string;
+    description: string;
+    category: string;
+    priceUsd: number;
+    stock: number;
+    country: string;
+    city: string;
+    weightKg: number;
+    deliveryDelay: string;
+    photos: string[];
+  }) =>
+    request<{ ok: boolean; product: CommerceProduct; message: string }>('/api/commerce/products', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  commerceUpdateProduct: (id: string, payload: Partial<CommerceProduct>) =>
+    request<{ ok: boolean; product: CommerceProduct }>(`/api/commerce/products/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  commerceDeleteProduct: (id: string) =>
+    request<{ ok: boolean }>(`/api/commerce/products/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  commerceCreateOrder: (payload: { productId: string; quantity: number; shippingAddress: string }) =>
+    request<{ ok: boolean; order: CommerceOrder; message: string }>('/api/commerce/orders', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  commerceMyOrders: () =>
+    request<{
+      ok: boolean;
+      purchases: Array<CommerceOrder & { overdue48h?: boolean }>;
+      sales: Array<CommerceOrder & { overdue48h?: boolean }>;
+      wallet: { balanceUsd: number; pendingWithdrawUsd: number; totalEarnedUsd: number; salesCount: number };
+      disputes: CommerceDispute[];
+    }>('/api/commerce/orders/mine'),
+  commerceShipOrder: (id: string, payload: { carrier: string; trackingNumber: string; shippedAt?: string }) =>
+    request<{ ok: boolean; order: CommerceOrder }>(`/api/commerce/orders/${encodeURIComponent(id)}/ship`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  commerceUpdateOrderStatus: (id: string, status: CommerceOrderStatus) =>
+    request<{ ok: boolean; order: CommerceOrder }>(`/api/commerce/orders/${encodeURIComponent(id)}/status`, {
+      method: 'POST',
+      body: JSON.stringify({ status }),
+    }),
+  commerceConfirmReceipt: (id: string) =>
+    request<{ ok: boolean; order: CommerceOrder; message: string }>(
+      `/api/commerce/orders/${encodeURIComponent(id)}/confirm-receipt`,
+      { method: 'POST' }
+    ),
+  commerceOpenDispute: (
+    id: string,
+    payload: { reason: CommerceDispute['reason']; explanation: string; photoDataUrl?: string }
+  ) =>
+    request<{ ok: boolean; dispute: CommerceDispute; message: string }>(
+      `/api/commerce/orders/${encodeURIComponent(id)}/dispute`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  commerceReviewOrder: (id: string, payload: { rating: number; comment: string }) =>
+    request<{ ok: boolean; review: CommerceReview; newSellerRating: number }>(
+      `/api/commerce/orders/${encodeURIComponent(id)}/review`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  commerceWithdrawWallet: (amountUsd: number) =>
+    request<{
+      ok: boolean;
+      wallet: { balanceUsd: number; pendingWithdrawUsd: number; totalEarnedUsd: number; salesCount: number };
+      message: string;
+    }>('/api/commerce/wallet/withdraw', {
+      method: 'POST',
+      body: JSON.stringify({ amountUsd }),
+    }),
+  commerceRegister: (payload: {
+    roleCategory: 'VENDEUR' | 'FOURNISSEUR' | 'ENTREPRISE' | 'EXPERT';
+    name: string;
+    email: string;
+    phone: string;
+    country: string;
+    city: string;
+    password: string;
+    confirmPassword: string;
+    conditionsAccepted: boolean;
+  }) =>
+    request<{
+      ok: boolean;
+      email: string;
+      roleCategory: string;
+      matricule: string;
+      emailSent: boolean;
+      message: string;
+    }>('/api/commerce/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  commerceVerifyEmail: (payload: { email: string; code: string }) =>
+    request<{ ok: boolean; message: string }>('/api/commerce/auth/verify-email', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  commerceSubmitKyc: (payload: { idRectoDataUrl: string; selfieWithIdDataUrl: string; address: string }) =>
+    request<{ ok: boolean; kyc: { status: string; submittedAt: string; address: string }; message: string }>(
+      '/api/commerce/kyc/submit',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  commerceMyKyc: () =>
+    request<{
+      ok: boolean;
+      verified: boolean;
+      kyc: { status: 'EN_COURS' | 'VALIDE' | 'REFUSE'; address: string; adminNote?: string; submittedAt: string; reviewedAt?: string } | null;
+    }>('/api/commerce/kyc/mine'),
+  commerceTranslate: (text: string, targetLang: 'fr' | 'en' | 'ln' | 'tr') =>
+    request<{ ok: boolean; translated: string; targetLang: string }>('/api/commerce/translate', {
+      method: 'POST',
+      body: JSON.stringify({ text, targetLang }),
+    }),
+  adminCommerceOverview: () =>
+    request<{
+      ok: boolean;
+      products: CommerceProduct[];
+      orders: CommerceOrder[];
+      disputes: CommerceDispute[];
+      kycList?: Array<{
+        userId: string;
+        userName: string;
+        userEmail: string;
+        roleCategory: string;
+        country: string;
+        city: string;
+        address: string;
+        status: 'EN_COURS' | 'VALIDE' | 'REFUSE';
+        submittedAt: string;
+        reviewedAt?: string;
+        adminNote?: string;
+        hasPhotos: boolean;
+      }>;
+      nayoCommissionTotalUsd: number;
+    }>('/api/admin/commerce/overview'),
+  adminCommerceKycDecision: (userId: string, payload: { decision: 'VALIDE' | 'REFUSE'; adminNote?: string }) =>
+    request<{ ok: boolean }>(`/api/admin/commerce/kyc/${encodeURIComponent(userId)}/decision`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  adminCommerceSetProductStatus: (id: string, status: 'ONLINE' | 'PAUSED' | 'REJECTED') =>
+    request<{ ok: boolean; product: CommerceProduct }>(
+      `/api/admin/commerce/products/${encodeURIComponent(id)}/status`,
+      { method: 'PATCH', body: JSON.stringify({ status }) }
+    ),
+  adminCommerceResolveDispute: (
+    id: string,
+    payload: { decision: 'REFUND_BUYER' | 'RELEASE_SELLER'; adminNote?: string }
+  ) =>
+    request<{ ok: boolean; dispute: CommerceDispute }>(
+      `/api/admin/commerce/disputes/${encodeURIComponent(id)}/resolve`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
 };
 
 export async function uploadMediaToCloudinary(

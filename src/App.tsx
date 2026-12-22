@@ -23,7 +23,7 @@ import { CielOuvertMarketView } from './components/CielOuvertMarketView.tsx';
 import { HomeView } from './components/HomeView.tsx';
 import { JobsView } from './components/JobsView.tsx';
 import { MarketView } from './components/MarketView.tsx';
-import { TawkChatButton } from './components/TawkChatButton.tsx';
+import { NayoAssistantChat } from './components/NayoAssistantChat.tsx';
 import { NayoWalletDebtModule } from './components/NayoWalletDebtModule.tsx';
 import { AdminBottomBar, BottomNav, Footer, TopBar, type MainTab } from './components/NavigationShell.tsx';
 import { OrdersView } from './components/OrdersView.tsx';
@@ -2075,6 +2075,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                   hasMoreMaterials={materials.length >= productsLimit}
                   onLoadMoreMaterials={() => setProductsLimit((n) => n + 20)}
                   onClearInitialReserve={() => setPendingReserveItem(null)}
+                  onOpenExperts={() => {
+                    setAdminEmbeddedPage('experts');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
                   onOrderMaterial={handleOrderMaterial}
                   onContactSeller={(mat) =>
                     void handleStartConversation({
@@ -2595,6 +2599,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                 hasMoreMaterials={materials.length >= productsLimit}
                 onLoadMoreMaterials={() => setProductsLimit((n) => n + 20)}
                 onClearInitialReserve={() => setPendingReserveItem(null)}
+                onOpenExperts={() => navigateTo('experts')}
                 onOrderMaterial={handleOrderMaterial}
                 onContactSeller={(mat) =>
                   void handleStartConversation({
@@ -2852,7 +2857,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       {!isLocked && <BottomNav activeTab={activeTab} onNavigate={navigateTo} />}
 
       {!isLocked && currentUser?.role !== 'ADMIN' && !isSecretAdminRoute && (
-        <TawkChatButton />
+        <NayoAssistantChat
+          onOpenAuth={() => navigateTo('profile')}
+          onOpenConditions={() => navigateTo('contact')}
+        />
       )}
 
       {sharedModals}

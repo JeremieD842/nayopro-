@@ -91,6 +91,12 @@ import type {
   CielOuvertTableRecord,
   CielOuvertOrderRecord,
   CountryRestrictionStatus,
+  ChatRemarqueClient,
+  ChatSignalement,
+  CommerceProduct,
+  CommerceOrder,
+  CommerceDispute,
+  CommerceReview,
 } from '../src/types.ts';
 
 export interface StoredPostAccessCode extends PostAccessCodeRecord {
@@ -226,6 +232,16 @@ export interface DatabaseState {
     updatedAt?: string;
     updatedBy?: string;
   };
+  remarquesClients?: ChatRemarqueClient[];
+  chatSignalements?: ChatSignalement[];
+  chatBlockedIdentities?: Record<string, { strikes: number; blocked: boolean; blockedAt?: string; reason?: string; userName?: string; userEmail?: string }>;
+  commerceProducts?: CommerceProduct[];
+  commerceOrders?: CommerceOrder[];
+  commerceDisputes?: CommerceDispute[];
+  commerceReviews?: CommerceReview[];
+  commerceWallets?: Record<string, { balanceUsd: number; pendingWithdrawUsd: number; totalEarnedUsd: number; salesCount: number }>;
+  sellerDisputeLosses?: Record<string, number>;
+  nayoCommissionTotalUsd?: number;
 }
 
 export const INITIAL_STAFF_POSTS: StaffPostRecord[] = [
@@ -1974,6 +1990,16 @@ function createInitialState(): DatabaseState {
       resendFromEmail: 'contact@nayopro.pro',
       updatedAt: new Date().toISOString(),
     },
+    remarquesClients: [],
+    chatSignalements: [],
+    chatBlockedIdentities: {},
+    commerceProducts: [],
+    commerceOrders: [],
+    commerceDisputes: [],
+    commerceReviews: [],
+    commerceWallets: {},
+    sellerDisputeLosses: {},
+    nayoCommissionTotalUsd: 0,
   };
   syncMatriculesAndProvinces(state, true);
   return state;
@@ -2206,6 +2232,26 @@ function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
             updatedBy: typeof parsed.bossSettings.updatedBy === 'string' ? parsed.bossSettings.updatedBy : undefined,
           }
         : initial.bossSettings,
+    remarquesClients: Array.isArray(parsed.remarquesClients) ? parsed.remarquesClients.slice(0, 500) : [],
+    chatSignalements: Array.isArray(parsed.chatSignalements) ? parsed.chatSignalements.slice(0, 300) : [],
+    chatBlockedIdentities:
+      parsed.chatBlockedIdentities && typeof parsed.chatBlockedIdentities === 'object'
+        ? parsed.chatBlockedIdentities
+        : {},
+    commerceProducts: Array.isArray(parsed.commerceProducts) ? parsed.commerceProducts : [],
+    commerceOrders: Array.isArray(parsed.commerceOrders) ? parsed.commerceOrders : [],
+    commerceDisputes: Array.isArray(parsed.commerceDisputes) ? parsed.commerceDisputes : [],
+    commerceReviews: Array.isArray(parsed.commerceReviews) ? parsed.commerceReviews : [],
+    commerceWallets:
+      parsed.commerceWallets && typeof parsed.commerceWallets === 'object' ? parsed.commerceWallets : {},
+    sellerDisputeLosses:
+      parsed.sellerDisputeLosses && typeof parsed.sellerDisputeLosses === 'object'
+        ? parsed.sellerDisputeLosses
+        : {},
+    nayoCommissionTotalUsd:
+      typeof parsed.nayoCommissionTotalUsd === 'number' && Number.isFinite(parsed.nayoCommissionTotalUsd)
+        ? parsed.nayoCommissionTotalUsd
+        : 0,
   };
 
   let reencryptedLegacy = false;

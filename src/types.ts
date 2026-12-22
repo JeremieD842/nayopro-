@@ -799,7 +799,14 @@ export interface VisitorGeoZone {
   zone?: 'PROVINCE' | 'PAYS' | 'INTERNATIONAL' | string;
   source?: string;
 }
-export type AdZoneCategory = 'PROVINCE' | 'PAYS' | 'INTERNATIONAL';
+export type AdZoneCategory =
+  | 'INTERNATIONAL'
+  | 'CONTINENTAL'
+  | 'NATIONAL'
+  | 'PROVINCIAL'
+  | 'VILLE'
+  | 'PROVINCE'
+  | 'PAYS';
 
 export interface BillboardZonePricing {
   provinceCdf: number;
@@ -930,11 +937,139 @@ export interface BillboardAd {
   actions_whatsapp?: number;
   clics_voir?: number;
   clics_whatsapp?: number;
-  zone_secrete?: 'PROVINCE' | 'PAYS' | 'INTERNATIONAL';
+  zone_secrete?: 'INTERNATIONAL' | 'CONTINENTAL' | 'NATIONAL' | 'PROVINCIAL' | 'VILLE' | 'PROVINCE' | 'PAYS';
+  continent_secret?: string;
   province_secrete?: string;
   ville_secrete?: string;
   pays_secret?: string;
+  allProvinces?: boolean;
   updatedAt?: string;
+  createdAt: string;
+}
+
+export type SecretAdZone5 = 'INTERNATIONAL' | 'CONTINENTAL' | 'NATIONAL' | 'PROVINCIAL' | 'VILLE';
+
+export interface ChatRemarqueClient {
+  id: string;
+  userId?: string | null;
+  userName?: string;
+  userEmail?: string;
+  question: string;
+  reply: string;
+  category: 'INSCRIPTION' | 'VENTE' | 'ACHAT' | 'CONDITIONS' | 'PRIX' | 'HANDOFF' | 'SECURITE' | 'AUTRE';
+  understood: boolean;
+  needsWhatsappFollowup?: boolean;
+  ip: string;
+  country: string;
+  createdAt: string;
+}
+
+export interface ChatSignalement {
+  id: string;
+  userId?: string | null;
+  userName: string;
+  userEmail: string;
+  question: string;
+  strikeCount: number;
+  action: 'WARNING' | 'SIGNALEMENT' | 'BLOCKED';
+  ip: string;
+  country: string;
+  createdAt: string;
+}
+
+export interface CommerceProduct {
+  id: string;
+  sellerId: string;
+  sellerName: string;
+  sellerRole: string;
+  sellerVerified: boolean;
+  sellerRating: number;
+  sellerSalesCount: number;
+  name: string;
+  description: string;
+  category: string;
+  priceUsd: number;
+  stock: number;
+  country: string;
+  city: string;
+  weightKg: number;
+  deliveryDelay: string;
+  photos: string[];
+  status: 'PENDING_REVIEW' | 'ONLINE' | 'PAUSED' | 'REJECTED';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type CommerceOrderStatus =
+  | 'PAYE'
+  | 'EN_PREPARATION'
+  | 'ENVOYE'
+  | 'EN_TRANSIT'
+  | 'ARRIVE_KINSHASA'
+  | 'LIVRE'
+  | 'RECU'
+  | 'PROBLEME'
+  | 'REMBOURSE';
+
+export interface CommerceOrder {
+  id: string;
+  orderNumber: string;
+  productId: string;
+  productName: string;
+  productPhoto?: string;
+  sellerId: string;
+  sellerName: string;
+  sellerCountry: string;
+  buyerId: string;
+  buyerName: string;
+  buyerEmail?: string;
+  quantity: number;
+  unitPriceUsd: number;
+  totalUsd: number;
+  commissionUsd: number;
+  sellerNetUsd: number;
+  shippingAddress: string;
+  status: CommerceOrderStatus;
+  escrowStatus: 'LOCKED' | 'RELEASED' | 'REFUNDED';
+  carrier?: string;
+  trackingNumber?: string;
+  shippedAt?: string;
+  deliveredAt?: string;
+  releasedAt?: string;
+  autoReleaseAt?: string;
+  reviewed?: boolean;
+  sellerNotifiedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CommerceDispute {
+  id: string;
+  orderId: string;
+  orderNumber: string;
+  productId: string;
+  buyerId: string;
+  buyerName: string;
+  sellerId: string;
+  sellerName: string;
+  reason: 'COLIS_NON_RECU' | 'FAUX_PRODUIT' | 'PRODUIT_CASSE' | 'PRODUIT_DIFFERENT';
+  explanation: string;
+  photoDataUrl?: string;
+  status: 'OPEN' | 'REFUNDED_BUYER' | 'RELEASED_SELLER';
+  adminNote?: string;
+  createdAt: string;
+  resolvedAt?: string;
+}
+
+export interface CommerceReview {
+  id: string;
+  orderId: string;
+  productId: string;
+  sellerId: string;
+  buyerId: string;
+  buyerName: string;
+  rating: number;
+  comment: string;
   createdAt: string;
 }
 

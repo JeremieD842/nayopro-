@@ -1,0 +1,2087 @@
+import React from 'react';
+import {
+  Camera,
+  CheckCircle2,
+  Download,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Megaphone,
+  MessageCircle,
+  Search,
+  ShieldAlert,
+  Store,
+  Trash2,
+  Unlock,
+  UserPlus,
+  ZoomIn,
+} from 'lucide-react';
+import { DRC_PROVINCES } from '../data/kinshasaData.ts';
+import { buildWhatsAppLink, uploadMediaToCloudinary } from '../lib/api.ts';
+import { formatSpaced } from '../lib/currency.tsx';
+import {
+  CATEGORY_CODES,
+  SUBSCRIPTION_CATEGORIES,
+  computeRemainingCountdown,
+  formatDateTimeExactCongo,
+  getCategoryPriceForProfile,
+} from '../lib/currencyMath.ts';
+import { tx } from '../lib/i18n.tsx';
+import { BusyLabel } from '../lib/useActionLock.ts';
+import type {
+  AccountCategory,
+  PaiementRecu,
+  PaymentNumberEntry,
+  PaymentOperator,
+  ReclamationRecord,
+  SubscriptionPayment,
+} from '../types.ts';
+import { PaymentLogo } from './PaymentLogo.tsx';
+import { ExpertAvatar } from './BrandVisuals.tsx';
+import {
+  ADMIN_I18N,
+  type AdminCoreContext,
+  formatDateTimeFr,
+} from './admin/AdminShared.ts';
+import type {
+  AdminMembersController,
+  AdminOpsCatalogController,
+  AdminSecurityBossController,
+} from './admin/useAdminOpsCatalog.ts';
+
+interface AdminUsersProps {
+  core: AdminCoreContext;
+  members: AdminMembersController;
+  boss: AdminSecurityBossController;
+  ops: AdminOpsCatalogController;
+}
+
+export const AdminUsers: React.FC<AdminUsersProps> = ({ core, members, boss, ops }) => {
+  const { lang, data, menu, matchesSearch, notifySuccess, runLocked, isLocked } = core;
+  const tr = ADMIN_I18N[lang];
+
+  const {
+    memberTab,
+    setMemberTab,
+    memberDateFilter,
+    setMemberDateFilter,
+    memberStatusFilter,
+    setMemberStatusFilter,
+    memberProvinceFilter,
+    setMemberProvinceFilter,
+    showIncompleteDrafts,
+    setShowIncompleteDrafts,
+    revealedSecretIds,
+    setResetCodeTarget,
+    setResetCodeInput,
+    testAccountQuery,
+    setTestAccountQuery,
+    testAccountBusy,
+    testAccountError,
+    testAccountInfo,
+    testAccountCodeRevealed,
+    setTestAccountCodeRevealed,
+    testAccountResetInput,
+    setTestAccountResetInput,
+    testAccountResetNotice,
+    dossierLoading,
+    setDeleteConfirmUser,
+    bossCreateOpen,
+    setBossCreateOpen,
+    bossCreateBusy,
+    bossCreateResult,
+    bossForm,
+    setBossForm,
+    setActivationTargetUser,
+    setActivationDuration,
+    setActivationStartDate,
+    setPaymentModalUser,
+    setPayAmountInput,
+    setPermBlockTargetUser,
+    subTab,
+    setSubTab,
+    setCapturePreviewPayment,
+    setCaptureZoomed,
+    paymentDecisionBusyId,
+    setShowCreateMemberModal,
+    createMemAccountCat,
+    createMemCatCode,
+    setCreateMemAmountCdf,
+    openMemberDossier,
+    handleFounderPlanAction,
+    handleUnblockTestAccount,
+    handleInspectTestAccountSecret,
+    handleResetTestAccountCode,
+    handleBossPromoteTestToSeller,
+    handleBossCreateMemberSubmit,
+    handleToggleTableSecretReveal,
+    handleProviderAction,
+    handleBlockUser,
+    handleOpenEditMember,
+    handlePaymentCaptureDecision,
+    exportMembersCsv,
+    nonAdminUsers,
+    memberCountsByTab,
+    filteredMembers,
+    subscriptionBuckets,
+  } = members;
+
+  const {
+    verifyRefInput,
+    setVerifyRefInput,
+    verifyRefResult,
+    verifyingRef,
+    firestoreAbonnements,
+    firestorePaiementsRecus,
+    firestoreReclamations,
+    reclamationQuery,
+    setReclamationQuery,
+    reclamationBusy,
+    reclamationNotes,
+    setReclamationNotes,
+    reclamationProofPreview,
+    setReclamationProofPreview,
+    reclamationResult,
+    smsMontantInput,
+    setSmsMontantInput,
+    smsRefInput,
+    setSmsRefInput,
+    smsPayeurInput,
+    setSmsPayeurInput,
+    smsOpInput,
+    setSmsOpInput,
+    smsRawInput,
+    setSmsRawInput,
+    smsSaving,
+    checkingFirebaseReady,
+    firebaseReadinessBanner,
+    handleVerifyReference,
+    handleCheckFirebaseReadiness,
+    handleSearchReclamation,
+    handleResolveReclamation,
+    handleSavePaiementRecu,
+  } = boss;
+
+  const {
+    usdRateInput,
+    setUsdRateInput,
+    eurRateInput,
+    setEurRateInput,
+    setPriceExpertInput,
+    setPriceVendeurInput,
+    setPriceFournisseurInput,
+    setPriceEntrepriseInput,
+    globalMsgTitleInput,
+    setGlobalMsgTitleInput,
+    globalMsgSubtitleInput,
+    setGlobalMsgSubtitleInput,
+    globalMsgEnabledInput,
+    setGlobalMsgEnabledInput,
+    savingPricingRates,
+    categoryPricingState,
+    setCategoryPricingState,
+    adZonePricing,
+    setAdZonePricing,
+    savingAdZonePricing,
+    paymentNumbersList,
+    setPaymentNumbersList,
+    newOpName,
+    setNewOpName,
+    newOpPhone,
+    setNewOpPhone,
+    newOpAccountName,
+    setNewOpAccountName,
+    savingPaymentNumbers,
+    handleSavePricingAndRates,
+    handleSavePaymentNumbers,
+    handleSaveAdZonePricing,
+    handleAddPaymentNumber,
+  } = ops;
+
+  if (!data) return null;
+
+  return (
+    <>
+      {/* ================================================================ */}
+      {/* MENU 2 : MEMBRES & DRAFTS INCOMPLETS                             */}
+      {/* ================================================================ */}
+      {menu === 'members' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: 'TOUS', label: tx(lang, 'TOUS', 'NYONSO', 'ALL', 'ZOTE') },
+                  { id: 'CLIENTS', label: tx(lang, 'CLIENTS', 'BA CLIENTS', 'CLIENTS', 'WATEJA') },
+                  { id: 'EXPERTS', label: tx(lang, 'EXPERTS', 'BA EXPERTS', 'EXPERTS', 'WATAALAM') },
+                  { id: 'VENDEURS', label: tx(lang, 'VENDEURS', 'BATEKI', 'SELLERS', 'WAUZAJI') },
+                  { id: 'FOURNISSEURS', label: tx(lang, 'FOURNISSEURS', 'BAFournisseurs', 'SUPPLIERS', 'WASAMBAZAJI') },
+                  { id: 'POSTULANTS', label: tx(lang, 'POSTULANTS / CV', 'BASƐNGI MOSALA', 'APPLICANTS / CV', 'WAOMBAJI / CV') },
+                  { id: 'ENTREPRISES', label: tx(lang, 'ENTREPRISES', 'BA ENTREPRISES', 'COMPANIES', 'KAMPUNI') },
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setMemberTab(t.id)}
+                  className={`px-3 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                    memberTab === t.id
+                      ? 'bg-[#071A3E] text-white'
+                      : 'bg-white border border-slate-200 text-[#071A3E] hover:border-[#00C2A8]'
+                  }`}
+                >
+                  <span>{t.label}</span>
+                  <span className="px-1.5 py-0.5 rounded bg-black/10 font-mono-num text-[10px]">
+                    {memberCountsByTab[t.id]}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1 gap-1">
+                {(['TODAY', 'YESTERDAY', 'WEEK', 'ALL'] as const).map((df) => (
+                  <button
+                    key={df}
+                    type="button"
+                    onClick={() => setMemberDateFilter(df)}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold whitespace-nowrap ${
+                      memberDateFilter === df ? 'bg-[#00C2A8] text-[#071A3E]' : 'text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {tr.dateFilters[df]}
+                  </button>
+                ))}
+              </div>
+              <select
+                value={memberStatusFilter}
+                onChange={(e) => setMemberStatusFilter(e.target.value as typeof memberStatusFilter)}
+                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold"
+              >
+                <option value="ALL">{tx(lang, 'Tous statuts', 'Ba statuts nyonso', 'All statuses', 'Hali zote')}</option>
+                <option value="ACTIF">{tx(lang, 'ACTIF', 'EZALI KOSALA', 'ACTIVE', 'HAI')}</option>
+                <option value="EN ATTENTE">{tx(lang, 'EN ATTENTE', 'EKOZELA', 'PENDING', 'INASUBIRI')}</option>
+                <option value="SIGNALÉ">{tx(lang, 'SIGNALÉ', 'EFUNDAMI', 'REPORTED', 'IMERIPOTIWA')}</option>
+                <option value="BLOQUÉ">{tx(lang, 'BLOQUÉ', 'EKANGAMI', 'BLOCKED', 'IMEFUNGWA')}</option>
+              </select>
+              <select
+                value={memberProvinceFilter}
+                onChange={(e) => setMemberProvinceFilter(e.target.value)}
+                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold"
+              >
+                <option value="ALL">{tx(lang, 'Toutes provinces', 'Provinces nyonso', 'All provinces', 'Mikoa yote')}</option>
+                {DRC_PROVINCES.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={isLocked('dl-members-csv')}
+                onClick={() =>
+                  void runLocked(
+                    'dl-members-csv',
+                    () => {
+                      exportMembersCsv(filteredMembers);
+                    },
+                    { minSpinnerMs: 280 }
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-extrabold whitespace-nowrap shrink-0 disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                <BusyLabel
+                  busy={isLocked('dl-members-csv')}
+                  label={tx(lang, `EXPORTER (${filteredMembers.length})`, `BIMISA (${filteredMembers.length})`, `EXPORT (${filteredMembers.length})`, `HAMISHA (${filteredMembers.length})`)}
+                  loadingText={tx(lang, 'Chargement...', 'Ezali kokota...', 'Loading...', 'Inapakia...')}
+                  icon={<Download className="w-4 h-4" />}
+                />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 px-1">
+            <span>
+              {tx(lang, 'Affichage réel :', 'Oyo emonani :', 'Showing:', 'Onyesho halisi:')} <strong className="text-[#071A3E]">{filteredMembers.length}</strong> /{' '}
+              <strong>{nonAdminUsers.length}</strong> {tx(lang, 'membres inscrits · Numéros bloqués définitivement :', 'bato bakomami · Ba numéros ekangami libela :', 'registered members · Permanently blocked numbers:', 'wanachama · Nambari zilizozuiwa:')} {' '}
+              <strong className="text-red-700">{data.blockedPhones?.length || 0}</strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowIncompleteDrafts((v) => !v)}
+              className="px-3 py-1 rounded-lg bg-amber-100 text-amber-950 font-bold text-[11px]"
+            >
+              {tx(lang, 'Inscriptions Incomplètes', 'Bakomi esili te', 'Incomplete Signups', 'Usajili Usiokamilika')} ({data.registrationDrafts?.length || 0}) {showIncompleteDrafts ? '▲' : '▼'}
+            </button>
+          </div>
+
+          {showIncompleteDrafts && (data.registrationDrafts?.length || 0) > 0 && (
+            <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 space-y-2">
+              <p className="text-xs font-extrabold text-amber-950">
+                {tx(lang, 'Inscriptions Incomplètes / Abandonnées en cours', 'Bakomi esili te / batikaki na nzela', 'Incomplete / Abandoned Signups', 'Usajili Usiokamilika')} ({data.registrationDrafts?.length || 0})
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                {(data.registrationDrafts || []).map((draft) => (
+                  <div key={draft.id} className="bg-white rounded-xl border border-amber-200 p-3 space-y-1">
+                    <div className="flex justify-between items-center gap-2">
+                      <strong className="text-[#071A3E] truncate">{draft.name || tx(lang, 'Sans nom', 'Kombo te', 'Unnamed', 'Bila jina')}</strong>
+                      <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-bold text-[10px]">
+                        {draft.accountChoice || 'CLIENT'}
+                      </span>
+                    </div>
+                    <p className="font-mono-num text-slate-700">{draft.phone || tx(lang, 'Sans WhatsApp', 'WhatsApp te', 'No WhatsApp', 'Bila WhatsApp')}</p>
+                    <p className="text-[11px] text-slate-500">
+                      {draft.province || 'Kinshasa'} · {draft.commune || '-'}
+                      {draft.profession ? ` · ${draft.profession}` : ''}
+                    </p>
+                    <div className="flex items-center justify-between pt-1">
+                      <span className="font-mono-num text-[10px] text-slate-400">
+                        {formatDateTimeFr(draft.updatedAt)}
+                      </span>
+                      {draft.phone && (
+                        <a
+                          href={buildWhatsAppLink(
+                            tx(lang, `Bonjour ${draft.name || ''}, nous avons vu votre inscription NAYOPRO en cours. Besoin d'aide pour finaliser ?`, `Mbote ${draft.name || ''}, tomoni okomi na NAYOPRO. Olingi lisalisi mpo na kosilisa ?`, `Hello ${draft.name || ''}, we saw your NAYOPRO signup in progress. Need help completing it?`, `Habari ${draft.name || ''}, unahitaji msaada kukamilisha usajili wa NAYOPRO?`),
+                            draft.phone
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2 py-1 rounded bg-[#00C2A8] text-[#071A3E] font-extrabold text-[10px]"
+                        >
+                          {tx(lang, 'Relancer WhatsApp', 'Tinda WhatsApp', 'Follow up WhatsApp', 'Fuata WhatsApp')}
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="bg-slate-900 text-white rounded-2xl border border-slate-700 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-[#00C2A8]" />
+                <span className="text-xs font-extrabold uppercase tracking-wide">
+                  {tx(lang, 'Outils Compte Test (Panneau Admin uniquement)', 'Bisaleli ya Compte Test (Admin kaka)', 'Test Account Tools (Admin Panel Only)', 'Zana za Akaunti ya Majaribio (Admin Pekee)')}
+                </span>
+              </div>
+              <span className="text-[11px] font-bold text-emerald-300">
+                {tx(lang, 'Compte Moteur Fondateur protégé', 'Compte Fondateur ebatelami', 'Founder account protected', 'Akaunti ya Mwanzilishi imelindwa')}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={testAccountQuery}
+                onChange={(e) => setTestAccountQuery(e.target.value.toUpperCase())}
+                placeholder="NAYO-CL-9121UX7"
+                aria-label="Identifiant du compte test"
+                className="flex-1 min-w-[200px] rounded-xl border border-slate-600 bg-slate-800 px-3 py-2 text-xs font-mono-num font-bold text-white placeholder:text-slate-400"
+              />
+              <button
+                type="button"
+                disabled={testAccountBusy}
+                onClick={() => void handleUnblockTestAccount()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-extrabold hover:bg-[#00d6ba] disabled:opacity-60"
+              >
+                <Unlock className="w-3.5 h-3.5" />
+                {tx(lang, 'Débloquer un compte test', 'Fungola compte test', 'Unblock test account', 'Fungua akaunti ya majaribio')}
+              </button>
+              <button
+                type="button"
+                disabled={testAccountBusy}
+                onClick={() => void handleInspectTestAccountSecret()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-400 text-[#071A3E] text-xs font-extrabold hover:bg-amber-300 disabled:opacity-60"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                {tx(lang, 'Voir le Code Secret du compte test', 'Tala Code Secret ya compte test', 'View test account Secret Code', 'Ona Msimbo wa Siri wa majaribio')}
+              </button>
+              <button
+                type="button"
+                disabled={testAccountBusy}
+                onClick={() => void handleBossPromoteTestToSeller()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 text-[#071A3E] text-xs font-extrabold hover:bg-emerald-400 disabled:opacity-60"
+              >
+                <Store className="w-3.5 h-3.5" />
+                Passer en VENDEUR + Table (0 FC)
+              </button>
+              <button
+                type="button"
+                onClick={() => setBossCreateOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white text-[#071A3E] text-xs font-extrabold hover:bg-slate-100"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                {bossCreateOpen ? 'Fermer Inscription Boss' : 'Inscrire Vendeur / Client (0 FC)'}
+              </button>
+            </div>
+
+            {bossCreateOpen && (
+              <form
+                onSubmit={handleBossCreateMemberSubmit}
+                className="bg-slate-800/95 border border-emerald-500/40 rounded-xl p-4 space-y-3 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-extrabold text-emerald-300">
+                    Plein Pouvoir Boss (0 FC) — Créer un Vendeur ou Client sans paiement
+                  </p>
+                  <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-200 font-bold text-[10px]">
+                    GRATUIT · IMMÉDIAT
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <input
+                    type="text"
+                    required
+                    value={bossForm.name}
+                    onChange={(e) => setBossForm((p) => ({ ...p, name: e.target.value }))}
+                    placeholder="Nom complet *"
+                    className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white font-semibold"
+                  />
+                  <input
+                    type="tel"
+                    value={bossForm.phone}
+                    onChange={(e) => setBossForm((p) => ({ ...p, phone: e.target.value }))}
+                    placeholder="Téléphone / WhatsApp"
+                    className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white font-mono-num"
+                  />
+                  <input
+                    type="email"
+                    value={bossForm.email}
+                    onChange={(e) => setBossForm((p) => ({ ...p, email: e.target.value }))}
+                    placeholder="Email (facultatif)"
+                    className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white"
+                  />
+                  <select
+                    value={bossForm.roleChoice}
+                    onChange={(e) => setBossForm((p) => ({ ...p, roleChoice: e.target.value as 'CLIENT' | 'VENDEUR' }))}
+                    className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white font-bold"
+                  >
+                    <option value="VENDEUR">Rôle : VENDEUR (avec Table)</option>
+                    <option value="CLIENT">Rôle : CLIENT</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={bossForm.commune}
+                    onChange={(e) => setBossForm((p) => ({ ...p, commune: e.target.value }))}
+                    placeholder="Commune (ex: Gombe)"
+                    className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white"
+                  />
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={bossForm.secretCode}
+                    onChange={(e) => setBossForm((p) => ({ ...p, secretCode: e.target.value.replace(/\D/g, '').slice(0, 4) }))}
+                    placeholder="Code Secret 4 chiffres (ou auto)"
+                    className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white font-mono-num"
+                  />
+                </div>
+                {bossForm.roleChoice === 'VENDEUR' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                    <input
+                      type="text"
+                      value={bossForm.shopName}
+                      onChange={(e) => setBossForm((p) => ({ ...p, shopName: e.target.value }))}
+                      placeholder="Nom Boutique"
+                      className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white"
+                    />
+                    <input
+                      type="text"
+                      value={bossForm.voterIdRef}
+                      onChange={(e) => setBossForm((p) => ({ ...p, voterIdRef: e.target.value }))}
+                      placeholder="Réf. Carte d'électeur"
+                      className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white font-mono-num"
+                    />
+                    <select
+                      value={bossForm.formulaId}
+                      onChange={(e) => setBossForm((p) => ({ ...p, formulaId: e.target.value as '2H' | '6H' | '10H' | '24H' }))}
+                      className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white font-bold"
+                    >
+                      <option value="2H">Table Formule 2H (0 FC Boss)</option>
+                      <option value="6H">Table Formule 6H (0 FC Boss)</option>
+                      <option value="10H">Table Formule 10H (0 FC Boss)</option>
+                      <option value="24H">Table Formule 24H (0 FC Boss)</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={bossForm.tableNumber}
+                      onChange={(e) => setBossForm((p) => ({ ...p, tableNumber: e.target.value.toUpperCase() }))}
+                      placeholder="N° Table (ex: TBL-101 ou auto)"
+                      className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white font-mono-num"
+                    />
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-600 cursor-pointer text-[11px] font-bold text-slate-200">
+                    <Camera className="w-3.5 h-3.5 text-[#00C2A8]" />
+                    <span>{bossForm.photoUrl ? 'Photo ajoutée' : 'Ajouter photo (facultatif)'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      onChange={async (ev) => {
+                        const f = ev.target.files?.[0];
+                        if (!f) return;
+                        try {
+                          const up = await uploadMediaToCloudinary(f, 'image', { folder: 'nayopro/members' });
+                          setBossForm((p) => ({ ...p, photoUrl: up.url }));
+                        } catch {
+                          const rd = new FileReader();
+                          rd.onload = () => {
+                            if (typeof rd.result === 'string') setBossForm((p) => ({ ...p, photoUrl: rd.result as string }));
+                          };
+                          rd.readAsDataURL(f);
+                        }
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={bossCreateBusy}
+                    className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#071A3E] font-extrabold text-xs disabled:opacity-50"
+                  >
+                    {bossCreateBusy ? 'Création...' : 'Créer le compte & attribuer (0 FC)'}
+                  </button>
+                </div>
+                {bossCreateResult && (
+                  <p className="p-2.5 rounded-lg bg-emerald-950/90 border border-emerald-500/60 text-emerald-100 font-bold">
+                    {bossCreateResult.message} · Matricule :{' '}
+                    <span className="font-mono-num text-[#FFC107]">{bossCreateResult.matricule}</span> · Code Secret :{' '}
+                    <span className="font-mono-num text-[#FFC107]">{bossCreateResult.codeSecret}</span>
+                    {bossCreateResult.tableNumber ? ` · Table : ${bossCreateResult.tableNumber}` : ''}
+                  </p>
+                )}
+              </form>
+            )}
+
+            {testAccountResetNotice && (
+              <p className="text-xs font-extrabold text-emerald-100 bg-emerald-900/70 border border-emerald-500/60 rounded-xl px-3 py-2">
+                {testAccountResetNotice}
+              </p>
+            )}
+
+            {testAccountError && (
+              <p className="text-xs font-bold text-rose-200 bg-rose-950/70 border border-rose-600/60 rounded-xl px-3 py-2">
+                {testAccountError}
+              </p>
+            )}
+
+            {testAccountInfo && (
+              <div className="bg-slate-800/90 border border-slate-700 rounded-xl p-3 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="font-extrabold text-white">
+                      {testAccountInfo.name}{' '}
+                      <span className="font-mono-num text-[#00C2A8]">({testAccountInfo.exactMatricule})</span>
+                    </p>
+                    <p className="text-[11px] text-slate-300">
+                      {testAccountInfo.email || '—'} · {testAccountInfo.phone || '—'} · Source : {testAccountInfo.source}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`px-2 py-0.5 rounded font-bold text-[11px] ${testAccountInfo.suspended || testAccountInfo.locked ? 'bg-rose-500/20 text-rose-200' : 'bg-emerald-500/20 text-emerald-200'}`}>
+                      {testAccountInfo.status}
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-slate-700 text-slate-200 font-mono-num font-bold text-[11px]">
+                      Essais échoués : {testAccountInfo.failureCount} / 3 ({testAccountInfo.attemptsRemaining} restant(s))
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-700">
+                  <div className="flex items-center gap-2">
+                    <span className="text-slate-300 font-bold whitespace-nowrap">
+                      {tx(lang, 'Code Secret :', 'Code Secret :', 'Secret Code:', 'Msimbo wa Siri:')}
+                    </span>
+                    <span
+                      className={`inline-block w-[96px] text-center shrink-0 px-2.5 py-1 rounded-lg font-mono-num font-extrabold text-sm tracking-widest border-2 ${
+                        testAccountCodeRevealed
+                          ? testAccountInfo.secretCode
+                            ? 'bg-white text-[#071A3E] border-[#00C2A8]'
+                            : 'bg-amber-100 text-amber-950 border-amber-400 text-[11px] tracking-normal'
+                          : 'bg-slate-100 text-[#071A3E] border-slate-300'
+                      }`}
+                    >
+                      {testAccountCodeRevealed ? (testAccountInfo.secretCode || 'Non défini') : '••••'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setTestAccountCodeRevealed((v) => !v)}
+                      className={`inline-flex items-center justify-center gap-1 w-[104px] shrink-0 px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition-colors ${
+                        testAccountCodeRevealed
+                          ? 'bg-amber-400 hover:bg-amber-300 text-[#071A3E]'
+                          : 'bg-[#00C2A8] hover:bg-[#00d6ba] text-[#071A3E]'
+                      }`}
+                    >
+                      {testAccountCodeRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      {testAccountCodeRevealed ? tx(lang, 'Masquer', 'Bomba', 'Hide', 'Ficha') : tx(lang, 'Voir', 'Tala', 'Show', 'Onyesha')}
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleResetTestAccountCode} className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={4}
+                      value={testAccountResetInput}
+                      onChange={(e) => setTestAccountResetInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                      placeholder="Auto / 4 chiffres"
+                      className="w-32 rounded-lg border border-slate-500 bg-white px-2.5 py-1.5 text-xs font-mono-num font-bold text-[#071A3E] placeholder:text-slate-400"
+                    />
+                    <button
+                      type="submit"
+                      disabled={testAccountBusy}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#071A3E] text-[11px] font-extrabold whitespace-nowrap shrink-0 disabled:opacity-50"
+                    >
+                      {tx(lang, 'Réinitialiser Code', 'Bongola Code', 'Reset Code', 'Weka Upya')}
+                    </button>
+                  </form>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600">
+                    <th className="py-3 px-3">{tx(lang, 'Photo & Noms', 'Photo & Kombo', 'Photo & Name', 'Picha & Jina')}</th>
+                    <th className="py-3 px-3">{tx(lang, 'Matricule', 'Matricule', 'ID / Code', 'Nambari')}</th>
+                    <th className="py-3 px-3">WhatsApp</th>
+                    <th className="py-3 px-3">{tx(lang, 'Code Secret', 'Kode ya Secrète', 'Secret Code', 'Msimbo wa Siri')}</th>
+                    <th className="py-3 px-3">{tx(lang, 'Adresse Complète & GPS', 'Adresi & GPS', 'Full Address & GPS', 'Anwani & GPS')}</th>
+                    <th className="py-3 px-3">{tx(lang, 'Métier & Conditions', 'Mosala & Mibeko', 'Trade & Terms', 'Kazi & Masharti')}</th>
+                    <th className="py-3 px-3">{tx(lang, 'Inscription', 'Mokolo ya Kokoma', 'Joined', 'Tarehe')}</th>
+                    <th className="py-3 px-3">{tx(lang, 'Statut', 'Statut', 'Status', 'Hali')}</th>
+                    <th className="py-3 px-3 text-right">{tx(lang, 'Actions', 'Misala', 'Actions', 'Vitendo')}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {filteredMembers.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="py-8 text-center text-slate-500">
+                        {tx(lang, 'Aucun membre trouvé pour ce filtre.', 'Moto moko te amonani.', 'No member found for this filter.', 'Hakuna mwanachama aliyepatikana.')}
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredMembers.map((m) => {
+                      const revealed = Boolean(revealedSecretIds[m.user.id]);
+                      return (
+                        <tr
+                          key={m.user.id}
+                          onClick={() => void openMemberDossier(m.user.id)}
+                          className="hover:bg-slate-50/80 cursor-pointer"
+                        >
+                          <td className="py-3 px-3">
+                            <div className="flex items-center gap-2.5">
+                              {m.user.avatarDataUrl || m.provider?.avatarDataUrl ? (
+                                <img
+                                  src={m.user.avatarDataUrl || m.provider?.avatarDataUrl}
+                                  alt={m.user.name}
+                                  className="w-9 h-9 rounded-xl object-cover border border-slate-200 shrink-0"
+                                />
+                              ) : (
+                                <ExpertAvatar
+                                  name={m.user.name}
+                                  avatarKey={m.provider?.avatarKey || 'plombier'}
+                                  size="sm"
+                                />
+                              )}
+                              <div className="min-w-0">
+                                <p className="font-bold text-[#071A3E] truncate max-w-[160px]">{m.user.name}</p>
+                                <p className="text-[10px] text-slate-500">{m.categoryLabel}</p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            <span className="px-2 py-0.5 rounded bg-[#071A3E] text-[#FFC107] font-mono-num font-bold text-[11px]">
+                              {m.user.matricule || m.user.jobMatricule || '-'}
+                            </span>
+                            {m.user.jobMatricule && m.user.matricule && (
+                              <span className="block mt-1 px-2 py-0.5 rounded bg-[#00C2A8]/20 text-[#071A3E] font-mono-num font-bold text-[10px] w-fit">
+                                {m.user.jobMatricule}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 font-mono-num whitespace-nowrap text-slate-700">
+                            {m.user.phone || m.user.email || '-'}
+                            {m.user.phone && m.user.email && (
+                              <span className="block text-[10px] text-slate-500">{m.user.email}</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`inline-block w-[92px] text-center shrink-0 font-mono-num font-extrabold px-2 py-1 rounded border text-xs ${
+                                  revealed
+                                    ? m.user.adminVisibleCode
+                                      ? 'bg-emerald-50 border-emerald-300 text-emerald-950 tracking-widest'
+                                      : 'bg-amber-50 border-amber-300 text-amber-900 text-[11px]'
+                                    : 'bg-slate-100 border-slate-200 text-[#071A3E] tracking-widest'
+                                }`}
+                              >
+                                {revealed ? m.user.adminVisibleCode || tx(lang, 'Non défini', 'Etiami te', 'Not set', 'Haijawekwa') : '••••'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleTableSecretReveal(m.user)}
+                                className={`w-[86px] justify-center shrink-0 px-2 py-1 rounded text-[10px] font-extrabold inline-flex items-center gap-1 transition-colors ${
+                                  revealed
+                                    ? 'bg-amber-400 hover:bg-amber-300 text-[#071A3E]'
+                                    : 'bg-[#0284C7] hover:bg-[#0369A1] text-white'
+                                }`}
+                              >
+                                {revealed ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                                {revealed ? tx(lang, 'MASQUER', 'BOMBA', 'HIDE', 'FICHA') : tx(lang, 'VOIR', 'TALA', 'VIEW', 'TAZAMA')}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setResetCodeTarget(m.user);
+                                  setResetCodeInput('');
+                                }}
+                                className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold shrink-0"
+                              >
+                                {tx(lang, 'Réinit.', 'Bongola', 'Reset', 'Weka upya')}
+                              </button>
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 text-[11px] text-slate-600 max-w-[220px]">
+                            <p className="font-semibold text-slate-800 truncate">
+                              {m.province} · {m.commune}
+                              {m.quartier ? ` · Q/${m.quartier}` : ''}
+                            </p>
+                            <p className="truncate text-slate-500">
+                              Av. {m.user.avenue || '-'} · N° {m.user.parcelNumber || '-'}
+                            </p>
+                            {m.gpsLat != null && m.gpsLng != null && (
+                              <p className="font-mono-num text-[10px] text-[#00C2A8]">
+                                GPS: {m.gpsLat.toFixed(4)}, {m.gpsLng.toFixed(4)}
+                              </p>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 text-slate-700 max-w-[160px]">
+                            <p className="truncate font-semibold">{m.metier}</p>
+                            <p className="text-[10px] font-mono-num text-slate-500">
+                              Cond:{' '}
+                              {m.user.conditionsAccepted
+                                ? `${tx(lang, 'OUI', 'IYO', 'YES', 'NDIO')} (${formatDateTimeFr(m.user.conditionsAcceptedAt || m.user.createdAt)})`
+                                : tx(lang, 'NON', 'TE', 'NO', 'HAPANA')}
+                            </p>
+                          </td>
+                          <td className="py-3 px-3 font-mono-num whitespace-nowrap text-slate-500 text-[11px]">
+                            {formatDateTimeFr(m.user.createdAt)}
+                          </td>
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-extrabold ${
+                                m.statusLabel === 'BLOQUÉ'
+                                  ? 'bg-red-600 text-white'
+                                  : m.statusLabel === 'SIGNALÉ'
+                                    ? 'bg-red-100 text-red-800'
+                                    : m.statusLabel === 'EN ATTENTE'
+                                      ? 'bg-amber-100 text-amber-900'
+                                      : 'bg-[#00C2A8]/20 text-[#071A3E]'
+                              }`}
+                            >
+                              {m.statusLabel}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex flex-wrap justify-end gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActivationTargetUser(m.user);
+                                  setActivationDuration('1_MONTH');
+                                  setActivationStartDate(new Date().toISOString().slice(0, 10));
+                                }}
+                                className="px-2 py-1 rounded-lg bg-[#00C2A8] text-[#071A3E] text-[10px] font-extrabold"
+                              >
+                                {tx(lang, 'ACTIVER', 'FUNGOLA', 'ACTIVATE', 'WASHA')}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditMember(m.user, m.provider)}
+                                className="px-2 py-1 rounded-lg bg-amber-100 text-amber-950 text-[10px] font-extrabold"
+                              >
+                                {tx(lang, 'MODIFIER', 'BONGOLA', 'EDIT', 'HARIRI')}
+                              </button>
+                              {m.provider && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleProviderAction(
+                                      m.provider!.id,
+                                      m.provider!.subscriptionStatus === 'ACTIF' ? 'DESACTIVER' : 'ACTIVER'
+                                    )
+                                  }
+                                  className="px-2 py-1 rounded-lg bg-slate-200 text-slate-800 text-[10px] font-bold"
+                                >
+                                  {m.provider.subscriptionStatus === 'ACTIF'
+                                    ? tx(lang, 'DÉSACTIVER', 'KANGA', 'DISABLE', 'ZIMA')
+                                    : tx(lang, 'VALIDER', 'NDIMA', 'APPROVE', 'THIBITISHA')}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => void handleBlockUser(m.user.id, m.isBlocked ? 'UNBLOCK' : 'BLOCK')}
+                                className={`px-2 py-1 rounded-lg text-[10px] font-extrabold ${
+                                  m.isBlocked ? 'bg-indigo-600 text-white' : 'bg-red-100 text-red-800'
+                                }`}
+                              >
+                                {m.isBlocked
+                                  ? tx(lang, 'DÉBLOQUER', 'FUNGOLA', 'UNBLOCK', 'FUNGUA')
+                                  : tx(lang, 'BLOQUER', 'KANGA', 'BLOCK', 'ZUIA')}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void openMemberDossier(m.user.id)}
+                                className="px-2 py-1 rounded-lg bg-[#071A3E] text-white text-[10px] font-bold"
+                              >
+                                {dossierLoading ? '...' : tx(lang, 'FICHE', 'DOSSIER', 'FILE', 'JALADA')}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeleteConfirmUser(m.user)}
+                                className="px-2 py-1 rounded-lg bg-red-600 text-white text-[10px] font-bold"
+                              >
+                                {tx(lang, 'SUPPR.', 'LONGOLA', 'DEL', 'FUTA')}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================ */}
+      {/* PAGE [ PRIX + TAUX ] — ADMIN SEUL FIXE LES PRIX CDF ET LES TAUX */}
+      {/* ================================================================ */}
+      {menu === 'pricing' && (
+        <div className="space-y-6">
+          <form
+            onSubmit={handleSavePricingAndRates}
+            className="bg-white rounded-2xl border-2 border-[#071A3E] p-5 sm:p-6 space-y-5 shadow-sm"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+              <div>
+                <p className="text-xs font-extrabold text-[#00C2A8] uppercase tracking-wider">
+                  {tx(lang, 'Contrôle Administrateur Exclusif', 'Bokonzi ya Admin kaka', 'Admin Exclusive Control')}
+                </p>
+                <h2 className="font-display font-extrabold text-xl text-[#071A3E]">
+                  [ {tr.menus.pricing} ]
+                </h2>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  {tx(
+                    lang,
+                    'Paiement en Francs Congolais uniquement (4 Profils × 3 Catégories A/B/C = 12 tarifs). Toute modification met à jour en direct la bande défilante, la page Abonnement et la vérification de capture.',
+                    'Lifuti na Franc Congolais kaka (Ba Profils 4 × Ba Catégories 3 A/B/C = ntalo 12). Mbongwana nyonso ekobongola mbala moko bande défilante mpe page Abonnement.',
+                    'Payment in Congolese Francs only (4 Profiles × 3 Categories A/B/C = 12 prices). Changes update the ticker banner, subscription page, and screenshot verifier live.'
+                  )}
+                </p>
+              </div>
+              <span className="px-3 py-1.5 rounded-xl bg-[#FFC107] text-[#071A3E] text-xs font-extrabold">
+                {tx(lang, 'CDF UNIQUEMENT', 'CDF KAKA', 'CDF ONLY')}
+              </span>
+            </div>
+
+            {/* MATRICE 12 PRIX EN CDF : 4 PROFILS x 3 CATÉGORIES */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+              {(
+                [
+                  { role: 'EXPERT' as AccountCategory, fr: 'Expert', ln: 'Expert', en: 'Expert' },
+                  { role: 'VENDEUR' as AccountCategory, fr: 'Vendeur', ln: 'Motekisi', en: 'Seller' },
+                  { role: 'FOURNISSEUR' as AccountCategory, fr: 'Fournisseur', ln: 'Fournisseur', en: 'Supplier' },
+                  { role: 'ENTREPRISE' as AccountCategory, fr: 'Entreprise', ln: 'Entreprise', en: 'Company' },
+                ] as const
+              ).map((prof) => (
+                <div key={prof.role} className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="font-display font-extrabold text-sm text-[#071A3E]">
+                      {tx(lang, prof.fr, prof.ln, prof.en)}
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-[#071A3E] text-[#FFC107] font-mono-num text-[10px] font-bold">
+                      {prof.role}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {CATEGORY_CODES.map((code) => {
+                      const meta = SUBSCRIPTION_CATEGORIES[code];
+                      return (
+                        <div key={code} className="space-y-1">
+                          <label className="block font-extrabold text-[11px] text-slate-700">
+                            {meta.shortLabel} ({meta.durationDays}j)
+                          </label>
+                          <div className="relative">
+                            <input
+                              type="number"
+                              min={500}
+                              required
+                              value={categoryPricingState[prof.role]?.[code] ?? ''}
+                              onChange={(e) => {
+                                const val = Math.max(0, Math.round(Number(e.target.value) || 0));
+                                setCategoryPricingState((prev) => ({
+                                  ...prev,
+                                  [prof.role]: {
+                                    ...prev[prof.role],
+                                    [code]: val,
+                                  },
+                                }));
+                                if (code === 'C') {
+                                  if (prof.role === 'EXPERT') setPriceExpertInput(String(val));
+                                  if (prof.role === 'VENDEUR') setPriceVendeurInput(String(val));
+                                  if (prof.role === 'FOURNISSEUR') setPriceFournisseurInput(String(val));
+                                  if (prof.role === 'ENTREPRISE') setPriceEntrepriseInput(String(val));
+                                }
+                              }}
+                              className="w-full rounded-xl border border-slate-300 bg-white pl-3 pr-10 py-2 text-sm font-mono-num font-bold"
+                            />
+                            <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-extrabold text-slate-500">
+                              CDF
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+              <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-1.5">
+                <label className="block font-extrabold text-[#071A3E]">
+                  {tx(lang, 'Taux du jour : 1 Dollar ($) = (CDF)', 'Taux ya lelo : 1 Dollar ($) = (CDF)', 'Daily Rate: $1 = (CDF)')}
+                </label>
+                <input
+                  type="number"
+                  min={100}
+                  required
+                  value={usdRateInput}
+                  onChange={(e) => setUsdRateInput(e.target.value)}
+                  className="w-full rounded-xl border border-emerald-300 bg-white px-3 py-2.5 text-sm font-mono-num font-bold"
+                />
+              </div>
+              <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-1.5">
+                <label className="block font-extrabold text-[#071A3E]">
+                  {tx(lang, 'Taux du jour : 1 Euro (€) = (CDF)', 'Taux ya lelo : 1 Euro (€) = (CDF)', 'Daily Rate: €1 = (CDF)')}
+                </label>
+                <input
+                  type="number"
+                  min={100}
+                  required
+                  value={eurRateInput}
+                  onChange={(e) => setEurRateInput(e.target.value)}
+                  className="w-full rounded-xl border border-emerald-300 bg-white px-3 py-2.5 text-sm font-mono-num font-bold"
+                />
+              </div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 space-y-3 text-xs">
+              <div className="space-y-1">
+                <label className="block font-extrabold text-amber-950">
+                  {tx(lang, 'Titre du message global', 'Moto ya sango ya mokili mobimba', 'Global message title')}
+                </label>
+                <input
+                  type="text"
+                  value={globalMsgTitleInput}
+                  onChange={(e) => setGlobalMsgTitleInput(e.target.value)}
+                  className="w-full rounded-xl border border-amber-300 bg-white px-3 py-2 font-bold text-slate-900"
+                  placeholder="Période gratuite jusqu'en Janvier"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="block font-extrabold text-amber-950">
+                  {tx(lang, 'Sous-texte du message', 'Mwa sango ya pembeni', 'Message subtitle')}
+                </label>
+                <input
+                  type="text"
+                  value={globalMsgSubtitleInput}
+                  onChange={(e) => setGlobalMsgSubtitleInput(e.target.value)}
+                  className="w-full rounded-xl border border-amber-300 bg-white px-3 py-2 font-bold text-slate-900"
+                  placeholder="Inscription gratuite - Abonnement payant à partir de Janvier"
+                />
+              </div>
+              <label className="flex items-center gap-3 pt-1 font-extrabold text-amber-950 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={globalMsgEnabledInput}
+                  onChange={(e) => setGlobalMsgEnabledInput(e.target.checked)}
+                  className="w-4 h-4 accent-[#071A3E]"
+                />
+                <span>
+                  {tx(
+                    lang,
+                    'Afficher ce message chez tout le monde',
+                    'Lakisa sango oyo epai ya moto nyonso',
+                    'Show this message to everyone'
+                  )}
+                </span>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-slate-500">
+                {tx(
+                  lang,
+                  'Les taux $ et € servent uniquement à informer les utilisateurs. Tous les abonnements sont payés exclusivement en CDF.',
+                  'Taux ya $ mpe € ezali kaka mpo na boyebi. Abonnement nyonso efutamaka kaka na CDF.',
+                  'USD and EUR rates are informational only. All subscriptions are paid strictly in CDF.'
+                )}
+              </p>
+              <button
+                type="submit"
+                disabled={savingPricingRates}
+                className="px-6 py-3 rounded-xl bg-[#071A3E] text-[#FFC107] text-xs font-extrabold hover:bg-[#0A2A5E] disabled:opacity-60"
+              >
+                {savingPricingRates
+                  ? tx(lang, 'Enregistrement...', 'Ezali kobomba...', 'Saving...')
+                  : tx(lang, 'ENREGISTRER PRIX + TAUX', 'BOMBA PRIX + TAUX', 'SAVE PRICES + RATES')}
+              </button>
+            </div>
+          </form>
+
+          {/* [ MES NUMÉROS DE PAIEMENT ] — GESTION EN DIRECT */}
+          <div className="bg-white rounded-2xl border-2 border-[#071A3E] p-5 sm:p-6 space-y-4 shadow-sm text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="font-display font-extrabold text-lg text-[#071A3E]">
+                  [ {tx(lang, 'MES NUMÉROS DE PAIEMENT', 'BA NIMERO NA NGAI YA LIFUTI', 'MY PAYMENT NUMBERS')} ]
+                </h3>
+                <p className="text-slate-600 mt-0.5">
+                  {tx(
+                    lang,
+                    'Modifiez, activez, désactivez ou ajoutez un opérateur (Vodacom M-Pesa, Orange Money, Airtel Money). Mise à jour instantanée sur la bande défilante et le formulaire Abonnement.',
+                    'Bongola, fungola, kanga to bakisa opérateur (M-Pesa, Orange Money, Airtel Money). Mbongwana ekobima mbala moko.',
+                    'Edit, enable, disable, or add a Mobile Money operator. Syncs live to the ticker banner and subscription page.'
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={savingPaymentNumbers}
+                onClick={() => void handleSavePaymentNumbers()}
+                className="px-5 py-2.5 rounded-xl bg-[#00C2A8] text-[#071A3E] font-extrabold hover:bg-[#00b098] disabled:opacity-60"
+              >
+                {savingPaymentNumbers
+                  ? tx(lang, 'Enregistrement...', 'Ezali kobomba...', 'Saving...')
+                  : tx(lang, 'ENREGISTRER MES NUMÉROS', 'BOMBA BA NIMERO', 'SAVE PAYMENT NUMBERS')}
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              {paymentNumbersList.map((entry, idx) => (
+                <div
+                  key={entry.id}
+                  className={`rounded-2xl border p-3.5 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center ${
+                    entry.enabled ? 'bg-emerald-50/50 border-emerald-200' : 'bg-slate-50 border-slate-200 opacity-80'
+                  }`}
+                >
+                  <div className="sm:col-span-3 space-y-1">
+                    <div className="flex items-center gap-1.5">
+                      <PaymentLogo operator={entry.operator} size="sm" />
+                      <span className="inline-block px-2 py-0.5 rounded bg-[#071A3E] text-[#FFC107] text-[10px] font-extrabold">
+                        {entry.operator}
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      value={entry.label}
+                      onChange={(e) =>
+                        setPaymentNumbersList((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, label: e.target.value } : item))
+                        )
+                      }
+                      className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 font-bold"
+                    />
+                  </div>
+                  <div className="sm:col-span-4 space-y-1">
+                    <label className="block font-bold text-slate-600 text-[11px]">
+                      {tx(lang, 'Numéro officiel', 'Nimero ya solo', 'Official Number')}
+                    </label>
+                    <input
+                      type="text"
+                      value={entry.phone}
+                      onChange={(e) =>
+                        setPaymentNumbersList((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, phone: e.target.value } : item))
+                        )
+                      }
+                      placeholder="+243 ..."
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono-num font-bold"
+                    />
+                  </div>
+                  <div className="sm:col-span-3 space-y-1">
+                    <label className="block font-bold text-slate-600 text-[11px]">
+                      {tx(lang, 'Nom accepté', 'Kombo ya compte', 'Accepted Account Name')}
+                    </label>
+                    <input
+                      type="text"
+                      value={entry.acceptedName}
+                      onChange={(e) =>
+                        setPaymentNumbersList((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, acceptedName: e.target.value } : item))
+                        )
+                      }
+                      placeholder="Nom titulaire"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-bold"
+                    />
+                  </div>
+                  <div className="sm:col-span-2 flex items-center justify-between sm:justify-end gap-2">
+                    <label className="inline-flex items-center gap-1.5 font-extrabold text-[#071A3E] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={entry.enabled}
+                        onChange={(e) =>
+                          setPaymentNumbersList((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, enabled: e.target.checked } : item))
+                          )
+                        }
+                        className="w-4 h-4 accent-[#00C2A8]"
+                      />
+                      <span>{entry.enabled ? tx(lang, 'Actif', 'Etamboli', 'Active') : tx(lang, 'Off', 'Ekangi', 'Off')}</span>
+                    </label>
+                    {paymentNumbersList.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPaymentNumbersList((prev) => prev.filter((item) => item.id !== entry.id))
+                        }
+                        className="p-2 rounded-xl bg-red-50 text-red-600 hover:bg-red-100"
+                        title={tx(lang, 'Supprimer', 'Longola', 'Delete')}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="rounded-2xl bg-slate-50 border border-dashed border-slate-300 p-3.5 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+              <div className="sm:col-span-3">
+                <label className="block font-bold text-slate-700 mb-1">
+                  {tx(lang, 'Nouvel opérateur', 'Opérateur ya sika', 'New Operator')}
+                </label>
+                <select
+                  value={newOpName}
+                  onChange={(e) => setNewOpName(e.target.value as PaymentNumberEntry['operator'])}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-bold"
+                >
+                  <option value="M-Pesa">Vodacom M-Pesa</option>
+                  <option value="Orange Money">Orange Money</option>
+                  <option value="Airtel Money">Airtel Money</option>
+                </select>
+              </div>
+              <div className="sm:col-span-4">
+                <label className="block font-bold text-slate-700 mb-1">
+                  {tx(lang, 'Numéro (+243...)', 'Nimero (+243...)', 'Phone (+243...)')}
+                </label>
+                <input
+                  type="text"
+                  value={newOpPhone}
+                  onChange={(e) => setNewOpPhone(e.target.value)}
+                  placeholder="+243 99 ..."
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono-num"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <label className="block font-bold text-slate-700 mb-1">
+                  {tx(lang, 'Nom du titulaire', 'Kombo ya moto', 'Account Holder Name')}
+                </label>
+                <input
+                  type="text"
+                  value={newOpAccountName}
+                  onChange={(e) => setNewOpAccountName(e.target.value)}
+                  placeholder="Ex: NAYOPRO"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <button
+                  type="button"
+                  disabled={savingPaymentNumbers}
+                  onClick={() => void handleAddPaymentNumber()}
+                  className="w-full py-2 px-3 rounded-xl bg-[#071A3E] text-[#FFC107] font-extrabold hover:bg-[#0A2A5E]"
+                >
+                  + {tx(lang, 'Ajouter', 'Bakisa', 'Add')}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* TARIFS PANNEAU PUBLICITAIRE PAR ZONE (CDF UNIQUEMENT — PARAMÈTRES FIREBASE) */}
+          <form
+            onSubmit={handleSaveAdZonePricing}
+            className="bg-white rounded-2xl border-2 border-[#071A3E] p-5 space-y-4 text-xs shadow-sm"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-display font-black text-base text-[#071A3E] flex items-center gap-2">
+                  <Megaphone className="w-5 h-5 text-[#00C2A8]" />
+                  Tarifs Panneau Publicitaire par Zone (CDF uniquement)
+                </h3>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  Synchronisé en direct dans Firebase (<code className="font-mono-num">parametres/pub_pricing</code>) — l&apos;Admin seul fixe les prix.
+                </p>
+              </div>
+              <button
+                type="submit"
+                disabled={savingAdZonePricing || isLocked('admin-save-pub-zone-pricing')}
+                className="px-4 py-2.5 rounded-xl bg-[#071A3E] text-[#FFC107] font-black hover:bg-[#0A2A5E] disabled:opacity-60"
+              >
+                {savingAdZonePricing ? 'Enregistrement...' : 'Enregistrer Tarifs Pub (CDF)'}
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                <label className="block font-black text-[#071A3E] mb-1">
+                  [ ] PAR PROVINCE (CDF)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step={500}
+                  value={adZonePricing.priceProvinceCdf}
+                  onChange={(e) =>
+                    setAdZonePricing((prev) => ({
+                      ...prev,
+                      priceProvinceCdf: Math.max(0, Number(e.target.value) || 0),
+                    }))
+                  }
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono-num font-black text-sm text-[#071A3E]"
+                />
+                <p className="text-[10px] text-slate-500 mt-1">
+                  Ex : Kinshasa, Haut-Katanga, Nord-Kivu...
+                </p>
+              </div>
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                <label className="block font-black text-[#071A3E] mb-1">
+                  [ ] PAR PAYS (CDF)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step={500}
+                  value={adZonePricing.pricePaysCdf}
+                  onChange={(e) =>
+                    setAdZonePricing((prev) => ({
+                      ...prev,
+                      pricePaysCdf: Math.max(0, Number(e.target.value) || 0),
+                    }))
+                  }
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono-num font-black text-sm text-[#071A3E]"
+                />
+                <p className="text-[10px] text-slate-500 mt-1">
+                  Ex : RDC, Congo-Brazzaville, Cameroun...
+                </p>
+              </div>
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                <label className="block font-black text-[#071A3E] mb-1">
+                  [ ] INTERNATIONAL (CDF)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step={500}
+                  value={adZonePricing.priceInternationalCdf}
+                  onChange={(e) =>
+                    setAdZonePricing((prev) => ({
+                      ...prev,
+                      priceInternationalCdf: Math.max(0, Number(e.target.value) || 0),
+                    }))
+                  }
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono-num font-black text-sm text-[#071A3E]"
+                />
+                <p className="text-[10px] text-slate-500 mt-1">
+                  Tout le monde voit partout dans le monde.
+                </p>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ================================================================ */}
+      {/* MENU 3 : ABONNEMENTS (CAPTURES 1-CLIC + 5 ONGLETS COULEUR) */}
+      {/* ================================================================ */}
+      {menu === 'subscriptions' && (() => {
+        const mergedMap = new Map<string, SubscriptionPayment>();
+        for (const p of data.payments || []) mergedMap.set(p.id, p);
+        for (const p of firestoreAbonnements) mergedMap.set(p.id, p);
+        const allPayments = Array.from(mergedMap.values()).sort((a, b) => {
+          if (a.status === 'En attente' && b.status !== 'En attente') return -1;
+          if (a.status !== 'En attente' && b.status === 'En attente') return 1;
+          return Date.parse(b.createdAt) - Date.parse(a.createdAt);
+        });
+        const pendingCount = allPayments.filter((p) => p.status === 'En attente').length;
+
+        return (
+          <div className="space-y-4">
+            {/* BARRE OUTILS POINT 10 [ VÉRIFIER UNE RÉFÉRENCE ] + POINT 14 [ CRÉER UN COMPTE POUR LUI ] */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <form
+                onSubmit={handleVerifyReference}
+                className="lg:col-span-2 bg-white rounded-2xl border-2 border-[#071A3E] p-4 space-y-3 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-display font-extrabold text-sm text-[#071A3E] flex items-center gap-2">
+                    <Search className="w-4 h-4 text-[#00C2A8]" />
+                    [ {tx(lang, 'VÉRIFIER UNE RÉFÉRENCE', 'TALA REFERANSI', 'VERIFY A REFERENCE')} ]
+                  </h3>
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    {tx(lang, 'Anti-doublon · Vérification instantanée Firebase', 'Anti-doublon Firebase', 'Instant Firebase duplicate check')}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="text"
+                    value={verifyRefInput}
+                    onChange={(e) => setVerifyRefInput(e.target.value)}
+                    placeholder="Ex: DL156RYIX6L / CI261127.1905.C24032 / CI261201.1003.B28614"
+                    className="flex-1 min-w-[200px] rounded-xl border border-slate-300 px-3 py-2 font-mono-num uppercase font-bold"
+                  />
+                  <button
+                    type="submit"
+                    disabled={verifyingRef}
+                    className="px-4 py-2 rounded-xl bg-[#071A3E] text-[#FFC107] font-extrabold hover:bg-[#0A2A5E] disabled:opacity-60"
+                  >
+                    {verifyingRef
+                      ? tx(lang, 'Recherche...', 'Ezali koluka...', 'Checking...')
+                      : tx(lang, 'VÉRIFIER', 'TALA', 'CHECK')}
+                  </button>
+                </div>
+                {verifyRefResult && (
+                  <div
+                    className={`rounded-xl p-3 border font-semibold space-y-1 ${
+                      verifyRefResult.blocked
+                        ? 'bg-red-50 border-red-300 text-red-900'
+                        : verifyRefResult.exists
+                          ? 'bg-amber-50 border-amber-300 text-amber-950'
+                          : 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                    }`}
+                  >
+                    <p>{verifyRefResult.message}</p>
+                    {(verifyRefResult.providerName || verifyRefResult.operator || verifyRefResult.categoryLabel) && (
+                      <p className="text-[11px] font-mono-num">
+                        {verifyRefResult.providerName ? `${verifyRefResult.providerName} · ` : ''}
+                        {verifyRefResult.operator ? `${verifyRefResult.operator} · ` : ''}
+                        {verifyRefResult.categoryLabel ? `${verifyRefResult.categoryLabel} · ` : ''}
+                        {verifyRefResult.amountCdf ? `${formatSpaced(verifyRefResult.amountCdf)} CDF · ` : ''}
+                        {verifyRefResult.validatedAt ? formatDateTimeExactCongo(verifyRefResult.validatedAt, lang).full : ''}
+                      </p>
+                    )}
+                    {verifyRefResult.matchedPaiementRecu && (
+                      <p className="text-[11px] font-black text-emerald-700">
+                        🟢 SMS reçu confirmé (paiements_recus) : {formatSpaced(verifyRefResult.matchedPaiementRecu.montant ?? verifyRefResult.matchedPaiementRecu.amountCdf ?? 0)} CDF ·{' '}
+                        {verifyRefResult.matchedPaiementRecu.operateur || verifyRefResult.matchedPaiementRecu.operator} · Payeur {verifyRefResult.matchedPaiementRecu.numeroPayeur || '-'}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </form>
+
+              <div className="bg-gradient-to-br from-[#071A3E] to-[#0A2A5E] text-white rounded-2xl p-4 flex flex-col justify-between gap-3 text-xs">
+                <div>
+                  <p className="text-[11px] font-extrabold text-[#FFC107] uppercase">
+                    {tx(lang, 'Assistance Membre', 'Lisalisi ya Mosangani', 'Member Assistance')}
+                  </p>
+                  <h3 className="font-display font-extrabold text-base mt-0.5">
+                    [ {tx(lang, 'CRÉER UN COMPTE POUR LUI', 'SALELA YE COMPTE', 'CREATE ACCOUNT FOR MEMBER')} ]
+                  </h3>
+                  <p className="text-slate-200 mt-1 leading-relaxed">
+                    {tx(
+                      lang,
+                      'Un client vous paie directement ou par téléphone ? Créez son profil et activez son abonnement immédiatement.',
+                      'Client afuti yo mbala moko ? Salela ye profil mpe fungola abonnement na ye sikoyo.',
+                      'Create a member profile and activate their CDF subscription immediately.'
+                    )}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const defaultPrice = getCategoryPriceForProfile(
+                      data.subscriptionConfig,
+                      createMemAccountCat,
+                      createMemCatCode
+                    );
+                    setCreateMemAmountCdf(String(defaultPrice));
+                    setShowCreateMemberModal(true);
+                  }}
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#00C2A8] hover:bg-[#00b098] text-[#071A3E] font-extrabold inline-flex items-center justify-center gap-2"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>[ {tx(lang, 'CRÉER UN COMPTE POUR LUI', 'SALELA YE COMPTE', 'CREATE ACCOUNT')} ]</span>
+                </button>
+              </div>
+            </div>
+
+            {/* FILE DE VALIDATION 1 CLIC DES CAPTURES MOBILE MONEY */}
+            <div className="bg-white rounded-2xl border-2 border-[#071A3E] p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-display font-extrabold text-base text-[#071A3E]">
+                    {tx(lang, 'Captures de Paiement CDF — Validation 1 Clic', 'Bafɔtɔ ya Lifuti CDF — Kondima na Clic 1', 'CDF Payment Screenshots — 1-Click Validation')}
+                  </h2>
+                  <p className="text-xs text-slate-600">
+                    {tx(
+                      lang,
+                      'Vérifiez la capture (zoomable) et cliquez sur [ VALIDER ] ou [ REFUSER ].',
+                      'Tala fɔtɔ mpe finá [ VALIDER ] to [ REFUSER ].',
+                      'Inspect the zoomable screenshot and click [ VALIDER ] or [ REFUSER ].'
+                    )}
+                  </p>
+                </div>
+                <span className="px-3 py-1 rounded-xl bg-amber-100 text-amber-950 font-mono-num text-xs font-extrabold">
+                  {pendingCount} {tx(lang, 'en attente', 'ezali kozela', 'pending')}
+                </span>
+              </div>
+
+              {allPayments.length === 0 ? (
+                <p className="text-xs text-slate-500 py-3">
+                  {tx(lang, 'Aucune capture envoyée pour le moment.', 'Fɔtɔ moko etindami nanu te.', 'No screenshots submitted yet.')}
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                  {allPayments.slice(0, 30).map((pay) => {
+                    const expectedAmt = pay.expectedAmountCdf ?? pay.amountCdf;
+                    const paidAmt = pay.paidAmountCdf ?? pay.amountCdf;
+                    const busy = paymentDecisionBusyId === pay.id;
+                    const catLabel = pay.categoryLabel || `Catégorie ${pay.categoryCode || 'C'}`;
+                    return (
+                      <div
+                        key={pay.id}
+                        className={`rounded-2xl border p-3.5 text-xs space-y-2.5 ${
+                          pay.status === 'En attente'
+                            ? 'bg-amber-50/70 border-amber-300'
+                            : pay.status === 'Validé'
+                              ? 'bg-emerald-50/60 border-emerald-200'
+                              : 'bg-red-50/60 border-red-200'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="space-y-0.5">
+                            <p className="font-display font-extrabold text-sm text-[#071A3E]">
+                              {pay.providerName}{' '}
+                              <span className="text-[11px] font-bold text-slate-500">({pay.accountCategory})</span>
+                            </p>
+                            <p className="text-[11px] font-bold text-[#008f7a]">
+                              {catLabel} · {pay.operator} · {formatDateTimeExactCongo(pay.createdAt, lang).full}
+                            </p>
+                            <p className="text-slate-700 font-mono-num">
+                              {tx(lang, 'Montant attendu :', 'Motango esengeli :', 'Expected:')} <strong>{formatSpaced(expectedAmt)} CDF</strong> ·{' '}
+                              {tx(lang, 'Sur capture :', 'Na fɔtɔ :', 'On screenshot:')} <strong>{formatSpaced(paidAmt)} CDF</strong>
+                            </p>
+                            <p className="text-slate-700 font-mono-num">
+                              {tx(lang, 'Référence :', 'Referansi :', 'Ref:')} <strong>{pay.transactionRef}</strong> ·{' '}
+                              {tx(lang, 'Tél Mobile Money :', 'Tél Mobile Money :', 'Mobile Money:')} <strong>{pay.payerPhone || '-'}</strong>
+                            </p>
+                            {/* Badge Tri automatique Section 19 + CGU Section 18 */}
+                            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                              <span
+                                className={`px-2 py-0.5 rounded-lg text-[10px] font-black border ${
+                                  pay.triageColor === 'VERT'
+                                    ? 'bg-emerald-100 border-emerald-400 text-emerald-900'
+                                    : pay.triageColor === 'ROUGE'
+                                      ? 'bg-red-100 border-red-400 text-red-800'
+                                      : 'bg-amber-100 border-amber-400 text-amber-900'
+                                }`}
+                              >
+                                {pay.triageLabel ||
+                                  (pay.triageColor === 'VERT'
+                                    ? '🟢 VERT (95% sûr)'
+                                    : pay.triageColor === 'ROUGE'
+                                      ? '🔴 ROUGE (Faux)'
+                                      : '🟡 ORANGE (À vérifier)')}
+                              </span>
+                              {pay.conditionsAccepted && (
+                                <span className="px-2 py-0.5 rounded-lg bg-[#00C2A8]/15 text-[#071A3E] text-[10px] font-bold">
+                                  ✓ CGU acceptées
+                                </span>
+                              )}
+                            </div>
+                            {pay.ocrSummary && (
+                              <p className="text-[10px] text-slate-600 font-medium">{pay.ocrSummary}</p>
+                            )}
+                          </div>
+                          <span
+                            className={`px-2 py-1 rounded-lg font-extrabold text-[10px] shrink-0 ${
+                              pay.status === 'Validé'
+                                ? 'bg-emerald-600 text-white'
+                                : pay.status === 'Rejeté'
+                                  ? 'bg-red-600 text-white'
+                                  : 'bg-[#00C2A8] text-[#071A3E]'
+                            }`}
+                          >
+                            {pay.status === 'En attente'
+                              ? `Statut : ${pay.verificationStatus || 'CORRECT'}`
+                              : pay.status}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          {pay.proofDataUrl ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCapturePreviewPayment(pay);
+                                setCaptureZoomed(false);
+                              }}
+                              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white border border-slate-300 font-bold text-[#071A3E] hover:border-[#00C2A8]"
+                            >
+                              <img
+                                src={pay.proofDataUrl}
+                                alt={pay.providerName}
+                                className="w-8 h-8 rounded object-cover"
+                              />
+                              <span>{tx(lang, 'Voir Capture', 'Tala Fɔtɔ', 'View Screenshot')}</span>
+                            </button>
+                          ) : (
+                            <span className="text-slate-500">{tx(lang, 'Aucune capture', 'Fɔtɔ te', 'No screenshot')}</span>
+                          )}
+
+                          {pay.status === 'En attente' && (
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handlePaymentCaptureDecision(pay, 'VALIDER')}
+                                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold disabled:opacity-60"
+                              >
+                                VALIDER
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handlePaymentCaptureDecision(pay, 'REFUSER')}
+                                className="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-extrabold disabled:opacity-60"
+                              >
+                                REFUSER
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* 5 ONGLETS COULEUR PAR STATUT */}
+            <div className="flex flex-wrap gap-2">
+              {(
+                [
+                  { id: 'ACTIFS', cls: 'bg-emerald-600 text-white', idle: 'bg-emerald-50 text-emerald-900 border-emerald-200' },
+                  { id: 'EN_ATTENTE', cls: 'bg-amber-500 text-[#071A3E]', idle: 'bg-amber-50 text-amber-900 border-amber-200' },
+                  { id: 'EXPIRING_3D', cls: 'bg-orange-500 text-white', idle: 'bg-orange-50 text-orange-900 border-orange-200' },
+                  { id: 'EXPIRED', cls: 'bg-slate-700 text-white', idle: 'bg-slate-100 text-slate-700 border-slate-200' },
+                  { id: 'BLOCKED', cls: 'bg-red-600 text-white', idle: 'bg-red-50 text-red-800 border-red-200' },
+                ] as const
+              ).map((t) => {
+                const active = subTab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setSubTab(t.id)}
+                    className={`px-3.5 py-2.5 rounded-xl text-xs font-extrabold border whitespace-nowrap flex items-center gap-2 ${
+                      active ? `${t.cls} border-transparent` : t.idle
+                    }`}
+                  >
+                    <span>{tr.subTabs[t.id]}</span>
+                    <span className="px-1.5 py-0.5 rounded bg-black/15 font-mono-num text-[10px]">
+                      {subscriptionBuckets[t.id].length}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {subscriptionBuckets[subTab].length === 0 ? (
+                <div className="md:col-span-2 bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
+                  {tx(lang, 'Aucun abonnement dans cet onglet.', 'Abonnement moko te awa.', 'No subscriptions in this tab.', 'Hakuna usajili hapa.')}
+                </div>
+              ) : (
+                subscriptionBuckets[subTab]
+                  .filter((m) =>
+                    matchesSearch([m.user.name, m.user.phone, m.user.matricule, m.metier, m.province, m.commune])
+                  )
+                  .map((m) => {
+                    const endIso = m.provider?.subscriptionEndAt;
+                    const countdown = computeRemainingCountdown(endIso, lang);
+                    const needsReminder = subTab === 'EXPIRING_3D' || subTab === 'EXPIRED' || (endIso && countdown.days <= 2);
+                    const reminderMsg =
+                      subTab === 'EXPIRED' || countdown.expired
+                        ? `Bonjour ${m.user.name}, votre abonnement NAYOPRO est expiré. Renouvelez votre abonnement en CDF dès maintenant pour rester visible.`
+                        : `Bonjour ${m.user.name}, votre abonnement NAYOPRO expire bientôt (reste ${countdown.text}). Pensez à renouveler en CDF sur NAYOPRO.`;
+                    return (
+                      <div key={m.user.id} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 text-xs">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="px-2 py-0.5 rounded bg-[#071A3E] text-[#FFC107] font-mono-num font-bold">
+                                {m.user.matricule || m.user.jobMatricule || '-'}
+                              </span>
+                              <strong className="text-sm text-[#071A3E]">{m.user.name}</strong>
+                            </div>
+                            <p className="text-slate-600 mt-0.5">
+                              {m.categoryLabel} · {m.metier} · {m.province} ({m.commune})
+                            </p>
+                            <p className="font-mono-num text-slate-500 mt-0.5">{m.user.phone}</p>
+                          </div>
+                          <span className="px-2 py-0.5 rounded bg-slate-100 font-extrabold text-[#071A3E]">
+                            {m.provider?.subscriptionStatus || m.user.jobStatus || m.statusLabel}
+                          </span>
+                        </div>
+
+                        <div className="rounded-xl bg-slate-50 p-2.5 font-mono-num text-[11px] text-slate-700 space-y-1">
+                          <div className="flex flex-wrap justify-between gap-2">
+                            <span>{tx(lang, 'Début :', 'Ebandeli :', 'Start:')} {formatDateTimeExactCongo(m.provider?.subscriptionStartAt, lang).full}</span>
+                            <span>{tx(lang, 'Fin :', 'Suka :', 'End:')} {formatDateTimeExactCongo(endIso, lang).full}</span>
+                          </div>
+                          {endIso && (
+                            <p className={`font-extrabold ${countdown.expired ? 'text-red-700' : countdown.days <= 2 ? 'text-orange-700' : 'text-emerald-700'}`}>
+                              {tx(lang, 'Temps restant :', 'Ntango etikali :', 'Time left:')} {countdown.text}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActivationTargetUser(m.user);
+                              setActivationDuration('1_MONTH');
+                              setActivationStartDate(new Date().toISOString().slice(0, 10));
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-[#00C2A8] text-[#071A3E] font-extrabold"
+                          >
+                            {tx(lang, 'ACTIVER / PROLONGER', 'FUNGOLA / BAKISA', 'ACTIVATE / EXTEND', 'WASHA / ONGEZA')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPaymentModalUser(m.user);
+                              setPayAmountInput(String(data.subscriptionConfig.monthlyPriceCdf || 25000));
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-[#FFC107] text-[#071A3E] font-extrabold"
+                          >
+                            {tx(lang, 'VALIDER PAIEMENT', 'NDIMA LIFUTI', 'APPROVE PAYMENT', 'THIBITISHA MALIPO')}
+                          </button>
+                          {needsReminder && m.user.phone && (
+                            <a
+                              href={buildWhatsAppLink(reminderMsg, m.user.phone)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-extrabold inline-flex items-center gap-1"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              <span>{tx(lang, 'Rappel WhatsApp', 'Kobundisa WhatsApp', 'WhatsApp Reminder')}</span>
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleFounderPlanAction(m.user.id, '1_MONTH', 'DESACTIVER')}
+                            className="px-3 py-1.5 rounded-xl bg-slate-200 text-slate-800 font-bold"
+                          >
+                            {tx(lang, 'DÉSACTIVER', 'KANGA', 'DEACTIVATE', 'ZIMA')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPermBlockTargetUser(m.user)}
+                            className="px-3 py-1.5 rounded-xl bg-red-600 text-white font-bold"
+                          >
+                            {tx(lang, 'BLOQUER DÉFINITIVEMENT', 'KANGA LIBELA', 'PERMANENTLY BLOCK', 'ZUIA KABISA')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void openMemberDossier(m.user.id)}
+                            className="px-3 py-1.5 rounded-xl bg-[#071A3E] text-white font-bold"
+                          >
+                            {tx(lang, 'FICHE COMPLÈTE', 'DOSSIER MOBIMBA', 'FULL FILE', 'JALADA KAMILI')}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+              )}
+            </div>
+
+            {/* BANNIÈRE VÉRIFICATION FIREBASE (Sections 0 & 17) */}
+            {firebaseReadinessBanner && (
+              <div className="bg-emerald-50 border-2 border-emerald-500 rounded-2xl p-4 text-xs space-y-1.5">
+                <p className="font-display font-black text-sm text-emerald-900 flex items-center gap-2">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                  {firebaseReadinessBanner.message}
+                </p>
+                <p className="font-mono-num text-[11px] text-emerald-800">
+                  {firebaseReadinessBanner.details.join(' · ')}
+                </p>
+              </div>
+            )}
+
+            {/* SECTION 21 : [ VÉRIFIER UNE RÉCLAMATION ] — COMPARATEUR CÔTE À CÔTE */}
+            <div className="bg-white rounded-2xl border-2 border-[#071A3E] p-4 sm:p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display font-black text-base text-[#071A3E] flex items-center gap-2">
+                    <ShieldAlert className="w-5 h-5 text-[#00C2A8]" />
+                    [ VÉRIFIER UNE RÉCLAMATION ]
+                  </h3>
+                  <p className="text-xs text-slate-600">
+                    Compare en 1 page les captures soumises (abonnements) avec les SMS officiels reçus (paiements_recus) et tentatives bloquées.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCheckFirebaseReadiness()}
+                  disabled={checkingFirebaseReady}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold"
+                >
+                  {checkingFirebaseReady ? 'Vérification...' : 'Vérifier État Firebase'}
+                </button>
+              </div>
+
+              <form onSubmit={handleSearchReclamation} className="flex flex-wrap gap-2 text-xs">
+                <input
+                  type="text"
+                  value={reclamationQuery}
+                  onChange={(e) => setReclamationQuery(e.target.value)}
+                  placeholder="Numéro de téléphone (+243...) ou Référence SMS (DL156..., CI26...)"
+                  className="flex-1 min-w-[240px] rounded-xl border border-slate-300 px-3.5 py-2.5 font-mono-num font-bold"
+                />
+                <button
+                  type="submit"
+                  disabled={reclamationBusy}
+                  className="px-5 py-2.5 rounded-xl bg-[#071A3E] text-[#FFC107] font-black hover:bg-[#0A2A5E] disabled:opacity-60"
+                >
+                  {reclamationBusy ? 'Recherche...' : 'RECHERCHER'}
+                </button>
+              </form>
+
+              {reclamationResult && (
+                <div className="space-y-4 pt-2">
+                  {/* Bannière Verdict Automatique */}
+                  <div
+                    className={`rounded-2xl border-2 p-4 text-xs flex flex-wrap items-center justify-between gap-3 ${
+                      reclamationResult.suggestedVerdict === 'VRAI'
+                        ? 'bg-emerald-50 border-emerald-500 text-emerald-950'
+                        : 'bg-red-50 border-red-500 text-red-950'
+                    }`}
+                  >
+                    <div>
+                      <p className="font-display font-black text-sm">
+                        {reclamationResult.suggestedVerdict === 'VRAI'
+                          ? "🟢 C'EST VRAI - PAIEMENT CONFIRMÉ"
+                          : "🔴 C'EST FAUX - AUCUNE PREUVE"}
+                      </p>
+                      <p className="text-[11px] mt-0.5">
+                        Recherche : <strong>{reclamationResult.query}</strong> · {reclamationResult.leftAbonnements.length} abonnement(s) soumis ·{' '}
+                        {reclamationResult.rightPaiementsRecus.length} SMS officiel(s) reçu(s) · {reclamationResult.blockedAttempts.length} tentative(s) bloquée(s)
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Comparaison Côte à Côte en 1 page */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+                    {/* COLONNE GAUCHE : abonnements + capture */}
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-2.5">
+                      <h4 className="font-display font-black text-sm text-[#071A3E]">
+                        COLONNE GAUCHE · Soumissions Client (abonnements)
+                      </h4>
+                      {reclamationResult.leftAbonnements.length === 0 ? (
+                        <p className="text-slate-500">Aucune capture d&apos;abonnement trouvée pour cette recherche.</p>
+                      ) : (
+                        reclamationResult.leftAbonnements.map((abo) => (
+                          <div key={abo.id} className="bg-white rounded-xl border border-slate-200 p-3 space-y-1.5">
+                            <p className="font-black text-[#071A3E]">
+                              {abo.providerName} · {abo.operator} · {formatSpaced(abo.paidAmountCdf ?? abo.amountCdf)} CDF
+                            </p>
+                            <p className="font-mono-num text-[11px]">
+                              Réf : <strong>{abo.transactionRef}</strong> · Tél : <strong>{abo.payerPhone || '-'}</strong> · Statut :{' '}
+                              <strong>{abo.status}</strong>
+                            </p>
+                            <p className="text-[11px] text-slate-600">{abo.triageLabel || abo.ocrSummary || ''}</p>
+                            {abo.proofDataUrl && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCapturePreviewPayment(abo);
+                                  setCaptureZoomed(false);
+                                }}
+                                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#071A3E] text-white font-bold text-[11px]"
+                              >
+                                <ZoomIn className="w-3.5 h-3.5 text-[#00C2A8]" />
+                                Voir / Zoomer Capture
+                              </button>
+                            )}
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+                    {/* COLONNE DROITE : paiements_recus (SMS Android) + tentatives bloquées */}
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-2.5">
+                      <h4 className="font-display font-black text-sm text-[#071A3E]">
+                        COLONNE DROITE · SMS Officiels Reçus (paiements_recus)
+                      </h4>
+                      {reclamationResult.rightPaiementsRecus.length === 0 ? (
+                        <p className="text-red-700 font-bold">
+                          Aucun SMS officiel Mobile Money trouvé dans paiements_recus pour ce numéro ou cette référence.
+                        </p>
+                      ) : (
+                        reclamationResult.rightPaiementsRecus.map((sms) => (
+                          <div key={sms.id} className="bg-emerald-50 rounded-xl border border-emerald-300 p-3 space-y-1">
+                            <p className="font-black text-emerald-950">
+                              🟢 {formatSpaced(sms.montant ?? sms.amountCdf ?? 0)} CDF · {sms.operateur || sms.operator} · Réf : {sms.reference || sms.transactionRef}
+                            </p>
+                            <p className="font-mono-num text-[11px] text-emerald-900">
+                              Payeur : {sms.numeroPayeur || sms.senderPhone || '-'} · Date : {sms.date} {sms.heure} ({sms.source})
+                            </p>
+                            {sms.rawMessage && <p className="text-[10px] text-emerald-800">{sms.rawMessage}</p>}
+                          </div>
+                        ))
+                      )}
+                      {reclamationResult.blockedAttempts.length > 0 && (
+                        <div className="pt-2 space-y-1.5">
+                          <p className="font-black text-red-700 text-[11px]">Tentatives bloquées associées :</p>
+                          {reclamationResult.blockedAttempts.map((blk) => (
+                            <div key={blk.id} className="bg-red-50 border border-red-200 rounded-xl p-2.5 text-[11px] text-red-900">
+                              <strong>{blk.reasonCode}</strong> · Réf {blk.transactionRef} · {blk.detail}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Notes & Boutons d'action Admin */}
+                  <div className="space-y-3 text-xs">
+                    <input
+                      type="text"
+                      value={reclamationNotes}
+                      onChange={(e) => setReclamationNotes(e.target.value)}
+                      placeholder="Note de décision Admin (enregistrée dans reclamations)..."
+                      className="w-full rounded-xl border border-slate-300 px-3.5 py-2"
+                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={reclamationBusy}
+                        onClick={() => void handleResolveReclamation('VRAI', true)}
+                        className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black disabled:opacity-60"
+                      >
+                        [ APPROUVER - ACTIVER LE COMPTE ]
+                      </button>
+                      <button
+                        type="button"
+                        disabled={reclamationBusy}
+                        onClick={() => void handleResolveReclamation('FAUX', false)}
+                        className="px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-black disabled:opacity-60"
+                      >
+                        [ GARDER BLOQUÉ ]
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetAbo = reclamationResult.leftAbonnements[0];
+                          const targetSms = reclamationResult.exactSmsMatch || reclamationResult.rightPaiementsRecus[0];
+                          const msg =
+                            reclamationResult.suggestedVerdict === 'VRAI' && targetSms
+                              ? `NAYOPRO — Confirmation : Paiement ${formatSpaced(targetSms.montant ?? targetSms.amountCdf ?? 0)} CDF (Réf ${targetSms.reference || targetSms.transactionRef}) bien reçu. Compte en cours d'activation.`
+                              : `NAYOPRO — Preuve officielle : Aucun SMS Mobile Money reçu sur les comptes NAYOPRO pour ${reclamationResult.query}${targetAbo?.transactionRef ? ` (Réf ${targetAbo.transactionRef})` : ''}. Captures soumises : ${reclamationResult.leftAbonnements.length}, SMS reçus : ${reclamationResult.rightPaiementsRecus.length}.`;
+                          setReclamationProofPreview(msg);
+                        }}
+                        className="px-4 py-2.5 rounded-xl bg-[#071A3E] text-[#FFC107] font-black"
+                      >
+                        [ MONTRER LA PREUVE AU CLIENT ]
+                      </button>
+                    </div>
+
+                    {reclamationProofPreview && (
+                      <div className="p-4 rounded-2xl bg-slate-900 text-white space-y-2.5">
+                        <p className="font-bold text-[#00C2A8]">Preuve formatée prête à envoyer au client :</p>
+                        <pre className="whitespace-pre-wrap text-[11px] font-mono-num text-slate-100">{reclamationProofPreview}</pre>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (navigator.clipboard) {
+                                void navigator.clipboard.writeText(reclamationProofPreview);
+                                notifySuccess('Preuve copiée dans le presse-papiers.');
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold"
+                          >
+                            Copier le texte
+                          </button>
+                          {(reclamationResult.matchedUser?.phone || reclamationResult.leftAbonnements[0]?.payerPhone) && (
+                            <a
+                              href={buildWhatsAppLink(
+                                reclamationProofPreview,
+                                reclamationResult.matchedUser?.phone || reclamationResult.leftAbonnements[0]?.payerPhone || ''
+                              )}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-3 py-1.5 rounded-xl bg-[#00C2A8] text-[#071A3E] font-black inline-flex items-center gap-1.5"
+                            >
+                              <MessageCircle className="w-4 h-4" />
+                              Envoyer sur WhatsApp
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Historique récent des réclamations */}
+              {(() => {
+                const recMap = new Map<string, ReclamationRecord>();
+                for (const r of data.reclamations || []) recMap.set(r.id, r);
+                for (const r of firestoreReclamations) recMap.set(r.id, r);
+                const recList = Array.from(recMap.values()).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+                if (recList.length === 0) return null;
+                return (
+                  <div className="pt-3 border-t border-slate-200 space-y-2 text-xs">
+                    <p className="font-extrabold text-[#071A3E]">Historique des réclamations ({recList.length})</p>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      {recList.slice(0, 6).map((rec) => (
+                        <div key={rec.id} className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="font-bold text-[#071A3E] truncate">
+                              {rec.providerName || rec.searchQuery} {rec.transactionRef ? `· ${rec.transactionRef}` : ''}
+                            </p>
+                            <p className="text-[10px] text-slate-500 truncate">{rec.notes}</p>
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 rounded font-black text-[10px] shrink-0 ${
+                              rec.verdict === 'VRAI' ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white'
+                            }`}
+                          >
+                            {rec.verdict}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+
+            {/* SECTION 20 : BASE paiements_recus (PRÊT POUR FUTURE APP LECTEUR SMS ANDROID) */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display font-black text-sm text-[#071A3E]">
+                    Base SMS Reçus (paiements_recus) · Prêt pour App Lecteur SMS Android
+                  </h3>
+                  <p className="text-[11px] text-slate-600">
+                    Webhook : <code className="font-mono-num bg-slate-100 px-1.5 py-0.5 rounded">POST /api/webhooks/sms-payment</code> — Ne bloque jamais les transferts personnels sans abonnement.
+                  </p>
+                </div>
+              </div>
+
+              <form onSubmit={handleSavePaiementRecu} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+                <input
+                  type="number"
+                  min={100}
+                  value={smsMontantInput}
+                  onChange={(e) => setSmsMontantInput(e.target.value)}
+                  placeholder="Montant CDF (ex: 10000)"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
+                />
+                <input
+                  type="text"
+                  value={smsRefInput}
+                  onChange={(e) => setSmsRefInput(e.target.value)}
+                  placeholder="Référence SMS"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num uppercase"
+                />
+                <input
+                  type="text"
+                  value={smsPayeurInput}
+                  onChange={(e) => setSmsPayeurInput(e.target.value)}
+                  placeholder="Numéro payeur"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
+                />
+                <select
+                  value={smsOpInput}
+                  onChange={(e) => setSmsOpInput(e.target.value as PaymentOperator)}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white"
+                >
+                  <option value="M-Pesa">M-Pesa</option>
+                  <option value="Orange Money">Orange Money</option>
+                  <option value="Airtel Money">Airtel Money</option>
+                </select>
+                <button
+                  type="submit"
+                  disabled={smsSaving}
+                  className="px-4 py-2 rounded-xl bg-[#00C2A8] text-[#071A3E] font-black hover:bg-[#00b098] disabled:opacity-60"
+                >
+                  {smsSaving ? 'Enregistrement...' : 'Enregistrer SMS'}
+                </button>
+                <input
+                  type="text"
+                  value={smsRawInput}
+                  onChange={(e) => setSmsRawInput(e.target.value)}
+                  placeholder="Ou collez le SMS brut complet Mobile Money (extraction auto montant / réf / payeur)..."
+                  className="sm:col-span-2 lg:col-span-5 rounded-xl border border-slate-300 px-3 py-2"
+                />
+              </form>
+
+              {(() => {
+                const smsMap = new Map<string, PaiementRecu>();
+                for (const s of data.paiementsRecus || []) smsMap.set(s.id, s);
+                for (const s of firestorePaiementsRecus) smsMap.set(s.id, s);
+                const allSms = Array.from(smsMap.values()).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+                if (allSms.length === 0) {
+                  return <p className="text-slate-500">Aucun SMS enregistré dans paiements_recus pour le moment.</p>;
+                }
+                return (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    {allSms.slice(0, 12).map((sms) => (
+                      <div key={sms.id} className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 flex items-center justify-between gap-2">
+                        <div>
+                          <p className="font-black text-[#071A3E] font-mono-num">
+                            {formatSpaced(sms.montant ?? sms.amountCdf ?? 0)} CDF · {sms.operateur || sms.operator} · Réf {sms.reference || sms.transactionRef}
+                          </p>
+                          <p className="text-[10px] text-slate-500">
+                            Payeur : {sms.numeroPayeur || '-'} · {sms.date} {sms.heure}
+                          </p>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded font-black text-[10px] ${
+                            sms.matchedAbonnementId
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {sms.matchedAbonnementId ? '🟢 Croisé' : 'Libre'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+        );
+      })()}
+    </>
+  );
+};

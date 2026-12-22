@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nayopro-v15-recovery-question-fix';
+const CACHE_NAME = 'nayopro-v17-commerce10';
 const SHELL_ASSETS = ['/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (event) => {

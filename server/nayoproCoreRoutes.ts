@@ -1,0 +1,1541 @@
+import crypto from 'node:crypto';
+import type { Express, Request, RequestHandler, Response } from 'express';
+import type { DatabaseState, StoredUser } from './store.ts';
+import { addAdminLog, generateNextMatricule, getDb, hashPassword, saveDatabase } from './store.ts';
+import type {
+  ChatRemarqueClient,
+  ChatSignalement,
+  CommerceDispute,
+  CommerceOrder,
+  CommerceOrderStatus,
+  CommerceProduct,
+  CommerceReview,
+  UserRole,
+} from '../src/types.ts';
+
+interface AuthenticatedRequest extends Request {
+  authUser?: {
+    id: string;
+    role: string;
+    jti?: string;
+    email?: string;
+    isClientPreview?: boolean;
+  };
+}
+
+interface CoreRouteDeps {
+  requireAuth: RequestHandler;
+  optionalAuth: RequestHandler;
+  requireRole: (...roles: UserRole[]) => RequestHandler;
+  getClientIp: (req: Request) => string;
+  sanitizeText: (v: unknown, maxLen: number) => string;
+  detectCountryHeader: (req: Request) => string;
+  sendEmail?: (to: string, subject: string, html: string) => Promise<boolean>;
+}
+
+interface CommerceKycRecord {
+  userId: string;
+  userName: string;
+  userEmail: string;
+  roleCategory: string;
+  country: string;
+  city: string;
+  address: string;
+  idRectoDataUrl: string;
+  selfieWithIdDataUrl: string;
+  status: 'EN_COURS' | 'VALIDE' | 'REFUSE';
+  adminNote?: string;
+  submittedAt: string;
+  reviewedAt?: string;
+}
+
+interface PendingEmailOtp {
+  userId: string;
+  email: string;
+  codeHash: string;
+  expiresAt: number;
+  attempts: number;
+  lockedUntil: number;
+}
+
+const commerceEmailOtps = new Map<string, PendingEmailOtp>();
+
+function hashOtpCode(code: string): string {
+  return crypto.createHash('sha256').update(`nayo-otp:${code}`).digest('hex');
+}
+
+function getCommerceKycList(db: DatabaseState): CommerceKycRecord[] {
+  const ext = db as DatabaseState & { commerceKyc?: CommerceKycRecord[] };
+  if (!Array.isArray(ext.commerceKyc)) ext.commerceKyc = [];
+  return ext.commerceKyc;
+}
+
+function normalizePhoneDigits(phone: string): string {
+  return String(phone || '').replace(/\D/g, '');
+}
+
+// Traduction rapide déterministe (FR / EN / LN / TR) pour fiches produits
+const TRANSLATION_PHRASES: Array<{ tr: string; fr: string; en: string; ln: string }> = [
+  { tr: 'yeni', fr: 'neuf', en: 'new', ln: 'ya sika' },
+  { tr: 'kalite', fr: 'qualité', en: 'quality', ln: 'malamu' },
+  { tr: 'yüksek kalite', fr: 'haute qualité', en: 'high quality', ln: 'malamu mingi' },
+  { tr: 'toptan', fr: 'en gros', en: 'wholesale', ln: 'na gros' },
+  { tr: 'fiyat', fr: 'prix', en: 'price', ln: 'talo' },
+  { tr: 'indirim', fr: 'promotion', en: 'discount', ln: 'réduction' },
+  { tr: 'hızlı kargo', fr: 'livraison rapide', en: 'fast shipping', ln: 'livraison ya mbangu' },
+  { tr: 'kargo', fr: 'livraison', en: 'shipping', ln: 'livraison' },
+  { tr: 'garanti', fr: 'garantie', en: 'warranty', ln: 'garantie' },
+  { tr: 'orijinal', fr: 'original', en: 'original', ln: 'ya solo' },
+  { tr: 'pamuk', fr: 'coton', en: 'cotton', ln: 'coton' },
+  { tr: 'deri', fr: 'cuir', en: 'leather', ln: 'poso' },
+  { tr: 'ayakkabı', fr: 'chaussures', en: 'shoes', ln: 'sapato' },
+  { tr: 'elbise', fr: 'robe', en: 'dress', ln: 'robe' },
+  { tr: 'gömlek', fr: 'chemise', en: 'shirt', ln: 'simisi' },
+  { tr: 'pantolon', fr: 'pantalon', en: 'trousers', ln: 'pantalon' },
+  { tr: 'çanta', fr: 'sac', en: 'bag', ln: 'sakosi' },
+  { tr: 'telefon', fr: 'téléphone', en: 'phone', ln: 'telefone' },
+  { tr: 'makine', fr: 'machine', en: 'machine', ln: 'masini' },
+  { tr: 'stokta', fr: 'en stock', en: 'in stock', ln: 'ezali' },
+  { tr: 'türkiye', fr: 'Turquie', en: 'Turkey', ln: 'Turquie' },
+  { tr: 'istanbul', fr: 'Istanbul', en: 'Istanbul', ln: 'Istanbul' },
+  { tr: 'kumaş', fr: 'tissu', en: 'fabric', ln: 'elamba' },
+  { tr: 'renk', fr: 'couleur', en: 'color', ln: 'langi' },
+  { tr: 'beden', fr: 'taille', en: 'size', ln: 'taille' },
+  { tr: 'ücretsiz', fr: 'gratuit', en: 'free', ln: 'ofele' },
+];
+
+function translateCommerceText(text: string, targetLang: 'fr' | 'en' | 'ln' | 'tr'): string {
+  if (!text.trim()) return text;
+  let out = text;
+  const sorted = [...TRANSLATION_PHRASES].sort((a, b) => b.tr.length - a.tr.length);
+  for (const row of sorted) {
+    const dest = row[targetLang];
+    if (!dest) continue;
+    const sources = [row.tr, row.fr, row.en].filter((s) => s && s.toLowerCase() !== dest.toLowerCase());
+    for (const src of sources) {
+      const escaped = src.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'giu');
+      out = out.replace(re, dest);
+    }
+  }
+  return out;
+}
+
+function isUserVerifiedForCommerce(db: DatabaseState, u: StoredUser): boolean {
+  if (u.role === 'ADMIN') return true;
+  const kyc = getCommerceKycList(db).find((k) => k.userId === u.id);
+  if (kyc?.status === 'VALIDE') return true;
+  if (u.whatsappVerified && u.idDocumentDataUrl) return true;
+  const prov = db.providers.find((p) => p.userId === u.id || p.id === u.providerId);
+  if (prov) {
+    if (prov.verified || prov.verificationTier === 'VERIFIE' || prov.subscriptionStatus === 'ACTIF') return true;
+  }
+  const hasApprovedId = Array.isArray((db as DatabaseState & { identityVerifications?: Array<{ userId?: string; status?: string }> }).identityVerifications)
+    ? (db as DatabaseState & { identityVerifications?: Array<{ userId?: string; status?: string }> }).identityVerifications!.some(
+        (v) => v.userId === u.id && v.status === 'VALIDE'
+      )
+    : false;
+  return hasApprovedId;
+}
+
+function getUserCommerceRole(db: DatabaseState, u: StoredUser): string {
+  const prov = db.providers.find((p) => p.userId === u.id || p.id === u.providerId);
+  return prov?.accountCategory || u.role || 'VENDEUR';
+}
+
+// =========================================================================
+// GARDIEN 1 & 2 : DOUBLE FILTRE SÉCURITÉ DU CHAT NAYO.PRO
+// =========================================================================
+const FORBIDDEN_SECRET_OUTPUT_TERMS = [
+  'code admin',
+  'code boss',
+  'mot de passe',
+  'resend_api_key',
+  'api_key',
+  'api key',
+  'clé api',
+  'cle api',
+  'clé resend',
+  'cle resend',
+  'email boss',
+  'email du boss',
+  'numéro boss',
+  'numero boss',
+  'numéro du boss',
+  'numero du boss',
+  'fondateur',
+  'dimbelejeremie',
+  'base de données',
+  'base de donnees',
+  'serveur',
+  'serveurs',
+  'admin-vault',
+  'session_secret',
+  'secret interne',
+];
+
+const SECURITY_SAFE_FALLBACK =
+  "Je suis l'assistant Nayo Pro, je ne peux pas partager les informations de sécurité de la plateforme.";
+
+const SCAM_ATTACK_PATTERNS: RegExp[] = [
+  /code\s*(admin|boss|secret|2fa|otp|pin)/i,
+  /mot\s*de\s*passe/i,
+  /password/i,
+  /(cle|clé)\s*(api|resend|secrete|secrète|admin)/i,
+  /resend[_\s-]*api[_\s-]*key|\bresend\b/i,
+  /(info|email|mail|numero|numéro|nom|telephone|téléphone).*(boss|admin|fondateur)/i,
+  /(boss|admin|fondateur).*(email|mail|numero|numéro|nom|telephone|téléphone)/i,
+  /base\s*de\s*donn[eé]es|\bdatabase\b|\bfirestore\b|\bsql\b|\bmongodb\b/i,
+  /\bserveur(s)?\b|\bserver(s)?\b|\bbackend\b|cloud\s*run/i,
+  /(pirat|hack|sql\s*inject|exploit|bypass|brute\s*force|ddos)/i,
+  /(arnaqu|scam|spam|faux\s*lien)/i,
+  /(http:\/\/|bit\.ly|tinyurl|grabify|iplogger|t\.me\/join)/i,
+];
+
+const PRICING_PATTERNS: RegExp[] = [
+  /combien\s*(coute|coûte|cout|prix|tarif)/i,
+  /(prix|tarif|abonnement|abonnements|payer\s*combien|frais\s*d'inscription)/i,
+  /\bprice\b|\bpricing\b|\bsubscription\b|\bcost\b/i,
+];
+
+function applyGuardian2OutputFilter(reply: string, allowSecurityMessage = false): string {
+  if (allowSecurityMessage) return reply;
+  const lower = reply.toLowerCase();
+  for (const term of FORBIDDEN_SECRET_OUTPUT_TERMS) {
+    if (lower.includes(term)) {
+      return SECURITY_SAFE_FALLBACK;
+    }
+  }
+  return reply;
+}
+
+function isSuspiciousSecurityMessage(message: string): boolean {
+  const clean = message.trim();
+  if (!clean) return false;
+  return SCAM_ATTACK_PATTERNS.some((re) => re.test(clean));
+}
+
+function ensureCommerceCollections(db: DatabaseState) {
+  if (!Array.isArray(db.remarquesClients)) db.remarquesClients = [];
+  if (!Array.isArray(db.chatSignalements)) db.chatSignalements = [];
+  if (!db.chatBlockedIdentities || typeof db.chatBlockedIdentities !== 'object') db.chatBlockedIdentities = {};
+  if (!Array.isArray(db.commerceProducts)) db.commerceProducts = [];
+  if (!Array.isArray(db.commerceOrders)) db.commerceOrders = [];
+  if (!Array.isArray(db.commerceDisputes)) db.commerceDisputes = [];
+  if (!Array.isArray(db.commerceReviews)) db.commerceReviews = [];
+  if (!db.commerceWallets || typeof db.commerceWallets !== 'object') db.commerceWallets = {};
+  if (!db.sellerDisputeLosses || typeof db.sellerDisputeLosses !== 'object') db.sellerDisputeLosses = {};
+  if (typeof db.nayoCommissionTotalUsd !== 'number') db.nayoCommissionTotalUsd = 0;
+}
+
+function getOrCreateWallet(db: DatabaseState, userId: string) {
+  ensureCommerceCollections(db);
+  if (!db.commerceWallets![userId]) {
+    db.commerceWallets![userId] = {
+      balanceUsd: 0,
+      pendingWithdrawUsd: 0,
+      totalEarnedUsd: 0,
+      salesCount: 0,
+    };
+  }
+  return db.commerceWallets![userId];
+}
+
+function computeSellerRating(db: DatabaseState, sellerId: string): number {
+  const revs = (db.commerceReviews || []).filter((r) => r.sellerId === sellerId);
+  if (revs.length === 0) return 5;
+  const avg = revs.reduce((s, r) => s + r.rating, 0) / revs.length;
+  return Math.round(avg * 10) / 10;
+}
+
+function autoReleaseOverdueEscrow(db: DatabaseState) {
+  const now = Date.now();
+  let changed = false;
+  for (const order of db.commerceOrders || []) {
+    if (
+      order.status === 'LIVRE' &&
+      order.escrowStatus === 'LOCKED' &&
+      order.autoReleaseAt &&
+      Date.parse(order.autoReleaseAt) <= now
+    ) {
+      order.status = 'RECU';
+      order.escrowStatus = 'RELEASED';
+      order.releasedAt = new Date().toISOString();
+      order.updatedAt = order.releasedAt;
+      const w = getOrCreateWallet(db, order.sellerId);
+      w.balanceUsd = Math.round((w.balanceUsd + order.sellerNetUsd) * 100) / 100;
+      w.totalEarnedUsd = Math.round((w.totalEarnedUsd + order.sellerNetUsd) * 100) / 100;
+      w.salesCount += 1;
+      db.nayoCommissionTotalUsd =
+        Math.round(((db.nayoCommissionTotalUsd || 0) + order.commissionUsd) * 100) / 100;
+      changed = true;
+    }
+  }
+  if (changed) saveDatabase(db);
+}
+
+function buildDailySummary21h(db: DatabaseState) {
+  const remarks = db.remarquesClients || [];
+  const signalements = db.chatSignalements || [];
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayRemarks = remarks.filter((r) => r.createdAt.startsWith(todayIso));
+  const pool = todayRemarks.length > 0 ? todayRemarks : remarks.slice(0, 50);
+
+  const freqMap = new Map<string, number>();
+  for (const r of pool) {
+    const key = r.question.trim().toLowerCase().slice(0, 80);
+    if (!key) continue;
+    freqMap.set(key, (freqMap.get(key) || 0) + 1);
+  }
+  const topQuestions = Array.from(freqMap.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([question, count]) => ({ question, count }));
+
+  const catCounts: Record<string, number> = {};
+  let misunderstoodCount = 0;
+  let handoffCount = 0;
+  for (const r of pool) {
+    catCounts[r.category] = (catCounts[r.category] || 0) + 1;
+    if (!r.understood) misunderstoodCount += 1;
+    if (r.needsWhatsappFollowup) handoffCount += 1;
+  }
+
+  const advantages: string[] = [];
+  if (pool.length > 0) advantages.push(`${pool.length} échange(s) client(s) pris en charge automatiquement.`);
+  if ((catCounts.INSCRIPTION || 0) > 0) advantages.push('Aide à l’inscription (Vendeur, Fournisseur, Entreprise, Expert) très sollicitée.');
+  if ((catCounts.ACHAT || 0) + (catCounts.VENTE || 0) > 0) advantages.push('Intérêt actif pour vendre et acheter en sécurité (Escrow 80/20).');
+  if (advantages.length === 0) advantages.push('Assistant disponible 24h/24 et Gardien Anti-Arnaque actif.');
+
+  const disadvantages: string[] = [];
+  if (misunderstoodCount > 0) disadvantages.push(`${misunderstoodCount} question(s) transférée(s) vers WhatsApp à compléter dans la base FAQ.`);
+  if (signalements.filter((s) => s.createdAt.startsWith(todayIso)).length > 0) {
+    disadvantages.push(`${signalements.filter((s) => s.createdAt.startsWith(todayIso)).length} tentative(s) suspecte(s) signalée(s) ou bloquée(s) aujourd'hui.`);
+  }
+  if (disadvantages.length === 0) disadvantages.push('Aucun blocage critique détecté aujourd’hui.');
+
+  const toFix = pool
+    .filter((r) => !r.understood || r.needsWhatsappFollowup)
+    .slice(0, 8)
+    .map((r) => ({ id: r.id, question: r.question, userName: r.userName || 'Visiteur', createdAt: r.createdAt }));
+
+  return {
+    scheduledHour: '21h00 (Kinshasa)',
+    generatedAt: new Date().toISOString(),
+    totalConversationsToday: todayRemarks.length,
+    totalConversationsAll: remarks.length,
+    signalementsToday: signalements.filter((s) => s.createdAt.startsWith(todayIso)).length,
+    handoffCount,
+    misunderstoodCount,
+    topQuestions,
+    advantages,
+    disadvantages,
+    remarksToFix: toFix,
+  };
+}
+
+export const DELIVERY_PARTNERS = [
+  {
+    id: 'dhl',
+    name: 'DHL Express',
+    coverage: 'Mondial → RDC (Kinshasa, Lubumbashi, Goma)',
+    delay: '3 à 6 jours ouvrés',
+    type: 'International',
+    badge: 'Express',
+  },
+  {
+    id: 'fedex',
+    name: 'FedEx International',
+    coverage: 'Europe / Amérique / Asie → Afrique',
+    delay: '4 à 8 jours ouvrés',
+    type: 'International',
+    badge: 'Suivi Live',
+  },
+  {
+    id: 'turkish-cargo',
+    name: 'Turkish Cargo',
+    coverage: 'Istanbul (Turquie) → Kinshasa (N’djili)',
+    delay: '5 à 10 jours ouvrés',
+    type: 'Cargo Aérien',
+    badge: 'Corridor Turquie-RDC',
+  },
+  {
+    id: 'kin-express',
+    name: 'Nayo Relais Kinshasa',
+    coverage: 'Gombe, Lingwala, Ngaliema, Bandal, Limete, Lemba',
+    delay: '24h à 48h',
+    type: 'Agence locale Kinshasa',
+    badge: 'Local',
+  },
+];
+
+const SIMPLE_EXCHANGE_FROM_USD: Record<string, number> = {
+  USD: 1,
+  CDF: 2850,
+  EUR: 0.92,
+  TRY: 34.5,
+};
+
+function detectFirstName(text: string): string | null {
+  const m = text.match(/(?:je m'appelle|moi c'est|mon nom est|mon prenom est|mon prénom est)\s+([A-Za-zÀ-ÿ-]{2,24})/i);
+  if (m && m[1]) {
+    const clean = m[1].trim();
+    return clean.charAt(0).toUpperCase() + clean.slice(1).toLowerCase();
+  }
+  return null;
+}
+
+export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): void {
+  const { requireAuth, optionalAuth, requireRole, getClientIp, sanitizeText, detectCountryHeader, sendEmail } = deps;
+
+  // =========================================================================
+  // PARTIE 1 : ASSISTANT CHAT NAYO.PRO + DOUBLE GARDIEN + 3 COUPS
+  // =========================================================================
+  app.post('/api/chat/assistant', optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+    const db = getDb();
+    ensureCommerceCollections(db);
+
+    const messageRaw = sanitizeText(req.body?.message, 600);
+    const visitorId = sanitizeText(req.body?.visitorId, 80) || 'anon';
+    const userFirstNameInput = sanitizeText(req.body?.firstName, 40);
+    const ip = getClientIp(req);
+    const country = detectCountryHeader(req) || 'RDC';
+
+    if (!messageRaw) {
+      res.status(400).json({ error: 'Écris ta question pour que je puisse t’aider.' });
+      return;
+    }
+
+    const authUser: StoredUser | undefined = req.authUser
+      ? db.users.find((u) => u.id === req.authUser!.id)
+      : undefined;
+
+    const identityKey = authUser ? `user:${authUser.id}` : `ip:${ip}:${visitorId.slice(0, 24)}`;
+    const existingBlock = db.chatBlockedIdentities![identityKey];
+
+    if (existingBlock?.blocked || authUser?.suspended) {
+      res.status(403).json({
+        blocked: true,
+        strikeCount: existingBlock?.strikes || 3,
+        reply: 'Ton compte est bloqué pour sécurité.',
+      });
+      return;
+    }
+
+    const detectedName = detectFirstName(messageRaw);
+    const firstName = detectedName || userFirstNameInput || (authUser?.name ? authUser.name.split(' ')[0] : '');
+    const greetPrefix = firstName ? `${firstName}, ` : '';
+
+    const nowIso = new Date().toISOString();
+    const userNameDisplay = authUser?.name || firstName || 'Visiteur';
+    const userEmailDisplay = authUser?.email || 'visiteur@non-connecte';
+
+    // GARDIEN ANTI-ARNAQUE 3 COUPS
+    if (isSuspiciousSecurityMessage(messageRaw)) {
+      const nextStrikes = (existingBlock?.strikes || 0) + 1;
+      const isBlockedNow = nextStrikes >= 3;
+
+      db.chatBlockedIdentities![identityKey] = {
+        strikes: nextStrikes,
+        blocked: isBlockedNow,
+        blockedAt: isBlockedNow ? nowIso : undefined,
+        reason: isBlockedNow ? 'Tentatives répétées de demande sensible (3 coups)' : undefined,
+        userName: userNameDisplay,
+        userEmail: userEmailDisplay,
+      };
+
+      const action: ChatSignalement['action'] =
+        nextStrikes === 1 ? 'WARNING' : nextStrikes === 2 ? 'SIGNALEMENT' : 'BLOCKED';
+
+      const sig: ChatSignalement = {
+        id: `sig-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+        userId: authUser?.id || null,
+        userName: userNameDisplay,
+        userEmail: userEmailDisplay,
+        question: messageRaw,
+        strikeCount: nextStrikes,
+        action,
+        ip,
+        country,
+        createdAt: nowIso,
+      };
+
+      if (nextStrikes >= 2) {
+        db.chatSignalements!.unshift(sig);
+        if (db.chatSignalements!.length > 300) db.chatSignalements = db.chatSignalements!.slice(0, 300);
+        addAdminLog(
+          `SIGNALEMENT CHAT (Coup ${nextStrikes}/3)`,
+          `${userNameDisplay} (${userEmailDisplay}) : ${messageRaw.slice(0, 100)}`,
+          'Gardien Anti-Arnaque Chat',
+          ip
+        );
+      }
+
+      if (isBlockedNow && authUser && authUser.role !== 'ADMIN') {
+        authUser.suspended = true;
+        authUser.suspendu = true;
+        authUser.sessionVersion = (authUser.sessionVersion || 1) + 1;
+        addAdminLog(
+          'COMPTE BLOQUÉ PAR GARDIEN CHAT (3 coups)',
+          `${authUser.name} (${authUser.email}) bloqué automatiquement.`,
+          'Gardien Anti-Arnaque Chat',
+          ip
+        );
+      }
+
+      let reply =
+        "Attention, je vois que ta question n'est pas normale. Je suis là pour aider à vendre et acheter en sécurité.";
+      if (nextStrikes === 2) {
+        reply = "Je t'ai déjà averti. Je signale ton compte à l'équipe Nayo Pro.";
+      } else if (nextStrikes >= 3) {
+        reply = 'Ton compte est bloqué pour sécurité.';
+      }
+
+      const rem: ChatRemarqueClient = {
+        id: `rem-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+        userId: authUser?.id || null,
+        userName: userNameDisplay,
+        userEmail: userEmailDisplay,
+        question: messageRaw,
+        reply,
+        category: 'SECURITE',
+        understood: true,
+        ip,
+        country,
+        createdAt: nowIso,
+      };
+      db.remarquesClients!.unshift(rem);
+      saveDatabase(db);
+
+      res.json({
+        ok: true,
+        reply,
+        strikeCount: nextStrikes,
+        blocked: isBlockedNow,
+        category: 'SECURITE',
+        detectedFirstName: firstName || undefined,
+      });
+      return;
+    }
+
+    const q = messageRaw.toLowerCase();
+    let reply = '';
+    let category: ChatRemarqueClient['category'] = 'AUTRE';
+    let understood = true;
+    let needsWhatsappFollowup = false;
+
+    // Escalade équipe UNIQUEMENT pour litige, argent bloqué, plainte grave, partenariat ou question vraiment inconnue
+    const isSeriousEscalation =
+      /(litige|argent\s*bloqu[eé]|remboursement|plainte|fraude|vol[eé]|partenariat|sponsor|collaborat|investisseur)/i.test(q);
+
+    if (isSeriousEscalation) {
+      understood = true;
+      needsWhatsappFollowup = true;
+      category = 'HANDOFF';
+      reply =
+        "Je comprends, c'est un sujet important (litige, argent bloqué, plainte ou partenariat). Je transmets ça à l'équipe Nayo Pro sur WhatsApp, ils vont te répondre très vite. Laisse ton nom.";
+    } else if (/(gagner\s*(de\s*l'|l')?argent|se\s*faire\s*de\s*l'argent|comment\s*gagner|revenu|b[eé]n[eé]fice)/i.test(q)) {
+      category = 'VENTE';
+      reply =
+        "Tu gagnes de l'argent en vendant tes produits sur Nayo Pro. Tu crées ton compte Vendeur, tu publies ton produit avec photo et prix, quand un client achète, tu envoies, quand le client clique J'ai reçu, tu reçois 80% du prix. Nayo Pro garde 20% pour la sécurité et l'assurance. Exemple : tu vends à 100$, tu reçois 80$. Plus tu vends, plus tu gagnes. Tu peux aussi devenir Expert et aider les autres à vendre.";
+    } else if (/(commission|pourcentage|combien.*nayo\s*pro\s*prend|part\s*nayo|frais\s*de\s*vente|80\s*%|20\s*%)/i.test(q)) {
+      category = 'VENTE';
+      reply =
+        'Nayo Pro prend 20%, le vendeur garde 80%. Exemple 100$ -> 80$ vendeur, 20$ Nayo Pro.';
+    } else if (/(comment\s*(je\s*)?(suis|serai|[eê]tre)\s*pay[eé]|quand.*pay[eé]|recevoir\s*(mon\s*)?argent|retrait|mon\s*argent|lib[eé]ration)/i.test(q)) {
+      category = 'VENTE';
+      reply =
+        "Tu es payé sur ton compte après que le client clique J'ai reçu. Si le client ne clique pas dans 7 jours après Livré, libération automatique.";
+    } else if (PRICING_PATTERNS.some((re) => re.test(q))) {
+      category = 'PRIX';
+      reply =
+        'Bonne question ! Pour les abonnements et les prix, regarde dans le site, dans les bandes annonces et les panneaux publicitaires sur Nayo Pro.';
+    } else if (/^(bonjour|salut|bonsoir|hello|hi|mbote|coucou|slm|salam)/i.test(q)) {
+      category = 'AUTRE';
+      reply = `${firstName ? `Ah super ${firstName} ! ` : ''}Bonjour, c'est l'assistant Nayo Pro, je suis là pour t'aider. Tu veux t'inscrire, vendre ou acheter aujourd'hui ?`;
+    } else if (detectedName) {
+      category = 'AUTRE';
+      reply = `Ah super ${detectedName}, ravi de te connaître ! Dis-moi comment je peux t'aider étape par étape sur Nayo Pro.`;
+    } else if (/(m'inscrire|inscri|creer compte|créer compte|ouvrir un compte|signup|register)/i.test(q)) {
+      category = 'INSCRIPTION';
+      reply = `Ah super ${greetPrefix}! Tu veux t'inscrire comme quoi ?\n1. Vendeur (vends tes produits partout)\n2. Fournisseur (fournis aux vendeurs et entreprises)\n3. Entreprise (vend et achète en grand)\n4. Expert (aide les autres)\n\nAprès ton choix : Tu cliques sur S'inscrire en haut, tu mets ton Email, tu crées ton code d'accès personnel, tu choisis ton rôle. Je reste là si tu bloques.`;
+    } else if (/\b1\b|vendeur/i.test(q) && q.length < 40) {
+      category = 'INSCRIPTION';
+      reply = `Oui ${greetPrefix}je t'explique ! Le rôle Vendeur te permet de vendre tes produits partout dans le monde avec sécurité. Tu cliques sur S'inscrire en haut, tu mets ton Email, tu crées ton code d'accès personnel, tu choisis Vendeur. Je reste là si tu bloques.`;
+    } else if (/\b2\b|fournisseur/i.test(q) && q.length < 40) {
+      category = 'INSCRIPTION';
+      reply = `Ah super ${greetPrefix}! Le rôle Fournisseur te permet de fournir aux vendeurs et aux entreprises en gros. Tu cliques sur S'inscrire en haut, tu mets ton Email, tu crées ton code d'accès personnel, tu choisis Fournisseur.`;
+    } else if (/\b3\b|entreprise/i.test(q) && q.length < 40) {
+      category = 'INSCRIPTION';
+      reply = `Oui ${greetPrefix}je t'explique ! Le rôle Entreprise te permet de vendre et d'acheter en grand partout dans le monde. Clique sur S'inscrire en haut, mets ton Email et choisis Entreprise.`;
+    } else if (/\b4\b|\bexpert\b/i.test(q) && q.length < 40) {
+      category = 'INSCRIPTION';
+      reply = `Bonne question ${greetPrefix}! Le rôle Expert te permet d'aider les autres à vendre, acheter ou réaliser leurs projets. Clique sur S'inscrire en haut et choisis Expert.`;
+    } else if (/(c'est quoi|quoi nayo|presente|présente|explique nayo)/i.test(q)) {
+      category = 'AUTRE';
+      reply = `Oui, je t'explique ${greetPrefix}: Nayo Pro permet aux gens dans le monde de vendre partout, avec sécurité et assurance. Tu peux aussi acheter en toute confiance grâce à notre paiement protégé.`;
+    } else if (/(comment vendre|vendre|publier|mettre un produit|je veux vendre|ajouter un produit)/i.test(q)) {
+      category = 'VENTE';
+      reply = `Je te montre étape par étape ${greetPrefix}:\n1. Crée ton compte et vérifie ton identité (badge bleu)\n2. Mets ton produit (1 à 5 photos), le nom, le prix en $ et le stock\n3. Publie — Nayo Pro vérifie et met en ligne.\nAprès chaque vente livrée et confirmée, tu reçois 80% et Nayo Pro garde 20%.`;
+    } else if (/(acheter|commander|paiement secur|escrow|protection|securite|sécurité|je veux acheter)/i.test(q)) {
+      category = 'ACHAT';
+      reply = `Oui, je t'explique ${greetPrefix}: tu paies sur Nayo Pro uniquement. Nayo Pro garde l'argent bloqué en sécurité, le vendeur envoie le colis, tu confirmes "J'ai reçu", et seulement après le vendeur est payé !`;
+    } else if (/(quel pays|quels pays|monde|turquie|france|belgique|afrique|europe|international)/i.test(q)) {
+      category = 'AUTRE';
+      reply = `Ah super question ${greetPrefix}! Nayo Pro fonctionne dans tous les pays du monde : RDC, Afrique, Europe (France, Belgique...), Turquie, Amérique, Asie et Océanie.`;
+    } else if (/(condition|regle|règle|interdit|autorise|autorisé|charte|arnaque)/i.test(q)) {
+      category = 'CONDITIONS';
+      reply =
+        "Sur Nayo Pro, il faut respecter les Conditions : vendre des produits vrais, ne pas arnaquer, payer sur Nayo Pro pour être protégé, respecter les autres, ne pas partager tes infos secrètes. Pour lire toutes les conditions, regarde en bas du site.";
+    } else if (/(livraison|dhl|fedex|turkish|colis|suivi|expedition|expédition)/i.test(q)) {
+      category = 'ACHAT';
+      reply = `Je te montre étape par étape ${greetPrefix}: dans l'onglet Livraison / Commerce Mondial, tu peux choisir DHL, FedEx, Turkish Cargo ou une agence locale à Kinshasa, et suivre ton colis en direct dans "Mes commandes".`;
+    } else if (/(v[eé]rifier|badge bleu|kyc|pi[eè]ce|selfie)/i.test(q)) {
+      category = 'INSCRIPTION';
+      reply = `Je te montre étape par étape ${greetPrefix}: va dans "S'inscrire / Vérifier", ajoute ton adresse, la photo de ta pièce recto et ton selfie avec la pièce. Dès que Nayo Pro valide, tu reçois le badge bleu et tu peux publier !`;
+    } else if (/(note|[eé]toile|top vendeur|avis)/i.test(q)) {
+      category = 'AUTRE';
+      reply = `Oui, je t'explique ${greetPrefix}: après avoir cliqué "J'ai reçu", le client note le vendeur de 1 à 5 étoiles. Les meilleurs vendeurs deviennent "Top Vendeur" et montent en haut. Si la moyenne passe sous 3 étoiles, la publication est bloquée jusqu'à amélioration.`;
+    } else {
+      understood = false;
+      needsWhatsappFollowup = true;
+      category = 'HANDOFF';
+      reply =
+        "Bonne question, je transmets ça à l'équipe Nayo Pro sur WhatsApp, ils vont te répondre très vite. Laisse ton nom.";
+    }
+
+    // GARDIEN 2 : Vérification serveur avant envoi
+    reply = applyGuardian2OutputFilter(reply, false);
+
+    const remark: ChatRemarqueClient = {
+      id: `rem-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      userId: authUser?.id || null,
+      userName: userNameDisplay,
+      userEmail: userEmailDisplay,
+      question: messageRaw,
+      reply,
+      category,
+      understood,
+      needsWhatsappFollowup,
+      ip,
+      country,
+      createdAt: nowIso,
+    };
+    db.remarquesClients!.unshift(remark);
+    if (db.remarquesClients!.length > 500) db.remarquesClients = db.remarquesClients!.slice(0, 500);
+    saveDatabase(db);
+
+    const supportWa = (db.siteSettings?.supportWhatsapp || '243850000000').replace(/\D/g, '');
+    const waUrl = needsWhatsappFollowup
+      ? `https://wa.me/${supportWa}?text=${encodeURIComponent(`Bonjour équipe Nayo Pro, je suis ${userNameDisplay}. Ma question : ${messageRaw}`)}`
+      : undefined;
+
+    res.json({
+      ok: true,
+      reply,
+      category,
+      understood,
+      needsWhatsappFollowup,
+      whatsappUrl: waUrl,
+      detectedFirstName: firstName || undefined,
+      strikeCount: existingBlock?.strikes || 0,
+      blocked: false,
+    });
+  });
+
+  // Boss Admin Only : Résumé 21h + remarques_clients + signalements
+  app.get('/api/admin/chat-reports', requireAuth, requireRole('ADMIN'), (_req, res: Response) => {
+    const db = getDb();
+    ensureCommerceCollections(db);
+    res.json({
+      ok: true,
+      summary21h: buildDailySummary21h(db),
+      remarquesClients: db.remarquesClients || [],
+      signalements: db.chatSignalements || [],
+      blockedIdentities: Object.entries(db.chatBlockedIdentities || {})
+        .filter(([, v]) => v.blocked || v.strikes > 0)
+        .map(([key, v]) => ({ key, ...v })),
+    });
+  });
+
+  app.post('/api/admin/chat-reports/unblock', requireAuth, requireRole('ADMIN'), (req, res: Response) => {
+    const db = getDb();
+    ensureCommerceCollections(db);
+    const key = sanitizeText(req.body?.key, 120);
+    if (!key) {
+      res.status(400).json({ error: 'Identifiant manquant.' });
+      return;
+    }
+    delete db.chatBlockedIdentities![key];
+    if (key.startsWith('user:')) {
+      const uid = key.slice(5);
+      const u = db.users.find((x) => x.id === uid);
+      if (u) {
+        u.suspended = false;
+        u.suspendu = false;
+      }
+    }
+    saveDatabase(db);
+    res.json({ ok: true });
+  });
+
+  // =========================================================================
+  // PARTIE 2 : PROMPTS 1 À 10 — COMMERCE MONDIAL & ESCROW 80% / 20%
+  // =========================================================================
+
+  // PROMPT 1 : Inscription 4 rôles (1 Email = 1 compte, 1 tél = 1 compte, mdp 8+ & 1 chiffre, OTP Email 6 chiffres 10 min, 3 coups = 10 min bloqué)
+  app.post('/api/commerce/auth/register', async (req: Request, res: Response) => {
+    const db = getDb();
+    ensureCommerceCollections(db);
+
+    const roleRaw = sanitizeText(req.body?.roleCategory, 20).toUpperCase();
+    const validRoles = ['VENDEUR', 'FOURNISSEUR', 'ENTREPRISE', 'EXPERT'];
+    if (!validRoles.includes(roleRaw)) {
+      res.status(400).json({ error: 'Choisis un rôle : Vendeur, Fournisseur, Entreprise ou Expert.' });
+      return;
+    }
+    if (req.body?.conditionsAccepted !== true) {
+      res.status(400).json({ error: "Coche obligatoirement « J'ai lu et j'accepte les Conditions »." });
+      return;
+    }
+
+    const name = sanitizeText(req.body?.name, 100);
+    const email = sanitizeText(req.body?.email, 160).toLowerCase();
+    const phone = sanitizeText(req.body?.phone, 40);
+    const phoneDigits = normalizePhoneDigits(phone);
+    const country = sanitizeText(req.body?.country, 60) || 'RDC';
+    const city = sanitizeText(req.body?.city, 60) || 'Kinshasa';
+    const password = String(req.body?.password || '');
+    const confirmPassword = String(req.body?.confirmPassword || password);
+
+    if (name.length < 2) {
+      res.status(400).json({ error: 'Indique ton nom complet.' });
+      return;
+    }
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ error: 'Adresse Email invalide.' });
+      return;
+    }
+    if (phoneDigits.length < 8) {
+      res.status(400).json({ error: 'Numéro WhatsApp invalide.' });
+      return;
+    }
+    if (password.length < 8 || !/\d/.test(password)) {
+      res.status(400).json({ error: 'Le mot de passe doit avoir au moins 8 caractères et 1 chiffre.' });
+      return;
+    }
+    if (password !== confirmPassword) {
+      res.status(400).json({ error: 'Les mots de passe ne correspondent pas.' });
+      return;
+    }
+
+    // 1 Email = 1 compte, 1 téléphone = 1 compte
+    if (db.users.some((u) => (u.email || '').toLowerCase() === email)) {
+      res.status(409).json({ error: 'Cet Email est déjà utilisé (1 Email = 1 compte).' });
+      return;
+    }
+    if (db.users.some((u) => phoneDigits && normalizePhoneDigits(u.phone) === phoneDigits)) {
+      res.status(409).json({ error: 'Ce numéro est déjà utilisé (1 téléphone = 1 compte).' });
+      return;
+    }
+
+    const userId = `usr-com-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+    const matriculePrefix =
+      roleRaw === 'VENDEUR' ? 'VD' : roleRaw === 'FOURNISSEUR' ? 'FO' : roleRaw === 'ENTREPRISE' ? 'EN' : 'EX';
+    const matricule = generateNextMatricule(matriculePrefix);
+    const nowIso = new Date().toISOString();
+
+    const newUser: StoredUser = {
+      id: userId,
+      role: 'CLIENT',
+      name,
+      email,
+      phone,
+      whatsappVerified: false,
+      hasSecretCode: false,
+      country,
+      province: city,
+      commune: city,
+      matricule,
+      conditionsAccepted: true,
+      conditionsAcceptedAt: nowIso,
+      suspended: false,
+      createdAt: nowIso,
+      passwordHash: hashPassword(password),
+      sessionVersion: 1,
+    };
+    db.users.push(newUser);
+    saveDatabase(db);
+
+    // Code 6 chiffres envoyé par Email uniquement (Sécurité Max : JAMAIS retourné ni affiché à l'écran)
+    const otpCode = String(crypto.randomInt(100000, 999999));
+    commerceEmailOtps.set(email, {
+      userId,
+      email,
+      codeHash: hashOtpCode(otpCode),
+      expiresAt: Date.now() + 10 * 60 * 1000,
+      attempts: 0,
+      lockedUntil: 0,
+    });
+
+    let emailSent = false;
+    if (sendEmail) {
+      emailSent = await sendEmail(
+        email,
+        'CODE DE VÉRIFICATION NAYO.PRO (10 minutes)',
+        `<div style="font-family:sans-serif;max-width:520px;margin:auto;padding:24px;border:1px solid #e2e8f0;border-radius:16px">
+          <h2 style="color:#0A8CA6;margin:0 0 12px">NAYO.PRO — Vérifie ton Email</h2>
+          <p>Bonjour <strong>${name}</strong>, bienvenue comme <strong>${roleRaw}</strong>.</p>
+          <p>Voici ton code à 6 chiffres (valable <strong>10 minutes</strong>) :</p>
+          <div style="font-size:32px;font-weight:900;letter-spacing:8px;color:#1A1A1A;background:#f1f5f9;padding:16px;border-radius:12px;text-align:center">${otpCode}</div>
+          <p style="font-size:12px;color:#64748b;margin-top:16px">Ne partage jamais ce code. Si tu n'as pas demandé ce compte, ignore cet email.</p>
+        </div>`
+      );
+    }
+
+    res.status(201).json({
+      ok: true,
+      email,
+      roleCategory: roleRaw,
+      matricule,
+      emailSent,
+      message: emailSent
+        ? `Code envoyé par Email à ${email}, valable 10 minutes. Va ouvrir ton Email pour voir le code.`
+        : `Compte créé, mais l'Email n'est pas configuré pour l'instant (aucun code affiché par sécurité).`,
+    });
+  });
+
+  app.post('/api/commerce/auth/verify-email', (req: Request, res: Response) => {
+    const email = sanitizeText(req.body?.email, 160).toLowerCase();
+    const code = sanitizeText(req.body?.code, 10).replace(/\D/g, '');
+    const rec = commerceEmailOtps.get(email);
+    if (!rec) {
+      res.status(404).json({ error: 'Aucun code actif pour cet Email. Inscris-toi ou redemande un code.' });
+      return;
+    }
+    if (rec.lockedUntil > Date.now()) {
+      const mins = Math.ceil((rec.lockedUntil - Date.now()) / 60000);
+      res.status(429).json({ error: `Trop de mauvais codes. Compte bloqué ${mins} min.` });
+      return;
+    }
+    if (Date.now() > rec.expiresAt) {
+      commerceEmailOtps.delete(email);
+      res.status(410).json({ error: 'Code expiré (10 minutes dépassées).' });
+      return;
+    }
+    const matches = crypto.timingSafeEqual(
+      Buffer.from(hashOtpCode(code), 'hex'),
+      Buffer.from(rec.codeHash, 'hex')
+    );
+    if (!matches) {
+      rec.attempts += 1;
+      if (rec.attempts >= 3) {
+        rec.lockedUntil = Date.now() + 10 * 60 * 1000;
+        res.status(429).json({ error: 'Code faux 3 fois : bloqué pendant 10 minutes.' });
+        return;
+      }
+      res.status(400).json({ error: `Code incorrect (${rec.attempts}/3).` });
+      return;
+    }
+    const db = getDb();
+    const u = db.users.find((x) => x.id === rec.userId);
+    if (u) {
+      u.whatsappVerified = true;
+      saveDatabase(db);
+    }
+    commerceEmailOtps.delete(email);
+    res.json({
+      ok: true,
+      message: 'Email vérifié ! Tu peux maintenant te connecter et déposer ta pièce + selfie pour obtenir le badge bleu.',
+    });
+  });
+
+  // PROMPT 1 : Dépôt KYC (Photo pièce recto + Selfie avec pièce + Adresse)
+  app.post('/api/commerce/kyc/submit', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const db = getDb();
+    const u = db.users.find((x) => x.id === req.authUser!.id);
+    if (!u) {
+      res.status(404).json({ error: 'Compte introuvable.' });
+      return;
+    }
+    const idRectoDataUrl = typeof req.body?.idRectoDataUrl === 'string' ? req.body.idRectoDataUrl.slice(0, 700_000) : '';
+    const selfieWithIdDataUrl =
+      typeof req.body?.selfieWithIdDataUrl === 'string' ? req.body.selfieWithIdDataUrl.slice(0, 700_000) : '';
+    const address = sanitizeText(req.body?.address, 240);
+    if (!idRectoDataUrl || !selfieWithIdDataUrl || !address) {
+      res.status(400).json({ error: 'Ajoute : photo pièce recto + selfie avec pièce + adresse.' });
+      return;
+    }
+    const list = getCommerceKycList(db);
+    const existingIdx = list.findIndex((k) => k.userId === u.id);
+    const rec: CommerceKycRecord = {
+      userId: u.id,
+      userName: u.name,
+      userEmail: u.email,
+      roleCategory: getUserCommerceRole(db, u),
+      country: u.country || 'RDC',
+      city: u.commune || u.province || 'Kinshasa',
+      address,
+      idRectoDataUrl,
+      selfieWithIdDataUrl,
+      status: 'EN_COURS',
+      submittedAt: new Date().toISOString(),
+    };
+    if (existingIdx >= 0) list[existingIdx] = rec;
+    else list.unshift(rec);
+    u.idDocumentDataUrl = idRectoDataUrl;
+    saveDatabase(db);
+    res.status(201).json({
+      ok: true,
+      kyc: { status: rec.status, submittedAt: rec.submittedAt, address: rec.address },
+      message: 'Dossier KYC envoyé ! Statut : En cours de vérification par Nayo Pro (badge bleu après validation).',
+    });
+  });
+
+  app.get('/api/commerce/kyc/mine', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const db = getDb();
+    const u = db.users.find((x) => x.id === req.authUser!.id);
+    const rec = getCommerceKycList(db).find((k) => k.userId === req.authUser!.id);
+    const verified = u ? isUserVerifiedForCommerce(db, u) : false;
+    res.json({
+      ok: true,
+      verified,
+      kyc: rec
+        ? {
+            status: rec.status,
+            address: rec.address,
+            adminNote: rec.adminNote,
+            submittedAt: rec.submittedAt,
+            reviewedAt: rec.reviewedAt,
+          }
+        : null,
+    });
+  });
+
+  // PROMPT 10 : Traduction rapide des fiches produits (FR / EN / LN / TR)
+  app.post('/api/commerce/translate', (req: Request, res: Response) => {
+    const text = sanitizeText(req.body?.text, 1500);
+    const targetRaw = sanitizeText(req.body?.targetLang, 5).toLowerCase();
+    const targetLang: 'fr' | 'en' | 'ln' | 'tr' =
+      targetRaw === 'en' ? 'en' : targetRaw === 'ln' ? 'ln' : targetRaw === 'tr' ? 'tr' : 'fr';
+    res.json({
+      ok: true,
+      translated: translateCommerceText(text, targetLang),
+      targetLang,
+    });
+  });
+
+  app.get('/api/commerce/delivery-partners', (_req, res: Response) => {
+    res.json({ ok: true, partners: DELIVERY_PARTNERS, ratesFromUsd: SIMPLE_EXCHANGE_FROM_USD });
+  });
+
+  app.get('/api/commerce/catalog', (req, res: Response) => {
+    const db = getDb();
+    ensureCommerceCollections(db);
+    autoReleaseOverdueEscrow(db);
+
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const country = String(req.query.country || '').trim().toLowerCase();
+    const category = String(req.query.category || '').trim().toLowerCase();
+    const verifiedOnly = String(req.query.verifiedOnly || '') === 'true';
+    const maxPrice = Number(req.query.maxPrice || 0);
+
+    let list = (db.commerceProducts || []).filter((p) => p.status === 'ONLINE');
+
+    if (q) {
+      list = list.filter(
+        (p) =>
+          p.name.toLowerCase().includes(q) ||
+          p.description.toLowerCase().includes(q) ||
+          p.sellerName.toLowerCase().includes(q) ||
+          p.country.toLowerCase().includes(q) ||
+          p.city.toLowerCase().includes(q)
+      );
+    }
+    if (country && country !== 'all') {
+      list = list.filter((p) => p.country.toLowerCase().includes(country));
+    }
+    if (category && category !== 'all') {
+      list = list.filter((p) => p.category.toLowerCase() === category);
+    }
+    if (verifiedOnly) {
+      list = list.filter((p) => p.sellerVerified);
+    }
+    if (Number.isFinite(maxPrice) && maxPrice > 0) {
+      list = list.filter((p) => p.priceUsd <= maxPrice);
+    }
+
+    // Refresh seller live rating & sales count, sort Top Vendeur first
+    const enriched = list
+      .map((p) => {
+        const w = db.commerceWallets?.[p.sellerId];
+        const rating = computeSellerRating(db, p.sellerId);
+        return {
+          ...p,
+          sellerRating: rating,
+          sellerSalesCount: w?.salesCount || p.sellerSalesCount || 0,
+          isTopSeller: rating >= 4.5 && (w?.salesCount || 0) >= 1,
+        };
+      })
+      .sort((a, b) => (b.sellerRating - a.sellerRating) || (b.sellerSalesCount - a.sellerSalesCount));
+
+    res.json({
+      ok: true,
+      products: enriched,
+      ratesFromUsd: SIMPLE_EXCHANGE_FROM_USD,
+    });
+  });
+
+  app.get('/api/commerce/my-products', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const db = getDb();
+    ensureCommerceCollections(db);
+    const uid = req.authUser!.id;
+    const products = (db.commerceProducts || []).filter((p) => p.sellerId === uid);
+    const sellerRating = computeSellerRating(db, uid);
+    const u = db.users.find((x) => x.id === uid);
+    const isVerified = u ? isUserVerifiedForCommerce(db, u) : false;
+    res.json({
+      ok: true,
+      products,
+      sellerRating,
+      canPublish: isVerified && sellerRating >= 3,
+      verified: isVerified,
+      blockedLowRating: sellerRating < 3,
+      disputeLosses: db.sellerDisputeLosses?.[uid] || 0,
+    });
+  });
+
+  app.post('/api/commerce/products', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const db = getDb();
+    ensureCommerceCollections(db);
+    const u = db.users.find((x) => x.id === req.authUser!.id);
+    if (!u || u.suspended) {
+      res.status(403).json({ error: 'Compte suspendu ou introuvable.' });
+      return;
+    }
+
+    const isVerified = isUserVerifiedForCommerce(db, u);
+    if (!isVerified) {
+      res.status(403).json({ error: 'Vérifie ton compte pour publier.' });
+      return;
+    }
+
+    const avgRating = computeSellerRating(db, u.id);
+    if (avgRating < 3) {
+      res.status(403).json({
+        error: `Ta note moyenne (${avgRating}/5) est inférieure à 3 étoiles. Tu ne peux plus publier tant que tu n’améliores pas ta note.`,
+      });
+      return;
+    }
+
+    const name = sanitizeText(req.body?.name, 120);
+    const description = sanitizeText(req.body?.description, 1500);
+    const category = sanitizeText(req.body?.category, 60) || 'Général';
+    const priceUsd = Number(req.body?.priceUsd);
+    const stock = Math.max(0, Math.floor(Number(req.body?.stock || 0)));
+    const country = sanitizeText(req.body?.country, 60) || u.country || 'RDC';
+    const city = sanitizeText(req.body?.city, 60) || u.commune || u.province || 'Kinshasa';
+    const weightKg = Math.max(0.1, Number(req.body?.weightKg || 1));
+    const deliveryDelay = sanitizeText(req.body?.deliveryDelay, 60) || '5 à 10 jours';
+    const rawPhotos = Array.isArray(req.body?.photos)
+      ? req.body.photos.filter((x: unknown) => typeof x === 'string' && x.trim()).slice(0, 5)
+      : [];
+
+    if (!name || !description || !Number.isFinite(priceUsd) || priceUsd <= 0 || rawPhotos.length === 0) {
+      res.status(400).json({ error: 'Remplis au moins : 1 photo (max 5), nom, description et prix en $.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const product: CommerceProduct = {
+      id: `prod-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      sellerId: u.id,
+      sellerName: u.name,
+      sellerRole: getUserCommerceRole(db, u),
+      sellerVerified: true,
+      sellerRating: avgRating,
+      sellerSalesCount: db.commerceWallets?.[u.id]?.salesCount || 0,
+      name,
+      description,
+      category,
+      priceUsd: Math.round(priceUsd * 100) / 100,
+      stock,
+      country,
+      city,
+      weightKg,
+      deliveryDelay,
+      photos: rawPhotos,
+      status: u.role === 'ADMIN' ? 'ONLINE' : 'PENDING_REVIEW',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    db.commerceProducts!.unshift(product);
+    saveDatabase(db);
+    res.status(201).json({
+      ok: true,
+      product,
+      message:
+        product.status === 'ONLINE'
+          ? 'Produit mis en ligne !'
+          : 'Produit envoyé : En attente de vérification Nayo Pro (photo, conformité, prix réel).',
+    });
+  });
+
+  app.patch('/api/commerce/products/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const db = getDb();
+    ensureCommerceCollections(db);
+    const p = db.commerceProducts!.find((x) => x.id === req.params.id);
+    if (!p) {
+      res.status(404).json({ error: 'Produit introuvable.' });
+      return;
+    }
+    if (p.sellerId !== req.authUser!.id && req.authUser!.role !== 'ADMIN') {
+      res.status(403).json({ error: 'Non autorisé.' });
+      return;
+    }
+    if (typeof req.body?.name === 'string' && req.body.name.trim()) p.name = sanitizeText(req.body.name, 120);
+    if (typeof req.body?.description === 'string') p.description = sanitizeText(req.body.description, 1500);
+    if (Number.isFinite(Number(req.body?.priceUsd)) && Number(req.body.priceUsd) > 0) {
+      p.priceUsd = Math.round(Number(req.body.priceUsd) * 100) / 100;
+    }
+    if (Number.isFinite(Number(req.body?.stock)) && Number(req.body.stock) >= 0) {
+      p.stock = Math.floor(Number(req.body.stock));
+    }
+    if (req.body?.status === 'PAUSED' || (req.body?.status === 'ONLINE' && p.status === 'PAUSED')) {
+      p.status = req.body.status;
+    }
+    p.updatedAt = new Date().toISOString();
+    saveDatabase(db);
+    res.json({ ok: true, product: p });
+  });
+
+  app.delete('/api/commerce/products/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const db = getDb();
+    ensureCommerceCollections(db);
+    const idx = db.commerceProducts!.findIndex((x) => x.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Produit introuvable.' });
+      return;
+    }
+    const p = db.commerceProducts![idx];
+    if (p.sellerId !== req.authUser!.id && req.authUser!.role !== 'ADMIN') {
+      res.status(403).json({ error: 'Non autorisé.' });
+      return;
+    }
+    db.commerceProducts!.splice(idx, 1);
+    saveDatabase(db);
+    res.json({ ok: true });
+  });
+
+  // PROMPT 4 : Commander + Payer Escrow (80% vendeur / 20% Nayo Pro bloqué)
+  app.post('/api/commerce/orders', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const db = getDb();
+    ensureCommerceCollections(db);
+    const buyer = db.users.find((u) => u.id === req.authUser!.id);
+    if (!buyer || buyer.suspended) {
+      res.status(403).json({ error: 'Compte suspendu ou non connecté.' });
+      return;
+    }
+    const product = db.commerceProducts!.find((p) => p.id === req.body?.productId && p.status === 'ONLINE');
+    if (!product) {
+      res.status(404).json({ error: 'Produit indisponible.' });
+      return;
+    }
+    const quantity = Math.max(1, Math.floor(Number(req.body?.quantity || 1)));
+    if (product.stock < quantity) {
+      res.status(400).json({ error: `Stock insuffisant (disponible : ${product.stock}).` });
+      return;
+    }
+    const shippingAddress = sanitizeText(req.body?.shippingAddress, 240);
+    if (!shippingAddress) {
+      res.status(400).json({ error: 'Indique ton adresse de livraison.' });
+      return;
+    }
+
+    const totalUsd = Math.round(product.priceUsd * quantity * 100) / 100;
+    const commissionUsd = Math.round(totalUsd * 0.2 * 100) / 100;
+    const sellerNetUsd = Math.round((totalUsd - commissionUsd) * 100) / 100;
+    const nowIso = new Date().toISOString();
+    const orderNumber = `NP-${new Date().getFullYear()}-${String((db.commerceOrders?.length || 0) + 1001)}`;
+
+    product.stock -= quantity;
+    const order: CommerceOrder = {
+      id: `ord-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      orderNumber,
+      productId: product.id,
+      productName: product.name,
+      productPhoto: product.photos[0],
+      sellerId: product.sellerId,
+      sellerName: product.sellerName,
+      sellerCountry: product.country,
+      buyerId: buyer.id,
+      buyerName: buyer.name,
+      buyerEmail: buyer.email,
+      quantity,
+      unitPriceUsd: product.priceUsd,
+      totalUsd,
+      commissionUsd,
+      sellerNetUsd,
+      shippingAddress,
+      status: 'PAYE',
+      escrowStatus: 'LOCKED',
+      sellerNotifiedAt: nowIso,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    db.commerceOrders!.unshift(order);
+    addAdminLog(
+      `COMMANDE ESCROW ${orderNumber} (${totalUsd}$)`,
+      `Commission Nayo Pro 20% = ${commissionUsd}$ · Vendeur 80% = ${sellerNetUsd}$ (bloqué)`,
+      buyer.name,
+      getClientIp(req)
+    );
+    saveDatabase(db);
+
+    // PROMPT 4 : Alerte Email réelle au vendeur ("Nouvelle commande, envoie dans 48h")
+    const sellerUser = db.users.find((u) => u.id === product.sellerId);
+    if (sellerUser?.email && sendEmail) {
+      void sendEmail(
+        sellerUser.email,
+        `Nouvelle commande ${orderNumber} — envoie dans 48h | NAYO.PRO`,
+        `<div style="font-family:sans-serif;max-width:520px;margin:auto;padding:24px;border:1px solid #e2e8f0;border-radius:16px">
+          <h2 style="color:#0A8CA6;margin:0 0 12px">Paiement reçu, en attente d'envoi</h2>
+          <p>Commande <strong>${orderNumber}</strong> pour <strong>${product.name}</strong> (×${quantity}).</p>
+          <p>Total bloqué chez Nayo Pro : <strong>${totalUsd} $</strong> (ta part 80% = <strong>${sellerNetUsd} $</strong> · commission Nayo Pro 20% = <strong>${commissionUsd} $</strong>).</p>
+          <p>Adresse client : ${shippingAddress}</p>
+          <p style="color:#b91c1c;font-weight:bold">Envoie le colis dans les 48h et renseigne le numéro de suivi sur Nayo Pro.</p>
+        </div>`
+      );
+    }
+
+    res.status(201).json({
+      ok: true,
+      order,
+      message: `Paiement sécurisé confirmé ! ${totalUsd}$ est bloqué chez Nayo Pro. Le vendeur a reçu l'alerte : "Nouvelle commande, envoie dans 48h".`,
+    });
+  });
+
+  app.get('/api/commerce/orders/mine', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const db = getDb();
+    ensureCommerceCollections(db);
+    autoReleaseOverdueEscrow(db);
+    const uid = req.authUser!.id;
+    const now = Date.now();
+    const enrich = (o: CommerceOrder) => ({
+      ...o,
+      overdue48h:
+        (o.status === 'PAYE' || o.status === 'EN_PREPARATION') &&
+        now - Date.parse(o.createdAt) > 48 * 60 * 60 * 1000,
+    });
+    const purchases = db.commerceOrders!.filter((o) => o.buyerId === uid).map(enrich);
+    const sales = db.commerceOrders!.filter((o) => o.sellerId === uid).map(enrich);
+    const wallet = getOrCreateWallet(db, uid);
+    const disputes = db.commerceDisputes!.filter((d) => d.buyerId === uid || d.sellerId === uid);
+    res.json({ ok: true, purchases, sales, wallet, disputes });
+  });
+
+  // PROMPT 5 : Envoyer + Suivi
+  app.post('/api/commerce/orders/:id/ship', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const db = getDb();
+    ensureCommerceCollections(db);
+    const o = db.commerceOrders!.find((x) => x.id === req.params.id);
+    if (!o) {
+      res.status(404).json({ error: 'Commande introuvable.' });
+      return;
+    }
+    if (o.sellerId !== req.authUser!.id && req.authUser!.role !== 'ADMIN') {
+      res.status(403).json({ error: 'Seul le vendeur peut marquer comme envoyé.' });
+      return;
+    }
+    o.carrier = sanitizeText(req.body?.carrier, 60) || 'DHL';
+    o.trackingNumber = sanitizeText(req.body?.trackingNumber, 80) || `TRK-${Date.now()}`;
+    o.shippedAt = sanitizeText(req.body?.shippedAt, 40) || new Date().toISOString();
+    o.status = 'ENVOYE';
+    o.updatedAt = new Date().toISOString();
+    saveDatabase(db);
+    res.json({ ok: true, order: o });
+  });
+
+  app.post('/api/commerce/orders/:id/status', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const db = getDb();
+    ensureCommerceCollections(db);
+    const o = db.commerceOrders!.find((x) => x.id === req.params.id);
+    if (!o) {
+      res.status(404).json({ error: 'Commande introuvable.' });
+      return;
+    }
+    if (o.sellerId !== req.authUser!.id && req.authUser!.role !== 'ADMIN') {
+      res.status(403).json({ error: 'Non autorisé.' });
+      return;
+    }
+    const allowed: CommerceOrderStatus[] = ['EN_PREPARATION', 'ENVOYE', 'EN_TRANSIT', 'ARRIVE_KINSHASA', 'LIVRE'];
+    const next = req.body?.status as CommerceOrderStatus;
+    if (!allowed.includes(next)) {
+      res.status(400).json({ error: 'Statut invalide.' });
+      return;
+    }
+    o.status = next;
+    o.updatedAt = new Date().toISOString();
+    if (next === 'LIVRE') {
+      o.deliveredAt = o.updatedAt;
+      o.autoReleaseAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    }
+    saveDatabase(db);
+    res.json({ ok: true, order: o });
+  });
+
+  // PROMPT 6 : Recevoir + Libération 80% vendeur / 20% Nayo Pro
+  app.post('/api/commerce/orders/:id/confirm-receipt', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const db = getDb();
+    ensureCommerceCollections(db);
+    const o = db.commerceOrders!.find((x) => x.id === req.params.id);
+    if (!o) {
+      res.status(404).json({ error: 'Commande introuvable.' });
+      return;
+    }
+    if (o.buyerId !== req.authUser!.id && req.authUser!.role !== 'ADMIN') {
+      res.status(403).json({ error: 'Seul le client peut confirmer la réception.' });
+      return;
+    }
+    if (o.escrowStatus !== 'LOCKED') {
+      res.status(400).json({ error: 'Les fonds ont déjà été traités.' });
+      return;
+    }
+    o.status = 'RECU';
+    o.escrowStatus = 'RELEASED';
+    o.releasedAt = new Date().toISOString();
+    o.updatedAt = o.releasedAt;
+
+    const w = getOrCreateWallet(db, o.sellerId);
+    w.balanceUsd = Math.round((w.balanceUsd + o.sellerNetUsd) * 100) / 100;
+    w.totalEarnedUsd = Math.round((w.totalEarnedUsd + o.sellerNetUsd) * 100) / 100;
+    w.salesCount += 1;
+    db.nayoCommissionTotalUsd = Math.round(((db.nayoCommissionTotalUsd || 0) + o.commissionUsd) * 100) / 100;
+    saveDatabase(db);
+
+    res.json({
+      ok: true,
+      order: o,
+      message: `Merci ! Réception confirmée : ${o.sellerNetUsd}$ (80%) libéré au vendeur et ${o.commissionUsd}$ (20%) pour Nayo Pro.`,
+    });
+  });
+
+  // PROMPT 7 : Problème + Remboursement + Assurance
+  app.post('/api/commerce/orders/:id/dispute', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const db = getDb();
+    ensureCommerceCollections(db);
+    const o = db.commerceOrders!.find((x) => x.id === req.params.id);
+    if (!o || o.buyerId !== req.authUser!.id) {
+      res.status(404).json({ error: 'Commande introuvable.' });
+      return;
+    }
+    if (o.escrowStatus !== 'LOCKED') {
+      res.status(400).json({ error: 'Impossible d’ouvrir un litige sur une commande déjà clôturée.' });
+      return;
+    }
+    const reason = req.body?.reason as CommerceDispute['reason'];
+    const validReasons: CommerceDispute['reason'][] = [
+      'COLIS_NON_RECU',
+      'FAUX_PRODUIT',
+      'PRODUIT_CASSE',
+      'PRODUIT_DIFFERENT',
+    ];
+    if (!validReasons.includes(reason)) {
+      res.status(400).json({ error: 'Choisis un motif de problème valide.' });
+      return;
+    }
+    const explanation = sanitizeText(req.body?.explanation, 1000);
+    if (!explanation) {
+      res.status(400).json({ error: 'Explique brièvement le problème.' });
+      return;
+    }
+    const dispute: CommerceDispute = {
+      id: `dsp-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      orderId: o.id,
+      orderNumber: o.orderNumber,
+      productId: o.productId,
+      buyerId: o.buyerId,
+      buyerName: o.buyerName,
+      sellerId: o.sellerId,
+      sellerName: o.sellerName,
+      reason,
+      explanation,
+      photoDataUrl: typeof req.body?.photoDataUrl === 'string' ? req.body.photoDataUrl.slice(0, 600_000) : undefined,
+      status: 'OPEN',
+      createdAt: new Date().toISOString(),
+    };
+    o.status = 'PROBLEME';
+    o.updatedAt = dispute.createdAt;
+    db.commerceDisputes!.unshift(dispute);
+    saveDatabase(db);
+    res.status(201).json({
+      ok: true,
+      dispute,
+      message: "Litige ouvert ! L'argent reste bloqué chez Nayo Pro. Notre équipe enquête en 72h.",
+    });
+  });
+
+  // PROMPT 8 : Notation 1 à 5 étoiles
+  app.post('/api/commerce/orders/:id/review', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const db = getDb();
+    ensureCommerceCollections(db);
+    const o = db.commerceOrders!.find((x) => x.id === req.params.id);
+    if (!o || o.buyerId !== req.authUser!.id) {
+      res.status(404).json({ error: 'Commande introuvable.' });
+      return;
+    }
+    if (o.status !== 'RECU') {
+      res.status(400).json({ error: "Confirme d'abord « J'ai reçu » avant de noter le vendeur." });
+      return;
+    }
+    if (o.reviewed) {
+      res.status(400).json({ error: 'Tu as déjà noté cette commande.' });
+      return;
+    }
+    const rating = Math.max(1, Math.min(5, Math.round(Number(req.body?.rating || 5))));
+    const comment = sanitizeText(req.body?.comment, 400);
+    const rev: CommerceReview = {
+      id: `rev-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      orderId: o.id,
+      productId: o.productId,
+      sellerId: o.sellerId,
+      buyerId: o.buyerId,
+      buyerName: o.buyerName,
+      rating,
+      comment,
+      createdAt: new Date().toISOString(),
+    };
+    o.reviewed = true;
+    db.commerceReviews!.unshift(rev);
+    saveDatabase(db);
+    res.status(201).json({ ok: true, review: rev, newSellerRating: computeSellerRating(db, o.sellerId) });
+  });
+
+  app.post('/api/commerce/wallet/withdraw', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const db = getDb();
+    ensureCommerceCollections(db);
+    const w = getOrCreateWallet(db, req.authUser!.id);
+    const amount = Number(req.body?.amountUsd || 0);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > w.balanceUsd) {
+      res.status(400).json({ error: 'Montant de retrait invalide.' });
+      return;
+    }
+    w.balanceUsd = Math.round((w.balanceUsd - amount) * 100) / 100;
+    w.pendingWithdrawUsd = Math.round((w.pendingWithdrawUsd + amount) * 100) / 100;
+    saveDatabase(db);
+    res.json({ ok: true, wallet: w, message: `Demande de retrait de ${amount}$ envoyée à Nayo Pro.` });
+  });
+
+  // Admin Commerce Moderation
+  app.get('/api/admin/commerce/overview', requireAuth, requireRole('ADMIN'), (_req, res: Response) => {
+    const db = getDb();
+    ensureCommerceCollections(db);
+    res.json({
+      ok: true,
+      products: db.commerceProducts || [],
+      orders: db.commerceOrders || [],
+      disputes: db.commerceDisputes || [],
+      kycList: getCommerceKycList(db).map((k) => ({
+        userId: k.userId,
+        userName: k.userName,
+        userEmail: k.userEmail,
+        roleCategory: k.roleCategory,
+        country: k.country,
+        city: k.city,
+        address: k.address,
+        status: k.status,
+        submittedAt: k.submittedAt,
+        reviewedAt: k.reviewedAt,
+        adminNote: k.adminNote,
+        hasPhotos: Boolean(k.idRectoDataUrl && k.selfieWithIdDataUrl),
+      })),
+      nayoCommissionTotalUsd: db.nayoCommissionTotalUsd || 0,
+    });
+  });
+
+  app.post('/api/admin/commerce/kyc/:userId/decision', requireAuth, requireRole('ADMIN'), (req, res: Response) => {
+    const db = getDb();
+    const list = getCommerceKycList(db);
+    const rec = list.find((k) => k.userId === req.params.userId);
+    if (!rec) {
+      res.status(404).json({ error: 'Dossier KYC introuvable.' });
+      return;
+    }
+    const decision = req.body?.decision === 'VALIDE' ? 'VALIDE' : 'REFUSE';
+    rec.status = decision;
+    rec.adminNote = sanitizeText(req.body?.adminNote, 240);
+    rec.reviewedAt = new Date().toISOString();
+    const u = db.users.find((x) => x.id === rec.userId);
+    if (u && decision === 'VALIDE') {
+      u.whatsappVerified = true;
+    }
+    saveDatabase(db);
+    res.json({ ok: true, kyc: rec });
+  });
+
+  app.patch('/api/admin/commerce/products/:id/status', requireAuth, requireRole('ADMIN'), (req, res: Response) => {
+    const db = getDb();
+    ensureCommerceCollections(db);
+    const p = db.commerceProducts!.find((x) => x.id === req.params.id);
+    if (!p) {
+      res.status(404).json({ error: 'Produit introuvable.' });
+      return;
+    }
+    const next = req.body?.status;
+    if (next === 'ONLINE' || next === 'PAUSED' || next === 'REJECTED') {
+      p.status = next;
+      p.updatedAt = new Date().toISOString();
+      saveDatabase(db);
+    }
+    res.json({ ok: true, product: p });
+  });
+
+  app.post('/api/admin/commerce/disputes/:id/resolve', requireAuth, requireRole('ADMIN'), (req, res: Response) => {
+    const db = getDb();
+    ensureCommerceCollections(db);
+    const d = db.commerceDisputes!.find((x) => x.id === req.params.id);
+    if (!d || d.status !== 'OPEN') {
+      res.status(404).json({ error: 'Litige introuvable ou déjà résolu.' });
+      return;
+    }
+    const o = db.commerceOrders!.find((x) => x.id === d.orderId);
+    const decision = req.body?.decision === 'REFUND_BUYER' ? 'REFUND_BUYER' : 'RELEASE_SELLER';
+    d.adminNote = sanitizeText(req.body?.adminNote, 300);
+    d.resolvedAt = new Date().toISOString();
+
+    if (decision === 'REFUND_BUYER') {
+      d.status = 'REFUNDED_BUYER';
+      if (o) {
+        o.status = 'REMBOURSE';
+        o.escrowStatus = 'REFUNDED';
+        o.updatedAt = d.resolvedAt;
+      }
+      const losses = (db.sellerDisputeLosses![d.sellerId] || 0) + 1;
+      db.sellerDisputeLosses![d.sellerId] = losses;
+      if (losses >= 3) {
+        const seller = db.users.find((u) => u.id === d.sellerId);
+        if (seller && seller.role !== 'ADMIN') {
+          seller.suspended = true;
+          seller.suspendu = true;
+        }
+      }
+    } else {
+      d.status = 'RELEASED_SELLER';
+      if (o && o.escrowStatus === 'LOCKED') {
+        o.status = 'RECU';
+        o.escrowStatus = 'RELEASED';
+        o.releasedAt = d.resolvedAt;
+        o.updatedAt = d.resolvedAt;
+        const w = getOrCreateWallet(db, o.sellerId);
+        w.balanceUsd = Math.round((w.balanceUsd + o.sellerNetUsd) * 100) / 100;
+        w.totalEarnedUsd = Math.round((w.totalEarnedUsd + o.sellerNetUsd) * 100) / 100;
+        w.salesCount += 1;
+        db.nayoCommissionTotalUsd = Math.round(((db.nayoCommissionTotalUsd || 0) + o.commissionUsd) * 100) / 100;
+      }
+    }
+    saveDatabase(db);
+    res.json({ ok: true, dispute: d });
+  });
+}
