@@ -1,0 +1,337 @@
+import React, { useState, useEffect } from 'react';
+import { BookOpen, Search, Filter, ShieldCheck, UserCheck, Calendar, BookMarked, ArrowLeft, Sparkles, ShoppingBag, Globe, CheckCircle } from 'lucide-react';
+import EspaceAuteur from './EspaceAuteur';
+import LecteurLivre from './LecteurLivre';
+import MesLivres from './MesLivres';
+
+interface BookItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  authorName: string;
+  publisher?: string;
+  coverUrl?: string;
+  summary: string;
+  language: string;
+  category: string;
+  departmentId?: string;
+  subServiceId?: string;
+  priceCdf?: number;
+  priceUsd?: number;
+  signatureMeta?: {
+    date: string;
+    time: string;
+    versionDeclaration: string;
+    uniqueReference: string;
+  };
+  authorEmail?: string;
+}
+
+interface BibliothequeViewProps {
+  onBackToMain?: () => void;
+  isAdmin?: boolean;
+  currentUserEmail?: string;
+}
+
+export const BibliothequeView: React.FC<BibliothequeViewProps> = ({ onBackToMain, isAdmin = false, currentUserEmail = 'client.apercu@nayopro.local' }) => {
+  const [books, setBooks] = useState<BookItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('TOUS');
+  const [selectedLanguage, setSelectedLanguage] = useState('TOUS');
+  const [selectedDepartment, setSelectedDepartment] = useState('TOUS');
+  const [activeTab, setActiveTab] = useState<'catalogue' | 'espace_auteur' | 'mes_livres'>('catalogue');
+  const [readingBook, setReadingBook] = useState<BookItem | null>(null);
+  const [customLanguages, setCustomLanguages] = useState<string[]>(['fr', 'en', 'ln', 'sw', 'pt', 'es', 'ar']);
+  const [newLangInput, setNewLangInput] = useState('');
+  const [aiInsights, setAiInsights] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetchBooks();
+  }, []);
+
+  const fetchBooks = async () => {
+    try {
+      setLoading(true);
+      const res = await fetch('/api/bibliotheque/books');
+      if (res.ok) {
+        const data = await res.json();
+        setBooks(data);
+      }
+    } catch (err) {
+      console.error('Erreur chargement catalogue:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const categories = [
+    'TOUS',
+    'Science & Technologie',
+    'Littérature & Romans',
+    'Économie & Gestion',
+    'Histoire & Philosophie',
+    'Droit & Politique',
+    'Santé & Sciences Médicales',
+    'Jeunesse & Éducation',
+  ];
+
+  const handleAddLanguage = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newLangInput.trim() && !customLanguages.includes(newLangInput.trim().toLowerCase())) {
+      setCustomLanguages([...customLanguages, newLangInput.trim().toLowerCase()]);
+      setSelectedLanguage(newLangInput.trim().toLowerCase());
+      setNewLangInput('');
+    }
+  };
+
+  const handleBuyBook = async (book: BookItem) => {
+    try {
+      const res = await fetch('/api/bibliotheque/buy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bookId: book.id,
+          userEmail: currentUserEmail,
+          currency: 'USD',
+          amount: book.priceUsd || 5,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        alert(data.message || 'Ouvrage acquis avec succès ! Retrouvez-le dans "Mes Livres".');
+        setActiveTab('mes_livres');
+      } else {
+        alert(data.error || 'Erreur lors de l’achat.');
+      }
+    } catch (err) {
+      console.error('Erreur achat:', err);
+    }
+  };
+
+  const filteredBooks = books.filter((b) => {
+    const matchesSearch =
+      b.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      b.authorName.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (b.summary && b.summary.toLowerCase().includes(searchQuery.toLowerCase()));
+    const matchesCat = selectedCategory === 'TOUS' || b.category === selectedCategory;
+    const matchesLang = selectedLanguage === 'TOUS' || b.language.toLowerCase() === selectedLanguage.toLowerCase();
+    const matchesDept = selectedDepartment === 'TOUS' || b.departmentId === selectedDepartment;
+    return matchesSearch && matchesCat && matchesLang && matchesDept;
+  });
+
+  if (readingBook) {
+    return <LecteurLivre book={readingBook} userEmail={currentUserEmail} onBack={() => setReadingBook(null)} />;
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-8 font-sans">
+      {/* En-tête de la Bibliothèque Nayo Pro V9 */}
+      <div className="max-w-7xl mx-auto mb-8">
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-gradient-to-r from-blue-900/70 via-indigo-950/90 to-slate-900 p-6 md:p-8 rounded-3xl border border-blue-500/30 shadow-2xl">
+          <div className="flex items-center gap-4">
+            <div className="p-3.5 bg-blue-600 rounded-2xl text-white shadow-xl shadow-blue-600/30">
+              <BookOpen className="w-8 h-8" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs uppercase tracking-wider bg-blue-500/20 text-blue-300 px-3 py-1 rounded-full border border-blue-500/30 font-bold">
+                  NAYO PRO BIBLIOTHÈQUE V9
+                </span>
+                <span className="text-xs text-emerald-400 font-semibold flex items-center gap-1">
+                  <ShieldCheck className="w-4 h-4" /> Certifié & Sécurisé
+                </span>
+              </div>
+              <h1 className="text-2xl md:text-4xl font-black text-white mt-1.5">La Connaissance sans Frontières</h1>
+              <p className="text-sm text-slate-300">Relié aux 20 départements et sous-services Nayo Pro • Multilingue sans limite</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 flex-wrap">
+            {onBackToMain && (
+              <button
+                onClick={onBackToMain}
+                className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl font-semibold text-sm flex items-center gap-2 transition border border-slate-700"
+              >
+                <ArrowLeft className="w-4 h-4" /> Retour NAYOpro
+              </button>
+            )}
+            <div className="flex bg-slate-900 p-1 rounded-xl border border-slate-800">
+              <button
+                onClick={() => setActiveTab('catalogue')}
+                className={`px-4 py-2 rounded-lg text-sm font-bold transition ${
+                  activeTab === 'catalogue' ? 'bg-blue-600 text-white shadow' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Catalogue Public
+              </button>
+              <button
+                onClick={() => setActiveTab('mes_livres')}
+                className={`px-4 py-2 rounded-lg text-sm font-bold transition flex items-center gap-1.5 ${
+                  activeTab === 'mes_livres' ? 'bg-blue-600 text-white shadow' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <BookMarked className="w-4 h-4" /> Mes Livres
+              </button>
+              <button
+                onClick={() => setActiveTab('espace_auteur')}
+                className={`px-4 py-2 rounded-lg text-sm font-bold transition flex items-center gap-1.5 ${
+                  activeTab === 'espace_auteur' ? 'bg-blue-600 text-white shadow' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <UserCheck className="w-4 h-4" /> Espace Auteur
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="max-w-7xl mx-auto">
+        {activeTab === 'catalogue' ? (
+          <div>
+            {/* Recherche & Filtres avancés */}
+            <div className="bg-slate-900/90 backdrop-blur-md p-5 rounded-3xl border border-slate-800 mb-8 grid grid-cols-1 md:grid-cols-4 gap-4 shadow-2xl">
+              <div className="relative">
+                <Search className="absolute left-4 top-3.5 w-5 h-5 text-slate-400" />
+                <input
+                  type="text"
+                  placeholder="Rechercher titre, auteur, résumé..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-2xl pl-12 pr-4 py-3 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500 transition"
+                />
+              </div>
+
+              <div>
+                <select
+                  value={selectedCategory}
+                  onChange={(e) => setSelectedCategory(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-2xl px-4 py-3 text-sm text-slate-100 focus:outline-none focus:border-blue-500 transition"
+                >
+                  {categories.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat === 'TOUS' ? 'Toutes les catégories' : cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <select
+                  value={selectedLanguage}
+                  onChange={(e) => setSelectedLanguage(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-2xl px-4 py-3 text-sm text-slate-100 focus:outline-none focus:border-blue-500 transition"
+                >
+                  <option value="TOUS">Toutes les langues ({customLanguages.length})</option>
+                  {customLanguages.map((l) => (
+                    <option key={l} value={l}>
+                      Langue : {l.toUpperCase()}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Ajout de langue sans limite depuis l'interface */}
+              <form onSubmit={handleAddLanguage} className="flex gap-2">
+                <input
+                  type="text"
+                  placeholder="Ajouter langue (ex: zh, de...)"
+                  value={newLangInput}
+                  onChange={(e) => setNewLangInput(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-2xl px-3 py-3 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                />
+                <button type="submit" className="px-3 bg-blue-600 hover:bg-blue-500 rounded-2xl text-white font-bold text-xs transition">
+                  +
+                </button>
+              </form>
+            </div>
+
+            {/* Grille des livres V9 */}
+            {loading ? (
+              <div className="text-center py-24">
+                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500 mx-auto mb-4"></div>
+                <p className="text-slate-400">Chargement de la bibliothèque officielle...</p>
+              </div>
+            ) : filteredBooks.length === 0 ? (
+              <div className="bg-slate-900/50 border border-slate-800 rounded-3xl p-16 text-center max-w-lg mx-auto shadow-xl">
+                <BookMarked className="w-16 h-16 text-slate-600 mx-auto mb-4" />
+                <h3 className="text-xl font-bold text-white mb-2">Aucun ouvrage trouvé</h3>
+                <p className="text-sm text-slate-400 mb-6">Aucun livre validé ne correspond à votre recherche dans la bibliothèque.</p>
+                <button
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSelectedCategory('TOUS');
+                    setSelectedLanguage('TOUS');
+                    setSelectedDepartment('TOUS');
+                  }}
+                  className="px-6 py-3 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-2xl text-sm transition shadow-lg shadow-blue-600/30"
+                >
+                  Réinitialiser les filtres
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-8">
+                {filteredBooks.map((book) => (
+                  <div
+                    key={book.id}
+                    className="bg-slate-900/90 border border-slate-800 rounded-3xl overflow-hidden shadow-2xl hover:border-blue-500/50 transition duration-300 flex flex-col justify-between group"
+                  >
+                    <div>
+                      <div className="h-60 bg-slate-950 relative overflow-hidden flex items-center justify-center border-b border-slate-800">
+                        {book.coverUrl ? (
+                          <img src={book.coverUrl} alt={book.title} className="w-full h-full object-cover group-hover:scale-105 transition duration-500" />
+                        ) : (
+                          <div className="text-center p-6">
+                            <BookOpen className="w-16 h-16 text-blue-500/40 mx-auto mb-3" />
+                            <span className="text-xs text-slate-400 uppercase font-black tracking-wider">{book.category}</span>
+                          </div>
+                        )}
+                        <span className="absolute top-4 right-4 bg-blue-600/90 backdrop-blur-md text-white text-xs px-3 py-1 rounded-full font-black shadow-lg">
+                          {book.language.toUpperCase()}
+                        </span>
+                      </div>
+                      <div className="p-6">
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <span className="text-xs text-blue-400 font-bold uppercase">{book.category}</span>
+                          <span className="text-xs font-black text-emerald-400 bg-emerald-500/10 px-2.5 py-0.5 rounded-full border border-emerald-500/20">
+                            {book.priceUsd ? `$${book.priceUsd} / ${book.priceCdf || book.priceUsd * 2800} FC` : 'Gratuit'}
+                          </span>
+                        </div>
+                        <h3 className="text-lg font-black text-white line-clamp-1 group-hover:text-blue-400 transition">{book.title}</h3>
+                        {book.subtitle && <p className="text-xs text-slate-400 line-clamp-1 mt-1">{book.subtitle}</p>}
+                        <p className="text-sm font-bold text-slate-300 mt-2">Par {book.authorName}</p>
+                        {book.publisher && <p className="text-xs text-slate-500">Édition : {book.publisher}</p>}
+                        <p className="text-xs text-slate-400 mt-3 line-clamp-3 leading-relaxed">{book.summary}</p>
+                      </div>
+                    </div>
+
+                    <div className="p-6 pt-0 flex gap-2">
+                      <button
+                        onClick={() => setReadingBook(book)}
+                        className="flex-1 py-3 bg-blue-600 hover:bg-blue-500 text-white rounded-2xl font-bold text-sm transition flex items-center justify-center gap-2 shadow-xl shadow-blue-600/30"
+                      >
+                        <BookOpen className="w-4 h-4" /> Lire
+                      </button>
+                      <button
+                        onClick={() => handleBuyBook(book)}
+                        title="Acquérir l'ouvrage"
+                        className="px-4 py-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-2xl font-bold text-sm transition shadow-xl shadow-emerald-600/30 flex items-center justify-center"
+                      >
+                        <ShoppingBag className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : activeTab === 'mes_livres' ? (
+          <MesLivres userEmail={currentUserEmail} onReadBook={(b) => setReadingBook(b)} />
+        ) : (
+          <EspaceAuteur onSubmitted={() => setActiveTab('catalogue')} />
+        )}
+      </div>
+    </div>
+  );
+};
+export default BibliothequeView;

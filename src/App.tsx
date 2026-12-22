@@ -2,6 +2,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ShieldAlert, X } from 'lucide-react';
 import { AdminDashboard } from './components/AdminDashboard.tsx';
+import { BibliothequeView } from './components/BibliothequeView.tsx';
+import { AdminBibliothequePanel } from './components/AdminBibliothequePanel.tsx';
 import { type AdminEmbeddedSitePage } from './components/FounderAdminPanel.tsx';
 import { AdminLoginPage } from './components/AdminLoginPage.tsx';
 import { AuthBottomDrawer } from './components/AuthBottomDrawer.tsx';
@@ -2844,6 +2846,13 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
             )}
 
             {activeTab === 'contact' && <ContactView />}
+
+            {activeTab === 'bibliotheque' && (
+              <BibliothequeView
+                onBackToMain={() => navigateTo('home')}
+                isAdmin={Boolean((currentUser?.role === 'ADMIN' && Boolean(getAuthToken())) || savedAdminSession)}
+              />
+            )}
         </>
       </main>
 

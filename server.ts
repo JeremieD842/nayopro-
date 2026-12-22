@@ -7,6 +7,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { registerNayoProCoreRoutes } from './server/nayoproCoreRoutes.ts';
 import { registerAdminOpsRoutes } from './server/routes-admin-ops.ts';
 import { registerAdminRoutes } from './server/routes-admin.ts';
+import { registerBibliothequeRoutes } from './server/routes-bibliotheque.ts';
 import { registerChatRoutes } from './server/routes-chat.ts';
 import { registerCielOuvertRoutes } from './server/routes-ciel-ouvert.ts';
 import { registerCommerceRoutes } from './server/routes-commerce.ts';
@@ -174,6 +175,7 @@ export async function createApp(
   registerAdminOpsRoutes(app);
   registerEmployeeRoutes(app);
   registerCielOuvertRoutes(app, httpServer);
+  registerBibliothequeRoutes(app);
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'Route API introuvable.' });

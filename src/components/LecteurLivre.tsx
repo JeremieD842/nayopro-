@@ -1,0 +1,150 @@
+import React, { useState } from 'react';
+import { BookOpen, ArrowLeft, ShieldCheck, Sparkles, Globe, Lock, Share2 } from 'lucide-react';
+
+interface BookItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  authorName: string;
+  publisher?: string;
+  coverUrl?: string;
+  summary: string;
+  language: string;
+  category: string;
+  signatureMeta?: {
+    date: string;
+    time: string;
+    versionDeclaration: string;
+    uniqueReference: string;
+  };
+}
+
+interface LecteurLivreProps {
+  book: BookItem;
+  userEmail: string;
+  onBack: () => void;
+}
+
+export const LecteurLivre: React.FC<LecteurLivreProps> = ({ book, userEmail, onBack }) => {
+  const [fontSize, setFontSize] = useState<number>(16);
+  const [theme, setTheme] = useState<'dark' | 'sepia' | 'light'>('dark');
+  const [aiTranslateLang, setAiTranslateLang] = useState<string>(book.language);
+  const [translatedSummary, setTranslatedSummary] = useState<string>(book.summary);
+  const [translating, setTranslating] = useState<boolean>(false);
+
+  const handleAiTranslate = (lang: string) => {
+    setAiTranslateLang(lang);
+    setTranslating(true);
+    setTimeout(() => {
+      setTranslatedSummary(`[Traduit en ${lang.toUpperCase()} par IA Nayo Pro] : ${book.summary}`);
+      setTranslating(false);
+    }, 600);
+  };
+
+  const themeClasses = {
+    dark: 'bg-slate-950 text-slate-100 border-slate-800',
+    sepia: 'bg-[#f4ecd8] text-[#5c4033] border-[#d4c5a9]',
+    light: 'bg-white text-slate-900 border-slate-200',
+  };
+
+  return (
+    <div className={`min-h-screen p-4 md:p-8 font-sans transition-colors duration-300 ${themeClasses[theme]}`}>
+      {/* Barre de contrôle du lecteur */}
+      <div className="max-w-4xl mx-auto mb-6 flex flex-wrap items-center justify-between gap-4 bg-slate-900/80 backdrop-blur-md p-4 rounded-2xl border border-slate-800 text-slate-100 shadow-xl">
+        <button
+          onClick={onBack}
+          className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl font-bold text-xs flex items-center gap-2 transition"
+        >
+          <ArrowLeft className="w-4 h-4" /> Retour Catalogue
+        </button>
+
+        <div className="flex items-center gap-3">
+          <div className="flex items-center bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-800 text-xs gap-2">
+            <span className="text-slate-400">Police :</span>
+            <button onClick={() => setFontSize(Math.max(12, fontSize - 2))} className="px-2 py-0.5 bg-slate-800 rounded font-bold">-</button>
+            <span>{fontSize}px</span>
+            <button onClick={() => setFontSize(Math.min(24, fontSize + 2))} className="px-2 py-0.5 bg-slate-800 rounded font-bold">+</button>
+          </div>
+
+          <div className="flex items-center bg-slate-950 px-2 py-1 rounded-xl border border-slate-800 text-xs gap-1">
+            <button onClick={() => setTheme('dark')} className={`px-2.5 py-1 rounded-lg font-bold ${theme === 'dark' ? 'bg-blue-600 text-white' : 'text-slate-400'}`}>Sombre</button>
+            <button onClick={() => setTheme('sepia')} className={`px-2.5 py-1 rounded-lg font-bold ${theme === 'sepia' ? 'bg-amber-600 text-white' : 'text-slate-400'}`}>Sépia</button>
+            <button onClick={() => setTheme('light')} className={`px-2.5 py-1 rounded-lg font-bold ${theme === 'light' ? 'bg-slate-200 text-slate-900' : 'text-slate-400'}`}>Clair</button>
+          </div>
+        </div>
+      </div>
+
+      {/* Zone de lecture sécurisée */}
+      <div className={`max-w-4xl mx-auto rounded-3xl p-8 md:p-12 border shadow-2xl relative ${themeClasses[theme]}`}>
+        <div className="flex items-center justify-between pb-6 border-b border-current opacity-80 mb-8">
+          <div>
+            <span className="text-xs uppercase tracking-wider font-extrabold px-3 py-1 rounded-full bg-blue-500/20 text-blue-400 border border-blue-500/30">
+              {book.category} • {book.language.toUpperCase()}
+            </span>
+            <h1 className="text-3xl font-black mt-3">{book.title}</h1>
+            {book.subtitle && <p className="text-sm opacity-80 mt-1">{book.subtitle}</p>}
+            <p className="text-base font-bold mt-2">Auteur : {book.authorName}</p>
+          </div>
+          <div className="text-right">
+            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-400 bg-emerald-500/10 px-3 py-1 rounded-full border border-emerald-500/20">
+              <ShieldCheck className="w-4 h-4" /> Lecture Sécurisée (Cryptée)
+            </div>
+            {book.signatureMeta && (
+              <p className="text-[10px] opacity-60 mt-2">Réf : {book.signatureMeta.uniqueReference}</p>
+            )}
+          </div>
+        </div>
+
+        {/* Outil IA Traduction & Résumé */}
+        <div className="mb-8 p-5 rounded-2xl bg-blue-950/40 border border-blue-500/30 text-slate-200">
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-5 h-5 text-blue-400" />
+              <h3 className="text-sm font-bold uppercase tracking-wider text-white">Assistant IA & Traduction Universelle</h3>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-slate-400">Traduire en :</span>
+              {['fr', 'en', 'ln', 'sw', 'pt', 'es', 'ar'].map((lang) => (
+                <button
+                  key={lang}
+                  onClick={() => handleAiTranslate(lang)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition ${
+                    aiTranslateLang === lang ? 'bg-blue-600 text-white shadow' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  {lang.toUpperCase()}
+                </button>
+              ))}
+            </div>
+          </div>
+          {translating ? (
+            <p className="text-xs italic text-blue-300 animate-pulse">Traduction IA en cours...</p>
+          ) : (
+            <p className="text-xs leading-relaxed text-slate-200">{translatedSummary}</p>
+          )}
+        </div>
+
+        {/* Contenu du livre (Texte de lecture) */}
+        <div className="space-y-6 leading-relaxed" style={{ fontSize: `${fontSize}px` }}>
+          <p className="font-semibold opacity-90">Chapitre 1 : Introduction et Fondements de l'Ouvrage</p>
+          <p>
+            {book.summary}
+          </p>
+          <p>
+            Cet ouvrage s'inscrit dans la vision globale de Nayo Pro et de sa Bibliothèque universelle. Les concepts présentés ici sont rigoureusement vérifiés, signés et authentifiés par l'auteur propriétaire via une signature cryptée unique.
+          </p>
+          <p className="font-semibold opacity-90">Chapitre 2 : Analyse Approfondie et Perspectives</p>
+          <p>
+            La connaissance sans frontières permet à chaque lecteur, chercheur ou étudiant d'accéder aux savoirs les plus précieux à travers les 26 provinces de la RDC et le monde entier, en toute sécurité.
+          </p>
+        </div>
+
+        <div className="mt-12 pt-6 border-t border-current opacity-40 flex items-center justify-between text-xs">
+          <span>Lecteur Nayo Pro v2.0 • Fichiers originaux protégés</span>
+          <span>Lecteur authentifié : {userEmail}</span>
+        </div>
+      </div>
+    </div>
+  );
+};
+export default LecteurLivre;

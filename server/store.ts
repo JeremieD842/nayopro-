@@ -150,6 +150,9 @@ export interface DatabaseState {
   blockedPhones: string[];
   blockedAttempts: BlockedAttemptRecord[];
   paymentNumbers?: PaymentNumberEntry[];
+  bibliothequeLivres?: any[];
+  bibliothequeAuteurs?: any[];
+  bibliothequeAchats?: any[];
   matriculeCounters: MatriculeCounters;
   users: StoredUser[];
   departments: DepartmentItem[];
@@ -1917,6 +1920,9 @@ function createInitialState(): DatabaseState {
     adminLogs: structuredClone(INITIAL_ADMIN_LOGS),
     billboardAds: [],
     deletedBillboardAdIds: [],
+    bibliothequeLivres: [],
+    bibliothequeAuteurs: [],
+    bibliothequeAchats: [],
     partners: structuredClone(INITIAL_PARTNERS),
     problemRequests: [],
     contactMessages: [],
