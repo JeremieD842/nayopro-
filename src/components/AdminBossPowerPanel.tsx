@@ -26,6 +26,7 @@ import {
   ADMIN_COLLECTIONS,
   adminAjouter,
   adminApprouverPublication,
+  adminApprouverEtPublierPublication,
   adminBloquerCompte,
   type AdminCollectionName,
   adminDebloquerCompte,
@@ -221,18 +222,28 @@ export const AdminBossPowerPanel: React.FC = () => {
       setCanWrite(isFirebaseAdminSignedIn(user));
 
       if (tab === 'communaute_hub') {
-        const [groupesRes, pubsRes, commentsRes, usersRes, sigsRes, chatRes] = await Promise.all([
+        const [groupesRes, pubsRes, commentsRes, usersRes, usersAltRes, auteursRes, sigsRes, chatRes] = await Promise.all([
           adminListCollection('communaute_groupes', 60).catch(() => []),
-          adminListCollection('communaute_publications', 60).catch(() => []),
+          adminListCollection('communaute_publications', 100).catch(() => []),
           adminListCollection('communaute_commentaires', 60).catch(() => []),
-          adminListCollection('utilisateurs', 80).catch(() => []),
+          adminListCollection('utilisateurs', 100).catch(() => []),
+          adminListCollection('users', 100).catch(() => []),
+          adminListCollection('auteurs', 50).catch(() => []),
           adminListCollection('signalements', 60).catch(() => []),
           api.adminGetChatReports().catch(() => null),
         ]);
+        const seenIds = new Set<string>();
+        const mergedUsers: DocItem[] = [];
+        for (const u of [...usersRes, ...usersAltRes, ...auteursRes]) {
+          if (!seenIds.has(u.id)) {
+            seenIds.add(u.id);
+            mergedUsers.push(u);
+          }
+        }
         setCommGroupes(groupesRes);
         setCommPubs(pubsRes);
         setCommComments(commentsRes);
-        setCommUsers(usersRes);
+        setCommUsers(mergedUsers);
         setCommSignalements(sigsRes);
         setServerSignalements(chatRes?.signalements || []);
       } else {
@@ -344,6 +355,23 @@ export const AdminBossPowerPanel: React.FC = () => {
     } catch (err) {
       setFeedback({
         text: err instanceof Error ? err.message : 'Erreur lors de l’approbation.',
+        ok: false,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleApproveAndPublish = async (pubId: string) => {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await adminApprouverEtPublierPublication(pubId);
+      setFeedback({ text: 'Publication approuvée et publiée en un clic (visible en public immédiatement).', ok: true });
+      await loadData(activeTab);
+    } catch (err) {
+      setFeedback({
+        text: err instanceof Error ? err.message : 'Erreur lors de l’approbation/publication.',
         ok: false,
       });
     } finally {
@@ -578,9 +606,10 @@ export const AdminBossPowerPanel: React.FC = () => {
             ) : (
               <div className="space-y-2.5">
                 {commPubs.map((pub, idx) => {
-                  const statut = String(pub.data.statut || '');
-                  const isRefused = statut === 'refusee' || pub.data.visible === false;
-                  const isApproved = statut === 'approuvee';
+                  const rawStatut = String(pub.data.statut || '').toLowerCase();
+                  const isPublished = Boolean(pub.data.isPublished) || rawStatut === 'publiee' || rawStatut === 'approuvee';
+                  const isRefused = rawStatut === 'refusee' || pub.data.visible === false;
+                  const statutLabel = isRefused ? 'Refusée' : isPublished ? 'Publiée / Approuvée' : 'En attente';
                   return (
                     <div
                       key={pub.id}
@@ -591,19 +620,17 @@ export const AdminBossPowerPanel: React.FC = () => {
                           <span className="text-sm font-black text-white">
                             {String(pub.data.auteurNom || 'Membre NAYOpro')}
                           </span>
-                          {isRefused ? (
-                            <span className="px-2 py-0.5 rounded bg-red-600/25 text-red-300 text-[10px] font-black">
-                              Refusée / Masquée
-                            </span>
-                          ) : isApproved ? (
-                            <span className="px-2 py-0.5 rounded bg-emerald-600/25 text-emerald-300 text-[10px] font-black">
-                              Approuvée
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded bg-blue-600/20 text-blue-300 text-[10px] font-bold">
-                              En ligne
-                            </span>
-                          )}
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-black ${
+                              isRefused
+                                ? 'bg-red-600/25 text-red-300'
+                                : isPublished
+                                ? 'bg-emerald-600/25 text-emerald-300'
+                                : 'bg-amber-600/25 text-amber-300'
+                            }`}
+                          >
+                            Statut : {statutLabel}
+                          </span>
                           {Boolean(pub.data.groupeId) && (
                             <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-300">
                               Groupe : {String(pub.data.groupeId)}
@@ -621,11 +648,11 @@ export const AdminBossPowerPanel: React.FC = () => {
                       <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          disabled={busy || !canWrite || isApproved}
-                          onClick={() => void handleApprovePublication(pub.id)}
-                          className="px-3 py-1.5 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/30 text-[11px] font-black inline-flex items-center gap-1 disabled:opacity-40"
+                          disabled={busy || !canWrite || isPublished}
+                          onClick={() => void handleApproveAndPublish(pub.id)}
+                          className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black inline-flex items-center gap-1 disabled:opacity-40 shadow"
                         >
-                          <Check className="w-3.5 h-3.5" /> Approuver
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Approuver et Publier
                         </button>
                         <button
                           type="button"

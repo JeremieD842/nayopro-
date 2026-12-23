@@ -34,6 +34,7 @@ export type AdminCollectionName =
   | 'panneau_publicitaire'
   | 'publications_ville'
   | 'utilisateurs'
+  | 'users'
   | 'paiements_recus'
   | 'livres_vues_stats'
   | 'assistant_messages'
@@ -374,6 +375,15 @@ export async function adminDebloquerCompte(userId: string): Promise<void> {
 export async function adminApprouverPublication(pubId: string): Promise<void> {
   await adminModifier('communaute_publications', pubId, {
     statut: 'approuvee',
+    isPublished: true,
+    visible: true,
+  });
+}
+
+export async function adminApprouverEtPublierPublication(pubId: string): Promise<void> {
+  await adminModifier('communaute_publications', pubId, {
+    statut: 'approuvee',
+    isPublished: true,
     visible: true,
   });
 }
@@ -381,6 +391,7 @@ export async function adminApprouverPublication(pubId: string): Promise<void> {
 export async function adminRefuserPublication(pubId: string): Promise<void> {
   await adminModifier('communaute_publications', pubId, {
     statut: 'refusee',
+    isPublished: false,
     visible: false,
   });
 }

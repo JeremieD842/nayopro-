@@ -157,7 +157,7 @@ export async function fetchPublicationsCommunaute(max = 50): Promise<CommunauteP
       limit(max)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => {
+    const list = snap.docs.map((d) => {
       const data = d.data() || {};
       return {
         id: d.id,
@@ -170,8 +170,14 @@ export async function fetchPublicationsCommunaute(max = 50): Promise<CommunauteP
         sponsorise: Boolean(data.sponsorise),
         statut: data.statut ? String(data.statut) : undefined,
         visible: typeof data.visible === 'boolean' ? data.visible : undefined,
+        isPublished: typeof data.isPublished === 'boolean' ? data.isPublished : undefined,
         exemple: Boolean(data.exemple),
       };
+    });
+    // Filtrage public : afficher les publications approuvées, publiées, ou anciennes sans statut explicitement refusé/masqué
+    return list.filter((p) => {
+      if (p.statut === 'refusee' || p.visible === false) return false;
+      return true;
     });
   } catch (err) {
     try {
