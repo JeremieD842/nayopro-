@@ -12,8 +12,10 @@ import {
   Sparkles,
   Users,
   AlertCircle,
+  MessageSquare,
 } from 'lucide-react';
-import { firebaseAuth, isFirebaseAdminSignedIn, waitForFirebaseAuthReady } from '../lib/firebase.ts';
+import { addDoc, collection, Timestamp } from 'firebase/firestore';
+import { firebaseAuth, firestoreDb, isFirebaseAdminSignedIn, waitForFirebaseAuthReady } from '../lib/firebase.ts';
 import {
   type CommunauteGroupe,
   type CommunautePublication,
@@ -26,6 +28,7 @@ import {
   rejoindreGroupe,
 } from '../lib/communauteService.ts';
 import type { ExpertProfile } from '../types.ts';
+import { PublicationsVillePanel } from './PublicationsVillePanel.tsx';
 
 interface CommunauteViewProps {
   onNavigateBibliotheque: () => void;
@@ -81,6 +84,9 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
   const [adminGrpNom, setAdminGrpNom] = useState('');
   const [adminGrpTheme, setAdminGrpTheme] = useState('Économie & Gestion');
   const [adminGrpDesc, setAdminGrpDesc] = useState('');
+  const [commentTargetId, setCommentTargetId] = useState<string | null>(null);
+  const [commentTexte, setCommentTexte] = useState('');
+  const [commentBusy, setCommentBusy] = useState(false);
   const [firebaseUid, setFirebaseUid] = useState<string | null>(
     () => firebaseAuth.currentUser?.uid || null
   );
@@ -141,6 +147,36 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
       setFeedback({ text: "Impossible d'envoyer la publication. Vérifiez votre connexion.", ok: false });
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleEnvoyerCommentaire = async (publicationId: string) => {
+    const clean = commentTexte.trim();
+    if (!clean) return;
+    if (!firebaseUid) {
+      setFeedback({
+        text: 'Connectez-vous avec votre compte pour commenter dans la Communauté.',
+        ok: false,
+      });
+      return;
+    }
+    setCommentBusy(true);
+    setFeedback(null);
+    try {
+      await addDoc(collection(firestoreDb, 'communaute_commentaires'), {
+        userId: firebaseUid,
+        publicationId,
+        auteurNom: (currentUserName || 'Membre NAYOpro').slice(0, 120),
+        texte: clean.slice(0, 1000),
+        date: Timestamp.now(),
+      });
+      setCommentTexte('');
+      setCommentTargetId(null);
+      setFeedback({ text: 'Commentaire enregistré !', ok: true });
+    } catch {
+      setFeedback({ text: "Impossible d'envoyer le commentaire.", ok: false });
+    } finally {
+      setCommentBusy(false);
     }
   };
 
@@ -290,6 +326,12 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
           >
             <ShoppingBag className="w-4 h-4" /> Marché NAYOpro
           </button>
+          <a
+            href="#publications-ville"
+            className="px-4 py-2 rounded-xl bg-slate-950 hover:bg-teal-900/30 text-[#00C2A8] border border-[#00C2A8]/30 text-xs font-bold flex items-center gap-1.5 transition"
+          >
+            <Sparkles className="w-4 h-4" /> Publications par Ville
+          </a>
         </nav>
 
         {/* En-tête V9 */}
@@ -397,6 +439,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
               />
               <div className="flex justify-end">
                 <button
+                  id="btn-publier-communaute"
                   type="submit"
                   disabled={submitting || !newTexte.trim()}
                   className="px-5 py-2.5 bg-[#00C2A8] hover:bg-emerald-400 disabled:opacity-50 text-[#071A3E] font-black rounded-xl text-sm flex items-center gap-2 transition"
@@ -418,7 +461,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
                   </p>
                 </div>
               ) : (
-                filteredPublications.map((pub) => {
+                filteredPublications.map((pub, pubIdx) => {
                   const grp = pub.groupeId ? groupes.find((g) => g.id === pub.groupeId) : null;
                   return (
                     <article
@@ -440,13 +483,18 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
                               Sponsorisé
                             </span>
                           )}
+                          {pub.exemple && (
+                            <span className="px-2 py-0.5 rounded bg-slate-700/80 text-slate-300 font-bold">
+                              Exemple
+                            </span>
+                          )}
                         </div>
                         {pub.date && (
                           <span className="text-slate-500">{pub.date.toLocaleDateString('fr-FR')}</span>
                         )}
                       </div>
                       <p className="text-sm text-slate-200 whitespace-pre-wrap leading-relaxed">{pub.texte}</p>
-                      <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between">
+                      <div className="pt-2 border-t border-slate-800/80 flex items-center gap-4">
                         <button
                           type="button"
                           onClick={() => void handleLike(pub.id)}
@@ -454,7 +502,35 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
                         >
                           <Heart className="w-4 h-4" /> {pub.likes}
                         </button>
+                        <button
+                          id={pubIdx === 0 ? 'btn-commenter' : undefined}
+                          type="button"
+                          onClick={() => setCommentTargetId(commentTargetId === pub.id ? null : pub.id)}
+                          className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-400 hover:text-[#00C2A8] transition"
+                        >
+                          <MessageSquare className="w-4 h-4" /> Commenter
+                        </button>
                       </div>
+                      {commentTargetId === pub.id && (
+                        <div className="flex gap-2 pt-2">
+                          <input
+                            type="text"
+                            maxLength={1000}
+                            value={commentTexte}
+                            onChange={(e) => setCommentTexte(e.target.value)}
+                            placeholder="Écrire un commentaire..."
+                            className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#00C2A8]"
+                          />
+                          <button
+                            type="button"
+                            disabled={commentBusy || !commentTexte.trim()}
+                            onClick={() => void handleEnvoyerCommentaire(pub.id)}
+                            className="px-3.5 py-2 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-black disabled:opacity-50"
+                          >
+                            Envoyer
+                          </button>
+                        </div>
+                      )}
                     </article>
                   );
                 })
@@ -510,8 +586,18 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div>
-                            <h4 className="text-sm font-bold text-white">{grp.nom}</h4>
-                            <span className="text-[11px] text-blue-300 font-semibold">{grp.theme}</span>
+                            <h4 className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
+                              <span>{grp.nom}</span>
+                              {grp.exemple && (
+                                <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px] font-bold">
+                                  Exemple
+                                </span>
+                              )}
+                            </h4>
+                            <span className="text-[11px] text-blue-300 font-semibold">
+                              {grp.theme}
+                              {typeof grp.membres === 'number' ? ` • ${grp.membres} membres` : ''}
+                            </span>
                           </div>
                         </div>
                         {grp.description && (
@@ -519,6 +605,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
                         )}
                         <div className="flex gap-2 pt-1">
                           <button
+                            id={grp.id === filteredGroupes[0]?.id ? 'btn-rejoindre-groupe' : undefined}
                             type="button"
                             onClick={() => void handleRejoindre(grp.id, grp.nom)}
                             className={`flex-1 py-2 rounded-xl text-xs font-black transition ${
@@ -580,6 +667,11 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Publications payantes par ville + Demande d'élargissement */}
+        <section id="publications-ville" className="pt-2">
+          <PublicationsVillePanel firebaseUid={firebaseUid} />
+        </section>
       </div>
     </div>
   );

@@ -5,6 +5,7 @@ import LecteurLivre from './LecteurLivre';
 import MesLivres from './MesLivres';
 import { INITIAL_DEPARTMENTS } from '../data/kinshasaData.ts';
 import { suggererGroupe } from '../lib/communauteService.ts';
+import { fetchLivresFirestorePublic } from '../lib/exemplesService.ts';
 
 interface BookItem {
   id: string;
@@ -28,6 +29,7 @@ interface BookItem {
   };
   authorEmail?: string;
   vues_total?: number;
+  exemple?: boolean;
 }
 
 interface BibliothequeViewProps {
@@ -87,11 +89,33 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
   const fetchBooks = async () => {
     try {
       setLoading(true);
-      const res = await fetch('/api/bibliotheque/books');
-      if (res.ok) {
-        const data = await res.json();
-        setBooks(data);
+      const [apiBooks, fsBooks] = await Promise.all([
+        fetch('/api/bibliotheque/books')
+          .then((res) => (res.ok ? res.json() : []))
+          .catch(() => []),
+        fetchLivresFirestorePublic(50),
+      ]);
+
+      const merged: BookItem[] = Array.isArray(apiBooks) ? [...apiBooks] : [];
+      const seenIds = new Set(merged.map((b) => b.id));
+      for (const fb of fsBooks) {
+        if (seenIds.has(fb.id)) continue;
+        seenIds.add(fb.id);
+        merged.push({
+          id: fb.id,
+          title: fb.titre,
+          authorName: fb.auteur,
+          coverUrl: fb.couverture,
+          summary: fb.resume,
+          language: 'fr',
+          category: fb.categorie,
+          priceCdf: fb.prixCDF,
+          priceUsd: fb.prixUSD,
+          vues_total: fb.vues_total,
+          exemple: fb.exemple,
+        });
       }
+      setBooks(merged);
     } catch (err) {
       console.error('Erreur chargement catalogue:', err);
     } finally {
@@ -348,7 +372,7 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-8">
-                {filteredBooks.map((book) => (
+                {filteredBooks.map((book, idx) => (
                   <div
                     key={book.id}
                     className="bg-slate-900/90 border border-slate-800 rounded-3xl overflow-hidden shadow-2xl hover:border-blue-500/50 transition duration-300 flex flex-col justify-between group"
@@ -362,6 +386,11 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
                             <BookOpen className="w-16 h-16 text-blue-500/40 mx-auto mb-3" />
                             <span className="text-xs text-slate-400 uppercase font-black tracking-wider">{book.category}</span>
                           </div>
+                        )}
+                        {book.exemple && (
+                          <span className="absolute top-4 left-4 bg-slate-950/85 backdrop-blur-md text-[#FFC107] border border-amber-500/40 text-[10px] px-2.5 py-1 rounded-full font-black shadow-lg">
+                            Exemple
+                          </span>
                         )}
                         <span className="absolute top-4 right-4 bg-blue-600/90 backdrop-blur-md text-white text-xs px-3 py-1 rounded-full font-black shadow-lg">
                           {book.language.toUpperCase()}
@@ -377,9 +406,14 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
                         <h3 className="text-lg font-black text-white line-clamp-1 group-hover:text-blue-400 transition">{book.title}</h3>
                         {book.subtitle && <p className="text-xs text-slate-400 line-clamp-1 mt-1">{book.subtitle}</p>}
                         <p className="text-sm font-bold text-slate-300 mt-2">Par {book.authorName}</p>
-                        <p className="text-xs font-semibold text-amber-300 mt-1">
+                        <button
+                          id={idx === 0 ? 'btn-voir-vues' : undefined}
+                          type="button"
+                          onClick={() => setReadingBook(book)}
+                          className="text-xs font-semibold text-amber-300 hover:text-amber-200 mt-1 inline-flex items-center gap-1"
+                        >
                           👁️ {book.vues_total ?? 0} vues
-                        </p>
+                        </button>
                         {book.publisher && <p className="text-xs text-slate-500">Édition : {book.publisher}</p>}
                         <p className="text-xs text-slate-400 mt-3 line-clamp-3 leading-relaxed">{book.summary}</p>
                       </div>
@@ -400,12 +434,14 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
                       )}
                       <div className="flex gap-2">
                         <button
+                          id={idx === 0 ? 'btn-lire-livre' : undefined}
                           onClick={() => setReadingBook(book)}
                           className="flex-1 py-3 bg-blue-600 hover:bg-blue-500 text-white rounded-2xl font-bold text-sm transition flex items-center justify-center gap-2 shadow-xl shadow-blue-600/30"
                         >
                           <BookOpen className="w-4 h-4" /> Lire
                         </button>
                         <button
+                          id={idx === 0 ? 'btn-acheter-livre' : undefined}
                           onClick={() => handleBuyBook(book)}
                           title="Acquérir l'ouvrage"
                           className="px-4 py-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-2xl font-bold text-sm transition shadow-xl shadow-emerald-600/30 flex items-center justify-center"

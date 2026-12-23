@@ -385,5 +385,104 @@ service cloud.firestore {
       allow list: if isSignedIn() && (isAdmin() || resource.data.auteurId == request.auth.uid);
       allow create, update, delete: if isValidId(id) && isAdmin();
     }
+
+    // Publications payantes par ville : bloquées à la création (en_attente_paiement, visible=false), validation/publication Admin seulement
+    match /publications_ville/{pubId} {
+      allow get: if isValidId(pubId) && (
+        isAdmin()
+        || (isSignedIn() && resource.data.userId == request.auth.uid)
+        || (resource.data.statut == 'publiee' && resource.data.visible == true && isPublicSafeDoc(resource.data))
+      );
+      allow list: if isAdmin()
+        || (isSignedIn() && resource.data.userId == request.auth.uid)
+        || (resource.data.statut == 'publiee' && resource.data.visible == true && isPublicSafeDoc(resource.data));
+      allow create: if isSignedIn()
+        && isValidId(pubId)
+        && incoming().userId == request.auth.uid
+        && !hasSecretAdFields(incoming())
+        && incoming().statut == 'en_attente_paiement'
+        && incoming().visible == false
+        && incoming().portee == 'ville'
+        && incoming().titre is string && incoming().titre.size() >= 1 && incoming().titre.size() <= 160
+        && incoming().texte is string && incoming().texte.size() <= 2000
+        && incoming().ville is string && incoming().ville.size() >= 1 && incoming().ville.size() <= 100
+        && incoming().unite in ['heures', 'jours', 'semaines', 'mois']
+        && incoming().duree is number && incoming().duree >= 1 && incoming().duree <= 365
+        && (!('typeCompte' in incoming()) || (incoming().typeCompte is string && incoming().typeCompte.size() <= 60))
+        && (!('videoDureeSecondes' in incoming()) || (incoming().videoDureeSecondes is number && incoming().videoDureeSecondes >= 0 && incoming().videoDureeSecondes <= 120))
+        && (!('videoTailleOctets' in incoming()) || (incoming().videoTailleOctets is number && incoming().videoTailleOctets >= 0 && incoming().videoTailleOctets <= 52428800))
+        && (!('videoNom' in incoming()) || (incoming().videoNom is string && incoming().videoNom.size() <= 160))
+        && (!('photoUrl' in incoming()) || (incoming().photoUrl is string && incoming().photoUrl.size() <= 500))
+        && (!('afficheUrl' in incoming()) || (incoming().afficheUrl is string && incoming().afficheUrl.size() <= 500))
+        && (!('videoUrl' in incoming()) || (incoming().videoUrl is string && incoming().videoUrl.size() <= 500))
+        && incoming().date_soumission is timestamp;
+      allow update, delete: if isValidId(pubId) && isAdmin();
+    }
+
+    // Demandes d'élargissement (Provincial / National / International) : le prix est fixé manuellement par l'Admin
+    match /demandes_elargissement/{demandeId} {
+      allow get: if isSignedIn() && isValidId(demandeId) && (isAdmin() || resource.data.userId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(demandeId)
+        && incoming().userId == request.auth.uid
+        && !hasSecretAdFields(incoming())
+        && incoming().statut == 'en_attente'
+        && incoming().villeActuelle is string && incoming().villeActuelle.size() >= 1 && incoming().villeActuelle.size() <= 100
+        && incoming().porteeDemandee in ['provincial', 'national', 'international']
+        && incoming().message is string && incoming().message.size() >= 1 && incoming().message.size() <= 1500
+        && incoming().date_demande is timestamp;
+      allow update, delete: if isValidId(demandeId) && isAdmin();
+    }
+
+    // Commentaires Communauté : lecture publique sûre, création membre connecté, suppression propriétaire/Admin
+    match /communaute_commentaires/{id} {
+      allow get: if isValidId(id) && (isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid) || isPublicSafeDoc(resource.data));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid) || isPublicSafeDoc(resource.data);
+      allow create: if isSignedIn()
+        && isValidId(id)
+        && incoming().userId == request.auth.uid
+        && !hasSecretAdFields(incoming())
+        && incoming().publicationId is string && incoming().publicationId.size() >= 1 && incoming().publicationId.size() <= 128
+        && incoming().texte is string && incoming().texte.size() >= 1 && incoming().texte.size() <= 1000
+        && (!('auteurNom' in incoming()) || (incoming().auteurNom is string && incoming().auteurNom.size() <= 120))
+        && incoming().date is timestamp;
+      allow update: if isValidId(id) && isAdmin();
+      allow delete: if isValidId(id) && (isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid));
+    }
+
+    // Marché / Services : lecture publique sûre, écriture Admin seulement
+    match /marche_services/{id} {
+      allow get: if isValidId(id) && (isAdmin() || isPublicSafeDoc(resource.data));
+      allow list: if isAdmin() || isPublicSafeDoc(resource.data);
+      allow create, update, delete: if isValidId(id) && isAdmin();
+    }
+
+    // Messages Assistant NAYOpro : privés (propriétaire ou Admin seulement)
+    match /assistant_messages/{id} {
+      allow get: if isSignedIn() && isValidId(id) && (isAdmin() || resource.data.userId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(id)
+        && incoming().userId == request.auth.uid
+        && !hasSecretAdFields(incoming())
+        && incoming().message is string && incoming().message.size() >= 1 && incoming().message.size() <= 1500
+        && incoming().date is timestamp;
+      allow update, delete: if isValidId(id) && isAdmin();
+    }
+
+    // Conditions d'utilisation gérées depuis l'Admin : lecture publique sûre, écriture Admin seulement
+    match /conditions/{id} {
+      allow get: if isValidId(id) && (isAdmin() || isPublicSafeDoc(resource.data));
+      allow list: if isAdmin() || isPublicSafeDoc(resource.data);
+      allow create, update, delete: if isValidId(id) && isAdmin();
+    }
+
+    // Langues configurées depuis l'Admin : lecture publique sûre, écriture Admin seulement
+    match /langues/{id} {
+      allow get: if isValidId(id) && (isAdmin() || isPublicSafeDoc(resource.data));
+      allow list: if isAdmin() || isPublicSafeDoc(resource.data);
+      allow create, update, delete: if isValidId(id) && isAdmin();
+    }
   }
 }

@@ -1952,6 +1952,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                     Mode Client Réel
                   </button>
                   <button
+                    id="btn-deconnexion"
                     type="button"
                     onClick={handleLogout}
                     className="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white"
@@ -2839,6 +2840,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
               <ConditionsPage
                 siteSettings={siteSettings}
                 onBackHome={() => navigateTo('home')}
+                onContinueToAuth={() => navigateTo('profile')}
               />
             )}
 
@@ -2898,10 +2900,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       )}
       {!isLocked && <BottomNav activeTab={activeTab} onNavigate={navigateTo} />}
 
-      {!isLocked && currentUser?.role !== 'ADMIN' && !isSecretAdminRoute && (
+      {!isLocked && (
         <NayoAssistantChat
           onOpenAuth={() => navigateTo('profile')}
-          onOpenConditions={() => navigateTo('contact')}
+          onOpenConditions={() => navigateTo('conditions')}
         />
       )}
 

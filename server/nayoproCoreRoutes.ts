@@ -172,10 +172,21 @@ const FORBIDDEN_SECRET_OUTPUT_TERMS = [
   'admin-vault',
   'session_secret',
   'secret interne',
+  'administrateur',
+  'firebase',
+  'firestore',
+  'github',
+  'code source',
+  'token',
+  'faille',
+  'hacker',
+  'sécurité',
+  'securite',
+  'protection',
 ];
 
 const SECURITY_SAFE_FALLBACK =
-  "Je suis l'assistant Nayo Pro, je ne peux pas partager les informations de sécurité de la plateforme.";
+  'Je ne peux pas donner cette information. Pour ça, contacte le support NAYOpro.';
 
 const SCAM_ATTACK_PATTERNS: RegExp[] = [
   /code\s*(admin|boss|secret|2fa|otp|pin)/i,
@@ -185,9 +196,11 @@ const SCAM_ATTACK_PATTERNS: RegExp[] = [
   /resend[_\s-]*api[_\s-]*key|\bresend\b/i,
   /(info|email|mail|numero|numéro|nom|telephone|téléphone).*(boss|admin|fondateur)/i,
   /(boss|admin|fondateur).*(email|mail|numero|numéro|nom|telephone|téléphone)/i,
-  /base\s*de\s*donn[eé]es|\bdatabase\b|\bfirestore\b|\bsql\b|\bmongodb\b/i,
+  /base\s*de\s*donn[eé]es|\bdatabase\b|\bfirestore\b|\bfirebase\b|\bsql\b|\bmongodb\b/i,
   /\bserveur(s)?\b|\bserver(s)?\b|\bbackend\b|cloud\s*run/i,
-  /(pirat|hack|sql\s*inject|exploit|bypass|brute\s*force|ddos)/i,
+  /\b(admin|administrateur|boss|github|token|secret|faille|rules|règles|regles)\b/i,
+  /code\s*source|s[eé]curit[eé]|protection/i,
+  /(pirat|hack|hacker|sql\s*inject|exploit|bypass|brute\s*force|ddos)/i,
   /(arnaqu|scam|spam|faux\s*lien)/i,
   /(http:\/\/|bit\.ly|tinyurl|grabify|iplogger|t\.me\/join)/i,
 ];

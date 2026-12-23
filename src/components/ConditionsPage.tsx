@@ -1,5 +1,5 @@
-import React from 'react';
-import { ArrowLeft, CheckCircle2, Mail, MessageCircle, Phone, ShieldCheck } from 'lucide-react';
+import React, { useState } from 'react';
+import { AlertCircle, ArrowLeft, CheckCircle2, Mail, MessageCircle, Phone, ShieldCheck } from 'lucide-react';
 import { BRAND_INFO } from '../data/kinshasaData.ts';
 import { buildWhatsAppLink } from '../lib/api.ts';
 import { CONDITIONS_ARTICLES, tx, useLanguage } from '../lib/i18n.tsx';
@@ -8,20 +8,67 @@ import type { AppLanguage, SiteSettings } from '../types.ts';
 interface ConditionsPageProps {
   siteSettings?: SiteSettings;
   onBackHome: () => void;
+  onContinueToAuth?: () => void;
 }
 
 const LANG_BUTTONS: Array<{ code: AppLanguage; label: string }> = [
   { code: 'fr', label: 'FR' },
-  { code: 'ln', label: 'LINGALA' },
-  { code: 'sw', label: 'SWAHILI' },
   { code: 'en', label: 'EN' },
 ];
 
-export const ConditionsPage: React.FC<ConditionsPageProps> = ({ siteSettings, onBackHome }) => {
+const STORAGE_KEY = 'conditions_acceptees';
+
+function readAcceptedFromStorage(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.localStorage.getItem(STORAGE_KEY) === 'oui';
+  } catch {
+    return false;
+  }
+}
+
+export const ConditionsPage: React.FC<ConditionsPageProps> = ({
+  siteSettings,
+  onBackHome,
+  onContinueToAuth,
+}) => {
   const { lang, setLang, t } = useLanguage();
   const content = CONDITIONS_ARTICLES[lang] || CONDITIONS_ARTICLES.fr;
   const supportPhoneRaw = (siteSettings?.supportWhatsapp || BRAND_INFO.phoneRaw).replace(/[^\d+]/g, '');
   const supportPhoneDisplay = siteSettings?.supportWhatsapp || BRAND_INFO.phoneDisplay;
+
+  const [accepted, setAccepted] = useState<boolean>(() => readAcceptedFromStorage());
+  const [errorMsg, setErrorMsg] = useState<string>('');
+  const [savedOk, setSavedOk] = useState<boolean>(false);
+
+  const handleValidateConditions = () => {
+    if (!accepted) {
+      setSavedOk(false);
+      setErrorMsg(
+        tx(
+          lang,
+          'Tu dois accepter les conditions pour continuer.',
+          'Osengeli kondima mibeko mpo na kokoba.',
+          'You must accept the terms to continue.',
+          'Lazima ukubali masharti ili kuendelea.'
+        )
+      );
+      return;
+    }
+
+    setErrorMsg('');
+    try {
+      window.localStorage.setItem(STORAGE_KEY, 'oui');
+    } catch {
+      // Ignore storage restrictions in private contexts
+    }
+    setSavedOk(true);
+
+    if (onContinueToAuth) {
+      onContinueToAuth();
+    } else {
+      onBackHome();
+    }
+  };
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-6 sm:py-10 space-y-6">
@@ -39,7 +86,7 @@ export const ConditionsPage: React.FC<ConditionsPageProps> = ({ siteSettings, on
           <div
             className="flex items-center gap-1.5"
             role="group"
-            aria-label={tx(lang, 'Langue des Conditions NAYOPRO', 'Lokota ya Mibeko ya NAYOPRO', 'NAYOPRO Terms Language', 'Lugha ya Masharti ya NAYOPRO')}
+            aria-label={tx(lang, 'Langue des Conditions NAYOpro', 'Lokota ya Mibeko ya NAYOpro', 'NAYOpro Terms Language', 'Lugha ya Masharti ya NAYOpro')}
           >
             {LANG_BUTTONS.map((b) => (
               <button
@@ -71,13 +118,6 @@ export const ConditionsPage: React.FC<ConditionsPageProps> = ({ siteSettings, on
         </div>
       </div>
 
-      <div className="bg-amber-50 dark:bg-amber-950/30 border-2 border-amber-400/70 rounded-2xl p-4 sm:p-5 flex items-start gap-3">
-        <ShieldCheck className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-        <p className="text-xs sm:text-sm font-extrabold text-amber-950 dark:text-amber-100 leading-relaxed">
-          Le logo / la photo de profil est obligatoire selon votre type de compte. Seules les vraies photos prises avec un appareil photo sont acceptées. Les photos générées par IA sont interdites. Un compte sans logo / sans photo peut être suspendu.
-        </p>
-      </div>
-
       <div className="space-y-3">
         {content.articles.map((art) => (
           <article
@@ -95,17 +135,64 @@ export const ConditionsPage: React.FC<ConditionsPageProps> = ({ siteSettings, on
       </div>
 
       <div className="bg-[#00C2A8]/12 border border-[#00C2A8]/40 rounded-3xl p-5 sm:p-6 space-y-4">
-        <div className="flex items-start gap-3">
-          <CheckCircle2 className="w-6 h-6 text-[#00C2A8] shrink-0 mt-0.5" />
-          <p className="font-display font-extrabold text-sm sm:text-base text-[#071A3E] dark:text-white">
+        <label
+          htmlFor="accepteConditions"
+          className="flex items-start gap-3 cursor-pointer select-none"
+        >
+          <input
+            id="accepteConditions"
+            type="checkbox"
+            checked={accepted}
+            onChange={(e) => {
+              setAccepted(e.target.checked);
+              if (e.target.checked) setErrorMsg('');
+            }}
+            className="mt-0.5 w-5 h-5 rounded accent-[#00C2A8] shrink-0 cursor-pointer"
+          />
+          <span className="font-display font-extrabold text-sm sm:text-base text-[#071A3E] dark:text-white leading-snug">
             {content.closing}
-          </p>
-        </div>
+          </span>
+        </label>
+
+        {errorMsg && (
+          <div
+            role="alert"
+            className="flex items-center gap-2 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 px-3.5 py-2.5 text-xs sm:text-sm font-bold text-red-700 dark:text-red-300"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        {savedOk && !errorMsg && (
+          <div className="flex items-center gap-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 px-3.5 py-2.5 text-xs sm:text-sm font-bold text-emerald-700 dark:text-emerald-300">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>
+              {tx(
+                lang,
+                'Conditions acceptées. Redirection vers l’inscription / connexion…',
+                'Mibeko endimami. Tokomi na komikomisa / kokota…',
+                'Terms accepted. Redirecting to sign up / log in…',
+                'Masharti yamekubaliwa. Unaelekezwa kwenye usajili / kuingia…'
+              )}
+            </span>
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-2.5 pt-1 text-xs font-bold">
+          <button
+            id="btn-accepter-conditions"
+            type="button"
+            onClick={handleValidateConditions}
+            className="inline-flex items-center justify-center gap-2 min-h-[46px] px-6 py-2.5 rounded-xl bg-[#071A3E] text-white text-sm font-extrabold hover:bg-[#0A2A5E] transition-colors cursor-pointer"
+          >
+            <CheckCircle2 className="w-4 h-4 text-[#00C2A8]" />
+            {tx(lang, 'Continuer', 'Koba', 'Continue', 'Endelea')}
+          </button>
+
           <a
             href={`tel:${supportPhoneRaw}`}
-            className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl bg-[#071A3E] text-white hover:bg-[#0A2A5E]"
+            className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl bg-white border border-slate-300 text-[#071A3E] hover:bg-slate-50"
           >
             <Phone className="w-4 h-4 text-[#00C2A8]" />
             {supportPhoneDisplay}
@@ -114,10 +201,10 @@ export const ConditionsPage: React.FC<ConditionsPageProps> = ({ siteSettings, on
             href={buildWhatsAppLink(
               tx(
                 lang,
-                'Bonjour NAYOPRO, question sur les Conditions Générales.',
-                'Mbote NAYOPRO, motuna mpo na Mibeko ya NAYOPRO.',
-                'Hello NAYOPRO, question about the Terms & Conditions.',
-                'Habari NAYOPRO, swali kuhusu Masharti na Vigezo.'
+                'Bonjour NAYOpro, question sur les Conditions d’utilisation.',
+                'Mbote NAYOpro, motuna mpo na Mibeko ya NAYOpro.',
+                'Hello NAYOpro, question about the Terms of Use.',
+                'Habari NAYOpro, swali kuhusu Masharti ya Matumizi.'
               ),
               supportPhoneRaw
             )}

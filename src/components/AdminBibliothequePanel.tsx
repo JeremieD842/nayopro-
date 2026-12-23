@@ -2,6 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { ShieldCheck, CheckCircle2, XCircle, AlertTriangle, BookOpen, UserCheck, Calendar } from 'lucide-react';
 import { AdminInscrireAuteur } from './AdminInscrireAuteur.tsx';
 import { AdminLivresStatsPanel } from './AdminLivresStatsPanel.tsx';
+import { AdminExemplesPanel } from './AdminExemplesPanel.tsx';
+import { AdminBossPowerPanel } from './AdminBossPowerPanel.tsx';
+import { AdminPublicationsVillePanel } from './AdminPublicationsVillePanel.tsx';
+import { AdminCheckFinal7Panel } from './AdminCheckFinal7Panel.tsx';
 
 interface PendingBook {
   id: string;
@@ -72,7 +76,11 @@ export const AdminBibliothequePanel: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      <AdminCheckFinal7Panel />
+      <AdminBossPowerPanel />
+      <AdminPublicationsVillePanel />
       <AdminInscrireAuteur />
+      <AdminExemplesPanel />
       <AdminLivresStatsPanel />
       <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-6 md:p-8 shadow-2xl">
       <div className="flex items-center justify-between mb-6 pb-4 border-b border-slate-800">

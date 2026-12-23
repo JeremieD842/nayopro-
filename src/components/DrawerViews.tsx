@@ -25,7 +25,12 @@ import {
 import { BRAND_INFO } from '../data/kinshasaData.ts';
 import { buildWhatsAppLink } from '../lib/api.ts';
 import { CurrencySelector } from '../lib/currency.tsx';
-import { SITE_LANGUAGES, tx, useLanguage } from '../lib/i18n.tsx';
+import { tx, useLanguage } from '../lib/i18n.tsx';
+import {
+  LANGUES_INTERIEUR_OPTIONS,
+  LANGUE_INTERIEUR_ERROR_FR,
+  changerLangueInterieur,
+} from '../lib/languesConfig.ts';
 import { usePWAInstall } from '../lib/usePWAInstall.ts';
 import type { SiteSettings, UserAccount } from '../types.ts';
 import { MonetizationTiersStrip, PaymentMethodsPanel } from './PaymentMethodsPanel.tsx';
@@ -35,11 +40,9 @@ export const SettingsDrawerView: React.FC<{
   onOpenConditions: () => void;
   onOpenPrivacy: () => void;
 }> = ({ onBackHome, onOpenConditions, onOpenPrivacy }) => {
-  const { lang, setLang, enabledLanguages, lightMode, setLightMode, darkMode, setDarkMode, t } = useLanguage();
+  const { lang, setLang, lightMode, setLightMode, darkMode, setDarkMode, t } = useLanguage();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
-  const availableLanguages = SITE_LANGUAGES.filter(
-    (item) => !enabledLanguages || enabledLanguages.length === 0 || enabledLanguages.includes(item.code)
-  );
+  const availableLanguages = LANGUES_INTERIEUR_OPTIONS;
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-6 space-y-5">
@@ -66,22 +69,29 @@ export const SettingsDrawerView: React.FC<{
           <h2 className="font-display font-bold text-sm text-[#071A3E] dark:text-white mb-2">
             {t.drawerLanguage}
           </h2>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             {availableLanguages.map((item) => (
               <button
                 key={item.code}
                 type="button"
-                onClick={() => setLang(item.code)}
-                className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-black transition-colors ${
+                onClick={() => {
+                  const res = changerLangueInterieur(item.code);
+                  if (res.ok) setLang(res.lang);
+                }}
+                className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-black transition-colors inline-flex items-center justify-center gap-1.5 ${
                   lang === item.code
                     ? 'bg-[#FFC107] text-[#071A3E] border-[#FFC107]'
                     : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
                 }`}
               >
-                {item.label.toUpperCase()}
+                <span aria-hidden="true">{item.flag}</span>
+                <span>{item.label.toUpperCase()}</span>
               </button>
             ))}
           </div>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-2">
+            {LANGUE_INTERIEUR_ERROR_FR}
+          </p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">

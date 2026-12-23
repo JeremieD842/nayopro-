@@ -1237,6 +1237,111 @@
         "lu": { "type": "boolean" }
       },
       "required": ["auteurId", "message", "date"]
+    },
+    "PublicationVille": {
+      "title": "PublicationVille",
+      "description": "Paid city-targeted publication submitted by Clients, Prestataires, Vendeurs or Entreprises; blocked until payment and Admin validation.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "typeCompte": { "type": "string", "maxLength": 60 },
+        "titre": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "texte": { "type": "string", "maxLength": 2000 },
+        "ville": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "duree": { "type": "number", "minimum": 1, "maximum": 365 },
+        "unite": { "type": "string", "enum": ["heures", "jours", "semaines", "mois"] },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "afficheUrl": { "type": "string", "maxLength": 500 },
+        "videoUrl": { "type": "string", "maxLength": 500 },
+        "videoDureeSecondes": { "type": "number", "minimum": 0, "maximum": 120 },
+        "videoTailleOctets": { "type": "number", "minimum": 0, "maximum": 52428800 },
+        "videoNom": { "type": "string", "maxLength": 160 },
+        "statut": { "type": "string", "enum": ["en_attente_paiement", "publiee", "refusee", "expiree"] },
+        "visible": { "type": "boolean" },
+        "portee": { "type": "string", "enum": ["ville"] },
+        "date_soumission": { "type": "string", "format": "date-time" },
+        "date_debut": { "type": "string", "format": "date-time" },
+        "date_fin": { "type": "string", "format": "date-time" },
+        "raison_refus": { "type": "string", "maxLength": 300 }
+      },
+      "required": ["userId", "titre", "texte", "ville", "duree", "unite", "statut", "visible", "portee", "date_soumission"]
+    },
+    "DemandeElargissement": {
+      "title": "DemandeElargissement",
+      "description": "User request to expand a city publication to Provincial, National, or International scope. Admin sets final price manually.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "villeActuelle": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "porteeDemandee": { "type": "string", "enum": ["provincial", "national", "international"] },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "statut": { "type": "string", "enum": ["en_attente", "traitee", "refusee"] },
+        "prixFixeNote": { "type": "string", "maxLength": 300 },
+        "date_demande": { "type": "string", "format": "date-time" },
+        "date_traitement": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "villeActuelle", "porteeDemandee", "message", "statut", "date_demande"]
+    },
+    "CommunauteCommentaire": {
+      "title": "CommunauteCommentaire",
+      "description": "Comment on a NAYOpro Communauté post.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "publicationId": { "type": "string", "maxLength": 128 },
+        "auteurNom": { "type": "string", "maxLength": 120 },
+        "texte": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "date": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "publicationId", "texte", "date"]
+    },
+    "MarcheService": {
+      "title": "MarcheService",
+      "description": "Marketplace services managed by Admin Boss.",
+      "type": "object",
+      "properties": {
+        "titre": { "type": "string", "maxLength": 160 },
+        "categorie": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "actif": { "type": "boolean" }
+      },
+      "required": ["titre"]
+    },
+    "AssistantMessage": {
+      "title": "AssistantMessage",
+      "description": "Private conversation log for the NAYOpro site assistant.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "reponse": { "type": "string", "maxLength": 2000 },
+        "date": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "message", "date"]
+    },
+    "ConditionDoc": {
+      "title": "ConditionDoc",
+      "description": "Admin-managed Terms of Use articles.",
+      "type": "object",
+      "properties": {
+        "titre": { "type": "string", "maxLength": 200 },
+        "contenu": { "type": "string", "maxLength": 5000 },
+        "version": { "type": "string", "maxLength": 40 },
+        "actif": { "type": "boolean" }
+      },
+      "required": ["titre"]
+    },
+    "LangueDoc": {
+      "title": "LangueDoc",
+      "description": "Admin-managed language definitions (entry vs in-platform).",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 16 },
+        "nom": { "type": "string", "maxLength": 80 },
+        "portee": { "type": "string", "enum": ["entree", "interieur", "les_deux"] },
+        "actif": { "type": "boolean" }
+      },
+      "required": ["code", "nom"]
     }
   },
   "firestore": {
@@ -1455,6 +1560,34 @@
     "/notifications_auteurs/{notifId}": {
       "schema": { "$ref": "#/entities/NotificationAuteur" },
       "description": "Private author notifications."
+    },
+    "/publications_ville/{pubId}": {
+      "schema": { "$ref": "#/entities/PublicationVille" },
+      "description": "Paid city-scoped publications moderated and validated before becoming publicly visible."
+    },
+    "/demandes_elargissement/{demandeId}": {
+      "schema": { "$ref": "#/entities/DemandeElargissement" },
+      "description": "Requests to widen publication reach to Provincial, National, or International scope."
+    },
+    "/communaute_commentaires/{commentId}": {
+      "schema": { "$ref": "#/entities/CommunauteCommentaire" },
+      "description": "Comments on NAYOpro Communauté publications."
+    },
+    "/marche_services/{serviceId}": {
+      "schema": { "$ref": "#/entities/MarcheService" },
+      "description": "Admin-managed marketplace services catalog."
+    },
+    "/assistant_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/AssistantMessage" },
+      "description": "Private assistant messages (owner or Admin)."
+    },
+    "/conditions/{conditionId}": {
+      "schema": { "$ref": "#/entities/ConditionDoc" },
+      "description": "Admin-managed Terms of Use documents."
+    },
+    "/langues/{langueId}": {
+      "schema": { "$ref": "#/entities/LangueDoc" },
+      "description": "Admin-managed language configurations."
     }
   }
 }

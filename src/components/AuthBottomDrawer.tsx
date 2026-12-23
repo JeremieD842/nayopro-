@@ -414,6 +414,7 @@ export const AuthBottomDrawer: React.FC<AuthBottomDrawerProps> = ({
             </div>
 
             <button
+              id="btn-connexion"
               type="submit"
               disabled={busy}
               className="w-full min-h-[48px] rounded-2xl bg-[#071A3E] hover:bg-[#0A2A5E] disabled:opacity-50 text-[#FFC107] font-black text-sm shadow-md transition-colors"

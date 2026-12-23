@@ -102,7 +102,11 @@ import {
   syncServerDeletedAdIds,
 } from '../lib/firestoreSync.ts';
 import { useFirestoreSync } from '../hooks/useFirestoreSync.ts';
-import { SITE_LANGUAGES, tx, useLanguage } from '../lib/i18n.tsx';
+import { tx, useLanguage } from '../lib/i18n.tsx';
+import {
+  LANGUES_INTERIEUR_OPTIONS,
+  changerLangueInterieur,
+} from '../lib/languesConfig.ts';
 import { BusyLabel, useActionLock } from '../lib/useActionLock.ts';
 import type {
   ExpertProfile,
@@ -1079,11 +1083,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <div className="inline-flex items-center bg-white/10 rounded-xl p-1 gap-0.5">
-            {SITE_LANGUAGES.map((opt) => (
+            {LANGUES_INTERIEUR_OPTIONS.map((opt) => (
               <button
                 key={opt.code}
                 type="button"
-                onClick={() => setLang(opt.code)}
+                onClick={() => {
+                  const res = changerLangueInterieur(opt.code);
+                  if (res.ok) setLang(res.lang);
+                }}
                 title={opt.label}
                 className={`px-2 py-1 rounded-lg text-[10px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap ${
                   lang === opt.code ? 'bg-[#00C2A8] text-[#071A3E]' : 'text-white/80 hover:text-white'

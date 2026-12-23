@@ -26,6 +26,7 @@ export interface CommunautePublication {
   date: Date | null;
   likes: number;
   sponsorise: boolean;
+  exemple?: boolean;
 }
 
 export interface CommunauteGroupe {
@@ -33,6 +34,8 @@ export interface CommunauteGroupe {
   nom: string;
   description?: string;
   theme: string;
+  membres?: number;
+  exemple?: boolean;
   date?: Date | null;
 }
 
@@ -163,6 +166,7 @@ export async function fetchPublicationsCommunaute(max = 50): Promise<CommunauteP
         date: toJsDate(data.date),
         likes: Number(data.likes) || 0,
         sponsorise: Boolean(data.sponsorise),
+        exemple: Boolean(data.exemple),
       };
     });
   } catch (err) {
@@ -186,6 +190,8 @@ export async function fetchGroupesCommunaute(max = 50): Promise<CommunauteGroupe
         nom: String(data.nom || 'Groupe'),
         description: data.description ? String(data.description) : undefined,
         theme: String(data.theme || 'Général'),
+        membres: typeof data.membres === 'number' ? data.membres : undefined,
+        exemple: Boolean(data.exemple),
         date: toJsDate(data.date),
       };
     });

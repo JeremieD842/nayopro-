@@ -33,7 +33,11 @@ import { BRAND_INFO } from '../data/kinshasaData.ts';
 import { getCielOuvertSessionState } from '../lib/adminLiveBridge.ts';
 import { api, buildWhatsAppLink } from '../lib/api.ts';
 import { CurrencySelector } from '../lib/currency.tsx';
-import { SITE_LANGUAGES, useLanguage, tx } from '../lib/i18n.tsx';
+import { useLanguage, tx } from '../lib/i18n.tsx';
+import {
+  LANGUES_INTERIEUR_OPTIONS,
+  changerLangueInterieur,
+} from '../lib/languesConfig.ts';
 import { useCountryLanguage } from '../lib/countryLanguageContext.tsx';
 import { usePWAInstall } from '../lib/usePWAInstall.ts';
 import type { PartnerItem, SiteSettings, UserAccount } from '../types.ts';
@@ -99,12 +103,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   onEnterStandby,
 }) => {
   const { isInstalled, isIOS, install } = usePWAInstall();
-  const { lang, setLang, t, tr, enabledLanguages, lightMode, setLightMode, darkMode, setDarkMode, weakConnection } = useLanguage();
+  const { lang, setLang, t, tr, lightMode, setLightMode, darkMode, setDarkMode, weakConnection } = useLanguage();
   const { country, openEntryWizard } = useCountryLanguage();
-  const visibleLangs =
-    enabledLanguages && enabledLanguages.length > 0
-      ? SITE_LANGUAGES.filter((opt) => enabledLanguages.includes(opt.code))
-      : SITE_LANGUAGES;
+  const visibleLangs = LANGUES_INTERIEUR_OPTIONS;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [showInstallModal, setShowInstallModal] = useState(false);
   const [showCityModal, setShowCityModal] = useState(false);
@@ -201,13 +202,17 @@ export const TopBar: React.FC<TopBarProps> = ({
               aria-label={t.drawerLanguage}
               className="inline-flex items-center bg-slate-100 border border-slate-200 rounded-xl p-0.5 gap-0.5 max-w-[46vw] sm:max-w-none overflow-x-auto no-scrollbar"
             >
-              {visibleLangs.map((opt) => {
+              {visibleLangs.map((opt, idx) => {
                 const active = lang === opt.code;
                 return (
                   <button
                     key={opt.code}
+                    id={idx === 0 ? 'btn-changer-langue' : undefined}
                     type="button"
-                    onClick={() => setLang(opt.code)}
+                    onClick={() => {
+                      const res = changerLangueInterieur(opt.code);
+                      if (res.ok) setLang(res.lang);
+                    }}
                     aria-pressed={active}
                     title={opt.label}
                     className={`px-1.5 sm:px-2 py-1 rounded-lg text-[10px] sm:text-[11px] font-extrabold inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
@@ -242,6 +247,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
             {!currentUser ? (
               <button
+                id="btn-inscription"
                 type="button"
                 onClick={() => {
                   if (onOpenAuth) onOpenAuth('client');
@@ -450,12 +456,15 @@ export const TopBar: React.FC<TopBarProps> = ({
                   <Globe className="w-4 h-4 text-[#00C2A8]" />
                   <span>{t.drawerLanguage}</span>
                 </div>
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-2 gap-1.5">
                   {visibleLangs.map((opt) => (
                     <button
                       key={opt.code}
                       type="button"
-                      onClick={() => setLang(opt.code)}
+                      onClick={() => {
+                        const res = changerLangueInterieur(opt.code);
+                        if (res.ok) setLang(res.lang);
+                      }}
                       className={`py-1.5 px-2 rounded-lg text-[11px] font-black inline-flex items-center justify-center gap-1 transition-colors ${
                         lang === opt.code
                           ? 'bg-[#071A3E] text-[#FFC107]'
