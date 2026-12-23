@@ -5,7 +5,6 @@ import { AdminLivresStatsPanel } from './AdminLivresStatsPanel.tsx';
 import { AdminExemplesPanel } from './AdminExemplesPanel.tsx';
 import { AdminBossPowerPanel } from './AdminBossPowerPanel.tsx';
 import { AdminPublicationsVillePanel } from './AdminPublicationsVillePanel.tsx';
-import { AdminCheckFinal7Panel } from './AdminCheckFinal7Panel.tsx';
 
 interface PendingBook {
   id: string;
@@ -76,7 +75,6 @@ export const AdminBibliothequePanel: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <AdminCheckFinal7Panel />
       <AdminBossPowerPanel />
       <AdminPublicationsVillePanel />
       <AdminInscrireAuteur />

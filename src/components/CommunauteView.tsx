@@ -256,6 +256,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
 
   const filteredPublications = useMemo(() => {
     return publications.filter((p) => {
+      if (p.statut === 'refusee' || p.visible === false) return false;
       const matchGroupe = !selectedGroupeId || p.groupeId === selectedGroupeId;
       const matchSearch =
         !needle ||

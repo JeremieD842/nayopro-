@@ -26,6 +26,8 @@ export interface CommunautePublication {
   date: Date | null;
   likes: number;
   sponsorise: boolean;
+  statut?: string;
+  visible?: boolean;
   exemple?: boolean;
 }
 
@@ -166,6 +168,8 @@ export async function fetchPublicationsCommunaute(max = 50): Promise<CommunauteP
         date: toJsDate(data.date),
         likes: Number(data.likes) || 0,
         sponsorise: Boolean(data.sponsorise),
+        statut: data.statut ? String(data.statut) : undefined,
+        visible: typeof data.visible === 'boolean' ? data.visible : undefined,
         exemple: Boolean(data.exemple),
       };
     });

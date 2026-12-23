@@ -357,7 +357,47 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
   const [products, setProducts] = useState<MaterialItem[]>([]);
   const [cvs, setCvs] = useState<CvItem[]>([]);
   const [experts, setExperts] = useState<ExpertProfile[]>([]);
-  const [activeTab, setActiveTab] = useState<FounderSectionTab>('kyc');
+  const [activeTab, setActiveTab] = useState<FounderSectionTab>(() => {
+    if (typeof window === 'undefined') return 'kyc';
+    try {
+      const saved = window.sessionStorage.getItem('nayopro_founder_active_tab_v1');
+      const validPersistedTabs: FounderSectionTab[] = [
+        'kyc',
+        'captures',
+        'debts',
+        'claims',
+        'super-controls',
+        'experts',
+        'clients',
+        'sellers',
+        'suppliers',
+        'products',
+        'orders',
+        'videos',
+        'pubs',
+        'cvs',
+        'staff-boss',
+      ];
+      if (saved && saved !== 'ciel-ouvert' && validPersistedTabs.includes(saved as FounderSectionTab)) {
+        return saved as FounderSectionTab;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'kyc';
+  });
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (activeTab && activeTab !== 'ciel-ouvert') {
+        window.sessionStorage.setItem('nayopro_founder_active_tab_v1', activeTab);
+      } else {
+        window.sessionStorage.removeItem('nayopro_founder_active_tab_v1');
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeTab]);
   const [searchQuery, setSearchQuery] = useState('');
   const [sectionQueries, setSectionQueries] = useState<Partial<Record<FounderSectionTab, string>>>({});
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
@@ -388,7 +428,11 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
         .then((res) => {
           if (res?.schedule) {
             setCielOuvertSchedule(res.schedule);
-            setCielOuvertState((prev) => ({ ...prev, active: res.schedule.enabled }));
+            const isClientOpen = Boolean(res.schedule.enabled) && Boolean(res.marketWindow?.isOpen);
+            setCielOuvertState((prev) => ({ ...prev, active: Boolean(res.schedule.enabled) }));
+            if (typeof localStorage !== 'undefined') {
+              localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
+            }
           }
         })
         .catch(() => {});
@@ -2102,21 +2146,23 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
             type="button"
             onClick={() => setActiveTab('ciel-ouvert')}
             className={`rounded-2xl p-3.5 text-left border transition-all ${
-              cielOuvertState.active
-                ? 'bg-gradient-to-br from-amber-500 to-amber-600 text-[#071A3E] border-amber-400 shadow-md ring-2 ring-amber-300'
-                : activeTab === 'ciel-ouvert'
-                  ? 'bg-[#071A3E] text-white border-[#071A3E]'
-                  : 'bg-white hover:bg-slate-100 border-slate-200'
+              activeTab === 'ciel-ouvert'
+                ? 'bg-[#071A3E] text-white border-[#071A3E] shadow'
+                : 'bg-white hover:bg-slate-100 border-slate-200'
             }`}
           >
             <div className="flex items-center justify-between text-[11px] font-black uppercase">
-              <span>5. CIEL OUVERT</span>
-              <Radio className={`w-4 h-4 ${cielOuvertState.active ? 'animate-pulse' : ''}`} />
+              <span className={activeTab === 'ciel-ouvert' ? 'text-amber-400' : 'text-amber-700'}>
+                5. CIEL OUVERT
+              </span>
+              <Radio className={`w-4 h-4 ${cielOuvertState.active ? 'text-amber-500 animate-pulse' : ''}`} />
             </div>
             <p className="font-mono-num font-black text-lg mt-1 truncate">
-              {cielOuvertState.active ? 'EN DIRECT (OR)' : 'Bientôt (Gris)'}
+              {cielOuvertState.active ? 'EN DIRECT (OR)' : 'Désactivé'}
             </p>
-            <p className="text-[10px] mt-0.5 opacity-80">0% comm. · {cielOuvertVendors.length} tables</p>
+            <p className={`text-[10px] mt-0.5 ${activeTab === 'ciel-ouvert' ? 'text-slate-300' : 'text-slate-500'}`}>
+              0% comm. · {cielOuvertVendors.length} tables
+            </p>
           </button>
         </div>
 

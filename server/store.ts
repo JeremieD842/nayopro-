@@ -864,8 +864,8 @@ function parseHhMmToMinutes(raw: string | undefined, fallbackMinutes: number, tr
 export function getDefaultCielOuvertSchedule(nowMs = Date.now()): CielOuvertScheduleConfig {
   const { dateIso } = getKinshasaTimeParts(nowMs);
   return {
-    enabled: true,
-    mode: 'PROGRAMME',
+    enabled: false,
+    mode: 'FERME',
     dailyStartTime: '08:00',
     dailyEndTime: '22:00',
     startDateIso: dateIso,
@@ -1538,6 +1538,11 @@ function syncMatriculesAndProvinces(state: DatabaseState, isNewStore: boolean = 
         ...(state.cielOuvertSchedule.formulaPricesUsd || {}),
       },
     };
+    if (!state.cielOuvertSchedule.updatedBy && state.cielOuvertSchedule.enabled) {
+      state.cielOuvertSchedule.enabled = false;
+      state.cielOuvertSchedule.mode = 'FERME';
+      changed = true;
+    }
   }
   if (!Array.isArray(state.cielOuvertTables)) {
     state.cielOuvertTables = [];

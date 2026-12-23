@@ -3,6 +3,7 @@
 
 const BUILD_RELOAD_GUARD_KEY = 'nayopro_reloaded_for_build_v1';
 const ADMIN_MENU_SESSION_KEY = 'nayopro_admin_active_menu_v1';
+const ADMIN_EMBEDDED_PAGE_SESSION_KEY = 'nayopro_admin_embedded_page_v1';
 const CHECK_INTERVAL_MS = 2 * 60 * 1000;
 
 export const APP_BUILD_ID: string =
@@ -24,7 +25,7 @@ let inFlightCheck: Promise<AppUpdateCheckResult> | null = null;
 let reloadScheduled = false;
 
 export function saveAdminActiveMenu(menuId: string): void {
-  if (typeof window === 'undefined' || !menuId) return;
+  if (typeof window === 'undefined' || !menuId || menuId === 'ciel-ouvert') return;
   try {
     window.sessionStorage.setItem(ADMIN_MENU_SESSION_KEY, menuId);
   } catch {
@@ -35,7 +36,41 @@ export function saveAdminActiveMenu(menuId: string): void {
 export function getSavedAdminActiveMenu(): string | null {
   if (typeof window === 'undefined') return null;
   try {
-    return window.sessionStorage.getItem(ADMIN_MENU_SESSION_KEY) || null;
+    const val = window.sessionStorage.getItem(ADMIN_MENU_SESSION_KEY) || null;
+    return val === 'ciel-ouvert' ? null : val;
+  } catch {
+    return null;
+  }
+}
+
+const VALID_PERSISTED_ADMIN_PAGES = ['home', 'experts', 'market', 'profile', 'wallet'] as const;
+export type PersistedAdminEmbeddedPage = (typeof VALID_PERSISTED_ADMIN_PAGES)[number];
+
+export function saveAdminEmbeddedPage(page: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (
+      page &&
+      page !== 'ciel-ouvert' &&
+      (VALID_PERSISTED_ADMIN_PAGES as readonly string[]).includes(page)
+    ) {
+      window.sessionStorage.setItem(ADMIN_EMBEDDED_PAGE_SESSION_KEY, page);
+    } else {
+      window.sessionStorage.removeItem(ADMIN_EMBEDDED_PAGE_SESSION_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getSavedAdminEmbeddedPage(): PersistedAdminEmbeddedPage | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(ADMIN_EMBEDDED_PAGE_SESSION_KEY);
+    if (!raw || raw === 'ciel-ouvert') return null;
+    return (VALID_PERSISTED_ADMIN_PAGES as readonly string[]).includes(raw)
+      ? (raw as PersistedAdminEmbeddedPage)
+      : null;
   } catch {
     return null;
   }

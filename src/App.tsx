@@ -68,7 +68,11 @@ import {
   setAuthToken,
   setEmployeeAuthToken,
 } from './lib/api.ts';
-import { startAppAutoUpdateWatcher } from './lib/appAutoUpdate.ts';
+import {
+  getSavedAdminEmbeddedPage,
+  saveAdminEmbeddedPage,
+  startAppAutoUpdateWatcher,
+} from './lib/appAutoUpdate.ts';
 import { firebaseAuth, isFirebaseAdminSignedIn, isFounderAdminEmail, signOutFirebaseAdmin, testConnection } from './lib/firebase.ts';
 import {
   CurrencyProvider,
@@ -399,7 +403,12 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   const [securityBlockedMsg, setSecurityBlockedMsg] = useState<string | null>(null);
   const [savedAdminSession, setSavedAdminSession] = useState<{ token: string; user: UserAccount } | null>(null);
   const [inAdminClientMode, setInAdminClientMode] = useState(false);
-  const [adminEmbeddedPage, setAdminEmbeddedPage] = useState<AdminEmbeddedSitePage | null>(null);
+  const [adminEmbeddedPage, setAdminEmbeddedPage] = useState<AdminEmbeddedSitePage | null>(() =>
+    getSavedAdminEmbeddedPage()
+  );
+  useEffect(() => {
+    saveAdminEmbeddedPage(adminEmbeddedPage);
+  }, [adminEmbeddedPage]);
   const [subscriptionConfig, setSubscriptionConfig] = useState<SubscriptionConfig>(INITIAL_SUBSCRIPTION_CONFIG);
   const [appSettingsState, setAppSettingsState] = useState<AppSettingsConfig | null>(null);
   const [siteSettings, setSiteSettings] = useState<SiteSettings>(INITIAL_SITE_SETTINGS);
@@ -1080,6 +1089,9 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       setCurrentPathname(nextPath);
       if (isHiddenAdminUrl(nextPath)) {
         setShowSplash(false);
+        if (nextHash === '#ciel-ouvert') {
+          window.history.replaceState(null, '', nextPath);
+        }
         const restored = getSavedAdminSession();
         if (restored) {
           setAuthToken(restored.token);
@@ -1366,6 +1378,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     setCurrentProvider(null);
     setSavedAdminSession(null);
     setInAdminClientMode(false);
+    saveAdminEmbeddedPage(null);
     setAdminEmbeddedPage(null);
     setSelectedExpert(null);
     setShowConversations(false);

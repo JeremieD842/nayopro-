@@ -38,7 +38,8 @@ export type AdminCollectionName =
   | 'livres_vues_stats'
   | 'assistant_messages'
   | 'conditions'
-  | 'langues';
+  | 'langues'
+  | 'signalements';
 
 export const ADMIN_COLLECTIONS: ReadonlyArray<{
   id: AdminCollectionName;
@@ -368,6 +369,27 @@ export async function adminDebloquerCompte(userId: string): Promise<void> {
     handleFirestoreError(err, OperationType.UPDATE, `utilisateurs/${userId}`);
     throw err;
   }
+}
+
+export async function adminApprouverPublication(pubId: string): Promise<void> {
+  await adminModifier('communaute_publications', pubId, {
+    statut: 'approuvee',
+    visible: true,
+  });
+}
+
+export async function adminRefuserPublication(pubId: string): Promise<void> {
+  await adminModifier('communaute_publications', pubId, {
+    statut: 'refusee',
+    visible: false,
+  });
+}
+
+export async function adminTraiterSignalement(sigId: string): Promise<void> {
+  await adminModifier('signalements', sigId, {
+    statut: 'traite',
+    status: 'TRAITE',
+  });
 }
 
 export async function adminRemplacerPanneauManuel(livreId: string): Promise<{

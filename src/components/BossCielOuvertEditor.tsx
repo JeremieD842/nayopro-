@@ -75,8 +75,8 @@ export const BossCielOuvertEditor: React.FC<BossCielOuvertEditorProps> = ({
   const [currencySearch, setCurrencySearch] = useState('');
 
   // Editable Boss states
-  const [mode, setMode] = useState<'PROGRAMME' | 'OUVERT' | 'FERME'>('PROGRAMME');
-  const [enabled, setEnabled] = useState(true);
+  const [mode, setMode] = useState<'PROGRAMME' | 'OUVERT' | 'FERME'>('FERME');
+  const [enabled, setEnabled] = useState(false);
   const [dailyStartTime, setDailyStartTime] = useState('08:00');
   const [dailyEndTime, setDailyEndTime] = useState('22:00');
   const [startDateIso, setStartDateIso] = useState(() => new Date().toISOString().slice(0, 10));
