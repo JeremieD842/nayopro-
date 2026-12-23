@@ -464,9 +464,30 @@
       },
       "required": ["id", "name", "domain", "companyCategory", "commune", "subscriptionStatus", "createdAt", "updatedAt"]
     },
+    "User": {
+      "title": "User",
+      "description": "Public self-registration user account document synced on signup (create allowed publicly with strict schema; read/list owner or admin only).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nom": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "telephone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 160 },
+        "countryCode": { "type": "string", "maxLength": 12 },
+        "codeSecret": { "type": "string", "maxLength": 10 },
+        "matricule": { "type": "string", "maxLength": 60 },
+        "role": { "type": "string", "enum": ["client", "prestataire", "entreprise"] },
+        "province": { "type": "string", "maxLength": 80 },
+        "commune": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["EN ATTENTE", "ACTIF", "BLOQUÉ"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nom", "role", "commune", "status", "createdAt", "updatedAt"]
+    },
     "Utilisateur": {
       "title": "Utilisateur",
-      "description": "Registered user identity and contact record (PII strictly admin-only).",
+      "description": "Registered user identity and contact record (PII strictly owner/admin-only read).",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -476,8 +497,10 @@
         "email": { "type": "string", "maxLength": 160 },
         "role": { "type": "string", "enum": ["CLIENT", "PRESTATAIRE", "ENTREPRISE"] },
         "accountCategory": { "type": "string", "enum": ["EXPERT", "VENDEUR", "FOURNISSEUR", "ENTREPRISE"] },
+        "profession": { "type": "string", "maxLength": 160 },
+        "whatsappVerified": { "type": "boolean" },
         "province": { "type": "string", "maxLength": 80 },
-        "commune": { "type": "string", "maxLength": 80 },
+        "commune": { "type": "string", "minLength": 1, "maxLength": 80 },
         "quartier": { "type": "string", "maxLength": 100 },
         "avenue": { "type": "string", "maxLength": 120 },
         "parcelNumber": { "type": "string", "maxLength": 40 },
@@ -1429,9 +1452,13 @@
       "schema": { "$ref": "#/entities/Entreprise" },
       "description": "Registered companies directory."
     },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User signup registry (self-registration create allowed with strict validation; owner/admin read)."
+    },
     "/utilisateurs/{utilisateurId}": {
       "schema": { "$ref": "#/entities/Utilisateur" },
-      "description": "Private user identity and contact directory (admin read/write)."
+      "description": "Private user identity and contact directory (self-registration create allowed; owner/admin read)."
     },
     "/alertes_sos/{alerteId}": {
       "schema": { "$ref": "#/entities/AlerteSos" },

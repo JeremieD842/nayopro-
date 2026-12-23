@@ -1,11 +1,7 @@
 import {
-  addDoc,
-  collection,
-  getDocs,
-  limit,
-  query,
+  doc,
   serverTimestamp,
-  where,
+  setDoc,
 } from 'firebase/firestore';
 import { api, setAuthToken, type AuthResponse } from './api.ts';
 import { firestoreDb } from './firebase.ts';
@@ -154,40 +150,6 @@ export async function registerUserWithWhatsappThenFirestore(
     throw new Error('Votre photo de profil est obligatoire pour finaliser votre inscription EXPERT.');
   }
 
-  // Vérification unicité : 1 WhatsApp = 1 compte, 1 Email = 1 compte
-  if (hasPhoneInput) {
-    let duplicatePhoneFound = false;
-    try {
-      const qPhone = query(collection(firestoreDb, 'users'), where('telephone', '==', cleanPhone), limit(1));
-      const snapPhone = await getDocs(qPhone);
-      if (!snapPhone.empty) {
-        duplicatePhoneFound = true;
-      }
-    } catch {
-      // ignorer erreur réseau ponctuelle
-    }
-    if (duplicatePhoneFound) {
-      throw new Error('Ce numéro WhatsApp est déjà utilisé par un compte NAYOPRO (1 WhatsApp = 1 compte).');
-    }
-  }
-
-  if (hasEmailInput) {
-    let duplicateEmailFound = false;
-    try {
-      const qEmail = query(collection(firestoreDb, 'users'), where('email', '==', cleanEmail), limit(1));
-      const snapEmail = await getDocs(qEmail);
-      if (!snapEmail.empty) {
-        duplicateEmailFound = true;
-      }
-    } catch {
-      // ignorer erreur réseau ponctuelle
-    }
-    if (duplicateEmailFound) {
-      throw new Error('Cette adresse e-mail est déjà utilisée par un compte NAYOPRO (1 E-mail = 1 compte).');
-    }
-  }
-
-  const localMatricule = buildLocalMatricule(input.accountType);
   const nowIso = new Date().toISOString();
 
   const role: UserRole =
@@ -205,33 +167,73 @@ export async function registerUserWithWhatsappThenFirestore(
       ? input.accountType
       : undefined;
 
-  // Enregistrer dans Firestore exactement ce que l'utilisateur a rempli (téléphone et/ou e-mail)
-  const userDocPayload: Record<string, unknown> = {
-    nom: cleanName,
-    ...(hasPhoneInput ? { telephone: cleanPhone } : {}),
-    ...(hasEmailInput ? { email: cleanEmail } : {}),
-    ...(input.countryCode ? { countryCode: input.countryCode.slice(0, 12) } : {}),
-    codeSecret: cleanSecretCode,
-    matricule: localMatricule,
-    role: role.toLowerCase(),
-    province: cleanProvince,
-    commune: cleanCommune,
-    status: 'EN ATTENTE',
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  };
-
-  let docRef;
+  // 1. Créer le compte directement sur le serveur NAYOpro (sans blocage Firebase Auth / RLS)
+  let serverAuth: AuthResponse | null = null;
   try {
-    docRef = await addDoc(collection(firestoreDb, 'users'), userDocPayload);
-  } catch (err) {
-    throw new Error(err instanceof Error ? err.message : 'Erreur lors de la création du document dans users.');
+    serverAuth = await api.register({
+      name: cleanName,
+      phone: cleanPhone || undefined,
+      email: cleanEmail || undefined,
+      province: cleanProvince,
+      commune: cleanCommune,
+      quartier: input.quartier?.trim() || undefined,
+      avenue: input.avenue?.trim() || undefined,
+      parcelNumber: input.parcelNumber?.trim() || undefined,
+      addressExact: input.addressExact?.trim() || undefined,
+      secretCode: cleanSecretCode,
+      verificationToken: input.verificationToken,
+      conditionsAccepted: true,
+      accountChoice: input.accountType,
+      profession: input.profession?.trim() || undefined,
+      cvSummary: input.cvSummary?.trim() || undefined,
+      departmentId: input.departmentId,
+      canTravel: input.canTravel,
+      gpsLat: input.gpsLat,
+      gpsLng: input.gpsLng,
+      avatarDataUrl: input.avatarDataUrl || undefined,
+      companyLogoDataUrl: input.companyLogoDataUrl || undefined,
+      avatarAuthenticity: input.avatarAuthenticity,
+      logoAuthenticity: input.logoAuthenticity,
+      idDocType: input.idDocType,
+      idDocPhotoUrl: input.idDocPhotoUrl,
+      documentAuthenticity: input.authenticity,
+      diplomaDocUrl: input.diplomaDocUrl,
+      diplomaAuthenticity: input.diplomaAuthenticity,
+      description: input.description?.trim() || undefined,
+    });
+  } catch (regErr) {
+    const msg = regErr instanceof Error ? regErr.message : '';
+    const isDuplicateAccount = /1 WhatsApp|1 E-mail|existe déjà|déjà utilisée/i.test(msg);
+    if (isDuplicateAccount && (cleanPhone || cleanEmail)) {
+      try {
+        const fallback = await api.codeLogin(cleanPhone || cleanEmail, cleanSecretCode);
+        if (fallback.requires2FA) {
+          throw new Error('Double vérification 2FA requise pour le compte Boss.');
+        }
+        serverAuth = fallback.token && fallback.user ? (fallback as AuthResponse) : null;
+      } catch (fallbackErr) {
+        if (fallbackErr instanceof Error && fallbackErr.message.includes('2FA')) {
+          throw fallbackErr;
+        }
+        throw regErr;
+      }
+    } else {
+      throw regErr instanceof Error
+        ? regErr
+        : new Error("Impossible d'initialiser votre inscription sur le serveur.");
+    }
   }
 
-  const userId = docRef.id;
+  const token = serverAuth?.token || '';
+  if (!token || !serverAuth?.user) {
+    throw new Error('Impossible d’initialiser votre session sécurisée sur le serveur. Veuillez vous reconnecter.');
+  }
+
+  const userId = serverAuth.user.id;
+  const localMatricule = serverAuth.user.matricule || buildLocalMatricule(input.accountType);
 
   let fallbackProvider: ExpertProfile | null = null;
-  if (accountCategory) {
+  if (!serverAuth.provider && accountCategory) {
     const providerPrefix =
       accountCategory === 'ENTREPRISE'
         ? 'comp'
@@ -304,97 +306,32 @@ export async function registerUserWithWhatsappThenFirestore(
     };
   }
 
-  let serverAuth: AuthResponse | null = null;
-  try {
-    serverAuth = await api.register({
-      name: cleanName,
-      phone: cleanPhone || undefined,
-      email: cleanEmail || undefined,
-      province: cleanProvince,
-      commune: cleanCommune,
-      quartier: input.quartier?.trim() || undefined,
-      avenue: input.avenue?.trim() || undefined,
-      parcelNumber: input.parcelNumber?.trim() || undefined,
-      addressExact: input.addressExact?.trim() || undefined,
-      secretCode: cleanSecretCode,
-      conditionsAccepted: true,
-      accountChoice: input.accountType,
-      profession: input.profession?.trim() || undefined,
-      cvSummary: input.cvSummary?.trim() || undefined,
-      departmentId: input.departmentId,
-      canTravel: input.canTravel,
-      gpsLat: input.gpsLat,
-      gpsLng: input.gpsLng,
-      avatarDataUrl: input.avatarDataUrl || undefined,
-      companyLogoDataUrl: input.companyLogoDataUrl || undefined,
-      avatarAuthenticity: input.avatarAuthenticity,
-      logoAuthenticity: input.logoAuthenticity,
-      idDocType: input.idDocType,
-      idDocPhotoUrl: input.idDocPhotoUrl,
-      documentAuthenticity: input.authenticity,
-      diplomaDocUrl: input.diplomaDocUrl,
-      diplomaAuthenticity: input.diplomaAuthenticity,
-      description: input.description?.trim() || undefined,
-    });
-  } catch {
-    try {
-      const fallback = await api.codeLogin(cleanPhone || cleanEmail || localMatricule, cleanSecretCode);
-      if (fallback.requires2FA) {
-        throw new Error('Double vérification 2FA requise pour le compte Boss.');
-      }
-      serverAuth = fallback.token && fallback.user ? (fallback as AuthResponse) : null;
-    } catch (fallbackErr) {
-      if (fallbackErr instanceof Error && fallbackErr.message.includes('2FA')) {
-        throw fallbackErr;
-      }
-      serverAuth = null;
-    }
-  }
-
-  const token = serverAuth?.token || '';
-  if (!token) {
-    throw new Error('Impossible d’initialiser votre session sécurisée sur le serveur. Veuillez vous reconnecter.');
-  }
-  const userAccount: UserAccount = serverAuth?.user
-    ? {
-        ...serverAuth.user,
-        avatarDataUrl: serverAuth.user.avatarDataUrl || input.avatarDataUrl || undefined,
-        companyLogoDataUrl:
-          serverAuth.user.companyLogoDataUrl ||
-          input.companyLogoDataUrl ||
-          (input.accountType === 'ENTREPRISE' ? input.avatarDataUrl || undefined : undefined),
-      }
-    : {
+  // 2. Synchronisation Firestore `users/{userId}` non bloquante (ne bloque jamais l'inscription)
+  const userDocPayload: Record<string, unknown> = {
     id: userId,
-    role,
-    name: cleanName,
-    email: cleanEmail,
-    phone: cleanPhone,
-    countryCode: input.countryCode,
-    whatsappVerified: Boolean(input.otpVerified),
-    hasSecretCode: true,
-    conditionsAccepted: true,
-    conditionsAcceptedAt: nowIso,
-    province: cleanProvince,
-    commune: cleanCommune,
-    quartier: input.quartier?.trim() || undefined,
-    avenue: input.avenue?.trim() || undefined,
-    parcelNumber: input.parcelNumber?.trim() || undefined,
-    currentProvince: cleanProvince,
-    currentCommune: cleanCommune,
-    canTravel: input.canTravel,
-    gpsLat: typeof input.gpsLat === 'number' ? input.gpsLat : null,
-    gpsLng: typeof input.gpsLng === 'number' ? input.gpsLng : null,
-    avatarDataUrl: input.avatarDataUrl || undefined,
-    matricule: localMatricule,
-    jobMatricule: input.accountType === 'CV' ? localMatricule : undefined,
-    jobStatus: input.accountType === 'CV' ? 'EN ATTENTE' : undefined,
-    cvSummary: input.cvSummary?.trim() || undefined,
-    providerId: fallbackProvider?.id,
-    companyId: input.accountType === 'ENTREPRISE' ? fallbackProvider?.id : undefined,
-    suspended: false,
-    lastActiveAt: nowIso,
-    createdAt: nowIso,
+    nom: cleanName.slice(0, 160),
+    ...(hasPhoneInput ? { telephone: cleanPhone.slice(0, 40) } : {}),
+    ...(hasEmailInput ? { email: cleanEmail.slice(0, 160) } : {}),
+    ...(input.countryCode ? { countryCode: input.countryCode.slice(0, 12) } : {}),
+    codeSecret: cleanSecretCode,
+    matricule: localMatricule.slice(0, 60),
+    role: role.toLowerCase(),
+    province: cleanProvince.slice(0, 80),
+    commune: cleanCommune.slice(0, 80),
+    status: 'EN ATTENTE',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  setDoc(doc(firestoreDb, 'users', userId), userDocPayload).catch(() => {});
+
+  const userAccount: UserAccount = {
+    ...serverAuth.user,
+    avatarDataUrl: serverAuth.user.avatarDataUrl || input.avatarDataUrl || undefined,
+    companyLogoDataUrl:
+      serverAuth.user.companyLogoDataUrl ||
+      input.companyLogoDataUrl ||
+      (input.accountType === 'ENTREPRISE' ? input.avatarDataUrl || undefined : undefined),
   };
 
   try {

@@ -177,18 +177,33 @@ service cloud.firestore {
       allow update, delete: if isValidId(id) && isAdmin();
     }
 
-    // Utilisateurs : lecture / modification strictly son propre UID ou Admin
+    function isValidPublicUserRegistration(data) {
+      return !hasSecretAdFields(data)
+        && data.status == 'EN ATTENTE'
+        && data.role in ['client', 'prestataire', 'entreprise', 'CLIENT', 'PRESTATAIRE', 'ENTREPRISE']
+        && data.commune is string && data.commune.size() >= 1 && data.commune.size() <= 80
+        && (('nom' in data && data.nom is string && data.nom.size() >= 1 && data.nom.size() <= 160)
+            || ('name' in data && data.name is string && data.name.size() >= 1 && data.name.size() <= 160))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && (!('telephone' in data) || (data.telephone is string && data.telephone.size() <= 40))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && (!('matricule' in data) || (data.matricule is string && data.matricule.size() <= 60))
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    // Utilisateurs : inscription publique validée (sans connexion admin préalable), lecture/modification strictement propriétaire ou Admin
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwnerUid(userId) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isSignedIn() && isValidId(userId) && (isAdmin() || (isOwnerUid(userId) && (!('status' in incoming()) || incoming().status == 'EN ATTENTE')));
+      allow create: if isValidId(userId) && (isAdmin() || isValidPublicUserRegistration(incoming()));
       allow update: if isSignedIn() && isValidId(userId) && (isAdmin() || (isOwnerUid(userId) && incoming().role == existing().role && (!('status' in incoming()) || !('status' in existing()) || incoming().status == existing().status)));
       allow delete: if isValidId(userId) && isAdmin();
     }
     match /utilisateurs/{utilisateurId} {
       allow get: if isValidId(utilisateurId) && (isOwnerUid(utilisateurId) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isSignedIn() && isValidId(utilisateurId) && (isAdmin() || (isOwnerUid(utilisateurId) && (!('status' in incoming()) || incoming().status == 'EN ATTENTE')));
+      allow create: if isValidId(utilisateurId) && (isAdmin() || isValidPublicUserRegistration(incoming()));
       allow update: if isSignedIn() && isValidId(utilisateurId) && (isAdmin() || (isOwnerUid(utilisateurId) && incoming().role == existing().role && incoming().status == existing().status));
       allow delete: if isValidId(utilisateurId) && isAdmin();
     }

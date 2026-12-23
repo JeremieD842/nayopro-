@@ -707,7 +707,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
           await publishProviderAndSubscriberOnline(res.provider, {
             requireGoogleAuth: false,
             isPublicSignup: true,
-          });
+          }).catch(() => {});
         }
         if (targetType === 'VENDEUR') {
           await saveVendeurOnline({
@@ -721,7 +721,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             commune: upCommune,
             quartier: upQuartier || undefined,
             deliveryToday: true,
-          });
+          }).catch(() => {});
         } else if (targetType === 'FOURNISSEUR') {
           await saveFournisseurOnline({
             id: res.provider?.id || `fourn_${res.user.id}`,
@@ -733,7 +733,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             supplyDomain: upProfession.trim(),
             commune: upCommune,
             deliveryToday: true,
-          });
+          }).catch(() => {});
         } else if (targetType === 'ENTREPRISE') {
           await saveEntrepriseOnline({
             id: res.provider?.id || `ent_${res.user.id}`,
@@ -758,7 +758,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                   ? `${parsedCdf} CDF`
                   : tx(lang, 'Prix à débattre', 'Ntalo ya kosolola', 'Price negotiable', 'Bei ya mazungumzo'),
             websiteUrl: regCompanyWebsite.trim() || undefined,
-          });
+          }).catch(() => {});
         }
 
         // Enregistrer les rôles cochés (multi-rôles sur 1 seul compte)
