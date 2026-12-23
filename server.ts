@@ -270,6 +270,10 @@ export async function createApp(
           })
         );
         app.get('*', (req, res) => {
+          if (req.path.startsWith('/api/')) {
+            res.status(404).json({ error: 'API non trouvée' });
+            return;
+          }
           res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
           res.setHeader('Pragma', 'no-cache');
           res.setHeader('Expires', '0');
@@ -327,7 +331,14 @@ async function startServer(): Promise<void> {
   httpServer.on('request', app);
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`NAYOpro serveur actif sur http://0.0.0.0:${PORT}`);
-    startDailyBackupScheduler();
+    const bootTimer = setTimeout(() => {
+      startDailyBackupScheduler();
+    }, 100);
+    if (typeof bootTimer.unref === 'function') bootTimer.unref();
+  });
+
+  process.on('unhandledRejection', (reason) => {
+    console.error('[NAYOPRO] unhandledRejection:', reason);
   });
 }
 
