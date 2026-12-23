@@ -1,0 +1,588 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  BookOpen,
+  Briefcase,
+  CheckCircle2,
+  Heart,
+  PlusCircle,
+  Search,
+  Send,
+  ShoppingBag,
+  Sparkles,
+  Users,
+  AlertCircle,
+} from 'lucide-react';
+import { firebaseAuth, isFirebaseAdminSignedIn, waitForFirebaseAuthReady } from '../lib/firebase.ts';
+import {
+  type CommunauteGroupe,
+  type CommunautePublication,
+  creerGroupeAdmin,
+  fetchGroupesCommunaute,
+  fetchMesGroupes,
+  fetchPublicationsCommunaute,
+  likerPublication,
+  publierCommunaute,
+  rejoindreGroupe,
+} from '../lib/communauteService.ts';
+import type { ExpertProfile } from '../types.ts';
+
+interface CommunauteViewProps {
+  onNavigateBibliotheque: () => void;
+  onNavigateMarket: () => void;
+  onBackToMain?: () => void;
+  providers?: ExpertProfile[];
+  initialThemeFilter?: string | null;
+  currentUserName?: string;
+  isAdmin?: boolean;
+}
+
+const STARTER_GROUPES: Array<{ nom: string; theme: string; description: string }> = [
+  {
+    nom: 'Entrepreneurs et PME',
+    theme: 'Économie & Gestion',
+    description: 'Échanges entre fondateurs, dirigeants PME, commerçants et investisseurs.',
+  },
+  {
+    nom: 'Ingénieurs & Tech RDC',
+    theme: 'Science & Technologie',
+    description: 'Développeurs, électriciens, BTP et innovateurs techniques.',
+  },
+  {
+    nom: 'Juristes & Gouvernance',
+    theme: 'Droit & Politique',
+    description: 'Avocats, conseillers, étudiants en droit et conformité.',
+  },
+  {
+    nom: 'Lecteurs & Auteurs NAYOpro',
+    theme: 'Littérature & Romans',
+    description: 'Discussions autour des ouvrages validés de la Bibliothèque NAYOpro.',
+  },
+];
+
+export const CommunauteView: React.FC<CommunauteViewProps> = ({
+  onNavigateBibliotheque,
+  onNavigateMarket,
+  onBackToMain,
+  providers = [],
+  initialThemeFilter = null,
+  currentUserName = '',
+  isAdmin = false,
+}) => {
+  const [recherchePro, setRecherchePro] = useState(initialThemeFilter || '');
+  const [publications, setPublications] = useState<CommunautePublication[]>([]);
+  const [groupes, setGroupes] = useState<CommunauteGroupe[]>([]);
+  const [mesGroupes, setMesGroupes] = useState<string[]>([]);
+  const [selectedGroupeId, setSelectedGroupeId] = useState<string | null>(null);
+  const [newTexte, setNewTexte] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [feedback, setFeedback] = useState<{ text: string; ok: boolean } | null>(null);
+  const [adminGrpNom, setAdminGrpNom] = useState('');
+  const [adminGrpTheme, setAdminGrpTheme] = useState('Économie & Gestion');
+  const [adminGrpDesc, setAdminGrpDesc] = useState('');
+  const [firebaseUid, setFirebaseUid] = useState<string | null>(
+    () => firebaseAuth.currentUser?.uid || null
+  );
+  const [canAdminWrite, setCanAdminWrite] = useState<boolean>(
+    () => isAdmin && isFirebaseAdminSignedIn()
+  );
+
+  useEffect(() => {
+    if (initialThemeFilter) {
+      setRecherchePro(initialThemeFilter);
+    }
+  }, [initialThemeFilter]);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const user = await waitForFirebaseAuthReady();
+      const uid = user?.uid || null;
+      setFirebaseUid(uid);
+      setCanAdminWrite(isAdmin && isFirebaseAdminSignedIn(user));
+
+      const [pubs, grps, joined] = await Promise.all([
+        fetchPublicationsCommunaute(50),
+        fetchGroupesCommunaute(50),
+        uid ? fetchMesGroupes(uid) : Promise.resolve([]),
+      ]);
+      setPublications(pubs);
+      setGroupes(grps);
+      setMesGroupes(joined);
+    } finally {
+      setLoading(false);
+    }
+  }, [isAdmin]);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  const handlePublier = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newTexte.trim();
+    if (!clean) return;
+    if (!firebaseUid) {
+      setFeedback({
+        text: 'Connectez-vous avec votre compte Google/Firebase pour publier dans la Communauté.',
+        ok: false,
+      });
+      return;
+    }
+    setSubmitting(true);
+    setFeedback(null);
+    try {
+      await publierCommunaute(firebaseUid, clean, selectedGroupeId, currentUserName || 'Membre NAYOpro');
+      setNewTexte('');
+      setFeedback({ text: 'Publication ajoutée au fil Communauté !', ok: true });
+      await loadData();
+    } catch {
+      setFeedback({ text: "Impossible d'envoyer la publication. Vérifiez votre connexion.", ok: false });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRejoindre = async (groupeId: string, nomGroupe: string) => {
+    if (!firebaseUid) {
+      setFeedback({
+        text: 'Connectez-vous avec votre compte pour rejoindre ce groupe.',
+        ok: false,
+      });
+      return;
+    }
+    if (mesGroupes.includes(groupeId)) {
+      setSelectedGroupeId(groupeId);
+      return;
+    }
+    setFeedback(null);
+    try {
+      await rejoindreGroupe(firebaseUid, groupeId);
+      setMesGroupes((prev) => [...prev, groupeId]);
+      setSelectedGroupeId(groupeId);
+      setFeedback({ text: `Vous avez rejoint le groupe « ${nomGroupe} » !`, ok: true });
+    } catch {
+      setFeedback({ text: 'Impossible de rejoindre ce groupe pour le moment.', ok: false });
+    }
+  };
+
+  const handleLike = async (pubId: string) => {
+    if (!firebaseUid) {
+      setFeedback({ text: 'Connectez-vous pour aimer une publication.', ok: false });
+      return;
+    }
+    try {
+      await likerPublication(pubId);
+      setPublications((prev) =>
+        prev.map((p) => (p.id === pubId ? { ...p, likes: p.likes + 1 } : p))
+      );
+    } catch {
+      // ignore quietly
+    }
+  };
+
+  const handleCreateGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminGrpNom.trim() || !adminGrpTheme.trim()) return;
+    setFeedback(null);
+    try {
+      await creerGroupeAdmin(adminGrpNom, adminGrpTheme, adminGrpDesc);
+      setAdminGrpNom('');
+      setAdminGrpDesc('');
+      setFeedback({ text: 'Groupe créé dans la Communauté !', ok: true });
+      await loadData();
+    } catch {
+      setFeedback({ text: 'Création de groupe réservée à l’Admin.', ok: false });
+    }
+  };
+
+  const handleInitStarterGroups = async () => {
+    if (!canAdminWrite) return;
+    setSubmitting(true);
+    try {
+      const existingThemes = new Set(groupes.map((g) => g.nom.toLowerCase()));
+      for (const starter of STARTER_GROUPES) {
+        if (!existingThemes.has(starter.nom.toLowerCase())) {
+          await creerGroupeAdmin(starter.nom, starter.theme, starter.description);
+        }
+      }
+      setFeedback({ text: 'Groupes de base initialisés.', ok: true });
+      await loadData();
+    } catch {
+      setFeedback({ text: 'Erreur initialisation des groupes.', ok: false });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const needle = recherchePro.trim().toLowerCase();
+
+  const filteredPublications = useMemo(() => {
+    return publications.filter((p) => {
+      const matchGroupe = !selectedGroupeId || p.groupeId === selectedGroupeId;
+      const matchSearch =
+        !needle ||
+        p.texte.toLowerCase().includes(needle) ||
+        (p.auteurNom || '').toLowerCase().includes(needle);
+      return matchGroupe && matchSearch;
+    });
+  }, [publications, selectedGroupeId, needle]);
+
+  const filteredGroupes = useMemo(() => {
+    if (!needle) return groupes;
+    return groupes.filter(
+      (g) =>
+        g.nom.toLowerCase().includes(needle) ||
+        g.theme.toLowerCase().includes(needle) ||
+        (g.description || '').toLowerCase().includes(needle)
+    );
+  }, [groupes, needle]);
+
+  const matchingPros = useMemo(() => {
+    if (!needle) return [];
+    return providers
+      .filter((p) => p && p.subscriptionStatus === 'ACTIF')
+      .filter(
+        (p) =>
+          (p.name || '').toLowerCase().includes(needle) ||
+          (p.profession || '').toLowerCase().includes(needle) ||
+          (p.accountCategory || '').toLowerCase().includes(needle) ||
+          (p.commune || '').toLowerCase().includes(needle)
+      )
+      .slice(0, 6);
+  }, [providers, needle]);
+
+  const activeGroupObj = groupes.find((g) => g.id === selectedGroupeId) || null;
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-8 font-sans">
+      <div id="communaute" className="max-w-7xl mx-auto space-y-6">
+        {/* Barre de navigation dédiée : Bibliothèque | Communauté | Marché */}
+        <nav className="flex flex-wrap items-center gap-2.5 bg-slate-900/90 border border-slate-800 p-3 rounded-2xl shadow-lg">
+          {onBackToMain && (
+            <button
+              type="button"
+              onClick={onBackToMain}
+              className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1.5 border border-slate-700 transition"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Accueil
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onNavigateBibliotheque}
+            className="px-4 py-2 rounded-xl bg-slate-950 hover:bg-blue-900/40 text-blue-300 border border-blue-500/30 text-xs font-bold flex items-center gap-1.5 transition"
+          >
+            <BookOpen className="w-4 h-4" /> NAYOpro Bibliothèque
+          </button>
+          <button
+            type="button"
+            aria-current="page"
+            className="px-4 py-2 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-black flex items-center gap-1.5 shadow"
+          >
+            <Users className="w-4 h-4" /> NAYOpro Communauté
+          </button>
+          <button
+            type="button"
+            onClick={onNavigateMarket}
+            className="px-4 py-2 rounded-xl bg-slate-950 hover:bg-amber-900/30 text-[#FFC107] border border-amber-500/30 text-xs font-bold flex items-center gap-1.5 transition"
+          >
+            <ShoppingBag className="w-4 h-4" /> Marché NAYOpro
+          </button>
+        </nav>
+
+        {/* En-tête V9 */}
+        <div className="bg-gradient-to-r from-[#071A3E] via-teal-950/80 to-slate-900 p-6 md:p-8 rounded-3xl border border-[#00C2A8]/30 shadow-2xl space-y-4">
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+            <div className="flex items-center gap-4">
+              <div className="p-3.5 bg-[#00C2A8] text-[#071A3E] rounded-2xl shadow-lg">
+                <Users className="w-8 h-8" />
+              </div>
+              <div>
+                <span className="text-[11px] uppercase tracking-wider text-[#00C2A8] font-black">
+                  Réseau Professionnel & Groupes
+                </span>
+                <h2 className="text-2xl md:text-4xl font-black text-white">NAYOpro Communauté</h2>
+                <p className="text-sm text-slate-300">
+                  Échangez avec les experts, partenaires, fournisseurs et lecteurs NAYOpro.
+                </p>
+              </div>
+            </div>
+            {initialThemeFilter && (
+              <div className="text-xs px-3.5 py-2 rounded-xl bg-blue-500/15 border border-blue-400/30 text-blue-200 font-semibold">
+                Passerelle Bibliothèque : thème « {initialThemeFilter} »
+              </div>
+            )}
+          </div>
+
+          <div className="relative">
+            <Search className="absolute left-4 top-3.5 w-5 h-5 text-slate-400" />
+            <input
+              id="recherchePro"
+              type="text"
+              value={recherchePro}
+              onChange={(e) => setRecherchePro(e.target.value)}
+              placeholder="Rechercher un professionnel, partenaire, fournisseur..."
+              className="w-full bg-slate-950 border border-slate-700 rounded-2xl pl-12 pr-4 py-3 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-[#00C2A8] transition"
+            />
+          </div>
+        </div>
+
+        {feedback && (
+          <div
+            className={`rounded-2xl px-4 py-3 text-sm font-semibold flex items-center gap-2 border ${
+              feedback.ok
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                : 'bg-red-500/10 border-red-500/30 text-red-300'
+            }`}
+          >
+            {feedback.ok ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+            <span>{feedback.text}</span>
+          </div>
+        )}
+
+        {/* Résultats professionnels / partenaires / fournisseurs réels */}
+        {matchingPros.length > 0 && (
+          <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 space-y-3">
+            <h3 className="text-sm font-black text-[#FFC107] flex items-center gap-2">
+              <Briefcase className="w-4 h-4" /> Professionnels & Fournisseurs correspondants ({matchingPros.length})
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {matchingPros.map((pro) => (
+                <div key={pro.id} className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 text-xs space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <strong className="text-white truncate">{pro.name}</strong>
+                    <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-[#00C2A8] font-bold">
+                      {pro.accountCategory}
+                    </span>
+                  </div>
+                  <p className="text-slate-300">{pro.profession}</p>
+                  <p className="text-slate-500">{pro.commune}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Corps principal : Fil d'actualité + Groupes */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          {/* Colonne gauche : Fil d'actualité */}
+          <div className="lg:col-span-2 space-y-5">
+            <form
+              onSubmit={(e) => void handlePublier(e)}
+              className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 space-y-3 shadow-xl"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#00C2A8]">
+                  {activeGroupObj ? `Publier dans « ${activeGroupObj.nom} »` : 'Publier sur le fil général'}
+                </span>
+                {activeGroupObj && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedGroupeId(null)}
+                    className="text-xs text-slate-400 hover:text-white underline"
+                  >
+                    Revenir au fil global
+                  </button>
+                )}
+              </div>
+              <textarea
+                rows={3}
+                maxLength={2000}
+                value={newTexte}
+                onChange={(e) => setNewTexte(e.target.value)}
+                placeholder="Partagez une actualité, une recherche de partenaire, un retour d'expérience..."
+                className="w-full bg-slate-950 border border-slate-700 rounded-2xl p-3.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-[#00C2A8] resize-none"
+              />
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={submitting || !newTexte.trim()}
+                  className="px-5 py-2.5 bg-[#00C2A8] hover:bg-emerald-400 disabled:opacity-50 text-[#071A3E] font-black rounded-xl text-sm flex items-center gap-2 transition"
+                >
+                  <Send className="w-4 h-4" /> Publier
+                </button>
+              </div>
+            </form>
+
+            <div id="filActualite" className="space-y-4">
+              {loading ? (
+                <div className="text-center py-12 text-slate-400 text-sm">Chargement du fil Communauté...</div>
+              ) : filteredPublications.length === 0 ? (
+                <div className="bg-slate-900/60 border border-slate-800 rounded-3xl p-10 text-center space-y-2">
+                  <Sparkles className="w-10 h-10 text-slate-600 mx-auto" />
+                  <h3 className="text-base font-bold text-white">Aucune publication pour le moment</h3>
+                  <p className="text-xs text-slate-400">
+                    Soyez le premier à partager une actualité ou rejoignez un groupe thématique.
+                  </p>
+                </div>
+              ) : (
+                filteredPublications.map((pub) => {
+                  const grp = pub.groupeId ? groupes.find((g) => g.id === pub.groupeId) : null;
+                  return (
+                    <article
+                      key={pub.id}
+                      className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 space-y-3 shadow-lg"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-2">
+                          <strong className="text-white text-sm">
+                            {pub.auteurNom || 'Membre NAYOpro'}
+                          </strong>
+                          {grp && (
+                            <span className="px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/25 font-semibold">
+                              {grp.nom}
+                            </span>
+                          )}
+                          {pub.sponsorise && (
+                            <span className="px-2 py-0.5 rounded bg-amber-500/20 text-[#FFC107] font-bold">
+                              Sponsorisé
+                            </span>
+                          )}
+                        </div>
+                        {pub.date && (
+                          <span className="text-slate-500">{pub.date.toLocaleDateString('fr-FR')}</span>
+                        )}
+                      </div>
+                      <p className="text-sm text-slate-200 whitespace-pre-wrap leading-relaxed">{pub.texte}</p>
+                      <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between">
+                        <button
+                          type="button"
+                          onClick={() => void handleLike(pub.id)}
+                          className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-400 hover:text-pink-400 transition"
+                        >
+                          <Heart className="w-4 h-4" /> {pub.likes}
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          {/* Colonne droite : Groupes thématiques */}
+          <div id="groupes" className="space-y-4">
+            <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 space-y-4 shadow-xl">
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-black text-white flex items-center gap-2">
+                  <Users className="w-5 h-5 text-[#00C2A8]" /> Groupes ({filteredGroupes.length})
+                </h3>
+                {selectedGroupeId && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedGroupeId(null)}
+                    className="text-xs text-[#00C2A8] hover:underline font-bold"
+                  >
+                    Tous
+                  </button>
+                )}
+              </div>
+
+              {filteredGroupes.length === 0 ? (
+                <div className="text-xs text-slate-400 space-y-3 bg-slate-950 p-4 rounded-2xl border border-slate-800">
+                  <p>Aucun groupe enregistré dans Firestore pour le moment.</p>
+                  {canAdminWrite && (
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => void handleInitStarterGroups()}
+                      className="w-full py-2 bg-[#00C2A8] text-[#071A3E] font-black rounded-xl text-xs hover:bg-emerald-400 transition"
+                    >
+                      Initialiser les 4 groupes de base
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {filteredGroupes.map((grp) => {
+                    const joined = mesGroupes.includes(grp.id);
+                    const isSelected = selectedGroupeId === grp.id;
+                    return (
+                      <div
+                        key={grp.id}
+                        className={`p-4 rounded-2xl border transition space-y-2 ${
+                          isSelected
+                            ? 'bg-teal-950/40 border-[#00C2A8]'
+                            : 'bg-slate-950 border-slate-800 hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <h4 className="text-sm font-bold text-white">{grp.nom}</h4>
+                            <span className="text-[11px] text-blue-300 font-semibold">{grp.theme}</span>
+                          </div>
+                        </div>
+                        {grp.description && (
+                          <p className="text-xs text-slate-400 leading-relaxed">{grp.description}</p>
+                        )}
+                        <div className="flex gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => void handleRejoindre(grp.id, grp.nom)}
+                            className={`flex-1 py-2 rounded-xl text-xs font-black transition ${
+                              joined
+                                ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/30'
+                                : 'bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E]'
+                            }`}
+                          >
+                            {joined ? 'Membre ✓ (Filtrer)' : 'Rejoindre'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Création de groupe (Admin uniquement) */}
+              {canAdminWrite && (
+                <form
+                  onSubmit={(e) => void handleCreateGroup(e)}
+                  className="pt-4 border-t border-slate-800 space-y-2.5"
+                >
+                  <p className="text-xs font-bold text-[#FFC107] flex items-center gap-1.5">
+                    <PlusCircle className="w-4 h-4" /> Créer un groupe (Admin)
+                  </p>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    placeholder="Nom du groupe (ex: Entrepreneurs et PME)"
+                    value={adminGrpNom}
+                    onChange={(e) => setAdminGrpNom(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500"
+                  />
+                  <input
+                    type="text"
+                    maxLength={100}
+                    placeholder="Thème (ex: Économie & Gestion)"
+                    value={adminGrpTheme}
+                    onChange={(e) => setAdminGrpTheme(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500"
+                  />
+                  <input
+                    type="text"
+                    maxLength={400}
+                    placeholder="Description courte..."
+                    value={adminGrpDesc}
+                    onChange={(e) => setAdminGrpDesc(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500"
+                  />
+                  <button
+                    type="submit"
+                    className="w-full py-2 bg-[#FFC107] text-[#071A3E] font-black rounded-xl text-xs hover:brightness-105 transition"
+                  >
+                    Ajouter le groupe
+                  </button>
+                </form>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default CommunauteView;

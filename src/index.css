@@ -79,3 +79,21 @@
   animation: nayo-shake 0.38s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
 
+@keyframes bouge {
+  0% {
+    transform: scale(0.7) rotate(-5deg);
+    opacity: 0;
+  }
+  50% {
+    transform: scale(1.05) rotate(2deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+    opacity: 1;
+  }
+}
+
+.animate-nayo-bouge {
+  animation: bouge 0.6s ease-in-out;
+}

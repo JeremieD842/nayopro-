@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { BookOpen, Search, Filter, ShieldCheck, UserCheck, Calendar, BookMarked, ArrowLeft, Sparkles, ShoppingBag, Globe, CheckCircle } from 'lucide-react';
+import { BookOpen, Search, Filter, ShieldCheck, UserCheck, Calendar, BookMarked, ArrowLeft, Sparkles, ShoppingBag, Globe, CheckCircle, Users } from 'lucide-react';
 import EspaceAuteur from './EspaceAuteur';
 import LecteurLivre from './LecteurLivre';
 import MesLivres from './MesLivres';
 import { INITIAL_DEPARTMENTS } from '../data/kinshasaData.ts';
+import { suggererGroupe } from '../lib/communauteService.ts';
 
 interface BookItem {
   id: string;
@@ -26,15 +27,24 @@ interface BookItem {
     uniqueReference: string;
   };
   authorEmail?: string;
+  vues_total?: number;
 }
 
 interface BibliothequeViewProps {
   onBackToMain?: () => void;
+  onOpenCommunaute?: (theme?: string) => void;
+  onOpenMarket?: () => void;
   isAdmin?: boolean;
   currentUserEmail?: string;
 }
 
-export const BibliothequeView: React.FC<BibliothequeViewProps> = ({ onBackToMain, isAdmin = false, currentUserEmail = 'client.apercu@nayopro.local' }) => {
+export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
+  onBackToMain,
+  onOpenCommunaute,
+  onOpenMarket,
+  isAdmin = false,
+  currentUserEmail = 'client.apercu@nayopro.local',
+}) => {
   const [books, setBooks] = useState<BookItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -46,10 +56,33 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({ onBackToMain
   const [customLanguages, setCustomLanguages] = useState<string[]>(['fr', 'en', 'ln', 'sw', 'pt', 'es', 'ar']);
   const [newLangInput, setNewLangInput] = useState('');
   const [aiInsights, setAiInsights] = useState<string | null>(null);
+  const [suggestedGroupNames, setSuggestedGroupNames] = useState<Record<string, string>>({});
 
   useEffect(() => {
     fetchBooks();
   }, []);
+
+  useEffect(() => {
+    const uniqueThemes = Array.from(new Set(books.map((b) => b.category).filter(Boolean)));
+    if (uniqueThemes.length === 0) return;
+    let cancelled = false;
+    Promise.all(
+      uniqueThemes.slice(0, 8).map(async (theme) => {
+        const list = await suggererGroupe(theme);
+        return [theme, list[0]?.nom || 'Entrepreneurs et PME'] as const;
+      })
+    )
+      .then((pairs) => {
+        if (cancelled) return;
+        const map: Record<string, string> = {};
+        for (const [theme, grpName] of pairs) map[theme] = grpName;
+        setSuggestedGroupNames(map);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [books]);
 
   const fetchBooks = async () => {
     try {
@@ -127,6 +160,34 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({ onBackToMain
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-8 font-sans">
+      {/* Navigation séparée : Bibliothèque | Communauté | Marché */}
+      <nav className="max-w-7xl mx-auto mb-5 flex flex-wrap items-center gap-2.5 bg-slate-900/90 border border-slate-800 p-3 rounded-2xl shadow-lg">
+        <button
+          type="button"
+          aria-current="page"
+          className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-black flex items-center gap-1.5 shadow"
+        >
+          <BookOpen className="w-4 h-4" /> NAYOpro Bibliothèque
+        </button>
+        {onOpenCommunaute && (
+          <button
+            type="button"
+            onClick={() => onOpenCommunaute()}
+            className="px-4 py-2 rounded-xl bg-slate-950 hover:bg-teal-900/40 text-[#00C2A8] border border-[#00C2A8]/30 text-xs font-bold flex items-center gap-1.5 transition"
+          >
+            <Users className="w-4 h-4" /> NAYOpro Communauté
+          </button>
+        )}
+        {onOpenMarket && (
+          <button
+            type="button"
+            onClick={onOpenMarket}
+            className="px-4 py-2 rounded-xl bg-slate-950 hover:bg-amber-900/30 text-[#FFC107] border border-amber-500/30 text-xs font-bold flex items-center gap-1.5 transition"
+          >
+            <ShoppingBag className="w-4 h-4" /> Marché NAYOpro
+          </button>
+        )}
+      </nav>
       {/* En-tête de la Bibliothèque Nayo Pro V9 */}
       <div className="max-w-7xl mx-auto mb-8">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-gradient-to-r from-blue-900/70 via-indigo-950/90 to-slate-900 p-6 md:p-8 rounded-3xl border border-blue-500/30 shadow-2xl">
@@ -316,25 +377,42 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({ onBackToMain
                         <h3 className="text-lg font-black text-white line-clamp-1 group-hover:text-blue-400 transition">{book.title}</h3>
                         {book.subtitle && <p className="text-xs text-slate-400 line-clamp-1 mt-1">{book.subtitle}</p>}
                         <p className="text-sm font-bold text-slate-300 mt-2">Par {book.authorName}</p>
+                        <p className="text-xs font-semibold text-amber-300 mt-1">
+                          👁️ {book.vues_total ?? 0} vues
+                        </p>
                         {book.publisher && <p className="text-xs text-slate-500">Édition : {book.publisher}</p>}
                         <p className="text-xs text-slate-400 mt-3 line-clamp-3 leading-relaxed">{book.summary}</p>
                       </div>
                     </div>
 
-                    <div className="p-6 pt-0 flex gap-2">
-                      <button
-                        onClick={() => setReadingBook(book)}
-                        className="flex-1 py-3 bg-blue-600 hover:bg-blue-500 text-white rounded-2xl font-bold text-sm transition flex items-center justify-center gap-2 shadow-xl shadow-blue-600/30"
-                      >
-                        <BookOpen className="w-4 h-4" /> Lire
-                      </button>
-                      <button
-                        onClick={() => handleBuyBook(book)}
-                        title="Acquérir l'ouvrage"
-                        className="px-4 py-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-2xl font-bold text-sm transition shadow-xl shadow-emerald-600/30 flex items-center justify-center"
-                      >
-                        <ShoppingBag className="w-4 h-4" />
-                      </button>
+                    <div className="p-6 pt-0 space-y-2.5">
+                      {onOpenCommunaute && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenCommunaute(book.category)}
+                          className="w-full py-2 px-3 bg-teal-950/60 hover:bg-teal-900/60 border border-[#00C2A8]/30 text-[#00C2A8] rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 transition text-center"
+                        >
+                          <Users className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">
+                            Ce livre parle de {book.category} → Rejoindre le groupe {suggestedGroupNames[book.category] || 'Entrepreneurs et PME'}
+                          </span>
+                        </button>
+                      )}
+                      <div className="flex gap-2">
+                        <button
+                          onClick={() => setReadingBook(book)}
+                          className="flex-1 py-3 bg-blue-600 hover:bg-blue-500 text-white rounded-2xl font-bold text-sm transition flex items-center justify-center gap-2 shadow-xl shadow-blue-600/30"
+                        >
+                          <BookOpen className="w-4 h-4" /> Lire
+                        </button>
+                        <button
+                          onClick={() => handleBuyBook(book)}
+                          title="Acquérir l'ouvrage"
+                          className="px-4 py-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-2xl font-bold text-sm transition shadow-xl shadow-emerald-600/30 flex items-center justify-center"
+                        >
+                          <ShoppingBag className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ))}

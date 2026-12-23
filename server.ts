@@ -155,6 +155,33 @@ export async function createApp(
     });
   });
 
+  const serverStartupBuildId =
+    process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 12) ||
+    process.env.GITHUB_SHA?.slice(0, 12) ||
+    `srv-${Date.now()}`;
+  const serverStartupTime = new Date().toISOString();
+  app.get('/api/version', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    try {
+      const versionFile = path.resolve(process.cwd(), 'dist', 'version.json');
+      if (fs.existsSync(versionFile)) {
+        const parsed = JSON.parse(fs.readFileSync(versionFile, 'utf8')) as {
+          buildId?: string;
+          buildTime?: string;
+        };
+        if (parsed?.buildId) {
+          res.json({ ok: true, buildId: parsed.buildId, buildTime: parsed.buildTime || serverStartupTime });
+          return;
+        }
+      }
+    } catch {
+      // fallback to startup id
+    }
+    res.json({ ok: true, buildId: serverStartupBuildId, buildTime: serverStartupTime });
+  });
+
   // Routes intégrées NAYO.PRO : Assistant Chat (Double Gardien + 3 coups) + Commerce Mondial Escrow 80/20
   registerNayoProCoreRoutes(app, {
     requireAuth,
@@ -230,7 +257,11 @@ export async function createApp(
         app.use(
           express.static(distDir, {
             setHeaders: (res, filePath) => {
-              if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
+              if (
+                filePath.endsWith('index.html') ||
+                filePath.endsWith('sw.js') ||
+                filePath.endsWith('version.json')
+              ) {
                 res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
                 res.setHeader('Pragma', 'no-cache');
                 res.setHeader('Expires', '0');

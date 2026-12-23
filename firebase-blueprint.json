@@ -1109,6 +1109,134 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["message", "createdAt"]
+    },
+    "Auteur": {
+      "title": "Auteur",
+      "description": "Author registered directly at the Admin Bureau for Bibliothèque NAYOpro (Admin-only).",
+      "type": "object",
+      "properties": {
+        "nom": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "telephone": { "type": "string", "maxLength": 60 },
+        "pays": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["auteur"] },
+        "statut": { "type": "string", "enum": ["actif", "inactif"] },
+        "vues_total_auteur": { "type": "number" },
+        "date_inscription": { "type": "string", "format": "date-time" },
+        "inscrit_par": { "type": "string", "enum": ["bureau"] }
+      },
+      "required": ["nom", "email", "role", "statut", "vues_total_auteur", "date_inscription", "inscrit_par"]
+    },
+    "CommunautePublication": {
+      "title": "CommunautePublication",
+      "description": "Public post inside NAYOpro Communauté feed.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "auteurNom": { "type": "string", "maxLength": 120 },
+        "texte": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "groupeId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "format": "date-time" },
+        "likes": { "type": "number" },
+        "sponsorise": { "type": "boolean" }
+      },
+      "required": ["userId", "texte", "date", "likes", "sponsorise"]
+    },
+    "CommunauteGroupe": {
+      "title": "CommunauteGroupe",
+      "description": "Thematic community group linked with Bibliothèque book themes.",
+      "type": "object",
+      "properties": {
+        "nom": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "theme": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 400 },
+        "date": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nom", "theme"]
+    },
+    "CommunauteMembreGroupe": {
+      "title": "CommunauteMembreGroupe",
+      "description": "Membership record tying a user to a NAYOpro Communauté group.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "groupeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "date": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "groupeId", "date"]
+    },
+    "LivrePublic": {
+      "title": "LivrePublic",
+      "description": "Published book metadata and cumulative view counter.",
+      "type": "object",
+      "properties": {
+        "titre": { "type": "string", "maxLength": 200 },
+        "auteur": { "type": "string", "maxLength": 160 },
+        "auteurId": { "type": "string", "maxLength": 128 },
+        "couverture": { "type": "string", "maxLength": 2048 },
+        "vues_total": { "type": "number" }
+      },
+      "required": ["vues_total"]
+    },
+    "LivreVue": {
+      "title": "LivreVue",
+      "description": "Daily per-user deduplicated book view record (1 view per person per day).",
+      "type": "object",
+      "properties": {
+        "livreId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "trimestre": { "type": "string", "minLength": 6, "maxLength": 10 }
+      },
+      "required": ["livreId", "userId", "date", "trimestre"]
+    },
+    "LivreVueStat": {
+      "title": "LivreVueStat",
+      "description": "Quarterly aggregated view stats per book.",
+      "type": "object",
+      "properties": {
+        "livreId": { "type": "string", "maxLength": 128 },
+        "trimestre": { "type": "string", "maxLength": 10 },
+        "titre": { "type": "string", "maxLength": 200 },
+        "auteur": { "type": "string", "maxLength": 160 },
+        "auteurId": { "type": "string", "maxLength": 128 },
+        "couverture": { "type": "string", "maxLength": 2048 },
+        "nombre_vues": { "type": "number" }
+      },
+      "required": ["livreId", "trimestre", "nombre_vues"]
+    },
+    "NayoTvPub": {
+      "title": "NayoTvPub",
+      "description": "Featured 7-day quarterly winning book ad on NAYOpro TV.",
+      "type": "object",
+      "properties": {
+        "livreId": { "type": "string", "maxLength": 128 },
+        "titre": { "type": "string", "maxLength": 200 },
+        "auteur": { "type": "string", "maxLength": 160 },
+        "auteurId": { "type": "string", "maxLength": 128 },
+        "couverture": { "type": "string", "maxLength": 2048 },
+        "vues_trimestre": { "type": "number" },
+        "badge": { "type": "string", "maxLength": 120 },
+        "type": { "type": "string", "maxLength": 60 },
+        "duree": { "type": "string", "maxLength": 40 },
+        "date_debut": { "type": "string", "format": "date-time" },
+        "date_fin": { "type": "string", "format": "date-time" },
+        "actif": { "type": "boolean" },
+        "automatique": { "type": "boolean" }
+      },
+      "required": ["livreId", "titre", "actif"]
+    },
+    "NotificationAuteur": {
+      "title": "NotificationAuteur",
+      "description": "Private notification sent to an author when their book wins or expires.",
+      "type": "object",
+      "properties": {
+        "auteurId": { "type": "string", "maxLength": 128 },
+        "message": { "type": "string", "maxLength": 500 },
+        "date": { "type": "string", "format": "date-time" },
+        "lu": { "type": "boolean" }
+      },
+      "required": ["auteurId", "message", "date"]
     }
   },
   "firestore": {
@@ -1291,6 +1419,42 @@
     "/remarques_clients/{remId}": {
       "schema": { "$ref": "#/entities/RemarqueClient" },
       "description": "Client feedback and chat remarks (auth create, Admin-only read/manage)."
+    },
+    "/auteurs/{auteurId}": {
+      "schema": { "$ref": "#/entities/Auteur" },
+      "description": "Authors enrolled by Admin at the Bureau for Bibliothèque NAYOpro (strictly Admin-only)."
+    },
+    "/communaute_publications/{pubId}": {
+      "schema": { "$ref": "#/entities/CommunautePublication" },
+      "description": "NAYOpro Communauté feed posts."
+    },
+    "/communaute_groupes/{groupeId}": {
+      "schema": { "$ref": "#/entities/CommunauteGroupe" },
+      "description": "NAYOpro Communauté thematic groups."
+    },
+    "/communaute_membres_groupes/{membreId}": {
+      "schema": { "$ref": "#/entities/CommunauteMembreGroupe" },
+      "description": "NAYOpro Communauté group memberships."
+    },
+    "/livres/{livreId}": {
+      "schema": { "$ref": "#/entities/LivrePublic" },
+      "description": "Published Bibliothèque books view counter."
+    },
+    "/livres_vues/{vueId}": {
+      "schema": { "$ref": "#/entities/LivreVue" },
+      "description": "Daily per-user deduplicated book views."
+    },
+    "/livres_vues_stats/{statId}": {
+      "schema": { "$ref": "#/entities/LivreVueStat" },
+      "description": "Quarterly aggregated view statistics per book."
+    },
+    "/nayo_tv_pubs/{pubId}": {
+      "schema": { "$ref": "#/entities/NayoTvPub" },
+      "description": "7-day automatic NAYOpro TV featured book winner."
+    },
+    "/notifications_auteurs/{notifId}": {
+      "schema": { "$ref": "#/entities/NotificationAuteur" },
+      "description": "Private author notifications."
     }
   }
 }

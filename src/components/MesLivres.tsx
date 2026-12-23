@@ -12,6 +12,7 @@ interface BookItem {
   language: string;
   category: string;
   status?: string;
+  vues_total?: number;
 }
 
 interface MesLivresProps {
@@ -75,6 +76,7 @@ export const MesLivres: React.FC<MesLivresProps> = ({ userEmail, onReadBook }) =
                 </span>
                 <h4 className="text-lg font-bold text-white mt-3">{book.title}</h4>
                 <p className="text-sm text-slate-300 mt-1">Par {book.authorName}</p>
+                <p className="text-xs font-semibold text-amber-300 mt-1">👁️ {book.vues_total ?? 0} vues</p>
                 <p className="text-xs text-slate-400 mt-2 line-clamp-3">{book.summary}</p>
               </div>
 

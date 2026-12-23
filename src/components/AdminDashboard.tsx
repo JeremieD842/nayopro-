@@ -45,6 +45,11 @@ import {
   type AdminMemberDossierResponse,
   type AdminOverviewResponse,
 } from '../lib/api.ts';
+import {
+  checkAndApplyAppUpdate,
+  getSavedAdminActiveMenu,
+  saveAdminActiveMenu,
+} from '../lib/appAutoUpdate.ts';
 import type { AdminAccountRoleType } from '../lib/adminLiveBridge.ts';
 import { resolveSubscriptionConfig } from '../lib/currency.tsx';
 import {
@@ -147,7 +152,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const [data, setData] = useState<AdminOverviewResponse | null>(null);
   const [serverVerifiedAdmin, setServerVerifiedAdmin] = useState(false);
-  const [menu, setMenu] = useState<AdminMenu>('dashboard');
+  const [menu, setMenu] = useState<AdminMenu>(() => {
+    const saved = getSavedAdminActiveMenu();
+    const validMenus: AdminMenu[] = [
+      'dashboard', 'founder', 'pricing', 'visitors', 'members', 'subscriptions',
+      'quotes', 'invoices', 'orders-market', 'machinery', 'ads', 'partenaires',
+      'demandes-photo', 'posters', 'catalogue', 'espace', 'security', 'assistant',
+      'settings', 'countries', 'cms-public', 'private-vault', 'hierarchy-staff',
+      'identity-checks', 'backups', 'boss-alerts', 'bibliotheque-admin',
+    ];
+    return saved && validMenus.includes(saved as AdminMenu) ? (saved as AdminMenu) : 'dashboard';
+  });
+  useEffect(() => {
+    saveAdminActiveMenu(menu);
+  }, [menu]);
   const [inscrireShortcutTick, setInscrireShortcutTick] = useState(0);
   const [inscrireShortcutRole, setInscrireShortcutRole] = useState<AdminAccountRoleType>('CLIENT');
   const [loading, setLoading] = useState(true);
@@ -1296,7 +1314,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           />
           <button
             type="button"
-            onClick={() => loadOverview(false)}
+            onClick={() => {
+              void checkAndApplyAppUpdate({ force: true }).then((result) => {
+                if (result.updated) {
+                  setActionNotice(
+                    tx(
+                      lang,
+                      'Nouvelle version détectée — actualisation automatique sans déconnexion...',
+                      'Version ya sika emonani — ezali kobongisa mbala moko...',
+                      'New version detected — refreshing automatically without logout...',
+                      'Toleo jipya limegunduliwa — inasasisha bila kutoka...'
+                    )
+                  );
+                } else {
+                  loadOverview(false);
+                }
+              });
+            }}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold whitespace-nowrap shrink-0"
           >
             <RefreshCw className="w-4 h-4" />

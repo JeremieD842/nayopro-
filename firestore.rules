@@ -136,6 +136,11 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidId(adId) && (isAdmin() || (incoming().status == 'EN ATTENTE' && !hasSecretAdFields(incoming())));
       allow update, delete: if isValidId(adId) && isAdmin();
     }
+    // Exception précise : lecture publique de panneau_publicitaire/actuel seulement (sans champs secrets), écriture Admin seulement
+    match /panneau_publicitaire/actuel {
+      allow get: if isAdmin() || resource == null || isPublicSafeDoc(resource.data);
+      allow create, update, delete: if isAdmin();
+    }
 
     // Produits marché : création connectée, modif/suppr propriétaire ou Admin
     match /produits_marche/{id} {
@@ -267,5 +272,118 @@ service cloud.firestore {
     match /paiements_employes/{id} { allow read, write: if isAdmin(); }
     match /alertes_securite_patron/{id} { allow read, write: if isAdmin(); }
     match /autorisations_patron/{id} { allow read, write: if isAdmin(); }
+
+    // Auteurs inscrits au Bureau (Bibliothèque NAYOpro) : strictement Admin
+    match /auteurs/{id} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(id) && isAdmin()
+        && incoming().nom is string && incoming().nom.size() >= 1 && incoming().nom.size() <= 160
+        && incoming().email is string && incoming().email.size() >= 3 && incoming().email.size() <= 160
+        && (!('telephone' in incoming()) || (incoming().telephone is string && incoming().telephone.size() <= 60))
+        && (!('pays' in incoming()) || (incoming().pays is string && incoming().pays.size() <= 120))
+        && incoming().role == 'auteur'
+        && incoming().statut == 'actif'
+        && incoming().vues_total_auteur == 0
+        && incoming().inscrit_par == 'bureau'
+        && incoming().date_inscription is timestamp;
+      allow update, delete: if isValidId(id) && isAdmin();
+    }
+
+    // Module Communauté NAYOpro (séparé de la Bibliothèque)
+    match /communaute_publications/{id} {
+      allow get: if isValidId(id) && (isAdmin() || isPublicSafeDoc(resource.data));
+      allow list: if isAdmin() || isPublicSafeDoc(resource.data);
+      allow create: if isSignedIn() && isValidId(id)
+        && incoming().userId == request.auth.uid
+        && !hasSecretAdFields(incoming())
+        && incoming().texte is string && incoming().texte.size() >= 1 && incoming().texte.size() <= 2000
+        && (!('auteurNom' in incoming()) || (incoming().auteurNom is string && incoming().auteurNom.size() <= 120))
+        && incoming().likes == 0
+        && incoming().sponsorise == false
+        && incoming().date is timestamp;
+      allow update: if isSignedIn() && isValidId(id)
+        && (isAdmin() || (
+          !hasSecretAdFields(incoming())
+          && incoming().userId == existing().userId
+          && incoming().texte == existing().texte
+          && incoming().sponsorise == existing().sponsorise
+          && incoming().likes == existing().likes + 1
+        ));
+      allow delete: if isValidId(id) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+    }
+
+    match /communaute_groupes/{id} {
+      allow get: if isValidId(id) && (isAdmin() || isPublicSafeDoc(resource.data));
+      allow list: if isAdmin() || isPublicSafeDoc(resource.data);
+      allow create, update, delete: if isValidId(id) && isAdmin();
+    }
+
+    match /communaute_membres_groupes/{id} {
+      allow get, list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(id)
+        && incoming().userId == request.auth.uid
+        && incoming().groupeId is string && incoming().groupeId.size() >= 1 && incoming().groupeId.size() <= 128
+        && incoming().date is timestamp;
+      allow update: if isValidId(id) && isAdmin();
+      allow delete: if isValidId(id) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+    }
+
+    // Compteur de vues livres & gagnant trimestriel Panneau + NAYOpro TV
+    match /livres/{id} {
+      allow get: if isValidId(id) && (isAdmin() || isPublicSafeDoc(resource.data));
+      allow list: if isAdmin() || isPublicSafeDoc(resource.data);
+      allow create, delete: if isValidId(id) && isAdmin();
+      allow update: if isValidId(id) && (
+        isAdmin() || (
+          isSignedIn()
+          && !hasSecretAdFields(incoming())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['vues_total'])
+          && incoming().vues_total == existing().vues_total + 1
+        )
+      );
+    }
+
+    match /livres_vues/{vueId} {
+      allow get: if isSignedIn() && isValidId(vueId) && (isAdmin() || resource.data.userId == request.auth.uid);
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(vueId)
+        && incoming().userId == request.auth.uid
+        && incoming().livreId is string && incoming().livreId.size() >= 1 && incoming().livreId.size() <= 128
+        && incoming().date is string && incoming().date.size() == 10
+        && incoming().trimestre is string && incoming().trimestre.size() >= 6 && incoming().trimestre.size() <= 10;
+      allow update: if false;
+      allow delete: if isValidId(vueId) && isAdmin();
+    }
+
+    match /livres_vues_stats/{id} {
+      allow get: if isValidId(id) && (isAdmin() || isPublicSafeDoc(resource.data));
+      allow list: if isAdmin() || isPublicSafeDoc(resource.data);
+      allow create: if isValidId(id) && (isAdmin() || (isSignedIn() && !hasSecretAdFields(incoming()) && incoming().nombre_vues == 1));
+      allow update: if isValidId(id) && (
+        isAdmin() || (
+          isSignedIn()
+          && !hasSecretAdFields(incoming())
+          && incoming().nombre_vues == existing().nombre_vues + 1
+        )
+      );
+      allow delete: if isValidId(id) && isAdmin();
+    }
+
+    match /nayo_tv_pubs/{id} {
+      allow get: if isValidId(id) && (isAdmin() || isPublicSafeDoc(resource.data));
+      allow list: if isAdmin() || isPublicSafeDoc(resource.data);
+      allow create, update, delete: if isValidId(id) && isAdmin();
+    }
+    // Exception précise : lecture publique de nayo_tv_pubs/actuel seulement (sans champs secrets), écriture Admin seulement
+    match /nayo_tv_pubs/actuel {
+      allow get: if isAdmin() || resource == null || isPublicSafeDoc(resource.data);
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /notifications_auteurs/{id} {
+      allow get: if isSignedIn() && isValidId(id) && (isAdmin() || resource.data.auteurId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.auteurId == request.auth.uid);
+      allow create, update, delete: if isValidId(id) && isAdmin();
+    }
   }
 }

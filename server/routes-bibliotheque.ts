@@ -2,6 +2,7 @@
 import crypto from 'node:crypto';
 import type { Express, Request, Response } from 'express';
 import { getDb, saveDatabase } from './store.ts';
+import { requireAuth, requireRole } from './serverContext.ts';
 
 export function registerBibliothequeRoutes(app: Express): void {
   // 1. Liste publique des livres validés (STATUT === 'APPROVED')
@@ -230,4 +231,300 @@ export function registerBibliothequeRoutes(app: Express): void {
       res.status(500).json({ error: 'Erreur IA.' });
     }
   });
+
+  // 8. Admin seulement : Lister les auteurs inscrits au Bureau
+  app.get(
+    '/api/admin/bibliotheque/auteurs',
+    requireAuth,
+    requireRole('ADMIN'),
+    (_req: Request, res: Response) => {
+      try {
+        const db = getDb();
+        if (!db.bibliothequeAuteurs) db.bibliothequeAuteurs = [];
+        res.json(db.bibliothequeAuteurs);
+      } catch (err) {
+        console.error('Erreur GET /api/admin/bibliotheque/auteurs:', err);
+        res.status(500).json({ error: 'Erreur chargement des auteurs.' });
+      }
+    }
+  );
+
+  // 9. Admin seulement : Inscrire un Auteur au Bureau
+  app.post(
+    '/api/admin/bibliotheque/auteurs',
+    requireAuth,
+    requireRole('ADMIN'),
+    (req: Request, res: Response) => {
+      try {
+        const body = req.body || {};
+        const nom = typeof body.nom === 'string' ? body.nom.trim().slice(0, 160) : '';
+        const email = typeof body.email === 'string' ? body.email.trim().slice(0, 160) : '';
+        const telephone = typeof body.telephone === 'string' ? body.telephone.trim().slice(0, 60) : '';
+        const pays = typeof body.pays === 'string' ? body.pays.trim().slice(0, 120) : '';
+
+        if (!nom || !email) {
+          res.status(400).json({ error: "Mets le nom et l'email." });
+          return;
+        }
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          res.status(400).json({ error: 'Adresse email invalide.' });
+          return;
+        }
+
+        const db = getDb();
+        if (!db.bibliothequeAuteurs) db.bibliothequeAuteurs = [];
+
+        const newAuteur = {
+          id:
+            typeof body.firestoreId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(body.firestoreId)
+              ? body.firestoreId
+              : `aut-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+          nom,
+          email,
+          telephone,
+          pays,
+          role: 'auteur' as const,
+          statut: 'actif' as const,
+          vues_total_auteur: 0,
+          date_inscription: new Date().toISOString(),
+          inscrit_par: 'bureau' as const,
+        };
+
+        const existingIdx = db.bibliothequeAuteurs.findIndex(
+          (a) => String(a?.email || '').toLowerCase() === email.toLowerCase()
+        );
+        if (existingIdx !== -1) {
+          db.bibliothequeAuteurs[existingIdx] = {
+            ...db.bibliothequeAuteurs[existingIdx],
+            nom,
+            telephone: telephone || db.bibliothequeAuteurs[existingIdx].telephone,
+            pays: pays || db.bibliothequeAuteurs[existingIdx].pays,
+            statut: 'actif',
+          };
+          saveDatabase(db);
+          res.status(200).json({ ok: true, auteur: db.bibliothequeAuteurs[existingIdx] });
+          return;
+        }
+
+        db.bibliothequeAuteurs.unshift(newAuteur);
+        saveDatabase(db);
+        res.status(201).json({ ok: true, auteur: newAuteur });
+      } catch (err) {
+        console.error('Erreur POST /api/admin/bibliotheque/auteurs:', err);
+        res.status(500).json({ error: "Erreur lors de l'inscription de l'auteur." });
+      }
+    }
+  );
+
+  // 10. Compter 1 vue quand quelqu'un lit (1 vue / personne / jour, hors auteur)
+  const getTrimestreNow = () => {
+    const d = new Date();
+    const m = d.getMonth() + 1;
+    const t = m <= 3 ? 1 : m <= 6 ? 2 : m <= 9 ? 3 : 4;
+    return `${d.getFullYear()}-T${t}`;
+  };
+  const getTrimestrePrev = () => {
+    const d = new Date();
+    let y = d.getFullYear();
+    let m = d.getMonth() + 1;
+    let t = m <= 3 ? 1 : m <= 6 ? 2 : m <= 9 ? 3 : 4;
+    t -= 1;
+    if (t === 0) {
+      t = 4;
+      y -= 1;
+    }
+    return `${y}-T${t}`;
+  };
+
+  app.post('/api/bibliotheque/books/:bookId/view', (req: Request, res: Response) => {
+    try {
+      const bookId = String(req.params.bookId || '').trim();
+      const { userId, estAuteurDuLivre, trimestre, date } = req.body || {};
+      if (!bookId || !userId) {
+        res.status(400).json({ error: 'Paramètres manquants.' });
+        return;
+      }
+      if (estAuteurDuLivre) {
+        res.json({ counted: false });
+        return;
+      }
+      const db = getDb();
+      if (!db.bibliothequeLivres) db.bibliothequeLivres = [];
+      const book = db.bibliothequeLivres.find((b) => b.id === bookId);
+      if (!book) {
+        res.status(404).json({ error: 'Livre introuvable.' });
+        return;
+      }
+      const cleanUser = String(userId).trim().toLowerCase();
+      if (book.authorEmail && cleanUser === String(book.authorEmail).trim().toLowerCase()) {
+        res.json({ counted: false, vues_total: Number(book.vues_total) || 0 });
+        return;
+      }
+      const aujourdHui =
+        typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
+          ? date
+          : new Date().toISOString().slice(0, 10);
+      const tri = typeof trimestre === 'string' && /^\d{4}-T[1-4]$/.test(trimestre) ? trimestre : getTrimestreNow();
+      const vueKey = `${bookId}_${cleanUser}_${aujourdHui}`;
+      if (!Array.isArray(book._seenViewKeys)) book._seenViewKeys = [];
+      if (book._seenViewKeys.includes(vueKey)) {
+        res.json({ counted: false, vues_total: Number(book.vues_total) || 0 });
+        return;
+      }
+      book._seenViewKeys.push(vueKey);
+      if (book._seenViewKeys.length > 5000) {
+        book._seenViewKeys = book._seenViewKeys.slice(-5000);
+      }
+      book.vues_total = (Number(book.vues_total) || 0) + 1;
+      if (!book.vues_par_trimestre || typeof book.vues_par_trimestre !== 'object') {
+        book.vues_par_trimestre = {};
+      }
+      book.vues_par_trimestre[tri] = (Number(book.vues_par_trimestre[tri]) || 0) + 1;
+      saveDatabase(db);
+      res.json({ counted: true, vues_total: book.vues_total });
+    } catch (err) {
+      console.error('Erreur comptage vue livre:', err);
+      res.status(500).json({ error: 'Erreur comptage vue.' });
+    }
+  });
+
+  // 11. Admin : Classement de tous les livres par vues_total
+  app.get(
+    '/api/admin/bibliotheque/ranking',
+    requireAuth,
+    requireRole('ADMIN'),
+    (_req: Request, res: Response) => {
+      try {
+        const db = getDb();
+        if (!db.bibliothequeLivres) db.bibliothequeLivres = [];
+        const tri = getTrimestreNow();
+        const ranked = [...db.bibliothequeLivres]
+          .map((b) => ({
+            id: b.id,
+            title: b.title,
+            authorName: b.authorName,
+            category: b.category,
+            status: b.status,
+            vues_total: Number(b.vues_total) || 0,
+            vues_trimestre: Number(b.vues_par_trimestre?.[tri]) || 0,
+          }))
+          .sort((a, b) => b.vues_total - a.vues_total);
+        res.json(ranked);
+      } catch (err) {
+        console.error('Erreur GET ranking:', err);
+        res.status(500).json({ error: 'Erreur chargement classement.' });
+      }
+    }
+  );
+
+  // 12. Admin : Publier le gagnant du trimestre sur Panneau + TV (7 jours)
+  const runPublishQuarterlyWinner = (targetTrimestre?: string) => {
+    const db = getDb();
+    if (!db.bibliothequeLivres) db.bibliothequeLivres = [];
+    const tri = targetTrimestre || getTrimestrePrev();
+    const candidates = db.bibliothequeLivres
+      .map((b) => ({ book: b, views: Number(b.vues_par_trimestre?.[tri]) || 0 }))
+      .filter((x) => x.views > 0)
+      .sort((a, b) => b.views - a.views);
+    if (candidates.length === 0) return null;
+    const winner = candidates[0];
+    const now = new Date();
+    const fin = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+    const record = {
+      livreId: winner.book.id,
+      titre: winner.book.title,
+      auteur: winner.book.authorName,
+      couverture: winner.book.coverUrl || '',
+      vues_trimestre: winner.views,
+      trimestre: tri,
+      badge: 'Livre le plus lu du trimestre',
+      type: 'pub_livre_gagnant',
+      duree: '7 jours',
+      date_debut: now.toISOString(),
+      date_fin: fin.toISOString(),
+      actif: true,
+      automatique: true,
+    };
+    (db as any).bibliothequeGagnantActuel = record;
+    saveDatabase(db);
+    return record;
+  };
+
+  app.post(
+    '/api/admin/bibliotheque/publish-winner',
+    requireAuth,
+    requireRole('ADMIN'),
+    (req: Request, res: Response) => {
+      try {
+        const tri = typeof req.body?.trimestre === 'string' ? req.body.trimestre.trim() : undefined;
+        const winner = runPublishQuarterlyWinner(tri);
+        if (!winner) {
+          res.status(404).json({ error: `Aucun livre lu trouvé pour ${tri || getTrimestrePrev()}.` });
+          return;
+        }
+        res.json({
+          ok: true,
+          message: `Gagnant publié sur Panneau + NAYOpro TV pour 7 jours : « ${winner.titre} ».`,
+          winner,
+        });
+      } catch (err) {
+        console.error('Erreur publish-winner:', err);
+        res.status(500).json({ error: 'Erreur publication gagnant.' });
+      }
+    }
+  );
+
+  // 13. Admin : Vérifier l'expiration automatique après 7 jours
+  const runCheckExpiration = () => {
+    const db = getDb() as any;
+    const current = db.bibliothequeGagnantActuel;
+    if (current && current.actif && current.date_fin && new Date(current.date_fin) < new Date()) {
+      current.actif = false;
+      saveDatabase(db);
+      return true;
+    }
+    return false;
+  };
+
+  app.post(
+    '/api/admin/bibliotheque/check-expiration',
+    requireAuth,
+    requireRole('ADMIN'),
+    (_req: Request, res: Response) => {
+      const expired = runCheckExpiration();
+      res.json({ ok: true, expired });
+    }
+  );
+
+  // Planification légère : expiration quotidienne + gagnant trimestriel le 1er à 00h05
+  let lastDailyCheck = '';
+  let lastQuarterlyCheck = '';
+  const scheduleTimer = setInterval(() => {
+    const now = new Date();
+    const dayKey = now.toISOString().slice(0, 10);
+    if (dayKey !== lastDailyCheck) {
+      lastDailyCheck = dayKey;
+      try {
+        runCheckExpiration();
+      } catch {
+        // non-blocking
+      }
+    }
+    const isQuarterStart =
+      now.getDate() === 1 &&
+      [0, 3, 6, 9].includes(now.getMonth()) &&
+      now.getHours() === 0 &&
+      now.getMinutes() >= 5;
+    if (isQuarterStart && dayKey !== lastQuarterlyCheck) {
+      lastQuarterlyCheck = dayKey;
+      try {
+        runPublishQuarterlyWinner(getTrimestrePrev());
+      } catch {
+        // non-blocking
+      }
+    }
+  }, 60 * 1000);
+  if (typeof scheduleTimer.unref === 'function') {
+    scheduleTimer.unref();
+  }
 }

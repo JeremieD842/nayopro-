@@ -1,0 +1,239 @@
+import {
+  addDoc,
+  collection,
+  doc,
+  getDocs,
+  increment,
+  limit,
+  orderBy,
+  query,
+  Timestamp,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import {
+  firestoreDb,
+  handleFirestoreError,
+  OperationType,
+} from './firebase.ts';
+
+export interface CommunautePublication {
+  id: string;
+  userId: string;
+  auteurNom?: string;
+  texte: string;
+  groupeId: string | null;
+  date: Date | null;
+  likes: number;
+  sponsorise: boolean;
+}
+
+export interface CommunauteGroupe {
+  id: string;
+  nom: string;
+  description?: string;
+  theme: string;
+  date?: Date | null;
+}
+
+export interface CommunauteMembreGroupe {
+  id: string;
+  userId: string;
+  groupeId: string;
+  date: Date | null;
+}
+
+function toJsDate(raw: unknown): Date | null {
+  if (!raw) return null;
+  if (raw instanceof Date) return raw;
+  if (typeof raw === 'string') {
+    const d = new Date(raw);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  if (
+    typeof raw === 'object' &&
+    raw !== null &&
+    'toDate' in raw &&
+    typeof (raw as { toDate: () => Date }).toDate === 'function'
+  ) {
+    return (raw as { toDate: () => Date }).toDate();
+  }
+  return null;
+}
+
+// CRÉER UNE PUBLICATION
+export async function publierCommunaute(
+  userId: string,
+  texte: string,
+  groupeId: string | null = null,
+  auteurNom?: string
+): Promise<string> {
+  const cleanTexte = texte.trim().slice(0, 2000);
+  if (!userId || !cleanTexte) {
+    throw new Error('Texte et utilisateur requis.');
+  }
+  try {
+    const ref = await addDoc(collection(firestoreDb, 'communaute_publications'), {
+      userId,
+      ...(auteurNom ? { auteurNom: auteurNom.trim().slice(0, 120) } : {}),
+      texte: cleanTexte,
+      groupeId: groupeId || null,
+      date: Timestamp.fromDate(new Date()),
+      likes: 0,
+      sponsorise: false,
+    });
+    return ref.id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, 'communaute_publications');
+    throw err;
+  }
+}
+
+export async function likerPublication(pubId: string): Promise<void> {
+  try {
+    await updateDoc(doc(firestoreDb, 'communaute_publications', pubId), {
+      likes: increment(1),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `communaute_publications/${pubId}`);
+    throw err;
+  }
+}
+
+// REJOINDRE UN GROUPE
+export async function rejoindreGroupe(userId: string, groupeId: string): Promise<string> {
+  if (!userId || !groupeId) {
+    throw new Error('Utilisateur et groupe requis.');
+  }
+  try {
+    const ref = await addDoc(collection(firestoreDb, 'communaute_membres_groupes'), {
+      userId,
+      groupeId,
+      date: Timestamp.fromDate(new Date()),
+    });
+    return ref.id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, 'communaute_membres_groupes');
+    throw err;
+  }
+}
+
+// PASSERELLE BIBLIOTHÈQUE -> COMMUNAUTÉ
+export async function suggererGroupe(themeLivre: string): Promise<CommunauteGroupe[]> {
+  const cleanTheme = themeLivre.trim();
+  if (!cleanTheme) return [];
+  try {
+    const q = query(
+      collection(firestoreDb, 'communaute_groupes'),
+      where('theme', '==', cleanTheme),
+      limit(3)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data() || {};
+      return {
+        id: d.id,
+        nom: String(data.nom || cleanTheme),
+        description: data.description ? String(data.description) : undefined,
+        theme: String(data.theme || cleanTheme),
+        date: toJsDate(data.date),
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchPublicationsCommunaute(max = 50): Promise<CommunautePublication[]> {
+  try {
+    const q = query(
+      collection(firestoreDb, 'communaute_publications'),
+      orderBy('date', 'desc'),
+      limit(max)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data() || {};
+      return {
+        id: d.id,
+        userId: String(data.userId || ''),
+        auteurNom: data.auteurNom ? String(data.auteurNom) : undefined,
+        texte: String(data.texte || ''),
+        groupeId: data.groupeId ? String(data.groupeId) : null,
+        date: toJsDate(data.date),
+        likes: Number(data.likes) || 0,
+        sponsorise: Boolean(data.sponsorise),
+      };
+    });
+  } catch (err) {
+    try {
+      handleFirestoreError(err, OperationType.LIST, 'communaute_publications');
+    } catch {
+      // return empty safely on UI
+    }
+    return [];
+  }
+}
+
+export async function fetchGroupesCommunaute(max = 50): Promise<CommunauteGroupe[]> {
+  try {
+    const q = query(collection(firestoreDb, 'communaute_groupes'), limit(max));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data() || {};
+      return {
+        id: d.id,
+        nom: String(data.nom || 'Groupe'),
+        description: data.description ? String(data.description) : undefined,
+        theme: String(data.theme || 'Général'),
+        date: toJsDate(data.date),
+      };
+    });
+  } catch (err) {
+    try {
+      handleFirestoreError(err, OperationType.LIST, 'communaute_groupes');
+    } catch {
+      // return empty safely
+    }
+    return [];
+  }
+}
+
+export async function fetchMesGroupes(userId: string): Promise<string[]> {
+  if (!userId) return [];
+  try {
+    const q = query(
+      collection(firestoreDb, 'communaute_membres_groupes'),
+      where('userId', '==', userId),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => String(d.data()?.groupeId || '')).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+export async function creerGroupeAdmin(
+  nom: string,
+  theme: string,
+  description = ''
+): Promise<string> {
+  const cleanNom = nom.trim().slice(0, 120);
+  const cleanTheme = theme.trim().slice(0, 100);
+  if (!cleanNom || !cleanTheme) {
+    throw new Error('Nom et thème du groupe requis.');
+  }
+  try {
+    const ref = await addDoc(collection(firestoreDb, 'communaute_groupes'), {
+      nom: cleanNom,
+      theme: cleanTheme,
+      description: description.trim().slice(0, 400),
+      date: Timestamp.fromDate(new Date()),
+    });
+    return ref.id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, 'communaute_groupes');
+    throw err;
+  }
+}

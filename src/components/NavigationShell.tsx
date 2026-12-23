@@ -57,7 +57,8 @@ export type MainTab =
   | 'contact'
   | 'subscription'
   | 'conditions'
-  | 'bibliotheque';
+  | 'bibliotheque'
+  | 'communaute';
 
 interface TopBarProps {
   activeTab: MainTab;
@@ -271,6 +272,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button type="button" onClick={() => onNavigate('jobs')} className="hover:text-[#1490A8] transition-colors py-1 whitespace-nowrap">{tr.nav_jobs}</button>
             <button type="button" onClick={() => onNavigate('companies')} className="hover:text-[#1490A8] transition-colors py-1 whitespace-nowrap">{tr.nav_companies}</button>
             <button type="button" onClick={() => onNavigate('bibliotheque')} className="hover:text-[#1490A8] text-blue-600 transition-colors py-1 whitespace-nowrap flex items-center gap-1">📚 Bibliothèque</button>
+            <button type="button" onClick={() => onNavigate('communaute')} className="hover:text-[#1490A8] text-teal-600 transition-colors py-1 whitespace-nowrap flex items-center gap-1">🤝 Communauté</button>
             {cielOuvertActive && (
               <button
                 type="button"

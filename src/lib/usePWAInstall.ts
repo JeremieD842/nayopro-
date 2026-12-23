@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
+import { APP_BUILD_ID, clearOnlyCacheStorage } from './appAutoUpdate.ts';
 
 const CLIENT_VERSION_KEY = 'nayopro_client_version';
-const TARGET_CLIENT_VERSION = 'v2 - 1 minute veille';
+const SW_RELOAD_GUARD_KEY = 'nayopro_sw_reloaded_build_v1';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -15,29 +16,37 @@ export function usePWAInstall() {
 
   useEffect(() => {
     let reloading = false;
+    const hadController =
+      typeof navigator !== 'undefined' &&
+      'serviceWorker' in navigator &&
+      Boolean(navigator.serviceWorker.controller);
+
     const onControllerChange = () => {
-      if (reloading) return;
+      if (reloading || !hadController) return;
+      try {
+        if (window.sessionStorage.getItem(SW_RELOAD_GUARD_KEY) === APP_BUILD_ID) {
+          return;
+        }
+        window.sessionStorage.setItem(SW_RELOAD_GUARD_KEY, APP_BUILD_ID);
+      } catch {
+        // ignore storage errors
+      }
       reloading = true;
       window.location.reload();
     };
 
     try {
       const prevVersion = window.localStorage.getItem(CLIENT_VERSION_KEY);
-      if (prevVersion !== TARGET_CLIENT_VERSION) {
-        window.localStorage.setItem(CLIENT_VERSION_KEY, TARGET_CLIENT_VERSION);
-        if ('caches' in window) {
-          caches.keys().then((keys) => {
-            keys.forEach((k) => {
-              void caches.delete(k);
-            });
-          }).catch(() => {});
-        }
+      if (prevVersion !== APP_BUILD_ID) {
+        window.localStorage.setItem(CLIENT_VERSION_KEY, APP_BUILD_ID);
+        // Vide uniquement Cache Storage — ne touche JAMAIS aux jetons de session Admin/Boss
+        void clearOnlyCacheStorage();
       }
     } catch {
       // Ignore storage errors
     }
 
-    if ('serviceWorker' in navigator) {
+    if ('serviceWorker' in navigator && import.meta.env.PROD) {
       navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
       navigator.serviceWorker
         .register('/sw.js', { updateViaCache: 'none' })

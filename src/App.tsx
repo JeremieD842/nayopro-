@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ShieldAlert, X } from 'lucide-react';
 import { AdminDashboard } from './components/AdminDashboard.tsx';
 import { BibliothequeView } from './components/BibliothequeView.tsx';
+import { CommunauteView } from './components/CommunauteView.tsx';
 import { AdminBibliothequePanel } from './components/AdminBibliothequePanel.tsx';
 import { type AdminEmbeddedSitePage } from './components/FounderAdminPanel.tsx';
 import { AdminLoginPage } from './components/AdminLoginPage.tsx';
@@ -24,6 +25,7 @@ import { ExpertDetailModal } from './components/ExpertDetailModal.tsx';
 import { ExpertsView, type ExpertMarketProduct } from './components/ExpertsView.tsx';
 import { CielOuvertMarketView } from './components/CielOuvertMarketView.tsx';
 import { HomeView } from './components/HomeView.tsx';
+import { IntroIconSplash } from './components/IntroIconSplash.tsx';
 import { JobsView } from './components/JobsView.tsx';
 import { MarketView } from './components/MarketView.tsx';
 import { NayoAssistantChat } from './components/NayoAssistantChat.tsx';
@@ -66,6 +68,7 @@ import {
   setAuthToken,
   setEmployeeAuthToken,
 } from './lib/api.ts';
+import { startAppAutoUpdateWatcher } from './lib/appAutoUpdate.ts';
 import { firebaseAuth, isFirebaseAdminSignedIn, isFounderAdminEmail, signOutFirebaseAdmin, testConnection } from './lib/firebase.ts';
 import {
   CurrencyProvider,
@@ -414,7 +417,12 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   const lastActivityAtRef = useRef<number>(Date.now());
   const [maxPriceFilter, setMaxPriceFilter] = useState<number>(DEFAULT_MAX_PRICE_FILTER);
   const hasAppSettingsRef = useRef(false);
+  const [showIconSplash, setShowIconSplash] = useState<boolean>(() => !isHiddenAdminUrl());
+  const [communauteThemeFilter, setCommunauteThemeFilter] = useState<string | null>(null);
   const [showSplash, setShowSplash] = useState<boolean>(() => !isHiddenAdminUrl());
+  const handleIconSplashComplete = useCallback(() => {
+    setShowIconSplash(false);
+  }, []);
   const [prioritySplash, setPrioritySplash] = useState<{
     photoUrl?: string;
     title?: string;
@@ -463,12 +471,16 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   );
 
   useEffect(() => {
-    if (!showSplash) return;
+    if (!showSplash || showIconSplash) return;
     const timer = window.setTimeout(() => {
       setShowSplash(false);
     }, 4000);
     return () => window.clearTimeout(timer);
-  }, [showSplash]);
+  }, [showSplash, showIconSplash]);
+
+  useEffect(() => {
+    return startAppAutoUpdateWatcher();
+  }, []);
 
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -2197,7 +2209,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F5F7FB] dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
-      {showSplash && !isLocked && (
+      {showIconSplash && !isLocked && (
+        <IntroIconSplash onComplete={handleIconSplashComplete} />
+      )}
+      {!showIconSplash && showSplash && !isLocked && (
         <div
           role="dialog"
           aria-label={tr.splash_title}
@@ -2850,6 +2865,23 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
             {activeTab === 'bibliotheque' && (
               <BibliothequeView
                 onBackToMain={() => navigateTo('home')}
+                onOpenCommunaute={(theme) => {
+                  setCommunauteThemeFilter(theme || null);
+                  navigateTo('communaute');
+                }}
+                onOpenMarket={() => navigateTo('market')}
+                isAdmin={Boolean((currentUser?.role === 'ADMIN' && Boolean(getAuthToken())) || savedAdminSession)}
+              />
+            )}
+
+            {activeTab === 'communaute' && (
+              <CommunauteView
+                onBackToMain={() => navigateTo('home')}
+                onNavigateBibliotheque={() => navigateTo('bibliotheque')}
+                onNavigateMarket={() => navigateTo('market')}
+                providers={safeProviders}
+                initialThemeFilter={communauteThemeFilter}
+                currentUserName={currentUser?.name || ''}
                 isAdmin={Boolean((currentUser?.role === 'ADMIN' && Boolean(getAuthToken())) || savedAdminSession)}
               />
             )}

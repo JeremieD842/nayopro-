@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BookOpen, ArrowLeft, ShieldCheck, Sparkles, Globe, Lock, Share2 } from 'lucide-react';
+import { compterVue } from '../lib/livresVuesService.ts';
 
 interface BookItem {
   id: string;
@@ -17,6 +18,8 @@ interface BookItem {
     versionDeclaration: string;
     uniqueReference: string;
   };
+  authorEmail?: string;
+  vues_total?: number;
 }
 
 interface LecteurLivreProps {
@@ -31,6 +34,31 @@ export const LecteurLivre: React.FC<LecteurLivreProps> = ({ book, userEmail, onB
   const [aiTranslateLang, setAiTranslateLang] = useState<string>(book.language);
   const [translatedSummary, setTranslatedSummary] = useState<string>(book.summary);
   const [translating, setTranslating] = useState<boolean>(false);
+  const [liveViews, setLiveViews] = useState<number>(book.vues_total ?? 0);
+
+  useEffect(() => {
+    const isAuthor =
+      Boolean(book.authorEmail) &&
+      Boolean(userEmail) &&
+      book.authorEmail!.trim().toLowerCase() === userEmail.trim().toLowerCase();
+    let cancelled = false;
+    void compterVue(book.id, userEmail || 'visiteur', isAuthor, {
+      titre: book.title,
+      auteur: book.authorName,
+      auteurId: book.authorEmail || '',
+      couverture: book.coverUrl || '',
+    }).then((res) => {
+      if (cancelled) return;
+      if (typeof res.vues_total === 'number') {
+        setLiveViews(res.vues_total);
+      } else if (res.counted) {
+        setLiveViews((prev) => prev + 1);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [book.id, book.authorEmail, book.title, book.authorName, book.coverUrl, userEmail]);
 
   const handleAiTranslate = (lang: string) => {
     setAiTranslateLang(lang);
@@ -84,6 +112,7 @@ export const LecteurLivre: React.FC<LecteurLivreProps> = ({ book, userEmail, onB
             <h1 className="text-3xl font-black mt-3">{book.title}</h1>
             {book.subtitle && <p className="text-sm opacity-80 mt-1">{book.subtitle}</p>}
             <p className="text-base font-bold mt-2">Auteur : {book.authorName}</p>
+            <p className="text-xs font-semibold text-amber-400 mt-1">👁️ {liveViews} vues</p>
           </div>
           <div className="text-right">
             <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-400 bg-emerald-500/10 px-3 py-1 rounded-full border border-emerald-500/20">

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nayopro-v17-commerce10';
+const CACHE_NAME = 'nayopro-v18-autoupdate';
 const SHELL_ASSETS = ['/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -33,7 +33,13 @@ self.addEventListener('message', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
-  if (url.pathname.startsWith('/api/')) return;
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/media/') ||
+    url.pathname === '/version.json'
+  ) {
+    return;
+  }
 
   const isHtmlOrNav =
     event.request.mode === 'navigate' ||
