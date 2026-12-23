@@ -29,6 +29,7 @@ import { BusyLabel } from '../lib/useActionLock.ts';
 import { compressImageFile } from '../lib/v5Assets.ts';
 import type { BillboardAd, MachineryItem, MachineryStatus, MaterialOrderStatus, UserAccount } from '../types.ts';
 import { AdminSecurityBansPanel } from './AdminSecurityBansPanel.tsx';
+import { BossCompleteBackupPanel } from './BossCompleteBackupPanel.tsx';
 import { FounderAdminPanel, type AdminEmbeddedSitePage } from './FounderAdminPanel.tsx';
 import {
   type AdminCoreContext,
@@ -1879,141 +1880,7 @@ export const AdminStats: React.FC<AdminStatsProps> = ({
         );
       })()}
 
-      {menu === 'backups' && (
-        <div className="space-y-5">
-          <div className="bg-gradient-to-br from-[#071A3E] to-[#0A2A5E] text-white rounded-3xl p-5 sm:p-6 shadow-xl space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div className="w-11 h-11 rounded-2xl bg-[#00C2A8]/20 text-[#00C2A8] flex items-center justify-center shrink-0">
-                  <Archive className="w-6 h-6" />
-                </div>
-                <div>
-                  <h2 className="font-display font-black text-lg sm:text-xl">
-                    SAUVEGARDES AUTOMATIQUES (30 JOURS)
-                  </h2>
-                  <p className="text-xs text-slate-200 leading-relaxed">
-                    {backupMeta?.scheduleLabel || 'Chaque jour à 03:00 (heure de Kinshasa)'} · Dossier séparé :{' '}
-                    <span className="font-mono-num text-[#00C2A8] font-bold">
-                      {backupMeta?.backupDirName || 'nayopro-backups-vault'}
-                    </span>
-                  </p>
-                  <p className="text-[11px] text-slate-300 mt-1">
-                    Sauvegarde complète : clients, vendeurs, prix, formules Ciel Ouvert, pays bloqués (Autorisé / Voir Seulement / Bloqué Total), langues, commandes, messages et paramètres Boss.
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => void refreshBackupsList()}
-                  disabled={loadingBackups}
-                  className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${loadingBackups ? 'animate-spin' : ''}`} />
-                  Actualiser
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleCreateManualBackup()}
-                  disabled={creatingBackup}
-                  className="px-4 py-2 rounded-xl bg-[#00C2A8] hover:bg-[#00aa94] text-[#04112B] text-xs font-black flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  <Archive className="w-4 h-4" />
-                  {creatingBackup ? 'Création...' : 'CRÉER UNE SAUVEGARDE'}
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {backupFeedback && (
-            <div
-              className={`p-3.5 rounded-2xl text-xs font-bold border ${
-                backupFeedback.kind === 'ok'
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                  : 'bg-red-50 border-red-200 text-red-700'
-              }`}
-            >
-              {backupFeedback.text}
-            </div>
-          )}
-
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
-              <p className="text-xs font-black text-[#071A3E]">
-                Historique des sauvegardes ({backupMeta?.backups.length || 0} / {backupMeta?.retentionMax || 30} conservées)
-              </p>
-              <span className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
-                <Clock className="w-3.5 h-3.5" />
-                03:00 Kinshasa
-              </span>
-            </div>
-
-            {loadingBackups && !backupMeta ? (
-              <p className="p-6 text-xs text-slate-500 text-center">Chargement des sauvegardes...</p>
-            ) : !backupMeta || backupMeta.backups.length === 0 ? (
-              <p className="p-6 text-xs text-slate-500 text-center">Aucune sauvegarde trouvée.</p>
-            ) : (
-              <div className="divide-y divide-slate-100">
-                {backupMeta.backups.map((b) => (
-                  <div
-                    key={b.filename}
-                    className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-slate-50/70"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <p className="text-xs font-black text-[#071A3E] break-all">{b.filename}</p>
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
-                        <span className="font-semibold">{formatDateTimeFr(b.createdAt)}</span>
-                        <span className="font-mono-num">{(b.sizeBytes / 1024).toFixed(1)} Ko</span>
-                        <span>Type : {b.reason}</span>
-                        <span>
-                          {b.counts.users} comptes · {b.counts.providers} vendeurs/experts · {b.counts.blockedCountries} pays restreints
-                        </span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                      <button
-                        type="button"
-                        onClick={() => void handleDownloadBackupFile(b.filename)}
-                        className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-[#071A3E] text-[11px] font-black flex items-center gap-1"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        TÉLÉCHARGER
-                      </button>
-                      {confirmRestoreFilename === b.filename ? (
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={restoringFilename === b.filename}
-                            onClick={() => void handleConfirmRestoreBackup(b.filename)}
-                            className="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-[11px] font-black disabled:opacity-50"
-                          >
-                            {restoringFilename === b.filename ? 'Restauration...' : 'CONFIRMER RESTAURER'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmRestoreFilename(null)}
-                            className="px-2.5 py-1.5 rounded-xl border border-slate-300 text-slate-600 text-[11px] font-bold"
-                          >
-                            Annuler
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmRestoreFilename(b.filename)}
-                          className="px-3 py-1.5 rounded-xl bg-[#071A3E] hover:bg-[#0D3678] text-white text-[11px] font-black"
-                        >
-                          RESTAURER
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+      {menu === 'backups' && <BossCompleteBackupPanel />}
 
       {menu === 'boss-alerts' && (
         <div className="space-y-5">

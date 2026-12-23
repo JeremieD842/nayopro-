@@ -21,6 +21,7 @@ coverage/
 *.m4v
 backups/
 .backups/
+.restore-points/
 nayopro-backups-vault/
 *backup*.json
 *.backup.*
