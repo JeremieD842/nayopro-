@@ -1,53 +1,35 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 
-const SPLASH_IMAGES = [
-  '/assets/splash/image1.png',
-  '/assets/splash/image2.png',
-  '/assets/splash/image3.png',
-];
+const BULLE_BLEUE_SRC = '/assets/splash/bulle-bleue.png';
+const BULLE_NOIRE_SRC = '/assets/splash/bulle-noire.png';
 
 interface IntroIconSplashProps {
   onComplete: () => void;
 }
 
 /**
- * Splash d'ouverture nayo.PRO :
+ * Splash final nayo.PRO :
  * - Fond blanc pur (#fff), icônes seules (pas de nom, pas de slogan).
- * - Séquence : image1 (tourne) -> image2 (mains qui se croisent) -> image3 (2 collées comme logo).
- * - Animation bouge (0.6s ease-in-out), 700ms par image, puis 500ms avant la 2ème image du site.
+ * - Bulle bleue (roue) arrive de gauche en tournant (-720deg).
+ * - Bulle noire (mains) arrive de droite en glissant.
+ * - Collision avec lumière blanche/bleue (#lumiere) et petites étincelles (#etincelles), puis rebond doux (colle).
+ * - Transition automatique après 2800ms vers la 2ème image du site.
  */
 export const IntroIconSplash: React.FC<IntroIconSplashProps> = ({ onComplete }) => {
-  const [index, setIndex] = useState(0);
-
   useEffect(() => {
-    // Préchargement immédiat des 3 images pour éviter tout clignotement
-    SPLASH_IMAGES.forEach((src) => {
-      const preload = new Image();
-      preload.src = src;
-    });
+    const preloadBlue = new Image();
+    preloadBlue.src = BULLE_BLEUE_SRC;
+    const preloadBlack = new Image();
+    preloadBlack.src = BULLE_NOIRE_SRC;
   }, []);
 
   useEffect(() => {
-    let finishTimer: number | undefined;
-    let current = 0;
-
-    const timer = window.setInterval(() => {
-      current += 1;
-      if (current < SPLASH_IMAGES.length) {
-        setIndex(current);
-      } else {
-        window.clearInterval(timer);
-        finishTimer = window.setTimeout(() => {
-          onComplete();
-        }, 500);
-      }
-    }, 700);
+    const finishTimer = window.setTimeout(() => {
+      onComplete();
+    }, 2800);
 
     return () => {
-      window.clearInterval(timer);
-      if (finishTimer !== undefined) {
-        window.clearTimeout(finishTimer);
-      }
+      window.clearTimeout(finishTimer);
     };
   }, [onComplete]);
 
@@ -55,15 +37,37 @@ export const IntroIconSplash: React.FC<IntroIconSplashProps> = ({ onComplete }) 
     <div
       id="splash"
       role="presentation"
-      className="fixed inset-0 z-[9999] bg-white flex items-center justify-center select-none"
+      className="fixed inset-0 z-[9999] bg-white flex items-center justify-center overflow-hidden select-none"
     >
-      <img
-        key={index}
-        id="splash-img"
-        src={SPLASH_IMAGES[index]}
-        alt="nayo.PRO"
-        className="w-[220px] max-w-[70vw] h-auto object-contain animate-nayo-bouge"
-      />
+      <div
+        id="scene"
+        className="relative w-[300px] h-[220px] animate-nayo-colle"
+      >
+        <img
+          id="bulle-bleue"
+          src={BULLE_BLEUE_SRC}
+          alt=""
+          className="absolute left-0 top-[30px] w-[150px] h-auto object-contain opacity-0 animate-nayo-vient-bleue will-change-transform"
+        />
+        <img
+          id="bulle-noire"
+          src={BULLE_NOIRE_SRC}
+          alt=""
+          className="absolute right-0 top-[30px] w-[150px] h-auto object-contain opacity-0 animate-nayo-vient-noire will-change-transform"
+        />
+        <div
+          id="lumiere"
+          aria-hidden="true"
+          className="pointer-events-none z-10 nayo-splash-lumiere will-change-transform"
+        />
+        <div
+          id="etincelles"
+          aria-hidden="true"
+          className="pointer-events-none z-20 nayo-splash-etincelles will-change-transform"
+        >
+          ✨
+        </div>
+      </div>
     </div>
   );
 };
