@@ -854,6 +854,11 @@ export function registerUsersRoutes(app: Express): void {
     }
     const normalizedPhone = phone ? normalizeKinshasaPhone(phone) : '';
     const hasValidPhone = normalizedPhone.length >= 8;
+    const canonicalPhone = hasValidPhone
+      ? normalizedPhone.length >= 9
+        ? `+${normalizedPhone}`
+        : phone
+      : '';
     const hasValidEmail = Boolean(email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
     const province = sanitizeText(req.body?.province, 60) || 'Kinshasa';
     const commune = sanitizeText(req.body?.commune, 60) || 'Gombe';
@@ -1022,7 +1027,7 @@ export function registerUsersRoutes(app: Express): void {
         gpsLat,
         gpsLng,
         zones: [commune],
-        phone,
+        phone: canonicalPhone,
         email: '',
         priceCdf: null,
         priceLabel: 'Prix sur devis',
@@ -1057,7 +1062,7 @@ export function registerUsersRoutes(app: Express): void {
           providerId: createdProvider.id,
           matricule,
           fullName: name,
-          phone,
+          phone: canonicalPhone,
           accountType: cat,
           province,
           commune,
@@ -1086,7 +1091,7 @@ export function registerUsersRoutes(app: Express): void {
       role,
       name,
       email: hasValidEmail ? email : '',
-      phone: hasValidPhone ? phone : '',
+      phone: canonicalPhone,
       whatsappVerified,
       hasSecretCode: Boolean(secretCode),
       conditionsAccepted: true,
@@ -1975,12 +1980,58 @@ export function registerUsersRoutes(app: Express): void {
     const db = getDb();
     let user = db.users.find(
       (u) =>
-        (normalizedPhone.length >= 8 && u.phone && isSamePhoneNumber(u.phone, identifier)) ||
-        (identifier.includes('@') && u.email && u.email.toLowerCase() === identifierLower)
+        !u.inactiveCleanedAt &&
+        ((normalizedPhone.length >= 8 && u.phone && isSamePhoneNumber(u.phone, identifier)) ||
+          (identifier.includes('@') && u.email && u.email.toLowerCase() === identifierLower))
     );
     const isBossCandidate = isBossPreCheck || isBossAccountMatch(db, user, identifier);
     if (!user && isBossCandidate) {
       user = ensureAdminAccount();
+    }
+    if (!user && !isBossCandidate) {
+      const fsUser = await lookupFirestoreUserForLogin(identifier);
+      if (fsUser) {
+        if (fsUser.suspended) {
+          res.status(403).json({
+            error: `Ce compte est bloqué par la sécurité NAYOpro. Contactez l'Administrateur NAYOpro : ${BRAND_INFO.phoneDisplay}.`,
+          });
+          return;
+        }
+        const existingById = db.users.find((u) => u.id === fsUser.id);
+        if (existingById) {
+          user = existingById;
+        } else if (fsUser.codeSecret && timingSafeEqualSecret(fsUser.codeSecret, password)) {
+          const nowIso = new Date().toISOString();
+          const syncedUser: StoredUser = {
+            id: fsUser.id,
+            role: fsUser.role,
+            name: fsUser.name,
+            email: fsUser.email,
+            phone: fsUser.phone ? (normalizeKinshasaPhone(fsUser.phone).length >= 9 ? `+${normalizeKinshasaPhone(fsUser.phone)}` : fsUser.phone) : '',
+            whatsappVerified: false,
+            hasSecretCode: true,
+            conditionsAccepted: true,
+            conditionsAcceptedAt: nowIso,
+            province: fsUser.province,
+            commune: fsUser.commune,
+            currentProvince: fsUser.province,
+            currentCommune: fsUser.commune,
+            avatarDataUrl: fsUser.avatarDataUrl,
+            companyLogoDataUrl: fsUser.companyLogoDataUrl,
+            matricule: fsUser.matricule,
+            suspended: false,
+            lastActiveAt: nowIso,
+            createdAt: nowIso,
+            passwordHash: hashPassword(password),
+            secretCodeHash: hashPassword(password),
+            secretCodeEnc: encryptSecretCode(password),
+            sessionVersion: 1,
+          };
+          db.users.unshift(syncedUser);
+          saveDatabase();
+          user = syncedUser;
+        }
+      }
     }
 
     if (!user) {

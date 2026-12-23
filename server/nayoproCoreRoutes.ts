@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import type { Express, Request, RequestHandler, Response } from 'express';
 import type { DatabaseState, StoredUser } from './store.ts';
 import { addAdminLog, generateNextMatricule, getDb, hashPassword, saveDatabase } from './store.ts';
+import { normalizeKinshasaPhone } from '../src/lib/geo.ts';
+import { isSamePhoneNumber } from '../shared/boss.ts';
 import type {
   ChatRemarqueClient,
   ChatSignalement,
@@ -71,7 +73,7 @@ function getCommerceKycList(db: DatabaseState): CommerceKycRecord[] {
 }
 
 function normalizePhoneDigits(phone: string): string {
-  return String(phone || '').replace(/\D/g, '');
+  return normalizeKinshasaPhone(String(phone || ''));
 }
 
 // Traduction rapide déterministe (FR / EN / LN / TR) pour fiches produits
@@ -747,11 +749,12 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
       res.status(409).json({ error: 'Cet Email est déjà utilisé (1 Email = 1 compte).' });
       return;
     }
-    if (db.users.some((u) => phoneDigits && normalizePhoneDigits(u.phone) === phoneDigits)) {
+    if (db.users.some((u) => !u.inactiveCleanedAt && phoneDigits && (isSamePhoneNumber(u.phone, phone) || normalizePhoneDigits(u.phone) === phoneDigits))) {
       res.status(409).json({ error: 'Ce numéro est déjà utilisé (1 téléphone = 1 compte).' });
       return;
     }
 
+    const canonicalPhone = phoneDigits.length >= 9 ? `+${phoneDigits}` : phone;
     const userId = `usr-com-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
     const matriculePrefix =
       roleRaw === 'VENDEUR' ? 'VD' : roleRaw === 'FOURNISSEUR' ? 'FO' : roleRaw === 'ENTREPRISE' ? 'EN' : 'EX';
@@ -763,7 +766,7 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
       role: 'CLIENT',
       name,
       email,
-      phone,
+      phone: canonicalPhone,
       whatsappVerified: false,
       hasSecretCode: false,
       country,

@@ -3146,13 +3146,21 @@ export async function lookupFirestoreUserForLogin(rawIdentifier: string): Promis
   ];
   const phoneNoSpaces = cleanId.replace(/\s+/g, '');
   if (phoneNoSpaces.replace(/\D/g, '').length >= 8) {
-    candidates.push({ field: 'telephone', value: phoneNoSpaces });
     const normPhone = normalizeKinshasaPhone(phoneNoSpaces);
-    if (normPhone && normPhone !== phoneNoSpaces) {
-      candidates.push({ field: 'telephone', value: normPhone });
+    const rawVariants = new Set<string>([phoneNoSpaces]);
+    if (normPhone) {
+      rawVariants.add(normPhone);
+      if (!normPhone.startsWith('+') && normPhone.length >= 9) {
+        rawVariants.add(`+${normPhone}`);
+      }
+      if (normPhone.startsWith('243') && normPhone.length >= 12) {
+        const local9 = normPhone.slice(3);
+        rawVariants.add(`0${local9}`);
+        rawVariants.add(local9);
+      }
     }
-    if (normPhone && !normPhone.startsWith('+') && normPhone.length >= 9) {
-      candidates.push({ field: 'telephone', value: `+${normPhone}` });
+    for (const val of rawVariants) {
+      candidates.push({ field: 'telephone', value: val });
     }
   }
   if (cleanId.includes('@')) {

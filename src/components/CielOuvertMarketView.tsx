@@ -10,6 +10,7 @@ import {
   FileText,
   Flame,
   Heart,
+  Image as ImageIcon,
   KeyRound,
   PackageCheck,
   Plus,
@@ -22,7 +23,6 @@ import {
   Sparkles,
   Store,
   Trash2,
-  Upload,
   UserPlus,
   Video,
   X,
@@ -151,8 +151,6 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
   const [resConditionsAccepted, setResConditionsAccepted] = useState(false);
   const [resBusy, setResBusy] = useState(false);
   const [resError, setResError] = useState<string | null>(null);
-  const resCameraInputRef = useRef<HTMLInputElement | null>(null);
-  const resGalleryInputRef = useRef<HTMLInputElement | null>(null);
 
   // Seller Dashboard (gestion table, produits, vidéos, vérification code)
   const [activeSellerTab, setActiveSellerTab] = useState<'STAND' | 'ORDERS' | 'VERIFY'>('STAND');
@@ -162,8 +160,6 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
   const [prodDesc, setProdDesc] = useState('');
   const [prodPhotoUrl, setProdPhotoUrl] = useState('');
   const [prodBusy, setProdBusy] = useState(false);
-  const prodPhotoInputRef = useRef<HTMLInputElement | null>(null);
-  const extraPhotoInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
   const [videoTitle, setVideoTitle] = useState('');
   const [videoUrlInput, setVideoUrlInput] = useState('');
@@ -1278,31 +1274,47 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
                   />
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    ref={prodPhotoInputRef}
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) {
-                        void handleValidateAndUploadPhoto(
-                          f,
-                          (url) => setProdPhotoUrl(url),
-                          (errMsg) => setBannerErr(errMsg)
-                        );
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => prodPhotoInputRef.current?.click()}
-                    className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-800 inline-flex items-center gap-1.5"
-                  >
+                  <label className="px-3 py-2 rounded-xl bg-[#071A3E] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
                     <Camera className="w-3.5 h-3.5 text-[#00C2A8]" />
-                    <span>{prodPhotoUrl ? 'Photo prête ✓' : 'Photo produit'}</span>
-                  </button>
+                    <span>{prodPhotoUrl ? 'Photo prête ✓' : 'Prendre une photo'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture={'camera' as unknown as 'environment'}
+                      className="sr-only"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        if (f) {
+                          void handleValidateAndUploadPhoto(
+                            f,
+                            (url) => setProdPhotoUrl(url),
+                            (errMsg) => setBannerErr(errMsg)
+                          );
+                        }
+                      }}
+                    />
+                  </label>
+                  <label className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-800 inline-flex items-center gap-1.5 cursor-pointer">
+                    <ImageIcon className="w-3.5 h-3.5 text-[#00C2A8]" />
+                    <span>Galerie</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        if (f) {
+                          void handleValidateAndUploadPhoto(
+                            f,
+                            (url) => setProdPhotoUrl(url),
+                            (errMsg) => setBannerErr(errMsg)
+                          );
+                        }
+                      }}
+                    />
+                  </label>
                   <button
                     type="submit"
                     disabled={prodBusy}
@@ -1319,25 +1331,35 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
                   Photos & Vidéos (Quotas Formule {primarySellerTable.formulaId})
                 </p>
                 <div className="flex flex-wrap gap-2">
-                  <input
-                    ref={extraPhotoInputRef}
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) void handleAddExtraPhoto(f);
-                    }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => extraPhotoInputRef.current?.click()}
-                    className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-800 inline-flex items-center gap-1.5"
-                  >
-                    <Camera className="w-3.5 h-3.5" />
-                    <span>+ Photo ({primarySellerTable.photos.length}/{primarySellerTable.maxPhotos})</span>
-                  </button>
+                  <label className="px-3 py-2 rounded-xl bg-[#071A3E] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
+                    <Camera className="w-3.5 h-3.5 text-[#00C2A8]" />
+                    <span>Prendre une photo ({primarySellerTable.photos.length}/{primarySellerTable.maxPhotos})</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture={'camera' as unknown as 'environment'}
+                      className="sr-only"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        if (f) void handleAddExtraPhoto(f);
+                      }}
+                    />
+                  </label>
+                  <label className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-800 inline-flex items-center gap-1.5 cursor-pointer">
+                    <ImageIcon className="w-3.5 h-3.5 text-[#00C2A8]" />
+                    <span>Galerie</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        if (f) void handleAddExtraPhoto(f);
+                      }}
+                    />
+                  </label>
                   <input
                     ref={videoInputRef}
                     type="file"
@@ -1773,63 +1795,55 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
                 {resPhotoUrl && (
                   <img src={resPhotoUrl} alt="Vendeur" className="w-12 h-12 rounded-xl object-cover border" />
                 )}
-                <input
-                  ref={resCameraInputRef}
-                  type="file"
-                  accept="image/*"
-                  capture="user"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) {
-                      void handleValidateAndUploadPhoto(
-                        f,
-                        (url, fn) => {
-                          setResPhotoUrl(url);
-                          setResPhotoName(fn);
-                          setResError(null);
-                        },
-                        (msg) => setResError(msg)
-                      );
-                    }
-                  }}
-                />
-                <input
-                  ref={resGalleryInputRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) {
-                      void handleValidateAndUploadPhoto(
-                        f,
-                        (url, fn) => {
-                          setResPhotoUrl(url);
-                          setResPhotoName(fn);
-                          setResError(null);
-                        },
-                        (msg) => setResError(msg)
-                      );
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => resCameraInputRef.current?.click()}
-                  className="px-3 py-2 rounded-xl bg-[#071A3E] text-white text-xs font-bold inline-flex items-center gap-1.5"
-                >
-                  <Camera className="w-3.5 h-3.5" />
-                  <span>Prendre une vraie photo</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => resGalleryInputRef.current?.click()}
-                  className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>Photo appareil</span>
-                </button>
+                <label className="px-3 py-2 rounded-xl bg-[#071A3E] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
+                  <Camera className="w-3.5 h-3.5 text-[#00C2A8]" />
+                  <span>Prendre une photo</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture={'camera' as unknown as 'environment'}
+                    className="sr-only"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (f) {
+                        void handleValidateAndUploadPhoto(
+                          f,
+                          (url, fn) => {
+                            setResPhotoUrl(url);
+                            setResPhotoName(fn);
+                            setResError(null);
+                          },
+                          (msg) => setResError(msg)
+                        );
+                      }
+                    }}
+                  />
+                </label>
+                <label className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
+                  <ImageIcon className="w-3.5 h-3.5 text-[#00C2A8]" />
+                  <span>Galerie</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="sr-only"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (f) {
+                        void handleValidateAndUploadPhoto(
+                          f,
+                          (url, fn) => {
+                            setResPhotoUrl(url);
+                            setResPhotoName(fn);
+                            setResError(null);
+                          },
+                          (msg) => setResError(msg)
+                        );
+                      }
+                    }}
+                  />
+                </label>
               </div>
             </div>
 

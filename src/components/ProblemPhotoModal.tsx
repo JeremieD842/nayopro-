@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { Camera, CheckCircle2, ImagePlus, Send, Trash2, X } from 'lucide-react';
 import {
   DRC_PROVINCES,
@@ -46,7 +46,6 @@ export const ProblemPhotoModal: React.FC<ProblemPhotoModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submittedReq, setSubmittedReq] = useState<ProblemRequest | null>(null);
-  const fileRef = useRef<HTMLInputElement | null>(null);
   const { isLocked, runLocked } = useActionLock();
 
   const cities = DRC_PROVINCE_CITIES[province] || DRC_PROVINCE_CITIES.Kinshasa;
@@ -219,37 +218,52 @@ export const ProblemPhotoModal: React.FC<ProblemPhotoModalProps> = ({
                 ))}
 
                 {photos.length < 3 && (
-                  <button
-                    type="button"
-                    disabled={compressing}
-                    onClick={() => {
-                      setFieldErrors((prev) => ({ ...prev, 'prob-photos': '' }));
-                      fileRef.current?.click();
-                    }}
-                    className={fieldErrorClass(
-                      Boolean(fieldErrors['prob-photos']),
-                      'min-h-[54px] px-4 py-3 rounded-2xl border-2 border-dashed border-[#00C2A8] bg-[#00C2A8]/8 text-[#071A3E] text-xs font-extrabold inline-flex items-center gap-2 hover:bg-[#00C2A8]/15'
-                    )}
-                  >
-                    <ImagePlus className="w-5 h-5 text-[#00C2A8]" />
-                    <span>{compressing ? tx(lang, 'Compression...', 'Kokɛkisa...', 'Compressing...', 'Inabana...') : t.problemPhotoStepBtn}</span>
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <label
+                      className={fieldErrorClass(
+                        Boolean(fieldErrors['prob-photos']),
+                        'min-h-[54px] px-4 py-3 rounded-2xl border-2 border-dashed border-[#00C2A8] bg-[#00C2A8]/8 text-[#071A3E] text-xs font-extrabold inline-flex items-center gap-2 hover:bg-[#00C2A8]/15 cursor-pointer'
+                      )}
+                    >
+                      <Camera className="w-5 h-5 text-[#00C2A8]" />
+                      <span>{compressing ? tx(lang, 'Compression...', 'Kokɛkisa...', 'Compressing...', 'Inabana...') : 'Prendre une photo'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        capture={'camera' as unknown as 'environment'}
+                        disabled={compressing}
+                        onChange={(e) => {
+                          setFieldErrors((prev) => ({ ...prev, 'prob-photos': '' }));
+                          void handleFilesSelected(e);
+                        }}
+                        className="sr-only"
+                      />
+                    </label>
+                    <label
+                      className={fieldErrorClass(
+                        Boolean(fieldErrors['prob-photos']),
+                        'min-h-[54px] px-4 py-3 rounded-2xl border-2 border-dashed border-slate-300 bg-white text-[#071A3E] text-xs font-extrabold inline-flex items-center gap-2 hover:border-[#00C2A8] cursor-pointer'
+                      )}
+                    >
+                      <ImagePlus className="w-5 h-5 text-[#00C2A8]" />
+                      <span>Galerie</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        disabled={compressing}
+                        onChange={(e) => {
+                          setFieldErrors((prev) => ({ ...prev, 'prob-photos': '' }));
+                          void handleFilesSelected(e);
+                        }}
+                        className="sr-only"
+                      />
+                    </label>
+                  </div>
                 )}
               </div>
               <FieldErrorText message={fieldErrors['prob-photos']} />
-
-              <input
-                ref={fileRef}
-                type="file"
-                accept="image/*"
-                multiple
-                capture="environment"
-                onChange={(e) => {
-                  setFieldErrors((prev) => ({ ...prev, 'prob-photos': '' }));
-                  void handleFilesSelected(e);
-                }}
-                className="hidden"
-              />
             </div>
 
             {/* ÉTAPE 2 : Texte court */}

@@ -14,6 +14,7 @@ import {
   Handshake,
   Heart,
   Home,
+  Image as ImageIcon,
   Map as MapIcon,
   MapPin,
   MessageCircle,
@@ -29,7 +30,6 @@ import {
   ShoppingBag,
   Star,
   Tag,
-  Upload,
   Users,
   Wrench,
   X,
@@ -552,7 +552,6 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
   const [assistMsg, setAssistMsg] = useState<string | null>(null);
 
   const mapWrapperRef = useRef<HTMLDivElement | null>(null);
-  const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   const [demandNeed, setDemandNeed] = useState('');
   const [demandPhone, setDemandPhone] = useState(currentUser?.phone || '');
@@ -573,7 +572,6 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
   const [expError, setExpError] = useState<string | null>(null);
   const [expSuccess, setExpSuccess] = useState<string | null>(null);
   const [failedExpertPhotos, setFailedExpertPhotos] = useState<Record<string, boolean>>({});
-  const expPhotoInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleExpPhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1312,23 +1310,20 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
               <Mic className="w-4 h-4 text-[#00C2A8]" />
               <span className="hidden sm:inline">{t.voiceSearchBtn}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => photoInputRef.current?.click()}
-              className="h-11 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#071A3E] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+            <label
+              className="h-11 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#071A3E] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               title={t.photoSearchBtn}
             >
               <Camera className="w-4 h-4 text-[#FFC107]" />
               <span className="hidden sm:inline">{t.photoSearchBtn}</span>
-            </button>
-            <input
-              ref={photoInputRef}
-              type="file"
-              accept="image/*"
-              capture="environment"
-              onChange={handlePhotoProblem}
-              className="hidden"
-            />
+              <input
+                type="file"
+                accept="image/*"
+                capture={'camera' as unknown as 'environment'}
+                onChange={handlePhotoProblem}
+                className="sr-only"
+              />
+            </label>
             <button
               type="button"
               onClick={() => setShowFilters((s) => !s)}
@@ -3137,22 +3132,28 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                 <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
                   Photo de profil
                 </label>
-                <div className="mt-1 flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => expPhotoInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-[#071A3E] dark:text-white"
-                  >
-                    <Upload className="w-3.5 h-3.5 text-[#00C2A8]" />
-                    Choisir une photo
-                  </button>
-                  <input
-                    ref={expPhotoInputRef}
-                    type="file"
-                    accept="image/*"
-                    onChange={handleExpPhotoChange}
-                    className="hidden"
-                  />
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#071A3E] text-white text-xs font-bold cursor-pointer">
+                    <Camera className="w-3.5 h-3.5 text-[#00C2A8]" />
+                    <span>Prendre une photo</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture={'camera' as unknown as 'environment'}
+                      onChange={handleExpPhotoChange}
+                      className="sr-only"
+                    />
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-[#071A3E] dark:text-white cursor-pointer">
+                    <ImageIcon className="w-3.5 h-3.5 text-[#00C2A8]" />
+                    <span>Galerie</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleExpPhotoChange}
+                      className="sr-only"
+                    />
+                  </label>
                   {expPhotoUrl && (
                     <img
                       src={expPhotoUrl}

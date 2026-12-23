@@ -16,6 +16,7 @@ import {
   registerUserWithWhatsappThenFirestore,
 } from '../lib/authRegistration.ts';
 import { saveUtilisateurOnline } from '../lib/firestoreSync.ts';
+import { normalizeKinshasaPhone } from '../lib/geo.ts';
 import { tx, useLanguage } from '../lib/i18n.tsx';
 import { Boss2faStepPanel, type Boss2faChallengeState } from './Boss2faStepPanel.tsx';
 import type { ExpertProfile, UserAccount } from '../types.ts';
@@ -67,11 +68,11 @@ export const AuthBottomDrawer: React.FC<AuthBottomDrawerProps> = ({
   const normalizePhone = (raw: string): string => {
     const trimmed = raw.trim();
     if (!trimmed) return '';
-    if (trimmed.startsWith('+')) return `+${trimmed.replace(/\D/g, '')}`;
+    const norm = normalizeKinshasaPhone(trimmed);
+    if (norm.length >= 9) return `+${norm}`;
     const digits = trimmed.replace(/\D/g, '');
     if (!digits) return '';
-    if (digits.startsWith('243')) return `+${digits}`;
-    return `+243${digits.startsWith('0') ? digits.slice(1) : digits}`;
+    return `+${digits}`;
   };
 
   const handleSignup = async (e: React.FormEvent) => {

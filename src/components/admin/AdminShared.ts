@@ -66,7 +66,8 @@ export type AdminMenu =
   | 'identity-checks'
   | 'backups'
   | 'boss-alerts'
-  | 'bibliotheque-admin';
+  | 'bibliotheque-admin'
+  | 'communaute-admin';
 
 export type MemberTab = 'TOUS' | 'CLIENTS' | 'EXPERTS' | 'VENDEURS' | 'FOURNISSEURS' | 'POSTULANTS' | 'ENTREPRISES';
 export type MemberDateFilter = 'ALL' | 'TODAY' | 'YESTERDAY' | 'WEEK';
@@ -517,6 +518,7 @@ export const ADMIN_I18N: Record<
       'boss-alerts': 'ALERTES BOSS',
       backups: 'SAUVEGARDES',
       'bibliotheque-admin': '23. Bibliothèque (Validation)',
+      'communaute-admin': '24. Communauté',
     },
     dateFilters: { TODAY: "AUJOURD'HUI", YESTERDAY: 'HIER', WEEK: 'CETTE SEMAINE', ALL: 'TOUT' },
     subTabs: {
@@ -562,6 +564,7 @@ export const ADMIN_I18N: Record<
       'boss-alerts': 'ALERTES BOSS',
       backups: 'SAUVEGARDES',
       'bibliotheque-admin': '23. Bibliothèque (Validation)',
+      'communaute-admin': '24. Communauté (Lisanga)',
     },
     dateFilters: { TODAY: 'LELO', YESTERDAY: 'LOBI', WEEK: 'POSO OYO', ALL: 'NYONSO' },
     subTabs: {
@@ -607,6 +610,7 @@ export const ADMIN_I18N: Record<
       'boss-alerts': 'TAHADHARI BOSS',
       backups: 'NAKALA ZA AKIBA',
       'bibliotheque-admin': '23. Maktaba (Validation)',
+      'communaute-admin': '24. Jumuiya (Communauté)',
     },
     dateFilters: { TODAY: 'LEO', YESTERDAY: 'JANA', WEEK: 'WIKI HII', ALL: 'ZOTE' },
     subTabs: {
@@ -652,6 +656,7 @@ export const ADMIN_I18N: Record<
       'boss-alerts': 'BOSS ALERTS',
       backups: 'BACKUPS',
       'bibliotheque-admin': '23. Library (Validation)',
+      'communaute-admin': '24. Community',
     },
     dateFilters: { TODAY: 'TODAY', YESTERDAY: 'YESTERDAY', WEEK: 'THIS WEEK', ALL: 'ALL' },
     subTabs: {
@@ -697,6 +702,7 @@ export const ADMIN_I18N: Record<
       'boss-alerts': 'ALERTAS BOSS',
       backups: 'CÓPIAS DE SEGURANÇA',
       'bibliotheque-admin': '23. Biblioteca (Validação)',
+      'communaute-admin': '24. Comunidade',
     },
     dateFilters: { TODAY: 'HOJE', YESTERDAY: 'ONTEM', WEEK: 'ESTA SEMANA', ALL: 'TUDO' },
     subTabs: {
@@ -742,6 +748,7 @@ export const ADMIN_I18N: Record<
       'boss-alerts': 'ALERTAS BOSS',
       backups: 'COPIAS DE SEGURIDAD',
       'bibliotheque-admin': '23. Biblioteca (Validación)',
+      'communaute-admin': '24. Comunidad',
     },
     dateFilters: { TODAY: 'HOY', YESTERDAY: 'AYER', WEEK: 'ESTA SEMANA', ALL: 'TODO' },
     subTabs: {

@@ -5,6 +5,7 @@ import {
 } from 'firebase/firestore';
 import { api, setAuthToken, type AuthResponse } from './api.ts';
 import { firestoreDb } from './firebase.ts';
+import { normalizeKinshasaPhone } from './geo.ts';
 import type {
   AccountCategory,
   DocumentAuthenticityResult,
@@ -77,7 +78,13 @@ export async function registerUserWithWhatsappThenFirestore(
   input: WhatsappRegistrationInput
 ): Promise<AuthResponse & { userId: string }> {
   const cleanName = input.name.trim();
-  const cleanPhone = (input.phone || '').trim().replace(/\s+/g, '');
+  const rawPhoneClean = (input.phone || '').trim().replace(/\s+/g, '');
+  const normPhoneDigits = rawPhoneClean ? normalizeKinshasaPhone(rawPhoneClean) : '';
+  const cleanPhone = rawPhoneClean
+    ? normPhoneDigits.length >= 9
+      ? `+${normPhoneDigits}`
+      : rawPhoneClean
+    : '';
   const cleanEmail = (input.email || '').trim().toLowerCase();
   const cleanSecretCode = input.secretCode.trim();
   const cleanProvince = (input.province || 'Kinshasa').trim();
@@ -423,7 +430,15 @@ export async function loginUserWithWhatsappAndSecretCode(
   secretCode: string,
   channel: 'email' = 'email'
 ): Promise<CodeLoginResult> {
-  const cleanId = identifier.trim();
+  const rawTrimmedId = identifier.trim();
+  const isPhoneLike =
+    rawTrimmedId.length > 0 &&
+    !rawTrimmedId.includes('@') &&
+    !/^NAYO-/i.test(rawTrimmedId) &&
+    rawTrimmedId.replace(/\D/g, '').length >= 8;
+  const normLoginPhone = isPhoneLike ? normalizeKinshasaPhone(rawTrimmedId) : '';
+  const cleanId =
+    isPhoneLike && normLoginPhone.length >= 9 ? `+${normLoginPhone}` : rawTrimmedId;
   const cleanCode = secretCode.trim();
 
   if (!cleanId) {

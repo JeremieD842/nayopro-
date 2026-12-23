@@ -40,6 +40,7 @@ import {
   BookOpen,
 } from 'lucide-react';
 import { AdminBibliothequePanel } from './AdminBibliothequePanel.tsx';
+import { AdminBossPowerPanel } from './AdminBossPowerPanel.tsx';
 import {
   api,
   type AdminMemberDossierResponse,
@@ -163,7 +164,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       'quotes', 'invoices', 'orders-market', 'machinery', 'ads', 'partenaires',
       'demandes-photo', 'posters', 'catalogue', 'espace', 'security', 'assistant',
       'settings', 'countries', 'cms-public', 'private-vault', 'hierarchy-staff',
-      'identity-checks', 'backups', 'boss-alerts', 'bibliotheque-admin',
+      'identity-checks', 'backups', 'boss-alerts', 'bibliotheque-admin', 'communaute-admin',
     ];
     return saved && validMenus.includes(saved as AdminMenu) ? (saved as AdminMenu) : 'dashboard';
   });
@@ -935,6 +936,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       label: tr.menus['bibliotheque-admin'],
       icon: <BookOpen className="w-4 h-4 text-blue-400" />,
     },
+    {
+      id: 'communaute-admin',
+      label: tr.menus['communaute-admin'],
+      icon: <Users className="w-4 h-4 text-[#00C2A8]" />,
+    },
   ];
 
   return (
@@ -1690,6 +1696,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       {menu === 'countries' && <AdminCountriesSection core={core} ops={ops} />}
       {menu === 'bibliotheque-admin' && <AdminBibliothequePanel />}
+      {menu === 'communaute-admin' && <AdminBossPowerPanel />}
 
       <AdminModals core={core} ops={ops} members={members} boss={boss} ads={ads} />
     </div>

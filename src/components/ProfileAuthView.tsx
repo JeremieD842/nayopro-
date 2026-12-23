@@ -204,8 +204,6 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
   const [avatarAuthResult, setAvatarAuthResult] = useState<ProfilePhotoAuthenticityResult | null>(null);
   const [regCompanyLogoUrl, setRegCompanyLogoUrl] = useState('');
   const [regCompanyLogoAuthResult, setRegCompanyLogoAuthResult] = useState<ProfilePhotoAuthenticityResult | null>(null);
-  const clientAvatarInputRef = useRef<HTMLInputElement | null>(null);
-  const clientAvatarCameraInputRef = useRef<HTMLInputElement | null>(null);
   const [showClientAvatarMenu, setShowClientAvatarMenu] = useState(false);
   const [uploadingClientAvatar, setUploadingClientAvatar] = useState(false);
   const [clientAvatarError, setClientAvatarError] = useState<string | null>(null);
@@ -491,6 +489,103 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
     }
   };
 
+  const handleRegIdDocFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setRegIdScanBusy(true);
+    try {
+      const url = await compressImageFile(file, 1080, 0.82);
+      setRegIdDocPhotoUrl(url);
+      const resAuth = await verifyDocumentAuthenticity(url, 'IDENTITY', file.name);
+      setRegIdAuthResult(resAuth);
+      if (resAuth.verdict === 'DOCUMENT_NON_AUTHENTIQUE') {
+        setFieldErrors((prev) => ({
+          ...prev,
+          regIdDocPhoto: 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL',
+        }));
+      } else {
+        setFieldErrors((prev) => ({ ...prev, regIdDocPhoto: '' }));
+      }
+    } catch {
+      setErrorMsg("Impossible de lire la photo du document d'identité.");
+    } finally {
+      setRegIdScanBusy(false);
+    }
+  };
+
+  const handleUpgradeIdCardFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUpIdScanBusy(true);
+    try {
+      const url = await compressImageFile(file, 1080, 0.82);
+      setUpIdCardPhotoUrl(url);
+      const authRes = await verifyDocumentAuthenticity(url, 'IDENTITY', file.name);
+      setUpIdAuthResult(authRes);
+      if (authRes.verdict === 'DOCUMENT_NON_AUTHENTIQUE') {
+        setFieldErrors((prev) => ({
+          ...prev,
+          upIdCard: 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL',
+        }));
+      } else {
+        setFieldErrors((prev) => ({ ...prev, upIdCard: '' }));
+      }
+    } catch {
+      setErrorMsg('Impossible de lire la pièce d’identité.');
+    } finally {
+      setUpIdScanBusy(false);
+    }
+  };
+
+  const handleUpgradeSelfieFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const kind = upgradeMode === 'company' ? 'LOGO' : 'PHOTO';
+    const authCheck = await verifyRealProfilePhotoFile(file, kind);
+    if (!authCheck.allowed) {
+      setUpSelfiePhotoUrl('');
+      setUpSelfieAuthResult(authCheck);
+      setFieldErrors((prev) => ({ ...prev, upSelfie: AI_PHOTO_REJECT_MESSAGE }));
+      return;
+    }
+    try {
+      const url = await compressImageFile(file, 720, 0.75);
+      setUpSelfiePhotoUrl(url);
+      setUpSelfieAuthResult(authCheck);
+      if (upgradeMode === 'company') {
+        setUpCompanyLogoUrl(url);
+        setUpCompanyLogoAuthResult(authCheck);
+      }
+      setFieldErrors((prev) => ({ ...prev, upSelfie: '' }));
+    } catch {
+      setErrorMsg('Impossible de lire votre photo.');
+    }
+  };
+
+  const handleUpgradeCompanyLogoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const authCheck = await verifyRealProfilePhotoFile(file, 'LOGO');
+    if (!authCheck.allowed) {
+      setUpCompanyLogoUrl('');
+      setUpCompanyLogoAuthResult(authCheck);
+      setFieldErrors((prev) => ({ ...prev, upCompanyLogo: AI_PHOTO_REJECT_MESSAGE }));
+      return;
+    }
+    try {
+      const url = await compressImageFile(file, 720, 0.75);
+      setUpCompanyLogoUrl(url);
+      setUpCompanyLogoAuthResult(authCheck);
+      setFieldErrors((prev) => ({ ...prev, upCompanyLogo: '' }));
+    } catch {
+      setErrorMsg('Impossible de lire le logo.');
+    }
+  };
+
   const handleVoiceNameDictation = () => {
     const SpeechRec =
       (window as unknown as { SpeechRecognition?: new () => any; webkitSpeechRecognition?: new () => any }).SpeechRecognition ||
@@ -537,16 +632,26 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
   const buildInternationalWhatsappPhone = (dialCode: string, rawInput: string): string => {
     const trimmed = rawInput.trim();
     if (!trimmed) return '';
-    if (trimmed.startsWith('+')) {
-      return `+${trimmed.replace(/\D/g, '')}`;
-    }
-    if (trimmed.startsWith('00')) {
-      return `+${trimmed.slice(2).replace(/\D/g, '')}`;
-    }
-    const digits = trimmed.replace(/\D/g, '');
+    const digitsOnly = trimmed.replace(/\D/g, '');
+    if (!digitsOnly) return '';
     const dialDigits = dialCode.replace(/\D/g, '');
-    if (!digits) return '';
-    const localDigits = digits.startsWith('0') ? digits.slice(1) : digits;
+    if (trimmed.startsWith('+') || trimmed.startsWith('00')) {
+      const cleaned = trimmed.startsWith('00') ? digitsOnly.slice(2) : digitsOnly;
+      if (cleaned.startsWith('243')) {
+        const rest = cleaned.slice(3);
+        return `+243${rest.startsWith('0') && rest.length >= 10 ? rest.slice(1) : rest}`;
+      }
+      return `+${cleaned}`;
+    }
+    if (dialDigits === '243') {
+      const local = digitsOnly.startsWith('0') ? digitsOnly.slice(1) : digitsOnly;
+      if (local.startsWith('243') && local.length >= 12) {
+        const rest = local.slice(3);
+        return `+243${rest.startsWith('0') && rest.length >= 10 ? rest.slice(1) : rest}`;
+      }
+      return `+243${local}`;
+    }
+    const localDigits = digitsOnly.startsWith('0') ? digitsOnly.slice(1) : digitsOnly;
     if (localDigits.startsWith(dialDigits) && localDigits.length >= dialDigits.length + 6) {
       return `+${localDigits}`;
     }
@@ -894,23 +999,6 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
               <div className="relative shrink-0">
-                <input
-                  ref={clientAvatarCameraInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  capture="user"
-                  aria-label="Prendre une photo"
-                  className="hidden"
-                  onChange={handleClientAvatarFileChange}
-                />
-                <input
-                  ref={clientAvatarInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  aria-label="Choisir dans la galerie"
-                  className="hidden"
-                  onChange={handleClientAvatarFileChange}
-                />
                 <button
                   type="button"
                   onClick={() => setShowClientAvatarMenu((v) => !v)}
@@ -947,28 +1035,29 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                 </span>
                 {showClientAvatarMenu && !uploadingClientAvatar && (
                   <div className="absolute left-0 top-[4.4rem] z-30 w-56 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xl p-1.5 space-y-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowClientAvatarMenu(false);
-                        clientAvatarCameraInputRef.current?.click();
-                      }}
-                      className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-left text-xs font-extrabold text-[#071A3E] dark:text-white hover:bg-[#00C2A8]/15"
-                    >
+                    <label className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-left text-xs font-extrabold text-[#071A3E] dark:text-white hover:bg-[#00C2A8]/15 cursor-pointer">
                       <Camera className="w-4 h-4 text-[#00C2A8] shrink-0" />
-                      Prendre une photo
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowClientAvatarMenu(false);
-                        clientAvatarInputRef.current?.click();
-                      }}
-                      className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-left text-xs font-extrabold text-[#071A3E] dark:text-white hover:bg-[#00C2A8]/15"
-                    >
+                      <span>Prendre une photo</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture={'camera' as unknown as 'environment'}
+                        aria-label="Prendre une photo"
+                        className="sr-only"
+                        onChange={handleClientAvatarFileChange}
+                      />
+                    </label>
+                    <label className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-left text-xs font-extrabold text-[#071A3E] dark:text-white hover:bg-[#00C2A8]/15 cursor-pointer">
                       <ImageIcon className="w-4 h-4 text-[#00C2A8] shrink-0" />
-                      Choisir dans la galerie
-                    </button>
+                      <span>Galerie</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        aria-label="Galerie"
+                        className="sr-only"
+                        onChange={handleClientAvatarFileChange}
+                      />
+                    </label>
                     <p className="px-3 pt-1 pb-0.5 text-[10px] text-slate-500 dark:text-slate-400 leading-tight">
                       Vraie photo uniquement (pas d&apos;image générée par IA).
                     </p>
@@ -1748,45 +1837,37 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                       'Foto original del documento de identidad *'
                     )}
                   </label>
-                  <label className="w-full h-11 rounded-xl border border-dashed border-[#0A2A5E] bg-white px-3 flex items-center justify-center gap-2 cursor-pointer text-xs font-bold text-[#0A2A5E]">
-                    <Camera className="w-4 h-4 text-[#00C2A8]" />
-                    <span>
-                      {upIdScanBusy
-                        ? 'Analyse Anti-IA...'
-                        : upIdCardPhotoUrl
-                          ? 'Document chargé ✓'
-                          : 'Importer / Prendre photo'}
-                    </span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={async (ev) => {
-                        const file = ev.target.files?.[0];
-                        if (!file) return;
-                        setUpIdScanBusy(true);
-                        try {
-                          const url = await compressImageFile(file, 1080, 0.82);
-                          setUpIdCardPhotoUrl(url);
-                          const authRes = await verifyDocumentAuthenticity(url, 'IDENTITY', file.name);
-                          setUpIdAuthResult(authRes);
-                          if (authRes.verdict === 'DOCUMENT_NON_AUTHENTIQUE') {
-                            setFieldErrors((prev) => ({
-                              ...prev,
-                              upIdCard: 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL',
-                            }));
-                          } else {
-                            setFieldErrors((prev) => ({ ...prev, upIdCard: '' }));
-                          }
-                        } catch {
-                          setErrorMsg('Impossible de lire la pièce d’identité.');
-                        } finally {
-                          setUpIdScanBusy(false);
-                          ev.target.value = '';
-                        }
-                      }}
-                    />
-                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="h-11 rounded-xl border border-dashed border-[#0A2A5E] bg-white px-2.5 flex items-center justify-center gap-1.5 cursor-pointer text-[11px] font-bold text-[#0A2A5E] hover:border-[#00C2A8]">
+                      <Camera className="w-4 h-4 text-[#00C2A8] shrink-0" />
+                      <span className="truncate">
+                        {upIdScanBusy
+                          ? 'Analyse Anti-IA...'
+                          : upIdCardPhotoUrl
+                            ? 'Reprendre photo ✓'
+                            : 'Prendre une photo'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture={'camera' as unknown as 'environment'}
+                        className="sr-only"
+                        onChange={(ev) => void handleUpgradeIdCardFile(ev)}
+                      />
+                    </label>
+                    <label className="h-11 rounded-xl border border-dashed border-[#0A2A5E] bg-white px-2.5 flex items-center justify-center gap-1.5 cursor-pointer text-[11px] font-bold text-[#0A2A5E] hover:border-[#00C2A8]">
+                      <ImageIcon className="w-4 h-4 text-[#00C2A8] shrink-0" />
+                      <span className="truncate">
+                        {upIdCardPhotoUrl ? 'Galerie ✓' : 'Galerie'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="sr-only"
+                        onChange={(ev) => void handleUpgradeIdCardFile(ev)}
+                      />
+                    </label>
+                  </div>
                   {upIdCardPhotoUrl && (
                     <div className="mt-2 flex items-center gap-2">
                       <img src={upIdCardPhotoUrl} alt="Pièce d'identité" className="h-14 w-20 object-cover rounded-lg border border-slate-200" />
@@ -1828,34 +1909,10 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                       <span className="truncate">Prendre une photo</span>
                       <input
                         type="file"
-                        accept="image/jpeg,image/png,image/webp"
-                        capture={upgradeMode === 'company' ? 'environment' : 'user'}
-                        className="hidden"
-                        onChange={async (ev) => {
-                          const file = ev.target.files?.[0];
-                          ev.target.value = '';
-                          if (!file) return;
-                          const kind = upgradeMode === 'company' ? 'LOGO' : 'PHOTO';
-                          const authCheck = await verifyRealProfilePhotoFile(file, kind);
-                          if (!authCheck.allowed) {
-                            setUpSelfiePhotoUrl('');
-                            setUpSelfieAuthResult(authCheck);
-                            setFieldErrors((prev) => ({ ...prev, upSelfie: AI_PHOTO_REJECT_MESSAGE }));
-                            return;
-                          }
-                          try {
-                            const url = await compressImageFile(file, 720, 0.75);
-                            setUpSelfiePhotoUrl(url);
-                            setUpSelfieAuthResult(authCheck);
-                            if (upgradeMode === 'company') {
-                              setUpCompanyLogoUrl(url);
-                              setUpCompanyLogoAuthResult(authCheck);
-                            }
-                            setFieldErrors((prev) => ({ ...prev, upSelfie: '' }));
-                          } catch {
-                            setErrorMsg('Impossible de lire votre photo.');
-                          }
-                        }}
+                        accept="image/*"
+                        capture={'camera' as unknown as 'environment'}
+                        className="sr-only"
+                        onChange={(ev) => void handleUpgradeSelfieFile(ev)}
                       />
                     </label>
                     <label className="h-10 rounded-xl border border-dashed border-[#0A2A5E] bg-white px-2.5 flex items-center justify-center gap-1.5 cursor-pointer text-[11px] font-bold text-[#0A2A5E] hover:border-[#00C2A8]">
@@ -1863,33 +1920,9 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                       <span className="truncate">Galerie</span>
                       <input
                         type="file"
-                        accept="image/jpeg,image/png,image/webp"
-                        className="hidden"
-                        onChange={async (ev) => {
-                          const file = ev.target.files?.[0];
-                          ev.target.value = '';
-                          if (!file) return;
-                          const kind = upgradeMode === 'company' ? 'LOGO' : 'PHOTO';
-                          const authCheck = await verifyRealProfilePhotoFile(file, kind);
-                          if (!authCheck.allowed) {
-                            setUpSelfiePhotoUrl('');
-                            setUpSelfieAuthResult(authCheck);
-                            setFieldErrors((prev) => ({ ...prev, upSelfie: AI_PHOTO_REJECT_MESSAGE }));
-                            return;
-                          }
-                          try {
-                            const url = await compressImageFile(file, 720, 0.75);
-                            setUpSelfiePhotoUrl(url);
-                            setUpSelfieAuthResult(authCheck);
-                            if (upgradeMode === 'company') {
-                              setUpCompanyLogoUrl(url);
-                              setUpCompanyLogoAuthResult(authCheck);
-                            }
-                            setFieldErrors((prev) => ({ ...prev, upSelfie: '' }));
-                          } catch {
-                            setErrorMsg('Impossible de lire votre photo.');
-                          }
-                        }}
+                        accept="image/*"
+                        className="sr-only"
+                        onChange={(ev) => void handleUpgradeSelfieFile(ev)}
                       />
                     </label>
                   </div>
@@ -1914,58 +1947,20 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                         <span className="truncate">Prendre une photo</span>
                         <input
                           type="file"
-                          accept="image/jpeg,image/png,image/webp"
-                          capture="environment"
-                          className="hidden"
-                          onChange={async (ev) => {
-                            const file = ev.target.files?.[0];
-                            ev.target.value = '';
-                            if (!file) return;
-                            const authCheck = await verifyRealProfilePhotoFile(file, 'LOGO');
-                            if (!authCheck.allowed) {
-                              setUpCompanyLogoUrl('');
-                              setUpCompanyLogoAuthResult(authCheck);
-                              setFieldErrors((prev) => ({ ...prev, upCompanyLogo: AI_PHOTO_REJECT_MESSAGE }));
-                              return;
-                            }
-                            try {
-                              const url = await compressImageFile(file, 720, 0.75);
-                              setUpCompanyLogoUrl(url);
-                              setUpCompanyLogoAuthResult(authCheck);
-                              setFieldErrors((prev) => ({ ...prev, upCompanyLogo: '' }));
-                            } catch {
-                              setErrorMsg('Impossible de lire le logo.');
-                            }
-                          }}
+                          accept="image/*"
+                          capture={'camera' as unknown as 'environment'}
+                          className="sr-only"
+                          onChange={(ev) => void handleUpgradeCompanyLogoFile(ev)}
                         />
                       </label>
                       <label className="h-10 rounded-xl border border-dashed border-slate-300 bg-white px-2.5 flex items-center justify-center gap-1.5 cursor-pointer text-[11px] font-bold text-slate-700 hover:border-[#00C2A8]">
                         <ImageIcon className="w-3.5 h-3.5 text-[#00C2A8] shrink-0" />
-                        <span className="truncate">Choisir dans la galerie</span>
+                        <span className="truncate">Galerie</span>
                         <input
                           type="file"
-                          accept="image/jpeg,image/png,image/webp"
-                          className="hidden"
-                          onChange={async (ev) => {
-                            const file = ev.target.files?.[0];
-                            ev.target.value = '';
-                            if (!file) return;
-                            const authCheck = await verifyRealProfilePhotoFile(file, 'LOGO');
-                            if (!authCheck.allowed) {
-                              setUpCompanyLogoUrl('');
-                              setUpCompanyLogoAuthResult(authCheck);
-                              setFieldErrors((prev) => ({ ...prev, upCompanyLogo: AI_PHOTO_REJECT_MESSAGE }));
-                              return;
-                            }
-                            try {
-                              const url = await compressImageFile(file, 720, 0.75);
-                              setUpCompanyLogoUrl(url);
-                              setUpCompanyLogoAuthResult(authCheck);
-                              setFieldErrors((prev) => ({ ...prev, upCompanyLogo: '' }));
-                            } catch {
-                              setErrorMsg('Impossible de lire le logo.');
-                            }
-                          }}
+                          accept="image/*"
+                          className="sr-only"
+                          onChange={(ev) => void handleUpgradeCompanyLogoFile(ev)}
                         />
                       </label>
                     </div>
@@ -2912,13 +2907,13 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                     <div className="grid grid-cols-2 gap-1.5">
                       <label className="min-h-[40px] rounded-xl border border-dashed border-slate-300 px-2 py-1.5 text-[11px] font-bold text-[#071A3E] flex items-center justify-center gap-1 cursor-pointer hover:border-[#00C2A8]">
                         <Camera className="w-3.5 h-3.5 text-[#00C2A8] shrink-0" />
-                        <span className="truncate">Prendre photo</span>
+                        <span className="truncate">Prendre une photo</span>
                         <input
                           type="file"
-                          accept="image/jpeg,image/png,image/webp"
-                          capture={accountType === 'ENTREPRISE' ? 'environment' : 'user'}
+                          accept="image/*"
+                          capture={'camera' as unknown as 'environment'}
                           onChange={(e) => void handleAvatarUpload(e, accountType === 'ENTREPRISE' ? 'LOGO' : 'PHOTO')}
-                          className="hidden"
+                          className="sr-only"
                         />
                       </label>
                       <label className="min-h-[40px] rounded-xl border border-dashed border-slate-300 px-2 py-1.5 text-[11px] font-bold text-[#071A3E] flex items-center justify-center gap-1 cursor-pointer hover:border-[#00C2A8]">
@@ -2926,9 +2921,9 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                         <span className="truncate">Galerie</span>
                         <input
                           type="file"
-                          accept="image/jpeg,image/png,image/webp"
+                          accept="image/*"
                           onChange={(e) => void handleAvatarUpload(e, accountType === 'ENTREPRISE' ? 'LOGO' : 'PHOTO')}
-                          className="hidden"
+                          className="sr-only"
                         />
                       </label>
                     </div>
@@ -2947,13 +2942,13 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                         <div className="grid grid-cols-2 gap-1.5">
                           <label className="min-h-[36px] rounded-xl border border-dashed border-slate-300 px-2 py-1 text-[10.5px] font-bold text-slate-600 flex items-center justify-center gap-1 cursor-pointer hover:border-[#00C2A8]">
                             <Camera className="w-3 h-3 text-[#00C2A8] shrink-0" />
-                            <span className="truncate">Prendre photo</span>
+                            <span className="truncate">Prendre une photo</span>
                             <input
                               type="file"
-                              accept="image/jpeg,image/png,image/webp"
-                              capture="environment"
+                              accept="image/*"
+                              capture={'camera' as unknown as 'environment'}
                               onChange={(e) => void handleRegCompanyLogoUpload(e)}
-                              className="hidden"
+                              className="sr-only"
                             />
                           </label>
                           <label className="min-h-[36px] rounded-xl border border-dashed border-slate-300 px-2 py-1 text-[10.5px] font-bold text-slate-600 flex items-center justify-center gap-1 cursor-pointer hover:border-[#00C2A8]">
@@ -2961,9 +2956,9 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                             <span className="truncate">Galerie</span>
                             <input
                               type="file"
-                              accept="image/jpeg,image/png,image/webp"
+                              accept="image/*"
                               onChange={(e) => void handleRegCompanyLogoUpload(e)}
-                              className="hidden"
+                              className="sr-only"
                             />
                           </label>
                         </div>
@@ -3398,45 +3393,37 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                             'Foto real del documento de identidad original *'
                           )}
                         </label>
-                        <label className="w-full h-11 rounded-xl border border-dashed border-[#0A2A5E] bg-white px-3 flex items-center justify-center gap-2 cursor-pointer text-xs font-bold text-[#0A2A5E]">
-                          <Camera className="w-4 h-4 text-[#00C2A8]" />
-                          <span>
-                            {regIdScanBusy
-                              ? 'Vérification Anti-IA en cours...'
-                              : regIdDocPhotoUrl
-                                ? 'Document importé ✓'
-                                : "Prendre / Importer photo de la pièce d'identité"}
-                          </span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={async (ev) => {
-                              const file = ev.target.files?.[0];
-                              if (!file) return;
-                              setRegIdScanBusy(true);
-                              try {
-                                const url = await compressImageFile(file, 1080, 0.82);
-                                setRegIdDocPhotoUrl(url);
-                                const resAuth = await verifyDocumentAuthenticity(url, 'IDENTITY', file.name);
-                                setRegIdAuthResult(resAuth);
-                                if (resAuth.verdict === 'DOCUMENT_NON_AUTHENTIQUE') {
-                                  setFieldErrors((prev) => ({
-                                    ...prev,
-                                    regIdDocPhoto: 'DOCUMENT NON AUTHENTIQUE - VEUILLEZ PRENDRE UNE VRAIE PHOTO DE VOTRE DOCUMENT ORIGINAL',
-                                  }));
-                                } else {
-                                  setFieldErrors((prev) => ({ ...prev, regIdDocPhoto: '' }));
-                                }
-                              } catch {
-                                setErrorMsg("Impossible de lire la photo du document d'identité.");
-                              } finally {
-                                setRegIdScanBusy(false);
-                                ev.target.value = '';
-                              }
-                            }}
-                          />
-                        </label>
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="h-11 rounded-xl border border-dashed border-[#0A2A5E] bg-white px-2.5 flex items-center justify-center gap-1.5 cursor-pointer text-[11px] font-bold text-[#0A2A5E] hover:border-[#00C2A8]">
+                            <Camera className="w-4 h-4 text-[#00C2A8] shrink-0" />
+                            <span className="truncate">
+                              {regIdScanBusy
+                                ? 'Vérification...'
+                                : regIdDocPhotoUrl
+                                  ? 'Reprendre photo ✓'
+                                  : 'Prendre une photo'}
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              capture={'camera' as unknown as 'environment'}
+                              className="sr-only"
+                              onChange={(ev) => void handleRegIdDocFile(ev)}
+                            />
+                          </label>
+                          <label className="h-11 rounded-xl border border-dashed border-[#0A2A5E] bg-white px-2.5 flex items-center justify-center gap-1.5 cursor-pointer text-[11px] font-bold text-[#0A2A5E] hover:border-[#00C2A8]">
+                            <ImageIcon className="w-4 h-4 text-[#00C2A8] shrink-0" />
+                            <span className="truncate">
+                              {regIdDocPhotoUrl ? 'Galerie ✓' : 'Galerie'}
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="sr-only"
+                              onChange={(ev) => void handleRegIdDocFile(ev)}
+                            />
+                          </label>
+                        </div>
                         {regIdDocPhotoUrl && (
                           <div className="flex items-center gap-2 pt-1">
                             <img src={regIdDocPhotoUrl} alt="Pièce ID" className="h-14 w-20 object-cover rounded-lg border border-slate-200" />
