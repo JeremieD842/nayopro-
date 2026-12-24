@@ -36,6 +36,7 @@ interface BibliothequeViewProps {
   onBackToMain?: () => void;
   onOpenCommunaute?: (theme?: string) => void;
   onOpenMarket?: () => void;
+  onOpenEspaceNayo?: () => void;
   isAdmin?: boolean;
   currentUserEmail?: string;
 }
@@ -44,6 +45,7 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
   onBackToMain,
   onOpenCommunaute,
   onOpenMarket,
+  onOpenEspaceNayo,
   isAdmin = false,
   currentUserEmail = 'client.apercu@nayopro.local',
 }) => {
@@ -209,6 +211,15 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
             className="px-4 py-2 rounded-xl bg-slate-950 hover:bg-amber-900/30 text-[#FFC107] border border-amber-500/30 text-xs font-bold flex items-center gap-1.5 transition"
           >
             <ShoppingBag className="w-4 h-4" /> Marché NAYOpro
+          </button>
+        )}
+        {onOpenEspaceNayo && (
+          <button
+            type="button"
+            onClick={onOpenEspaceNayo}
+            className="px-4 py-2 rounded-xl bg-slate-950 hover:bg-teal-900/40 text-[#00C2A8] border border-[#00C2A8]/30 text-xs font-bold flex items-center gap-1.5 transition"
+          >
+            <Sparkles className="w-4 h-4 text-[#FFC107]" /> Espace Nayo
           </button>
         )}
       </nav>

@@ -1172,6 +1172,8 @@ export interface EspacePost {
   pinned?: boolean;
   hidden?: boolean;
   reported?: boolean;
+  status?: string;
+  isPublished?: boolean;
   createdAt: string;
 }
 

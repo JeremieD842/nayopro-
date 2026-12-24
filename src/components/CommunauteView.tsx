@@ -33,6 +33,7 @@ import { PublicationsVillePanel } from './PublicationsVillePanel.tsx';
 interface CommunauteViewProps {
   onNavigateBibliotheque: () => void;
   onNavigateMarket: () => void;
+  onNavigateEspaceNayo?: () => void;
   onBackToMain?: () => void;
   providers?: ExpertProfile[];
   initialThemeFilter?: string | null;
@@ -66,6 +67,7 @@ const STARTER_GROUPES: Array<{ nom: string; theme: string; description: string }
 export const CommunauteView: React.FC<CommunauteViewProps> = ({
   onNavigateBibliotheque,
   onNavigateMarket,
+  onNavigateEspaceNayo,
   onBackToMain,
   providers = [],
   initialThemeFilter = null,
@@ -333,6 +335,15 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
           >
             <Sparkles className="w-4 h-4" /> Publications par Ville
           </a>
+          {onNavigateEspaceNayo && (
+            <button
+              type="button"
+              onClick={onNavigateEspaceNayo}
+              className="px-4 py-2 rounded-xl bg-slate-950 hover:bg-teal-900/30 text-[#00C2A8] border border-[#00C2A8]/30 text-xs font-bold flex items-center gap-1.5 transition"
+            >
+              <Sparkles className="w-4 h-4 text-[#FFC107]" /> Espace Nayo
+            </button>
+          )}
         </nav>
 
         {/* En-tête V9 */}

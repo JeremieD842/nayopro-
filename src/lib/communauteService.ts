@@ -28,6 +28,7 @@ export interface CommunautePublication {
   sponsorise: boolean;
   statut?: string;
   visible?: boolean;
+  isPublished?: boolean;
   exemple?: boolean;
 }
 

@@ -21,6 +21,7 @@ import {
   Settings,
   ShieldCheck,
   ShoppingBag,
+  Sparkles,
   Sun,
   User,
   Wallet,
@@ -279,6 +280,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button type="button" onClick={() => onNavigate('companies')} className="hover:text-[#1490A8] transition-colors py-1 whitespace-nowrap">{tr.nav_companies}</button>
             <button type="button" onClick={() => onNavigate('bibliotheque')} className="hover:text-[#1490A8] text-blue-600 transition-colors py-1 whitespace-nowrap flex items-center gap-1">📚 Bibliothèque</button>
             <button type="button" onClick={() => onNavigate('communaute')} className="hover:text-[#1490A8] text-teal-600 transition-colors py-1 whitespace-nowrap flex items-center gap-1">🤝 Communauté</button>
+            <button type="button" onClick={() => onNavigate('espace')} className="hover:text-[#1490A8] text-[#00C2A8] transition-colors py-1 whitespace-nowrap flex items-center gap-1 font-black">✨ Espace Nayo</button>
             {cielOuvertActive && (
               <button
                 type="button"
@@ -412,6 +414,23 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <span className="flex items-center gap-2.5">
                   <Briefcase className="w-4 h-4 text-[#FFC107]" />
                   {t.drawerEspace}
+                </span>
+                <ChevronRight className="w-4 h-4 opacity-50" />
+              </button>
+
+              {/* 2b. Espace Nayo (Fil public des publications) */}
+              <button
+                type="button"
+                onClick={() => go('espace')}
+                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-bold transition-colors ${
+                  activeTab === 'espace'
+                    ? 'bg-[#071A3E] text-white'
+                    : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Sparkles className="w-4 h-4 text-[#00C2A8]" />
+                  <span>Espace Nayo (Publications)</span>
                 </span>
                 <ChevronRight className="w-4 h-4 opacity-50" />
               </button>

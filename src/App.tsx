@@ -123,6 +123,7 @@ import {
   type CountryRestrictionStatus,
   type SystemCatalogMeta,
 } from './lib/firestoreSync.ts';
+import { fetchPublicationsCommunaute } from './lib/communauteService.ts';
 import { subscribePublishedCmsContents } from './lib/cmsService.ts';
 import { getCielOuvertSessionState } from './lib/adminLiveBridge.ts';
 import type { GeoPoint } from './lib/geo.ts';
@@ -779,7 +780,47 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         setMachineryFleet(Array.isArray(data.machineryFleet) ? data.machineryFleet : []);
         setJobs(Array.isArray(data.jobs) ? data.jobs : INITIAL_JOBS);
         setReviews(Array.isArray(data.reviews) ? data.reviews : INITIAL_REVIEWS);
-        setEspacePosts(Array.isArray(data.espacePosts) ? data.espacePosts : []);
+        const srvPosts: EspacePost[] = Array.isArray(data.espacePosts) ? data.espacePosts : [];
+        setEspacePosts(srvPosts);
+        void fetchPublicationsCommunaute(50)
+          .then((fsPubs) => {
+            const extraPosts: EspacePost[] = fsPubs
+              .filter(
+                (p) =>
+                  p.statut === 'approuvee' ||
+                  p.isPublished === true ||
+                  (p.statut !== 'refusee' && p.visible !== false)
+              )
+              .map((p) => ({
+                id: p.id,
+                type: 'TRAVAIL' as const,
+                authorUserId: p.userId || '',
+                title: p.auteurNom ? `Publication de ${p.auteurNom}` : 'Publication Communauté',
+                description: p.texte,
+                authorName: p.auteurNom || 'Membre NAYOpro',
+                authorMatricule: 'NAYO-MB',
+                authorRole: 'CLIENT',
+                authorPhone: '',
+                province: 'Kinshasa',
+                commune: 'Gombe',
+                hidden: p.visible === false || p.statut === 'refusee',
+                status: p.statut || 'approuvee',
+                isPublished: p.isPublished ?? true,
+                likes: [],
+                comments: [],
+                createdAt: p.date ? p.date.toISOString() : new Date().toISOString(),
+              }));
+            const seenIds = new Set(srvPosts.map((sp) => sp.id));
+            const merged = [...srvPosts];
+            for (const ep of extraPosts) {
+              if (!seenIds.has(ep.id)) {
+                seenIds.add(ep.id);
+                merged.unshift(ep);
+              }
+            }
+            setEspacePosts(merged);
+          })
+          .catch(() => {});
         setSubscriptionConfig(resolveSubscriptionConfig(data.subscriptionConfig, mergedAppSettings));
         if (data.siteSettings || onlineSettings) {
           setSiteSettings((prev) => {
@@ -2885,6 +2926,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                   navigateTo('communaute');
                 }}
                 onOpenMarket={() => navigateTo('market')}
+                onOpenEspaceNayo={() => navigateTo('espace')}
                 isAdmin={Boolean((currentUser?.role === 'ADMIN' && Boolean(getAuthToken())) || savedAdminSession)}
               />
             )}
@@ -2894,6 +2936,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                 onBackToMain={() => navigateTo('home')}
                 onNavigateBibliotheque={() => navigateTo('bibliotheque')}
                 onNavigateMarket={() => navigateTo('market')}
+                onNavigateEspaceNayo={() => navigateTo('espace')}
                 providers={safeProviders}
                 initialThemeFilter={communauteThemeFilter}
                 currentUserName={currentUser?.name || ''}

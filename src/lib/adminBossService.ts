@@ -33,6 +33,7 @@ export type AdminCollectionName =
   | 'nayo_tv_pubs'
   | 'panneau_publicitaire'
   | 'publications_ville'
+  | 'publications'
   | 'utilisateurs'
   | 'users'
   | 'paiements_recus'
@@ -362,19 +363,80 @@ export async function adminDebloquerCompte(userId: string): Promise<void> {
   try {
     await updateDoc(doc(firestoreDb, 'utilisateurs', userId), {
       statut: 'actif',
+      status: 'ACTIF',
       raison_blocage: '',
       modifie_par: 'admin',
       date_modif: Timestamp.fromDate(new Date()),
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `utilisateurs/${userId}`);
-    throw err;
+    try {
+      await updateDoc(doc(firestoreDb, 'users', userId), {
+        statut: 'actif',
+        status: 'ACTIF',
+        updatedAt: Timestamp.fromDate(new Date()),
+      });
+    } catch {
+      handleFirestoreError(err, OperationType.UPDATE, `utilisateurs/${userId}`);
+      throw err;
+    }
+  }
+}
+
+export async function adminApprouverCompte(userId: string): Promise<void> {
+  await requireAdminUid();
+  try {
+    await updateDoc(doc(firestoreDb, 'utilisateurs', userId), {
+      statut: 'actif',
+      status: 'ACTIF',
+      statut_approbation: 'approuve',
+      modifie_par: 'admin',
+      date_modif: Timestamp.fromDate(new Date()),
+    });
+  } catch (err) {
+    try {
+      await updateDoc(doc(firestoreDb, 'users', userId), {
+        statut: 'actif',
+        status: 'ACTIF',
+        statut_approbation: 'approuve',
+        updatedAt: Timestamp.fromDate(new Date()),
+      });
+    } catch {
+      handleFirestoreError(err, OperationType.UPDATE, `utilisateurs/${userId}`);
+      throw err;
+    }
+  }
+}
+
+export async function adminRefuserCompte(userId: string, raison = 'Refusé par administrateur'): Promise<void> {
+  await requireAdminUid();
+  try {
+    await updateDoc(doc(firestoreDb, 'utilisateurs', userId), {
+      statut: 'refuse',
+      status: 'REFUSE',
+      statut_approbation: 'refuse',
+      raison_refus: raison,
+      modifie_par: 'admin',
+      date_modif: Timestamp.fromDate(new Date()),
+    });
+  } catch (err) {
+    try {
+      await updateDoc(doc(firestoreDb, 'users', userId), {
+        statut: 'refuse',
+        status: 'REFUSE',
+        statut_approbation: 'refuse',
+        updatedAt: Timestamp.fromDate(new Date()),
+      });
+    } catch {
+      handleFirestoreError(err, OperationType.UPDATE, `utilisateurs/${userId}`);
+      throw err;
+    }
   }
 }
 
 export async function adminApprouverPublication(pubId: string): Promise<void> {
   await adminModifier('communaute_publications', pubId, {
     statut: 'approuvee',
+    status: 'approuvee',
     isPublished: true,
     visible: true,
   });
@@ -383,6 +445,7 @@ export async function adminApprouverPublication(pubId: string): Promise<void> {
 export async function adminApprouverEtPublierPublication(pubId: string): Promise<void> {
   await adminModifier('communaute_publications', pubId, {
     statut: 'approuvee',
+    status: 'approuvee',
     isPublished: true,
     visible: true,
   });
@@ -391,6 +454,7 @@ export async function adminApprouverEtPublierPublication(pubId: string): Promise
 export async function adminRefuserPublication(pubId: string): Promise<void> {
   await adminModifier('communaute_publications', pubId, {
     statut: 'refusee',
+    status: 'refusee',
     isPublished: false,
     visible: false,
   });

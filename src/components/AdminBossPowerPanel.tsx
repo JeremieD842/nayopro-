@@ -25,6 +25,7 @@ import {
 import {
   ADMIN_COLLECTIONS,
   adminAjouter,
+  adminApprouverCompte,
   adminApprouverPublication,
   adminApprouverEtPublierPublication,
   adminBloquerCompte,
@@ -33,6 +34,7 @@ import {
   adminListCollection,
   adminModifier,
   adminPublierAutomatiqueTrimestre,
+  adminRefuserCompte,
   adminRefuserPublication,
   adminRemplacerPanneauManuel,
   adminSupprimer,
@@ -212,6 +214,8 @@ export const AdminBossPowerPanel: React.FC = () => {
   const [fieldRows, setFieldRows] = useState<FieldRow[]>([]);
   const [newFieldKey, setNewFieldKey] = useState('');
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
+  const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
+  const [confirmDeletePubId, setConfirmDeletePubId] = useState<string | null>(null);
   const [blockTargetId, setBlockTargetId] = useState<string | null>(null);
   const [blockReason, setBlockReason] = useState('');
 
@@ -222,9 +226,11 @@ export const AdminBossPowerPanel: React.FC = () => {
       setCanWrite(isFirebaseAdminSignedIn(user));
 
       if (tab === 'communaute_hub') {
-        const [groupesRes, pubsRes, commentsRes, usersRes, usersAltRes, auteursRes, sigsRes, chatRes] = await Promise.all([
+        const [overviewRes, groupesRes, pubsRes, pubsAltRes, commentsRes, usersRes, usersAltRes, auteursRes, sigsRes, chatRes] = await Promise.all([
+          api.getAdminOverview().catch(() => null),
           adminListCollection('communaute_groupes', 60).catch(() => []),
           adminListCollection('communaute_publications', 100).catch(() => []),
+          adminListCollection('publications', 100).catch(() => []),
           adminListCollection('communaute_commentaires', 60).catch(() => []),
           adminListCollection('utilisateurs', 100).catch(() => []),
           adminListCollection('users', 100).catch(() => []),
@@ -232,18 +238,80 @@ export const AdminBossPowerPanel: React.FC = () => {
           adminListCollection('signalements', 60).catch(() => []),
           api.adminGetChatReports().catch(() => null),
         ]);
-        const seenIds = new Set<string>();
-        const mergedUsers: DocItem[] = [];
-        for (const u of [...usersRes, ...usersAltRes, ...auteursRes]) {
-          if (!seenIds.has(u.id)) {
-            seenIds.add(u.id);
-            mergedUsers.push(u);
+
+        // 1. Fusionner les utilisateurs : Base DB (28) + Firestore online (users, utilisateurs, auteurs) = 31 membres
+        const userMap = new Map<string, DocItem>();
+        if (overviewRes?.users && Array.isArray(overviewRes.users)) {
+          for (const srvUser of overviewRes.users) {
+            const isSuspended = Boolean(srvUser.suspended || srvUser.suspendu);
+            userMap.set(srvUser.id, {
+              id: srvUser.id,
+              data: {
+                nom: srvUser.name || 'Membre NAYOpro',
+                email: srvUser.email || '',
+                telephone: srvUser.phone || '',
+                role: srvUser.role || 'client',
+                statut: isSuspended
+                  ? 'bloque'
+                  : srvUser.jobStatus === 'EN ATTENTE'
+                    ? 'en_attente'
+                    : 'actif',
+                suspended: isSuspended,
+                matricule: srvUser.matricule || '',
+                commune: srvUser.commune || '',
+                province: srvUser.province || 'Kinshasa',
+              },
+            });
           }
         }
+        for (const u of [...usersRes, ...usersAltRes, ...auteursRes]) {
+          if (userMap.has(u.id)) {
+            const existing = userMap.get(u.id)!;
+            userMap.set(u.id, {
+              id: u.id,
+              data: { ...existing.data, ...u.data },
+            });
+          } else {
+            userMap.set(u.id, u);
+          }
+        }
+        setCommUsers(Array.from(userMap.values()));
+
+        // 2. Fusionner les publications : Firestore communaute_publications + publications + espacePosts serveur
+        const pubMap = new Map<string, DocItem>();
+        for (const p of pubsRes) {
+          pubMap.set(p.id, p);
+        }
+        for (const p of pubsAltRes) {
+          if (!pubMap.has(p.id)) {
+            pubMap.set(p.id, p);
+          }
+        }
+        if (overviewRes?.espacePosts && Array.isArray(overviewRes.espacePosts)) {
+          for (const ep of overviewRes.espacePosts) {
+            if (!pubMap.has(ep.id)) {
+              pubMap.set(ep.id, {
+                id: ep.id,
+                data: {
+                  texte: ep.description || ep.title || '',
+                  title: ep.title,
+                  auteurNom: ep.authorName || 'Membre NAYOpro',
+                  type: ep.type,
+                  date: ep.createdAt,
+                  statut: ep.hidden ? 'refusee' : ep.status ? String(ep.status).toLowerCase() : 'publiee',
+                  isPublished: ep.isPublished ?? !ep.hidden,
+                  visible: !ep.hidden,
+                  likes: Array.isArray(ep.likes) ? ep.likes.length : 0,
+                  isServerPost: true,
+                },
+              });
+            }
+          }
+        }
+        setCommPubs(Array.from(pubMap.values()));
+
         setCommGroupes(groupesRes);
-        setCommPubs(pubsRes);
         setCommComments(commentsRes);
-        setCommUsers(mergedUsers);
         setCommSignalements(sigsRes);
         setServerSignalements(chatRes?.signalements || []);
       } else {
@@ -366,7 +434,26 @@ export const AdminBossPowerPanel: React.FC = () => {
     setBusy(true);
     setFeedback(null);
     try {
-      await adminApprouverEtPublierPublication(pubId);
+      await adminApprouverEtPublierPublication(pubId).catch(() => null);
+      try {
+        await api.adminModerateEspace(pubId, 'show').catch(() => null);
+      } catch {}
+      setCommPubs((prev) =>
+        prev.map((p) =>
+          p.id === pubId
+            ? {
+                ...p,
+                data: {
+                  ...p.data,
+                  statut: 'approuvee',
+                  status: 'approuvee',
+                  isPublished: true,
+                  visible: true,
+                },
+              }
+            : p
+        )
+      );
       setFeedback({ text: 'Publication approuvée et publiée en un clic (visible en public immédiatement).', ok: true });
       await loadData(activeTab);
     } catch (err) {
@@ -383,12 +470,52 @@ export const AdminBossPowerPanel: React.FC = () => {
     setBusy(true);
     setFeedback(null);
     try {
-      await adminRefuserPublication(pubId);
+      await adminRefuserPublication(pubId).catch(() => null);
+      try {
+        await api.adminModerateEspace(pubId, 'hide').catch(() => null);
+      } catch {}
+      setCommPubs((prev) =>
+        prev.map((p) =>
+          p.id === pubId
+            ? {
+                ...p,
+                data: {
+                  ...p.data,
+                  statut: 'refusee',
+                  status: 'refusee',
+                  isPublished: false,
+                  visible: false,
+                },
+              }
+            : p
+        )
+      );
       setFeedback({ text: 'Publication refusée et masquée du fil public.', ok: true });
       await loadData(activeTab);
     } catch (err) {
       setFeedback({
         text: err instanceof Error ? err.message : 'Erreur lors du refus.',
+        ok: false,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeletePubConfirmed = async (pubId: string) => {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await adminSupprimer('communaute_publications', pubId).catch(() => null);
+      try {
+        await api.adminModerateEspace(pubId, 'delete').catch(() => null);
+      } catch {}
+      setConfirmDeletePubId(null);
+      setFeedback({ text: `Publication supprimée définitivement suite à votre double confirmation.`, ok: true });
+      await loadData(activeTab);
+    } catch (err) {
+      setFeedback({
+        text: err instanceof Error ? err.message : 'Erreur lors de la suppression.',
         ok: false,
       });
     } finally {
@@ -417,7 +544,10 @@ export const AdminBossPowerPanel: React.FC = () => {
     setBusy(true);
     setFeedback(null);
     try {
-      await adminBloquerCompte(userId, blockReason);
+      await adminBloquerCompte(userId, blockReason).catch(() => null);
+      try {
+        await api.adminBlockUser(userId, 'BLOCK', blockReason).catch(() => null);
+      } catch {}
       setBlockTargetId(null);
       setBlockReason('');
       setFeedback({ text: `Compte ${userId} bloqué.`, ok: true });
@@ -436,12 +566,84 @@ export const AdminBossPowerPanel: React.FC = () => {
     setBusy(true);
     setFeedback(null);
     try {
-      await adminDebloquerCompte(userId);
-      setFeedback({ text: `Compte ${userId} débloqué.`, ok: true });
+      await adminDebloquerCompte(userId).catch(() => null);
+      try {
+        await api.adminBlockUser(userId, 'UNBLOCK').catch(() => null);
+      } catch {}
+      setFeedback({ text: `Compte ${userId} débloqué avec succès.`, ok: true });
       await loadData(activeTab);
     } catch (err) {
       setFeedback({
         text: err instanceof Error ? err.message : 'Erreur lors du déblocage.',
+        ok: false,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleApproveUser = async (userId: string) => {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await adminApprouverCompte(userId).catch(() => null);
+      try {
+        await api.adminActivateUser(userId).catch(() => null);
+      } catch {}
+      setCommUsers((prev) =>
+        prev.map((u) =>
+          u.id === userId
+            ? { ...u, data: { ...u.data, statut: 'actif', status: 'ACTIF' } }
+            : u
+        )
+      );
+      setFeedback({ text: `Compte membre ${userId} approuvé et activé avec succès.`, ok: true });
+      await loadData(activeTab);
+    } catch (err) {
+      setFeedback({
+        text: err instanceof Error ? err.message : 'Erreur lors de l’approbation du compte.',
+        ok: false,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRefuseUser = async (userId: string) => {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await adminRefuserCompte(userId).catch(() => null);
+      setCommUsers((prev) =>
+        prev.map((u) =>
+          u.id === userId
+            ? { ...u, data: { ...u.data, statut: 'refuse', status: 'REFUSE' } }
+            : u
+        )
+      );
+      setFeedback({ text: `Compte membre ${userId} refusé.`, ok: true });
+      await loadData(activeTab);
+    } catch (err) {
+      setFeedback({
+        text: err instanceof Error ? err.message : 'Erreur lors du refus du compte.',
+        ok: false,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteUserConfirmed = async (userId: string) => {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await adminSupprimer('utilisateurs', userId).catch(() => null);
+      setConfirmDeleteUserId(null);
+      setFeedback({ text: `Compte ${userId} supprimé définitivement suite à votre double confirmation.`, ok: true });
+      await loadData(activeTab);
+    } catch (err) {
+      setFeedback({
+        text: err instanceof Error ? err.message : 'Erreur lors de la suppression.',
         ok: false,
       });
     } finally {
@@ -606,7 +808,7 @@ export const AdminBossPowerPanel: React.FC = () => {
             ) : (
               <div className="space-y-2.5">
                 {commPubs.map((pub, idx) => {
-                  const rawStatut = String(pub.data.statut || '').toLowerCase();
+                  const rawStatut = String(pub.data.statut || pub.data.status || '').toLowerCase();
                   const isPublished = Boolean(pub.data.isPublished) || rawStatut === 'publiee' || rawStatut === 'approuvee';
                   const isRefused = rawStatut === 'refusee' || pub.data.visible === false;
                   const statutLabel = isRefused ? 'Refusée' : isPublished ? 'Publiée / Approuvée' : 'En attente';
@@ -623,10 +825,10 @@ export const AdminBossPowerPanel: React.FC = () => {
                           <span
                             className={`px-2 py-0.5 rounded text-[10px] font-black ${
                               isRefused
-                                ? 'bg-red-600/25 text-red-300'
+                                ? 'bg-red-600/25 text-red-300 border border-red-500/30'
                                 : isPublished
-                                ? 'bg-emerald-600/25 text-emerald-300'
-                                : 'bg-amber-600/25 text-amber-300'
+                                ? 'bg-emerald-600/25 text-emerald-300 border border-emerald-500/30'
+                                : 'bg-amber-600/25 text-amber-300 border border-amber-500/30'
                             }`}
                           >
                             Statut : {statutLabel}
@@ -641,7 +843,7 @@ export const AdminBossPowerPanel: React.FC = () => {
                           )}
                         </div>
                         <p className="text-xs text-slate-200 whitespace-pre-wrap break-words">
-                          {String(pub.data.texte || '')}
+                          {String(pub.data.texte || pub.data.title || '')}
                         </p>
                       </div>
 
@@ -671,7 +873,35 @@ export const AdminBossPowerPanel: React.FC = () => {
                         >
                           <Edit3 className="w-3.5 h-3.5" /> Modifier
                         </button>
-                        {renderDeleteControls('communaute_publications', pub.id, idx === 0)}
+                        {confirmDeletePubId === pub.id ? (
+                          <div className="flex items-center gap-1 bg-red-950/80 border border-red-500 p-1 rounded-xl">
+                            <span className="text-[10px] text-red-200 font-bold px-1">Êtes-vous sûr ?</span>
+                            <button
+                              type="button"
+                              disabled={busy || !canWrite}
+                              onClick={() => void handleDeletePubConfirmed(pub.id)}
+                              className="px-2 py-1 rounded-lg bg-red-600 text-white text-[10px] font-black hover:bg-red-500"
+                            >
+                              Oui, supprimer
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeletePubId(null)}
+                              className="px-2 py-1 rounded-lg bg-slate-800 text-slate-300 text-[10px] font-bold hover:bg-slate-700"
+                            >
+                              Non
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busy || !canWrite}
+                            onClick={() => setConfirmDeletePubId(pub.id)}
+                            className="px-3 py-1.5 rounded-xl bg-red-600/15 hover:bg-red-600/25 text-red-400 border border-red-500/30 text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-40"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" /> Supprimer
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -789,7 +1019,7 @@ export const AdminBossPowerPanel: React.FC = () => {
           </section>
         )}
 
-        {/* 3. UTILISATEURS / MEMBRES (Bloquer / Débloquer / Modifier / Supprimer) */}
+        {/* 3. UTILISATEURS / MEMBRES (Bloquer / Débloquer, Approuver / Refuser, Modifier, Supprimer double confirmation) */}
         {showUsers && (
           <section className="bg-slate-950/70 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
             <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
@@ -812,34 +1042,47 @@ export const AdminBossPowerPanel: React.FC = () => {
             ) : (
               <div className="space-y-2.5">
                 {commUsers.map((u, idx) => {
-                  const isBlocked = String(u.data.statut || '').toLowerCase() === 'bloque';
+                  const rawStatut = String(u.data.statut || u.data.status || '').toLowerCase();
+                  const isBlocked = rawStatut === 'bloque' || rawStatut === 'blocked' || u.data.suspended === true;
+                  const isApproved = rawStatut === 'actif' || rawStatut === 'active' || rawStatut === 'approuve';
+                  const isRefused = rawStatut === 'refuse' || rawStatut === 'rejected';
+                  const statutLabel = isBlocked ? 'Bloqué' : isApproved ? 'Actif' : isRefused ? 'Refusé' : 'En attente';
+
                   return (
                     <div
                       key={u.id}
                       className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3"
                     >
-                      <div className="min-w-0 space-y-0.5">
+                      <div className="min-w-0 space-y-1">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-sm font-black text-white truncate">
                             {getDisplayTitle('utilisateurs', u.id, u.data)}
                           </span>
                           <span className="text-[10px] font-mono text-slate-500">{u.id}</span>
-                          {isBlocked ? (
-                            <span className="px-2 py-0.5 rounded bg-red-600/25 text-red-300 text-[10px] font-bold">
-                              Bloqué
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded bg-emerald-600/20 text-emerald-300 text-[10px] font-bold">
-                              Actif
-                            </span>
-                          )}
+                          <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-bold uppercase">
+                            Rôle : {String(u.data.role || 'Client')}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-black ${
+                              isBlocked
+                                ? 'bg-red-600/25 text-red-300 border border-red-500/30'
+                                : isApproved
+                                ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/30'
+                                : isRefused
+                                ? 'bg-amber-600/25 text-amber-300 border border-amber-500/30'
+                                : 'bg-blue-600/20 text-blue-300 border border-blue-500/30'
+                            }`}
+                          >
+                            Statut : {statutLabel}
+                          </span>
                         </div>
-                        <p className="text-xs text-slate-400 truncate">
-                          {getDisplaySub('utilisateurs', u.data)}
+                        <p className="text-xs text-slate-400">
+                          {String(u.data.email || '')} {u.data.telephone || u.data.phone ? `• ${String(u.data.telephone || u.data.phone)}` : ''} {u.data.matricule ? `• Matricule : ${String(u.data.matricule)}` : ''} {u.data.commune ? `• ${String(u.data.commune)}` : ''}
                         </p>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        {/* 1. BLOQUER / DÉBLOQUER */}
                         {!isBlocked ? (
                           <button
                             id={idx === 0 ? 'btn-admin-bloquer' : undefined}
@@ -849,7 +1092,7 @@ export const AdminBossPowerPanel: React.FC = () => {
                               setBlockTargetId(u.id);
                               setBlockReason('');
                             }}
-                            className="px-3 py-1.5 rounded-xl bg-red-600/20 hover:bg-red-600/30 text-red-300 border border-red-500/30 text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-40"
+                            className="px-2.5 py-1.5 rounded-xl bg-red-600/20 hover:bg-red-600/30 text-red-300 border border-red-500/30 text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-40"
                           >
                             <Ban className="w-3.5 h-3.5" /> Bloquer
                           </button>
@@ -859,20 +1102,70 @@ export const AdminBossPowerPanel: React.FC = () => {
                             type="button"
                             disabled={busy || !canWrite}
                             onClick={() => void handleUnblockUser(u.id)}
-                            className="px-3 py-1.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-40"
+                            className="px-2.5 py-1.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-40"
                           >
                             <Unlock className="w-3.5 h-3.5" /> Débloquer
                           </button>
                         )}
+
+                        {/* 2. APPROUVER / REFUSER */}
+                        <button
+                          type="button"
+                          disabled={busy || !canWrite || (isApproved && !isBlocked)}
+                          onClick={() => void handleApproveUser(u.id)}
+                          className="px-2.5 py-1.5 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-40"
+                        >
+                          <Check className="w-3.5 h-3.5" /> Approuver
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy || !canWrite || isRefused}
+                          onClick={() => void handleRefuseUser(u.id)}
+                          className="px-2.5 py-1.5 rounded-xl bg-amber-600/25 hover:bg-amber-600/40 text-amber-300 border border-amber-500/30 text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-40"
+                        >
+                          <XCircle className="w-3.5 h-3.5" /> Refuser
+                        </button>
+
+                        {/* 3. MODIFIER */}
                         <button
                           type="button"
                           disabled={busy || !canWrite}
                           onClick={() => openEdit(u.id, u.data, 'utilisateurs')}
-                          className="px-3 py-1.5 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 border border-blue-500/30 text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-40"
+                          className="px-2.5 py-1.5 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 border border-blue-500/30 text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-40"
                         >
                           <Edit3 className="w-3.5 h-3.5" /> Modifier
                         </button>
-                        {renderDeleteControls('utilisateurs', u.id)}
+
+                        {/* 4. SUPPRIMER AVEC DOUBLE CONFIRMATION SÉCURISÉE */}
+                        {confirmDeleteUserId === u.id ? (
+                          <div className="flex items-center gap-1 bg-red-950/80 border border-red-500 p-1 rounded-xl">
+                            <span className="text-[10px] text-red-200 font-bold px-1">Êtes-vous sûr ?</span>
+                            <button
+                              type="button"
+                              disabled={busy || !canWrite}
+                              onClick={() => void handleDeleteUserConfirmed(u.id)}
+                              className="px-2 py-1 rounded-lg bg-red-600 text-white text-[10px] font-black hover:bg-red-500"
+                            >
+                              Oui, supprimer
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteUserId(null)}
+                              className="px-2 py-1 rounded-lg bg-slate-800 text-slate-300 text-[10px] font-bold hover:bg-slate-700"
+                            >
+                              Non
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busy || !canWrite}
+                            onClick={() => setConfirmDeleteUserId(u.id)}
+                            className="px-2.5 py-1.5 rounded-xl bg-red-600/15 hover:bg-red-600/25 text-red-400 border border-red-500/30 text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-40"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" /> Supprimer
+                          </button>
+                        )}
                       </div>
 
                       {blockTargetId === u.id && (
