@@ -65,6 +65,7 @@ import {
   deleteCvOnline,
   deleteMaterialOnline,
   deleteProviderOnline,
+  deleteUserCompletelyOnline,
   fetchOnlineBillboardAds,
   publishBillboardAdOnline,
   publishCvOnline,
@@ -955,8 +956,27 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
       } else if (kind === 'CV') {
         await deleteCvOnline(id).catch(() => {});
       } else if (kind === 'EXPERT') {
-        await deleteProviderOnline(id).catch(() => {});
-        setAdminAccounts(deleteAdminRegisteredAccount(id));
+        const matchedExp = [...experts, ...providers].find((e) => e.id === id);
+        const matchedUser = users.find((u) => u.id === id || u.providerId === id);
+        const phone = matchedUser?.phone || matchedExp?.whatsapp || undefined;
+        const email = matchedUser?.email || undefined;
+        const targetUserId = matchedUser?.id || id;
+        await Promise.all([
+          deleteProviderOnline(id).catch(() => {}),
+          deleteUserCompletelyOnline({
+            id: targetUserId,
+            phone,
+            email,
+            providerId: id,
+          }).catch(() => {}),
+          api.adminDeleteUser(targetUserId, {
+            phone,
+            email,
+            providerId: id,
+            name: label,
+          }).catch(() => {}),
+        ]);
+        setAdminAccounts(deleteAdminRegisteredAccount(targetUserId, phone));
       } else if (kind === 'KYC') {
         setKycList(deleteKycSubmission(id));
       } else if (kind === 'CAPTURE') {
@@ -968,8 +988,24 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
       } else if (kind === 'CO_VENDOR') {
         setCielOuvertVendors(deleteCielOuvertVendor(id));
       } else if (kind === 'ACCOUNT') {
-        setAdminAccounts(deleteAdminRegisteredAccount(id));
-        await api.adminDeleteUser(id).catch(() => {});
+        const matchedAcc = adminAccounts.find((a) => a.id === id);
+        const matchedUser = users.find((u) => u.id === id);
+        const phone = matchedAcc?.phone || matchedUser?.phone || undefined;
+        const email = matchedAcc?.email || matchedUser?.email || undefined;
+        const providerId = matchedUser?.providerId || undefined;
+        await deleteUserCompletelyOnline({
+          id,
+          phone,
+          email,
+          providerId,
+        });
+        await api.adminDeleteUser(id, {
+          phone,
+          email,
+          providerId,
+          name: label,
+        }).catch(() => {});
+        setAdminAccounts(deleteAdminRegisteredAccount(id, phone));
       } else if (kind === 'ORDER') {
         setAdminOrders(deleteAdminOrder(id));
       }

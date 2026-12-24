@@ -823,7 +823,7 @@ export function registerUsersRoutes(app: Express): void {
     res.json({ ok: true, draftId: draft.id });
   });
 
-  app.post('/api/auth/register', (req, res) => {
+  app.post('/api/auth/register', async (req, res) => {
     const ip = getClientIp(req);
     const rateKey = `reg:${ip}`;
     const limit = checkAuthRateLimit(rateKey);
@@ -925,6 +925,28 @@ export function registerUsersRoutes(app: Express): void {
     if (hasValidEmail && db.users.some((u) => !u.inactiveCleanedAt && u.email && u.email.toLowerCase() === email)) {
       res.status(409).json({ error: '1 E-mail = 1 compte. Un compte existe déjà avec cette adresse e-mail.' });
       return;
+    }
+
+    const deletedSet = new Set(Array.isArray(db.deletedUserIds) ? db.deletedUserIds : []);
+    if (hasValidPhone) {
+      const fsPhoneMatch = await Promise.race([
+        lookupFirestoreUserForLogin(canonicalPhone || phone).catch(() => null),
+        sleepMs(1800).then(() => null),
+      ]);
+      if (fsPhoneMatch && !deletedSet.has(fsPhoneMatch.id)) {
+        res.status(409).json({ error: '1 WhatsApp = 1 compte. Un compte existe déjà avec ce numéro WhatsApp.' });
+        return;
+      }
+    }
+    if (hasValidEmail) {
+      const fsEmailMatch = await Promise.race([
+        lookupFirestoreUserForLogin(email).catch(() => null),
+        sleepMs(1800).then(() => null),
+      ]);
+      if (fsEmailMatch && !deletedSet.has(fsEmailMatch.id)) {
+        res.status(409).json({ error: '1 E-mail = 1 compte. Un compte existe déjà avec cette adresse e-mail.' });
+        return;
+      }
     }
 
     const accountChoiceRaw = sanitizeText(req.body?.accountChoice, 20).toUpperCase();
@@ -1130,9 +1152,14 @@ export function registerUsersRoutes(app: Express): void {
     };
 
     db.users.unshift(newUser);
+    if (Array.isArray(db.deletedUserIds) && db.deletedUserIds.includes(newUser.id)) {
+      db.deletedUserIds = db.deletedUserIds.filter((id) => id !== newUser.id);
+    }
     if (Array.isArray(db.registrationDrafts)) {
       db.registrationDrafts = db.registrationDrafts.filter(
-        (d) => !(d.phone && normalizeKinshasaPhone(d.phone) === normalizedPhone)
+        (d) =>
+          !(hasValidPhone && d.phone && normalizeKinshasaPhone(d.phone) === normalizedPhone) &&
+          !(hasValidEmail && d.phone && d.phone.trim().toLowerCase() === email)
       );
     }
     recordTraceability({
@@ -1163,6 +1190,12 @@ export function registerUsersRoutes(app: Express): void {
     });
     saveDatabase();
     clearAuthFailures(rateKey);
+    if (hasValidPhone || hasValidEmail) {
+      clearCodeLoginFailuresForUser({
+        rawIdentifier: canonicalPhone || email,
+        user: newUser,
+      });
+    }
 
     const token = signSessionToken(newUser.id, newUser.role, getUserSessionVersion(newUser));
     res.status(201).json({

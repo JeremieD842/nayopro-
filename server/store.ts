@@ -173,6 +173,7 @@ export interface DatabaseState {
   adminLogs: AdminLogEntry[];
   billboardAds: BillboardAd[];
   deletedBillboardAdIds?: string[];
+  deletedUserIds?: string[];
   partners: PartnerItem[];
   problemRequests: ProblemRequest[];
   contactMessages: ContactMessageRecord[];
@@ -1925,6 +1926,7 @@ function createInitialState(): DatabaseState {
     adminLogs: structuredClone(INITIAL_ADMIN_LOGS),
     billboardAds: [],
     deletedBillboardAdIds: [],
+    deletedUserIds: [],
     bibliothequeLivres: [],
     bibliothequeAuteurs: [],
     bibliothequeAchats: [],
@@ -2155,6 +2157,7 @@ function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
     portfolio: Array.isArray(parsed.portfolio) ? parsed.portfolio : initial.portfolio,
     adminLogs: Array.isArray(parsed.adminLogs) ? parsed.adminLogs : initial.adminLogs,
     deletedBillboardAdIds: Array.isArray(parsed.deletedBillboardAdIds) ? parsed.deletedBillboardAdIds : [],
+    deletedUserIds: Array.isArray(parsed.deletedUserIds) ? parsed.deletedUserIds : [],
     billboardAds: (Array.isArray(parsed.billboardAds) ? parsed.billboardAds : initial.billboardAds).filter(
       (ad) => !(Array.isArray(parsed.deletedBillboardAdIds) && parsed.deletedBillboardAdIds.includes(ad.id))
     ),

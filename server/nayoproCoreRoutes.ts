@@ -749,16 +749,24 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
     }
 
     // 1 Email = 1 compte, 1 téléphone = 1 compte
-    if (db.users.some((u) => (u.email || '').toLowerCase() === email)) {
+    if (db.users.some((u) => !u.inactiveCleanedAt && (u.email || '').toLowerCase() === email)) {
       res.status(409).json({ error: 'Cet Email est déjà utilisé (1 Email = 1 compte).' });
       return;
     }
-    if (db.users.some((u) => !u.inactiveCleanedAt && phoneDigits && (isSamePhoneNumber(u.phone, phone) || normalizePhoneDigits(u.phone) === phoneDigits))) {
+    const normCommercePhone = normalizeKinshasaPhone(phone);
+    if (
+      db.users.some(
+        (u) =>
+          !u.inactiveCleanedAt &&
+          ((normCommercePhone.length >= 8 && normalizeKinshasaPhone(u.phone) === normCommercePhone) ||
+            (phoneDigits && (isSamePhoneNumber(u.phone, phone) || normalizePhoneDigits(u.phone) === phoneDigits)))
+      )
+    ) {
       res.status(409).json({ error: 'Ce numéro est déjà utilisé (1 téléphone = 1 compte).' });
       return;
     }
 
-    const canonicalPhone = phoneDigits.length >= 9 ? `+${phoneDigits}` : phone;
+    const canonicalPhone = normCommercePhone.length >= 9 ? `+${normCommercePhone}` : phoneDigits.length >= 9 ? `+${phoneDigits}` : phone;
     const userId = `usr-com-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
     const matriculePrefix =
       roleRaw === 'VENDEUR' ? 'VD' : roleRaw === 'FOURNISSEUR' ? 'FO' : roleRaw === 'ENTREPRISE' ? 'EN' : 'EX';

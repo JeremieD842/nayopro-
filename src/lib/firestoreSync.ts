@@ -70,8 +70,10 @@ import {
   sanitizePaymentNumbers,
 } from './currencyMath.ts';
 import { api, getAuthToken } from './api.ts';
+import { normalizeKinshasaPhone } from './geo.ts';
 import {
   ADMIN_FOUNDER_EMAIL,
+  ADMIN_FOUNDER_UID,
   ensureAdminFirebaseSession,
   ensureFreshFirebaseAdminToken,
   firebaseAuth,
@@ -1760,6 +1762,7 @@ if (typeof window !== 'undefined') {
   subscribeFirebaseAdminAuth((_user, isAdmin) => {
     if (isAdmin) {
       void flushPendingFirestoreAdDeletes().catch(() => {});
+      void flushPendingFirestoreUserDeletes().catch(() => {});
     }
   });
 }
@@ -2775,13 +2778,303 @@ export async function deleteProviderOnline(providerId: string): Promise<void> {
   const exactId = (providerId || '').trim();
   const safeId = exactId && !exactId.includes('/') ? exactId : toValidId(providerId, 'prov');
   try {
-    await deleteDoc(doc(firestoreDb, COLLECTIONS.experts, safeId));
+    await deleteDoc(doc(firestoreDb, COLLECTIONS.experts, safeId)).catch(() => {});
     await deleteDoc(doc(firestoreDb, COLLECTIONS.abonnes, safeId)).catch(() => {});
     await deleteDoc(doc(firestoreDb, COLLECTIONS.entreprises, safeId)).catch(() => {});
-    await markCatalogSynced({ providersSynced: true, subscribersSynced: true }).catch(() => {});
+    await deleteDoc(doc(firestoreDb, COLLECTIONS.vendeurs, safeId)).catch(() => {});
+    await deleteDoc(doc(firestoreDb, COLLECTIONS.fournisseurs, safeId)).catch(() => {});
+    await deleteDoc(doc(firestoreDb, COLLECTIONS.cvs, safeId)).catch(() => {});
+    await markCatalogSynced({ providersSynced: true, subscribersSynced: true, companiesSynced: true }).catch(() => {});
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `${COLLECTIONS.experts}/${safeId}`);
   }
+}
+
+const DELETED_USERS_STORAGE_KEY = 'nayopro_deleted_user_ids_v1';
+const PENDING_FS_USER_DELETES_KEY = 'nayopro_pending_fs_user_deletes_v1';
+
+export interface PendingFirestoreUserDeleteItem {
+  id: string;
+  phone?: string;
+  email?: string;
+  providerId?: string;
+}
+
+export function getLocallyDeletedUserIds(): Set<string> {
+  if (typeof window === 'undefined') return new Set();
+  try {
+    const raw = window.localStorage.getItem(DELETED_USERS_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((v): v is string => typeof v === 'string' && v.trim().length > 0));
+  } catch {
+    return new Set();
+  }
+}
+
+export function markUserIdLocallyDeleted(userId?: string | null): void {
+  const clean = (userId || '').trim();
+  if (typeof window === 'undefined' || !clean) return;
+  try {
+    const existing = getLocallyDeletedUserIds();
+    existing.add(clean);
+    window.localStorage.setItem(DELETED_USERS_STORAGE_KEY, JSON.stringify(Array.from(existing).slice(-500)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function syncServerDeletedUserIds(ids?: string[]): void {
+  if (typeof window === 'undefined' || !Array.isArray(ids) || ids.length === 0) return;
+  try {
+    const existing = getLocallyDeletedUserIds();
+    for (const id of ids) {
+      if (typeof id === 'string' && id.trim()) {
+        existing.add(id.trim());
+      }
+    }
+    window.localStorage.setItem(DELETED_USERS_STORAGE_KEY, JSON.stringify(Array.from(existing).slice(-500)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function getPendingFirestoreUserDeletes(): PendingFirestoreUserDeleteItem[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(PENDING_FS_USER_DELETES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((v): v is PendingFirestoreUserDeleteItem => Boolean(v && typeof v.id === 'string' && v.id.trim()))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePendingFirestoreUserDeletes(items: PendingFirestoreUserDeleteItem[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(PENDING_FS_USER_DELETES_KEY, JSON.stringify(items.slice(-200)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function queuePendingFirestoreUserDelete(item: PendingFirestoreUserDeleteItem): void {
+  const cleanId = (item.id || '').trim();
+  if (!cleanId) return;
+  const current = getPendingFirestoreUserDeletes().filter((x) => x.id !== cleanId);
+  current.push({
+    id: cleanId,
+    phone: item.phone?.trim() || undefined,
+    email: item.email?.trim().toLowerCase() || undefined,
+    providerId: item.providerId?.trim() || undefined,
+  });
+  savePendingFirestoreUserDeletes(current);
+}
+
+function buildPhoneQueryVariants(rawPhone?: string): string[] {
+  const trimmed = (rawPhone || '').trim();
+  if (!trimmed) return [];
+  const norm = normalizeKinshasaPhone(trimmed);
+  const variants = new Set<string>([trimmed, trimmed.replace(/\s+/g, '')]);
+  if (norm.length >= 8) {
+    variants.add(norm);
+    variants.add(`+${norm}`);
+    if (norm.startsWith('243') && norm.length >= 12) {
+      const local9 = norm.slice(3);
+      variants.add(`0${local9}`);
+      variants.add(local9);
+      variants.add(`+243 ${local9.slice(0, 3)} ${local9.slice(3, 6)} ${local9.slice(6)}`);
+      variants.add(`+243 ${local9.slice(0, 2)} ${local9.slice(2, 5)} ${local9.slice(5, 7)} ${local9.slice(7)}`);
+    }
+  }
+  return Array.from(variants).filter(Boolean);
+}
+
+function isProtectedAdminFirestoreDoc(data: Record<string, unknown> | undefined, docId: string): boolean {
+  if (docId === ADMIN_FOUNDER_UID || docId === 'usr-admin-owner') return true;
+  if (!data) return false;
+  const roleUpper = String(data.role || '').trim().toUpperCase();
+  const emailLower = String(data.email || '').trim().toLowerCase();
+  return roleUpper === 'ADMIN' || (emailLower.length > 0 && isFounderAdminEmail(emailLower));
+}
+
+async function performFirestoreUserCleanup(item: PendingFirestoreUserDeleteItem): Promise<number> {
+  const exactId = (item.id || '').trim();
+  if (!exactId) return 0;
+  const safeId = !exactId.includes('/') ? exactId : toValidId(exactId, 'user');
+  if (safeId === ADMIN_FOUNDER_UID || safeId === 'usr-admin-owner') {
+    throw new Error('Impossible de supprimer le compte Administrateur NAYOpro.');
+  }
+  const cleanEmail = (item.email || '').trim().toLowerCase();
+  if (cleanEmail && isFounderAdminEmail(cleanEmail)) {
+    throw new Error('Impossible de supprimer le compte Administrateur NAYOpro.');
+  }
+
+  let deletedCount = 0;
+  const deleteIfNotAdmin = async (colName: string, docId: string): Promise<boolean> => {
+    if (!docId || docId.includes('/')) return false;
+    const refDoc = doc(firestoreDb, colName, docId);
+    try {
+      const snap = await getDoc(refDoc).catch(() => null);
+      if (snap?.exists() && isProtectedAdminFirestoreDoc(snap.data() as Record<string, unknown>, docId)) {
+        return false;
+      }
+      await deleteDoc(refDoc);
+      markUserIdLocallyDeleted(docId);
+      deletedCount += 1;
+      return true;
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'not-found') return false;
+      throw err;
+    }
+  };
+
+  // 1. Delete primary user docs in BOTH `users` and `utilisateurs`
+  await deleteIfNotAdmin('users', safeId);
+  await deleteIfNotAdmin(COLLECTIONS.utilisateurs, safeId);
+
+  // 2. Delete any duplicate non-admin docs in `users` & `utilisateurs` matching same phone or email
+  const phoneVariants = buildPhoneQueryVariants(item.phone);
+  const queryFieldsByCol: Array<{ col: string; fields: Array<{ field: string; values: string[] }> }> = [
+    {
+      col: 'users',
+      fields: [
+        { field: 'telephone', values: phoneVariants },
+        { field: 'phone', values: phoneVariants },
+        ...(cleanEmail ? [{ field: 'email', values: [cleanEmail] }] : []),
+      ],
+    },
+    {
+      col: COLLECTIONS.utilisateurs,
+      fields: [
+        { field: 'phone', values: phoneVariants },
+        { field: 'telephone', values: phoneVariants },
+        ...(cleanEmail ? [{ field: 'email', values: [cleanEmail] }] : []),
+      ],
+    },
+  ];
+
+  const deletedDocPaths = new Set<string>([`users/${safeId}`, `${COLLECTIONS.utilisateurs}/${safeId}`]);
+  for (const target of queryFieldsByCol) {
+    for (const f of target.fields) {
+      for (const val of f.values) {
+        if (!val) continue;
+        try {
+          const snap = await getDocs(query(collection(firestoreDb, target.col), where(f.field, '==', val)));
+          for (const d of snap.docs) {
+            const pathKey = `${target.col}/${d.id}`;
+            if (deletedDocPaths.has(pathKey)) continue;
+            if (isProtectedAdminFirestoreDoc(d.data() as Record<string, unknown>, d.id)) continue;
+            await deleteDoc(d.ref);
+            deletedDocPaths.add(pathKey);
+            markUserIdLocallyDeleted(d.id);
+            deletedCount += 1;
+          }
+        } catch {
+          // ignore index/query hiccup on individual variant
+        }
+      }
+    }
+  }
+
+  // 3. Delete linked provider / vendor / supplier / company / CV records
+  const candidateLinkedIds = Array.from(
+    new Set(
+      [
+        item.providerId?.trim(),
+        safeId,
+        `vend_${safeId}`,
+        `fourn_${safeId}`,
+        `ent_${safeId}`,
+      ].filter((v): v is string => Boolean(v && !v.includes('/')))
+    )
+  );
+  const linkedCols = [
+    COLLECTIONS.experts,
+    COLLECTIONS.abonnes,
+    COLLECTIONS.entreprises,
+    COLLECTIONS.vendeurs,
+    COLLECTIONS.fournisseurs,
+    COLLECTIONS.cvs,
+    COLLECTIONS.candidats,
+  ];
+  for (const colName of linkedCols) {
+    for (const lid of candidateLinkedIds) {
+      await deleteDoc(doc(firestoreDb, colName, lid)).catch(() => {});
+      markUserIdLocallyDeleted(lid);
+    }
+    try {
+      const byUserSnap = await getDocs(query(collection(firestoreDb, colName), where('userId', '==', safeId)));
+      for (const d of byUserSnap.docs) {
+        await deleteDoc(d.ref).catch(() => {});
+        markUserIdLocallyDeleted(d.id);
+        deletedCount += 1;
+      }
+    } catch {
+      // ignore if userId field not indexed/present
+    }
+  }
+
+  await markCatalogSynced({ providersSynced: true, subscribersSynced: true, companiesSynced: true }).catch(() => {});
+  return deletedCount;
+}
+
+export async function flushPendingFirestoreUserDeletes(): Promise<void> {
+  if (!isFirebaseAdminSignedIn()) return;
+  const pending = getPendingFirestoreUserDeletes();
+  if (pending.length === 0) return;
+  const remaining: PendingFirestoreUserDeleteItem[] = [];
+  for (const item of pending) {
+    try {
+      await performFirestoreUserCleanup(item);
+    } catch {
+      remaining.push(item);
+    }
+  }
+  savePendingFirestoreUserDeletes(remaining);
+}
+
+export async function deleteUserCompletelyOnline(
+  item: PendingFirestoreUserDeleteItem
+): Promise<{ firestoreDeleted: boolean; deletedDocsCount: number; queued: boolean }> {
+  await waitForFirebaseAuthReady();
+  const exactId = (item.id || '').trim();
+  const safeId = exactId && !exactId.includes('/') ? exactId : toValidId(exactId, 'user');
+  if (safeId === ADMIN_FOUNDER_UID || safeId === 'usr-admin-owner' || (item.email && isFounderAdminEmail(item.email))) {
+    throw new Error('Impossible de supprimer le compte Administrateur NAYOpro.');
+  }
+
+  markUserIdLocallyDeleted(exactId);
+  if (safeId !== exactId) markUserIdLocallyDeleted(safeId);
+  if (item.providerId) markUserIdLocallyDeleted(item.providerId);
+
+  if (!isFirebaseAdminSignedIn()) {
+    try {
+      await ensureAdminFirebaseSession({ interactive: false, forceTokenRefresh: true });
+    } catch {
+      // handled cleanly below
+    }
+  }
+
+  if (!isFirebaseAdminSignedIn()) {
+    if (getAuthToken()) {
+      queuePendingFirestoreUserDelete({ ...item, id: safeId });
+      return { firestoreDeleted: false, deletedDocsCount: 0, queued: true };
+    }
+    throw new Error('Session Administrateur requise pour supprimer ce compte dans Firebase.');
+  }
+
+  const deletedDocsCount = await performFirestoreUserCleanup({ ...item, id: safeId });
+  savePendingFirestoreUserDeletes(
+    getPendingFirestoreUserDeletes().filter((x) => x.id !== exactId && x.id !== safeId)
+  );
+  return { firestoreDeleted: true, deletedDocsCount, queued: false };
 }
 
 function normalizeStringArray(val: unknown): string[] {
@@ -4790,7 +5083,10 @@ export async function fetchOnlineUtilisateursForAdmin(): Promise<UserAccount[]> 
       getDocs(query(collection(firestoreDb, 'users'))).catch(() => null),
     ]);
 
-    const byKey = new Map<string, UserAccount>();
+    const locallyDeletedIds = getLocallyDeletedUserIds();
+    const EPOCH_ISO = '1970-01-01T00:00:00.000Z';
+
+    const byKey = new Map<string, { account: UserAccount; updatedAtMs: number; sourceRank: number }>();
 
     const normalizeRole = (rawRole: unknown): UserAccount['role'] => {
       const upper = String(rawRole || '').trim().toUpperCase();
@@ -4801,93 +5097,166 @@ export async function fetchOnlineUtilisateursForAdmin(): Promise<UserAccount[]> 
       return 'CLIENT';
     };
 
-    const isDemoAccount = (id: string, email: string, name: string) =>
-      id === 'usr-client-demo' ||
-      email.toLowerCase() === 'client@test.com' ||
-      /client\s*d[eé]mo/i.test(name);
+    const isDemoOrAdminAccount = (id: string, email: string, name: string, rawRole: unknown) => {
+      const roleUpper = String(rawRole || '').trim().toUpperCase();
+      return (
+        id === 'usr-client-demo' ||
+        id === 'usr-admin-owner' ||
+        id === ADMIN_FOUNDER_UID ||
+        locallyDeletedIds.has(id) ||
+        roleUpper === 'ADMIN' ||
+        (email.length > 0 && isFounderAdminEmail(email)) ||
+        email.toLowerCase() === 'client@test.com' ||
+        /client\s*d[eé]mo/i.test(name)
+      );
+    };
 
-    const mergeRecord = (record: UserAccount) => {
-      const normPhone = record.phone.replace(/\D/g, '');
-      const normEmail = record.email.trim().toLowerCase();
+    const isPlaceholderName = (n: string) => {
+      const clean = n.trim().toLowerCase();
+      return !clean || clean === 'utilisateur' || clean === 'client';
+    };
+
+    const pickStableName = (a: string, b: string, aIsNewer: boolean): string => {
+      const aPlaceholder = isPlaceholderName(a);
+      const bPlaceholder = isPlaceholderName(b);
+      if (!aPlaceholder && bPlaceholder) return a;
+      if (aPlaceholder && !bPlaceholder) return b;
+      return aIsNewer ? a || b : b || a;
+    };
+
+    const mergeRecord = (record: UserAccount, updatedAtMs: number, sourceRank: number) => {
+      const normPhone = normalizeKinshasaPhone(record.phone);
+      const canonicalPhone = normPhone.length >= 9 ? `+${normPhone}` : record.phone;
+      const cleanRecord: UserAccount = {
+        ...record,
+        phone: canonicalPhone,
+      };
+      const normEmail = cleanRecord.email.trim().toLowerCase();
       const dedupeKey =
         normPhone.length >= 8
-          ? `phone:${normPhone.slice(-9)}`
+          ? `phone:${normPhone}`
           : normEmail
             ? `email:${normEmail}`
-            : `id:${record.id}`;
+            : `id:${cleanRecord.id}`;
       const existing = byKey.get(dedupeKey);
       if (!existing) {
-        byKey.set(dedupeKey, record);
+        byKey.set(dedupeKey, { account: cleanRecord, updatedAtMs, sourceRank });
         return;
       }
+      const recordIsNewer =
+        updatedAtMs > existing.updatedAtMs ||
+        (updatedAtMs === existing.updatedAtMs && sourceRank >= existing.sourceRank);
+      const prevAcc = existing.account;
+      const winner = recordIsNewer ? cleanRecord : prevAcc;
+      const loser = recordIsNewer ? prevAcc : cleanRecord;
+      const earliestCreated =
+        prevAcc.createdAt &&
+        cleanRecord.createdAt &&
+        prevAcc.createdAt !== EPOCH_ISO &&
+        cleanRecord.createdAt !== EPOCH_ISO
+          ? Date.parse(prevAcc.createdAt) <= Date.parse(cleanRecord.createdAt)
+            ? prevAcc.createdAt
+            : cleanRecord.createdAt
+          : prevAcc.createdAt !== EPOCH_ISO
+            ? prevAcc.createdAt
+            : cleanRecord.createdAt;
+
       byKey.set(dedupeKey, {
-        ...existing,
-        ...record,
-        name: existing.name !== 'Utilisateur' ? existing.name : record.name,
-        phone: existing.phone || record.phone,
-        email: existing.email || record.email,
-        matricule: existing.matricule || record.matricule,
-        createdAt: existing.createdAt || record.createdAt,
+        updatedAtMs: Math.max(existing.updatedAtMs, updatedAtMs),
+        sourceRank: Math.max(existing.sourceRank, sourceRank),
+        account: {
+          ...loser,
+          ...winner,
+          id: existing.sourceRank === 2 ? prevAcc.id : winner.id,
+          name: pickStableName(cleanRecord.name, prevAcc.name, recordIsNewer),
+          phone: winner.phone || loser.phone,
+          email: winner.email || loser.email,
+          matricule: winner.matricule || loser.matricule,
+          adminVisibleCode: winner.adminVisibleCode || loser.adminVisibleCode,
+          createdAt: earliestCreated || EPOCH_ISO,
+        },
       });
     };
 
-    usersSnap?.forEach((docSnap) => {
+    const sortedUsersDocs = [...(usersSnap?.docs || [])].sort((a, b) => a.id.localeCompare(b.id));
+    for (const docSnap of sortedUsersDocs) {
       const r = docSnap.data() as Record<string, unknown>;
-      const rawId = String(r.id || docSnap.id);
-      const rawEmail = String(r.email || '').trim();
+      const rawId = String(r.id || docSnap.id).trim();
+      const rawEmail = String(r.email || '').trim().toLowerCase();
       const rawName = String(r.nom || r.name || 'Utilisateur').trim();
-      if (isDemoAccount(rawId, rawEmail, rawName)) return;
+      if (isDemoOrAdminAccount(rawId, rawEmail, rawName, r.role)) continue;
       const adminSignedIn = isFirebaseAdminSignedIn();
       const rawCodeSecret =
         adminSignedIn && typeof r.codeSecret === 'string' && /^\d{4}$/.test(r.codeSecret.trim())
           ? r.codeSecret.trim()
           : undefined;
-      mergeRecord({
-        id: rawId,
-        role: normalizeRole(r.role),
-        name: rawName,
-        email: rawEmail,
-        phone: String(r.telephone || r.phone || '').trim(),
-        whatsappVerified: Boolean(r.whatsappVerified),
-        matricule: r.matricule ? String(r.matricule).replace(/\s+/g, '').toUpperCase() : undefined,
-        ...(rawCodeSecret ? { adminVisibleCode: rawCodeSecret } : {}),
-        province: String(r.province || 'Kinshasa'),
-        commune: String(r.commune || 'Gombe'),
-        quartier: r.quartier ? String(r.quartier) : undefined,
-        avenue: r.avenue ? String(r.avenue) : undefined,
-        parcelNumber: r.parcelNumber ? String(r.parcelNumber) : undefined,
-        cvSummary: r.profession ? String(r.profession) : undefined,
-        suspended: r.status === 'BLOQUÉ' || Boolean(r.suspended),
-        createdAt: timestampToIso(r.createdAt),
-      });
-    });
+      const createdIso = timestampToIso(r.createdAt, EPOCH_ISO);
+      const updatedIso = timestampToIso(r.updatedAt, createdIso);
+      const updatedMs = Date.parse(updatedIso) || 0;
+      mergeRecord(
+        {
+          id: rawId,
+          role: normalizeRole(r.role),
+          name: rawName,
+          email: rawEmail,
+          phone: String(r.telephone || r.phone || '').trim(),
+          whatsappVerified: Boolean(r.whatsappVerified),
+          matricule: r.matricule ? String(r.matricule).replace(/\s+/g, '').toUpperCase() : undefined,
+          ...(rawCodeSecret ? { adminVisibleCode: rawCodeSecret } : {}),
+          province: String(r.province || 'Kinshasa'),
+          commune: String(r.commune || 'Gombe'),
+          quartier: r.quartier ? String(r.quartier) : undefined,
+          avenue: r.avenue ? String(r.avenue) : undefined,
+          parcelNumber: r.parcelNumber ? String(r.parcelNumber) : undefined,
+          cvSummary: r.profession ? String(r.profession) : undefined,
+          suspended: r.status === 'BLOQUÉ' || Boolean(r.suspended),
+          createdAt: createdIso,
+        },
+        updatedMs,
+        1
+      );
+    }
 
-    utilSnap?.forEach((docSnap) => {
+    const sortedUtilDocs = [...(utilSnap?.docs || [])].sort((a, b) => a.id.localeCompare(b.id));
+    for (const docSnap of sortedUtilDocs) {
       const r = docSnap.data() as Record<string, unknown>;
-      const rawId = String(r.id || docSnap.id);
-      const rawEmail = String(r.email || '').trim();
+      const rawId = String(r.id || docSnap.id).trim();
+      const rawEmail = String(r.email || '').trim().toLowerCase();
       const rawName = String(r.name || r.nom || 'Utilisateur').trim();
-      if (isDemoAccount(rawId, rawEmail, rawName)) return;
-      mergeRecord({
-        id: rawId,
-        role: normalizeRole(r.role),
-        name: rawName,
-        email: rawEmail,
-        phone: String(r.phone || r.telephone || '').trim(),
-        whatsappVerified: r.whatsappVerified !== false,
-        matricule: r.matricule ? String(r.matricule) : undefined,
-        province: String(r.province || 'Kinshasa'),
-        commune: String(r.commune || 'Gombe'),
-        quartier: r.quartier ? String(r.quartier) : undefined,
-        avenue: r.avenue ? String(r.avenue) : undefined,
-        parcelNumber: r.parcelNumber ? String(r.parcelNumber) : undefined,
-        cvSummary: r.profession ? String(r.profession) : undefined,
-        suspended: r.status === 'BLOQUÉ' || Boolean(r.suspended),
-        createdAt: timestampToIso(r.createdAt),
-      });
-    });
+      if (isDemoOrAdminAccount(rawId, rawEmail, rawName, r.role)) continue;
+      const createdIso = timestampToIso(r.createdAt, EPOCH_ISO);
+      const updatedIso = timestampToIso(r.updatedAt, createdIso);
+      const updatedMs = Date.parse(updatedIso) || 0;
+      mergeRecord(
+        {
+          id: rawId,
+          role: normalizeRole(r.role),
+          name: rawName,
+          email: rawEmail,
+          phone: String(r.phone || r.telephone || '').trim(),
+          whatsappVerified: r.whatsappVerified !== false,
+          matricule: r.matricule ? String(r.matricule).replace(/\s+/g, '').toUpperCase() : undefined,
+          province: String(r.province || 'Kinshasa'),
+          commune: String(r.commune || 'Gombe'),
+          quartier: r.quartier ? String(r.quartier) : undefined,
+          avenue: r.avenue ? String(r.avenue) : undefined,
+          parcelNumber: r.parcelNumber ? String(r.parcelNumber) : undefined,
+          cvSummary: r.profession ? String(r.profession) : undefined,
+          suspended: r.status === 'BLOQUÉ' || Boolean(r.suspended),
+          createdAt: createdIso,
+        },
+        updatedMs,
+        2
+      );
+    }
 
-    return Array.from(byKey.values()).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    return Array.from(byKey.values())
+      .map((entry) => entry.account)
+      .sort(
+        (a, b) =>
+          (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0) ||
+          a.id.localeCompare(b.id)
+      );
   } catch {
     return [];
   }

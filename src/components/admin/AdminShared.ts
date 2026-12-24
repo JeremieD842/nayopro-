@@ -408,6 +408,7 @@ export interface AdminCoreContext {
   setDossierModal: React.Dispatch<React.SetStateAction<AdminMemberDossierResponse | null>>;
   countryStatuses: Record<string, CountryRestrictionStatus>;
   setCountryStatuses: React.Dispatch<React.SetStateAction<Record<string, CountryRestrictionStatus>>>;
+  purgeDeletedUserLocally?: (user: { id: string; phone?: string; email?: string; providerId?: string }) => void;
 }
 
 export function formatDateTimeFr(iso?: string | null): string {

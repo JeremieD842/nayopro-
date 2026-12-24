@@ -209,26 +209,9 @@ export async function registerUserWithWhatsappThenFirestore(
       description: input.description?.trim() || undefined,
     });
   } catch (regErr) {
-    const msg = regErr instanceof Error ? regErr.message : '';
-    const isDuplicateAccount = /1 WhatsApp|1 E-mail|existe déjà|déjà utilisée/i.test(msg);
-    if (isDuplicateAccount && (cleanPhone || cleanEmail)) {
-      try {
-        const fallback = await api.codeLogin(cleanPhone || cleanEmail, cleanSecretCode);
-        if (fallback.requires2FA) {
-          throw new Error('Double vérification 2FA requise pour le compte Boss.');
-        }
-        serverAuth = fallback.token && fallback.user ? (fallback as AuthResponse) : null;
-      } catch (fallbackErr) {
-        if (fallbackErr instanceof Error && fallbackErr.message.includes('2FA')) {
-          throw fallbackErr;
-        }
-        throw regErr;
-      }
-    } else {
-      throw regErr instanceof Error
-        ? regErr
-        : new Error("Impossible d'initialiser votre inscription sur le serveur.");
-    }
+    throw regErr instanceof Error
+      ? regErr
+      : new Error("Impossible d'initialiser votre inscription sur le serveur.");
   }
 
   const token = serverAuth?.token || '';

@@ -98,6 +98,7 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
     handlePermanentBlockSubmit,
     deleteConfirmUser,
     setDeleteConfirmUser,
+    deletingUserBusy,
     handleDeleteUser,
     resetCodeTarget,
     setResetCodeTarget,
@@ -777,11 +778,23 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
               {tx(lang, 'Vous allez supprimer', 'Okolongola', 'You are about to delete', 'Unakaribia kufuta')} <strong>{deleteConfirmUser.name}</strong> ({deleteConfirmUser.matricule || deleteConfirmUser.role}). {tx(lang, 'Action irréversible.', 'Ezali na bozongi te.', 'This action cannot be undone.', 'Hatua hii haiwezi kutenduliwa.')}
             </p>
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setDeleteConfirmUser(null)} className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold">
+              <button
+                type="button"
+                disabled={deletingUserBusy}
+                onClick={() => setDeleteConfirmUser(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold disabled:opacity-50"
+              >
                 {tx(lang, 'Annuler', 'Tika', 'Cancel', 'Ghairi')}
               </button>
-              <button type="button" onClick={() => void handleDeleteUser(deleteConfirmUser)} className="px-4 py-2 rounded-xl bg-red-600 text-white text-xs font-extrabold">
-                {tx(lang, 'Confirmer Suppression', 'Ndima Bolongoli', 'Confirm Delete', 'Thibitisha Kufuta')}
+              <button
+                type="button"
+                disabled={deletingUserBusy}
+                onClick={() => void handleDeleteUser(deleteConfirmUser)}
+                className="px-4 py-2 rounded-xl bg-red-600 text-white text-xs font-extrabold disabled:opacity-60"
+              >
+                {deletingUserBusy
+                  ? tx(lang, 'Suppression...', 'Ezali kolongola...', 'Deleting...', 'Inafuta...')
+                  : tx(lang, 'Confirmer Suppression', 'Ndima Bolongoli', 'Confirm Delete', 'Thibitisha Kufuta')}
               </button>
             </div>
           </div>

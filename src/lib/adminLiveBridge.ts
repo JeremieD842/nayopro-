@@ -1085,8 +1085,13 @@ export function upsertAdminRegisteredAccount(account: AdminRegisteredAccount): A
   return updated;
 }
 
-export function deleteAdminRegisteredAccount(id: string): AdminRegisteredAccount[] {
-  const updated = getAdminRegisteredAccounts().filter((a) => a.id !== id);
+export function deleteAdminRegisteredAccount(id: string, phone?: string): AdminRegisteredAccount[] {
+  const targetNorm = phone ? normalizeWaDigits(phone) : '';
+  const updated = getAdminRegisteredAccounts().filter((a) => {
+    if (a.id === id) return false;
+    if (targetNorm.length >= 8 && normalizeWaDigits(a.phone) === targetNorm) return false;
+    return true;
+  });
   saveAdminRegisteredAccounts(updated);
   return updated;
 }

@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Express } from 'express';
-import { BOSS_EMAIL, BOSS_UID } from '../shared/boss.ts';
+import { BOSS_EMAIL, BOSS_UID, isBossEmail } from '../shared/boss.ts';
 import { isExpertVerifiedStrict } from '../src/data/kinshasaData.ts';
 import {
   resolvePaymentNumbers,
@@ -580,6 +580,7 @@ export function registerAdminRoutes(app: Express): void {
         logs: Array.isArray(db.adminLogs) ? db.adminLogs : [],
         billboardAds: resolveBillboardAds(db, false),
         deletedBillboardAdIds: Array.isArray(db.deletedBillboardAdIds) ? db.deletedBillboardAdIds : [],
+        deletedUserIds: Array.isArray(db.deletedUserIds) ? db.deletedUserIds : [],
         partners: db.partners || [],
         problemRequests: db.problemRequests || [],
         contactMessages: db.contactMessages || [],
@@ -682,37 +683,50 @@ export function registerAdminRoutes(app: Express): void {
     let addedUsers = 0;
     let addedProviders = 0;
 
+    const deletedUserSet = new Set(Array.isArray(db.deletedUserIds) ? db.deletedUserIds : []);
+
     for (const ru of remoteUsers) {
       if (!ru || typeof ru !== 'object') continue;
       const r = ru as Record<string, unknown>;
       const id = sanitizeText(r.id, 128);
-      const name = sanitizeText(r.name, 160);
+      const rawName = sanitizeText(r.name, 160);
       const phone = sanitizeText(r.phone, 40);
       const email = sanitizeText(r.email, 160);
-      if (!id || !name || id === 'usr-client-demo' || email.toLowerCase() === 'client@test.com' || /client\s*d[eé]mo/i.test(name)) {
+      const rawRoleUpper = sanitizeText(r.role, 20).toUpperCase();
+      if (
+        !id ||
+        !rawName ||
+        deletedUserSet.has(id) ||
+        rawRoleUpper === 'ADMIN' ||
+        isBossEmail(email) ||
+        id === 'usr-client-demo' ||
+        email.toLowerCase() === 'client@test.com' ||
+        /client\s*d[eé]mo/i.test(rawName)
+      ) {
         continue;
       }
       const normPhone = normalizeKinshasaPhone(phone);
+      const canonicalPhone = normPhone.length >= 9 ? `+${normPhone}` : phone;
       const normEmail = email.trim().toLowerCase();
       const rawRemoteCode = sanitizeText(r.adminVisibleCode, 16).replace(/\s+/g, '');
       const validRemoteCode = /^\d{4}$/.test(rawRemoteCode) ? rawRemoteCode : '';
       const cleanMatricule = sanitizeText(r.matricule, 60).replace(/\s+/g, '').toUpperCase() || undefined;
       const existingUser = db.users.find(
         (u) =>
-          u.id === id ||
-          (cleanMatricule && u.matricule && normalizeCodeLoginId(u.matricule) === normalizeCodeLoginId(cleanMatricule)) ||
-          (normPhone.length >= 8 && normalizeKinshasaPhone(u.phone) === normPhone) ||
-          (normEmail.length >= 4 && (u.email || '').trim().toLowerCase() === normEmail)
+          !u.inactiveCleanedAt &&
+          (u.id === id ||
+            (cleanMatricule && u.matricule && normalizeCodeLoginId(u.matricule) === normalizeCodeLoginId(cleanMatricule)) ||
+            (normPhone.length >= 8 && normalizeKinshasaPhone(u.phone) === normPhone) ||
+            (normEmail.length >= 4 && (u.email || '').trim().toLowerCase() === normEmail))
       );
       if (!existingUser) {
-        const rawRole = sanitizeText(r.role, 20);
-        const role: UserRole = rawRole === 'ENTREPRISE' || rawRole === 'PRESTATAIRE' ? rawRole : 'CLIENT';
-        db.users.unshift({
+        const role: UserRole = rawRoleUpper === 'ENTREPRISE' || rawRoleUpper === 'PRESTATAIRE' ? rawRoleUpper : 'CLIENT';
+        db.users.push({
           id,
           role,
-          name,
+          name: rawName,
           email: email || '',
-          phone,
+          phone: canonicalPhone,
           whatsappVerified: Boolean(r.whatsappVerified ?? true),
           hasSecretCode: Boolean(validRemoteCode),
           matricule: cleanMatricule,
@@ -723,7 +737,7 @@ export function registerAdminRoutes(app: Express): void {
           parcelNumber: sanitizeText(r.parcelNumber, 40) || undefined,
           cvSummary: sanitizeText(r.cvSummary, 300) || undefined,
           suspended: Boolean(r.suspended),
-          createdAt: sanitizeText(r.createdAt, 64) || new Date().toISOString(),
+          createdAt: sanitizeText(r.createdAt, 64) || '1970-01-01T00:00:00.000Z',
           passwordHash: hashPassword(validRemoteCode || crypto.randomBytes(24).toString('hex')),
           ...(validRemoteCode
             ? {
@@ -737,6 +751,9 @@ export function registerAdminRoutes(app: Express): void {
         if (cleanMatricule && !existingUser.matricule) {
           existingUser.matricule = cleanMatricule;
           addedUsers += 1;
+        }
+        if (canonicalPhone && existingUser.phone !== canonicalPhone && normalizeKinshasaPhone(existingUser.phone) === normPhone) {
+          existingUser.phone = canonicalPhone;
         }
         if (validRemoteCode && (!existingUser.secretCodeEnc || !existingUser.secretCodeHash)) {
           existingUser.secretCodeHash = hashPassword(validRemoteCode);

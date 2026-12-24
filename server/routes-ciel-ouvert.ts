@@ -663,8 +663,10 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
 
     const nowIso = new Date().toISOString();
     const normPhone = normalizeKinshasaPhone(phoneRaw);
+    const canonicalPhone = normPhone.length >= 9 ? `+${normPhone}` : phoneRaw;
     let user = db.users.find(
       (u) =>
+        !u.inactiveCleanedAt &&
         u.role !== 'ADMIN' &&
         ((emailRaw && u.email?.toLowerCase() === emailRaw) ||
           (normPhone.length >= 8 && normalizeKinshasaPhone(u.phone) === normPhone))
@@ -677,7 +679,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
         role: isSeller ? 'PRESTATAIRE' : 'CLIENT',
         name,
         email: emailRaw,
-        phone: phoneRaw,
+        phone: canonicalPhone,
         matricule,
         province,
         commune,
@@ -696,9 +698,10 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
         secretCodeEnc: encryptSecretCode(secretCode),
         sessionVersion: 1,
       };
-      db.users.unshift(user);
+      db.users.push(user);
     } else {
       user.name = name;
+      user.phone = canonicalPhone || user.phone;
       user.role = isSeller ? 'PRESTATAIRE' : 'CLIENT';
       user.province = province;
       user.commune = commune;

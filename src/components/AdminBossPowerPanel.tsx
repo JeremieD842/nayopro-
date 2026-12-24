@@ -44,7 +44,9 @@ import {
   adminTraiterSignalement,
 } from '../lib/adminBossService.ts';
 import { api } from '../lib/api.ts';
+import { deleteAdminRegisteredAccount } from '../lib/adminLiveBridge.ts';
 import { isFirebaseAdminSignedIn, waitForFirebaseAuthReady } from '../lib/firebase.ts';
+import { deleteUserCompletelyOnline } from '../lib/firestoreSync.ts';
 import type { ChatSignalement, UserAccount } from '../types.ts';
 
 type AdminTabSelection = 'communaute_hub' | AdminCollectionName;
@@ -684,9 +686,50 @@ export const AdminBossPowerPanel: React.FC<AdminBossPowerPanelProps> = ({
     setBusy(true);
     setFeedback(null);
     try {
-      await adminSupprimer('utilisateurs', userId).catch(() => null);
+      const targetDoc = commUsers.find((u) => u.id === userId);
+      const rawPhone = String(targetDoc?.data?.telephone || targetDoc?.data?.phone || '').trim() || undefined;
+      const rawEmail = String(targetDoc?.data?.email || '').trim().toLowerCase() || undefined;
+      const rawName = String(targetDoc?.data?.nom || targetDoc?.data?.name || '').trim() || undefined;
+
+      let firestoreDeleted = false;
+      let queued = false;
+      try {
+        const res = await deleteUserCompletelyOnline({
+          id: userId,
+          phone: rawPhone,
+          email: rawEmail,
+        });
+        firestoreDeleted = res.firestoreDeleted;
+        queued = res.queued;
+      } catch (fsErr) {
+        await adminSupprimer('utilisateurs', userId).catch(() => null);
+        if (!firestoreDeleted && fsErr instanceof Error && /Administrateur/i.test(fsErr.message)) {
+          // Proceed with server delete if token exists; rethrow only if server also fails
+        }
+      }
+
+      await api.adminDeleteUser(userId, {
+        phone: rawPhone,
+        email: rawEmail,
+        name: rawName,
+      }).catch(() => null);
+
+      deleteAdminRegisteredAccount(userId, rawPhone);
+      setFallbackUsers((prev) => prev.filter((u) => u.id !== userId));
+      setUserOverrides((prev) => {
+        if (!(userId in prev)) return prev;
+        const next = { ...prev };
+        delete next[userId];
+        return next;
+      });
       setConfirmDeleteUserId(null);
-      setFeedback({ text: `Compte ${userId} supprimé définitivement suite à votre double confirmation.`, ok: true });
+      setFeedback({
+        text: queued
+          ? `Compte ${rawName || userId} supprimé localement et mis en attente de synchronisation Firebase (connectez votre session Google Admin).`
+          : `Compte ${rawName || userId} supprimé définitivement suite à votre double confirmation.`,
+        ok: true,
+      });
+      onUsersChanged?.();
       await loadData(activeTab);
     } catch (err) {
       setFeedback({

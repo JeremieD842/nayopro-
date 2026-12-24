@@ -442,6 +442,7 @@ export interface AdminOverviewResponse {
   logs: AdminLogEntry[];
   billboardAds: BillboardAd[];
   deletedBillboardAdIds?: string[];
+  deletedUserIds?: string[];
   partners?: PartnerItem[];
   problemRequests?: ProblemRequest[];
   contactMessages?: ContactMessageRecord[];
@@ -1442,11 +1443,28 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
-  adminDeleteUser: (id: string) =>
-    request<{ ok: boolean; securityAlerts: AdminSecurityAlerts; stats: PlatformStats; logs: AdminLogEntry[] }>(
-      `/api/admin/users/${encodeURIComponent(id)}`,
+  adminDeleteUser: (
+    id: string,
+    hints?: { phone?: string; email?: string; providerId?: string; name?: string }
+  ) => {
+    const qs = new URLSearchParams();
+    if (hints?.phone) qs.set('phone', hints.phone);
+    if (hints?.email) qs.set('email', hints.email);
+    if (hints?.providerId) qs.set('providerId', hints.providerId);
+    if (hints?.name) qs.set('name', hints.name);
+    const queryStr = qs.toString();
+    return request<{
+      ok: boolean;
+      deletedId?: string;
+      deletedUserIds?: string[];
+      securityAlerts: AdminSecurityAlerts;
+      stats: PlatformStats;
+      logs: AdminLogEntry[];
+    }>(
+      `/api/admin/users/${encodeURIComponent(id)}${queryStr ? `?${queryStr}` : ''}`,
       { method: 'DELETE' }
-    ),
+    );
+  },
   adminDeleteConversation: (id: string) =>
     request<{ ok: boolean; conversations: ConversationThread[]; securityAlerts: AdminSecurityAlerts; logs: AdminLogEntry[] }>(
       `/api/admin/conversations/${encodeURIComponent(id)}`,

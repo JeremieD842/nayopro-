@@ -51,7 +51,11 @@ import {
   getSavedAdminActiveMenu,
   saveAdminActiveMenu,
 } from '../lib/appAutoUpdate.ts';
-import type { AdminAccountRoleType } from '../lib/adminLiveBridge.ts';
+import {
+  deleteAdminRegisteredAccount,
+  type AdminAccountRoleType,
+} from '../lib/adminLiveBridge.ts';
+import { normalizeKinshasaPhone } from '../lib/geo.ts';
 import { resolveSubscriptionConfig } from '../lib/currency.tsx';
 import {
   resolvePaymentNumbers,
@@ -93,6 +97,8 @@ import {
   fetchRuntimeConfigOnline,
   fetchVisitorStats,
   formatHeureCongo,
+  getLocallyDeletedUserIds,
+  markUserIdLocallyDeleted,
   migratePublicitesSecretFieldsToAdminOnly,
   saveRuntimeConfigOnline,
   subscribeAbonnementsOnline,
@@ -102,6 +108,7 @@ import {
   subscribePaiementsRecusOnline,
   subscribeReclamationsOnline,
   syncServerDeletedAdIds,
+  syncServerDeletedUserIds,
 } from '../lib/firestoreSync.ts';
 import { useFirestoreSync } from '../hooks/useFirestoreSync.ts';
 import { tx, useLanguage } from '../lib/i18n.tsx';
@@ -240,6 +247,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const matchesSearch = (items: Array<string | undefined | null>) =>
     !searchNeedle || items.some((v) => (v || '').toLowerCase().includes(searchNeedle));
 
+  const purgeDeletedUserLocally = (target: { id: string; phone?: string; email?: string; providerId?: string }) => {
+    const cleanId = (target.id || '').trim();
+    if (!cleanId) return;
+    markUserIdLocallyDeleted(cleanId);
+    if (target.providerId) markUserIdLocallyDeleted(target.providerId);
+    lastFirestoreUsersRef.current = lastFirestoreUsersRef.current.filter((u) => u.id !== cleanId);
+    deleteAdminRegisteredAccount(cleanId, target.phone);
+    setData((prev) => {
+      if (!prev) return prev;
+      const nextUsers = prev.users.filter((u) => u.id !== cleanId);
+      const nextProviders = prev.providers.filter(
+        (p) => p.userId !== cleanId && (!target.providerId || p.id !== target.providerId)
+      );
+      return {
+        ...prev,
+        users: nextUsers,
+        providers: nextProviders,
+        deletedUserIds: Array.from(new Set([...(prev.deletedUserIds || []), cleanId])),
+      };
+    });
+  };
+
   const core: AdminCoreContext = {
     lang,
     data,
@@ -269,6 +298,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setDossierModal,
     countryStatuses,
     setCountryStatuses,
+    purgeDeletedUserLocally,
   };
 
   const boss = useAdminSecurityBoss(core);
@@ -283,14 +313,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   useEffect(() => {
     if (!firebaseAdminConnected || !liveClientsSync.lastSyncedAt || liveClientsSync.data.length === 0) return;
+    const deletedIds = getLocallyDeletedUserIds();
     setData((prev) => {
       if (!prev) return prev;
+      for (const delId of prev.deletedUserIds || []) {
+        deletedIds.add(delId);
+      }
       const byId = new Map<string, UserAccount>();
       for (const u of prev.users || []) {
-        if (u?.id) byId.set(u.id, u);
+        if (u?.id && !deletedIds.has(u.id)) byId.set(u.id, u);
       }
       for (const docItem of liveClientsSync.data) {
-        if (!docItem?.id) continue;
+        if (!docItem?.id || deletedIds.has(docItem.id)) continue;
+        const roleUpper = String(docItem.role || '').trim().toUpperCase();
+        if (roleUpper === 'ADMIN') continue;
         const existing = byId.get(docItem.id);
         const rawSuspended =
           typeof docItem.suspended === 'boolean'
@@ -307,15 +343,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       ? !docItem.active
                       : existing?.suspended;
         if (existing) {
+          const incomingNameRaw =
+            typeof docItem.name === 'string' && docItem.name.trim()
+              ? docItem.name.trim()
+              : typeof docItem.nom === 'string' && docItem.nom.trim()
+                ? docItem.nom.trim()
+                : '';
+          const incomingIsGeneric =
+            !incomingNameRaw || /^(utilisateur|client)$/i.test(incomingNameRaw);
+          const existingIsGeneric =
+            !existing.name || /^(utilisateur|client)$/i.test(existing.name.trim());
+          const stableName =
+            !existingIsGeneric && incomingIsGeneric
+              ? existing.name
+              : incomingNameRaw || existing.name;
+          const rawPhone =
+            typeof docItem.phone === 'string' && docItem.phone.trim()
+              ? docItem.phone.trim()
+              : typeof docItem.telephone === 'string' && docItem.telephone.trim()
+                ? docItem.telephone.trim()
+                : '';
+          const normP = rawPhone ? normalizeKinshasaPhone(rawPhone) : '';
+          const canonicalP = normP.length >= 9 ? `+${normP}` : rawPhone;
           byId.set(docItem.id, {
             ...existing,
             ...(typeof rawSuspended === 'boolean'
               ? { suspended: rawSuspended, suspendu: rawSuspended }
               : {}),
-            ...(typeof docItem.name === 'string' && docItem.name.trim() ? { name: docItem.name } : {}),
-            ...(typeof docItem.nom === 'string' && docItem.nom.trim() ? { name: docItem.nom } : {}),
-            ...(typeof docItem.phone === 'string' && docItem.phone.trim() ? { phone: docItem.phone } : {}),
-            ...(typeof docItem.email === 'string' && docItem.email.trim() ? { email: docItem.email } : {}),
+            name: stableName,
+            ...(canonicalP ? { phone: canonicalP } : {}),
+            ...(typeof docItem.email === 'string' && docItem.email.trim() ? { email: docItem.email.trim() } : {}),
           });
         }
       }
@@ -446,13 +503,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       if (fsRecList.length > 0) {
         boss.setFirestoreReclamations(fsRecList);
       }
-      if (fsUsers.length > 0) {
-        lastFirestoreUsersRef.current = fsUsers;
-      }
-      if (fsUsers.length > 0 || fsProviders.length > 0) {
-        const syncRes = await api.adminSyncFirestoreMembers(fsUsers, fsProviders).catch(() => null);
+      const deletedIds = getLocallyDeletedUserIds();
+      const filteredFsUsers = fsUsers.filter((u) => !deletedIds.has(u.id));
+      lastFirestoreUsersRef.current = filteredFsUsers;
+      if (filteredFsUsers.length > 0 || fsProviders.length > 0) {
+        const syncRes = await api.adminSyncFirestoreMembers(filteredFsUsers, fsProviders).catch(() => null);
         setData((prev) => {
           if (!prev) return prev;
+          for (const delId of prev.deletedUserIds || []) {
+            deletedIds.add(delId);
+          }
           const prevCodeById = new Map<string, string>();
           for (const pu of prev.users) {
             if (pu.adminVisibleCode && /^\d{4}$/.test(pu.adminVisibleCode)) {
@@ -463,17 +523,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           const fsByEmail = new Map<string, UserAccount>();
           const fsByPhone = new Map<string, UserAccount>();
           const fsByMatricule = new Map<string, UserAccount>();
-          for (const fu of fsUsers) {
+          for (const fu of filteredFsUsers) {
+            if (deletedIds.has(fu.id)) continue;
             fsById.set(fu.id, fu);
             const fe = (fu.email || '').trim().toLowerCase();
-            const fp = (fu.phone || '').replace(/\D/g, '');
+            const fp = normalizeKinshasaPhone(fu.phone || '');
             const fm = (fu.matricule || '').replace(/\s+/g, '').toUpperCase();
             if (fe) fsByEmail.set(fe, fu);
-            if (fp.length >= 8) fsByPhone.set(fp.slice(-9), fu);
+            if (fp.length >= 8) fsByPhone.set(fp, fu);
             if (fm) fsByMatricule.set(fm, fu);
           }
 
-          const rawBaseUsers = syncRes?.users ? [...syncRes.users] : [...prev.users];
+          const rawBaseUsers = (syncRes?.users ? [...syncRes.users] : [...prev.users]).filter(
+            (u) => !deletedIds.has(u.id)
+          );
           const baseUsers = rawBaseUsers.map((u) => {
             const recentCode = members.recentlyResetCodesRef.current[u.id];
             if (recentCode) {
@@ -484,37 +547,41 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             }
             const um = (u.matricule || '').replace(/\s+/g, '').toUpperCase();
             const ue = (u.email || '').trim().toLowerCase();
-            const up = (u.phone || '').replace(/\D/g, '');
+            const up = normalizeKinshasaPhone(u.phone || '');
             const matchedFs =
               fsById.get(u.id) ||
               (um ? fsByMatricule.get(um) : undefined) ||
               (ue ? fsByEmail.get(ue) : undefined) ||
-              (up.length >= 8 ? fsByPhone.get(up.slice(-9)) : undefined);
+              (up.length >= 8 ? fsByPhone.get(up) : undefined);
             const preserved = matchedFs?.adminVisibleCode || prevCodeById.get(u.id);
             return preserved ? { ...u, adminVisibleCode: preserved } : u;
           });
 
-          const seenPhones = new Set(baseUsers.map((u) => (u.phone || '').replace(/\D/g, '')).filter((p) => p.length >= 8));
+          const seenPhones = new Set(baseUsers.map((u) => normalizeKinshasaPhone(u.phone || '')).filter((p) => p.length >= 8));
           const seenEmails = new Set(baseUsers.map((u) => (u.email || '').trim().toLowerCase()).filter(Boolean));
           const seenIds = new Set(baseUsers.map((u) => u.id));
-          for (const fu of fsUsers) {
-            const fp = (fu.phone || '').replace(/\D/g, '');
+          for (const fu of filteredFsUsers) {
+            if (deletedIds.has(fu.id)) continue;
+            const fp = normalizeKinshasaPhone(fu.phone || '');
             const fe = (fu.email || '').trim().toLowerCase();
             if (seenIds.has(fu.id)) continue;
             if (fp.length >= 8 && seenPhones.has(fp)) continue;
             if (fe && seenEmails.has(fe)) continue;
             const recentCode = members.recentlyResetCodesRef.current[fu.id];
-            baseUsers.unshift(recentCode ? { ...fu, adminVisibleCode: recentCode } : fu);
+            baseUsers.push(recentCode ? { ...fu, adminVisibleCode: recentCode } : fu);
             seenIds.add(fu.id);
             if (fp.length >= 8) seenPhones.add(fp);
             if (fe) seenEmails.add(fe);
           }
 
-          const baseProviders = syncRes?.providers ? [...syncRes.providers] : [...prev.providers];
+          const baseProviders = (syncRes?.providers ? [...syncRes.providers] : [...prev.providers]).filter(
+            (p) => !deletedIds.has(p.id) && !deletedIds.has(p.userId)
+          );
           const seenProvIds = new Set(baseProviders.map((p) => p.id));
           for (const fp of fsProviders) {
+            if (deletedIds.has(fp.id) || deletedIds.has(fp.userId)) continue;
             if (!seenProvIds.has(fp.id)) {
-              baseProviders.unshift(fp);
+              baseProviders.push(fp);
               seenProvIds.add(fp.id);
             }
           }
@@ -588,6 +655,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           if (Array.isArray(res?.deletedBillboardAdIds)) {
             syncServerDeletedAdIds(res.deletedBillboardAdIds);
           }
+          if (Array.isArray(res?.deletedUserIds)) {
+            syncServerDeletedUserIds(res.deletedUserIds);
+          }
+          const deletedIds = getLocallyDeletedUserIds();
+          for (const delId of res?.deletedUserIds || []) {
+            deletedIds.add(delId);
+          }
+          lastFirestoreUsersRef.current = lastFirestoreUsersRef.current.filter((u) => !deletedIds.has(u.id));
           setData((prev) => {
             const prevCodeMap = new Map<string, string>();
             if (prev?.users) {
@@ -597,29 +672,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 }
               }
             }
-            const nextUsers = res.users.map((u) => {
-              const forcedCode =
-                members.recentlyResetCodesRef.current[u.id] ||
-                (!u.adminVisibleCode ? prevCodeMap.get(u.id) : undefined);
-              return forcedCode ? { ...u, adminVisibleCode: forcedCode } : u;
-            });
+            const nextUsers = res.users
+              .filter((u) => !deletedIds.has(u.id))
+              .map((u) => {
+                const forcedCode =
+                  members.recentlyResetCodesRef.current[u.id] ||
+                  (!u.adminVisibleCode ? prevCodeMap.get(u.id) : undefined);
+                return forcedCode ? { ...u, adminVisibleCode: forcedCode } : u;
+              });
             const cachedFsUsers = lastFirestoreUsersRef.current;
             if (cachedFsUsers.length > 0) {
               const seenPhones = new Set(
-                nextUsers.map((u) => (u.phone || '').replace(/\D/g, '')).filter((p) => p.length >= 8)
+                nextUsers.map((u) => normalizeKinshasaPhone(u.phone || '')).filter((p) => p.length >= 8)
               );
               const seenEmails = new Set(
                 nextUsers.map((u) => (u.email || '').trim().toLowerCase()).filter(Boolean)
               );
               const seenIds = new Set(nextUsers.map((u) => u.id));
               for (const fu of cachedFsUsers) {
-                const fp = (fu.phone || '').replace(/\D/g, '');
+                if (deletedIds.has(fu.id)) continue;
+                const fp = normalizeKinshasaPhone(fu.phone || '');
                 const fe = (fu.email || '').trim().toLowerCase();
                 if (seenIds.has(fu.id)) continue;
                 if (fp.length >= 8 && seenPhones.has(fp)) continue;
                 if (fe && seenEmails.has(fe)) continue;
                 const recentCode = members.recentlyResetCodesRef.current[fu.id] || prevCodeMap.get(fu.id);
-                nextUsers.unshift(recentCode ? { ...fu, adminVisibleCode: recentCode } : fu);
+                nextUsers.push(recentCode ? { ...fu, adminVisibleCode: recentCode } : fu);
                 seenIds.add(fu.id);
                 if (fp.length >= 8) seenPhones.add(fp);
                 if (fe) seenEmails.add(fe);

@@ -680,7 +680,10 @@ export function registerAdminOpsRoutes(app: Express): void {
             ? 'VD'
             : 'EX';
 
-    let targetUser = db.users.find((u) => normalizeKinshasaPhone(u.phone) === normPhone);
+    const canonicalPhone = normPhone.length >= 9 ? `+${normPhone}` : phone;
+    let targetUser = db.users.find(
+      (u) => !u.inactiveCleanedAt && u.role !== 'ADMIN' && normalizeKinshasaPhone(u.phone) === normPhone
+    );
     let targetProvider = targetUser?.providerId
       ? db.providers.find((p) => p.id === targetUser?.providerId)
       : undefined;
@@ -690,7 +693,7 @@ export function registerAdminOpsRoutes(app: Express): void {
       targetUser = {
         id: `usr-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
         email: '',
-        phone,
+        phone: canonicalPhone,
         name,
         role,
         matricule,
@@ -709,10 +712,16 @@ export function registerAdminOpsRoutes(app: Express): void {
       db.users.push(targetUser);
     } else {
       targetUser.name = name;
+      targetUser.phone = canonicalPhone;
       targetUser.role = role;
       targetUser.province = province;
       targetUser.commune = commune;
       targetUser.suspended = false;
+    }
+    if (Array.isArray(db.registrationDrafts)) {
+      db.registrationDrafts = db.registrationDrafts.filter(
+        (d) => !(d.phone && normalizeKinshasaPhone(d.phone) === normPhone)
+      );
     }
 
     if (!targetProvider) {
@@ -1995,35 +2004,118 @@ export function registerAdminOpsRoutes(app: Express): void {
 
   app.delete('/api/admin/users/:id', requireAuth, requireRole('ADMIN'), (req, res) => {
     const db = getDb();
-    const idx = db.users.findIndex((u) => u.id === req.params.id);
-    if (idx === -1) {
-      res.status(404).json({ error: 'Profil introuvable.' });
+    const targetId = decodeURIComponent(String(req.params.id || '')).trim();
+    const hintPhone = sanitizeText(req.body?.phone || req.query?.phone, 40);
+    const hintEmail = sanitizeText(req.body?.email || req.query?.email, 160).toLowerCase();
+    const hintProviderId = sanitizeText(req.body?.providerId || req.query?.providerId, 128);
+    const hintName = sanitizeText(req.body?.name || req.query?.name, 160);
+
+    const idx = db.users.findIndex((u) => u.id === targetId);
+    const user = idx !== -1 ? db.users[idx] : undefined;
+    const founderEmail = getEffectiveFounderEmail(db).toLowerCase();
+    if (
+      user &&
+      (user.role === 'ADMIN' ||
+        user.id === 'usr-admin-owner' ||
+        (user.email || '').trim().toLowerCase() === founderEmail)
+    ) {
+      res.status(403).json({ error: 'Impossible de supprimer le compte Administrateur NAYOpro.' });
       return;
     }
-    const user = db.users[idx];
-    if (user.role === 'ADMIN') {
+    if (!user && (targetId === 'usr-admin-owner' || (hintEmail && hintEmail === founderEmail))) {
       res.status(403).json({ error: 'Impossible de supprimer le compte Administrateur NAYOpro.' });
       return;
     }
 
-    const removedLabel = `${user.name} (${user.matricule || user.role} · ${user.phone})`;
-    const providerId = user.providerId;
+    const effectivePhone = user?.phone || hintPhone || '';
+    const effectiveEmail = (user?.email || hintEmail || '').trim().toLowerCase();
+    const normPhone = normalizeKinshasaPhone(effectivePhone);
+    const providerId = user?.providerId || hintProviderId || undefined;
+    const removedLabel = user
+      ? `${user.name} (${user.matricule || user.role} · ${user.phone})`
+      : `${hintName || targetId}${effectivePhone ? ` · ${effectivePhone}` : ''} (Firestore)`;
 
-    db.users.splice(idx, 1);
-    if (providerId) {
-      db.providers = db.providers.filter((p) => p.id !== providerId);
-      db.materials = db.materials.filter((m) => m.sellerId !== providerId);
-      db.jobs = db.jobs.filter((j) => j.companyId !== providerId);
-      db.billboardAds = db.billboardAds.filter((a) => a.providerId !== providerId);
+    if (idx !== -1) {
+      db.users.splice(idx, 1);
     }
-    db.applications = db.applications.filter((a) => a.candidateUserId !== user.id);
-    db.quotes = db.quotes.filter((q) => q.clientId !== user.id && q.providerId !== providerId);
-    db.conversations = db.conversations.filter((c) => c.clientUserId !== user.id && c.partnerUserId !== user.id);
+    // Remove any invisible inactiveCleanedAt ghosts matching this deleted user/phone so re-registration is never blocked
+    if (normPhone.length >= 8) {
+      db.users = db.users.filter(
+        (u) => !(u.role !== 'ADMIN' && Boolean(u.inactiveCleanedAt) && normalizeKinshasaPhone(u.phone) === normPhone)
+      );
+    }
+
+    const matchedProviderIds = new Set<string>();
+    if (providerId) matchedProviderIds.add(providerId);
+    for (const p of db.providers) {
+      if (p.userId === targetId || (providerId && p.id === providerId)) {
+        matchedProviderIds.add(p.id);
+      }
+    }
+    if (matchedProviderIds.size > 0) {
+      db.providers = db.providers.filter((p) => !matchedProviderIds.has(p.id));
+      db.materials = db.materials.filter((m) => !matchedProviderIds.has(m.sellerId));
+      db.jobs = db.jobs.filter((j) => !matchedProviderIds.has(j.companyId));
+      db.billboardAds = db.billboardAds.filter(
+        (a) => !matchedProviderIds.has(a.providerId || '') && a.linkedUserId !== targetId
+      );
+    } else {
+      db.billboardAds = db.billboardAds.filter((a) => a.linkedUserId !== targetId);
+    }
+
+    db.applications = db.applications.filter((a) => a.candidateUserId !== targetId);
+    db.quotes = db.quotes.filter((q) => q.clientId !== targetId && !matchedProviderIds.has(q.providerId));
+    db.conversations = db.conversations.filter((c) => c.clientUserId !== targetId && c.partnerUserId !== targetId);
+    if (Array.isArray(db.registrationDrafts) && (normPhone.length >= 8 || effectiveEmail)) {
+      db.registrationDrafts = db.registrationDrafts.filter(
+        (d) =>
+          !(normPhone.length >= 8 && d.phone && normalizeKinshasaPhone(d.phone) === normPhone) &&
+          !(effectiveEmail && d.phone?.trim().toLowerCase() === effectiveEmail)
+      );
+    }
+
+    // Free deleted phone number for clean re-registration (when no other active/suspended non-admin owns it)
+    if (Array.isArray(db.blockedPhones) && normPhone.length >= 8) {
+      const stillSuspendedNonAdmin = db.users.some(
+        (u) => u.role !== 'ADMIN' && u.suspended && !u.inactiveCleanedAt && normalizeKinshasaPhone(u.phone) === normPhone
+      );
+      if (!stillSuspendedNonAdmin) {
+        db.blockedPhones = db.blockedPhones.filter((bp) => normalizeKinshasaPhone(bp) !== normPhone);
+      }
+    }
+    if (normPhone.length >= 8 || effectiveEmail || user?.matricule) {
+      const targetUserObj = user || {
+        id: targetId,
+        phone: effectivePhone,
+        email: effectiveEmail,
+        matricule: undefined,
+      };
+      clearCodeLoginFailuresForUser({
+        rawIdentifier: effectivePhone || effectiveEmail || targetId,
+        user: targetUserObj,
+      });
+      if (effectiveEmail && effectiveEmail !== effectivePhone) {
+        clearCodeLoginFailuresForUser({
+          rawIdentifier: effectiveEmail,
+          user: targetUserObj,
+        });
+      }
+    }
+
+    if (!Array.isArray(db.deletedUserIds)) db.deletedUserIds = [];
+    for (const delId of [targetId, ...Array.from(matchedProviderIds)]) {
+      if (delId && !db.deletedUserIds.includes(delId)) {
+        db.deletedUserIds.unshift(delId);
+      }
+    }
+    db.deletedUserIds = db.deletedUserIds.slice(0, 500);
 
     addAdminLog('Suppression Définitive Profil', removedLabel);
     saveDatabase();
     res.json({
       ok: true,
+      deletedId: targetId,
+      deletedUserIds: db.deletedUserIds,
       securityAlerts: computeSecurityAlerts(),
       stats: computePlatformStats(),
       logs: db.adminLogs,

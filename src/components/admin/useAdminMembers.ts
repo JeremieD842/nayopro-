@@ -11,8 +11,7 @@ import { ADMIN_FOUNDER_EMAIL, isFirebaseAdminSignedIn } from '../../lib/firebase
 import {
   COLLECTIONS,
   createAbonnementOnline,
-  deleteFirestoreDocAdmin,
-  deleteProviderOnline,
+  deleteUserCompletelyOnline,
   formatHeureCongo,
   publishProviderAndSubscriberOnline,
   syncTestAccountInFirestoreOnline,
@@ -63,6 +62,7 @@ export function useAdminMembers(core: AdminCoreContext) {
     runLocked,
     dossierModal,
     setDossierModal,
+    purgeDeletedUserLocally,
   } = core;
 
   // Menu 2 : Membres, Filtres Date, Drafts Incomplets, Activation 10 durées & Paiements
@@ -84,6 +84,7 @@ export function useAdminMembers(core: AdminCoreContext) {
   const recentlyResetCodesRef = useRef<Record<string, string>>({});
   const [dossierLoading, setDossierLoading] = useState(false);
   const [deleteConfirmUser, setDeleteConfirmUser] = useState<UserAccount | null>(null);
+  const [deletingUserBusy, setDeletingUserBusy] = useState(false);
   const [bossCreateOpen, setBossCreateOpen] = useState(false);
   const [bossCreateBusy, setBossCreateBusy] = useState(false);
   const [bossCreateResult, setBossCreateResult] = useState<{
@@ -738,22 +739,74 @@ export function useAdminMembers(core: AdminCoreContext) {
   };
 
   const handleDeleteUser = async (user: UserAccount) => {
+    if (deletingUserBusy) return;
+    if (user.role === 'ADMIN') {
+      notifyError(new Error('Impossible de supprimer le compte Administrateur NAYOpro.'));
+      return;
+    }
     setActionNotice(null);
     setActionError(null);
+    setDeletingUserBusy(true);
     try {
-      const matchedProv = data?.providers.find((p) => p.userId === user.id);
-      await api.adminDeleteUser(user.id);
-      if (matchedProv) {
-        await deleteProviderOnline(matchedProv.id);
+      const matchedProv = data?.providers.find((p) => p.userId === user.id || (user.providerId && p.id === user.providerId));
+      const effectiveProviderId = matchedProv?.id || user.providerId;
+      const [srvResult, fsResult] = await Promise.all([
+        api
+          .adminDeleteUser(user.id, {
+            phone: user.phone,
+            email: user.email,
+            providerId: effectiveProviderId,
+            name: user.name,
+          })
+          .catch(() => null),
+        deleteUserCompletelyOnline({
+          id: user.id,
+          phone: user.phone,
+          email: user.email,
+          providerId: effectiveProviderId,
+        }).catch(() => null),
+      ]);
+
+      if (!srvResult && !fsResult) {
+        throw new Error('Impossible de joindre le serveur ni Firebase pour supprimer ce compte.');
       }
-      await deleteFirestoreDocAdmin(COLLECTIONS.utilisateurs, user.id).catch(() => {});
+
+      purgeDeletedUserLocally?.({
+        id: user.id,
+        phone: user.phone,
+        email: user.email,
+        providerId: effectiveProviderId,
+      });
       setDeleteConfirmUser(null);
       if (dossierModal?.user.id === user.id) setDossierModal(null);
-      notifySuccess(tx(lang, `Profil ${user.name} supprimé de Firebase et du serveur - ${formatHeureCongo()}`, `Profil ${user.name} elongwami na Firebase mpe serveur - ${formatHeureCongo()}`, `Profile ${user.name} deleted from Firebase and server - ${formatHeureCongo()}`, `Wasifu ${user.name} umefutwa - ${formatHeureCongo()}`));
-      loadOverview();
+
+      if (fsResult?.queued) {
+        notifySuccess(
+          tx(
+            lang,
+            `Profil ${user.name} supprimé du serveur (${formatHeureCongo()}). Suppression Firebase en file d’attente (connectez Google Admin pour finaliser en ligne).`,
+            `Profil ${user.name} elongwami na serveur (${formatHeureCongo()}).`,
+            `Profile ${user.name} deleted from server (${formatHeureCongo()}). Firebase cleanup queued.`,
+            `Wasifu ${user.name} umefutwa (${formatHeureCongo()}).`
+          )
+        );
+      } else {
+        notifySuccess(
+          tx(
+            lang,
+            `Profil ${user.name} supprimé définitivement de Firebase et du serveur - ${formatHeureCongo()}`,
+            `Profil ${user.name} elongwami na Firebase mpe serveur - ${formatHeureCongo()}`,
+            `Profile ${user.name} permanently deleted from Firebase and server - ${formatHeureCongo()}`,
+            `Wasifu ${user.name} umefutwa kabisa - ${formatHeureCongo()}`
+          )
+        );
+      }
+      loadOverview(true);
       onDataChanged();
     } catch (err) {
       notifyError(err, tx(lang, 'Erreur suppression profil sur Firebase.', 'Libunga na kolongola profil na Firebase.', 'Error deleting profile on Firebase.', 'Hitilafu ya kufuta wasifu.'));
+    } finally {
+      setDeletingUserBusy(false);
     }
   };
 
@@ -1141,7 +1194,12 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
         m.quartier,
         m.user.avenue,
       ]);
-    });
+    })
+      .sort(
+        (a, b) =>
+          (Date.parse(b.user.createdAt || '') || 0) - (Date.parse(a.user.createdAt || '') || 0) ||
+          a.user.id.localeCompare(b.user.id)
+      );
   }, [memberMetas, memberTab, memberDateFilter, memberStatusFilter, memberProvinceFilter, searchNeedle]);
 
   const subscriptionBuckets = useMemo(() => {
@@ -1206,6 +1264,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
     dossierLoading,
     deleteConfirmUser,
     setDeleteConfirmUser,
+    deletingUserBusy,
     bossCreateOpen,
     setBossCreateOpen,
     bossCreateBusy,
