@@ -222,7 +222,7 @@ export const AdminPublicationsVillePanel: React.FC = () => {
                       onClick={() => void handleValider(pub.id)}
                       className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center justify-center gap-1 disabled:opacity-50"
                     >
-                      <CheckCircle2 className="w-4 h-4" /> Valider / Publier
+                      <CheckCircle2 className="w-4 h-4" /> Approuver et Publier
                     </button>
                     <button
                       type="button"

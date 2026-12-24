@@ -756,30 +756,34 @@ export const AdminCatalogEspace: React.FC<AdminCatalogEspaceProps> = ({ core, op
                       </p>
                       <MultiPrice amountCdf={m.priceCdf} size="xs" />
                       <div className="flex flex-wrap gap-1.5 pt-1">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleModerate(
-                              { inStock: true, statut: 'approuve', status: 'approuve', approved: true, visible: true },
-                              `Produit "${m.name}" approuvé et visible sur le Marché.`
-                            )
-                          }
-                          className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold"
-                        >
-                          Approuver
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleModerate(
-                              { inStock: false, statut: 'refuse', status: 'refuse', approved: false, visible: false },
-                              `Produit "${m.name}" refusé et masqué du Marché.`
-                            )
-                          }
-                          className="px-2.5 py-1 rounded-lg bg-red-600 text-white font-bold"
-                        >
-                          Refuser
-                        </button>
+                        {(isPending || isRefused) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleModerate(
+                                { inStock: true, statut: 'approuve', status: 'approuve', approved: true, visible: true },
+                                `Produit "${m.name}" approuvé et visible sur le Marché.`
+                              )
+                            }
+                            className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold"
+                          >
+                            Approuver
+                          </button>
+                        )}
+                        {isPending && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleModerate(
+                                { inStock: false, statut: 'refuse', status: 'refuse', approved: false, visible: false },
+                                `Produit "${m.name}" refusé et masqué du Marché.`
+                              )
+                            }
+                            className="px-2.5 py-1 rounded-lg bg-red-600 text-white font-bold"
+                          >
+                            Refuser
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setEditingMat({ ...m })}
@@ -787,28 +791,30 @@ export const AdminCatalogEspace: React.FC<AdminCatalogEspaceProps> = ({ core, op
                         >
                           {tx(lang, 'Modifier', 'Bongola', 'Edit', 'Hariri')}
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const nextInStock = !m.inStock;
-                            const nextStatus = nextInStock ? 'approuve' : rawSt || 'approuve';
-                            handleModerate(
-                              {
-                                inStock: nextInStock,
-                                statut: nextStatus,
-                                status: nextStatus,
-                                approved: nextInStock ? true : Boolean(m.approved),
-                                visible: nextInStock,
-                              },
-                              nextInStock
-                                ? `Produit "${m.name}" activé et affiché sur le Marché.`
-                                : `Produit "${m.name}" désactivé et masqué du Marché.`
-                            );
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-950 font-bold"
-                        >
-                          {m.inStock ? 'Désactiver' : 'Activer'}
-                        </button>
+                        {!isPending && !isRefused && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextInStock = !m.inStock;
+                              const nextStatus = rawSt || 'approuve';
+                              handleModerate(
+                                {
+                                  inStock: nextInStock,
+                                  statut: nextStatus,
+                                  status: nextStatus,
+                                  approved: true,
+                                  visible: nextInStock,
+                                },
+                                nextInStock
+                                  ? `Produit "${m.name}" activé et affiché sur le Marché.`
+                                  : `Produit "${m.name}" désactivé et masqué du Marché.`
+                              );
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-950 font-bold"
+                          >
+                            {m.inStock ? 'Désactiver' : 'Activer'}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => void handleDeleteMaterial(m.id)}

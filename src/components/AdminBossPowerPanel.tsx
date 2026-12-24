@@ -215,16 +215,22 @@ function mapUserAccountToDocItem(u: UserAccount): DocItem {
 interface AdminBossPowerPanelProps {
   nonAdminUsers?: UserAccount[];
   membersLoading?: boolean;
+  initialTab?: AdminTabSelection;
   onUsersChanged?: () => void;
 }
 
 export const AdminBossPowerPanel: React.FC<AdminBossPowerPanelProps> = ({
   nonAdminUsers,
   membersLoading = false,
+  initialTab = 'communaute_hub',
   onUsersChanged,
 }) => {
-  const [activeTab, setActiveTab] = useState<AdminTabSelection>('communaute_hub');
+  const [activeTab, setActiveTab] = useState<AdminTabSelection>(initialTab);
   const [communityFilter, setCommunityFilter] = useState<CommunitySubFilter>('all');
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
 
   // Données de l'onglet collection individuel
   const [items, setItems] = useState<DocItem[]>([]);

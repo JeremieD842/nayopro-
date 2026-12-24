@@ -1546,7 +1546,24 @@ export const AdminPubs: React.FC<AdminPubsProps> = ({ core, ads, ops }) => {
                                 >
                                   [ Prolonger ]
                                 </button>
-                                {ad.status === 'ACTIVE' ? (
+                                {/ATTENTE|PENDING|BROUILLON/i.test(String(ad.status || '')) ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleAdAction(ad.id, 'ACTIVER')}
+                                      className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[11px]"
+                                    >
+                                      [ Approuver ]
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleAdAction(ad.id, 'REFUSER')}
+                                      className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white font-extrabold text-[11px]"
+                                    >
+                                      [ Refuser ]
+                                    </button>
+                                  </>
+                                ) : ad.status === 'ACTIVE' ? (
                                   <button
                                     type="button"
                                     onClick={() => void handleAdAction(ad.id, 'PAUSER')}
@@ -1554,13 +1571,21 @@ export const AdminPubs: React.FC<AdminPubsProps> = ({ core, ads, ops }) => {
                                   >
                                     [ Désactiver ]
                                   </button>
-                                ) : (
+                                ) : ad.status === 'EN PAUSE' ? (
                                   <button
                                     type="button"
                                     onClick={() => void handleAdAction(ad.id, 'ACTIVER')}
                                     className="px-2.5 py-1 rounded bg-[#00C2A8] text-[#071A3E] font-extrabold text-[11px]"
                                   >
                                     [ Activer ]
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleAdAction(ad.id, 'ACTIVER')}
+                                    className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[11px]"
+                                  >
+                                    [ Approuver ]
                                   </button>
                                 )}
                                 <button

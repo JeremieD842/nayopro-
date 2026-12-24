@@ -3360,7 +3360,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                                     : 'bg-emerald-600 hover:bg-emerald-700 text-white'
                                 }`}
                               >
-                                {exp.subscriptionStatus === 'ACTIF' ? 'Désactiver' : 'Valider'}
+                                {exp.subscriptionStatus === 'ACTIF' ? 'Désactiver' : 'Approuver'}
                               </button>
                             ),
                           })}
@@ -3878,7 +3878,42 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                                   },
                                 }),
                               onEdit: () => setEditorTarget({ kind: 'ad', data: { ...ad } }),
-                              extra: (
+                              extra: /ATTENTE|PENDING|BROUILLON/i.test(String(ad.status || '')) ? (
+                                <div className="inline-flex gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      void updateBillboardAdOnline(ad.id, {
+                                        title: ad.title,
+                                        description: ad.description || '',
+                                        status: 'ACTIVE',
+                                      }).catch(() => {});
+                                      void api.adminAdAction(ad.id, 'ACTIVER').catch(() => {});
+                                      setFeedbackMsg({ text: `Publicité « ${ad.title} » approuvée.` });
+                                      onDataChanged?.();
+                                    }}
+                                    className="px-2 py-1.5 rounded-lg text-[11px] font-black bg-emerald-600 hover:bg-emerald-700 text-white"
+                                  >
+                                    Approuver
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      void updateBillboardAdOnline(ad.id, {
+                                        title: ad.title,
+                                        description: ad.description || '',
+                                        status: 'REFUSÉE',
+                                      }).catch(() => {});
+                                      void api.adminAdAction(ad.id, 'REFUSER').catch(() => {});
+                                      setFeedbackMsg({ text: `Publicité « ${ad.title} » refusée.` });
+                                      onDataChanged?.();
+                                    }}
+                                    className="px-2 py-1.5 rounded-lg text-[11px] font-black bg-red-600 hover:bg-red-700 text-white"
+                                  >
+                                    Refuser
+                                  </button>
+                                </div>
+                              ) : (
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -3899,7 +3934,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                                       : 'bg-emerald-600 hover:bg-emerald-700 text-white'
                                   }`}
                                 >
-                                  {ad.status === 'ACTIVE' ? 'Désactiver' : 'Valider / Activer'}
+                                  {ad.status === 'ACTIVE' ? 'Désactiver' : ad.status === 'EN PAUSE' ? 'Activer' : 'Approuver'}
                                 </button>
                               ),
                             })}

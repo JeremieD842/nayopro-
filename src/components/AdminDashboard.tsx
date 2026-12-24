@@ -180,6 +180,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [globalSearch, setGlobalSearch] = useState('');
 
   const [firebaseAdminConnected, setFirebaseAdminConnected] = useState<boolean>(() => isFirebaseAdminSignedIn());
+  const [bossPanelTab, setBossPanelTab] = useState<'communaute_hub' | 'videos'>('communaute_hub');
   const [overviewLoaded, setOverviewLoaded] = useState(false);
   const [firestoreUsersLoaded, setFirestoreUsersLoaded] = useState(false);
   const [authCheckDone, setAuthCheckDone] = useState(false);
@@ -1028,6 +1029,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       id: 'communaute-admin',
       label: tr.menus['communaute-admin'],
       icon: <Users className="w-4 h-4 text-[#00C2A8]" />,
+      isActive: menu === 'communaute-admin' && bossPanelTab === 'communaute_hub',
+      onSelect: () => {
+        setBossPanelTab('communaute_hub');
+        setMenu('communaute-admin');
+      },
     },
     {
       id: 'catalogue',
@@ -1039,6 +1045,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       onSelect: () => {
         ops.setCatalogTab('products');
         setMenu('catalogue');
+      },
+    },
+    {
+      id: 'communaute-admin',
+      keyId: 'videos-photos-admin',
+      label: '26. Vidéos & Photos',
+      icon: <ImageIcon className="w-4 h-4 text-[#FFC107]" />,
+      isActive: menu === 'communaute-admin' && bossPanelTab === 'videos',
+      onSelect: () => {
+        setBossPanelTab('videos');
+        setMenu('communaute-admin');
       },
     },
   ];
@@ -1798,6 +1815,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {menu === 'bibliotheque-admin' && <AdminBibliothequePanel />}
       {menu === 'communaute-admin' && (
         <AdminBossPowerPanel
+          initialTab={bossPanelTab}
           nonAdminUsers={members.nonAdminUsers}
           membersLoading={!membersListReady}
           onUsersChanged={() => {
