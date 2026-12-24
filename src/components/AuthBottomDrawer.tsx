@@ -96,7 +96,7 @@ export const AuthBottomDrawer: React.FC<AuthBottomDrawerProps> = ({
 
     const formattedPhone = hasPhone ? normalizePhone(phone) : '';
     if (hasPhone && formattedPhone.replace(/\D/g, '').length < 9) {
-      setErrorMsg('Numéro de téléphone invalide (ex: +243 821 338 794).');
+      setErrorMsg('Numéro de téléphone invalide (ex: +243 812 345 678).');
       return;
     }
     if (hasEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {

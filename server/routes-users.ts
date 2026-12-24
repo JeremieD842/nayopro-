@@ -262,7 +262,7 @@ export function registerUsersRoutes(app: Express): void {
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
     if (!isBossEmail(email)) {
-      res.status(403).json({ error: 'Accès réservé exclusivement au compte Boss.' });
+      res.status(403).json({ error: 'Accès non autorisé avec cette adresse. Utilisez une autre adresse mail.' });
       return;
     }
 
@@ -271,7 +271,7 @@ export function registerUsersRoutes(app: Express): void {
     const valid = verifyBossCredential(password, db, bossUser);
 
     if (!valid) {
-      res.status(401).json({ error: 'Code ou mot de passe Boss incorrect.' });
+      res.status(401).json({ error: 'Identifiants incorrects.' });
       return;
     }
 
@@ -294,7 +294,7 @@ export function registerUsersRoutes(app: Express): void {
     const rawFrom = typeof req.body?.resendFromEmail === 'string' ? req.body.resendFromEmail.trim() : '';
 
     if (!unlockToken || !bossEmailUnlockTokens.has(unlockToken)) {
-      res.status(401).json({ error: 'Session de déblocage expirée ou invalide. Veuillez ressaisir votre code Boss.' });
+      res.status(401).json({ error: 'Session de déblocage expirée ou invalide. Veuillez ressaisir vos identifiants.' });
       return;
     }
 
@@ -677,11 +677,20 @@ export function registerUsersRoutes(app: Express): void {
 
     const mode = sanitizeText(req.body?.mode, 20) || 'register';
     const db = getDb();
+    const founderPhone = getEffectiveFounderPhone(db);
+    const existing = db.users.find((u) => normalizeKinshasaPhone(u.phone) === normalizedPhone && !u.inactiveCleanedAt);
+    if ((founderPhone && isSamePhoneNumber(phone, founderPhone)) || existing?.role === 'ADMIN') {
+      if (mode === 'forgot') {
+        res.status(404).json({ error: 'Aucun compte NAYOpro trouvé avec ce numéro WhatsApp.' });
+      } else {
+        res.status(403).json({ error: 'Accès non autorisé avec ce numéro. Utilisez un autre numéro.' });
+      }
+      return;
+    }
     if (mode === 'register' && isPhoneBlocked(db, normalizedPhone)) {
       res.status(403).json({ error: 'Ce numéro WhatsApp a été bloqué définitivement par la sécurité NAYOpro.' });
       return;
     }
-    const existing = db.users.find((u) => normalizeKinshasaPhone(u.phone) === normalizedPhone && !u.inactiveCleanedAt);
     if (mode === 'register' && existing) {
       res.status(409).json({ error: '1 WhatsApp = 1 compte. Ce numéro est déjà inscrit sur NAYOpro.' });
       return;
@@ -857,15 +866,35 @@ export function registerUsersRoutes(app: Express): void {
     const name = sanitizeText(req.body?.name, 100);
     const phone = sanitizeText(req.body?.phone, 40);
     const email = sanitizeText(req.body?.email, 160).toLowerCase();
-    if (email && isBossEmail(email)) {
-      recordPlanetaryAttack(req, 'Tentative usurpation email Boss à l’inscription', true);
+    const effectiveFounderEmail = getEffectiveFounderEmail(db).toLowerCase();
+    const isProtectedAdminEmail = Boolean(
+      email &&
+        (isBossEmail(email) ||
+          normalizeBossEmail(email) === normalizeBossEmail(effectiveFounderEmail) ||
+          db.users.some((u) => u.role === 'ADMIN' && u.email && u.email.toLowerCase() === email))
+    );
+    if (isProtectedAdminEmail) {
+      recordPlanetaryAttack(req, 'Tentative inscription client avec adresse protégée', false);
       res.status(403).json({
-        error: 'Cette adresse email est réservée au Boss fondateur NAYO PRO.',
+        error: 'Accès non autorisé avec cette adresse. Utilisez une autre adresse mail.',
       });
       return;
     }
     const normalizedPhone = phone ? normalizeKinshasaPhone(phone) : '';
     const hasValidPhone = normalizedPhone.length >= 8;
+    const founderPhone = getEffectiveFounderPhone(db);
+    const isProtectedAdminPhone = Boolean(
+      hasValidPhone &&
+        ((founderPhone && isSamePhoneNumber(phone, founderPhone)) ||
+          db.users.some((u) => u.role === 'ADMIN' && u.phone && isSamePhoneNumber(u.phone, phone)))
+    );
+    if (isProtectedAdminPhone) {
+      recordPlanetaryAttack(req, 'Tentative inscription client avec numéro protégé', false);
+      res.status(403).json({
+        error: 'Accès non autorisé avec ce numéro. Utilisez un autre numéro.',
+      });
+      return;
+    }
     const canonicalPhone = hasValidPhone
       ? normalizedPhone.length >= 9
         ? `+${normalizedPhone}`
@@ -940,6 +969,10 @@ export function registerUsersRoutes(app: Express): void {
         sleepMs(1800).then(() => null),
       ]);
       if (fsPhoneMatch && !deletedSet.has(fsPhoneMatch.id)) {
+        if (fsPhoneMatch.role === 'ADMIN') {
+          res.status(403).json({ error: 'Accès non autorisé avec ce numéro. Utilisez un autre numéro.' });
+          return;
+        }
         res.status(409).json({ error: '1 WhatsApp = 1 compte. Un compte existe déjà avec ce numéro WhatsApp.' });
         return;
       }
@@ -950,6 +983,10 @@ export function registerUsersRoutes(app: Express): void {
         sleepMs(1800).then(() => null),
       ]);
       if (fsEmailMatch && !deletedSet.has(fsEmailMatch.id)) {
+        if (fsEmailMatch.role === 'ADMIN' || isBossEmail(fsEmailMatch.email || '')) {
+          res.status(403).json({ error: 'Accès non autorisé avec cette adresse. Utilisez une autre adresse mail.' });
+          return;
+        }
         res.status(409).json({ error: '1 E-mail = 1 compte. Un compte existe déjà avec cette adresse e-mail.' });
         return;
       }
@@ -1268,7 +1305,7 @@ export function registerUsersRoutes(app: Express): void {
         firestoreMatchedUser = true;
         if (fsUser.suspended) {
           res.status(403).json({
-            error: `Ce compte est bloqué par la sécurité NAYOpro. Contactez l'Administrateur NAYOpro : ${BRAND_INFO.phoneDisplay}.`,
+            error: 'Ce compte est bloqué par la sécurité NAYOpro. Contactez le support NAYOpro.',
           });
           return;
         }
@@ -1347,7 +1384,7 @@ export function registerUsersRoutes(app: Express): void {
     if (!user || !validSecret) {
       if (isBossCandidate) {
         res.status(401).json({
-          error: 'Code incorrect.',
+          error: !rawIdentifier.includes('@') ? 'Identifiant ou code incorrect.' : 'Code incorrect.',
           reason: 'WRONG_CODE',
         });
         return;
@@ -1372,11 +1409,17 @@ export function registerUsersRoutes(app: Express): void {
 
     if (user.suspended && !isBossCandidate) {
       res.status(403).json({
-        error: `Ce compte est bloqué par la sécurité NAYOpro. Contactez l'Administrateur NAYOpro : ${BRAND_INFO.phoneDisplay}.`,
+        error: 'Ce compte est bloqué par la sécurité NAYOpro. Contactez le support NAYOpro.',
       });
       return;
     }
     if (isBossCandidate) {
+      if (!rawIdentifier.includes('@')) {
+        res.status(401).json({
+          error: 'Identifiant ou code incorrect.',
+        });
+        return;
+      }
       user.suspended = false;
       unblockBossEverywhere({ ip, rawIdentifier, dbState: db });
     }
@@ -1388,12 +1431,6 @@ export function registerUsersRoutes(app: Express): void {
     saveDatabase();
 
     if (isBossCandidate) {
-      if (!rawIdentifier.includes('@')) {
-        res.status(401).json({
-          error: `Connexion Boss par Email uniquement (${BOSS_EMAIL}).`,
-        });
-        return;
-      }
       const challengePayload = await createAndSendBoss2faChallenge(req, db, {
         user,
         loginFlow: 'code',
@@ -1441,7 +1478,7 @@ export function registerUsersRoutes(app: Express): void {
       process.env.ENABLE_WHATSAPP_SANDBOX_PREVIEW?.trim().toLowerCase() === 'true';
     if (!hasLiveGateway && !allowSandboxPreview) {
       res.status(503).json({
-        error: 'Réinitialisation automatique indisponible (passerelle WhatsApp non configurée). Contactez l’Administrateur.',
+        error: 'Réinitialisation automatique indisponible (passerelle WhatsApp non configurée). Contactez le support.',
       });
       return;
     }
@@ -2038,7 +2075,7 @@ export function registerUsersRoutes(app: Express): void {
       if (fsUser) {
         if (fsUser.suspended) {
           res.status(403).json({
-            error: `Ce compte est bloqué par la sécurité NAYOpro. Contactez l'Administrateur NAYOpro : ${BRAND_INFO.phoneDisplay}.`,
+            error: 'Ce compte est bloqué par la sécurité NAYOpro. Contactez le support NAYOpro.',
           });
           return;
         }
@@ -2105,16 +2142,25 @@ export function registerUsersRoutes(app: Express): void {
 
     if (!validPass) {
       if (!isBossCandidate) recordAuthFailure(rateKey);
-      res.status(401).json({ error: 'Code incorrect.', reason: 'WRONG_CODE' });
+      res.status(401).json({
+        error: isBossCandidate && !identifier.includes('@') ? 'Identifiant ou code incorrect.' : 'Code incorrect.',
+        reason: 'WRONG_CODE',
+      });
       return;
     }
     if (user.suspended && !isBossCandidate) {
       res.status(403).json({
-        error: `Ce compte est bloqué par la sécurité NAYOpro. Contactez l'Administrateur NAYOpro : ${BRAND_INFO.phoneDisplay}.`,
+        error: 'Ce compte est bloqué par la sécurité NAYOpro. Contactez le support NAYOpro.',
       });
       return;
     }
     if (isBossCandidate) {
+      if (!identifier.includes('@')) {
+        res.status(401).json({
+          error: 'Identifiant ou code incorrect.',
+        });
+        return;
+      }
       user.suspended = false;
       unblockBossEverywhere({ ip, rawIdentifier: identifier, dbState: db });
     }
@@ -2122,12 +2168,6 @@ export function registerUsersRoutes(app: Express): void {
     clearAuthFailures(rateKey);
 
     if (isBossCandidate) {
-      if (!identifier.includes('@')) {
-        res.status(401).json({
-          error: `Connexion Boss par Email uniquement (${BOSS_EMAIL}).`,
-        });
-        return;
-      }
       const challengePayload = await createAndSendBoss2faChallenge(req, db, {
         user,
         loginFlow: 'password',
@@ -2199,7 +2239,7 @@ export function registerUsersRoutes(app: Express): void {
       if (envPass || db.adminCredentialHash) {
         recordAuthFailure(rateKey);
         await sleepMs(Math.max(0, ADMIN_LOGIN_MIN_DELAY_MS - (Date.now() - startedAt)));
-        res.status(403).json({ error: 'Le compte Administrateur est déjà configuré.' });
+        res.status(403).json({ error: 'Ce compte est déjà configuré.' });
         return;
       }
 
@@ -2208,14 +2248,14 @@ export function registerUsersRoutes(app: Express): void {
       if (process.env.NODE_ENV === 'production' && !expectedClaimToken) {
         await sleepMs(Math.max(0, ADMIN_LOGIN_MIN_DELAY_MS - (Date.now() - startedAt)));
         res.status(403).json({
-          error: 'Initialisation Admin verrouillée en production. Configurez ADMIN_PASSCODE ou ADMIN_CLAIM_TOKEN dans Secrets.',
+          error: 'Initialisation verrouillée en production.',
         });
         return;
       }
       if (expectedClaimToken && (!providedClaimToken || !timingSafeEqualSecret(providedClaimToken, expectedClaimToken))) {
         recordAuthFailure(rateKey);
         await sleepMs(Math.max(0, ADMIN_LOGIN_MIN_DELAY_MS - (Date.now() - startedAt)));
-        res.status(403).json({ error: "Jeton d'initialisation Admin invalide ou manquant." });
+        res.status(403).json({ error: "Jeton d'initialisation invalide ou manquant." });
         return;
       }
 
@@ -2229,7 +2269,7 @@ export function registerUsersRoutes(app: Express): void {
         await sleepMs(Math.max(0, ADMIN_LOGIN_MIN_DELAY_MS - (Date.now() - startedAt)));
         res.status(400).json({
           error:
-            'Numéro WhatsApp Fondateur invalide ou mot de passe trop faible (min. 12 caractères avec majuscules, minuscules, chiffres et symbole).',
+            'Identifiant invalide ou mot de passe trop faible (min. 12 caractères avec majuscules, minuscules, chiffres et symbole).',
         });
         return;
       }
@@ -2298,7 +2338,7 @@ export function registerUsersRoutes(app: Express): void {
         res.setHeader('Retry-After', String(retrySec));
         res.status(403).json({
           error:
-            "Accès bloqué pendant 24 heures suite à plusieurs tentatives échouées. Utilisez « J'ai oublié mon code » (Email Boss + 2FA) pour débloquer immédiatement.",
+            "Accès bloqué pendant 24 heures suite à plusieurs tentatives échouées. Utilisez « J'ai oublié mon code » (récupération par e-mail + 2FA) pour débloquer immédiatement.",
           bannedUntil: existingSec.bannedUntil,
           blockTier: '24h',
         });
@@ -2343,7 +2383,7 @@ export function registerUsersRoutes(app: Express): void {
           res.setHeader('Retry-After', String(Math.ceil(ADMIN_IP_BAN_24H_MS / 1000)));
           res.status(403).json({
             error:
-              "Accès bloqué pendant 24 heures suite à 5 tentatives échouées. Utilisez « J'ai oublié mon code » (Email Boss + 2FA) pour débloquer immédiatement.",
+              "Accès bloqué pendant 24 heures suite à 5 tentatives échouées. Utilisez « J'ai oublié mon code » (récupération par e-mail + 2FA) pour débloquer immédiatement.",
             bannedUntil,
             blockTier: '24h',
           });
@@ -2360,7 +2400,7 @@ export function registerUsersRoutes(app: Express): void {
         res.setHeader('Retry-After', String(retrySec));
         res.status(429).json({
           error:
-            "Accès bloqué pendant 30 minutes suite à plusieurs tentatives échouées. Utilisez « J'ai oublié mon code » (Email Boss + 2FA) si besoin.",
+            "Accès bloqué pendant 30 minutes suite à plusieurs tentatives échouées. Utilisez « J'ai oublié mon code » (récupération par e-mail + 2FA) si besoin.",
           lockedUntil: existingSec.lockedUntil,
           blockTier: '30m',
         });
@@ -2431,7 +2471,7 @@ export function registerUsersRoutes(app: Express): void {
           res.setHeader('Retry-After', String(Math.ceil(ADMIN_IP_BAN_24H_MS / 1000)));
           res.status(403).json({
             error:
-              "Accès bloqué pendant 24 heures suite à 5 tentatives échouées. Utilisez « J'ai oublié mon code » (Email Boss + 2FA) pour débloquer immédiatement.",
+              "Accès bloqué pendant 24 heures suite à 5 tentatives échouées. Utilisez « J'ai oublié mon code » (récupération par e-mail + 2FA) pour débloquer immédiatement.",
             bannedUntil,
             blockTier: '24h',
           });
@@ -2478,12 +2518,7 @@ export function registerUsersRoutes(app: Express): void {
       };
 
       if (!identifierMatchesFounder) {
-        await recordFailedAttemptAndRespond(
-          rawIdentifier && !rawIdentifier.includes('@')
-            ? 'Connexion Boss par Email uniquement (dimbelejeremie50@gmail.com).'
-            : 'Email non trouvé.',
-          'IDENTIFIER_NOT_FOUND'
-        );
+        await recordFailedAttemptAndRespond('Identifiants incorrects.', 'IDENTIFIER_NOT_FOUND');
         return;
       }
 
@@ -2506,7 +2541,7 @@ export function registerUsersRoutes(app: Express): void {
       }
 
       if (!validPass) {
-        await recordFailedAttemptAndRespond('Code incorrect.', 'WRONG_CODE');
+        await recordFailedAttemptAndRespond('Identifiants incorrects.', 'WRONG_CODE');
         return;
       }
 
@@ -2674,7 +2709,7 @@ export function registerUsersRoutes(app: Express): void {
       res.status(503).json({
         error:
           dispatch.notice ||
-          'Email non configuré. Va dans Réglages Boss > Email, entre ta clé Resend une fois.',
+          'Email non configuré. Veuillez configurer la passerelle e-mail dans les paramètres.',
         emailConfigured: false,
         canConfigureKey: true,
         blocked: true,
@@ -2698,7 +2733,7 @@ export function registerUsersRoutes(app: Express): void {
       expiresInSec: Math.round(BOSS_2FA_TTL_MS / 1000),
       deliveryStatus: 'sent',
       requesterLocation: geo,
-      notice: `Nouveau code envoyé par Email à ${bossEmail}, valable 10 minutes. Va ouvrir ton Email pour voir le code.`,
+      notice: `Nouveau code envoyé par e-mail (${maskEmailAddress(bossEmail)}), valable 10 minutes.`,
     });
   });
 
@@ -2724,12 +2759,12 @@ export function registerUsersRoutes(app: Express): void {
         country: geo.isTest ? 'TEST' : `${geo.city}, ${geo.countryName}`,
         device: formatDeviceLabel(req),
       });
-      res.status(403).json({ error: 'Seul l’email du Boss (dimbelejeremie50@gmail.com) peut récupérer l’accès 2FA.' });
+      res.status(403).json({ error: 'Accès non autorisé avec cette adresse. Utilisez une autre adresse mail.' });
       return;
     }
     if (!db.boss2faRecoveryAnswerHash) {
       res.status(400).json({
-        error: 'Aucune réponse secrète n’est encore enregistrée. Connectez-vous avec 2FA puis configurez-la dans Alertes Boss.',
+        error: 'Aucune réponse secrète n’est encore enregistrée. Connectez-vous avec 2FA puis configurez-la dans les paramètres.',
       });
       return;
     }
@@ -2776,7 +2811,7 @@ export function registerUsersRoutes(app: Express): void {
     const db = getDb();
     if (db.boss2faRecoveryAnswerHash) {
       res.status(403).json({
-        error: 'Une question secrète est déjà enregistrée. Modifiez-la depuis Alertes Boss après connexion.',
+        error: 'Une question secrète est déjà enregistrée. Modifiez-la depuis les paramètres après connexion.',
       });
       return;
     }
@@ -2788,7 +2823,7 @@ export function registerUsersRoutes(app: Express): void {
 
     if (!isBossEmail(emailInput)) {
       recordAuthFailure(rateKey);
-      res.status(403).json({ error: 'Seul l’email officiel du Boss (dimbelejeremie50@gmail.com) est autorisé.' });
+      res.status(403).json({ error: 'Accès non autorisé avec cette adresse. Utilisez une autre adresse mail.' });
       return;
     }
 
@@ -2796,7 +2831,7 @@ export function registerUsersRoutes(app: Express): void {
     if (!verifyBossCredential(password, db, bossUser)) {
       recordAuthFailure(rateKey);
       await sleepMs(800);
-      res.status(401).json({ error: 'Code ou mot de passe Boss incorrect.' });
+      res.status(401).json({ error: 'Identifiants incorrects.' });
       return;
     }
 
@@ -2856,7 +2891,7 @@ export function registerUsersRoutes(app: Express): void {
         device,
       });
       res.status(403).json({
-        error: `Seul l'email officiel du Boss (${BOSS_EMAIL}) est autorisé pour cette récupération.`,
+        error: 'Accès non autorisé avec cette adresse. Utilisez une autre adresse mail.',
       });
       return;
     }
@@ -2908,7 +2943,7 @@ export function registerUsersRoutes(app: Express): void {
       res.status(503).json({
         error:
           dispatch.notice ||
-          'Email non configuré. Va dans Réglages Boss > Email, entre ta clé Resend une fois.',
+          'Email non configuré. Veuillez configurer la passerelle e-mail dans les paramètres.',
         emailConfigured: false,
         canConfigureKey: true,
         blocked: true,
@@ -2943,7 +2978,7 @@ export function registerUsersRoutes(app: Express): void {
       deliveryStatus: 'sent',
       answerConfigured,
       requesterLocation: geo,
-      notice: `Code pour RÉINITIALISER ton code Boss envoyé par Email à ${bossEmail}, valable 10 minutes. Va ouvrir ton Email pour voir le code.`,
+      notice: `Code de réinitialisation envoyé par e-mail (${maskEmailAddress(bossEmail)}), valable 10 minutes.`,
     });
   });
 

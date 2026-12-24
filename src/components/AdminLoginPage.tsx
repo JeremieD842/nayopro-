@@ -30,7 +30,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
 
   // Configuration d'urgence de la clé email Resend (Base de données)
   const [emergencyBossPassword, setEmergencyBossPassword] = useState('');
-  const [emergencyBossEmail, setEmergencyBossEmail] = useState('dimbelejeremie50@gmail.com');
+  const [emergencyBossEmail, setEmergencyBossEmail] = useState('');
   const [emergencyUnlockToken, setEmergencyUnlockToken] = useState<string | null>(null);
   const [emergencyResendApiKey, setEmergencyResendApiKey] = useState('');
   const [emergencyResendFromEmail, setEmergencyResendFromEmail] = useState('contact@nayopro.pro');
@@ -170,11 +170,11 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
     setInfoMsg(null);
     const targetEmail = (recoveryEmail || emailInput).trim();
     if (!targetEmail || !targetEmail.includes('@')) {
-      setErrorMsg('Entrez votre adresse Email Boss (dimbelejeremie50@gmail.com).');
+      setErrorMsg('Entrez une adresse e-mail autorisée.');
       return;
     }
     if (!newRecoveryBossPassword.trim()) {
-      setErrorMsg('Entrez votre code ou mot de passe Boss pour valider.');
+      setErrorMsg('Entrez votre code ou mot de passe pour valider.');
       return;
     }
     if (newRecoveryQuestion.trim().length < 5) {
@@ -218,7 +218,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
     if (isCurrentlyBlocked) {
       setErrorMsg(
         adminBlockedState?.tier === '24h'
-          ? "Accès bloqué pendant 24 heures. Cliquez sur « J'ai oublié mon code » ci-dessous pour débloquer par Email Boss."
+          ? "Accès bloqué pendant 24 heures. Cliquez sur « J'ai oublié mon code » ci-dessous pour débloquer par e-mail."
           : "Page bloquée pendant 30 minutes. Cliquez sur « J'ai oublié mon code » ci-dessous si besoin."
       );
       return;
@@ -229,7 +229,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
     let firstId = '';
 
     if (!activeEmail || !activeEmail.includes('@')) {
-      nextErrs.adminIdentifier = 'Entrez votre adresse Email Boss (ex : dimbelejeremie50@gmail.com).';
+      nextErrs.adminIdentifier = 'Entrez votre adresse e-mail autorisée.';
       firstId = 'admin-email-input';
     }
     if (!adminPassword) {
@@ -260,14 +260,14 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
           setRequesterLocationLabel(res.requesterLocation?.displayLabel || null);
           setTwoFaNotice(
             res.notice ||
-              'Code envoyé par Email à dimbelejeremie50@gmail.com, valable 10 minutes. Va ouvrir ton Email pour voir le code.'
+              'Code envoyé par e-mail, valable 10 minutes. Consultez votre boîte mail pour voir le code.'
           );
           setOtpCode('');
           setAdminPassword('');
           setStep('twofa');
           setInfoMsg(
             res.notice ||
-              'Code envoyé par Email à dimbelejeremie50@gmail.com, valable 10 minutes. Va ouvrir ton Email pour voir le code.'
+              'Code envoyé par e-mail, valable 10 minutes. Consultez votre boîte mail pour voir le code.'
           );
         } else if (res.token && res.user?.role === 'ADMIN') {
           setAdminPassword('');
@@ -352,17 +352,17 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
         }
         setTwoFaNotice(
           res.notice ||
-            'Nouveau code envoyé par Email à dimbelejeremie50@gmail.com, valable 10 minutes. Va ouvrir ton Email pour voir le code.'
+            'Nouveau code envoyé par e-mail, valable 10 minutes. Consultez votre boîte mail pour voir le code.'
         );
         setOtpCode('');
         setInfoMsg(
           res.notice ||
-            'Nouveau code envoyé par Email à dimbelejeremie50@gmail.com, valable 10 minutes. Va ouvrir ton Email pour voir le code.'
+            'Nouveau code envoyé par e-mail, valable 10 minutes. Consultez votre boîte mail pour voir le code.'
         );
       } catch (err) {
         const msg =
           (err as Error).message ||
-          'Email non configuré. Va dans Réglages Boss > Email, entre ta clé Resend une fois.';
+          'Email non configuré. Veuillez configurer la passerelle e-mail dans les paramètres.';
         if (msg.toLowerCase().includes('email non configur')) {
           setCanConfigureEmailKey(true);
         }
@@ -378,7 +378,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
     setErrorMsg(null);
     setInfoMsg(null);
     if (!recoveryEmail.trim() || !recoveryAnswer.trim()) {
-      setErrorMsg('Entrez votre email Boss et votre réponse secrète.');
+      setErrorMsg('Entrez votre adresse e-mail et votre réponse secrète.');
       return;
     }
     await runLocked('boss-2fa-recover', async () => {
@@ -405,7 +405,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
     setInfoMsg(null);
     setForgotNotice(null);
     if (!forgotEmail.trim()) {
-      setErrorMsg('Entrez votre adresse Email Boss (dimbelejeremie50@gmail.com).');
+      setErrorMsg('Entrez votre adresse e-mail autorisée.');
       return;
     }
     if (recoveryInfo?.answerConfigured && !forgotAnswer.trim()) {
@@ -422,17 +422,17 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
         setExpiresAt(Date.now() + (res.expiresInSec || 600) * 1000);
         setForgotNotice(
           res.notice ||
-            'Code pour RÉINITIALISER ton code Boss envoyé par Email à dimbelejeremie50@gmail.com, valable 10 minutes. Va ouvrir ton Email pour voir le code.'
+            'Code de réinitialisation envoyé par e-mail, valable 10 minutes. Consultez votre boîte mail.'
         );
         setStep('forgot-complete');
         setInfoMsg(
           res.notice ||
-            'Code pour RÉINITIALISER ton code Boss envoyé par Email à dimbelejeremie50@gmail.com, valable 10 minutes. Va ouvrir ton Email pour voir le code.'
+            'Code de réinitialisation envoyé par e-mail, valable 10 minutes. Consultez votre boîte mail.'
         );
       } catch (err) {
         const msg =
           (err as Error).message ||
-          'Email non configuré. Va dans Réglages Boss > Email, entre ta clé Resend une fois.';
+          'Email non configuré. Veuillez configurer la passerelle e-mail dans les paramètres.';
         if (msg.toLowerCase().includes('email non configur')) {
           setCanConfigureEmailKey(true);
         }
@@ -488,11 +488,11 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
     const targetEmail = (emergencyBossEmail || emailInput).trim();
     const pass = emergencyBossPassword.trim() || adminPassword.trim();
     if (!targetEmail || !targetEmail.includes('@')) {
-      setErrorMsg('Entrez votre adresse Email Boss (dimbelejeremie50@gmail.com).');
+      setErrorMsg('Entrez votre adresse e-mail autorisée.');
       return;
     }
     if (!pass) {
-      setErrorMsg('Entrez votre code ou mot de passe Boss pour débloquer la configuration.');
+      setErrorMsg('Entrez votre code ou mot de passe pour débloquer la configuration.');
       return;
     }
     setUnlockingEmergency(true);
@@ -502,9 +502,9 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
         password: pass,
       });
       setEmergencyUnlockToken(res.unlockToken);
-      setInfoMsg(res.message || 'Authentification Boss réussie. Saisissez votre clé API Resend.');
+      setInfoMsg(res.message || 'Authentification réussie. Saisissez votre clé API Resend.');
     } catch (err) {
-      setErrorMsg((err as Error).message || 'Code Boss incorrect.');
+      setErrorMsg((err as Error).message || 'Identifiants incorrects.');
     } finally {
       setUnlockingEmergency(false);
     }
@@ -515,7 +515,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
     setErrorMsg(null);
     setInfoMsg(null);
     if (!emergencyUnlockToken) {
-      setErrorMsg('Veuillez d’abord débloquer la configuration avec votre code Boss.');
+      setErrorMsg('Veuillez d’abord débloquer la configuration avec vos identifiants.');
       return;
     }
     if (!emergencyResendApiKey.trim() || emergencyResendApiKey.trim().length < 10) {
@@ -556,7 +556,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
             <Lock className="w-7 h-7" />
           </div>
           <p className="font-display font-black text-2xl tracking-tight text-white">
-            NAYOPRO <span className="text-[#00C2A8]">ADMIN BOSS</span>
+            NAYOPRO <span className="text-[#00C2A8]">ESPACE SÉCURISÉ</span>
           </p>
           <p className="text-xs font-semibold text-slate-300">
             Sécurité Max — Email uniquement + Code + 2FA Email (10 min)
@@ -568,14 +568,14 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
             <ShieldCheck className="w-5 h-5 text-[#00C2A8] shrink-0" />
             <h1 className="font-display font-extrabold text-lg sm:text-xl text-[#0A2A5E]">
               {step === 'credentials'
-                ? 'Connexion Boss (Email uniquement)'
+                ? 'Connexion sécurisée'
                 : step === 'twofa'
-                  ? 'CODE POUR TE CONNECTER'
+                  ? 'VALIDATION 2FA PAR E-MAIL'
                   : step === 'forgot-start' || step === 'forgot-complete'
-                    ? 'CODE POUR RÉINITIALISER TON CODE BOSS'
+                    ? 'RÉINITIALISATION DU CODE D’ACCÈS'
                     : step === 'emergency-email-setup'
-                      ? 'RÉGLAGES EMAIL BOSS (BASE DE DONNÉES)'
-                      : 'Accès secours Boss (Question secrète)'}
+                      ? 'CONFIGURATION PASSERELLE E-MAIL'
+                      : 'Accès secours (Question secrète)'}
             </h1>
           </div>
 
@@ -587,7 +587,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
                   <button
                     type="button"
                     onClick={() => {
-                      setEmergencyBossEmail(emailInput.trim() || 'dimbelejeremie50@gmail.com');
+                      setEmergencyBossEmail(emailInput.trim());
                       setEmergencyBossPassword(adminPassword);
                       setErrorMsg(null);
                       setInfoMsg(null);
@@ -622,7 +622,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
             <form noValidate onSubmit={handleSubmitCredentials} className="space-y-4">
               <div>
                 <label htmlFor="admin-email-input" className="block text-sm font-bold text-slate-800 mb-1.5">
-                  Adresse Email du Boss *
+                  Adresse e-mail *
                 </label>
                 <input
                   id="admin-email-input"
@@ -638,7 +638,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
                       setFieldErrors((prev) => ({ ...prev, adminIdentifier: '' }));
                     }
                   }}
-                  placeholder="dimbelejeremie50@gmail.com"
+                  placeholder="exemple@domaine.com"
                   autoComplete="email"
                   className={fieldErrorClass(
                     Boolean(fieldErrors.adminIdentifier),
@@ -650,7 +650,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
 
               <div>
                 <label htmlFor="admin-password" className="block text-sm font-bold text-slate-800 mb-1.5">
-                  Code / Mot de passe Boss *
+                  Code / Mot de passe *
                 </label>
                 <div className="relative">
                   <input
@@ -726,10 +726,10 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
             <form onSubmit={handleVerify2FA} className="space-y-4">
               <div className="p-4 rounded-2xl bg-[#071A3E] text-white text-xs space-y-1.5">
                 <p className="font-extrabold text-sm text-[#00C2A8]">
-                  Code envoyé par Email à dimbelejeremie50@gmail.com
+                  Code envoyé par e-mail {maskedEmailTarget ? `(${maskedEmailTarget})` : ''}
                 </p>
                 <p className="text-xs text-slate-200 leading-relaxed">
-                  Canal unique : <strong>EMAIL</strong> {maskedEmailTarget ? `(${maskedEmailTarget})` : ''}. Valable 10 minutes. Va ouvrir ton Email pour voir le code.
+                  Canal unique : <strong>EMAIL</strong> {maskedEmailTarget ? `(${maskedEmailTarget})` : ''}. Valable 10 minutes. Consultez votre boîte mail pour voir le code.
                 </p>
                 {requesterLocationLabel && (
                   <p className="text-xs text-slate-300">
@@ -814,16 +814,16 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
             <form onSubmit={handleStartForgotCode} className="space-y-4">
               <div className="p-4 rounded-2xl bg-[#071A3E] text-white text-xs space-y-1.5">
                 <p className="font-extrabold text-sm text-[#00C2A8]">
-                  RÉINITIALISER ton code Boss — Email + Question secrète + Code 2FA
+                  Réinitialiser votre code — Email + Question secrète + Code 2FA
                 </p>
                 <p className="text-slate-200 leading-relaxed">
-                  Réservé uniquement au Boss ({recoveryInfo?.emailMasked || 'dim***@gmail.com'}). Un code pour RÉINITIALISER ton code Boss (6 chiffres, valable 10 minutes) sera envoyé uniquement sur votre Email.
+                  Accès restreint ({recoveryInfo?.emailMasked || '***'}). Un code de réinitialisation (6 chiffres, valable 10 minutes) sera envoyé uniquement par e-mail.
                 </p>
               </div>
 
               <div>
                 <label htmlFor="boss-forgot-email" className="block text-sm font-bold text-slate-800 mb-1.5">
-                  Email du Boss *
+                  Adresse e-mail *
                 </label>
                 <input
                   id="boss-forgot-email"
@@ -831,7 +831,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
                   required
                   value={forgotEmail}
                   onChange={(e) => setForgotEmail(e.target.value)}
-                  placeholder="dimbelejeremie50@gmail.com"
+                  placeholder="exemple@domaine.com"
                   className="w-full min-h-[54px] rounded-2xl border-2 border-slate-300 focus:border-[#0A2A5E] outline-none px-4 py-3.5 text-base font-semibold text-slate-900 bg-white"
                 />
               </div>
@@ -885,7 +885,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
               <div className="p-4 rounded-2xl bg-[#071A3E] text-white text-xs space-y-1">
                 <p className="font-extrabold text-sm text-[#00C2A8] flex items-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4" />
-                  Code pour RÉINITIALISER ton code Boss envoyé par Email ({maskedEmailTarget || 'dimbelejeremie50@gmail.com'})
+                  Code de réinitialisation envoyé par e-mail {maskedEmailTarget ? `(${maskedEmailTarget})` : ''}
                 </p>
                 {requesterLocationLabel && (
                   <p className="text-xs text-slate-300">
@@ -922,7 +922,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
 
               <div>
                 <label htmlFor="boss-forgot-new-code" className="block text-sm font-bold text-slate-800 mb-1.5">
-                  Nouveau code Boss (min. 4 caractères ou 4 chiffres) *
+                  Nouveau code (min. 4 caractères ou 4 chiffres) *
                 </label>
                 <div className="relative">
                   <input
@@ -991,9 +991,9 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
           {step === 'recovery' && (
             <div className="space-y-4">
               <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 text-xs space-y-1">
-                <p className="font-extrabold text-sm">Récupération sécurisée par Email Boss</p>
+                <p className="font-extrabold text-sm">Récupération sécurisée par e-mail</p>
                 <p>
-                  Fonctionne uniquement avec l’email officiel du Boss (dimbelejeremie50@gmail.com) et votre réponse secrète personnelle.
+                  Fonctionne uniquement avec l’adresse e-mail autorisée et votre réponse secrète personnelle.
                 </p>
               </div>
 
@@ -1017,7 +1017,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
 
                   <div>
                     <label htmlFor="boss-recovery-email" className="block text-sm font-bold text-slate-800 mb-1.5">
-                      Email du Boss *
+                      Adresse e-mail *
                     </label>
                     <input
                       id="boss-recovery-email"
@@ -1025,7 +1025,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
                       required
                       value={recoveryEmail}
                       onChange={(e) => setRecoveryEmail(e.target.value)}
-                      placeholder="dimbelejeremie50@gmail.com"
+                      placeholder="exemple@domaine.com"
                       className="w-full min-h-[54px] rounded-2xl border-2 border-slate-300 focus:border-[#0A2A5E] outline-none px-4 py-3.5 text-base font-semibold text-slate-900 bg-white"
                     />
                   </div>
@@ -1052,7 +1052,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
                   >
                     <BusyLabel
                       busy={loading || isLocked('boss-2fa-recover')}
-                      label="RÉCUPÉRER MON ACCÈS BOSS"
+                      label="RÉCUPÉRER MON ACCÈS"
                       loadingText="Vérification..."
                     />
                   </button>
@@ -1060,7 +1060,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
               ) : !showSetRecoveryForm ? (
                 <div className="p-5 rounded-2xl bg-slate-50 border-2 border-dashed border-slate-300 text-center space-y-3">
                   <p className="text-sm font-bold text-slate-800">
-                    Aucune question secrète n&apos;est encore enregistrée pour ce compte Boss.
+                    Aucune question secrète n&apos;est encore enregistrée pour ce compte.
                   </p>
                   <button
                     type="button"
@@ -1080,7 +1080,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
                 <form onSubmit={handleSetupRecoveryQuestion} className="space-y-4">
                   <div>
                     <label htmlFor="new-recovery-email" className="block text-sm font-bold text-slate-800 mb-1.5">
-                      Email du Boss *
+                      Adresse e-mail *
                     </label>
                     <input
                       id="new-recovery-email"
@@ -1088,13 +1088,13 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
                       required
                       value={recoveryEmail}
                       onChange={(e) => setRecoveryEmail(e.target.value)}
-                      placeholder="dimbelejeremie50@gmail.com"
+                      placeholder="exemple@domaine.com"
                       className="w-full min-h-[50px] rounded-2xl border-2 border-slate-300 focus:border-[#0A2A5E] outline-none px-4 py-3 text-sm font-semibold text-slate-900 bg-white"
                     />
                   </div>
                   <div>
                     <label htmlFor="new-recovery-boss-pass" className="block text-sm font-bold text-slate-800 mb-1.5">
-                      Code / Mot de passe Boss *
+                      Code / Mot de passe *
                     </label>
                     <input
                       id="new-recovery-boss-pass"
@@ -1102,7 +1102,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
                       required
                       value={newRecoveryBossPassword}
                       onChange={(e) => setNewRecoveryBossPassword(e.target.value)}
-                      placeholder="Votre code ou mot de passe Boss"
+                      placeholder="Votre code ou mot de passe"
                       className="w-full min-h-[50px] rounded-2xl border-2 border-slate-300 focus:border-[#0A2A5E] outline-none px-4 py-3 text-sm font-semibold text-slate-900 bg-white"
                     />
                   </div>
@@ -1170,7 +1170,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
                 <form onSubmit={handleUnlockEmergencyEmail} className="space-y-4">
                   <div>
                     <label htmlFor="emergency-boss-email" className="block text-sm font-bold text-slate-800 mb-1.5">
-                      Email du Boss *
+                      Adresse e-mail *
                     </label>
                     <input
                       id="emergency-boss-email"
@@ -1178,13 +1178,13 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
                       required
                       value={emergencyBossEmail}
                       onChange={(e) => setEmergencyBossEmail(e.target.value)}
-                      placeholder="dimbelejeremie50@gmail.com"
+                      placeholder="exemple@domaine.com"
                       className="w-full min-h-[50px] rounded-2xl border-2 border-slate-300 focus:border-[#0A2A5E] outline-none px-4 py-3 text-sm font-semibold text-slate-900 bg-white"
                     />
                   </div>
                   <div>
                     <label htmlFor="emergency-boss-pass" className="block text-sm font-bold text-slate-800 mb-1.5">
-                      Code / Mot de passe Boss *
+                      Code / Mot de passe *
                     </label>
                     <input
                       id="emergency-boss-pass"
@@ -1192,7 +1192,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onAuthenticated 
                       required
                       value={emergencyBossPassword}
                       onChange={(e) => setEmergencyBossPassword(e.target.value)}
-                      placeholder="Votre code ou mot de passe Boss"
+                      placeholder="Votre code ou mot de passe"
                       className="w-full min-h-[50px] rounded-2xl border-2 border-slate-300 focus:border-[#0A2A5E] outline-none px-4 py-3 text-sm font-semibold text-slate-900 bg-white"
                     />
                   </div>

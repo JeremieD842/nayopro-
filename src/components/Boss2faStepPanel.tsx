@@ -83,12 +83,12 @@ export const Boss2faStepPanel: React.FC<Boss2faStepPanelProps> = ({
       setOtpCode('');
       setInfoMsg(
         res.notice ||
-          'Code envoyé par Email à dimbelejeremie50@gmail.com, valable 10 minutes. Va ouvrir ton Email pour voir le code.'
+          `Code envoyé par e-mail${challenge.emailMasked ? ` (${challenge.emailMasked})` : ''}, valable 10 minutes.`
       );
     } catch (err) {
       setErrorMsg(
         (err as Error).message ||
-          'Email non configuré. Va dans Réglages Boss > Email, entre ta clé Resend une fois.'
+          'Email non configuré. Veuillez configurer la passerelle e-mail dans les paramètres.'
       );
     } finally {
       setBusy(false);
@@ -100,10 +100,10 @@ export const Boss2faStepPanel: React.FC<Boss2faStepPanelProps> = ({
       <div className="p-3.5 rounded-2xl bg-[#071A3E] text-white text-xs space-y-1">
         <p className="font-extrabold text-[#00C2A8] flex items-center gap-1.5">
           <ShieldCheck className="w-4 h-4 shrink-0" />
-          Code envoyé par Email (valable 10 minutes)
+          Code envoyé par e-mail (valable 10 minutes)
         </p>
         <p className="text-[11px] text-slate-200 leading-relaxed">
-          Code envoyé par Email à <strong>dimbelejeremie50@gmail.com</strong>, valable 10 minutes. Va ouvrir ton Email pour voir le code.
+          Code envoyé par e-mail{challenge.emailMasked ? <> à <strong>{challenge.emailMasked}</strong></> : ''}, valable 10 minutes. Consultez votre boîte mail pour voir le code.
         </p>
         {challenge.requesterLocationLabel && (
           <p className="text-[11px] text-slate-300">

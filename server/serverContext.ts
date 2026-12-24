@@ -1751,7 +1751,7 @@ export async function dispatchBoss2faCode(
     status: 'failed',
     actualChannel: 'email',
     notice:
-      'Email non configuré. Va dans Réglages Boss > Email, entre ta clé Resend une fois.',
+      'Email non configuré. Veuillez configurer la passerelle e-mail dans les paramètres.',
   };
 }
 
@@ -1793,7 +1793,7 @@ export async function createAndSendBoss2faChallenge(
       canConfigureKey: true,
       error:
         dispatch.notice ||
-        'Email non configuré. Va dans Réglages Boss > Email, entre ta clé Resend une fois.',
+        'Email non configuré. Veuillez configurer la passerelle e-mail dans les paramètres.',
     };
   }
 
@@ -1833,7 +1833,7 @@ export async function createAndSendBoss2faChallenge(
     deliveryStatus: 'sent' as const,
     emailMasked: maskEmailAddress(bossEmail),
     requesterLocation: geo,
-    notice: `Code envoyé par Email à ${bossEmail}, valable 10 minutes. Va ouvrir ton Email pour voir le code.`,
+    notice: `Code envoyé par e-mail (${maskEmailAddress(bossEmail)}), valable 10 minutes.`,
   };
 }
 
@@ -2546,9 +2546,7 @@ export function requireRole(...roles: UserRole[]) {
         });
       }
       res.status(403).json({
-        error: wantsAdminOnly
-          ? 'Accès strictement réservé au Boss NAYO PRO (dimbelejeremie50@gmail.com).'
-          : 'Accès refusé pour votre rôle.',
+        error: wantsAdminOnly ? 'Accès non autorisé.' : 'Accès refusé pour votre rôle.',
       });
       return;
     }
@@ -2558,7 +2556,7 @@ export function requireRole(...roles: UserRole[]) {
     }
     if (wantsAdminOnly) {
       if (req.authUser.isClientPreview) {
-        res.status(403).json({ error: 'Accès strictement réservé au Boss NAYO PRO.' });
+        res.status(403).json({ error: 'Accès non autorisé.' });
         return;
       }
       const db = getDb();
@@ -2587,7 +2585,7 @@ export function requireRole(...roles: UserRole[]) {
           device: formatDeviceLabel(req),
         });
         res.status(403).json({
-          error: 'Accès strictement réservé au Boss NAYO PRO (dimbelejeremie50@gmail.com).',
+          error: 'Accès non autorisé.',
         });
         return;
       }

@@ -2444,7 +2444,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
             <h2 className="font-display font-black text-2xl">Accès refusé. Compte bloqué.</h2>
             <p className="text-sm text-red-50 font-semibold">{securityBlockedMsg}</p>
             <p className="text-xs text-red-100">
-              Votre tentative a été bloquée par la sécurité automatique de NAYOPRO. Contactez le Fondateur Admin pour réexamen.
+              Votre tentative a été bloquée par la sécurité automatique de NAYOPRO. Contactez le support NAYOPRO pour réexamen.
             </p>
           </div>
         </div>

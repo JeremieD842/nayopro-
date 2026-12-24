@@ -621,7 +621,7 @@ export function registerAdminRoutes(app: Express): void {
     const db = getDb();
     const adminUser = db.users.find((u) => u.id === req.authUser!.id && u.role === 'ADMIN' && !u.suspended);
     if (!adminUser) {
-      res.status(403).json({ error: 'Accès réservé uniquement au Fondateur NAYOpro.' });
+      res.status(403).json({ error: 'Accès non autorisé.' });
       return;
     }
     const now = Date.now();
