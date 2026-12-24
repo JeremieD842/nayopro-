@@ -950,7 +950,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     (securityAlerts?.suspectConversations.length || 0) +
     openSosCount;
 
-  const MENUS: { id: AdminMenu; label: string; icon: React.ReactNode; badge?: number }[] = [
+  const MENUS: {
+    id: AdminMenu;
+    keyId?: string;
+    label: string;
+    icon: React.ReactNode;
+    badge?: number;
+    isActive?: boolean;
+    onSelect?: () => void;
+  }[] = [
     { id: 'dashboard', label: tr.menus.dashboard, icon: <LayoutDashboard className="w-4 h-4" /> },
     { id: 'founder', label: tr.menus.founder, icon: <Crown className="w-4 h-4 text-[#FFC107]" />, badge: ads.mergedAdminAds.length },
     { id: 'pricing', label: tr.menus.pricing, icon: <ArrowRightLeft className="w-4 h-4" /> },
@@ -975,7 +983,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     { id: 'partenaires', label: tr.menus.partenaires, icon: <Handshake className="w-4 h-4" />, badge: data.partners?.length || 0 },
     { id: 'demandes-photo', label: tr.menus['demandes-photo'], icon: <Camera className="w-4 h-4" />, badge: openProblemsCount },
     { id: 'posters', label: tr.menus.posters, icon: <ImageIcon className="w-4 h-4" />, badge: (data.marketingPosters || []).length },
-    { id: 'catalogue', label: tr.menus.catalogue, icon: <FolderKanban className="w-4 h-4" /> },
+    {
+      id: 'catalogue',
+      label: tr.menus.catalogue,
+      icon: <FolderKanban className="w-4 h-4" />,
+      isActive: menu === 'catalogue' && ops.catalogTab !== 'products',
+      onSelect: () => {
+        if (ops.catalogTab === 'products') ops.setCatalogTab('departments');
+        setMenu('catalogue');
+      },
+    },
     { id: 'espace', label: tr.menus.espace, icon: <Sparkles className="w-4 h-4" />, badge: data.espacePosts?.length || 0 },
     { id: 'security', label: tr.menus.security, icon: <ShieldAlert className="w-4 h-4" />, badge: totalRedAlerts },
     { id: 'assistant', label: tr.menus.assistant, icon: <Bot className="w-4 h-4" /> },
@@ -1011,6 +1028,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       id: 'communaute-admin',
       label: tr.menus['communaute-admin'],
       icon: <Users className="w-4 h-4 text-[#00C2A8]" />,
+    },
+    {
+      id: 'catalogue',
+      keyId: 'catalogue-produits',
+      label: '25. Catalogue Produits',
+      icon: <Package className="w-4 h-4 text-[#00C2A8]" />,
+      badge: (data.materials || []).length,
+      isActive: menu === 'catalogue' && ops.catalogTab === 'products',
+      onSelect: () => {
+        ops.setCatalogTab('products');
+        setMenu('catalogue');
+      },
     },
   ];
 
@@ -1628,12 +1657,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* NAVIGATION MENUS */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
         {MENUS.map((m) => {
-          const active = menu === m.id;
+          const active = typeof m.isActive === 'boolean' ? m.isActive : menu === m.id;
           return (
             <button
-              key={m.id}
+              key={m.keyId || m.id}
               type="button"
-              onClick={() => setMenu(m.id)}
+              onClick={() => (m.onSelect ? m.onSelect() : setMenu(m.id))}
               className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-extrabold flex items-center justify-between gap-2 border transition-colors ${
                 active
                   ? 'bg-[#071A3E] text-white border-[#071A3E]'
