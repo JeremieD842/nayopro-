@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Ban,
@@ -42,7 +42,7 @@ import {
 } from '../lib/adminBossService.ts';
 import { api } from '../lib/api.ts';
 import { isFirebaseAdminSignedIn, waitForFirebaseAuthReady } from '../lib/firebase.ts';
-import type { ChatSignalement } from '../types.ts';
+import type { ChatSignalement, UserAccount } from '../types.ts';
 
 type AdminTabSelection = 'communaute_hub' | AdminCollectionName;
 type CommunitySubFilter = 'all' | 'publications' | 'signalements' | 'utilisateurs' | 'groupes' | 'commentaires';
@@ -187,158 +187,37 @@ function formatDocDate(val: unknown): string {
   return '';
 }
 
-function normalizeEmailKey(val: unknown): string {
-  const s = typeof val === 'string' ? val.trim().toLowerCase() : '';
-  return s.includes('@') ? s : '';
-}
-
-function normalizePhoneKey(val: unknown): string {
-  const digits = typeof val === 'string' || typeof val === 'number'
-    ? String(val).replace(/\D/g, '')
-    : '';
-  if (digits.length >= 9) return digits.slice(-9);
-  if (digits.length >= 7) return digits;
-  return '';
-}
-
-function extractUidKey(docId: string, data: Record<string, unknown>): string {
-  const candidate = data.uid || data.userId || data.ownerUid || docId;
-  return typeof candidate === 'string' ? candidate.trim() : String(docId || '').trim();
-}
-
-function isAdminRole(data: Record<string, unknown>): boolean {
-  return String(data.role || '').trim().toUpperCase() === 'ADMIN';
-}
-
-function mergeNonEmptyFields(
-  base: Record<string, unknown>,
-  incoming: Record<string, unknown>
-): Record<string, unknown> {
-  const merged: Record<string, unknown> = { ...base };
-  for (const [k, v] of Object.entries(incoming)) {
-    if (v === undefined || v === null || v === '') continue;
-    if (merged[k] === undefined || merged[k] === null || merged[k] === '') {
-      merged[k] = v;
-    }
-  }
-  return merged;
-}
-
-function dedupeCommunityUsers(
-  serverUsers: Array<{
-    id: string;
-    name?: string;
-    email?: string;
-    phone?: string;
-    role?: string;
-    suspended?: boolean;
-    suspendu?: boolean;
-    jobStatus?: string;
-    matricule?: string;
-    commune?: string;
-    province?: string;
-  }>,
-  firestoreDocs: DocItem[]
-): DocItem[] {
-  const result: DocItem[] = [];
-  const byUid = new Map<string, number>();
-  const byEmail = new Map<string, number>();
-  const byPhone = new Map<string, number>();
-
-  // Exclure les comptes ADMIN (comme dans l'onglet Membres: nonAdminUsers)
-  const adminUids = new Set<string>();
-  const adminEmails = new Set<string>();
-  const adminPhones = new Set<string>();
-
-  const registerKeys = (idx: number, docId: string, data: Record<string, unknown>) => {
-    const cleanId = docId.trim();
-    const uid = extractUidKey(docId, data);
-    const email = normalizeEmailKey(data.email || data.mail);
-    const phone = normalizePhoneKey(data.telephone || data.phone || data.tel);
-    if (cleanId) byUid.set(cleanId, idx);
-    if (uid) byUid.set(uid, idx);
-    if (email) byEmail.set(email, idx);
-    if (phone) byPhone.set(phone, idx);
-  };
-
-  const findMatchIndex = (docId: string, data: Record<string, unknown>): number | undefined => {
-    const cleanId = docId.trim();
-    const uid = extractUidKey(docId, data);
-    const email = normalizeEmailKey(data.email || data.mail);
-    const phone = normalizePhoneKey(data.telephone || data.phone || data.tel);
-
-    if (cleanId && byUid.has(cleanId)) return byUid.get(cleanId);
-    if (uid && byUid.has(uid)) return byUid.get(uid);
-    if (email && byEmail.has(email)) return byEmail.get(email);
-    if (phone && byPhone.has(phone)) return byPhone.get(phone);
-    return undefined;
-  };
-
-  const upsert = (docId: string, data: Record<string, unknown>) => {
-    const cleanId = docId.trim();
-    const uid = extractUidKey(docId, data);
-    const email = normalizeEmailKey(data.email || data.mail);
-    const phone = normalizePhoneKey(data.telephone || data.phone || data.tel);
-
-    if (
-      isAdminRole(data) ||
-      (cleanId && adminUids.has(cleanId)) ||
-      (uid && adminUids.has(uid)) ||
-      (email && adminEmails.has(email)) ||
-      (phone && adminPhones.has(phone))
-    ) {
-      if (cleanId) adminUids.add(cleanId);
-      if (uid) adminUids.add(uid);
-      if (email) adminEmails.add(email);
-      if (phone) adminPhones.add(phone);
-      return;
-    }
-
-    const matchIdx = findMatchIndex(docId, data);
-    if (matchIdx !== undefined) {
-      result[matchIdx] = {
-        id: result[matchIdx].id,
-        data: mergeNonEmptyFields(result[matchIdx].data, data),
-      };
-      registerKeys(matchIdx, docId, data);
-      return;
-    }
-
-    const nextIdx = result.length;
-    result.push({ id: docId, data });
-    registerKeys(nextIdx, docId, data);
-  };
-
-  // 1. Source canonique serveur (identique à Membres)
-  for (const srvUser of serverUsers) {
-    const isSuspended = Boolean(srvUser.suspended || srvUser.suspendu);
-    const srvData: Record<string, unknown> = {
-      nom: srvUser.name || 'Membre NAYOpro',
-      email: srvUser.email || '',
-      telephone: srvUser.phone || '',
-      role: srvUser.role || 'client',
+function mapUserAccountToDocItem(u: UserAccount): DocItem {
+  const isSuspended = Boolean(u.suspended || u.suspendu);
+  return {
+    id: u.id,
+    data: {
+      nom: u.name || 'Membre NAYOpro',
+      email: u.email || '',
+      telephone: u.phone || '',
+      role: u.role || 'CLIENT',
       statut: isSuspended
         ? 'bloque'
-        : srvUser.jobStatus === 'EN ATTENTE'
+        : u.jobStatus === 'EN ATTENTE'
           ? 'en_attente'
           : 'actif',
       suspended: isSuspended,
-      matricule: srvUser.matricule || '',
-      commune: srvUser.commune || '',
-      province: srvUser.province || 'Kinshasa',
-    };
-    upsert(srvUser.id, srvData);
-  }
-
-  // 2. Collections Firestore (utilisateurs, users, auteurs) : fusionner sans doublons
-  for (const u of firestoreDocs) {
-    upsert(u.id, u.data);
-  }
-
-  return result;
+      matricule: u.matricule || '',
+      commune: u.commune || '',
+      province: u.province || 'Kinshasa',
+    },
+  };
 }
 
-export const AdminBossPowerPanel: React.FC = () => {
+interface AdminBossPowerPanelProps {
+  nonAdminUsers?: UserAccount[];
+  onUsersChanged?: () => void;
+}
+
+export const AdminBossPowerPanel: React.FC<AdminBossPowerPanelProps> = ({
+  nonAdminUsers,
+  onUsersChanged,
+}) => {
   const [activeTab, setActiveTab] = useState<AdminTabSelection>('communaute_hub');
   const [communityFilter, setCommunityFilter] = useState<CommunitySubFilter>('all');
 
@@ -349,9 +228,21 @@ export const AdminBossPowerPanel: React.FC = () => {
   const [commGroupes, setCommGroupes] = useState<DocItem[]>([]);
   const [commPubs, setCommPubs] = useState<DocItem[]>([]);
   const [commComments, setCommComments] = useState<DocItem[]>([]);
-  const [commUsers, setCommUsers] = useState<DocItem[]>([]);
+  const [fallbackUsers, setFallbackUsers] = useState<DocItem[]>([]);
+  const [userOverrides, setUserOverrides] = useState<Record<string, Record<string, unknown>>>({});
   const [commSignalements, setCommSignalements] = useState<DocItem[]>([]);
   const [serverSignalements, setServerSignalements] = useState<ChatSignalement[]>([]);
+
+  // Source EXACTE = nonAdminUsers (identique à l'onglet Membres TOUS), 1 ligne par membre
+  const commUsers = useMemo<DocItem[]>(() => {
+    const base = Array.isArray(nonAdminUsers)
+      ? nonAdminUsers.map(mapUserAccountToDocItem)
+      : fallbackUsers;
+    return base.map((u) => {
+      const ov = userOverrides[u.id];
+      return ov ? { id: u.id, data: { ...u.data, ...ov } } : u;
+    });
+  }, [nonAdminUsers, fallbackUsers, userOverrides]);
 
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -377,25 +268,24 @@ export const AdminBossPowerPanel: React.FC = () => {
       setCanWrite(isFirebaseAdminSignedIn(user));
 
       if (tab === 'communaute_hub') {
-        const [overviewRes, groupesRes, pubsRes, pubsAltRes, commentsRes, usersRes, usersAltRes, auteursRes, sigsRes, chatRes] = await Promise.all([
+        const [overviewRes, groupesRes, pubsRes, pubsAltRes, commentsRes, sigsRes, chatRes] = await Promise.all([
           api.getAdminOverview().catch(() => null),
           adminListCollection('communaute_groupes', 60).catch(() => []),
           adminListCollection('communaute_publications', 100).catch(() => []),
           adminListCollection('publications', 100).catch(() => []),
           adminListCollection('communaute_commentaires', 60).catch(() => []),
-          adminListCollection('utilisateurs', 100).catch(() => []),
-          adminListCollection('users', 100).catch(() => []),
-          adminListCollection('auteurs', 50).catch(() => []),
           adminListCollection('signalements', 60).catch(() => []),
           api.adminGetChatReports().catch(() => null),
         ]);
 
-        // 1. Fusionner et dédupliquer les utilisateurs par uid -> email -> téléphone (aligné sur Membres)
-        const dedupedUsers = dedupeCommunityUsers(
-          Array.isArray(overviewRes?.users) ? overviewRes.users : [],
-          [...usersRes, ...usersAltRes, ...auteursRes]
-        );
-        setCommUsers(dedupedUsers);
+        // Repli uniquement si nonAdminUsers n'est pas fourni en prop (même filtre exact que Membres)
+        if (!Array.isArray(nonAdminUsers) && Array.isArray(overviewRes?.users)) {
+          setFallbackUsers(
+            overviewRes.users
+              .filter((u) => u.role !== 'ADMIN')
+              .map(mapUserAccountToDocItem)
+          );
+        }
 
         // 2. Fusionner les publications : Firestore communaute_publications + publications + espacePosts serveur
         const pubMap = new Map<string, DocItem>();
@@ -710,14 +600,12 @@ export const AdminBossPowerPanel: React.FC = () => {
       try {
         await api.adminActivateUser(userId).catch(() => null);
       } catch {}
-      setCommUsers((prev) =>
-        prev.map((u) =>
-          u.id === userId
-            ? { ...u, data: { ...u.data, statut: 'actif', status: 'ACTIF' } }
-            : u
-        )
-      );
+      setUserOverrides((prev) => ({
+        ...prev,
+        [userId]: { statut: 'actif', status: 'ACTIF', suspended: false },
+      }));
       setFeedback({ text: `Compte membre ${userId} approuvé et activé avec succès.`, ok: true });
+      onUsersChanged?.();
       await loadData(activeTab);
     } catch (err) {
       setFeedback({
@@ -734,14 +622,12 @@ export const AdminBossPowerPanel: React.FC = () => {
     setFeedback(null);
     try {
       await adminRefuserCompte(userId).catch(() => null);
-      setCommUsers((prev) =>
-        prev.map((u) =>
-          u.id === userId
-            ? { ...u, data: { ...u.data, statut: 'refuse', status: 'REFUSE' } }
-            : u
-        )
-      );
+      setUserOverrides((prev) => ({
+        ...prev,
+        [userId]: { statut: 'refuse', status: 'REFUSE' },
+      }));
       setFeedback({ text: `Compte membre ${userId} refusé.`, ok: true });
+      onUsersChanged?.();
       await loadData(activeTab);
     } catch (err) {
       setFeedback({

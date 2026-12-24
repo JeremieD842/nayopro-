@@ -1696,7 +1696,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       {menu === 'countries' && <AdminCountriesSection core={core} ops={ops} />}
       {menu === 'bibliotheque-admin' && <AdminBibliothequePanel />}
-      {menu === 'communaute-admin' && <AdminBossPowerPanel />}
+      {menu === 'communaute-admin' && (
+        <AdminBossPowerPanel
+          nonAdminUsers={members.nonAdminUsers}
+          onUsersChanged={() => loadOverviewRef.current(true)}
+        />
+      )}
 
       <AdminModals core={core} ops={ops} members={members} boss={boss} ads={ads} />
     </div>
