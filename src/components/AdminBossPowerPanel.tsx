@@ -27,14 +27,17 @@ import {
   adminAjouter,
   adminApprouverCompte,
   adminApprouverPublication,
+  adminApprouverEtPublierMedia,
   adminApprouverEtPublierPublication,
   adminBloquerCompte,
   type AdminCollectionName,
   adminDebloquerCompte,
   adminListCollection,
+  adminMasquerMedia,
   adminModifier,
   adminPublierAutomatiqueTrimestre,
   adminRefuserCompte,
+  adminRefuserMedia,
   adminRefuserPublication,
   adminRemplacerPanneauManuel,
   adminSupprimer,
@@ -508,6 +511,35 @@ export const AdminBossPowerPanel: React.FC<AdminBossPowerPanelProps> = ({
     } catch (err) {
       setFeedback({
         text: err instanceof Error ? err.message : 'Erreur lors du refus.',
+        ok: false,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMediaAction = async (
+    colName: 'videos' | 'images',
+    mediaId: string,
+    action: 'publish' | 'refuse' | 'hide'
+  ) => {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      if (action === 'publish') {
+        await adminApprouverEtPublierMedia(colName, mediaId);
+        setFeedback({ text: 'Média approuvé et publié (visible selon les règles).', ok: true });
+      } else if (action === 'refuse') {
+        await adminRefuserMedia(colName, mediaId);
+        setFeedback({ text: 'Média refusé et masqué au public.', ok: true });
+      } else {
+        await adminMasquerMedia(colName, mediaId);
+        setFeedback({ text: 'Média masqué (passé en brouillon privé).', ok: true });
+      }
+      await loadData(activeTab);
+    } catch (err) {
+      setFeedback({
+        text: err instanceof Error ? err.message : 'Erreur lors de la mise à jour du média.',
         ok: false,
       });
     } finally {
@@ -1594,6 +1626,19 @@ export const AdminBossPowerPanel: React.FC<AdminBossPowerPanelProps> = ({
                         Bloqué
                       </span>
                     )}
+                    {(activeTab === 'videos' || activeTab === 'images') && (() => {
+                      const rawSt = String(item.data.statut || item.data.status || 'en_attente').toLowerCase();
+                      const isPub = (rawSt === 'approuvee' || rawSt === 'publiee') && item.data.isPublished === true && item.data.visible === true;
+                      const isRef = rawSt === 'refusee' || rawSt === 'refuse';
+                      const isDraft = rawSt === 'brouillon' || item.data.visible === false || item.data.isPublished === false;
+                      const label = isPub ? 'Publiée / Approuvée' : isRef ? 'Refusée' : isDraft && rawSt === 'brouillon' ? 'Masquée / Brouillon' : 'En attente (Privé)';
+                      const cls = isPub
+                        ? 'bg-emerald-600/25 text-emerald-300'
+                        : isRef
+                          ? 'bg-red-600/25 text-red-300'
+                          : 'bg-amber-500/20 text-[#FFC107]';
+                      return <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${cls}`}>{label}</span>;
+                    })()}
                   </div>
                   <p className="text-xs text-slate-400 truncate">
                     {getDisplaySub(activeTab, item.data)}
@@ -1630,6 +1675,35 @@ export const AdminBossPowerPanel: React.FC<AdminBossPowerPanelProps> = ({
                         className="px-3 py-1.5 rounded-xl bg-amber-600/25 hover:bg-amber-600/40 text-amber-300 border border-amber-500/30 text-[11px] font-black inline-flex items-center gap-1 disabled:opacity-40"
                       >
                         <XCircle className="w-3.5 h-3.5" /> Refuser
+                      </button>
+                    </>
+                  )}
+
+                  {(activeTab === 'videos' || activeTab === 'images') && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={busy || !canWrite}
+                        onClick={() => void handleMediaAction(activeTab, item.id, 'publish')}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/30 text-[11px] font-black inline-flex items-center gap-1 disabled:opacity-40"
+                      >
+                        <Check className="w-3.5 h-3.5" /> Approuver et Publier
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || !canWrite}
+                        onClick={() => void handleMediaAction(activeTab, item.id, 'refuse')}
+                        className="px-3 py-1.5 rounded-xl bg-red-600/25 hover:bg-red-600/40 text-red-300 border border-red-500/30 text-[11px] font-black inline-flex items-center gap-1 disabled:opacity-40"
+                      >
+                        <XCircle className="w-3.5 h-3.5" /> Refuser
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || !canWrite}
+                        onClick={() => void handleMediaAction(activeTab, item.id, 'hide')}
+                        className="px-3 py-1.5 rounded-xl bg-amber-600/25 hover:bg-amber-600/40 text-amber-300 border border-amber-500/30 text-[11px] font-black inline-flex items-center gap-1 disabled:opacity-40"
+                      >
+                        Masquer
                       </button>
                     </>
                   )}

@@ -137,7 +137,7 @@ service firebase.storage {
 
     // Anciens dossiers conservés (NAYOpro / Application Android)
     match /users/{userId}/{allPaths=**} {
-      allow read: if true;
+      allow read: if isAdminUser() || (isSignedIn() && request.auth.uid == userId);
       allow write: if isSignedIn() && request.auth.uid == userId;
     }
 

@@ -68,6 +68,16 @@ service cloud.firestore {
         && ('visible' in data && data.visible == true);
     }
 
+    function isPublicApprovedMedia(data) {
+      return isPublicSafeDoc(data)
+        && (
+          ('statut' in data && data.statut in ['approuvee', 'publiee'])
+          || ('status' in data && data.status in ['approuvee', 'publiee'])
+        )
+        && ('isPublished' in data && data.isPublished == true)
+        && ('visible' in data && data.visible == true);
+    }
+
     function isValidOwnCreate(data) {
       return !hasSecretAdFields(data)
         && (!('ownerUid' in data) || data.ownerUid == request.auth.uid)
@@ -117,13 +127,13 @@ service cloud.firestore {
       allow create, update, delete: if isValidId(id) && isAdmin();
     }
     match /videos/{id} {
-      allow get: if isValidId(id) && (isAdmin() || isPublicSafeDoc(resource.data));
-      allow list: if isAdmin() || isPublicSafeDoc(resource.data);
+      allow get: if isValidId(id) && (isAdmin() || isPublicApprovedMedia(resource.data));
+      allow list: if isAdmin() || isPublicApprovedMedia(resource.data);
       allow create, update, delete: if isValidId(id) && isAdmin();
     }
     match /images/{id} {
-      allow get: if isValidId(id) && (isAdmin() || isPublicSafeDoc(resource.data));
-      allow list: if isAdmin() || isPublicSafeDoc(resource.data);
+      allow get: if isValidId(id) && (isAdmin() || isPublicApprovedMedia(resource.data));
+      allow list: if isAdmin() || isPublicApprovedMedia(resource.data);
       allow create, update, delete: if isValidId(id) && isAdmin();
     }
 

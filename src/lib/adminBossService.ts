@@ -41,7 +41,9 @@ export type AdminCollectionName =
   | 'assistant_messages'
   | 'conditions'
   | 'langues'
-  | 'signalements';
+  | 'signalements'
+  | 'videos'
+  | 'images';
 
 export const ADMIN_COLLECTIONS: ReadonlyArray<{
   id: AdminCollectionName;
@@ -217,6 +219,32 @@ export const ADMIN_COLLECTIONS: ReadonlyArray<{
       actif: true,
     },
   },
+  {
+    id: 'videos',
+    label: 'Vidéos',
+    defaultFields: {
+      titre: '',
+      url: '',
+      description: '',
+      statut: 'en_attente',
+      status: 'en_attente',
+      isPublished: false,
+      visible: false,
+    },
+  },
+  {
+    id: 'images',
+    label: 'Photos / Images',
+    defaultFields: {
+      titre: '',
+      url: '',
+      description: '',
+      statut: 'en_attente',
+      status: 'en_attente',
+      isPublished: false,
+      visible: false,
+    },
+  },
 ];
 
 export const SITES_OBLIGATOIRES_MAP: ReadonlyArray<{
@@ -325,6 +353,13 @@ export async function adminAjouter(
     payload.userId = uid;
     payload.date_soumission = now;
     payload.portee = 'ville';
+  } else if (colName === 'videos' || colName === 'images') {
+    const rawStatut = String(payload.statut || payload.status || 'en_attente').trim().toLowerCase();
+    const isPubNow = rawStatut === 'approuvee' || rawStatut === 'publiee';
+    payload.statut = rawStatut;
+    payload.status = rawStatut;
+    payload.isPublished = typeof payload.isPublished === 'boolean' ? payload.isPublished : isPubNow;
+    payload.visible = typeof payload.visible === 'boolean' ? payload.visible : isPubNow;
   }
 
   try {
@@ -461,6 +496,33 @@ export async function adminRefuserPublication(pubId: string): Promise<void> {
   await adminModifier('communaute_publications', pubId, {
     statut: 'refusee',
     status: 'refusee',
+    isPublished: false,
+    visible: false,
+  });
+}
+
+export async function adminApprouverEtPublierMedia(colName: 'videos' | 'images', mediaId: string): Promise<void> {
+  await adminModifier(colName, mediaId, {
+    statut: 'publiee',
+    status: 'publiee',
+    isPublished: true,
+    visible: true,
+  });
+}
+
+export async function adminRefuserMedia(colName: 'videos' | 'images', mediaId: string): Promise<void> {
+  await adminModifier(colName, mediaId, {
+    statut: 'refusee',
+    status: 'refusee',
+    isPublished: false,
+    visible: false,
+  });
+}
+
+export async function adminMasquerMedia(colName: 'videos' | 'images', mediaId: string): Promise<void> {
+  await adminModifier(colName, mediaId, {
+    statut: 'brouillon',
+    status: 'brouillon',
     isPublished: false,
     visible: false,
   });
