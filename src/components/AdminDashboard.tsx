@@ -93,6 +93,7 @@ import {
   fetchRuntimeConfigOnline,
   fetchVisitorStats,
   formatHeureCongo,
+  migratePublicitesSecretFieldsToAdminOnly,
   saveRuntimeConfigOnline,
   subscribeAbonnementsOnline,
   subscribeBlockedAttemptsOnline,
@@ -833,7 +834,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setFirebaseAdminConnected(isAdmin);
       setAuthCheckDone(true);
       if (isAdmin) {
-        void fetchOnlineBillboardAds(true)
+        void migratePublicitesSecretFieldsToAdminOnly()
+          .then(() => fetchOnlineBillboardAds(true))
           .then((adsList) => {
             if (active && Array.isArray(adsList)) {
               ads.setFirestoreAdsSynced(true);

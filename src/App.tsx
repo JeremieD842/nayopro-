@@ -933,6 +933,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   // Source de vérité unique Firestore : toute publication, modification, blocage ou suppression
   // se répercute immédiatement sur Accueil + TV + Admin + téléphone/ordinateur sans actualiser.
   useEffect(() => {
+    if (!firestoreReachable) return;
     const unsubscribeAds = subscribeOnlineBillboardAds(
       (ads) => {
         firestoreAdsLiveRef.current = true;
@@ -942,6 +943,8 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
           (Array.isArray(ads) ? ads : [])
             .filter((a) => a && a.id && !deletedAdSet.has(a.id))
             .sort((a, b) => {
+              const pinDiff = Number(Boolean(b.pinnedTop)) - Number(Boolean(a.pinnedTop));
+              if (pinDiff !== 0) return pinDiff;
               const bTime = Date.parse(b.dateCreation || b.createdAt || b.startAt || '') || 0;
               const aTime = Date.parse(a.dateCreation || a.createdAt || a.startAt || '') || 0;
               return bTime - aTime;
@@ -953,7 +956,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       false
     );
     return () => unsubscribeAds();
-  }, [adsLimit]);
+  }, [adsLimit, firestoreReachable]);
 
   useEffect(() => {
     if (!firestoreReachable) return;

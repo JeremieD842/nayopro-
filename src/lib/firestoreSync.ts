@@ -2,6 +2,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocFromServer,
@@ -939,7 +940,7 @@ export async function publishBillboardAdOnline(
   const rawIncomingStatus = String(ad.status || '').trim();
   const upperIncomingStatus = rawIncomingStatus.toUpperCase();
   const isActivePublish = !upperIncomingStatus || upperIncomingStatus === 'ACTIVE';
-  const effectiveStatus = isActivePublish ? 'active' : rawIncomingStatus;
+  const effectiveStatus = isActivePublish ? 'ACTIVE' : rawIncomingStatus;
   const canonicalStatut = isActivePublish ? 'ACTIVE' : 'inactif';
   const canonicalWhatsapp = (ad.numeroWhatsapp ?? ad.whatsappLink ?? '').trim().slice(0, 80);
   const canonicalTitle = (ad.title || ad.nomSociete || 'Campagne NAYOPRO').slice(0, 160);
@@ -949,7 +950,16 @@ export async function publishBillboardAdOnline(
   const canonicalDate = (ad.dateCreation || ad.createdAt || publishedAtIso).slice(0, 60);
   const ownerUid = firebaseAuth.currentUser?.uid || '';
 
-  // 1 SEUL document écrit dans publicites avec tous les champs requis
+  const secretTargetingPayload = stripUndefined({
+    zone_secrete: ad.zone_secrete || undefined,
+    continent_secret: ad.continent_secret ? ad.continent_secret.slice(0, 60) : undefined,
+    province_secrete: ad.province_secrete ? ad.province_secrete.slice(0, 100) : undefined,
+    pays_secret: ad.pays_secret ? ad.pays_secret.slice(0, 100) : undefined,
+    ville_secrete: ad.ville_secrete ? ad.ville_secrete.slice(0, 100) : undefined,
+    allProvinces: typeof ad.allProvinces === 'boolean' ? ad.allProvinces : undefined,
+  });
+
+  // 1 SEUL document public dans publicites (SANS les 6 champs secrets de ciblage)
   const panneauPayload: Record<string, unknown> = {
     id: safeAdId,
     ownerUid,
@@ -999,12 +1009,6 @@ export async function publishBillboardAdOnline(
     targetScope: ad.targetScope || 'RDC',
     targetProvince: ad.targetProvince ? ad.targetProvince.slice(0, 80) : undefined,
     targetCommune: ad.targetCommune ? ad.targetCommune.slice(0, 80) : undefined,
-    zone_secrete: ad.zone_secrete || undefined,
-    continent_secret: ad.continent_secret ? ad.continent_secret.slice(0, 60) : undefined,
-    province_secrete: ad.province_secrete ? ad.province_secrete.slice(0, 100) : undefined,
-    pays_secret: ad.pays_secret ? ad.pays_secret.slice(0, 100) : undefined,
-    ville_secrete: ad.ville_secrete ? ad.ville_secrete.slice(0, 100) : undefined,
-    allProvinces: typeof ad.allProvinces === 'boolean' ? ad.allProvinces : undefined,
     pinnedTop: Boolean(ad.pinnedTop),
     visualKey: (ad.visualKey || 'batiment').slice(0, 60),
     durationDays: typeof ad.durationDays === 'number' ? ad.durationDays : 30,
@@ -1043,7 +1047,18 @@ export async function publishBillboardAdOnline(
   } else if (activeAdminUid && !panneauPayload.ownerUid) {
     panneauPayload.ownerUid = activeAdminUid;
   }
+  // Enregistrer les 6 champs secrets strictement côté Admin dans campagnes_publicitaires
+  if (Object.keys(secretTargetingPayload).length > 0 && isFirebaseAdminSignedIn()) {
+    await setDoc(
+      doc(firestoreDb, 'campagnes_publicitaires', safeAdId),
+      { id: safeAdId, ...secretTargetingPayload, updatedAt: serverTimestamp() },
+      { merge: true }
+    ).catch(() => {});
+  }
   await upsertDocWithServerTimestamps(COLLECTIONS.panneau, safeAdId, panneauPayload);
+  if (!isNewDoc && existingSnap?.exists() && hasAnySecretAdField((existingSnap.data() || {}) as Record<string, unknown>)) {
+    await updateDoc(panneauRef, buildDeleteSecretAdFieldsPatch()).catch(() => {});
+  }
   console.info('[NAYOpro Admin Publish]', {
     collection: COLLECTIONS.panneau,
     adId: safeAdId,
@@ -1103,7 +1118,14 @@ export async function fetchBillboardAdByIdOnline(adId: string): Promise<Billboar
     try {
       const snap = await getDoc(refDoc);
       if (snap.exists()) {
-        return await hydrateBillboardAdFromDoc((snap.data() || {}) as Record<string, unknown>, snap.id);
+        let mergedRaw = (snap.data() || {}) as Record<string, unknown>;
+        if (colName === COLLECTIONS.publicites && isFirebaseAdminSignedIn()) {
+          const targetingSnap = await getDoc(doc(firestoreDb, 'campagnes_publicitaires', exactId)).catch(() => null);
+          if (targetingSnap && targetingSnap.exists()) {
+            mergedRaw = { ...mergedRaw, ...extractSecretAdFields((targetingSnap.data() || {}) as Record<string, unknown>) };
+          }
+        }
+        return await hydrateBillboardAdFromDoc(mergedRaw, snap.id);
       }
     } catch {
       // try next collection
@@ -1308,12 +1330,6 @@ export async function updateBillboardAdOnline(
     targetScope: patch.targetScope || (raw.targetScope as BillboardAd['targetScope']) || 'RDC',
     targetProvince: patch.targetProvince || (raw.targetProvince ? String(raw.targetProvince) : undefined),
     targetCommune: patch.targetCommune || (raw.targetCommune ? String(raw.targetCommune) : undefined),
-    zone_secrete: patch.zone_secrete || (raw.zone_secrete as BillboardAd['zone_secrete']) || undefined,
-    continent_secret: patch.continent_secret !== undefined ? patch.continent_secret : (raw.continent_secret ? String(raw.continent_secret) : undefined),
-    province_secrete: patch.province_secrete !== undefined ? patch.province_secrete : (raw.province_secrete ? String(raw.province_secrete) : undefined),
-    pays_secret: patch.pays_secret !== undefined ? patch.pays_secret : (raw.pays_secret ? String(raw.pays_secret) : undefined),
-    ville_secrete: patch.ville_secrete !== undefined ? patch.ville_secrete : (raw.ville_secrete ? String(raw.ville_secrete) : undefined),
-    allProvinces: typeof patch.allProvinces === 'boolean' ? patch.allProvinces : (typeof raw.allProvinces === 'boolean' ? raw.allProvinces : undefined),
     durationDays: patch.durationDays || (typeof raw.durationDays === 'number' ? raw.durationDays : 30),
     pinnedTop: typeof patch.pinnedTop === 'boolean' ? patch.pinnedTop : Boolean(raw.pinnedTop),
     imageUrl: toBoundedUrlField(finalImageUrl, DEFAULT_NAYO_AD_IMAGE),
@@ -1344,9 +1360,28 @@ export async function updateBillboardAdOnline(
     }
   }
 
+  const secretTargetingUpdate = stripUndefined({
+    zone_secrete: patch.zone_secrete || (raw.zone_secrete as BillboardAd['zone_secrete']) || undefined,
+    continent_secret: patch.continent_secret !== undefined ? patch.continent_secret : (raw.continent_secret ? String(raw.continent_secret) : undefined),
+    province_secrete: patch.province_secrete !== undefined ? patch.province_secrete : (raw.province_secrete ? String(raw.province_secrete) : undefined),
+    pays_secret: patch.pays_secret !== undefined ? patch.pays_secret : (raw.pays_secret ? String(raw.pays_secret) : undefined),
+    ville_secrete: patch.ville_secrete !== undefined ? patch.ville_secrete : (raw.ville_secrete ? String(raw.ville_secrete) : undefined),
+    allProvinces: typeof patch.allProvinces === 'boolean' ? patch.allProvinces : (typeof raw.allProvinces === 'boolean' ? raw.allProvinces : undefined),
+  });
+
   try {
+    if (Object.keys(secretTargetingUpdate).length > 0 && isFirebaseAdminSignedIn()) {
+      await setDoc(
+        campagneLegacyRef,
+        { id: exactId, ...secretTargetingUpdate, updatedAt: serverTimestamp() },
+        { merge: true }
+      ).catch(() => {});
+    }
     if (pubSnap && pubSnap.exists()) {
-      await updateDoc(pubRef, updateFields);
+      const cleanupSecrets = hasAnySecretAdField((pubSnap.data() || {}) as Record<string, unknown>)
+        ? buildDeleteSecretAdFieldsPatch()
+        : {};
+      await updateDoc(pubRef, { ...updateFields, ...cleanupSecrets });
     } else {
       await setDoc(pubRef, {
         ...raw,
@@ -1358,7 +1393,7 @@ export async function updateBillboardAdOnline(
       await updateDoc(panneauLegacyRef, updateFields).catch(() => {});
     }
     if (campagneLegacySnap && campagneLegacySnap.exists()) {
-      await updateDoc(campagneLegacyRef, updateFields).catch(() => {});
+      await updateDoc(campagneLegacyRef, { ...updateFields, ...secretTargetingUpdate }).catch(() => {});
     }
   } catch (err) {
     if (!getAuthToken()) {
@@ -1969,6 +2004,12 @@ async function hydrateBillboardAdFromDoc(raw: Record<string, unknown>, id: strin
     targetScope: (raw.targetScope as BillboardAd['targetScope']) || 'RDC',
     targetProvince: raw.targetProvince ? String(raw.targetProvince) : undefined,
     targetCommune: raw.targetCommune ? String(raw.targetCommune) : undefined,
+    ...(raw.zone_secrete ? { zone_secrete: raw.zone_secrete as BillboardAd['zone_secrete'] } : {}),
+    ...(raw.continent_secret ? { continent_secret: String(raw.continent_secret) } : {}),
+    ...(raw.province_secrete ? { province_secrete: String(raw.province_secrete) } : {}),
+    ...(raw.pays_secret ? { pays_secret: String(raw.pays_secret) } : {}),
+    ...(raw.ville_secrete ? { ville_secrete: String(raw.ville_secrete) } : {}),
+    ...(typeof raw.allProvinces === 'boolean' ? { allProvinces: raw.allProvinces } : {}),
     pinnedTop: Boolean(raw.pinnedTop),
     visualKey: String(raw.visualKey || 'batiment'),
     durationDays: (raw.durationDays as BillboardAd['durationDays']) || 30,
@@ -2009,28 +2050,154 @@ function mergeDualAdLists(panneauAds: BillboardAd[] = [], campagnesAds: Billboar
   });
 }
 
+const SECRET_AD_FIELD_KEYS = [
+  'zone_secrete',
+  'continent_secret',
+  'pays_secret',
+  'province_secrete',
+  'ville_secrete',
+  'allProvinces',
+] as const;
+
+function extractSecretAdFields(data: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of SECRET_AD_FIELD_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(data, key) && data[key] !== undefined) {
+      out[key] = data[key];
+    }
+  }
+  return out;
+}
+
+function hasAnySecretAdField(data: Record<string, unknown>): boolean {
+  return SECRET_AD_FIELD_KEYS.some((key) => Object.prototype.hasOwnProperty.call(data, key));
+}
+
+function buildDeleteSecretAdFieldsPatch(): Record<string, ReturnType<typeof deleteField>> {
+  const patch: Record<string, ReturnType<typeof deleteField>> = {};
+  for (const key of SECRET_AD_FIELD_KEYS) {
+    patch[key] = deleteField();
+  }
+  return patch;
+}
+
+function isBillboardAdActivePublicly(raw: Record<string, unknown>): boolean {
+  const st = String(raw.status || '').trim().toUpperCase();
+  const rawStatut = String(raw.statut || '').trim().toUpperCase();
+  if (
+    rawStatut === 'INACTIF' ||
+    st === 'EN ATTENTE' ||
+    st === 'EXPIRÉE' ||
+    st === 'TERMINÉE' ||
+    st === 'REFUSÉE' ||
+    st === 'REJETÉE' ||
+    st === 'ARCHIVÉE' ||
+    st === 'INACTIVE' ||
+    st === 'EN PAUSE' ||
+    st === 'SUSPENDUE' ||
+    st === 'BLOQUÉE' ||
+    st === 'BLOQUEE' ||
+    st === 'BLOCKED'
+  ) {
+    return false;
+  }
+  return st === 'ACTIVE' || rawStatut === 'ACTIVE' || rawStatut === 'ACTIF';
+}
+
+function sortBillboardAdsForDisplay(list: BillboardAd[]): BillboardAd[] {
+  return [...list].sort((a, b) => {
+    const pinDiff = Number(Boolean(b.pinnedTop)) - Number(Boolean(a.pinnedTop));
+    if (pinDiff !== 0) return pinDiff;
+    const bTime = Date.parse(b.dateCreation || b.createdAt || b.startAt || '') || 0;
+    const aTime = Date.parse(a.dateCreation || a.createdAt || a.startAt || '') || 0;
+    return bTime - aTime;
+  });
+}
+
+let secretAdMigrationDoneForUid = '';
+
+/**
+ * Migration silencieuse Admin (zéro suppression, zéro doublon) :
+ * Déplace les 6 champs secrets de ciblage depuis `publicites/{id}` vers
+ * `campagnes_publicitaires/{id}` (strictement Admin) afin que les pubs actives
+ * redeviennent immédiatement lisibles sur Accueil Panneau Publicitaire et TV.
+ */
+export async function migratePublicitesSecretFieldsToAdminOnly(): Promise<{ migrated: number }> {
+  const uid = firebaseAuth.currentUser?.uid || '';
+  if (!uid || !isFirebaseAdminSignedIn()) return { migrated: 0 };
+  if (secretAdMigrationDoneForUid === uid) return { migrated: 0 };
+
+  let migrated = 0;
+  try {
+    const snap = await getDocs(collection(firestoreDb, COLLECTIONS.publicites));
+    for (const d of snap.docs) {
+      const raw = (d.data() || {}) as Record<string, unknown>;
+      if (!hasAnySecretAdField(raw)) continue;
+      const secretData = extractSecretAdFields(raw);
+      if (Object.keys(secretData).length > 0) {
+        await setDoc(
+          doc(firestoreDb, 'campagnes_publicitaires', d.id),
+          { id: d.id, ...secretData, updatedAt: serverTimestamp() },
+          { merge: true }
+        );
+      }
+      await updateDoc(doc(firestoreDb, COLLECTIONS.publicites, d.id), buildDeleteSecretAdFieldsPatch());
+      migrated += 1;
+    }
+    secretAdMigrationDoneForUid = uid;
+  } catch (err) {
+    console.warn('migratePublicitesSecretFieldsToAdminOnly notice:', err);
+  }
+  return { migrated };
+}
+
 export async function fetchOnlineBillboardAds(adminMode = false): Promise<BillboardAd[]> {
   try {
     const canReadAll = adminMode && isFirebaseAdminSignedIn();
-    if (!canReadAll) {
-      // Les champs secrets de ciblage étant strictement réservés à l'Admin dans Firestore,
-      // les visiteurs publics reçoivent leurs pubs filtrées sans champs secrets via /api/public/bootstrap.
+    const deletedSet = getLocallyDeletedAdIds();
+
+    if (canReadAll) {
+      const [snap, targetingSnap] = await Promise.all([
+        getDocs(query(collection(firestoreDb, COLLECTIONS.publicites))),
+        getDocs(collection(firestoreDb, 'campagnes_publicitaires')).catch(() => null),
+      ]);
+      const targetingById = new Map<string, Record<string, unknown>>();
+      targetingSnap?.docs?.forEach((td) => {
+        targetingById.set(td.id, extractSecretAdFields((td.data() || {}) as Record<string, unknown>));
+      });
+      const adList = await Promise.all(
+        (snap?.docs || []).map((d) => {
+          const raw = (d.data() || {}) as Record<string, unknown>;
+          const merged = targetingById.has(d.id) ? { ...raw, ...targetingById.get(d.id) } : raw;
+          return hydrateBillboardAdFromDoc(merged, d.id);
+        })
+      );
+      return sortBillboardAdsForDisplay(adList.filter((ad) => ad && ad.id && !deletedSet.has(ad.id)));
+    }
+
+    // Lecture publique sécurisée : 2 requêtes conformes à firestore.rules (status ou statut actif, zéro champ secret)
+    const [snapStatus, snapStatut] = await Promise.all([
+      getDocs(query(collection(firestoreDb, COLLECTIONS.publicites), where('status', 'in', ['ACTIVE', 'active']))).catch(() => null),
+      getDocs(query(collection(firestoreDb, COLLECTIONS.publicites), where('statut', 'in', ['ACTIVE', 'active', 'actif']))).catch(() => null),
+    ]);
+    const rawById = new Map<string, Record<string, unknown>>();
+    for (const snap of [snapStatus, snapStatut]) {
+      snap?.docs?.forEach((d) => {
+        const raw = (d.data() || {}) as Record<string, unknown>;
+        if (!hasAnySecretAdField(raw) && isBillboardAdActivePublicly(raw)) {
+          rawById.set(d.id, raw);
+        }
+      });
+    }
+    const adList = await Promise.all(
+      Array.from(rawById.entries()).map(([id, raw]) => hydrateBillboardAdFromDoc(raw, id))
+    );
+    return sortBillboardAdsForDisplay(adList.filter((ad) => ad && ad.id && !deletedSet.has(ad.id)));
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'permission-denied' && !adminMode) {
       return [];
     }
-    const adsQuery = query(collection(firestoreDb, COLLECTIONS.publicites));
-    const snap = await getDocs(adsQuery);
-    const adList = await Promise.all(
-      (snap?.docs || []).map((d) => hydrateBillboardAdFromDoc((d.data() || {}) as Record<string, unknown>, d.id))
-    );
-    const deletedSet = getLocallyDeletedAdIds();
-    return adList
-      .filter((ad) => ad && ad.id && !deletedSet.has(ad.id))
-      .sort((a, b) => {
-        const bTime = Date.parse(b.dateCreation || b.createdAt || b.startAt || '') || 0;
-        const aTime = Date.parse(a.dateCreation || a.createdAt || a.startAt || '') || 0;
-        return bTime - aTime;
-      });
-  } catch (err) {
     handleFirestoreError(err, OperationType.LIST, COLLECTIONS.publicites);
     return [];
   }
@@ -2046,54 +2213,115 @@ export function subscribeOnlineBillboardAds(
   const safeLimit = Math.max(20, Math.min(500, limitCount || 20));
   let pubSeq = 0;
   const canReadAll = adminMode && isFirebaseAdminSignedIn();
-  if (!canReadAll) {
-    // Les visiteurs publics reçoivent les pubs filtrées sans champs secrets via /api/public/bootstrap.
-    return () => {};
-  }
 
-  const unsubPubs = subscribeFirestoreCollectionShared(
-    COLLECTIONS.publicites,
-    { limitCount: safeLimit },
-    (payload) => {
-      const seq = ++pubSeq;
-      void Promise.all(
-        payload.docs.map((d) => hydrateBillboardAdFromDoc(d, d.id))
-      )
-        .then((ads) => {
-          if (disposed || seq !== pubSeq) return;
-          const deletedSet = getLocallyDeletedAdIds();
-          const filtered = (Array.isArray(ads) ? ads : [])
-            .filter((ad) => ad && ad.id && !deletedSet.has(ad.id))
-            .sort((a, b) => {
-              const bTime = Date.parse(b.dateCreation || b.createdAt || b.startAt || '') || 0;
-              const aTime = Date.parse(a.dateCreation || a.createdAt || a.startAt || '') || 0;
-              return bTime - aTime;
-            });
-          onUpdate(filtered);
-        })
-        .catch((err) => {
-          if (!disposed && onError) onError(err instanceof Error ? err : new Error(String(err)));
-        });
-    },
-    (err) => {
-      if (disposed) return;
-      const code = (err as { code?: string })?.code || '';
+  const handleListenerError = (err: unknown) => {
+    if (disposed) return;
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'unavailable' || (!canReadAll && code === 'permission-denied')) {
       if (code === 'unavailable') {
         console.warn('Firestore publicites listener temporarily offline:', err);
-        if (onError) onError(err instanceof Error ? err : new Error(String(err)));
-        return;
       }
-      try {
-        handleFirestoreError(err, OperationType.LIST, COLLECTIONS.publicites);
-      } catch (wrapped) {
-        if (onError) onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      if (onError) onError(err instanceof Error ? err : new Error(String(err)));
+      return;
+    }
+    try {
+      handleFirestoreError(err, OperationType.LIST, COLLECTIONS.publicites);
+    } catch (wrapped) {
+      if (onError) onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+    }
+  };
+
+  if (canReadAll) {
+    const unsubPubs = subscribeFirestoreCollectionShared(
+      COLLECTIONS.publicites,
+      { limitCount: safeLimit },
+      (payload) => {
+        const seq = ++pubSeq;
+        void Promise.all(
+          payload.docs.map((d) => hydrateBillboardAdFromDoc(d, d.id))
+        )
+          .then((ads) => {
+            if (disposed || seq !== pubSeq) return;
+            const deletedSet = getLocallyDeletedAdIds();
+            const filtered = sortBillboardAdsForDisplay(
+              (Array.isArray(ads) ? ads : []).filter((ad) => ad && ad.id && !deletedSet.has(ad.id))
+            );
+            onUpdate(filtered);
+          })
+          .catch((err) => {
+            if (!disposed && onError) onError(err instanceof Error ? err : new Error(String(err)));
+          });
+      },
+      handleListenerError
+    );
+
+    return () => {
+      disposed = true;
+      unsubPubs();
+    };
+  }
+
+  // Visiteurs publics : 2 écouteurs temps réel conformes à firestore.rules, fusionnés sans doublons
+  let docsByStatus: Record<string, unknown>[] = [];
+  let docsByStatut: Record<string, unknown>[] = [];
+  let receivedAny = false;
+
+  const emitMerged = () => {
+    const seq = ++pubSeq;
+    const rawById = new Map<string, Record<string, unknown>>();
+    for (const d of [...docsByStatus, ...docsByStatut]) {
+      const id = String(d?.id || '');
+      if (!id) continue;
+      if (!hasAnySecretAdField(d) && isBillboardAdActivePublicly(d)) {
+        rawById.set(id, d);
       }
     }
+    if (!receivedAny && rawById.size === 0) return;
+    void Promise.all(
+      Array.from(rawById.entries()).map(([id, raw]) => hydrateBillboardAdFromDoc(raw, id))
+    )
+      .then((ads) => {
+        if (disposed || seq !== pubSeq) return;
+        const deletedSet = getLocallyDeletedAdIds();
+        onUpdate(sortBillboardAdsForDisplay(ads.filter((ad) => ad && ad.id && !deletedSet.has(ad.id))));
+      })
+      .catch((err) => {
+        if (!disposed && onError) onError(err instanceof Error ? err : new Error(String(err)));
+      });
+  };
+
+  const unsubStatus = subscribeFirestoreCollectionShared(
+    COLLECTIONS.publicites,
+    {
+      limitCount: safeLimit,
+      whereClauses: [{ field: 'status', op: 'in', value: ['ACTIVE', 'active'] }],
+    },
+    (payload) => {
+      receivedAny = true;
+      docsByStatus = payload.docs;
+      emitMerged();
+    },
+    handleListenerError
+  );
+
+  const unsubStatut = subscribeFirestoreCollectionShared(
+    COLLECTIONS.publicites,
+    {
+      limitCount: safeLimit,
+      whereClauses: [{ field: 'statut', op: 'in', value: ['ACTIVE', 'active', 'actif'] }],
+    },
+    (payload) => {
+      receivedAny = true;
+      docsByStatut = payload.docs;
+      emitMerged();
+    },
+    handleListenerError
   );
 
   return () => {
     disposed = true;
-    unsubPubs();
+    unsubStatus();
+    unsubStatut();
   };
 }
 
