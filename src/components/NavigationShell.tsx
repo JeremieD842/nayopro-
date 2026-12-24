@@ -31,7 +31,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { BRAND_INFO } from '../data/kinshasaData.ts';
-import { getCielOuvertSessionState } from '../lib/adminLiveBridge.ts';
+import { getCielOuvertSessionState, resolveEffectiveSlogan } from '../lib/adminLiveBridge.ts';
 import { api, buildWhatsAppLink } from '../lib/api.ts';
 import { CurrencySelector } from '../lib/currency.tsx';
 import { useLanguage, tx } from '../lib/i18n.tsx';
@@ -139,6 +139,21 @@ export const TopBar: React.FC<TopBarProps> = ({
     };
   }, []);
 
+  const [effectiveSlogan, setEffectiveSlogan] = useState<string>(() => resolveEffectiveSlogan(lang));
+
+  useEffect(() => {
+    setEffectiveSlogan(resolveEffectiveSlogan(lang));
+    const handleSloganUpdated = () => {
+      setEffectiveSlogan(resolveEffectiveSlogan(lang));
+    };
+    window.addEventListener('nayopro_slogan_updated', handleSloganUpdated);
+    window.addEventListener('storage', handleSloganUpdated);
+    return () => {
+      window.removeEventListener('nayopro_slogan_updated', handleSloganUpdated);
+      window.removeEventListener('storage', handleSloganUpdated);
+    };
+  }, [lang]);
+
   const supportPhoneRaw = (siteSettings?.supportWhatsapp || BRAND_INFO.phoneRaw).replace(/[^\d+]/g, '');
 
   const handleInstallClick = async () => {
@@ -185,13 +200,21 @@ export const TopBar: React.FC<TopBarProps> = ({
                   <Building2 className="w-4 h-4" />
                 </div>
               </div>
-              <div className="flex flex-col leading-none">
+              <div className="flex flex-col leading-none min-w-0">
                 <span className="font-display font-black text-base sm:text-lg tracking-tight">
                   <span style={{ color: '#1490A8' }}>nayo</span>.<span style={{ color: '#111111' }}>PRO</span>
                 </span>
-                <span className="text-[8.5px] sm:text-[9px] font-bold text-[#666666] uppercase tracking-wider mt-0.5 truncate max-w-[140px] sm:max-w-none">
-                  {tr.header_tagline}
-                </span>
+                <div
+                  className="w-[140px] sm:w-[195px] overflow-hidden whitespace-nowrap mt-0.5"
+                  title={effectiveSlogan}
+                >
+                  <div className="animate-slogan-marquee inline-flex items-center text-[8.5px] sm:text-[9px] font-bold text-[#666666] uppercase tracking-wider">
+                    <span className="pr-3">{effectiveSlogan}</span>
+                    <span className="pr-3 text-[#1490A8]" aria-hidden="true">•</span>
+                    <span className="pr-3">{effectiveSlogan}</span>
+                    <span className="pr-3 text-[#1490A8]" aria-hidden="true">•</span>
+                  </div>
+                </div>
               </div>
             </button>
           </div>
@@ -352,7 +375,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   nayo.<span className="text-[#FFC107]">PRO</span>
                 </div>
                 <p className="text-[10px] font-bold text-[#00C2A8] tracking-wider uppercase mt-1">
-                  {t.slogan}
+                  {effectiveSlogan}
                 </p>
               </div>
               <button
@@ -968,7 +991,22 @@ export const Footer: React.FC<{
   siteVersion?: string;
   locked?: boolean;
 }> = ({ onNavigate, locked = false }) => {
-  const { t, tr } = useLanguage();
+  const { lang, tr } = useLanguage();
+  const [effectiveSlogan, setEffectiveSlogan] = useState<string>(() => resolveEffectiveSlogan(lang));
+
+  useEffect(() => {
+    setEffectiveSlogan(resolveEffectiveSlogan(lang));
+    const handleSloganUpdated = () => {
+      setEffectiveSlogan(resolveEffectiveSlogan(lang));
+    };
+    window.addEventListener('nayopro_slogan_updated', handleSloganUpdated);
+    window.addEventListener('storage', handleSloganUpdated);
+    return () => {
+      window.removeEventListener('nayopro_slogan_updated', handleSloganUpdated);
+      window.removeEventListener('storage', handleSloganUpdated);
+    };
+  }, [lang]);
+
   return (
     <footer
       style={{ backgroundColor: '#000000' }}
@@ -986,7 +1024,7 @@ export const Footer: React.FC<{
               className="w-10 h-10 object-contain rounded-lg bg-white p-1"
             />
           </div>
-          <p className="text-xs text-[#666666] font-extrabold mt-1 uppercase tracking-wider">{t.slogan}</p>
+          <p className="text-xs text-[#666666] font-extrabold mt-1 uppercase tracking-wider">{effectiveSlogan}</p>
           <p className="text-xs text-slate-400 mt-2">
             © 2026 NAYOPRO - Kinshasa - www.nayopro.pro
           </p>

@@ -63,6 +63,26 @@
   animation-play-state: paused;
 }
 
+@keyframes nayo-slogan-marquee {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-slogan-marquee {
+  display: inline-flex;
+  width: max-content;
+  animation: nayo-slogan-marquee 15s linear infinite;
+}
+
+.animate-slogan-marquee:hover {
+  animation-play-state: paused;
+}
+
+
 @keyframes nayo-shake {
   0%, 100% {
     transform: translateX(0);

@@ -25,6 +25,7 @@ import { api, buildWhatsAppLink } from '../lib/api.ts';
 import { isHttpsStorageUrl } from '../lib/firestoreSync.ts';
 import { formatViewsCountFr } from '../lib/geoZone.ts';
 import { tx } from '../lib/i18n.tsx';
+import { DEFAULT_OFFICIAL_SLOGAN, getCustomSlogan, saveCustomSlogan } from '../lib/adminLiveBridge.ts';
 import {
   AUDIO_ONLY_INPUT_ACCEPT,
   DEFAULT_NAYO_AD_IMAGE,
@@ -260,6 +261,38 @@ export const AdminPubs: React.FC<AdminPubsProps> = ({ core, ads, ops }) => {
 
   if (!data) return null;
 
+  const [pubsSloganInput, setPubsSloganInput] = React.useState<string>(() => getCustomSlogan());
+  const [pubsSloganSavedNotice, setPubsSloganSavedNotice] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    const handleSloganUpdated = () => {
+      setPubsSloganInput(getCustomSlogan());
+    };
+    window.addEventListener('nayopro_slogan_updated', handleSloganUpdated);
+    window.addEventListener('storage', handleSloganUpdated);
+    return () => {
+      window.removeEventListener('nayopro_slogan_updated', handleSloganUpdated);
+      window.removeEventListener('storage', handleSloganUpdated);
+    };
+  }, []);
+
+  const handleSavePubsSlogan = () => {
+    const clean = (pubsSloganInput || '').trim() || DEFAULT_OFFICIAL_SLOGAN;
+    saveCustomSlogan(clean);
+    setPubsSloganInput(clean);
+    setPubsSloganSavedNotice(
+      clean === DEFAULT_OFFICIAL_SLOGAN
+        ? "Slogan officiel par défaut rétabli : L'EXPERTISE SANS FRONTIÈRES"
+        : `Slogan personnalisé enregistré avec succès : "${clean}"`
+    );
+    setActionNotice(
+      clean === DEFAULT_OFFICIAL_SLOGAN
+        ? "Slogan officiel par défaut rétabli : L'EXPERTISE SANS FRONTIÈRES"
+        : `Slogan personnalisé enregistré avec succès : "${clean}"`
+    );
+    setTimeout(() => setPubsSloganSavedNotice(null), 4000);
+  };
+
   return (
     <>
       {/* ================================================================ */}
@@ -267,6 +300,55 @@ export const AdminPubs: React.FC<AdminPubsProps> = ({ core, ads, ops }) => {
       {/* ================================================================ */}
       {menu === 'ads' && (
         <div className="space-y-6">
+          {/* BLOC SLOGAN DÉFILANT TOUT EN HAUT */}
+          <div className="bg-white rounded-2xl border-2 border-[#071A3E] p-5 sm:p-6 space-y-4 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <p className="text-xs font-extrabold text-[#00C2A8] uppercase tracking-wider">
+                  {tx(lang, 'Accueil Public & Image de Marque', 'Biso na biso & Elilingi ya Marque', 'Public Homepage & Branding')}
+                </p>
+                <h3 className="font-display font-extrabold text-xl text-[#071A3E]">
+                  Slogan défilant
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {tx(
+                    lang,
+                    "Slogan affiché en boucle continue sur l'accueil public de NAYOPRO. Modifiez et enregistrez sans toucher au code.",
+                    "Slogan oyo ezali koleka na liboso ya NAYOPRO. Bongola mpe bomba kozanga kosimba code.",
+                    "Tagline displayed continuously on NAYOPRO public homepage. Edit and save without touching code."
+                  )}
+                </p>
+              </div>
+              <span className="px-3 py-1 rounded-xl bg-teal-50 text-teal-800 border border-teal-200 text-xs font-extrabold">
+                {tx(lang, 'Boucle continue V9', 'Koleka kozanga kokata V9', 'Continuous loop V9')}
+              </span>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+              <input
+                type="text"
+                value={pubsSloganInput}
+                onChange={(e) => setPubsSloganInput(e.target.value)}
+                placeholder="L'EXPERTISE SANS FRONTIÈRES"
+                aria-label="Slogan défilant"
+                className="flex-1 rounded-xl border-2 border-slate-300 px-4 py-2.5 text-sm sm:text-base font-bold text-slate-900 focus:outline-none focus:border-[#00C2A8] bg-slate-50 focus:bg-white"
+              />
+              <button
+                type="button"
+                onClick={handleSavePubsSlogan}
+                className="px-6 py-2.5 rounded-xl bg-[#00C2A8] hover:bg-[#00a892] text-[#071A3E] font-black text-sm sm:text-base transition-colors whitespace-nowrap shadow-xs"
+              >
+                Enregistrer le slogan
+              </button>
+            </div>
+
+            {pubsSloganSavedNotice && (
+              <p className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5">
+                ✓ {pubsSloganSavedNotice}
+              </p>
+            )}
+          </div>
+
           <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 shadow-sm">
             <div>
               <h2 className="font-display font-bold text-lg text-[#071A3E] flex items-center gap-2">

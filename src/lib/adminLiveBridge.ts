@@ -1242,3 +1242,61 @@ export function saveNayoTvConfig(cfg: Partial<NayoTvAdminConfig>): NayoTvAdminCo
   return next;
 }
 
+// -------------------------------------------------------------
+// 12. SLOGAN DÉFILANT ACCUEIL PUBLIC (ADMIN PRIX + TAUX)
+// -------------------------------------------------------------
+export const DEFAULT_OFFICIAL_SLOGAN = "L'EXPERTISE SANS FRONTIÈRES";
+
+export function getCustomSlogan(): string {
+  try {
+    const raw = localStorage.getItem('nayopro_custom_slogan');
+    if (raw && raw.trim().length > 0) {
+      return raw.trim();
+    }
+  } catch {
+    // fallback
+  }
+  return DEFAULT_OFFICIAL_SLOGAN;
+}
+
+export function saveCustomSlogan(slogan: string): string {
+  const clean = (slogan || '').trim() || DEFAULT_OFFICIAL_SLOGAN;
+  try {
+    localStorage.setItem('nayopro_custom_slogan', clean);
+  } catch {
+    // ignore
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('nayopro_slogan_updated', { detail: clean }));
+  }
+  return clean;
+}
+
+export function resolveEffectiveSlogan(lang: string = 'fr'): string {
+  const current = getCustomSlogan();
+  // Si le slogan est celui par défaut (ou vide), conserver les traductions officielles
+  if (
+    !current ||
+    current.trim().toUpperCase() === DEFAULT_OFFICIAL_SLOGAN.toUpperCase()
+  ) {
+    switch (lang) {
+      case 'ln':
+        return 'BOYEBI KOZANGA NDELO';
+      case 'en':
+        return 'EXPERTISE WITHOUT BORDERS';
+      case 'sw':
+        return 'UTAALAMU BILA MIPAKA';
+      case 'pt':
+        return 'EXPERIÊNCIA SEM FRONTEIRAS';
+      case 'es':
+        return 'EXPERIENCIA SIN FRONTERAS';
+      case 'fr':
+      default:
+        return DEFAULT_OFFICIAL_SLOGAN;
+    }
+  }
+  // Slogan personnalisé défini par l'Admin : affiché mot pour mot tel qu'écrit
+  return current;
+}
+
+

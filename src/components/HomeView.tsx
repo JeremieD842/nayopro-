@@ -25,6 +25,7 @@ import {
   isExpertVerifiedStrict,
 } from '../data/kinshasaData.ts';
 import { api, buildWhatsAppLink, getContactGoUrl } from '../lib/api.ts';
+import { resolveEffectiveSlogan } from '../lib/adminLiveBridge.ts';
 import { hasCardPhone } from '../lib/cardFormat.ts';
 import { DEFAULT_MAX_PRICE_FILTER, MultiPrice, formatSpaced, useCurrency } from '../lib/currency.tsx';
 import { LANGUAGE_LABELS, tx, useLanguage } from '../lib/i18n.tsx';
@@ -140,6 +141,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [cielOuvertHoursLabel, setCielOuvertHoursLabel] = useState<string>('08:00 - 22:00 (Kinshasa)');
   const [cielOuvertBannerText, setCielOuvertBannerText] = useState<string>('MARCHÉ CIEL OUVERT - EN DIRECT');
   const [cielOuvertCommission, setCielOuvertCommission] = useState<number>(0);
+  const [effectiveSlogan, setEffectiveSlogan] = useState<string>(() => resolveEffectiveSlogan(lang));
+
+  useEffect(() => {
+    setEffectiveSlogan(resolveEffectiveSlogan(lang));
+    const handleSloganUpdated = () => {
+      setEffectiveSlogan(resolveEffectiveSlogan(lang));
+    };
+    window.addEventListener('nayopro_slogan_updated', handleSloganUpdated);
+    window.addEventListener('storage', handleSloganUpdated);
+    return () => {
+      window.removeEventListener('nayopro_slogan_updated', handleSloganUpdated);
+      window.removeEventListener('storage', handleSloganUpdated);
+    };
+  }, [lang]);
 
   useEffect(() => {
     const refreshFromApi = () => {
@@ -451,7 +466,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <div className="w-full h-full flex flex-col items-center justify-center p-4 text-center text-white bg-[#071A3E]">
                 <Search className="w-8 h-8 text-[#00C2A8] mb-2" />
                 <p className="font-display font-black text-sm">NAYOPRO Kinshasa</p>
-                <p className="text-xs text-slate-300 mt-1">{t.slogan}</p>
+                <p className="text-xs text-slate-300 mt-1">{effectiveSlogan}</p>
               </div>
             )}
           </div>

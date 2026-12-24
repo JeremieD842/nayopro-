@@ -138,6 +138,9 @@ import {
   cancelCielOuvertVendor,
   getGlobalAdminControls,
   saveGlobalAdminControls,
+  DEFAULT_OFFICIAL_SLOGAN,
+  getCustomSlogan,
+  saveCustomSlogan,
   getAdminRegisteredAccounts,
   upsertAdminRegisteredAccount,
   deleteAdminRegisteredAccount,
@@ -449,6 +452,37 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
   const [adminAccounts, setAdminAccounts] = useState<AdminRegisteredAccount[]>(() => getAdminRegisteredAccounts());
   const [adminOrders, setAdminOrders] = useState<AdminOrderRecord[]>(() => getAdminOrders());
   const [tvConfig, setTvConfig] = useState<NayoTvAdminConfig>(() => getNayoTvConfig());
+  const [founderSloganInput, setFounderSloganInput] = useState<string>(() => getCustomSlogan());
+  const [founderSloganSavedNotice, setFounderSloganSavedNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handleSloganUpdated = () => {
+      setFounderSloganInput(getCustomSlogan());
+    };
+    window.addEventListener('nayopro_slogan_updated', handleSloganUpdated);
+    window.addEventListener('storage', handleSloganUpdated);
+    return () => {
+      window.removeEventListener('nayopro_slogan_updated', handleSloganUpdated);
+      window.removeEventListener('storage', handleSloganUpdated);
+    };
+  }, []);
+
+  const handleSaveFounderSlogan = () => {
+    const clean = (founderSloganInput || '').trim() || DEFAULT_OFFICIAL_SLOGAN;
+    saveCustomSlogan(clean);
+    setFounderSloganInput(clean);
+    setFounderSloganSavedNotice(
+      clean === DEFAULT_OFFICIAL_SLOGAN
+        ? "Slogan officiel par défaut rétabli : L'EXPERTISE SANS FRONTIÈRES"
+        : `Slogan personnalisé enregistré avec succès : "${clean}"`
+    );
+    setFeedbackMsg({
+      text: clean === DEFAULT_OFFICIAL_SLOGAN
+        ? "Slogan officiel par défaut rétabli : L'EXPERTISE SANS FRONTIÈRES"
+        : `Slogan personnalisé enregistré avec succès : "${clean}"`,
+    });
+    setTimeout(() => setFounderSloganSavedNotice(null), 4000);
+  };
 
   // Modals: Preview, Reject, Resolve Claim, View Details, Universal Full Editor, INSCRIRE 5-Role
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
@@ -3035,6 +3069,51 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
         {activeTab === 'super-controls' && (
           <form onSubmit={handleSaveControlsSubmit} className="space-y-6">
             {renderPointLoupeBar('super-controls', 12)}
+
+            {/* BLOC SLOGAN DÉFILANT TOUT EN HAUT DE PRIX + TAUX */}
+            <div className="bg-white rounded-2xl border-2 border-[#071A3E] p-5 sm:p-6 space-y-4 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                <div>
+                  <p className="text-xs font-extrabold text-[#00C2A8] uppercase tracking-wider">
+                    Accueil Public &amp; Image de Marque
+                  </p>
+                  <h3 className="font-display font-extrabold text-xl text-[#071A3E]">
+                    Slogan défilant
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Slogan affiché en boucle continue sur l&apos;accueil public de NAYOPRO. Modifiez et enregistrez sans toucher au code.
+                  </p>
+                </div>
+                <span className="px-3 py-1 rounded-xl bg-teal-50 text-teal-800 border border-teal-200 text-xs font-extrabold">
+                  Boucle continue V9
+                </span>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+                <input
+                  type="text"
+                  value={founderSloganInput}
+                  onChange={(e) => setFounderSloganInput(e.target.value)}
+                  placeholder="L'EXPERTISE SANS FRONTIÈRES"
+                  aria-label="Slogan défilant"
+                  className="flex-1 rounded-xl border-2 border-slate-300 px-4 py-2.5 text-sm sm:text-base font-bold text-slate-900 focus:outline-none focus:border-[#00C2A8] bg-slate-50 focus:bg-white"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveFounderSlogan}
+                  className="px-6 py-2.5 rounded-xl bg-[#00C2A8] hover:bg-[#00a892] text-[#071A3E] font-black text-sm sm:text-base transition-colors whitespace-nowrap shadow-xs"
+                >
+                  Enregistrer le slogan
+                </button>
+              </div>
+
+              {founderSloganSavedNotice && (
+                <p className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5">
+                  ✓ {founderSloganSavedNotice}
+                </p>
+              )}
+            </div>
+
             <div className="p-4 rounded-2xl bg-[#071A3E] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="font-display font-black text-base text-[#FFC107] flex items-center gap-2">
