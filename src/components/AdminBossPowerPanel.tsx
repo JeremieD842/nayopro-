@@ -187,6 +187,157 @@ function formatDocDate(val: unknown): string {
   return '';
 }
 
+function normalizeEmailKey(val: unknown): string {
+  const s = typeof val === 'string' ? val.trim().toLowerCase() : '';
+  return s.includes('@') ? s : '';
+}
+
+function normalizePhoneKey(val: unknown): string {
+  const digits = typeof val === 'string' || typeof val === 'number'
+    ? String(val).replace(/\D/g, '')
+    : '';
+  if (digits.length >= 9) return digits.slice(-9);
+  if (digits.length >= 7) return digits;
+  return '';
+}
+
+function extractUidKey(docId: string, data: Record<string, unknown>): string {
+  const candidate = data.uid || data.userId || data.ownerUid || docId;
+  return typeof candidate === 'string' ? candidate.trim() : String(docId || '').trim();
+}
+
+function isAdminRole(data: Record<string, unknown>): boolean {
+  return String(data.role || '').trim().toUpperCase() === 'ADMIN';
+}
+
+function mergeNonEmptyFields(
+  base: Record<string, unknown>,
+  incoming: Record<string, unknown>
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...base };
+  for (const [k, v] of Object.entries(incoming)) {
+    if (v === undefined || v === null || v === '') continue;
+    if (merged[k] === undefined || merged[k] === null || merged[k] === '') {
+      merged[k] = v;
+    }
+  }
+  return merged;
+}
+
+function dedupeCommunityUsers(
+  serverUsers: Array<{
+    id: string;
+    name?: string;
+    email?: string;
+    phone?: string;
+    role?: string;
+    suspended?: boolean;
+    suspendu?: boolean;
+    jobStatus?: string;
+    matricule?: string;
+    commune?: string;
+    province?: string;
+  }>,
+  firestoreDocs: DocItem[]
+): DocItem[] {
+  const result: DocItem[] = [];
+  const byUid = new Map<string, number>();
+  const byEmail = new Map<string, number>();
+  const byPhone = new Map<string, number>();
+
+  // Exclure les comptes ADMIN (comme dans l'onglet Membres: nonAdminUsers)
+  const adminUids = new Set<string>();
+  const adminEmails = new Set<string>();
+  const adminPhones = new Set<string>();
+
+  const registerKeys = (idx: number, docId: string, data: Record<string, unknown>) => {
+    const cleanId = docId.trim();
+    const uid = extractUidKey(docId, data);
+    const email = normalizeEmailKey(data.email || data.mail);
+    const phone = normalizePhoneKey(data.telephone || data.phone || data.tel);
+    if (cleanId) byUid.set(cleanId, idx);
+    if (uid) byUid.set(uid, idx);
+    if (email) byEmail.set(email, idx);
+    if (phone) byPhone.set(phone, idx);
+  };
+
+  const findMatchIndex = (docId: string, data: Record<string, unknown>): number | undefined => {
+    const cleanId = docId.trim();
+    const uid = extractUidKey(docId, data);
+    const email = normalizeEmailKey(data.email || data.mail);
+    const phone = normalizePhoneKey(data.telephone || data.phone || data.tel);
+
+    if (cleanId && byUid.has(cleanId)) return byUid.get(cleanId);
+    if (uid && byUid.has(uid)) return byUid.get(uid);
+    if (email && byEmail.has(email)) return byEmail.get(email);
+    if (phone && byPhone.has(phone)) return byPhone.get(phone);
+    return undefined;
+  };
+
+  const upsert = (docId: string, data: Record<string, unknown>) => {
+    const cleanId = docId.trim();
+    const uid = extractUidKey(docId, data);
+    const email = normalizeEmailKey(data.email || data.mail);
+    const phone = normalizePhoneKey(data.telephone || data.phone || data.tel);
+
+    if (
+      isAdminRole(data) ||
+      (cleanId && adminUids.has(cleanId)) ||
+      (uid && adminUids.has(uid)) ||
+      (email && adminEmails.has(email)) ||
+      (phone && adminPhones.has(phone))
+    ) {
+      if (cleanId) adminUids.add(cleanId);
+      if (uid) adminUids.add(uid);
+      if (email) adminEmails.add(email);
+      if (phone) adminPhones.add(phone);
+      return;
+    }
+
+    const matchIdx = findMatchIndex(docId, data);
+    if (matchIdx !== undefined) {
+      result[matchIdx] = {
+        id: result[matchIdx].id,
+        data: mergeNonEmptyFields(result[matchIdx].data, data),
+      };
+      registerKeys(matchIdx, docId, data);
+      return;
+    }
+
+    const nextIdx = result.length;
+    result.push({ id: docId, data });
+    registerKeys(nextIdx, docId, data);
+  };
+
+  // 1. Source canonique serveur (identique à Membres)
+  for (const srvUser of serverUsers) {
+    const isSuspended = Boolean(srvUser.suspended || srvUser.suspendu);
+    const srvData: Record<string, unknown> = {
+      nom: srvUser.name || 'Membre NAYOpro',
+      email: srvUser.email || '',
+      telephone: srvUser.phone || '',
+      role: srvUser.role || 'client',
+      statut: isSuspended
+        ? 'bloque'
+        : srvUser.jobStatus === 'EN ATTENTE'
+          ? 'en_attente'
+          : 'actif',
+      suspended: isSuspended,
+      matricule: srvUser.matricule || '',
+      commune: srvUser.commune || '',
+      province: srvUser.province || 'Kinshasa',
+    };
+    upsert(srvUser.id, srvData);
+  }
+
+  // 2. Collections Firestore (utilisateurs, users, auteurs) : fusionner sans doublons
+  for (const u of firestoreDocs) {
+    upsert(u.id, u.data);
+  }
+
+  return result;
+}
+
 export const AdminBossPowerPanel: React.FC = () => {
   const [activeTab, setActiveTab] = useState<AdminTabSelection>('communaute_hub');
   const [communityFilter, setCommunityFilter] = useState<CommunitySubFilter>('all');
@@ -239,43 +390,12 @@ export const AdminBossPowerPanel: React.FC = () => {
           api.adminGetChatReports().catch(() => null),
         ]);
 
-        // 1. Fusionner les utilisateurs : Base DB (28) + Firestore online (users, utilisateurs, auteurs) = 31 membres
-        const userMap = new Map<string, DocItem>();
-        if (overviewRes?.users && Array.isArray(overviewRes.users)) {
-          for (const srvUser of overviewRes.users) {
-            const isSuspended = Boolean(srvUser.suspended || srvUser.suspendu);
-            userMap.set(srvUser.id, {
-              id: srvUser.id,
-              data: {
-                nom: srvUser.name || 'Membre NAYOpro',
-                email: srvUser.email || '',
-                telephone: srvUser.phone || '',
-                role: srvUser.role || 'client',
-                statut: isSuspended
-                  ? 'bloque'
-                  : srvUser.jobStatus === 'EN ATTENTE'
-                    ? 'en_attente'
-                    : 'actif',
-                suspended: isSuspended,
-                matricule: srvUser.matricule || '',
-                commune: srvUser.commune || '',
-                province: srvUser.province || 'Kinshasa',
-              },
-            });
-          }
-        }
-        for (const u of [...usersRes, ...usersAltRes, ...auteursRes]) {
-          if (userMap.has(u.id)) {
-            const existing = userMap.get(u.id)!;
-            userMap.set(u.id, {
-              id: u.id,
-              data: { ...existing.data, ...u.data },
-            });
-          } else {
-            userMap.set(u.id, u);
-          }
-        }
-        setCommUsers(Array.from(userMap.values()));
+        // 1. Fusionner et dédupliquer les utilisateurs par uid -> email -> téléphone (aligné sur Membres)
+        const dedupedUsers = dedupeCommunityUsers(
+          Array.isArray(overviewRes?.users) ? overviewRes.users : [],
+          [...usersRes, ...usersAltRes, ...auteursRes]
+        );
+        setCommUsers(dedupedUsers);
 
         // 2. Fusionner les publications : Firestore communaute_publications + publications + espacePosts serveur
         const pubMap = new Map<string, DocItem>();
