@@ -294,10 +294,16 @@ export async function adminAjouter(
 
   // Conformité aux règles Firestore existantes pour communaute_publications et auteurs
   if (colName === 'communaute_publications') {
+    const rawStatut = String(payload.statut || payload.status || 'en_attente').trim().toLowerCase();
+    const isApprovedNow = rawStatut === 'approuvee';
     payload.userId = uid;
     payload.date = now;
     payload.likes = 0;
     payload.sponsorise = false;
+    payload.statut = rawStatut;
+    payload.status = rawStatut;
+    payload.isPublished = typeof payload.isPublished === 'boolean' ? payload.isPublished : isApprovedNow;
+    payload.visible = typeof payload.visible === 'boolean' ? payload.visible : isApprovedNow;
   } else if (colName === 'auteurs') {
     payload.role = 'auteur';
     payload.statut = payload.statut || 'actif';

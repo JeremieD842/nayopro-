@@ -180,6 +180,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [globalSearch, setGlobalSearch] = useState('');
 
   const [firebaseAdminConnected, setFirebaseAdminConnected] = useState<boolean>(() => isFirebaseAdminSignedIn());
+  const [overviewLoaded, setOverviewLoaded] = useState(false);
+  const [firestoreUsersLoaded, setFirestoreUsersLoaded] = useState(false);
+  const [authCheckDone, setAuthCheckDone] = useState(false);
   const [adminStatusReport, setAdminStatusReport] = useState<AdminAuthStatusReport | null>(null);
   const [dossierModal, setDossierModal] = useState<AdminMemberDossierResponse | null>(null);
   const [countryStatuses, setCountryStatuses] = useState<Record<string, CountryRestrictionStatus>>({});
@@ -194,8 +197,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const convModalIdRef = useRef<string | null>(null);
   const dossierUserIdRef = useRef<string | null>(null);
+  const lastFirestoreUsersRef = useRef<UserAccount[]>([]);
   const loadOverviewRef = useRef<(silent?: boolean) => void>(() => {});
   const loadFirestoreAdminDataRef = useRef<(forceAuth?: boolean) => Promise<void>>(async () => {});
+  const membersListReady = overviewLoaded && (!firebaseAdminConnected ? authCheckDone : firestoreUsersLoaded);
 
   const notifySuccess = (msg: string) => {
     setActionError(null);
@@ -411,6 +416,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       if (fsRecList.length > 0) {
         boss.setFirestoreReclamations(fsRecList);
       }
+      if (fsUsers.length > 0) {
+        lastFirestoreUsersRef.current = fsUsers;
+      }
       if (fsUsers.length > 0 || fsProviders.length > 0) {
         const syncRes = await api.adminSyncFirestoreMembers(fsUsers, fsProviders).catch(() => null);
         setData((prev) => {
@@ -504,6 +512,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         notifyError(err, 'Erreur chargement des données.');
       }
     } finally {
+      setFirestoreUsersLoaded(true);
       if (forceAuth) ops.setLoadingFirestoreAdmin(false);
     }
   };
@@ -558,14 +567,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 }
               }
             }
+            const nextUsers = res.users.map((u) => {
+              const forcedCode =
+                members.recentlyResetCodesRef.current[u.id] ||
+                (!u.adminVisibleCode ? prevCodeMap.get(u.id) : undefined);
+              return forcedCode ? { ...u, adminVisibleCode: forcedCode } : u;
+            });
+            const cachedFsUsers = lastFirestoreUsersRef.current;
+            if (cachedFsUsers.length > 0) {
+              const seenPhones = new Set(
+                nextUsers.map((u) => (u.phone || '').replace(/\D/g, '')).filter((p) => p.length >= 8)
+              );
+              const seenEmails = new Set(
+                nextUsers.map((u) => (u.email || '').trim().toLowerCase()).filter(Boolean)
+              );
+              const seenIds = new Set(nextUsers.map((u) => u.id));
+              for (const fu of cachedFsUsers) {
+                const fp = (fu.phone || '').replace(/\D/g, '');
+                const fe = (fu.email || '').trim().toLowerCase();
+                if (seenIds.has(fu.id)) continue;
+                if (fp.length >= 8 && seenPhones.has(fp)) continue;
+                if (fe && seenEmails.has(fe)) continue;
+                const recentCode = members.recentlyResetCodesRef.current[fu.id] || prevCodeMap.get(fu.id);
+                nextUsers.unshift(recentCode ? { ...fu, adminVisibleCode: recentCode } : fu);
+                seenIds.add(fu.id);
+                if (fp.length >= 8) seenPhones.add(fp);
+                if (fe) seenEmails.add(fe);
+              }
+            }
             return {
               ...res,
-              users: res.users.map((u) => {
-                const forcedCode =
-                  members.recentlyResetCodesRef.current[u.id] ||
-                  (!u.adminVisibleCode ? prevCodeMap.get(u.id) : undefined);
-                return forcedCode ? { ...u, adminVisibleCode: forcedCode } : u;
-              }),
+              users: nextUsers,
             };
           });
           if (vStats) ops.setVisitorStats(vStats);
@@ -697,6 +729,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         }
       })
       .finally(() => {
+        setOverviewLoaded(true);
         if (!silent) setLoading(false);
       });
   };
@@ -761,8 +794,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
     });
 
+    const readinessFallbackTimer = window.setTimeout(() => {
+      if (!active) return;
+      setAuthCheckDone(true);
+      setFirestoreUsersLoaded(true);
+    }, 4000);
+
     const unsubAuth = subscribeFirebaseAdminAuth((_user, isAdmin) => {
       setFirebaseAdminConnected(isAdmin);
+      setAuthCheckDone(true);
       if (isAdmin) {
         void fetchOnlineBillboardAds(true)
           .then((adsList) => {
@@ -776,12 +816,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           if (ok && active) attachFirestoreListeners();
         });
         void loadFirestoreAdminDataRef.current(false);
+      } else {
+        setFirestoreUsersLoaded(true);
       }
     });
 
     return () => {
       active = false;
       window.clearInterval(pollTimer);
+      window.clearTimeout(readinessFallbackTimer);
       unsubs.forEach((fn) => fn());
       unsubAuth();
     };
@@ -884,7 +927,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     { id: 'founder', label: tr.menus.founder, icon: <Crown className="w-4 h-4 text-[#FFC107]" />, badge: ads.mergedAdminAds.length },
     { id: 'pricing', label: tr.menus.pricing, icon: <ArrowRightLeft className="w-4 h-4" /> },
     { id: 'visitors', label: tr.menus.visitors, icon: <BarChart3 className="w-4 h-4" />, badge: ops.effectiveVisitorStats.total },
-    { id: 'members', label: tr.menus.members, icon: <Users className="w-4 h-4" />, badge: members.nonAdminUsers.length },
+    { id: 'members', label: tr.menus.members, icon: <Users className="w-4 h-4" />, badge: membersListReady ? members.nonAdminUsers.length : undefined },
     {
       id: 'subscriptions',
       label: tr.menus.subscriptions,
@@ -1667,7 +1710,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         onOpenStandbyTv={onOpenStandbyTv}
       />
 
-      <AdminUsers core={core} members={members} boss={boss} ops={ops} />
+      <AdminUsers core={core} members={members} boss={boss} ops={ops} membersReady={membersListReady} />
 
       <AdminPubs core={core} ads={ads} ops={ops} />
 
@@ -1699,7 +1742,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {menu === 'communaute-admin' && (
         <AdminBossPowerPanel
           nonAdminUsers={members.nonAdminUsers}
-          onUsersChanged={() => loadOverviewRef.current(true)}
+          membersLoading={!membersListReady}
+          onUsersChanged={() => {
+            loadOverviewRef.current(true);
+            void loadFirestoreAdminDataRef.current(false);
+          }}
         />
       )}
 

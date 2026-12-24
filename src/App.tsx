@@ -123,7 +123,10 @@ import {
   type CountryRestrictionStatus,
   type SystemCatalogMeta,
 } from './lib/firestoreSync.ts';
-import { fetchPublicationsCommunaute } from './lib/communauteService.ts';
+import {
+  fetchPublicationsCommunaute,
+  isCommunautePublicationPubliclyVisible,
+} from './lib/communauteService.ts';
 import { subscribePublishedCmsContents } from './lib/cmsService.ts';
 import { getCielOuvertSessionState } from './lib/adminLiveBridge.ts';
 import type { GeoPoint } from './lib/geo.ts';
@@ -785,12 +788,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         void fetchPublicationsCommunaute(50)
           .then((fsPubs) => {
             const extraPosts: EspacePost[] = fsPubs
-              .filter(
-                (p) =>
-                  p.statut === 'approuvee' ||
-                  p.isPublished === true ||
-                  (p.statut !== 'refusee' && p.visible !== false)
-              )
+              .filter(isCommunautePublicationPubliclyVisible)
               .map((p) => ({
                 id: p.id,
                 type: 'TRAVAIL' as const,
@@ -803,9 +801,9 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                 authorPhone: '',
                 province: 'Kinshasa',
                 commune: 'Gombe',
-                hidden: p.visible === false || p.statut === 'refusee',
-                status: p.statut || 'approuvee',
-                isPublished: p.isPublished ?? true,
+                hidden: false,
+                status: 'approuvee',
+                isPublished: true,
                 likes: [],
                 comments: [],
                 createdAt: p.date ? p.date.toISOString() : new Date().toISOString(),

@@ -143,7 +143,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
     try {
       await publierCommunaute(firebaseUid, clean, selectedGroupeId, currentUserName || 'Membre NAYOpro');
       setNewTexte('');
-      setFeedback({ text: 'Publication ajoutée au fil Communauté !', ok: true });
+      setFeedback({ text: 'Publication envoyée ! Elle sera visible en public après approbation de l’Administrateur.', ok: true });
       await loadData();
     } catch {
       setFeedback({ text: "Impossible d'envoyer la publication. Vérifiez votre connexion.", ok: false });

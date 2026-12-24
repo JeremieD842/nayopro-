@@ -5,7 +5,6 @@ import {
   getDocs,
   increment,
   limit,
-  orderBy,
   query,
   Timestamp,
   updateDoc,
@@ -27,9 +26,18 @@ export interface CommunautePublication {
   likes: number;
   sponsorise: boolean;
   statut?: string;
+  status?: string;
   visible?: boolean;
   isPublished?: boolean;
   exemple?: boolean;
+}
+
+export function isCommunautePublicationPubliclyVisible(
+  p: Pick<CommunautePublication, 'statut' | 'status' | 'isPublished' | 'visible'>
+): boolean {
+  const st = (p.statut || '').trim().toLowerCase();
+  const status = (p.status || '').trim().toLowerCase();
+  return (st === 'approuvee' || status === 'approuvee') && p.isPublished === true && p.visible === true;
 }
 
 export interface CommunauteGroupe {
@@ -87,6 +95,10 @@ export async function publierCommunaute(
       date: Timestamp.fromDate(new Date()),
       likes: 0,
       sponsorise: false,
+      statut: 'en_attente',
+      status: 'en_attente',
+      isPublished: false,
+      visible: false,
     });
     return ref.id;
   } catch (err) {
@@ -152,34 +164,55 @@ export async function suggererGroupe(themeLivre: string): Promise<CommunauteGrou
 
 export async function fetchPublicationsCommunaute(max = 50): Promise<CommunautePublication[]> {
   try {
-    const q = query(
-      collection(firestoreDb, 'communaute_publications'),
-      orderBy('date', 'desc'),
+    const colRef = collection(firestoreDb, 'communaute_publications');
+    const qByStatut = query(
+      colRef,
+      where('statut', '==', 'approuvee'),
+      where('isPublished', '==', true),
+      where('visible', '==', true),
       limit(max)
     );
-    const snap = await getDocs(q);
-    const list = snap.docs.map((d) => {
-      const data = d.data() || {};
-      return {
-        id: d.id,
-        userId: String(data.userId || ''),
-        auteurNom: data.auteurNom ? String(data.auteurNom) : undefined,
-        texte: String(data.texte || ''),
-        groupeId: data.groupeId ? String(data.groupeId) : null,
-        date: toJsDate(data.date),
-        likes: Number(data.likes) || 0,
-        sponsorise: Boolean(data.sponsorise),
-        statut: data.statut ? String(data.statut) : undefined,
-        visible: typeof data.visible === 'boolean' ? data.visible : undefined,
-        isPublished: typeof data.isPublished === 'boolean' ? data.isPublished : undefined,
-        exemple: Boolean(data.exemple),
-      };
-    });
-    // Filtrage public : afficher les publications approuvées, publiées, ou anciennes sans statut explicitement refusé/masqué
-    return list.filter((p) => {
-      if (p.statut === 'refusee' || p.visible === false) return false;
-      return true;
-    });
+    const qByStatus = query(
+      colRef,
+      where('status', '==', 'approuvee'),
+      where('isPublished', '==', true),
+      where('visible', '==', true),
+      limit(max)
+    );
+    const [snapStatut, snapStatus] = await Promise.all([
+      getDocs(qByStatut).catch(() => null),
+      getDocs(qByStatus).catch(() => null),
+    ]);
+    const byId = new Map<string, CommunautePublication>();
+    const pushDocs = (snap: Awaited<ReturnType<typeof getDocs>> | null) => {
+      if (!snap) return;
+      for (const d of snap.docs) {
+        if (byId.has(d.id)) continue;
+        const data = (d.data() || {}) as Record<string, unknown>;
+        byId.set(d.id, {
+          id: d.id,
+          userId: String(data.userId || ''),
+          auteurNom: data.auteurNom ? String(data.auteurNom) : undefined,
+          texte: String(data.texte || ''),
+          groupeId: data.groupeId ? String(data.groupeId) : null,
+          date: toJsDate(data.date),
+          likes: Number(data.likes) || 0,
+          sponsorise: Boolean(data.sponsorise),
+          statut: data.statut ? String(data.statut) : undefined,
+          status: data.status ? String(data.status) : undefined,
+          visible: typeof data.visible === 'boolean' ? data.visible : undefined,
+          isPublished: typeof data.isPublished === 'boolean' ? data.isPublished : undefined,
+          exemple: Boolean(data.exemple),
+        });
+      }
+    };
+    pushDocs(snapStatut);
+    pushDocs(snapStatus);
+
+    return Array.from(byId.values())
+      .filter(isCommunautePublicationPubliclyVisible)
+      .sort((a, b) => (b.date ? b.date.getTime() : 0) - (a.date ? a.date.getTime() : 0))
+      .slice(0, max);
   } catch (err) {
     try {
       handleFirestoreError(err, OperationType.LIST, 'communaute_publications');

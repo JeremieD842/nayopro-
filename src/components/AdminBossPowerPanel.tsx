@@ -211,11 +211,13 @@ function mapUserAccountToDocItem(u: UserAccount): DocItem {
 
 interface AdminBossPowerPanelProps {
   nonAdminUsers?: UserAccount[];
+  membersLoading?: boolean;
   onUsersChanged?: () => void;
 }
 
 export const AdminBossPowerPanel: React.FC<AdminBossPowerPanelProps> = ({
   nonAdminUsers,
+  membersLoading = false,
   onUsersChanged,
 }) => {
   const [activeTab, setActiveTab] = useState<AdminTabSelection>('communaute_hub');
@@ -245,6 +247,7 @@ export const AdminBossPowerPanel: React.FC<AdminBossPowerPanelProps> = ({
   }, [nonAdminUsers, fallbackUsers, userOverrides]);
 
   const [loading, setLoading] = useState(true);
+  const isUsersReady = Array.isArray(nonAdminUsers) ? !membersLoading : !loading;
   const [busy, setBusy] = useState(false);
   const [canWrite, setCanWrite] = useState(false);
   const [feedback, setFeedback] = useState<{ text: string; ok: boolean } | null>(null);
@@ -770,7 +773,7 @@ export const AdminBossPowerPanel: React.FC<AdminBossPowerPanelProps> = ({
                 { id: 'all', label: 'Tout voir' },
                 { id: 'publications', label: `Publications (${commPubs.length})` },
                 { id: 'signalements', label: `Signalements (${totalSignalementsCount})` },
-                { id: 'utilisateurs', label: `Utilisateurs (${commUsers.length})` },
+                { id: 'utilisateurs', label: isUsersReady ? `Utilisateurs (${commUsers.length})` : 'Utilisateurs (…)' },
                 { id: 'groupes', label: `Groupes (${commGroupes.length})` },
                 { id: 'commentaires', label: `Commentaires (${commComments.length})` },
               ] as const
@@ -1031,7 +1034,7 @@ export const AdminBossPowerPanel: React.FC<AdminBossPowerPanelProps> = ({
             <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
               <h5 className="text-sm font-black text-white flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-[#FFC107]" />
-                Membres & Utilisateurs ({commUsers.length})
+                Membres & Utilisateurs ({isUsersReady ? commUsers.length : '…'})
               </h5>
               <button
                 type="button"
@@ -1043,7 +1046,12 @@ export const AdminBossPowerPanel: React.FC<AdminBossPowerPanelProps> = ({
               </button>
             </div>
 
-            {commUsers.length === 0 ? (
+            {!isUsersReady ? (
+              <p className="text-xs text-slate-400 py-3 inline-flex items-center gap-2">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00C2A8]" />
+                Chargement complet de la liste des membres...
+              </p>
+            ) : commUsers.length === 0 ? (
               <p className="text-xs text-slate-400 py-3">Aucun utilisateur dans la liste pour le moment.</p>
             ) : (
               <div className="space-y-2.5">

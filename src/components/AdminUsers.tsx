@@ -54,9 +54,10 @@ interface AdminUsersProps {
   members: AdminMembersController;
   boss: AdminSecurityBossController;
   ops: AdminOpsCatalogController;
+  membersReady?: boolean;
 }
 
-export const AdminUsers: React.FC<AdminUsersProps> = ({ core, members, boss, ops }) => {
+export const AdminUsers: React.FC<AdminUsersProps> = ({ core, members, boss, ops, membersReady = true }) => {
   const { lang, data, menu, matchesSearch, notifySuccess, runLocked, isLocked } = core;
   const tr = ADMIN_I18N[lang];
 
@@ -232,7 +233,7 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ core, members, boss, ops
                 >
                   <span>{t.label}</span>
                   <span className="px-1.5 py-0.5 rounded bg-black/10 font-mono-num text-[10px]">
-                    {memberCountsByTab[t.id]}
+                    {membersReady ? memberCountsByTab[t.id] : '…'}
                   </span>
                 </button>
               ))}
@@ -302,8 +303,8 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ core, members, boss, ops
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 px-1">
             <span>
-              {tx(lang, 'Affichage réel :', 'Oyo emonani :', 'Showing:', 'Onyesho halisi:')} <strong className="text-[#071A3E]">{filteredMembers.length}</strong> /{' '}
-              <strong>{nonAdminUsers.length}</strong> {tx(lang, 'membres inscrits · Numéros bloqués définitivement :', 'bato bakomami · Ba numéros ekangami libela :', 'registered members · Permanently blocked numbers:', 'wanachama · Nambari zilizozuiwa:')} {' '}
+              {tx(lang, 'Affichage réel :', 'Oyo emonani :', 'Showing:', 'Onyesho halisi:')} <strong className="text-[#071A3E]">{membersReady ? filteredMembers.length : '…'}</strong> /{' '}
+              <strong>{membersReady ? nonAdminUsers.length : '…'}</strong> {tx(lang, 'membres inscrits · Numéros bloqués définitivement :', 'bato bakomami · Ba numéros ekangami libela :', 'registered members · Permanently blocked numbers:', 'wanachama · Nambari zilizozuiwa:')} {' '}
               <strong className="text-red-700">{data.blockedPhones?.length || 0}</strong>
             </span>
             <button

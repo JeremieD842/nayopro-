@@ -48,6 +48,16 @@ service cloud.firestore {
       return !hasSecretAdFields(data);
     }
 
+    function isApprovedPublicPublication(data) {
+      return isPublicSafeDoc(data)
+        && (
+          ('statut' in data && data.statut == 'approuvee')
+          || ('status' in data && data.status == 'approuvee')
+        )
+        && ('isPublished' in data && data.isPublished == true)
+        && ('visible' in data && data.visible == true);
+    }
+
     function isValidOwnCreate(data) {
       return !hasSecretAdFields(data)
         && (!('ownerUid' in data) || data.ownerUid == request.auth.uid)
@@ -306,8 +316,8 @@ service cloud.firestore {
 
     // Module Communauté NAYOpro (séparé de la Bibliothèque)
     match /communaute_publications/{id} {
-      allow get: if isValidId(id) && (isAdmin() || isPublicSafeDoc(resource.data));
-      allow list: if isAdmin() || isPublicSafeDoc(resource.data);
+      allow get: if isValidId(id) && (isAdmin() || isApprovedPublicPublication(resource.data));
+      allow list: if isAdmin() || isApprovedPublicPublication(resource.data);
       allow create: if isSignedIn() && isValidId(id)
         && incoming().userId == request.auth.uid
         && !hasSecretAdFields(incoming())
@@ -315,13 +325,23 @@ service cloud.firestore {
         && (!('auteurNom' in incoming()) || (incoming().auteurNom is string && incoming().auteurNom.size() <= 120))
         && incoming().likes == 0
         && incoming().sponsorise == false
-        && incoming().date is timestamp;
+        && incoming().date is timestamp
+        && (isAdmin() || (
+          incoming().statut == 'en_attente'
+          && incoming().status == 'en_attente'
+          && incoming().isPublished == false
+          && incoming().visible == false
+        ));
       allow update: if isSignedIn() && isValidId(id)
         && (isAdmin() || (
           !hasSecretAdFields(incoming())
           && incoming().userId == existing().userId
           && incoming().texte == existing().texte
           && incoming().sponsorise == existing().sponsorise
+          && incoming().get('statut', '') == existing().get('statut', '')
+          && incoming().get('status', '') == existing().get('status', '')
+          && incoming().get('isPublished', false) == existing().get('isPublished', false)
+          && incoming().get('visible', false) == existing().get('visible', false)
           && incoming().likes == existing().likes + 1
         ));
       allow delete: if isValidId(id) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));

@@ -143,7 +143,11 @@ export const EspaceNayoView: React.FC<EspaceNayoViewProps> = ({
   const filteredPosts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return posts.filter((p) => {
-      if (p.hidden && currentUser?.role !== 'ADMIN') return false;
+      if (currentUser?.role !== 'ADMIN') {
+        if (p.hidden === true || p.isPublished === false) return false;
+        const rawStatus = (p.status || '').trim().toLowerCase();
+        if (rawStatus && rawStatus !== 'approuvee') return false;
+      }
       if (filterType !== 'ALL' && p.type !== filterType) return false;
       if (onlyMyProvince && currentUser?.province && p.province !== currentUser.province) return false;
       if (onlyMyCommune && currentUser?.commune && p.commune !== currentUser.commune) return false;
