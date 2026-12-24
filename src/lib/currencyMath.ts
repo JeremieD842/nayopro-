@@ -14,8 +14,8 @@ import type {
 export const DEFAULT_MAX_PRICE_FILTER = 15000;
 
 export const DEFAULT_EXCHANGE_RATES: ExchangeRates = {
-  usdToCdf: 2800,
-  eurToCdf: 3050,
+  usdToCdf: 2300,
+  eurToCdf: 2650,
 };
 
 export interface WorldCurrencyMeta {
@@ -27,8 +27,8 @@ export interface WorldCurrencyMeta {
 }
 
 export const WORLD_CURRENCIES: WorldCurrencyMeta[] = [
-  { code: 'USD', symbol: '$', name: 'Dollar Américain', country: 'États-Unis / International', defaultRateToCdf: 2800 },
-  { code: 'EUR', symbol: '€', name: 'Euro', country: 'Zone Euro / France / Allemagne', defaultRateToCdf: 3050 },
+  { code: 'USD', symbol: '$', name: 'Dollar Américain', country: 'États-Unis / International', defaultRateToCdf: 2300 },
+  { code: 'EUR', symbol: '€', name: 'Euro', country: 'Zone Euro / France / Allemagne', defaultRateToCdf: 2650 },
   { code: 'CDF', symbol: 'CDF', name: 'Franc Congolais', country: 'RDC - Kinshasa', defaultRateToCdf: 1 },
   { code: 'XAF', symbol: 'FCFA', name: 'Franc CFA (CEMAC)', country: 'Congo Brazzaville / Gabon / Cameroun', defaultRateToCdf: 3.8 },
   { code: 'XOF', symbol: 'FCFA', name: 'Franc CFA (UEMOA)', country: 'Sénégal / Côte d’Ivoire / Mali', defaultRateToCdf: 3.8 },
@@ -143,7 +143,7 @@ export const WORLD_CURRENCIES: WorldCurrencyMeta[] = [
   { code: 'JMD', symbol: 'J$', name: 'Dollar Jamaïcain', country: 'Jamaïque', defaultRateToCdf: 15 },
   { code: 'TTD', symbol: 'TT$', name: 'Dollar de Trinité-et-Tobago', country: 'Trinité-et-Tobago', defaultRateToCdf: 340 },
   { code: 'BBD', symbol: 'BBD$', name: 'Dollar Barbadien', country: 'Barbade', defaultRateToCdf: 1150 },
-  { code: 'BSD', symbol: 'BS$', name: 'Dollar Bahaméen', country: 'Bahamas', defaultRateToCdf: 2800 },
+  { code: 'BSD', symbol: 'BS$', name: 'Dollar Bahaméen', country: 'Bahamas', defaultRateToCdf: 2300 },
   { code: 'BZD', symbol: 'BZ$', name: 'Dollar Bélizien', country: 'Belize', defaultRateToCdf: 1150 },
   { code: 'HTG', symbol: 'G', name: 'Gourde Haïtienne', country: 'Haïti', defaultRateToCdf: 17 },
   { code: 'DOP', symbol: 'RD$', name: 'Peso Dominicain', country: 'République Dominicaine', defaultRateToCdf: 39 },

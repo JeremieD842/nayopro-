@@ -1,6 +1,7 @@
 import React from 'react';
 import { Sparkles } from 'lucide-react';
 import {
+  formatPriceInCurrency,
   formatSpaced,
   resolveSubscriptionConfig,
   useCurrency,
@@ -10,23 +11,46 @@ import {
   resolvePaymentNumbers,
   sanitizePaymentNumbers,
 } from '../lib/currencyMath.ts';
+import { DEFAULT_PUB_ZONE_PRICING } from '../lib/firestoreSync.ts';
 import { tx, useLanguage } from '../lib/i18n.tsx';
-import { getFourPlanPrice, SUBSCRIPTION_PLANS } from '../lib/subscriptionSystem.ts';
-import type { AppSettingsConfig, PaymentNumberEntry, SubscriptionConfig } from '../types.ts';
+import type {
+  AppSettingsConfig,
+  BillboardZonePricing,
+  PaymentNumberEntry,
+  SubscriptionConfig,
+} from '../types.ts';
 
 interface SubscriptionTickerBannerProps {
   subscriptionConfig: SubscriptionConfig;
   appSettings?: AppSettingsConfig | null;
+  adZonePricing?: BillboardZonePricing | null;
   paymentNumbers?: PaymentNumberEntry[];
-  onOpenSubscription?: () => void;
+  onOpenSubscription?: (opts?: {
+    category?: 'EXPERT' | 'VENDEUR' | 'FOURNISSEUR' | 'ENTREPRISE';
+    tier?: 'A' | 'B' | 'C';
+  }) => void;
+  onOpenPubs?: () => void;
+  onOpenBibliotheque?: () => void;
+  onOpenMarket?: () => void;
   globalMessage?: { title: string; subtitle: string; enabled: boolean };
+}
+
+interface TickerEntry {
+  key: string;
+  text: string;
+  onClick?: () => void;
+  title?: string;
 }
 
 export const SubscriptionTickerBanner: React.FC<SubscriptionTickerBannerProps> = ({
   subscriptionConfig,
   appSettings,
+  adZonePricing,
   paymentNumbers,
   onOpenSubscription,
+  onOpenPubs,
+  onOpenBibliotheque,
+  onOpenMarket,
   globalMessage,
 }) => {
   const { lang } = useLanguage();
@@ -36,6 +60,9 @@ export const SubscriptionTickerBanner: React.FC<SubscriptionTickerBannerProps> =
     paymentNumbers && paymentNumbers.length > 0
       ? sanitizePaymentNumbers(paymentNumbers)
       : resolvePaymentNumbers(cfg, appSettings);
+
+  const fmtCdfUsd = (amountCdf: number): string =>
+    `${formatSpaced(amountCdf)} FC (${formatPriceInCurrency(amountCdf, 'USD', rates)})`;
 
   const priceExpertA = getCategoryPriceForProfile(cfg, 'EXPERT', 'A', appSettings);
   const priceExpertB = getCategoryPriceForProfile(cfg, 'EXPERT', 'B', appSettings);
@@ -53,71 +80,159 @@ export const SubscriptionTickerBanner: React.FC<SubscriptionTickerBannerProps> =
   const priceEntB = getCategoryPriceForProfile(cfg, 'ENTREPRISE', 'B', appSettings);
   const priceEntC = getCategoryPriceForProfile(cfg, 'ENTREPRISE', 'C', appSettings);
 
+  const pubProvinceCdf = Number(
+    adZonePricing?.provinceCdf ??
+      adZonePricing?.priceProvinceCdf ??
+      DEFAULT_PUB_ZONE_PRICING.provinceCdf
+  );
+  const pubPaysCdf = Number(
+    adZonePricing?.paysCdf ??
+      adZonePricing?.pricePaysCdf ??
+      DEFAULT_PUB_ZONE_PRICING.paysCdf
+  );
+  const pubIntlCdf = Number(
+    adZonePricing?.internationalCdf ??
+      adZonePricing?.priceInternationalCdf ??
+      DEFAULT_PUB_ZONE_PRICING.internationalCdf
+  );
+
   const numbersString = activeNumbers
     .filter((n) => n.enabled && n.phone.trim().length > 0)
     .map((n) => `${n.label || n.operator} : ${n.phone}${n.acceptedName ? ` (${n.acceptedName})` : ''}`)
     .join(' | ');
 
-  const items: string[] = [
-    `NOUVEL ABONNEMENT NAYO PRO : ${SUBSCRIPTION_PLANS.map((p) => `${p.shortLabel} = ${formatSpaced(getFourPlanPrice('EXPERT', p.id))} CDF`).join(' | ')} (PawaPay N°1 · Secours Manuel M-Pesa/Orange/Airtel)`,
-    `EXPERT / VENDEUR : 1 Jour (24h) = ${formatSpaced(getFourPlanPrice('EXPERT', '1J'))} CDF | 4 Jours = ${formatSpaced(getFourPlanPrice('EXPERT', '4J'))} CDF | 1 Semaine (7J) = ${formatSpaced(getFourPlanPrice('EXPERT', '1S'))} CDF | 1 Mois (30J) = ${formatSpaced(getFourPlanPrice('EXPERT', '1M'))} CDF`,
-    `FOURNISSEUR : 1 Jour (24h) = ${formatSpaced(getFourPlanPrice('FOURNISSEUR', '1J'))} CDF | 4 Jours = ${formatSpaced(getFourPlanPrice('FOURNISSEUR', '4J'))} CDF | 1 Semaine (7J) = ${formatSpaced(getFourPlanPrice('FOURNISSEUR', '1S'))} CDF | 1 Mois (30J) = ${formatSpaced(getFourPlanPrice('FOURNISSEUR', '1M'))} CDF`,
-    `ENTREPRISE : 1 Jour (24h) = ${formatSpaced(getFourPlanPrice('ENTREPRISE', '1J'))} CDF | 4 Jours = ${formatSpaced(getFourPlanPrice('ENTREPRISE', '4J'))} CDF | 1 Semaine (7J) = ${formatSpaced(getFourPlanPrice('ENTREPRISE', '1S'))} CDF | 1 Mois (30J) = ${formatSpaced(getFourPlanPrice('ENTREPRISE', '1M'))} CDF`,
-    tx(
-      lang,
-      `EXPERT (A/B/C) : A=1S=${formatSpaced(priceExpertA)} CDF | B=15J=${formatSpaced(priceExpertB)} CDF | C=1M=${formatSpaced(priceExpertC)} CDF`,
-      `EXPERT : A=1S=${formatSpaced(priceExpertA)} CDF | B=15J=${formatSpaced(priceExpertB)} CDF | C=1M=${formatSpaced(priceExpertC)} CDF`,
-      `EXPERT: A=1W=${formatSpaced(priceExpertA)} CDF | B=15D=${formatSpaced(priceExpertB)} CDF | C=1M=${formatSpaced(priceExpertC)} CDF`
-    ),
-    tx(
-      lang,
-      `VENDEUR : A=1S=${formatSpaced(priceVendeurA)} CDF | B=15J=${formatSpaced(priceVendeurB)} CDF | C=1M=${formatSpaced(priceVendeurC)} CDF`,
-      `MOTEKISI : A=1S=${formatSpaced(priceVendeurA)} CDF | B=15J=${formatSpaced(priceVendeurB)} CDF | C=1M=${formatSpaced(priceVendeurC)} CDF`,
-      `SELLER: A=1W=${formatSpaced(priceVendeurA)} CDF | B=15D=${formatSpaced(priceVendeurB)} CDF | C=1M=${formatSpaced(priceVendeurC)} CDF`
-    ),
-    tx(
-      lang,
-      `FOURNISSEUR : A=1S=${formatSpaced(priceFournA)} CDF | B=15J=${formatSpaced(priceFournB)} CDF | C=1M=${formatSpaced(priceFournC)} CDF`,
-      `FOURNISSEUR : A=1S=${formatSpaced(priceFournA)} CDF | B=15J=${formatSpaced(priceFournB)} CDF | C=1M=${formatSpaced(priceFournC)} CDF`,
-      `SUPPLIER: A=1W=${formatSpaced(priceFournA)} CDF | B=15D=${formatSpaced(priceFournB)} CDF | C=1M=${formatSpaced(priceFournC)} CDF`
-    ),
-    tx(
-      lang,
-      `ENTREPRISE : A=1S=${formatSpaced(priceEntA)} CDF | B=15J=${formatSpaced(priceEntB)} CDF | C=1M=${formatSpaced(priceEntC)} CDF`,
-      `ENTREPRISE : A=1S=${formatSpaced(priceEntA)} CDF | B=15J=${formatSpaced(priceEntB)} CDF | C=1M=${formatSpaced(priceEntC)} CDF`,
-      `COMPANY: A=1W=${formatSpaced(priceEntA)} CDF | B=15D=${formatSpaced(priceEntB)} CDF | C=1M=${formatSpaced(priceEntC)} CDF`
-    ),
-    tx(
-      lang,
-      `PAYEZ NAYO PRO - ${numbersString || 'Vodacom M-Pesa : +243 82 13 38 794 (GADI EZRA) | Orange Money : +243 85 35 96 856 (Jérémie D.)'} - Paiement en Francs Congolais uniquement`,
-      `FUTA NAYO PRO - ${numbersString || 'Vodacom M-Pesa : +243 82 13 38 794 (GADI EZRA) | Orange Money : +243 85 35 96 856 (Jérémie D.)'} - Lifuti na Franc Congolais kaka`,
-      `PAY NAYO PRO - ${numbersString || 'Vodacom M-Pesa: +243 82 13 38 794 (GADI EZRA) | Orange Money: +243 85 35 96 856 (Jérémie D.)'} - Congolese Francs payment only`
-    ),
-    ...(globalMessage?.enabled !== false
+  const openSub = (
+    category?: 'EXPERT' | 'VENDEUR' | 'FOURNISSEUR' | 'ENTREPRISE',
+    tier?: 'A' | 'B' | 'C'
+  ) => {
+    onOpenSubscription?.(category ? { category, tier } : undefined);
+  };
+
+  const items: TickerEntry[] = [
+    {
+      key: 'experts',
+      text: tx(
+        lang,
+        `EXPERTS · Abonnement visibilité : 1S = ${fmtCdfUsd(priceExpertA)} | 15J = ${fmtCdfUsd(priceExpertB)} | 1M = ${fmtCdfUsd(priceExpertC)}`,
+        `EXPERTS · Abonnement ya komonana : 1S = ${fmtCdfUsd(priceExpertA)} | 15J = ${fmtCdfUsd(priceExpertB)} | 1M = ${fmtCdfUsd(priceExpertC)}`,
+        `EXPERTS · Visibility plan: 1W = ${fmtCdfUsd(priceExpertA)} | 15D = ${fmtCdfUsd(priceExpertB)} | 1M = ${fmtCdfUsd(priceExpertC)}`
+      ),
+      onClick: () => openSub('EXPERT', 'A'),
+      title: tx(lang, 'Ouvrir les abonnements Expert', 'Fungola abonnement Expert', 'Open Expert subscriptions'),
+    },
+    {
+      key: 'vendeurs',
+      text: tx(
+        lang,
+        `VENDEURS · Abonnement boutique : 1S = ${fmtCdfUsd(priceVendeurA)} | 15J = ${fmtCdfUsd(priceVendeurB)} | 1M = ${fmtCdfUsd(priceVendeurC)}`,
+        `BATEKISI · Abonnement boutique : 1S = ${fmtCdfUsd(priceVendeurA)} | 15J = ${fmtCdfUsd(priceVendeurB)} | 1M = ${fmtCdfUsd(priceVendeurC)}`,
+        `SELLERS · Shop plan: 1W = ${fmtCdfUsd(priceVendeurA)} | 15D = ${fmtCdfUsd(priceVendeurB)} | 1M = ${fmtCdfUsd(priceVendeurC)}`
+      ),
+      onClick: () => openSub('VENDEUR', 'A'),
+      title: tx(lang, 'Ouvrir les abonnements Vendeur', 'Fungola abonnement Motekisi', 'Open Seller subscriptions'),
+    },
+    {
+      key: 'fournisseurs',
+      text: tx(
+        lang,
+        `FOURNISSEURS · Abonnement catalogue : 1S = ${fmtCdfUsd(priceFournA)} | 15J = ${fmtCdfUsd(priceFournB)} | 1M = ${fmtCdfUsd(priceFournC)}`,
+        `FOURNISSEURS · Abonnement catalogue : 1S = ${fmtCdfUsd(priceFournA)} | 15J = ${fmtCdfUsd(priceFournB)} | 1M = ${fmtCdfUsd(priceFournC)}`,
+        `SUPPLIERS · Catalog plan: 1W = ${fmtCdfUsd(priceFournA)} | 15D = ${fmtCdfUsd(priceFournB)} | 1M = ${fmtCdfUsd(priceFournC)}`
+      ),
+      onClick: () => openSub('FOURNISSEUR', 'A'),
+      title: tx(lang, 'Ouvrir les abonnements Fournisseur', 'Fungola abonnement Fournisseur', 'Open Supplier subscriptions'),
+    },
+    {
+      key: 'entreprises',
+      text: tx(
+        lang,
+        `ENTREPRISES · Abonnement pro : 1S = ${fmtCdfUsd(priceEntA)} | 15J = ${fmtCdfUsd(priceEntB)} | 1M = ${fmtCdfUsd(priceEntC)}`,
+        `ENTREPRISES · Abonnement pro : 1S = ${fmtCdfUsd(priceEntA)} | 15J = ${fmtCdfUsd(priceEntB)} | 1M = ${fmtCdfUsd(priceEntC)}`,
+        `COMPANIES · Pro plan: 1W = ${fmtCdfUsd(priceEntA)} | 15D = ${fmtCdfUsd(priceEntB)} | 1M = ${fmtCdfUsd(priceEntC)}`
+      ),
+      onClick: () => openSub('ENTREPRISE', 'A'),
+      title: tx(lang, 'Ouvrir les abonnements Entreprise', 'Fungola abonnement Entreprise', 'Open Company subscriptions'),
+    },
+    {
+      key: 'pubs',
+      text: tx(
+        lang,
+        `PANNEAU PUBLICITAIRE · Pubs par zone : Province = ${fmtCdfUsd(pubProvinceCdf)} | Pays = ${fmtCdfUsd(pubPaysCdf)} | International = ${fmtCdfUsd(pubIntlCdf)}`,
+        `PANNEAU PUBLICITAIRE · Pub par zone : Province = ${fmtCdfUsd(pubProvinceCdf)} | Mboka = ${fmtCdfUsd(pubPaysCdf)} | International = ${fmtCdfUsd(pubIntlCdf)}`,
+        `BILLBOARD · Ads by zone: Province = ${fmtCdfUsd(pubProvinceCdf)} | Country = ${fmtCdfUsd(pubPaysCdf)} | International = ${fmtCdfUsd(pubIntlCdf)}`
+      ),
+      onClick: onOpenPubs || (() => openSub()),
+      title: tx(lang, 'Ouvrir la publication Panneau Publicitaire / Pubs', 'Fungola Panneau Publicitaire / Pubs', 'Open Billboard / Ads'),
+    },
+    {
+      key: 'bibliotheque',
+      text: tx(
+        lang,
+        'BIBLIOTHÈQUE · Acheter ou publier vos livres (prix libre fixé par livre en FC / USD)',
+        'BIBLIOTHÈQUE · Somba to bimisa babuku na yo (ntalo ya livre moko na moko na FC / USD)',
+        'LIBRARY · Buy or publish your books (price set per book in FC / USD)'
+      ),
+      onClick: onOpenBibliotheque,
+      title: tx(lang, 'Ouvrir la Bibliothèque', 'Fungola Bibliothèque', 'Open Library'),
+    },
+    {
+      key: 'marche',
+      text: tx(
+        lang,
+        'MARCHÉ · Achat & vente de matériaux et produits (prix libre fixé par produit en FC / USD)',
+        'ZANDO · Kosomba mpe koteka biloko (ntalo ya eloko moko na moko na FC / USD)',
+        'MARKET · Buy & sell materials and products (price set per product in FC / USD)'
+      ),
+      onClick: onOpenMarket,
+      title: tx(lang, 'Ouvrir le Marché', 'Fungola Zando', 'Open Market'),
+    },
+    {
+      key: 'pay',
+      text: tx(
+        lang,
+        `PAYEZ NAYO PRO · ${numbersString || 'Vodacom M-Pesa : +243 82 13 38 794 (GADI EZRA) | Orange Money : +243 85 35 96 856 (Jérémie D.)'}`,
+        `FUTA NAYO PRO · ${numbersString || 'Vodacom M-Pesa : +243 82 13 38 794 (GADI EZRA) | Orange Money : +243 85 35 96 856 (Jérémie D.)'}`,
+        `PAY NAYO PRO · ${numbersString || 'Vodacom M-Pesa: +243 82 13 38 794 (GADI EZRA) | Orange Money: +243 85 35 96 856 (Jérémie D.)'}`
+      ),
+      onClick: () => openSub(),
+      title: tx(lang, 'Ouvrir la page Abonnement & Paiement', 'Fungola page ya kofuta', 'Open Subscription & Payment'),
+    },
+    ...(globalMessage?.enabled !== false && globalMessage?.subtitle
       ? [
-          tx(
-            lang,
-            globalMessage?.subtitle || 'Inscription gratuite - Abonnement payant à partir de Janvier',
-            globalMessage?.subtitle || 'Bokomi ofele - Abonnement ya kofuta ekobanda na Janvier',
-            globalMessage?.subtitle || 'Free registration - Paid subscription starts in January'
-          ),
+          {
+            key: 'global-msg',
+            text: globalMessage.subtitle,
+            onClick: () => openSub(),
+            title: tx(lang, 'Voir les offres', 'Tala ba offres', 'View plans'),
+          },
         ]
       : []),
-    tx(
-      lang,
-      `TAUX DU JOUR : 1$ = ${formatSpaced(rates.usdToCdf)} CDF | 1€ = ${formatSpaced(rates.eurToCdf)} CDF`,
-      `TAUX YA LELO : 1$ = ${formatSpaced(rates.usdToCdf)} CDF | 1€ = ${formatSpaced(rates.eurToCdf)} CDF`,
-      `TODAY'S RATES: $1 = ${formatSpaced(rates.usdToCdf)} CDF | €1 = ${formatSpaced(rates.eurToCdf)} CDF`
-    ),
+    {
+      key: 'rates',
+      text: tx(
+        lang,
+        `TAUX DU JOUR : 1 $ = ${formatSpaced(rates.usdToCdf)} FC | 1 € = ${formatSpaced(rates.eurToCdf)} FC`,
+        `TAUX YA LELO : 1 $ = ${formatSpaced(rates.usdToCdf)} FC | 1 € = ${formatSpaced(rates.eurToCdf)} FC`,
+        `TODAY'S RATES: $1 = ${formatSpaced(rates.usdToCdf)} FC | €1 = ${formatSpaced(rates.eurToCdf)} FC`
+      ),
+      onClick: () => openSub(),
+      title: tx(lang, 'Voir les tarifs convertis', 'Tala ba ntalo', 'View converted prices'),
+    },
   ];
 
   const renderStrip = (keyPrefix: string) => (
     <div className="flex items-center gap-6 pr-8 shrink-0">
-      {items.map((text, idx) => (
-        <span key={`${keyPrefix}-${idx}`} className="inline-flex items-center gap-2 text-xs font-extrabold whitespace-nowrap">
+      {items.map((entry) => (
+        <button
+          key={`${keyPrefix}-${entry.key}`}
+          type="button"
+          onClick={entry.onClick}
+          title={entry.title}
+          className="inline-flex items-center gap-2 text-xs font-extrabold whitespace-nowrap cursor-pointer hover:text-[#FFC107] hover:underline underline-offset-2 transition-colors focus:outline-none focus:text-[#FFC107]"
+        >
           <Sparkles className="w-3.5 h-3.5 text-[#FFC107] shrink-0" />
-          <span>{text}</span>
-        </span>
+          <span>{entry.text}</span>
+        </button>
       ))}
     </div>
   );
@@ -129,16 +244,12 @@ export const SubscriptionTickerBanner: React.FC<SubscriptionTickerBannerProps> =
       aria-label={tx(lang, 'Informations tarifs et taux du jour', 'Bansango ya ntalo mpe taux ya lelo', 'Daily rates and subscription pricing')}
     >
       <div className="max-w-7xl mx-auto flex items-center">
-        <button
-          type="button"
-          onClick={onOpenSubscription}
-          className="flex-1 overflow-hidden py-2 text-left cursor-pointer focus:outline-none"
-        >
-          <div className="animate-nayo-marquee flex items-center text-slate-100">
+        <div className="flex-1 overflow-hidden py-2 text-left">
+          <div className="animate-nayo-marquee hover:[animation-play-state:paused] flex items-center text-slate-100">
             {renderStrip('a')}
             {renderStrip('b')}
           </div>
-        </button>
+        </div>
       </div>
     </div>
   );

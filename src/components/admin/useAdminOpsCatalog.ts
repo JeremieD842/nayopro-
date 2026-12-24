@@ -321,8 +321,8 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
   const [settingsForm, setSettingsForm] = useState<SiteSettings>(INITIAL_SITE_SETTINGS);
   const [savingSettings, setSavingSettings] = useState(false);
   const [maxPriceFilterInput, setMaxPriceFilterInput] = useState(String(DEFAULT_MAX_PRICE_FILTER));
-  const [usdRateInput, setUsdRateInput] = useState('2800');
-  const [eurRateInput, setEurRateInput] = useState('3050');
+  const [usdRateInput, setUsdRateInput] = useState('2300');
+  const [eurRateInput, setEurRateInput] = useState('2650');
   const [savingRates, setSavingRates] = useState(false);
   const [savingAppSettings, setSavingAppSettings] = useState(false);
   const [priceExpertInput, setPriceExpertInput] = useState('10000');
@@ -1547,8 +1547,8 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
         const priceVendeurCdf = cleanMatrix.VENDEUR.C;
         const priceFournisseurCdf = cleanMatrix.FOURNISSEUR.C;
         const priceEntrepriseCdf = cleanMatrix.ENTREPRISE.C;
-        const tauxUSD = Math.max(100, Math.round(Number(usdRateInput) || 2800));
-        const tauxEUR = Math.max(100, Math.round(Number(eurRateInput) || 3050));
+        const tauxUSD = Math.max(100, Math.round(Number(usdRateInput) || 2300));
+        const tauxEUR = Math.max(100, Math.round(Number(eurRateInput) || 2650));
         const activeMpesa = paymentNumbersList.find((n) => n.operator === 'M-Pesa' && n.enabled && n.phone.trim());
         const mpesaNumber = activeMpesa?.phone.trim() || mpesaNumberInput.trim() || '+243 82 13 38 794';
         const mpesaName = activeMpesa?.acceptedName.trim() || mpesaNameInput.trim() || 'GADI EZRA';

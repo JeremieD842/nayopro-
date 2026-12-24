@@ -450,7 +450,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
 
   app.get('/api/ciel-ouvert/state', optionalAuth, (req: AuthenticatedRequest, res) => {
     const db = getDb();
-    const usdToCdf = db.exchangeRates?.usdToCdf || 2800;
+    const usdToCdf = db.exchangeRates?.usdToCdf || 2300;
     const schedule = db.cielOuvertSchedule || getDefaultCielOuvertSchedule();
     const marketWindow = computeCielOuvertMarketWindow(schedule);
     const formulas = getCielOuvertFormulasList(schedule, usdToCdf);
@@ -507,7 +507,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       ? String(req.body.startDateIso)
       : prev.startDateIso;
     const durationDays = Math.max(1, Math.min(30, Math.round(Number(req.body?.durationDays ?? prev.durationDays) || 1)));
-    const exchangeRates = db.exchangeRates || { usdToCdf: 2800, eurToCdf: 3050 };
+    const exchangeRates = db.exchangeRates || { usdToCdf: 2300, eurToCdf: 2650 };
     const priceCurrency = sanitizeText(req.body?.priceCurrency || prev.priceCurrency || 'USD', 10).toUpperCase() || 'USD';
     const incomingCurrencies = (req.body?.formulaPriceCurrencies || {}) as Record<string, unknown>;
     const prevCurrencies = prev.formulaPriceCurrencies || {
@@ -608,7 +608,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     res.json({
       schedule: db.cielOuvertSchedule,
       marketWindow: computeCielOuvertMarketWindow(db.cielOuvertSchedule),
-      formulas: getCielOuvertFormulasList(db.cielOuvertSchedule, db.exchangeRates?.usdToCdf || 2800),
+      formulas: getCielOuvertFormulasList(db.cielOuvertSchedule, db.exchangeRates?.usdToCdf || 2300),
     });
   });
 
@@ -630,7 +630,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     res.json({
       schedule: db.cielOuvertSchedule,
       marketWindow: computeCielOuvertMarketWindow(db.cielOuvertSchedule),
-      formulas: getCielOuvertFormulasList(db.cielOuvertSchedule, db.exchangeRates?.usdToCdf || 2800),
+      formulas: getCielOuvertFormulasList(db.cielOuvertSchedule, db.exchangeRates?.usdToCdf || 2300),
     });
   });
 
@@ -1022,7 +1022,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     const durationDays = formulaId === '24H' ? Math.max(1, Math.min(30, Math.round(Number(req.body?.durationDays) || 1))) : 1;
     const fDef = getEffectiveCielOuvertFormulaDef(db.cielOuvertSchedule, formulaId);
     const schedule = db.cielOuvertSchedule || getDefaultCielOuvertSchedule();
-    const usdToCdf = db.exchangeRates?.usdToCdf || 2800;
+    const usdToCdf = db.exchangeRates?.usdToCdf || 2300;
     const baseUsd = schedule.formulaPricesUsd?.[formulaId] ?? DEFAULT_CIEL_OUVERT_PRICES_USD[formulaId];
     const isFounderFree = user.role === 'ADMIN';
     const pricePaidUsd = isFounderFree ? 0 : baseUsd * durationDays;

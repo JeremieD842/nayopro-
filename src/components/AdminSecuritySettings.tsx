@@ -1435,7 +1435,7 @@ export const AdminSecuritySettings: React.FC<AdminSecuritySettingsProps> = ({
                   className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-mono-num font-bold"
                 />
                 <p className="text-[11px] text-slate-500 mt-1">
-                  {tx(lang, 'Formule : Prix CDF /', 'Formule : Talo CDF /', 'Formula: Price CDF /', 'Kanuni: Bei CDF /')} {Number(usdRateInput) || 2800}
+                  {tx(lang, 'Formule : Prix CDF /', 'Formule : Talo CDF /', 'Formula: Price CDF /', 'Kanuni: Bei CDF /')} {Number(usdRateInput) || 2300}
                 </p>
               </div>
               <div>
@@ -1451,7 +1451,7 @@ export const AdminSecuritySettings: React.FC<AdminSecuritySettingsProps> = ({
                   className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-mono-num font-bold"
                 />
                 <p className="text-[11px] text-slate-500 mt-1">
-                  {tx(lang, 'Formule : Prix CDF /', 'Formule : Talo CDF /', 'Formula: Price CDF /', 'Kanuni: Bei CDF /')} {Number(eurRateInput) || 3050}
+                  {tx(lang, 'Formule : Prix CDF /', 'Formule : Talo CDF /', 'Formula: Price CDF /', 'Kanuni: Bei CDF /')} {Number(eurRateInput) || 2650}
                 </p>
               </div>
             </div>
@@ -1461,7 +1461,7 @@ export const AdminSecuritySettings: React.FC<AdminSecuritySettingsProps> = ({
                 {tx(lang, 'Aperçu prix', 'Ndakisa ya talo', 'Price preview', 'Mfano wa bei')} <strong>150 000 CDF</strong> ({tx(lang, 'ex. profil Cédric', 'ndakisa profil ya Cédric', 'e.g. Cédric profile', 'mf. wasifu wa Cédric')}) :
               </span>
               <span className="font-mono-num font-extrabold text-[#071A3E]">
-                150 000 CDF / {(150000 / Math.max(1, Number(usdRateInput) || 2800)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $ / {(150000 / Math.max(1, Number(eurRateInput) || 3050)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
+                150 000 CDF / {(150000 / Math.max(1, Number(usdRateInput) || 2300)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $ / {(150000 / Math.max(1, Number(eurRateInput) || 2650)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
               </span>
             </div>
           </form>

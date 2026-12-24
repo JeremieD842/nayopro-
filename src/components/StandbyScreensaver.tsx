@@ -20,14 +20,14 @@ import {
 } from 'lucide-react';
 import { ExpertAvatar } from './BrandVisuals.tsx';
 import { NetflixVideoPlayer } from './NetflixVideoPlayer.tsx';
-import { formatSpaced, resolveSubscriptionConfig } from '../lib/currency.tsx';
+import { formatPriceInCurrency, formatSpaced, resolveSubscriptionConfig, useCurrency } from '../lib/currency.tsx';
 import {
   getCategoryPriceForProfile,
   resolvePaymentNumbers,
   sanitizePaymentNumbers,
 } from '../lib/currencyMath.ts';
 import { api } from '../lib/api.ts';
-import { recordPubActionOnline } from '../lib/firestoreSync.ts';
+import { DEFAULT_PUB_ZONE_PRICING, recordPubActionOnline } from '../lib/firestoreSync.ts';
 import { formatViewsCountFr } from '../lib/geoZone.ts';
 import { tx, useLanguage } from '../lib/i18n.tsx';
 import {
@@ -42,11 +42,12 @@ import {
   getMediaDisplayDurationMs,
 } from '../lib/billboardRules.ts';
 import { getAdExactViews, hasViewedAdToday, tryRecordAdViewAfter3s } from '../lib/pubViews.ts';
-import { getFourPlanPrice, SUBSCRIPTION_PLANS, type SubscriptionPlanId } from '../lib/subscriptionSystem.ts';
+import type { SubscriptionPlanId } from '../lib/subscriptionSystem.ts';
 import type {
   AdMediaItem,
   AppSettingsConfig,
   BillboardAd,
+  BillboardZonePricing,
   ExpertProfile,
   PartnerItem,
   PaymentNumberEntry,
@@ -63,10 +64,14 @@ interface StandbyScreensaverProps {
   partners: PartnerItem[];
   subscriptionConfig: SubscriptionConfig;
   appSettings?: AppSettingsConfig | null;
+  adZonePricing?: BillboardZonePricing | null;
   paymentNumbers?: PaymentNumberEntry[];
   visitorZone?: VisitorGeoZone;
   onAdViewed?: (adId: string, vuesTotales: number) => void;
   onOpenSubscription?: (opts?: { category?: 'EXPERT' | 'VENDEUR' | 'FOURNISSEUR' | 'ENTREPRISE'; tier?: 'A' | 'B' | 'C'; planId?: SubscriptionPlanId }) => void;
+  onOpenPubs?: () => void;
+  onOpenBibliotheque?: () => void;
+  onOpenMarket?: () => void;
   globalMessage?: { title: string; subtitle: string; enabled: boolean };
 }
 
@@ -173,11 +178,16 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
   appSettings,
   paymentNumbers,
   visitorZone,
+  adZonePricing,
   onAdViewed,
   onOpenSubscription,
+  onOpenPubs,
+  onOpenBibliotheque,
+  onOpenMarket,
   globalMessage,
 }) => {
   const { lang } = useLanguage();
+  const { rates } = useCurrency();
   const [slideIndex, setSlideIndex] = useState(0);
   const [adPhotoIdx, setAdPhotoIdx] = useState(0);
   const [sonTVActive, setSonTVActive] = useState(false);
@@ -991,73 +1001,237 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
           </div>
         )}
 
-        {currentSlide.kind === 'TICKER' && (
-          <div className="w-full max-w-5xl mx-auto bg-[#071A3E]/95 border-2 border-[#FFC107]/60 rounded-3xl p-5 sm:p-8 shadow-2xl space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-[#FFC107] text-[#071A3E] text-xs font-black">
-                <Sparkles className="w-4 h-4" />
-                ABONNEMENTS OFFICIELS EN FRANCS CONGOLAIS (CDF)
-              </span>
-              {globalMessage?.enabled !== false && (
-                <span className="text-xs font-bold text-[#00C2A8]">
-                  {globalMessage?.subtitle || 'Inscription gratuite - Abonnement payant à partir de Janvier'}
-                </span>
-              )}
-            </div>
+        {currentSlide.kind === 'TICKER' && (() => {
+          const fmtCdfUsd = (amountCdf: number) =>
+            `${formatSpaced(amountCdf)} FC (${formatPriceInCurrency(amountCdf, 'USD', rates)})`;
+          const pubProvinceCdf = Number(
+            adZonePricing?.provinceCdf ??
+              adZonePricing?.priceProvinceCdf ??
+              DEFAULT_PUB_ZONE_PRICING.provinceCdf
+          );
+          const pubPaysCdf = Number(
+            adZonePricing?.paysCdf ??
+              adZonePricing?.pricePaysCdf ??
+              DEFAULT_PUB_ZONE_PRICING.paysCdf
+          );
+          const pubIntlCdf = Number(
+            adZonePricing?.internationalCdf ??
+              adZonePricing?.priceInternationalCdf ??
+              DEFAULT_PUB_ZONE_PRICING.internationalCdf
+          );
+          const catPrices: Record<'EXPERT' | 'VENDEUR' | 'FOURNISSEUR' | 'ENTREPRISE', { A: number; B: number; C: number }> = {
+            EXPERT: { A: priceExpA, B: priceExpB, C: priceExpC },
+            VENDEUR: { A: priceVendA, B: priceVendB, C: priceVendC },
+            FOURNISSEUR: { A: priceFournA, B: priceFournB, C: priceFournC },
+            ENTREPRISE: { A: priceEntA, B: priceEntB, C: priceEntC },
+          };
+          const tickerLinks: Array<{ key: string; text: string; onClick: () => void }> = [
+            {
+              key: 'exp',
+              text: `EXPERTS : 1S = ${fmtCdfUsd(priceExpA)} | 15J = ${fmtCdfUsd(priceExpB)} | 1M = ${fmtCdfUsd(priceExpC)}`,
+              onClick: () => {
+                exitStandby();
+                onOpenSubscription?.({ category: 'EXPERT', tier: 'A' });
+              },
+            },
+            {
+              key: 'vend',
+              text: `VENDEURS : 1S = ${fmtCdfUsd(priceVendA)} | 15J = ${fmtCdfUsd(priceVendB)} | 1M = ${fmtCdfUsd(priceVendC)}`,
+              onClick: () => {
+                exitStandby();
+                onOpenSubscription?.({ category: 'VENDEUR', tier: 'A' });
+              },
+            },
+            {
+              key: 'fourn',
+              text: `FOURNISSEURS : 1S = ${fmtCdfUsd(priceFournA)} | 15J = ${fmtCdfUsd(priceFournB)} | 1M = ${fmtCdfUsd(priceFournC)}`,
+              onClick: () => {
+                exitStandby();
+                onOpenSubscription?.({ category: 'FOURNISSEUR', tier: 'A' });
+              },
+            },
+            {
+              key: 'ent',
+              text: `ENTREPRISES : 1S = ${fmtCdfUsd(priceEntA)} | 15J = ${fmtCdfUsd(priceEntB)} | 1M = ${fmtCdfUsd(priceEntC)}`,
+              onClick: () => {
+                exitStandby();
+                onOpenSubscription?.({ category: 'ENTREPRISE', tier: 'A' });
+              },
+            },
+            {
+              key: 'pubs',
+              text: `PANNEAU PUBLICITAIRE : Province = ${fmtCdfUsd(pubProvinceCdf)} | Pays = ${fmtCdfUsd(pubPaysCdf)} | International = ${fmtCdfUsd(pubIntlCdf)}`,
+              onClick: () => {
+                exitStandby();
+                if (onOpenPubs) onOpenPubs();
+                else onOpenSubscription?.();
+              },
+            },
+            {
+              key: 'biblio',
+              text: 'BIBLIOTHÈQUE : Acheter ou publier vos livres (prix libre par livre)',
+              onClick: () => {
+                exitStandby();
+                onOpenBibliotheque?.();
+              },
+            },
+            {
+              key: 'market',
+              text: 'MARCHÉ : Matériaux & produits (prix libre par produit)',
+              onClick: () => {
+                exitStandby();
+                onOpenMarket?.();
+              },
+            },
+            {
+              key: 'pay',
+              text: `PAYEZ SUR ${numbersText} · Taux : 1 $ = ${formatSpaced(rates.usdToCdf)} FC | 1 € = ${formatSpaced(rates.eurToCdf)} FC`,
+              onClick: () => {
+                exitStandby();
+                onOpenSubscription?.();
+              },
+            },
+          ];
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-              {(['EXPERT', 'VENDEUR', 'FOURNISSEUR', 'ENTREPRISE'] as const).map((cat) => (
-                <div key={cat} className="rounded-2xl bg-white/10 border border-white/15 hover:border-[#FFC107] p-3.5 space-y-1.5 transition-colors">
-                  <button
-                    type="button"
-                    onTouchStart={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      exitStandby();
-                      onOpenSubscription?.({ category: cat, planId: '1S' });
-                    }}
-                    className="w-full text-left font-black text-[#FFC107] hover:underline flex items-center justify-between"
-                  >
-                    <span>{cat}</span>
-                    <span className="text-[10px] text-[#00C2A8]">PawaPay / Mobile Money →</span>
-                  </button>
-                  <div className="space-y-1">
-                    {SUBSCRIPTION_PLANS.map((plan) => {
-                      const pPrice = getFourPlanPrice(cat, plan.id);
-                      return (
+          return (
+            <div className="w-full max-w-5xl mx-auto bg-[#071A3E]/95 border-2 border-[#FFC107]/60 rounded-3xl p-5 sm:p-8 shadow-2xl space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-[#FFC107] text-[#071A3E] text-xs font-black">
+                  <Sparkles className="w-4 h-4" />
+                  {`TARIFS OFFICIELS FC & USD (1 $ = ${formatSpaced(rates.usdToCdf)} FC)`}
+                </span>
+                {globalMessage?.enabled !== false && globalMessage?.subtitle && (
+                  <span className="text-xs font-bold text-[#00C2A8]">
+                    {globalMessage.subtitle}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                {(['EXPERT', 'VENDEUR', 'FOURNISSEUR', 'ENTREPRISE'] as const).map((cat) => (
+                  <div key={cat} className="rounded-2xl bg-white/10 border border-white/15 hover:border-[#FFC107] p-3.5 space-y-1.5 transition-colors">
+                    <button
+                      type="button"
+                      onTouchStart={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        exitStandby();
+                        onOpenSubscription?.({ category: cat, tier: 'A' });
+                      }}
+                      className="w-full text-left font-black text-[#FFC107] hover:underline flex items-center justify-between"
+                    >
+                      <span>{cat}</span>
+                      <span className="text-[10px] text-[#00C2A8]">Abonnement →</span>
+                    </button>
+                    <div className="space-y-1">
+                      {([
+                        { tier: 'A' as const, label: '1 Semaine (7J)' },
+                        { tier: 'B' as const, label: '15 Jours' },
+                        { tier: 'C' as const, label: '1 Mois (30J)' },
+                      ]).map((item) => (
                         <button
-                          key={plan.id}
+                          key={item.tier}
                           type="button"
                           onTouchStart={(e) => e.stopPropagation()}
                           onClick={(e) => {
                             e.stopPropagation();
                             exitStandby();
-                            onOpenSubscription?.({ category: cat, planId: plan.id });
+                            onOpenSubscription?.({ category: cat, tier: item.tier });
                           }}
-                          className="w-full text-left px-2 py-1 rounded-lg bg-black/25 hover:bg-[#FFC107] hover:text-[#071A3E] flex items-center justify-between transition-colors"
+                          className="w-full text-left px-2 py-1 rounded-lg bg-black/25 hover:bg-[#FFC107] hover:text-[#071A3E] flex items-center justify-between gap-2 transition-colors"
                         >
-                          <span>{plan.shortLabel}</span>
-                          <strong>{formatSpaced(pPrice)} CDF</strong>
+                          <span>{item.label}</span>
+                          <strong className="text-right leading-tight">{fmtCdfUsd(catPrices[cat][item.tier])}</strong>
                         </button>
-                      );
-                    })}
+                      ))}
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
 
-            <div className="rounded-2xl bg-black/50 border border-[#00C2A8]/40 px-4 py-3 overflow-hidden">
-              <div className="animate-nayo-marquee flex items-center gap-8 text-xs sm:text-sm font-black text-white whitespace-nowrap">
-                <span>
-                  {`EXPERT : 1J (24h) = ${formatSpaced(getFourPlanPrice('EXPERT', '1J'))} CDF | 4J = ${formatSpaced(getFourPlanPrice('EXPERT', '4J'))} CDF | 1S (7J) = ${formatSpaced(getFourPlanPrice('EXPERT', '1S'))} CDF | 1M (30J) = ${formatSpaced(getFourPlanPrice('EXPERT', '1M'))} CDF - Payez sur ${numbersText}`}
-                </span>
-                <span>
-                  {`EXPERT : 1J (24h) = ${formatSpaced(getFourPlanPrice('EXPERT', '1J'))} CDF | 4J = ${formatSpaced(getFourPlanPrice('EXPERT', '4J'))} CDF | 1S (7J) = ${formatSpaced(getFourPlanPrice('EXPERT', '1S'))} CDF | 1M (30J) = ${formatSpaced(getFourPlanPrice('EXPERT', '1M'))} CDF - Payez sur ${numbersText}`}
-                </span>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <button
+                  type="button"
+                  onTouchStart={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    exitStandby();
+                    if (onOpenPubs) onOpenPubs();
+                    else onOpenSubscription?.();
+                  }}
+                  className="text-left rounded-2xl bg-white/10 border border-white/15 hover:border-[#FFC107] p-3.5 transition-colors space-y-1"
+                >
+                  <div className="flex items-center justify-between font-black text-[#FFC107]">
+                    <span>PANNEAU PUBS</span>
+                    <span className="text-[10px] text-[#00C2A8]">Publier →</span>
+                  </div>
+                  <p className="text-[11px] text-slate-200 leading-snug">
+                    Province : <strong>{fmtCdfUsd(pubProvinceCdf)}</strong> · Pays : <strong>{fmtCdfUsd(pubPaysCdf)}</strong> · Intl : <strong>{fmtCdfUsd(pubIntlCdf)}</strong>
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onTouchStart={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    exitStandby();
+                    onOpenBibliotheque?.();
+                  }}
+                  className="text-left rounded-2xl bg-white/10 border border-white/15 hover:border-[#FFC107] p-3.5 transition-colors space-y-1"
+                >
+                  <div className="flex items-center justify-between font-black text-[#FFC107]">
+                    <span>BIBLIOTHÈQUE</span>
+                    <span className="text-[10px] text-[#00C2A8]">Ouvrir →</span>
+                  </div>
+                  <p className="text-[11px] text-slate-200 leading-snug">
+                    Livres à acheter ou publier · prix libre par livre en FC / USD
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onTouchStart={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    exitStandby();
+                    onOpenMarket?.();
+                  }}
+                  className="text-left rounded-2xl bg-white/10 border border-white/15 hover:border-[#FFC107] p-3.5 transition-colors space-y-1"
+                >
+                  <div className="flex items-center justify-between font-black text-[#FFC107]">
+                    <span>MARCHÉ</span>
+                    <span className="text-[10px] text-[#00C2A8]">Ouvrir →</span>
+                  </div>
+                  <p className="text-[11px] text-slate-200 leading-snug">
+                    Matériaux & produits · prix libre par produit en FC / USD
+                  </p>
+                </button>
+              </div>
+
+              <div className="rounded-2xl bg-black/50 border border-[#00C2A8]/40 px-4 py-3 overflow-hidden">
+                <div className="animate-nayo-marquee hover:[animation-play-state:paused] flex items-center gap-8 text-xs sm:text-sm font-black text-white whitespace-nowrap">
+                  {['a', 'b'].map((prefix) => (
+                    <div key={prefix} className="flex items-center gap-8 shrink-0">
+                      {tickerLinks.map((entry) => (
+                        <button
+                          key={`${prefix}-${entry.key}`}
+                          type="button"
+                          onTouchStart={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            entry.onClick();
+                          }}
+                          className="cursor-pointer hover:text-[#FFC107] hover:underline underline-offset-2 transition-colors whitespace-nowrap"
+                        >
+                          {entry.text}
+                        </button>
+                      ))}
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
 
       {/* Bottom Slide Dots & Loop Bar */}

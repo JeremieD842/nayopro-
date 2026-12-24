@@ -1903,6 +1903,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
           partners={partners}
           subscriptionConfig={subscriptionConfig}
           appSettings={appSettingsState}
+          adZonePricing={adZonePricing}
           paymentNumbers={subscriptionConfig.paymentNumbers || appSettingsState?.paymentNumbers}
           visitorZone={visitorZone}
           onAdViewed={handleAdViewedCountUpdated}
@@ -1915,6 +1916,33 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
               void handleEnterAdminClientMode({ tab: 'subscription' });
             } else {
               navigateTo('subscription');
+            }
+          }}
+          onOpenPubs={() => {
+            lastActivityAtRef.current = Date.now();
+            setShowStandby(false);
+            if (isAuthenticatedAdmin && !inAdminClientMode) {
+              void handleEnterAdminClientMode({ tab: 'espace-pro' });
+            } else {
+              navigateTo('espace-pro');
+            }
+          }}
+          onOpenBibliotheque={() => {
+            lastActivityAtRef.current = Date.now();
+            setShowStandby(false);
+            if (isAuthenticatedAdmin && !inAdminClientMode) {
+              void handleEnterAdminClientMode({ tab: 'bibliotheque' });
+            } else {
+              navigateTo('bibliotheque');
+            }
+          }}
+          onOpenMarket={() => {
+            lastActivityAtRef.current = Date.now();
+            setShowStandby(false);
+            if (isAuthenticatedAdmin && !inAdminClientMode) {
+              void handleEnterAdminClientMode({ tab: 'market' });
+            } else {
+              navigateTo('market');
             }
           }}
           globalMessage={globalMessage}
@@ -2482,8 +2510,15 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         <SubscriptionTickerBanner
           subscriptionConfig={subscriptionConfig}
           appSettings={appSettingsState}
+          adZonePricing={adZonePricing}
           paymentNumbers={subscriptionConfig.paymentNumbers || appSettingsState?.paymentNumbers}
-          onOpenSubscription={() => navigateTo('subscription')}
+          onOpenSubscription={(opts) => {
+            setStandbySubTier(opts?.tier);
+            navigateTo('subscription');
+          }}
+          onOpenPubs={() => navigateTo('espace-pro')}
+          onOpenBibliotheque={() => navigateTo('bibliotheque')}
+          onOpenMarket={() => navigateTo('market')}
           globalMessage={globalMessage}
         />
       )}

@@ -171,7 +171,7 @@ export const GlobalCommerceHub: React.FC<GlobalCommerceHubProps> = ({
   const [rates, setRates] = useState<Record<string, number>>(() => ({
     USD: 1,
     CDF: liveAdminRates.usdToCdf,
-    EUR: Number((liveAdminRates.usdToCdf / (liveAdminRates.eurToCdf || 3050)).toFixed(4)),
+    EUR: Number((liveAdminRates.usdToCdf / (liveAdminRates.eurToCdf || 2650)).toFixed(4)),
     TRY: 34.5,
   }));
   useEffect(() => {
@@ -179,7 +179,7 @@ export const GlobalCommerceHub: React.FC<GlobalCommerceHubProps> = ({
       ...prev,
       USD: 1,
       CDF: liveAdminRates.usdToCdf,
-      EUR: Number((liveAdminRates.usdToCdf / (liveAdminRates.eurToCdf || 3050)).toFixed(4)),
+      EUR: Number((liveAdminRates.usdToCdf / (liveAdminRates.eurToCdf || 2650)).toFixed(4)),
     }));
   }, [liveAdminRates.usdToCdf, liveAdminRates.eurToCdf]);
 

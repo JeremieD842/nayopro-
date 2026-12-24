@@ -385,8 +385,8 @@ export const DELIVERY_PARTNERS = [
 ];
 
 function getLiveRatesFromUsd(db = getDb()): Record<string, number> {
-  const usd = Number(db.exchangeRates?.usdToCdf) > 0 ? Number(db.exchangeRates.usdToCdf) : 2800;
-  const eur = Number(db.exchangeRates?.eurToCdf) > 0 ? Number(db.exchangeRates.eurToCdf) : 3050;
+  const usd = Number(db.exchangeRates?.usdToCdf) > 0 ? Number(db.exchangeRates.usdToCdf) : 2300;
+  const eur = Number(db.exchangeRates?.eurToCdf) > 0 ? Number(db.exchangeRates.eurToCdf) : 2650;
   return {
     USD: 1,
     CDF: Math.round(usd),

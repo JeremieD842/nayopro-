@@ -1,12 +1,15 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { UserCheck, ShieldCheck, PenTool, CheckCircle, AlertCircle, RefreshCw } from 'lucide-react';
 import { INITIAL_DEPARTMENTS } from '../data/kinshasaData.ts';
+import { useCurrency } from '../lib/currency.tsx';
 
 interface EspaceAuteurProps {
   onSubmitted?: () => void;
 }
 
 export const EspaceAuteur: React.FC<EspaceAuteurProps> = ({ onSubmitted }) => {
+  const { rates } = useCurrency();
+  const liveUsdRate = rates.usdToCdf > 0 ? rates.usdToCdf : 2300;
   const [title, setTitle] = useState('');
   const [subtitle, setSubtitle] = useState('');
   const [authorName, setAuthorName] = useState('');
@@ -18,7 +21,7 @@ export const EspaceAuteur: React.FC<EspaceAuteurProps> = ({ onSubmitted }) => {
   const [departmentId, setDepartmentId] = useState(INITIAL_DEPARTMENTS[0]?.id || 'dept-01');
   const [subServiceId, setSubServiceId] = useState(INITIAL_DEPARTMENTS[0]?.services[0] || '');
   const [priceUsd, setPriceUsd] = useState<number>(5);
-  const [priceCdf, setPriceCdf] = useState<number>(14000);
+  const [priceCdf, setPriceCdf] = useState<number>(() => Math.round(5 * liveUsdRate));
   const [publicationDate, setPublicationDate] = useState('');
   const [keywordsStr, setKeywordsStr] = useState('');
   const [authorEmail, setAuthorEmail] = useState('');
@@ -309,7 +312,7 @@ export const EspaceAuteur: React.FC<EspaceAuteurProps> = ({ onSubmitted }) => {
               onChange={(e) => {
                 const val = Number(e.target.value);
                 setPriceUsd(val);
-                setPriceCdf(val * 2800);
+                setPriceCdf(Math.round(val * liveUsdRate));
               }}
               className="w-full bg-slate-950 border border-slate-700 rounded-2xl px-4 py-3 text-sm text-slate-100 focus:outline-none focus:border-blue-500"
             />

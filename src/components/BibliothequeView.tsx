@@ -6,6 +6,7 @@ import MesLivres from './MesLivres';
 import { INITIAL_DEPARTMENTS } from '../data/kinshasaData.ts';
 import { suggererGroupe } from '../lib/communauteService.ts';
 import { fetchLivresFirestorePublic } from '../lib/exemplesService.ts';
+import { formatDecimalFr, formatSpaced, useCurrency } from '../lib/currency.tsx';
 
 interface BookItem {
   id: string;
@@ -49,6 +50,7 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
   isAdmin = false,
   currentUserEmail = 'client.apercu@nayopro.local',
 }) => {
+  const { rates } = useCurrency();
   const [books, setBooks] = useState<BookItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -411,7 +413,7 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
                         <div className="flex items-center justify-between gap-2 mb-2">
                           <span className="text-xs text-blue-400 font-bold uppercase">{book.category}</span>
                           <span className="text-xs font-black text-emerald-400 bg-emerald-500/10 px-2.5 py-0.5 rounded-full border border-emerald-500/20">
-                            {book.priceUsd ? `$${book.priceUsd} / ${book.priceCdf || book.priceUsd * 2800} FC` : 'Gratuit'}
+                            {book.priceUsd ? `${formatDecimalFr(book.priceUsd, 2)} $ / ${formatSpaced(book.priceCdf || Math.round(book.priceUsd * (rates.usdToCdf || 2300)))} FC` : 'Gratuit'}
                           </span>
                         </div>
                         <h3 className="text-lg font-black text-white line-clamp-1 group-hover:text-blue-400 transition">{book.title}</h3>

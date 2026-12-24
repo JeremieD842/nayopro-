@@ -743,7 +743,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
           vendorPhone: '+243 821 338 794',
           itemName: mo.materialName,
           quantity: mo.quantity,
-          amountUsd: Math.round((mo.totalCdf / (controls.tauxUSD || 2800)) * 100) / 100,
+          amountUsd: Math.round((mo.totalCdf / (controls.tauxUSD || 2300)) * 100) / 100,
           amountCdf: mo.totalCdf,
           paymentMode: 'NAYO PRO (Protégé 20%)',
           status:
@@ -4811,7 +4811,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                       data: {
                         ...editorTarget.data,
                         amountUsd: Number(e.target.value),
-                        amountCdf: Math.round(Number(e.target.value) * (controls.tauxUSD || 2800)),
+                        amountCdf: Math.round(Number(e.target.value) * (controls.tauxUSD || 2300)),
                       },
                     })
                   }

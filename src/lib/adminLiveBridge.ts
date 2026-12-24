@@ -682,8 +682,8 @@ export const DEFAULT_ADMIN_CONTROLS: GlobalAdminControls = {
   cielOuvertPrice24hUsd: 35,
   cielOuvertPriceHalfDayUsd: 12,
   cielOuvertPrice1DayUsd: 35,
-  tauxUSD: 2800,
-  tauxEUR: 3050,
+  tauxUSD: 2300,
+  tauxEUR: 2650,
   commissionPercent: 20,
   reminderNoticeTemplate:
     'Rappel NAYO PRO : Vous avez une commission de 20% à régler sous 24h pour éviter le blocage de votre boutique.',
