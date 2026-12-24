@@ -715,12 +715,40 @@ export const AdminCatalogEspace: React.FC<AdminCatalogEspaceProps> = ({ core, op
                 )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {data.materials.map((m) => (
+                  {data.materials.map((m) => {
+                    const rawSt = String(m.statut || m.status || '').trim().toLowerCase();
+                    const isPending = rawSt === 'en_attente' || rawSt === 'pending' || rawSt === 'brouillon';
+                    const isRefused = rawSt === 'refuse' || rawSt === 'refusee' || rawSt === 'rejected';
+                    const badgeCls = isPending
+                      ? 'bg-amber-100 text-amber-950'
+                      : isRefused
+                        ? 'bg-red-100 text-red-900'
+                        : !m.inStock || m.visible === false
+                          ? 'bg-slate-200 text-slate-700'
+                          : 'bg-emerald-100 text-emerald-900';
+                    const badgeLabel = isPending
+                      ? 'EN ATTENTE'
+                      : isRefused
+                        ? 'REFUSÉ'
+                        : !m.inStock || m.visible === false
+                          ? 'DÉSACTIVÉ'
+                          : 'APPROUVÉ · ACTIF';
+                    const handleModerate = (patch: { inStock: boolean; statut: string; status: string; approved: boolean; visible: boolean }, notice: string) => {
+                      const nextLocal = { ...m, ...patch };
+                      void (async () => {
+                        await api.adminUpdateMaterial(m.id, patch).catch(() => null);
+                        await publishMaterialOnline(nextLocal, { requireGoogleAuth: false }).catch(() => {});
+                        setActionNotice(notice);
+                        loadOverview();
+                        onDataChanged();
+                      })();
+                    };
+                    return (
                     <div key={m.id} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2 text-xs">
                       <div className="flex items-center justify-between gap-2">
                         <p className="font-bold text-[#071A3E] truncate">{m.name}</p>
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-black ${m.inStock ? 'bg-emerald-100 text-emerald-900' : 'bg-slate-200 text-slate-700'}`}>
-                          {m.inStock ? 'ACTIF' : 'DÉSACTIVÉ'}
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-black whitespace-nowrap ${badgeCls}`}>
+                          {badgeLabel}
                         </span>
                       </div>
                       <p className="text-slate-500">
@@ -730,6 +758,30 @@ export const AdminCatalogEspace: React.FC<AdminCatalogEspaceProps> = ({ core, op
                       <div className="flex flex-wrap gap-1.5 pt-1">
                         <button
                           type="button"
+                          onClick={() =>
+                            handleModerate(
+                              { inStock: true, statut: 'approuve', status: 'approuve', approved: true, visible: true },
+                              `Produit "${m.name}" approuvé et visible sur le Marché.`
+                            )
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold"
+                        >
+                          Approuver
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleModerate(
+                              { inStock: false, statut: 'refuse', status: 'refuse', approved: false, visible: false },
+                              `Produit "${m.name}" refusé et masqué du Marché.`
+                            )
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-red-600 text-white font-bold"
+                        >
+                          Refuser
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => setEditingMat({ ...m })}
                           className="px-2.5 py-1 rounded-lg border border-slate-300 font-bold"
                         >
@@ -737,13 +789,22 @@ export const AdminCatalogEspace: React.FC<AdminCatalogEspaceProps> = ({ core, op
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
-                            void api.adminUpdateMaterial(m.id, { inStock: !m.inStock }).then(async (r) => {
-                              await publishMaterialOnline(r.material, { requireGoogleAuth: false }).catch(() => {});
-                              loadOverview();
-                              onDataChanged();
-                            })
-                          }
+                          onClick={() => {
+                            const nextInStock = !m.inStock;
+                            const nextStatus = nextInStock ? 'approuve' : rawSt || 'approuve';
+                            handleModerate(
+                              {
+                                inStock: nextInStock,
+                                statut: nextStatus,
+                                status: nextStatus,
+                                approved: nextInStock ? true : Boolean(m.approved),
+                                visible: nextInStock,
+                              },
+                              nextInStock
+                                ? `Produit "${m.name}" activé et affiché sur le Marché.`
+                                : `Produit "${m.name}" désactivé et masqué du Marché.`
+                            );
+                          }}
                           className="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-950 font-bold"
                         >
                           {m.inStock ? 'Désactiver' : 'Activer'}
@@ -757,7 +818,8 @@ export const AdminCatalogEspace: React.FC<AdminCatalogEspaceProps> = ({ core, op
                         </button>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             </div>

@@ -135,7 +135,13 @@ export function registerUsersRoutes(app: Express): void {
       .map(sanitizePublicProvider);
     const activeSellerIds = new Set(activeProviders.map((p) => p.id));
     const visibleMaterials = db.materials
-      .filter((m) => activeSellerIds.has(m.sellerId))
+      .filter((m) => {
+        if (!activeSellerIds.has(m.sellerId)) return false;
+        if (m.inStock !== true || m.visible === false) return false;
+        const st = String(m.statut || m.status || '').trim().toLowerCase();
+        if (st && st !== 'approuve' && st !== 'approuvee') return false;
+        return true;
+      })
       .map(sanitizePublicMaterial);
     const validatedJobs = db.jobs.filter((j) => j.status === 'VALIDÉE');
     const publicReviews = db.reviews.filter((r) => !r.hidden);

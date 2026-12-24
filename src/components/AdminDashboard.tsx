@@ -332,13 +332,41 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       for (const docItem of liveProduitsSync.data) {
         if (!docItem?.id) continue;
         const existing = byId.get(docItem.id);
+        const modPatch: Partial<MaterialItem> = {
+          ...(typeof docItem.name === 'string' && docItem.name.trim() ? { name: docItem.name } : {}),
+          ...(typeof docItem.inStock === 'boolean' ? { inStock: docItem.inStock } : {}),
+          ...(typeof docItem.priceCdf === 'number' ? { priceCdf: docItem.priceCdf } : {}),
+          ...(typeof docItem.unit === 'string' ? { unit: docItem.unit } : {}),
+          ...(typeof docItem.status === 'string' ? { status: docItem.status } : {}),
+          ...(typeof docItem.statut === 'string' ? { statut: docItem.statut } : {}),
+          ...(typeof docItem.approved === 'boolean' ? { approved: docItem.approved } : {}),
+          ...(typeof docItem.visible === 'boolean' ? { visible: docItem.visible } : {}),
+        };
         if (existing) {
           byId.set(docItem.id, {
             ...existing,
-            ...(typeof docItem.name === 'string' && docItem.name.trim() ? { name: docItem.name } : {}),
-            ...(typeof docItem.inStock === 'boolean' ? { inStock: docItem.inStock } : {}),
-            ...(typeof docItem.priceCdf === 'number' ? { priceCdf: docItem.priceCdf } : {}),
-            ...(typeof docItem.unit === 'string' ? { unit: docItem.unit } : {}),
+            ...modPatch,
+          });
+        } else {
+          byId.set(docItem.id, {
+            id: docItem.id,
+            sellerId: typeof docItem.sellerId === 'string' ? docItem.sellerId : '',
+            name: typeof docItem.name === 'string' ? docItem.name : 'Produit vendeur',
+            category: typeof docItem.category === 'string' ? docItem.category : 'Boutique',
+            unit: typeof docItem.unit === 'string' ? docItem.unit : 'Unité',
+            priceCdf: typeof docItem.priceCdf === 'number' ? docItem.priceCdf : 0,
+            supplier: typeof docItem.supplier === 'string' ? docItem.supplier : 'Vendeur Marché',
+            sellerPhone: typeof docItem.sellerPhone === 'string' ? docItem.sellerPhone : typeof docItem.whatsapp === 'string' ? docItem.whatsapp : '',
+            whatsapp: typeof docItem.whatsapp === 'string' ? docItem.whatsapp : undefined,
+            province: typeof docItem.province === 'string' ? docItem.province : 'Kinshasa',
+            commune: typeof docItem.commune === 'string' ? docItem.commune : 'Gombe',
+            photoUrl: typeof docItem.photoUrl === 'string' ? docItem.photoUrl : undefined,
+            photoDataUrl: typeof docItem.photoDataUrl === 'string' ? docItem.photoDataUrl : undefined,
+            visualKey: (typeof docItem.visualKey === 'string' ? docItem.visualKey : 'ciment') as MaterialItem['visualKey'],
+            description: typeof docItem.description === 'string' ? docItem.description : '',
+            inStock: typeof docItem.inStock === 'boolean' ? docItem.inStock : false,
+            marketCategory: (typeof docItem.marketCategory === 'string' ? docItem.marketCategory : 'Boutique') as MaterialItem['marketCategory'],
+            ...modPatch,
           });
         }
       }

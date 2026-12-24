@@ -290,6 +290,9 @@ export const MarketView: React.FC<MarketViewProps> = ({
         : null;
     const list = materials.length > 0 ? materials : sampleMaterials;
     return list.filter((m) => {
+      if (m.inStock !== true || m.visible === false) return false;
+      const st = String(m.statut || m.status || '').trim().toLowerCase();
+      if (st && st !== 'approuve' && st !== 'approuvee') return false;
       if (activeCatTab !== 'Tout' && resolveMarketBucket(m) !== activeCatTab) return false;
       if (activeMarketCat) {
         const hayCat = `${m.name} ${m.category} ${m.description} ${m.supplier}`.toLowerCase();
@@ -730,10 +733,10 @@ export const MarketView: React.FC<MarketViewProps> = ({
       setSellSuccess(
         tx(
           lang,
-          'Produit publié en direct sur le Marché NAYOPRO !',
-          'Eloko ebimi na direct na Zando NAYOPRO !',
-          'Product published live on NAYOPRO Market!',
-          'Bidhaa imechapishwa moja kwa moja kwenye Soko la NAYOPRO!'
+          'Produit envoyé ! Il apparaîtra sur le Marché NAYOPRO après approbation de l’Administrateur.',
+          'Eloko etindami ! Ekomonana na Zando NAYOPRO nsima ya bondimi ya Admin.',
+          'Product submitted! It will appear on NAYOPRO Market after Admin approval.',
+          'Bidhaa imetumwa! Itaonekana kwenye Soko la NAYOPRO baada ya idhini ya Admin.'
         )
       );
       setSellNom('');

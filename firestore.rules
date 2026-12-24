@@ -58,6 +58,16 @@ service cloud.firestore {
         && ('visible' in data && data.visible == true);
     }
 
+    function isPublicApprovedProduct(data) {
+      return isPublicSafeDoc(data)
+        && ('inStock' in data && data.inStock == true)
+        && (
+          ('statut' in data && data.statut == 'approuve')
+          || ('status' in data && data.status == 'approuve')
+        )
+        && ('visible' in data && data.visible == true);
+    }
+
     function isValidOwnCreate(data) {
       return !hasSecretAdFields(data)
         && (!('ownerUid' in data) || data.ownerUid == request.auth.uid)
@@ -152,12 +162,31 @@ service cloud.firestore {
       allow create, update, delete: if isAdmin();
     }
 
-    // Produits marché : création connectée, modif/suppr propriétaire ou Admin
+    // Produits marché : seuls les produits approuvés, visibles et en stock sont publics; Admin voit et gère tout
     match /produits_marche/{id} {
-      allow get: if isValidId(id) && (isAdmin() || isPublicSafeDoc(resource.data));
-      allow list: if isAdmin() || isPublicSafeDoc(resource.data);
-      allow create: if isSignedIn() && isValidId(id) && (isAdmin() || (incoming().sellerId == request.auth.uid && !hasSecretAdFields(incoming())));
-      allow update: if isSignedIn() && isValidId(id) && (isAdmin() || (existing().sellerId == request.auth.uid && incoming().sellerId == existing().sellerId && !hasSecretAdFields(incoming())));
+      allow get: if isValidId(id) && (isAdmin() || isPublicApprovedProduct(resource.data));
+      allow list: if isAdmin() || isPublicApprovedProduct(resource.data);
+      allow create: if isSignedIn() && isValidId(id) && (
+        isAdmin()
+        || (
+          incoming().sellerId == request.auth.uid
+          && !hasSecretAdFields(incoming())
+          && incoming().statut == 'en_attente'
+          && incoming().status == 'en_attente'
+          && incoming().visible == false
+        )
+      );
+      allow update: if isSignedIn() && isValidId(id) && (
+        isAdmin()
+        || (
+          existing().sellerId == request.auth.uid
+          && incoming().sellerId == existing().sellerId
+          && !hasSecretAdFields(incoming())
+          && incoming().get('statut', '') == existing().get('statut', '')
+          && incoming().get('status', '') == existing().get('status', '')
+          && incoming().get('visible', false) == existing().get('visible', false)
+        )
+      );
       allow delete: if isSignedIn() && isValidId(id) && (isAdmin() || existing().sellerId == request.auth.uid);
     }
 

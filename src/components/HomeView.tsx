@@ -365,7 +365,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   // Produits Marché publiés mis en avant
   const featuredMarket = useMemo(() => {
-    const inStock = materials.filter((m) => m.inStock !== false);
+    const inStock = materials.filter((m) => {
+      if (m.inStock !== true || m.visible === false) return false;
+      const st = String(m.statut || m.status || '').trim().toLowerCase();
+      if (st && st !== 'approuve' && st !== 'approuvee') return false;
+      return true;
+    });
     const flagged = inStock.filter((m) => m.featuredHome);
     if (flagged.length >= 4) return flagged.slice(0, 4);
     const merged = [...flagged];

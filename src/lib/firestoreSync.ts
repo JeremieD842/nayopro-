@@ -2790,6 +2790,14 @@ export async function fetchOnlineSubscribers(adminMode = false): Promise<PublicS
 // 4. PRODUITS DU MARCHÉ (produits_marche)
 // =========================================================================
 
+export function isMaterialPubliclyVisible(m: Pick<MaterialItem, 'inStock' | 'statut' | 'status' | 'visible'>): boolean {
+  if (m.inStock !== true) return false;
+  if (m.visible !== true) return false;
+  const st = String(m.statut || '').trim().toLowerCase();
+  const status = String(m.status || '').trim().toLowerCase();
+  return st === 'approuve' || st === 'approuvee' || status === 'approuve' || status === 'approuvee';
+}
+
 export async function publishMaterialOnline(
   material: MaterialItem,
   options: { requireGoogleAuth?: boolean; isPublicSellerPost?: boolean } = {}
@@ -2801,6 +2809,14 @@ export async function publishMaterialOnline(
   const safeId = toValidId(material.id, 'mat');
   const safePhoto = await shrinkImageDataUrlIfNeeded(material.photoDataUrl || material.photoUrl, 440_000);
   const cleanPhone = (material.whatsapp || material.sellerPhone || '').replace(/\s+/g, '').slice(0, 60);
+  const rawAdminStatus = String(material.statut || material.status || 'approuve').trim().toLowerCase();
+  const isApprovedAdmin = rawAdminStatus === 'approuve' || rawAdminStatus === 'approuvee';
+  const resolvedVisible = options.isPublicSellerPost
+    ? false
+    : typeof material.visible === 'boolean'
+      ? material.visible
+      : Boolean(material.inStock) && isApprovedAdmin;
+  const resolvedStatus = options.isPublicSellerPost ? 'en_attente' : rawAdminStatus;
   const payload: Record<string, unknown> = {
     id: safeId,
     sellerId: (material.sellerId || 'admin-market').slice(0, 128),
@@ -2825,6 +2841,10 @@ export async function publishMaterialOnline(
     visualKey: (material.visualKey || 'ciment').slice(0, 60),
     description: (material.description || '').slice(0, 800),
     inStock: Boolean(material.inStock),
+    statut: resolvedStatus,
+    status: resolvedStatus,
+    approved: options.isPublicSellerPost ? false : typeof material.approved === 'boolean' ? material.approved : isApprovedAdmin,
+    visible: resolvedVisible,
     featuredHome: options.isPublicSellerPost ? false : (typeof material.featuredHome === 'boolean' ? material.featuredHome : undefined),
     marketCategory: material.marketCategory || 'Matériaux',
   };
@@ -2873,6 +2893,10 @@ export async function publishProductDirectOnline(input: {
     visualKey: 'ciment',
     description: (input.description || '').trim().slice(0, 800),
     inStock: true,
+    statut: 'en_attente',
+    status: 'en_attente',
+    approved: false,
+    visible: false,
     featuredHome: false,
     marketCategory: 'Boutique',
   };
@@ -2886,21 +2910,72 @@ export function subscribeProduitsMarchePaginated(
   onError?: (err: Error) => void
 ): () => void {
   const safeLimit = Math.max(20, Math.min(500, limitCount || 20));
-  return subscribeFirestoreCollectionShared(
+  const mapByStatut = new Map<string, MaterialItem>();
+  const mapByStatus = new Map<string, MaterialItem>();
+  const emitMerged = () => {
+    const merged = new Map<string, MaterialItem>();
+    for (const [k, v] of mapByStatut.entries()) merged.set(k, v);
+    for (const [k, v] of mapByStatus.entries()) {
+      if (!merged.has(k)) merged.set(k, v);
+    }
+    const list = Array.from(merged.values())
+      .filter(isMaterialPubliclyVisible)
+      .sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''))
+      .slice(0, safeLimit);
+    onUpdate(list);
+  };
+
+  const unsubStatut = subscribeFirestoreCollectionShared(
     COLLECTIONS.produits,
-    { orderByField: 'createdAt', orderDirection: 'desc', limitCount: safeLimit },
+    {
+      limitCount: safeLimit,
+      whereClauses: [
+        { field: 'inStock', op: '==', value: true },
+        { field: 'visible', op: '==', value: true },
+        { field: 'statut', op: '==', value: 'approuve' },
+      ],
+    },
     (payload) => {
-      onUpdate(
-        payload.docs
-          .map((d) => materialFromDoc(d, d.id))
-          .filter((m) => m.inStock)
-      );
+      mapByStatut.clear();
+      for (const d of payload.docs) {
+        const item = materialFromDoc(d, d.id);
+        mapByStatut.set(item.id, item);
+      }
+      emitMerged();
     },
     (err) => {
       console.warn('Firestore produits_marche listener notice:', err);
       if (onError) onError(err);
     }
   );
+
+  const unsubStatus = subscribeFirestoreCollectionShared(
+    COLLECTIONS.produits,
+    {
+      limitCount: safeLimit,
+      whereClauses: [
+        { field: 'inStock', op: '==', value: true },
+        { field: 'visible', op: '==', value: true },
+        { field: 'status', op: '==', value: 'approuve' },
+      ],
+    },
+    (payload) => {
+      mapByStatus.clear();
+      for (const d of payload.docs) {
+        const item = materialFromDoc(d, d.id);
+        mapByStatus.set(item.id, item);
+      }
+      emitMerged();
+    },
+    () => {
+      // ignore secondary query error safely
+    }
+  );
+
+  return () => {
+    unsubStatut();
+    unsubStatus();
+  };
 }
 
 export function subscribeAllProduitsMarcheOnline(
@@ -2960,6 +3035,10 @@ function materialFromDoc(raw: Record<string, unknown>, id: string): MaterialItem
     visualKey: (raw.visualKey as MaterialItem['visualKey']) || 'ciment',
     description: String(raw.description || ''),
     inStock: Boolean(raw.inStock),
+    status: raw.status ? String(raw.status) : undefined,
+    statut: raw.statut ? String(raw.statut) : undefined,
+    approved: typeof raw.approved === 'boolean' ? raw.approved : undefined,
+    visible: typeof raw.visible === 'boolean' ? raw.visible : undefined,
     featuredHome: typeof raw.featuredHome === 'boolean' ? raw.featuredHome : undefined,
     marketCategory: (raw.marketCategory as MaterialItem['marketCategory']) || 'Matériaux',
     createdAt: timestampToIso(raw.createdAt, ''),

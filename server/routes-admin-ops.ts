@@ -1612,6 +1612,10 @@ export function registerAdminOpsRoutes(app: Express): void {
       visualKey: visualRaw || 'ciment',
       description,
       inStock: typeof req.body?.inStock === 'boolean' ? req.body.inStock : true,
+      statut: 'approuve',
+      status: 'approuve',
+      approved: true,
+      visible: typeof req.body?.inStock === 'boolean' ? req.body.inStock : true,
       marketCategory,
       createdAt: new Date().toISOString(),
     };
@@ -1647,6 +1651,14 @@ export function registerAdminOpsRoutes(app: Express): void {
     }
     if (typeof req.body?.description === 'string') mat.description = sanitizeText(req.body.description, 300);
     if (typeof req.body?.inStock === 'boolean') mat.inStock = req.body.inStock;
+    if (typeof req.body?.approved === 'boolean') mat.approved = req.body.approved;
+    if (typeof req.body?.visible === 'boolean') mat.visible = req.body.visible;
+    if (typeof req.body?.statut === 'string' && sanitizeText(req.body.statut, 30)) {
+      mat.statut = sanitizeText(req.body.statut, 30).toLowerCase();
+    }
+    if (typeof req.body?.status === 'string' && sanitizeText(req.body.status, 30)) {
+      mat.status = sanitizeText(req.body.status, 30).toLowerCase();
+    }
     if (typeof req.body?.marketCategory === 'string') {
       const mc = sanitizeText(req.body.marketCategory, 40);
       if (mc === 'Matériaux' || mc === 'Location Grue' || mc === 'Boutique') mat.marketCategory = mc;

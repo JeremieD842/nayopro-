@@ -166,6 +166,10 @@ export function registerPubsRoutes(app: Express): void {
       visualKey,
       description,
       inStock: true,
+      statut: 'en_attente',
+      status: 'en_attente',
+      approved: false,
+      visible: false,
     };
     db.materials.unshift(material);
     saveDatabase();

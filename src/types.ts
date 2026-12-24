@@ -329,6 +329,10 @@ export interface MaterialItem {
   visualKey: MaterialVisualKey;
   description: string;
   inStock: boolean;
+  status?: string;
+  statut?: string;
+  approved?: boolean;
+  visible?: boolean;
   featuredHome?: boolean;
   marketCategory?: 'Matériaux' | 'Location Grue' | 'Boutique';
   createdAt?: string;
