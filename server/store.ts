@@ -2288,8 +2288,45 @@ function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
       reencryptedLegacy = true;
     }
   }
+  let cleanedDemoBossPhones = false;
+  const isBossDemoPhone = (val: unknown): boolean =>
+    typeof val === 'string' && val.trim().length > 0 && isSamePhoneNumber(val, effectiveFounderPhone);
+  for (const u of nextState.users) {
+    if (u.role !== 'ADMIN' && u.id !== 'usr-admin-owner' && !isBossEmail(u.email) && isBossDemoPhone(u.phone)) {
+      u.phone = '';
+      cleanedDemoBossPhones = true;
+    }
+  }
+  for (const p of nextState.providers) {
+    if (isBossDemoPhone(p.phone)) {
+      p.phone = '';
+      cleanedDemoBossPhones = true;
+    }
+  }
+  for (const m of nextState.materials) {
+    if (isBossDemoPhone(m.sellerPhone)) {
+      m.sellerPhone = '';
+      cleanedDemoBossPhones = true;
+    }
+  }
+  for (const c of nextState.conversations) {
+    if (isBossDemoPhone(c.partnerPhone)) {
+      const realPartner = c.partnerProviderId
+        ? nextState.providers.find((p) => p.id === c.partnerProviderId)
+        : undefined;
+      c.partnerPhone = realPartner && realPartner.phone && !isBossDemoPhone(realPartner.phone) ? realPartner.phone : '';
+      cleanedDemoBossPhones = true;
+    }
+  }
+  for (const ep of nextState.espacePosts || []) {
+    if (isBossDemoPhone(ep.authorPhone)) {
+      ep.authorPhone = '';
+      cleanedDemoBossPhones = true;
+    }
+  }
+
   const syncedMatricules = syncMatriculesAndProvinces(nextState, false);
-  if (reencryptedLegacy || needsAdminSync || missingAdmin || syncedProvidersGeo || syncedMatricules || needsToutEn1Collections || !parsed.siteSettings || !parsed.visitorStats || !Array.isArray(parsed.broadcasts) || !fs.existsSync(DB_BACKUP_PATH)) {
+  if (cleanedDemoBossPhones || reencryptedLegacy || needsAdminSync || missingAdmin || syncedProvidersGeo || syncedMatricules || needsToutEn1Collections || !parsed.siteSettings || !parsed.visitorStats || !Array.isArray(parsed.broadcasts) || !fs.existsSync(DB_BACKUP_PATH)) {
     saveDatabase(nextState);
   }
   return nextState;

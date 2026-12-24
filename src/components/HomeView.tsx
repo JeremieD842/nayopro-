@@ -25,6 +25,7 @@ import {
   isExpertVerifiedStrict,
 } from '../data/kinshasaData.ts';
 import { api, buildWhatsAppLink, getContactGoUrl } from '../lib/api.ts';
+import { hasCardPhone } from '../lib/cardFormat.ts';
 import { DEFAULT_MAX_PRICE_FILTER, MultiPrice, formatSpaced, useCurrency } from '../lib/currency.tsx';
 import { LANGUAGE_LABELS, tx, useLanguage } from '../lib/i18n.tsx';
 import { getLocalizedDeptName, getLocalizedService } from '../lib/translations/departments.ts';
@@ -1023,47 +1024,58 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    {isBusy ? (
-                      <button
-                        type="button"
-                        disabled
-                        className="min-h-[42px] rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-xs font-black flex items-center justify-center gap-1 cursor-not-allowed"
-                      >
-                        <ShieldAlert className="w-3.5 h-3.5" />
-                        {t.busyBadgeLabel}
-                      </button>
-                    ) : (
-                      <a
-                        href={getContactGoUrl('provider', expert.id, 'tel', undefined, 'home-featured')}
-                        className="min-h-[42px] rounded-xl bg-[#071A3E] hover:bg-[#0A2A5E] text-white text-xs font-black flex items-center justify-center gap-1.5"
-                      >
-                        <Phone className="w-3.5 h-3.5 text-[#FFC107]" />
-                        {t.callNormalBtn}
-                      </a>
-                    )}
-                    <a
-                      href={getContactGoUrl(
-                        'provider',
-                        expert.id,
-                        'whatsapp',
-                        tx(
-                          lang,
-                          `Bonjour ${expert.name}, je vous contacte via NAYOPRO (${expert.profession}).`,
-                          `Mbote ${expert.name}, nabengi yo na nzela ya NAYOPRO (${expert.profession}).`,
-                          `Hello ${expert.name}, I am contacting you via NAYOPRO (${expert.profession}).`,
-                          `Habari ${expert.name}, nawasiliana nawe kupitia NAYOPRO (${expert.profession}).`
-                        ),
-                        'home-featured'
+                  {hasCardPhone(expert.whatsapp || expert.phone) ? (
+                    <div className="grid grid-cols-2 gap-2">
+                      {isBusy ? (
+                        <button
+                          type="button"
+                          disabled
+                          className="min-h-[42px] rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-xs font-black flex items-center justify-center gap-1 cursor-not-allowed"
+                        >
+                          <ShieldAlert className="w-3.5 h-3.5" />
+                          {t.busyBadgeLabel}
+                        </button>
+                      ) : (
+                        <a
+                          href={getContactGoUrl('provider', expert.id, 'tel', undefined, 'home-featured')}
+                          className="min-h-[42px] rounded-xl bg-[#071A3E] hover:bg-[#0A2A5E] text-white text-xs font-black flex items-center justify-center gap-1.5"
+                        >
+                          <Phone className="w-3.5 h-3.5 text-[#FFC107]" />
+                          {t.callNormalBtn}
+                        </a>
                       )}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="min-h-[42px] rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-xs font-black flex items-center justify-center gap-1.5"
+                      <a
+                        href={getContactGoUrl(
+                          'provider',
+                          expert.id,
+                          'whatsapp',
+                          tx(
+                            lang,
+                            `Bonjour ${expert.name}, je vous contacte via NAYOPRO (${expert.profession}).`,
+                            `Mbote ${expert.name}, nabengi yo na nzela ya NAYOPRO (${expert.profession}).`,
+                            `Hello ${expert.name}, I am contacting you via NAYOPRO (${expert.profession}).`,
+                            `Habari ${expert.name}, nawasiliana nawe kupitia NAYOPRO (${expert.profession}).`
+                          ),
+                          'home-featured'
+                        )}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-h-[42px] rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-xs font-black flex items-center justify-center gap-1.5"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        {t.whatsappBtn}
+                      </a>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onSelectExpert(expert)}
+                      className="w-full min-h-[42px] rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-xs font-black flex items-center justify-center gap-1.5"
                     >
                       <MessageCircle className="w-3.5 h-3.5" />
-                      {t.whatsappBtn}
-                    </a>
-                  </div>
+                      {tx(lang, 'Contacter via la plateforme', 'Solola na NAYOPRO', 'Contact via platform', 'Wasiliana kupitia NAYOPRO')}
+                    </button>
+                  )}
                 </div>
               );
             })}

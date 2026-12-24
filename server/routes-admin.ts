@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Express } from 'express';
-import { BOSS_EMAIL, BOSS_UID, isBossEmail } from '../shared/boss.ts';
+import { BOSS_EMAIL, BOSS_UID, isBossEmail, isSamePhoneNumber } from '../shared/boss.ts';
 import { isExpertVerifiedStrict } from '../src/data/kinshasaData.ts';
 import {
   resolvePaymentNumbers,
@@ -705,8 +705,10 @@ export function registerAdminRoutes(app: Express): void {
       ) {
         continue;
       }
-      const normPhone = normalizeKinshasaPhone(phone);
-      const canonicalPhone = normPhone.length >= 9 ? `+${normPhone}` : phone;
+      const founderPhone = getEffectiveFounderPhone(db);
+      const safeRawPhone = phone && isSamePhoneNumber(phone, founderPhone) ? '' : phone;
+      const normPhone = normalizeKinshasaPhone(safeRawPhone);
+      const canonicalPhone = normPhone.length >= 9 ? `+${normPhone}` : safeRawPhone;
       const normEmail = email.trim().toLowerCase();
       const rawRemoteCode = sanitizeText(r.adminVisibleCode, 16).replace(/\s+/g, '');
       const validRemoteCode = /^\d{4}$/.test(rawRemoteCode) ? rawRemoteCode : '';
@@ -790,7 +792,10 @@ export function registerAdminRoutes(app: Express): void {
           commune: sanitizeText(p.commune, 80) || 'Gombe',
           quartier: sanitizeText(p.quartier, 100) || undefined,
           zones: Array.isArray(p.zones) ? (p.zones as string[]) : [sanitizeText(p.commune, 80) || 'Gombe'],
-          phone: sanitizeText(p.phone, 40) || '',
+          phone: (() => {
+            const rawProvPhone = sanitizeText(p.phone, 40) || '';
+            return rawProvPhone && isSamePhoneNumber(rawProvPhone, getEffectiveFounderPhone(db)) ? '' : rawProvPhone;
+          })(),
           email: sanitizeText(p.email, 160) || '',
           priceCdf: typeof p.priceCdf === 'number' ? p.priceCdf : null,
           priceLabel: sanitizeText(p.priceLabel, 100) || 'Prix sur devis',

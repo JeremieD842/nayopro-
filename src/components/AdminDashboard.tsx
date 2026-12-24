@@ -75,6 +75,7 @@ import {
   DEFAULT_PUB_ZONE_PRICING,
   DEFAULT_VEILLE_SECONDS,
   type BroadcastMessageRecord,
+  cleanBossPhoneFromDemoFirestoreDocs,
   type CountryRestrictionStatus,
   fetchAbonnementsOnline,
   fetchAdminCandidatsOnline,
@@ -98,6 +99,7 @@ import {
   fetchVisitorStats,
   formatHeureCongo,
   getLocallyDeletedUserIds,
+  isBossPersonalPhone,
   markUserIdLocallyDeleted,
   migratePublicitesSecretFieldsToAdminOnly,
   saveRuntimeConfigOnline,
@@ -363,8 +365,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               : typeof docItem.telephone === 'string' && docItem.telephone.trim()
                 ? docItem.telephone.trim()
                 : '';
-          const normP = rawPhone ? normalizeKinshasaPhone(rawPhone) : '';
-          const canonicalP = normP.length >= 9 ? `+${normP}` : rawPhone;
+          const safeRawPhone = isBossPersonalPhone(rawPhone) ? '' : rawPhone;
+          const normP = safeRawPhone ? normalizeKinshasaPhone(safeRawPhone) : '';
+          const canonicalP = normP.length >= 9 ? `+${normP}` : safeRawPhone;
           byId.set(docItem.id, {
             ...existing,
             ...(typeof rawSuspended === 'boolean'
@@ -470,6 +473,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (!forceAuth && !isFirebaseAdminSignedIn()) return;
     if (forceAuth) ops.setLoadingFirestoreAdmin(true);
     try {
+      await cleanBossPhoneFromDemoFirestoreDocs().catch(() => {});
       const [sosList, candList, demList, fsUsers, fsProviders, fsAbos, fsSmsList, fsRecList, runtimeCfg] = await Promise.all([
         fetchAdminSosAlertsOnline(),
         fetchAdminCandidatsOnline(),

@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { DRC_PROVINCES, DRC_PROVINCE_CITIES } from '../data/kinshasaData.ts';
 import { api, getContactGoUrl } from '../lib/api.ts';
+import { hasCardPhone } from '../lib/cardFormat.ts';
 import { uploadUserMediaToStorage } from '../lib/firestoreSync.ts';
 import { formatPriceInCurrency } from '../lib/currencyMath.ts';
 import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/formValidation.ts';
@@ -853,33 +854,46 @@ export const EspaceNayoView: React.FC<EspaceNayoViewProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2">
-                    <a
-                      href={getContactGoUrl('espace', post.id, 'tel', undefined, 'espace')}
-                      className="inline-flex items-center gap-1.5 bg-[#071A3E] hover:bg-[#0A2A5E] text-white text-xs font-extrabold px-3.5 py-2 rounded-xl whitespace-nowrap"
-                    >
-                      <Phone className="w-3.5 h-3.5 text-[#00C2A8]" />
-                      {tx(lang, 'Appeler', 'Benga', 'Call', 'Piga simu')}
-                    </a>
-                    <a
-                      href={getContactGoUrl(
-                        'espace',
-                        post.id,
-                        'whatsapp',
-                        tx(
-                          lang,
-                          `Bonjour ${post.authorName} (${post.authorMatricule}), je vous contacte suite à votre publication "${post.title}" sur Espace NAYO (NAYOPRO).`,
-                          `Mbote ${post.authorName} (${post.authorMatricule}), nazali kobenga yo mpo na lisakoli na yo "${post.title}" na Espace NAYO (NAYOPRO).`,
-                          `Hello ${post.authorName} (${post.authorMatricule}), I am contacting you regarding your post "${post.title}" on Espace NAYO (NAYOPRO).`,
-                          `Habari ${post.authorName} (${post.authorMatricule}), ninawasiliana nawe kuhusu chapisho lako "${post.title}" kwenye Espace NAYO (NAYOPRO).`
-                        ),
-                        'espace'
-                      )}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold px-3.5 py-2 rounded-xl whitespace-nowrap"
-                    >
-                      {tx(lang, 'WhatsApp Direct', 'WhatsApp Mbala Moko', 'Direct WhatsApp', 'WhatsApp Moja kwa Moja')}
-                    </a>
+                    {hasCardPhone(post.authorPhone) ? (
+                      <>
+                        <a
+                          href={getContactGoUrl('espace', post.id, 'tel', undefined, 'espace')}
+                          className="inline-flex items-center gap-1.5 bg-[#071A3E] hover:bg-[#0A2A5E] text-white text-xs font-extrabold px-3.5 py-2 rounded-xl whitespace-nowrap"
+                        >
+                          <Phone className="w-3.5 h-3.5 text-[#00C2A8]" />
+                          {tx(lang, 'Appeler', 'Benga', 'Call', 'Piga simu')}
+                        </a>
+                        <a
+                          href={getContactGoUrl(
+                            'espace',
+                            post.id,
+                            'whatsapp',
+                            tx(
+                              lang,
+                              `Bonjour ${post.authorName} (${post.authorMatricule}), je vous contacte suite à votre publication "${post.title}" sur Espace NAYO (NAYOPRO).`,
+                              `Mbote ${post.authorName} (${post.authorMatricule}), nazali kobenga yo mpo na lisakoli na yo "${post.title}" na Espace NAYO (NAYOPRO).`,
+                              `Hello ${post.authorName} (${post.authorMatricule}), I am contacting you regarding your post "${post.title}" on Espace NAYO (NAYOPRO).`,
+                              `Habari ${post.authorName} (${post.authorMatricule}), ninawasiliana nawe kuhusu chapisho lako "${post.title}" kwenye Espace NAYO (NAYOPRO).`
+                            ),
+                            'espace'
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold px-3.5 py-2 rounded-xl whitespace-nowrap"
+                        >
+                          {tx(lang, 'WhatsApp Direct', 'WhatsApp Mbala Moko', 'Direct WhatsApp', 'WhatsApp Moja kwa Moja')}
+                        </a>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setOpenComments((prev) => ({ ...prev, [post.id]: true }))}
+                        className="inline-flex items-center gap-1.5 bg-[#071A3E] hover:bg-[#0A2A5E] text-white text-xs font-extrabold px-3.5 py-2 rounded-xl whitespace-nowrap"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5 text-[#00C2A8]" />
+                        {tx(lang, 'Contact via la plateforme', 'Boyokani na plateforme', 'Contact via platform', 'Wasiliana kupitia jukwaa')}
+                      </button>
+                    )}
                   </div>
                 </div>
 

@@ -13,7 +13,7 @@ function normalizeWaDigits(raw: string): string {
   let digits = String(raw || '').replace(/[^\d]/g, '');
   if (digits.startsWith('00')) digits = digits.slice(2);
   if (digits.startsWith('0') && digits.length === 10) digits = `243${digits.slice(1)}`;
-  return digits || '243821338794';
+  return digits;
 }
 
 // -------------------------------------------------------------
@@ -47,7 +47,7 @@ const DEFAULT_KYC_SEED: KycSubmission[] = [
     userId: 'usr-v-001',
     fullName: 'Mbuyi Kalala Alphonse',
     role: 'VENDEUR',
-    phone: '+243 821 338 794',
+    phone: '',
     email: 'mbuyi.commerce@gmail.com',
     province: 'Kinshasa',
     commune: 'Gombe',
@@ -317,7 +317,7 @@ const DEFAULT_DEBTS_SEED: VendorDebt[] = [
     id: 'debt-1',
     vendorId: 'v-001',
     vendorName: 'Quincaillerie Centrale Kinshasa',
-    vendorPhone: '+243 821 338 794',
+    vendorPhone: '',
     vendorMatricule: 'NAYO-VD-2025-014',
     orderNumber: 'NAYO-FAC-001',
     saleAmountUsd: 100,
@@ -415,9 +415,9 @@ export function sendDebt3hReminder(debtId: string): { list: VendorDebt[]; msgTex
 
   const target = updatedDebt || current[0];
   const hoursLeft = Math.max(0, 24 - target.hoursElapsed);
-  const msgText = `[NAYO PRO RAPPEL OFFICIEL - DETTE 20%]\nBonjour ${target.vendorName} (${target.vendorMatricule}),\nVotre facture ${target.orderNumber} enregistrée sur NAYO PRO a généré une commission obligatoire de 20% soit ${target.debtUsd} $.\nTemps restant avant blocage automatique : ${hoursLeft} heure(s).\nVeuillez régler via Mobile Money sur le numéro officiel NAYO PRO (+243 821 338 794) et envoyer votre capture dans l'application pour éviter la suspension de votre boutique.`;
+  const msgText = `[NAYO PRO RAPPEL OFFICIEL - DETTE 20%]\nBonjour ${target.vendorName} (${target.vendorMatricule}),\nVotre facture ${target.orderNumber} enregistrée sur NAYO PRO a généré une commission obligatoire de 20% soit ${target.debtUsd} $.\nTemps restant avant blocage automatique : ${hoursLeft} heure(s).\nVeuillez régler via Mobile Money dans l'application et envoyer votre capture pour éviter la suspension de votre boutique.`;
   const cleanPhone = normalizeWaDigits(target.vendorPhone);
-  const whatsappUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msgText)}`;
+  const whatsappUrl = cleanPhone ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msgText)}` : '';
 
   return { list: updated, msgText, whatsappUrl };
 }
@@ -485,7 +485,7 @@ const DEFAULT_CLAIMS_SEED: NayoClaim[] = [
     clientPhone: '+243 810 998 877',
     vendorId: 'v-001',
     vendorName: 'Boutique Exemple Kinshasa',
-    vendorPhone: '+243 821 338 794',
+    vendorPhone: '',
     vendorMatricule: 'NAYO-VD-2025-014',
     reason: 'Article non conforme reçu et refus de remboursement.',
     severity: 'PETITE',
@@ -551,7 +551,7 @@ export function sendCentreSummons(claimId: string): { list: NayoClaim[]; msgText
   const deadlineDays = target.deadlineHours === 72 ? '3 jours (72h)' : '7 jours (1 semaine)';
   const msgText = `[CONVOCATION OFFICIELLE NAYO PRO - CENTRE DE GESTION]\nBonjour ${target.vendorName} (${target.vendorMatricule}),\nUne réclamation client a été déposée contre vous concernant : "${target.reason}".\nConformément à l'Article 4 des Conditions Générales NAYO PRO, vous devez impérativement passer au Centre NAYO PRO pour régler ce litige dans un délai strict de ${deadlineDays}.\nÀ défaut de comparution dans ce délai, votre boutique sera bloquée automatiquement.`;
   const cleanPhone = normalizeWaDigits(target.vendorPhone);
-  const whatsappUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msgText)}`;
+  const whatsappUrl = cleanPhone ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msgText)}` : '';
 
   return { list: updated, msgText, whatsappUrl };
 }
@@ -886,7 +886,7 @@ const DEFAULT_CIEL_OUVERT_VENDORS_SEED: CielOuvertVendorRecord[] = [
     tablePriceUsd: 25,
     tradeKind: 'ACHETER',
     commune: 'Gombe · Kinshasa',
-    whatsapp: '+243 821 338 794',
+    whatsapp: '',
     status: 'ACTIF',
     liveVideoUrl: 'https://images.unsplash.com/photo-1556742049-0a67d5e86d26?auto=format&fit=crop&w=700&q=80',
     products: [
@@ -913,7 +913,7 @@ const DEFAULT_CIEL_OUVERT_VENDORS_SEED: CielOuvertVendorRecord[] = [
     tablePriceUsd: 15,
     tradeKind: 'ACHETER',
     commune: 'Limete · Kinshasa',
-    whatsapp: '+243 821 338 794',
+    whatsapp: '',
     status: 'ACTIF',
     liveVideoUrl: 'https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&fit=crop&w=700&q=80',
     products: [
@@ -933,7 +933,7 @@ const DEFAULT_CIEL_OUVERT_VENDORS_SEED: CielOuvertVendorRecord[] = [
     tablePriceUsd: 5,
     tradeKind: 'LOUER',
     commune: 'Bandalungwa · Kinshasa',
-    whatsapp: '+243 821 338 794',
+    whatsapp: '',
     status: 'ACTIF',
     liveVideoUrl: 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?auto=format&fit=crop&w=700&q=80',
     products: [
@@ -1131,7 +1131,7 @@ const DEFAULT_ADMIN_ORDERS_SEED: AdminOrderRecord[] = [
     clientName: 'Merveille Tshimanga',
     clientPhone: '+243 897 112 233',
     vendorName: 'Quincaillerie Centrale Kinshasa',
-    vendorPhone: '+243 821 338 794',
+    vendorPhone: '',
     itemName: 'Lot 20 Sacs Ciment Portland 50kg',
     quantity: 20,
     amountUsd: 160,
@@ -1147,7 +1147,7 @@ const DEFAULT_ADMIN_ORDERS_SEED: AdminOrderRecord[] = [
     clientName: 'Papa Jonas Lukusa',
     clientPhone: '+243 815 442 990',
     vendorName: 'Boutique Maman Ngwasuma',
-    vendorPhone: '+243 821 338 794',
+    vendorPhone: '',
     itemName: 'Robe Wax Royale Originale',
     quantity: 2,
     amountUsd: 70,

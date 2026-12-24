@@ -34,6 +34,7 @@ import { BRAND_INFO, isExpertVerifiedStrict } from '../data/kinshasaData.ts';
 import { tx, useLanguage } from '../lib/i18n.tsx';
 import { useCurrency } from '../lib/currency.tsx';
 import { getContactGoUrl } from '../lib/api.ts';
+import { hasCardPhone } from '../lib/cardFormat.ts';
 import { FOLLOW_UPDATED_EVENT, isFollowingId, toggleFollowId } from '../lib/captureValidation.ts';
 import {
   getLocalizedDeptDesc,
@@ -398,45 +399,58 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100 dark:border-slate-800">
-                      {isBusy ? (
+                      {hasCardPhone(exp.whatsapp || exp.phone) ? (
+                        <>
+                          {isBusy ? (
+                            <button
+                              type="button"
+                              disabled
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-500 text-xs font-black cursor-not-allowed"
+                            >
+                              <ShieldAlert className="w-3.5 h-3.5" />
+                              {t.busyBadgeLabel}
+                            </button>
+                          ) : (
+                            <a
+                              href={getContactGoUrl('provider', exp.id, 'tel', undefined, 'depts_services')}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#071A3E] hover:bg-[#0A2A5E] text-white text-xs font-black"
+                            >
+                              <Phone className="w-3.5 h-3.5" />
+                              {t.callNormalBtn}
+                            </a>
+                          )}
+                          <a
+                            href={getContactGoUrl(
+                              'provider',
+                              exp.id,
+                              'whatsapp',
+                              tx(
+                                lang,
+                                `Bonjour ${exp.name}, je vous contacte depuis NAYOPRO (${deptName}).`,
+                                `Mbote ${exp.name}, nabengi yo na NAYOPRO (${deptName}).`,
+                                `Hello ${exp.name}, I am contacting you via NAYOPRO (${deptName}).`,
+                                `Habari ${exp.name}, nawasiliana nawe kupitia NAYOPRO (${deptName}).`
+                              ),
+                              'depts_services'
+                            )}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#00C2A8] hover:bg-emerald-500 text-[#071A3E] text-xs font-black"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            {t.whatsappBtn}
+                          </a>
+                        </>
+                      ) : (
                         <button
                           type="button"
-                          disabled
-                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-500 text-xs font-black cursor-not-allowed"
+                          onClick={() => onSelectProvider?.(exp)}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#00C2A8] hover:bg-emerald-500 text-[#071A3E] text-xs font-black"
                         >
-                          <ShieldAlert className="w-3.5 h-3.5" />
-                          {t.busyBadgeLabel}
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          {tx(lang, 'Contacter via la plateforme', 'Solola na NAYOPRO', 'Contact via platform', 'Wasiliana kupitia NAYOPRO')}
                         </button>
-                      ) : (
-                        <a
-                          href={getContactGoUrl('provider', exp.id, 'tel', undefined, 'depts_services')}
-                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#071A3E] hover:bg-[#0A2A5E] text-white text-xs font-black"
-                        >
-                          <Phone className="w-3.5 h-3.5" />
-                          {t.callNormalBtn}
-                        </a>
                       )}
-                      <a
-                        href={getContactGoUrl(
-                          'provider',
-                          exp.id,
-                          'whatsapp',
-                          tx(
-                            lang,
-                            `Bonjour ${exp.name}, je vous contacte depuis NAYOPRO (${deptName}).`,
-                            `Mbote ${exp.name}, nabengi yo na NAYOPRO (${deptName}).`,
-                            `Hello ${exp.name}, I am contacting you via NAYOPRO (${deptName}).`,
-                            `Habari ${exp.name}, nawasiliana nawe kupitia NAYOPRO (${deptName}).`
-                          ),
-                          'depts_services'
-                        )}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#00C2A8] hover:bg-emerald-500 text-[#071A3E] text-xs font-black"
-                      >
-                        <MessageCircle className="w-3.5 h-3.5" />
-                        {t.whatsappBtn}
-                      </a>
                       {onSelectProvider && (
                         <button
                           type="button"

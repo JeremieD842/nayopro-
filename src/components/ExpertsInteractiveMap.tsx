@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { DRC_PROVINCE_CITIES, DRC_PROVINCES } from '../data/kinshasaData.ts';
 import { api, getContactGoUrl } from '../lib/api.ts';
+import { hasCardPhone } from '../lib/cardFormat.ts';
 import {
   DRC_CENTER,
   fetchInAppRoute,
@@ -388,20 +389,23 @@ export const ExpertsInteractiveMap: React.FC<ExpertsInteractiveMapProps> = ({
         const quartierText = expert.quartier
           ? `${provPrefix}${activeCommune} · ${quartierWord} ${expert.quartier}`
           : `${provPrefix}${activeCommune} (${secureAreaLabel})`;
-        const waHref = getContactGoUrl(
-          'provider',
-          expert.id,
-          'whatsapp',
-          tx(
-            lang,
-            `Bonjour ${safeName} (NAYOPRO) - ${safeProfession} (${activeCommune}).`,
-            `Mbote ${safeName} (NAYOPRO) - ${safeProfession} (${activeCommune}).`,
-            `Hello ${safeName} (NAYOPRO) - ${safeProfession} (${activeCommune}).`,
-            `Habari ${safeName} (NAYOPRO) - ${safeProfession} (${activeCommune}).`
-          ),
-          'map-popup'
-        );
-        const telHref = getContactGoUrl('provider', expert.id, 'tel', undefined, 'map-popup');
+        const hasDirectPhone = hasCardPhone(expert.whatsapp || expert.phone);
+        const waHref = hasDirectPhone
+          ? getContactGoUrl(
+              'provider',
+              expert.id,
+              'whatsapp',
+              tx(
+                lang,
+                `Bonjour ${safeName} (NAYOPRO) - ${safeProfession} (${activeCommune}).`,
+                `Mbote ${safeName} (NAYOPRO) - ${safeProfession} (${activeCommune}).`,
+                `Hello ${safeName} (NAYOPRO) - ${safeProfession} (${activeCommune}).`,
+                `Habari ${safeName} (NAYOPRO) - ${safeProfession} (${activeCommune}).`
+              ),
+              'map-popup'
+            )
+          : '';
+        const telHref = hasDirectPhone ? getContactGoUrl('provider', expert.id, 'tel', undefined, 'map-popup') : '';
 
         const bgColor = isSelected ? '#071A3E' : isDispo ? '#10B981' : '#00C2A8';
         const fgColor = isSelected ? '#FFFFFF' : '#071A3E';
@@ -423,16 +427,46 @@ export const ExpertsInteractiveMap: React.FC<ExpertsInteractiveMapProps> = ({
         });
 
         const dispoSuffix = isDispo ? ` · ${tx(lang, 'DISPO', 'AZALI', 'AVAILABLE', 'YUKO HAPA')}` : '';
-        const secureContactTxt = tx(
-          lang,
-          'Contact sécurisé NAYOPRO',
-          'Boyokani ya bokengi NAYOPRO',
-          'Verified NAYOPRO contact',
-          'Mawasiliano salama NAYOPRO'
-        );
+        const secureContactTxt = hasDirectPhone
+          ? tx(
+              lang,
+              'Contact sécurisé NAYOPRO',
+              'Boyokani ya bokengi NAYOPRO',
+              'Verified NAYOPRO contact',
+              'Mawasiliano salama NAYOPRO'
+            )
+          : tx(
+              lang,
+              'Contact via la plateforme',
+              'Boyokani na plateforme',
+              'Contact via platform',
+              'Wasiliana kupitia jukwaa'
+            );
         const viewProfileTxt = tx(lang, 'Voir la fiche', 'Tala fiche', 'View profile', 'Ona wasifu');
         const routeHereTxt = tx(lang, 'Itinéraire ici', 'Nzela awa', 'Route here', 'Njia hapa');
         const callTxt = tx(lang, 'APPELER', 'BENGA', 'CALL', 'PIGA SIMU');
+        const contactPlatformTxt = tx(
+          lang,
+          'Contact via la plateforme',
+          'Boyokani na plateforme',
+          'Contact via platform',
+          'Wasiliana kupitia jukwaa'
+        );
+
+        const popupContactRow = hasDirectPhone
+          ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:5px;">
+              <a href="${escapeHtml(telHref)}" data-nayo-call-id="${escapeHtml(expert.id)}" style="background:#f1f5f9;color:#071A3E;text-decoration:none;border:1px solid #cbd5e1;border-radius:8px;padding:5px 6px;font-weight:700;font-size:11px;text-align:center;">
+                ${escapeHtml(callTxt)}
+              </a>
+              <a href="${escapeHtml(waHref)}" target="_blank" rel="noopener noreferrer" style="background:#e6faf6;color:#071A3E;text-decoration:none;border:1px solid #00C2A8;border-radius:8px;padding:5px 6px;font-weight:700;font-size:11px;text-align:center;">
+                ${escapeHtml(t.whatsappBtn)}
+              </a>
+            </div>`
+          : `<div style="margin-top:5px;">
+              <button type="button" data-nayo-expert-id="${escapeHtml(expert.id)}" style="width:100%;background:#f1f5f9;color:#071A3E;border:1px solid #cbd5e1;border-radius:8px;padding:5px 6px;font-weight:700;font-size:11px;cursor:pointer;">
+                ${escapeHtml(contactPlatformTxt)}
+              </button>
+            </div>`;
 
         const popupHtml = `
           <div style="font-family:'DM Sans',sans-serif;min-width:225px;max-width:255px;line-height:1.35;">
@@ -451,14 +485,7 @@ export const ExpertsInteractiveMap: React.FC<ExpertsInteractiveMapProps> = ({
                 ${escapeHtml(routeHereTxt)}
               </button>
             </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:5px;">
-              <a href="${escapeHtml(telHref)}" data-nayo-call-id="${escapeHtml(expert.id)}" style="background:#f1f5f9;color:#071A3E;text-decoration:none;border:1px solid #cbd5e1;border-radius:8px;padding:5px 6px;font-weight:700;font-size:11px;text-align:center;">
-                ${escapeHtml(callTxt)}
-              </a>
-              <a href="${escapeHtml(waHref)}" target="_blank" rel="noopener noreferrer" style="background:#e6faf6;color:#071A3E;text-decoration:none;border:1px solid #00C2A8;border-radius:8px;padding:5px 6px;font-weight:700;font-size:11px;text-align:center;">
-                ${escapeHtml(t.whatsappBtn)}
-              </a>
-            </div>
+            ${popupContactRow}
           </div>
         `;
 
@@ -676,7 +703,10 @@ export const ExpertsInteractiveMap: React.FC<ExpertsInteractiveMapProps> = ({
                 <p className="flex items-center gap-1.5 font-mono-num text-[#0A2A5E] font-semibold">
                   <Phone className="w-3.5 h-3.5 text-[#00C2A8] shrink-0" />
                   <span>
-                    {tx(lang, 'Contact direct protégé', 'Boyokani ya bokengi', 'Protected direct contact', 'Mawasiliano salama')} ({activeSelection.expert.matricule || 'NAYOPRO'})
+                    {hasCardPhone(activeSelection.expert.whatsapp || activeSelection.expert.phone)
+                      ? tx(lang, 'Contact direct protégé', 'Boyokani ya bokengi', 'Protected direct contact', 'Mawasiliano salama')
+                      : tx(lang, 'Contact via la plateforme', 'Boyokani na plateforme', 'Contact via platform', 'Wasiliana kupitia jukwaa')}{' '}
+                    ({activeSelection.expert.matricule || 'NAYOPRO'})
                   </span>
                 </p>
               </div>
@@ -698,34 +728,47 @@ export const ExpertsInteractiveMap: React.FC<ExpertsInteractiveMapProps> = ({
                   <Navigation className="w-3.5 h-3.5 text-[#FFC107]" />
                   {tx(lang, 'Itinéraire', 'Nzela', 'Directions', 'Mwelekeo')}
                 </button>
-                <a
-                  href={getContactGoUrl('provider', activeSelection.expert.id, 'tel', undefined, 'map-sidebar')}
-                  className="min-h-[36px] rounded-xl border border-slate-300 bg-white text-[#0A2A5E] text-xs font-bold flex items-center justify-center gap-1 hover:border-[#00C2A8]"
-                >
-                  <Phone className="w-3.5 h-3.5 text-[#0A2A5E]" />
-                  {tx(lang, 'APPELER', 'BENGA', 'CALL', 'PIGA SIMU')}
-                </a>
-                <a
-                  href={getContactGoUrl(
-                    'provider',
-                    activeSelection.expert.id,
-                    'whatsapp',
-                    tx(
-                      lang,
-                      `Bonjour ${activeSelection.expert.name} (NAYOPRO) - ${activeSelection.expert.profession}.`,
-                      `Mbote ${activeSelection.expert.name} (NAYOPRO) - ${activeSelection.expert.profession}.`,
-                      `Hello ${activeSelection.expert.name} (NAYOPRO) - ${activeSelection.expert.profession}.`,
-                      `Habari ${activeSelection.expert.name} (NAYOPRO) - ${activeSelection.expert.profession}.`
-                    ),
-                    'map-sidebar'
-                  )}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-[36px] rounded-xl border border-[#00C2A8] bg-[#00C2A8]/10 text-[#0A2A5E] text-xs font-bold flex items-center justify-center gap-1 hover:bg-[#00C2A8]/20"
-                >
-                  <MessageCircle className="w-3.5 h-3.5 text-[#00C2A8]" />
-                  {t.whatsappBtn}
-                </a>
+                {hasCardPhone(activeSelection.expert.whatsapp || activeSelection.expert.phone) ? (
+                  <>
+                    <a
+                      href={getContactGoUrl('provider', activeSelection.expert.id, 'tel', undefined, 'map-sidebar')}
+                      className="min-h-[36px] rounded-xl border border-slate-300 bg-white text-[#0A2A5E] text-xs font-bold flex items-center justify-center gap-1 hover:border-[#00C2A8]"
+                    >
+                      <Phone className="w-3.5 h-3.5 text-[#0A2A5E]" />
+                      {tx(lang, 'APPELER', 'BENGA', 'CALL', 'PIGA SIMU')}
+                    </a>
+                    <a
+                      href={getContactGoUrl(
+                        'provider',
+                        activeSelection.expert.id,
+                        'whatsapp',
+                        tx(
+                          lang,
+                          `Bonjour ${activeSelection.expert.name} (NAYOPRO) - ${activeSelection.expert.profession}.`,
+                          `Mbote ${activeSelection.expert.name} (NAYOPRO) - ${activeSelection.expert.profession}.`,
+                          `Hello ${activeSelection.expert.name} (NAYOPRO) - ${activeSelection.expert.profession}.`,
+                          `Habari ${activeSelection.expert.name} (NAYOPRO) - ${activeSelection.expert.profession}.`
+                        ),
+                        'map-sidebar'
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[36px] rounded-xl border border-[#00C2A8] bg-[#00C2A8]/10 text-[#0A2A5E] text-xs font-bold flex items-center justify-center gap-1 hover:bg-[#00C2A8]/20"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5 text-[#00C2A8]" />
+                      {t.whatsappBtn}
+                    </a>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onSelectExpert(activeSelection.expert)}
+                    className="col-span-2 min-h-[36px] rounded-xl border border-slate-300 bg-white text-[#0A2A5E] text-xs font-bold flex items-center justify-center gap-1.5 hover:border-[#00C2A8]"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5 text-[#00C2A8]" />
+                    {tx(lang, 'Contact via la plateforme', 'Boyokani na plateforme', 'Contact via platform', 'Wasiliana kupitia jukwaa')}
+                  </button>
+                )}
               </div>
             </div>
           ) : (

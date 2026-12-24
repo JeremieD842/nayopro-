@@ -55,7 +55,7 @@ import type {
   UserAccount,
 } from '../types.ts';
 import { api, getAuthToken } from '../lib/api.ts';
-import { formatPubDate, formatWhatsappDisplay, buildCardWhatsappUrl } from '../lib/cardFormat.ts';
+import { formatPubDate, formatWhatsappDisplay, buildCardWhatsappUrl, hasCardPhone } from '../lib/cardFormat.ts';
 import { formatSpaced } from '../lib/currency.tsx';
 import { AdminStaffAndBossPanel } from './AdminStaffAndBossPanel.tsx';
 import { BossCielOuvertEditor } from './BossCielOuvertEditor.tsx';
@@ -741,7 +741,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
           clientName: mo.clientName,
           clientPhone: mo.clientPhone,
           vendorName: 'Boutique Marché NAYO PRO',
-          vendorPhone: '+243 821 338 794',
+          vendorPhone: '',
           itemName: mo.materialName,
           quantity: mo.quantity,
           amountUsd: Math.round((mo.totalCdf / (controls.tauxUSD || 2300)) * 100) / 100,
@@ -3870,7 +3870,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                           <td className="py-3 px-3 font-extrabold text-slate-800 whitespace-nowrap">{getAdAuthorName(ad)}</td>
                           <td className="py-3 px-3 whitespace-nowrap text-slate-600">
                             <div>{formatExactDate(ad.createdAt)}</div>
-                            {waRaw && (
+                            {hasCardPhone(waRaw) && (
                               <a
                                 href={buildCardWhatsappUrl(waRaw, 'Bonjour, je vous contacte depuis NAYOPRO.')}
                                 target="_blank"
@@ -4098,7 +4098,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
               ))}
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
-              {viewModal.whatsapp && (
+              {hasCardPhone(viewModal.whatsapp) && (
                 <a
                   href={buildCardWhatsappUrl(viewModal.whatsapp, 'Bonjour depuis Admin NAYOPRO.')}
                   target="_blank"

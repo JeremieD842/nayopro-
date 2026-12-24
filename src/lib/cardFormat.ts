@@ -27,11 +27,19 @@ export function formatPubDate(isoOrDate?: unknown): string {
   });
 }
 
+export function hasCardPhone(raw?: unknown): boolean {
+  const trimmed = typeof raw === 'string' ? raw.trim() : typeof raw === 'number' ? String(raw) : '';
+  if (!trimmed) return false;
+  if (/^https?:\/\//i.test(trimmed)) return true;
+  const digits = trimmed.replace(/[^\d]/g, '');
+  return digits.length >= 8;
+}
+
 export function normalizeWhatsappDigits(raw?: unknown): string {
   const trimmed = typeof raw === 'string' ? raw.trim() : typeof raw === 'number' ? String(raw) : '';
-  if (!trimmed) return BRAND_INFO.phoneRaw;
+  if (!trimmed) return '';
   const digits = trimmed.replace(/[^\d]/g, '');
-  if (digits.length < 8) return BRAND_INFO.phoneRaw;
+  if (digits.length < 8) return '';
   if (digits.startsWith('0') && digits.length === 10) {
     return `243${digits.slice(1)}`;
   }
@@ -40,23 +48,25 @@ export function normalizeWhatsappDigits(raw?: unknown): string {
 
 export function formatWhatsappDisplay(raw?: unknown): string {
   const cleaned = typeof raw === 'string' ? raw.trim() : typeof raw === 'number' ? String(raw) : '';
-  if (!cleaned) return BRAND_INFO.phoneDisplay;
+  if (!cleaned) return 'Contact via la plateforme';
   if (/^https?:\/\//i.test(cleaned)) {
     const match = cleaned.match(/wa\.me\/(\d+)/i);
     if (match) return `+${match[1]}`;
     return 'WhatsApp';
   }
   const digits = cleaned.replace(/[^\d]/g, '');
-  if (digits.length < 8) return BRAND_INFO.phoneDisplay;
+  if (digits.length < 8) return 'Contact via la plateforme';
   const normalized = digits.startsWith('0') && digits.length === 10 ? `243${digits.slice(1)}` : digits;
   return `+${normalized}`;
 }
 
 export function buildCardWhatsappUrl(rawPhone: unknown, message: string): string {
   const trimmed = typeof rawPhone === 'string' ? rawPhone.trim() : typeof rawPhone === 'number' ? String(rawPhone) : '';
+  if (!trimmed) return '';
   if (/^https?:\/\//i.test(trimmed)) {
     return trimmed;
   }
   const digits = normalizeWhatsappDigits(trimmed);
+  if (!digits) return '';
   return `https://wa.me/${digits}?text=${encodeURIComponent(String(message || ''))}`;
 }

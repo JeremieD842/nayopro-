@@ -13,8 +13,8 @@ import {
   Star,
   X,
 } from 'lucide-react';
-import { BRAND_INFO } from '../data/kinshasaData.ts';
 import { api, getContactGoUrl } from '../lib/api.ts';
+import { hasCardPhone } from '../lib/cardFormat.ts';
 import { FOLLOW_UPDATED_EVENT, isFollowingId, toggleFollowId } from '../lib/captureValidation.ts';
 import { MultiPrice, extractCdfFromLabel } from '../lib/currency.tsx';
 import {
@@ -122,13 +122,22 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
         budgetCdf,
         photoName,
       });
+      const hasDirectPhone = hasCardPhone(expert.whatsapp || expert.phone);
       setQuoteMessage(
         tx(
           lang,
-          `Votre demande de devis a été transmise à ${expert.name}. Vous pouvez aussi poursuivre directement sur WhatsApp (${BRAND_INFO.phoneDisplay}).`,
-          `Senga na yo ya ntalo etindami epai ya ${expert.name}. Okoki mpe kokoba mbala moko na WhatsApp (${BRAND_INFO.phoneDisplay}).`,
-          `Your quote request has been sent to ${expert.name}. You can also continue directly on WhatsApp (${BRAND_INFO.phoneDisplay}).`,
-          `Ombi lako la bei limetumwa kwa ${expert.name}. Unaweza pia kuendelea moja kwa moja kwenye WhatsApp (${BRAND_INFO.phoneDisplay}).`
+          hasDirectPhone
+            ? `Votre demande de devis a été transmise à ${expert.name}. Vous pouvez aussi poursuivre directement sur WhatsApp.`
+            : `Votre demande de devis a été transmise à ${expert.name}. Vous pouvez suivre sa réponse depuis la plateforme.`,
+          hasDirectPhone
+            ? `Senga na yo ya ntalo etindami epai ya ${expert.name}. Okoki mpe kokoba mbala moko na WhatsApp.`
+            : `Senga na yo ya ntalo etindami epai ya ${expert.name}. Okoki kolanda eyano na plateforme.`,
+          hasDirectPhone
+            ? `Your quote request has been sent to ${expert.name}. You can also continue directly on WhatsApp.`
+            : `Your quote request has been sent to ${expert.name}. You can follow their reply on the platform.`,
+          hasDirectPhone
+            ? `Ombi lako la bei limetumwa kwa ${expert.name}. Unaweza pia kuendelea moja kwa moja kwenye WhatsApp.`
+            : `Ombi lako la bei limetumwa kwa ${expert.name}. Unaweza kufuatilia jibu lake kwenye jukwaa.`
         )
       );
       onQuoteCreated();
@@ -529,16 +538,26 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
               {quoteMessage ? (
                 <div className="p-4 rounded-2xl bg-[#00C2A8]/15 border border-[#00C2A8]/30 space-y-3">
                   <p className="text-sm font-semibold text-[#0A2A5E]">{quoteMessage}</p>
-                  <a
-                    href={waQuoteHref}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0A2A5E] text-white text-xs font-bold"
-                  >
-                    <MessageCircle className="w-4 h-4 text-[#00C2A8]" />
-                    {tx(lang, 'Continuer sur WhatsApp', 'Koba na WhatsApp', 'Continue on WhatsApp', 'Endelea kwenye WhatsApp')}{' '}
-                    ({BRAND_INFO.phoneDisplay})
-                  </a>
+                  {hasCardPhone(expert.whatsapp || expert.phone) ? (
+                    <a
+                      href={waQuoteHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0A2A5E] text-white text-xs font-bold"
+                    >
+                      <MessageCircle className="w-4 h-4 text-[#00C2A8]" />
+                      {tx(lang, 'Continuer sur WhatsApp', 'Koba na WhatsApp', 'Continue on WhatsApp', 'Endelea kwenye WhatsApp')}
+                    </a>
+                  ) : onStartConversation ? (
+                    <button
+                      type="button"
+                      onClick={() => onStartConversation(expert)}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0A2A5E] text-white text-xs font-bold"
+                    >
+                      <MessageSquareText className="w-4 h-4 text-[#00C2A8]" />
+                      {tx(lang, 'Contacter via la plateforme', 'Solola na nzela ya plateforme', 'Contact via platform', 'Wasiliana kupitia jukwaa')}
+                    </button>
+                  ) : null}
                 </div>
               ) : (
                 <>
@@ -783,22 +802,41 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
               {tx(lang, 'Discuter', 'Solola', 'Chat', 'Zungumza')}
             </button>
           )}
-          <a
-            href={waQuoteHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="min-h-[46px] rounded-xl bg-[#00C2A8] text-[#0A2A5E] font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 hover:bg-[#00d4b7] transition-colors"
-          >
-            <MessageCircle className="w-4 h-4" />
-            {tx(lang, 'WhatsApp Devis', 'WhatsApp Ntalo', 'WhatsApp Quote', 'WhatsApp Makadirio')}
-          </a>
-          <a
-            href={getContactGoUrl('provider', expert.id, 'tel', undefined, 'expert_detail')}
-            className="min-h-[46px] rounded-xl bg-[#0A2A5E] text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 hover:bg-[#0D3678] transition-colors"
-          >
-            <Phone className="w-4 h-4 text-[#FFC107]" />
-            {tx(lang, 'Appeler', 'Benga', 'Call', 'Piga Simu')}
-          </a>
+          {hasCardPhone(expert.whatsapp || expert.phone) ? (
+            <>
+              <a
+                href={waQuoteHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[46px] rounded-xl bg-[#00C2A8] text-[#0A2A5E] font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 hover:bg-[#00d4b7] transition-colors"
+              >
+                <MessageCircle className="w-4 h-4" />
+                {tx(lang, 'WhatsApp Devis', 'WhatsApp Ntalo', 'WhatsApp Quote', 'WhatsApp Makadirio')}
+              </a>
+              <a
+                href={getContactGoUrl('provider', expert.id, 'tel', undefined, 'expert_detail')}
+                className="min-h-[46px] rounded-xl bg-[#0A2A5E] text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 hover:bg-[#0D3678] transition-colors"
+              >
+                <Phone className="w-4 h-4 text-[#FFC107]" />
+                {tx(lang, 'Appeler', 'Benga', 'Call', 'Piga Simu')}
+              </a>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                if (onOpenQuoteFlow) {
+                  onOpenQuoteFlow(expert);
+                } else {
+                  setActivePanel('quote');
+                }
+              }}
+              className="col-span-2 min-h-[46px] rounded-xl bg-[#0A2A5E] text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 hover:bg-[#0D3678] transition-colors"
+            >
+              <Send className="w-4 h-4 text-[#00C2A8]" />
+              {tx(lang, 'Contact via la plateforme', 'Boyokani na plateforme', 'Contact via platform', 'Wasiliana kupitia jukwaa')}
+            </button>
+          )}
         </div>
       </div>
     </div>

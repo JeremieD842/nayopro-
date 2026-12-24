@@ -21,14 +21,13 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { BRAND_INFO } from '../data/kinshasaData.ts';
 import { api, buildWhatsAppLink, getContactGoUrl } from '../lib/api.ts';
 import {
   publishProductDirectOnline,
   saveDemandeOnline,
   uploadUserMediaToStorage,
 } from '../lib/firestoreSync.ts';
-import { buildCardWhatsappUrl, formatPubDate, formatWhatsappDisplay } from '../lib/cardFormat.ts';
+import { buildCardWhatsappUrl, formatPubDate, formatWhatsappDisplay, hasCardPhone } from '../lib/cardFormat.ts';
 import { MultiPrice, useCurrency } from '../lib/currency.tsx';
 import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/formValidation.ts';
 import { formatTranslation, tx, useLanguage } from '../lib/i18n.tsx';
@@ -235,7 +234,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
         unit: tr.market_samp_cement_unit,
         priceCdf: 28500,
         supplier: 'Quincaillerie Kinshasa',
-        sellerPhone: BRAND_INFO.phoneRaw,
+        sellerPhone: '',
         commune: 'Limete',
         visualKey: 'ciment',
         description: tr.market_samp_cement_desc,
@@ -249,7 +248,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
         unit: tr.market_samp_sand_unit,
         priceCdf: 125000,
         supplier: 'Congo Sable Pro',
-        sellerPhone: BRAND_INFO.phoneRaw,
+        sellerPhone: '',
         commune: 'Ngaliema',
         visualKey: 'sable',
         description: tr.market_samp_sand_desc,
@@ -263,7 +262,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
         unit: tr.market_samp_iron_unit,
         priceCdf: 18000,
         supplier: 'Kinshasa Fer & Acier',
-        sellerPhone: BRAND_INFO.phoneRaw,
+        sellerPhone: '',
         commune: 'Gombe',
         visualKey: 'fer',
         description: tr.market_samp_iron_desc,
@@ -277,7 +276,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
         unit: tr.market_samp_paint_unit,
         priceCdf: 65000,
         supplier: 'Deco Kin Peintures',
-        sellerPhone: BRAND_INFO.phoneRaw,
+        sellerPhone: '',
         commune: 'Bandalungwa',
         visualKey: 'peinture',
         description: tr.market_samp_paint_desc,
@@ -416,7 +415,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
             matchedKyc?.activatedWalletNumber ||
             matchedKyc?.phone ||
             reserveItem.sellerPhone ||
-            BRAND_INFO.phoneDisplay;
+            'Plateforme NAYO PRO';
           const mobileOperator: 'M-Pesa' | 'Orange Money' | 'Airtel Money' =
             reserveOperator === 'Orange Money' || reserveOperator === 'Airtel Money'
               ? reserveOperator
@@ -1178,10 +1177,13 @@ export const MarketView: React.FC<MarketViewProps> = ({
             {filtered.map((mat) => {
               const photoSrc = mat.photoDataUrl || mat.photoUrl;
               const rawPhone = mat.whatsapp || mat.sellerPhone;
-              const contactHref = buildCardWhatsappUrl(
-                rawPhone,
-                `Bonjour ${mat.supplier}, je veux commander "${mat.name}" (${mat.priceCdf.toLocaleString('fr-FR')} CDF) vu sur NAYOPRO.`
-              );
+              const hasDirectPhone = hasCardPhone(rawPhone);
+              const contactHref = hasDirectPhone
+                ? buildCardWhatsappUrl(
+                    rawPhone,
+                    `Bonjour ${mat.supplier}, je veux commander "${mat.name}" (${mat.priceCdf.toLocaleString('fr-FR')} CDF) vu sur NAYOPRO.`
+                  )
+                : '';
               return (
                 <div
                   key={mat.id}
@@ -1223,7 +1225,9 @@ export const MarketView: React.FC<MarketViewProps> = ({
                       {mat.stockQuantityLabel ? ` · ${tx(lang, 'Stock', 'Stock', 'Stock', 'Akiba')} : ${mat.stockQuantityLabel}` : ''}
                     </p>
                     <p className="text-xs font-mono-num font-bold text-slate-600 dark:text-emerald-300 mt-0.5 truncate">
-                      WhatsApp : {formatWhatsappDisplay(rawPhone)}
+                      {hasDirectPhone
+                        ? `WhatsApp : ${formatWhatsappDisplay(rawPhone)}`
+                        : tx(lang, 'Contact : Via la plateforme', 'Boyokani : Na nzela ya plateforme', 'Contact: Via platform', 'Mawasiliano: Kupitia jukwaa')}
                     </p>
                     {mat.isRental && (
                       <div className="mt-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 px-2.5 py-1.5 text-[11px] font-bold text-amber-950 dark:text-amber-200 space-y-0.5">
@@ -1247,16 +1251,37 @@ export const MarketView: React.FC<MarketViewProps> = ({
                   </div>
 
                   <div className="space-y-2">
-                    <a
-                      href={contactHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={() => onOrderMaterial(mat)}
-                      className="w-full min-h-[44px] rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-sm font-black flex items-center justify-center gap-2 shadow-xs transition-colors"
-                    >
-                      <MessageCircle className="w-4 h-4" />
-                      {tx(lang, 'Contacter', 'Benga', 'Contact', 'Wasiliana')}
-                    </a>
+                    {hasDirectPhone && contactHref ? (
+                      <a
+                        href={contactHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => onOrderMaterial(mat)}
+                        className="w-full min-h-[44px] rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-sm font-black flex items-center justify-center gap-2 shadow-xs transition-colors"
+                      >
+                        <MessageCircle className="w-4 h-4" />
+                        {tx(lang, 'Contacter', 'Benga', 'Contact', 'Wasiliana')}
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onOrderMaterial(mat);
+                          if (onContactSeller) {
+                            onContactSeller(mat);
+                          } else {
+                            setReserveItem(mat);
+                            setReserveQty(1);
+                            setReserveSuccess(null);
+                            setReserveError(null);
+                          }
+                        }}
+                        className="w-full min-h-[44px] rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-sm font-black flex items-center justify-center gap-2 shadow-xs transition-colors"
+                      >
+                        <MessageSquareText className="w-4 h-4" />
+                        {tx(lang, 'Contacter via la plateforme', 'Solola na plateforme', 'Contact via platform', 'Wasiliana kupitia jukwaa')}
+                      </button>
+                    )}
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
@@ -1266,18 +1291,20 @@ export const MarketView: React.FC<MarketViewProps> = ({
                           setReserveSuccess(null);
                           setReserveError(null);
                         }}
-                        className="min-h-[40px] rounded-xl bg-[#FFC107] hover:bg-amber-300 text-[#071A3E] text-xs font-black flex items-center justify-center gap-1.5 transition-colors"
+                        className={`${hasDirectPhone ? '' : 'col-span-2 '}min-h-[40px] rounded-xl bg-[#FFC107] hover:bg-amber-300 text-[#071A3E] text-xs font-black flex items-center justify-center gap-1.5 transition-colors`}
                       >
                         <ShoppingBag className="w-3.5 h-3.5" />
                         {tx(lang, 'Réserver', 'Bomba', 'Reserve', 'Hifadhi')}
                       </button>
-                      <a
-                        href={getContactGoUrl('material', mat.id, 'tel', undefined, 'market')}
-                        className="min-h-[40px] rounded-xl bg-slate-900 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 hover:bg-slate-800 transition-colors"
-                      >
-                        <Phone className="w-3.5 h-3.5 text-[#00C2A8]" />
-                        {t.callNormalBtn}
-                      </a>
+                      {hasDirectPhone && (
+                        <a
+                          href={getContactGoUrl('material', mat.id, 'tel', undefined, 'market')}
+                          className="min-h-[40px] rounded-xl bg-slate-900 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 hover:bg-slate-800 transition-colors"
+                        >
+                          <Phone className="w-3.5 h-3.5 text-[#00C2A8]" />
+                          {t.callNormalBtn}
+                        </a>
+                      )}
                     </div>
                     {onRequestSellerQuote && (
                       <button
@@ -1769,7 +1796,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
                         k.fullName.toLowerCase() === (reserveItem.supplier || '').toLowerCase())
                   );
                   const walletReady = Boolean(wallet || kyc || reserveItem.sellerId?.startsWith('sel-'));
-                  const officialNumber = wallet?.walletNumber || kyc?.activatedWalletNumber || kyc?.phone || reserveItem.sellerPhone || BRAND_INFO.phoneDisplay;
+                  const officialNumber = wallet?.walletNumber || kyc?.activatedWalletNumber || kyc?.phone || reserveItem.sellerPhone || '';
                   const sellerMatricule = wallet?.matricule || kyc?.matricule || 'NAYO-VD-ACTIF';
 
                   return (

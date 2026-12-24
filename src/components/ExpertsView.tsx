@@ -44,7 +44,7 @@ import {
 } from '../data/kinshasaData.ts';
 import { api, getContactGoUrl } from '../lib/api.ts';
 import { FOLLOW_UPDATED_EVENT, getFollowedIds, toggleFollowId } from '../lib/captureValidation.ts';
-import { buildCardWhatsappUrl, formatPubDate, formatWhatsappDisplay } from '../lib/cardFormat.ts';
+import { buildCardWhatsappUrl, formatPubDate, formatWhatsappDisplay, hasCardPhone } from '../lib/cardFormat.ts';
 import { MultiPrice, useCurrency } from '../lib/currency.tsx';
 import { publishExpertDirectOnline } from '../lib/firestoreSync.ts';
 import {
@@ -211,7 +211,7 @@ const DEFAULT_SUPPLIERS_FALLBACK: QuickSupplierCard[] = [
     name: 'Dépôt Central Limete Matériaux',
     sells: 'Ciment gris, Fer à béton, Tôles, Peinture',
     city: 'Kinshasa · Limete',
-    phone: '+243 821 338 794',
+    phone: '',
     products: [
       {
         id: 'sup-p-1',
@@ -234,7 +234,7 @@ const DEFAULT_SUPPLIERS_FALLBACK: QuickSupplierCard[] = [
     name: 'Carrière & Scierie Fleuve Kinshasa',
     sells: 'Sable fin, Caillasse concassée, Bois rouge & madriers',
     city: 'Kinshasa · Kintambo',
-    phone: '+243 821 338 794',
+    phone: '',
     products: [
       {
         id: 'sup-p-3',
@@ -257,7 +257,7 @@ const DEFAULT_SUPPLIERS_FALLBACK: QuickSupplierCard[] = [
     name: 'Kinshasa Électro & Solaire Pro',
     sells: 'Panneaux solaires, Batteries, Onduleurs, Câblage',
     city: 'Kinshasa · Gombe',
-    phone: '+243 821 338 794',
+    phone: '',
     products: [
       {
         id: 'sup-p-5',
@@ -493,7 +493,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
           name: supName,
           sells: `${mat.name || 'Article'} (${matCategory})`,
           city: `${mat.province || 'Kinshasa'} · ${mat.commune || 'Gombe'}`,
-          phone: mat.sellerPhone || '+243 821 338 794',
+          phone: mat.sellerPhone || '',
           products: [
             {
               id: mat.id,
@@ -1938,23 +1938,27 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                       <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                           <span className="font-bold text-[#071A3E] dark:text-white">
-                            Téléphone : {selectedQuickExpert.phone}
+                            {hasCardPhone(selectedQuickExpert.whatsapp || selectedQuickExpert.phone)
+                              ? `Téléphone : ${selectedQuickExpert.whatsapp || selectedQuickExpert.phone}`
+                              : 'Contact via la plateforme NAYOPRO'}
                           </span>
-                          <a
-                            href={getContactGoUrl(
-                              'provider',
-                              selectedQuickExpert.id,
-                              'whatsapp',
-                              `Bonjour ${selectedQuickExpert.name}, je vous contacte via NAYOPRO pour ${selectedQuickExpert.profession}.`,
-                              'experts-quick'
-                            )}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold text-[11px]"
-                          >
-                            <MessageCircle className="w-3.5 h-3.5" />
-                            Ouvrir WhatsApp
-                          </a>
+                          {hasCardPhone(selectedQuickExpert.whatsapp || selectedQuickExpert.phone) && (
+                            <a
+                              href={getContactGoUrl(
+                                'provider',
+                                selectedQuickExpert.id,
+                                'whatsapp',
+                                `Bonjour ${selectedQuickExpert.name}, je vous contacte via NAYOPRO pour ${selectedQuickExpert.profession}.`,
+                                'experts-quick'
+                              )}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold text-[11px]"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              Ouvrir WhatsApp
+                            </a>
+                          )}
                         </div>
                         <div className="flex gap-2">
                           <input
@@ -2676,18 +2680,21 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                 const isBusy = expert.availability === 'Occupé';
                 const realPhoto = !failedExpertPhotos[expert.id] ? expert.avatarDataUrl || expert.photoUrl : undefined;
                 const rawWhatsapp = expert.whatsapp || expert.phone || '';
+                const hasDirectPhone = hasCardPhone(rawWhatsapp);
                 const waDisplay = formatWhatsappDisplay(rawWhatsapp);
                 const pubDateLabel = formatPubDate(expert.createdAt);
-                const waContactUrl = buildCardWhatsappUrl(
-                  rawWhatsapp,
-                  tx(
-                    lang,
-                    `Bonjour ${safeName}, je vous contacte via NAYOPRO pour ${safeProfession}.`,
-                    `Mbote ${safeName}, nabengi yo na nzela ya NAYOPRO mpo na ${safeProfession}.`,
-                    `Hello ${safeName}, I am contacting you via NAYOPRO for ${safeProfession}.`,
-                    `Habari ${safeName}, nawasiliana nawe kupitia NAYOPRO kwa ${safeProfession}.`
-                  )
-                );
+                const waContactUrl = hasDirectPhone
+                  ? buildCardWhatsappUrl(
+                      rawWhatsapp,
+                      tx(
+                        lang,
+                        `Bonjour ${safeName}, je vous contacte via NAYOPRO pour ${safeProfession}.`,
+                        `Mbote ${safeName}, nabengi yo na nzela ya NAYOPRO mpo na ${safeProfession}.`,
+                        `Hello ${safeName}, I am contacting you via NAYOPRO for ${safeProfession}.`,
+                        `Habari ${safeName}, nawasiliana nawe kupitia NAYOPRO kwa ${safeProfession}.`
+                      )
+                    )
+                  : '';
 
                 return (
                   <div
@@ -2743,7 +2750,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                             <span>{pubDateLabel}</span>
                             <span>·</span>
                             <span className="font-mono-num font-bold text-[#071A3E] dark:text-slate-200">
-                              WhatsApp: {waDisplay}
+                              {hasDirectPhone ? `WhatsApp: ${waDisplay}` : waDisplay}
                             </span>
                           </div>
                           {levelNote && (
@@ -2776,15 +2783,26 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                     </div>
 
                     <div className="space-y-2">
-                      <a
-                        href={waContactUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="w-full min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-sm"
-                      >
-                        <MessageCircle className="w-4 h-4" />
-                        {tx(lang, 'Contacter', 'Benga na WhatsApp', 'Contact', 'Wasiliana')} · {waDisplay}
-                      </a>
+                      {hasDirectPhone && waContactUrl ? (
+                        <a
+                          href={waContactUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-full min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-sm"
+                        >
+                          <MessageCircle className="w-4 h-4" />
+                          {tx(lang, 'Contacter', 'Benga na WhatsApp', 'Contact', 'Wasiliana')} · {waDisplay}
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onSelectExpert(expert)}
+                          className="w-full min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-sm"
+                        >
+                          <MessageCircle className="w-4 h-4" />
+                          {tx(lang, 'Contacter via la plateforme', 'Solola na NAYOPRO', 'Contact via platform', 'Wasiliana kupitia NAYOPRO')}
+                        </button>
+                      )}
 
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                         <button
@@ -2830,7 +2848,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                             <ShieldAlert className="w-3.5 h-3.5" />
                             {t.busyBadgeLabel}
                           </button>
-                        ) : (
+                        ) : hasDirectPhone ? (
                           <a
                             href={getContactGoUrl('provider', expert.id, 'tel', undefined, 'experts-list')}
                             className="min-h-[38px] rounded-xl bg-[#071A3E] text-white text-[11px] font-extrabold flex items-center justify-center gap-1 hover:bg-[#0A2A5E]"
@@ -2838,6 +2856,15 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                             <Phone className="w-3.5 h-3.5 text-[#FFC107]" />
                             {t.callNormalBtn}
                           </a>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onSelectExpert(expert)}
+                            className="min-h-[38px] rounded-xl bg-[#071A3E] text-white text-[11px] font-extrabold flex items-center justify-center gap-1 hover:bg-[#0A2A5E]"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5 text-[#FFC107]" />
+                            {tx(lang, 'Profil', 'Profil', 'Profile', 'Wasifu')}
+                          </button>
                         )}
                       </div>
                     </div>

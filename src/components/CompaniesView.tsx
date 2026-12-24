@@ -12,6 +12,7 @@ import {
   Star,
 } from 'lucide-react';
 import { getContactGoUrl } from '../lib/api.ts';
+import { hasCardPhone } from '../lib/cardFormat.ts';
 import { MultiPrice } from '../lib/currency.tsx';
 import { tx, useLanguage } from '../lib/i18n.tsx';
 import { sanitizeSafeHttpUrl } from '../lib/security.ts';
@@ -443,34 +444,47 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
                   <Building2 className="w-4 h-4 text-[#00C2A8]" />
                   {tr.companies_view_profile}
                 </button>
-                <a
-                  href={getContactGoUrl('provider', comp.id, 'tel', undefined, 'companies')}
-                  className="min-h-[42px] rounded-xl bg-slate-900 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 hover:bg-slate-800"
-                >
-                  <Phone className="w-3.5 h-3.5 text-[#00C2A8]" />
-                  {t.callNormalBtn}
-                </a>
-                <a
-                  href={getContactGoUrl(
-                    'provider',
-                    comp.id,
-                    'whatsapp',
-                    tx(
-                      lang,
-                      `Bonjour ${comp.name} (${comp.matricule || ''}) - NAYOPRO.`,
-                      `Mbote ${comp.name} (${comp.matricule || ''}) - NAYOPRO.`,
-                      `Hello ${comp.name} (${comp.matricule || ''}) - NAYOPRO.`,
-                      `Habari ${comp.name} (${comp.matricule || ''}) - NAYOPRO.`
-                    ),
-                    'companies'
-                  )}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-[42px] rounded-xl bg-[#00C2A8] text-[#0A2A5E] text-xs font-extrabold flex items-center justify-center gap-1.5 hover:bg-[#00d4b7]"
-                >
-                  <MessageCircle className="w-3.5 h-3.5" />
-                  {t.whatsappBtn}
-                </a>
+                {hasCardPhone(comp.whatsapp || comp.phone) ? (
+                  <>
+                    <a
+                      href={getContactGoUrl('provider', comp.id, 'tel', undefined, 'companies')}
+                      className="min-h-[42px] rounded-xl bg-slate-900 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 hover:bg-slate-800"
+                    >
+                      <Phone className="w-3.5 h-3.5 text-[#00C2A8]" />
+                      {t.callNormalBtn}
+                    </a>
+                    <a
+                      href={getContactGoUrl(
+                        'provider',
+                        comp.id,
+                        'whatsapp',
+                        tx(
+                          lang,
+                          `Bonjour ${comp.name} (${comp.matricule || ''}) - NAYOPRO.`,
+                          `Mbote ${comp.name} (${comp.matricule || ''}) - NAYOPRO.`,
+                          `Hello ${comp.name} (${comp.matricule || ''}) - NAYOPRO.`,
+                          `Habari ${comp.name} (${comp.matricule || ''}) - NAYOPRO.`
+                        ),
+                        'companies'
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[42px] rounded-xl bg-[#00C2A8] text-[#0A2A5E] text-xs font-extrabold flex items-center justify-center gap-1.5 hover:bg-[#00d4b7]"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      {t.whatsappBtn}
+                    </a>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => (onContactCompany ? onContactCompany(comp) : onSelectCompany(comp))}
+                    className="col-span-2 min-h-[42px] rounded-xl bg-[#00C2A8] text-[#0A2A5E] text-xs font-extrabold flex items-center justify-center gap-1.5 hover:bg-[#00d4b7]"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    {tx(lang, 'Contacter via la plateforme', 'Solola na NAYOPRO', 'Contact via platform', 'Wasiliana kupitia NAYOPRO')}
+                  </button>
+                )}
                 {onContactCompany && (
                   <button
                     type="button"

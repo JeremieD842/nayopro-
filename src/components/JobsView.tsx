@@ -19,7 +19,7 @@ import { BRAND_INFO, DRC_PROVINCES, KINSHASA_COMMUNES } from '../data/kinshasaDa
 import { api, buildWhatsAppLink } from '../lib/api.ts';
 import { MultiPrice, extractCdfFromLabel } from '../lib/currency.tsx';
 import { formatHeureCongo, publishCvOnline, saveCandidatEmploiOnline } from '../lib/firestoreSync.ts';
-import { buildCardWhatsappUrl, formatPubDate, formatWhatsappDisplay } from '../lib/cardFormat.ts';
+import { buildCardWhatsappUrl, formatPubDate, formatWhatsappDisplay, hasCardPhone } from '../lib/cardFormat.ts';
 import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/formValidation.ts';
 import { tx, useLanguage } from '../lib/i18n.tsx';
 import { BusyLabel, useActionLock } from '../lib/useActionLock.ts';
@@ -796,10 +796,13 @@ export const JobsView: React.FC<JobsViewProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 {filteredCvs.map((cv) => {
                   const initials = (cv.nom || 'CV').slice(0, 2).toUpperCase();
-                  const contactUrl = buildCardWhatsappUrl(
-                    cv.whatsapp,
-                    `Bonjour ${cv.nom}, une entreprise sur NAYOPRO est intéressée par votre profil (${cv.metier}).`
-                  );
+                  const hasDirectPhone = hasCardPhone(cv.whatsapp);
+                  const contactUrl = hasDirectPhone
+                    ? buildCardWhatsappUrl(
+                        cv.whatsapp,
+                        `Bonjour ${cv.nom}, une entreprise sur NAYOPRO est intéressée par votre profil (${cv.metier}).`
+                      )
+                    : '';
                   return (
                     <article
                       key={cv.id}
@@ -841,20 +844,29 @@ export const JobsView: React.FC<JobsViewProps> = ({
                           </p>
                           {cv.description && <p className="line-clamp-2 text-slate-600 dark:text-slate-300">{cv.description}</p>}
                           <p className="font-mono-num font-bold text-[#071A3E] dark:text-emerald-300 pt-1">
-                            WhatsApp : {formatWhatsappDisplay(cv.whatsapp)}
+                            {hasDirectPhone
+                              ? `WhatsApp : ${formatWhatsappDisplay(cv.whatsapp)}`
+                              : tx(lang, 'Contact : Via la plateforme', 'Boyokani : Na nzela ya plateforme', 'Contact: Via platform', 'Mawasiliano: Kupitia jukwaa')}
                           </p>
                         </div>
                       </div>
 
-                      <a
-                        href={contactUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="w-full min-h-[44px] rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-sm font-black flex items-center justify-center gap-2 transition-colors shadow-xs"
-                      >
-                        <MessageCircle className="w-4 h-4 shrink-0" />
-                        <span>{tx(lang, 'Contacter', 'Benga', 'Contact', 'Wasiliana')}</span>
-                      </a>
+                      {hasDirectPhone && contactUrl ? (
+                        <a
+                          href={contactUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-full min-h-[44px] rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-sm font-black flex items-center justify-center gap-2 transition-colors shadow-xs"
+                        >
+                          <MessageCircle className="w-4 h-4 shrink-0" />
+                          <span>{tx(lang, 'Contacter', 'Benga', 'Contact', 'Wasiliana')}</span>
+                        </a>
+                      ) : (
+                        <div className="w-full min-h-[44px] rounded-xl bg-slate-100 dark:bg-slate-800 text-[#071A3E] dark:text-slate-200 text-xs font-black flex items-center justify-center gap-2">
+                          <MessageCircle className="w-4 h-4 shrink-0 text-[#00C2A8]" />
+                          <span>{tx(lang, 'Contact via la plateforme', 'Boyokani na plateforme', 'Contact via platform', 'Wasiliana kupitia jukwaa')}</span>
+                        </div>
+                      )}
                     </article>
                   );
                 })}

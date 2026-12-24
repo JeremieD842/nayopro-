@@ -404,13 +404,19 @@ export function registerUsersRoutes(app: Express): void {
       return;
     }
 
-    const fallbackPhone = db.siteSettings?.supportWhatsapp || ADMIN_SUPPORT_PHONE;
+    const isFounderAd = kind === 'ad';
+    const fallbackPhone = isFounderAd ? (db.siteSettings?.supportWhatsapp || ADMIN_SUPPORT_PHONE) : '';
     const effectiveRaw = (rawPhone || fallbackPhone).trim();
     let waDigits = effectiveRaw.replace(/[^\d]/g, '');
     if (waDigits.startsWith('0') && waDigits.length === 10) {
       waDigits = `243${waDigits.slice(1)}`;
     } else if (!waDigits || waDigits.length < 8) {
-      waDigits = BRAND_INFO.phoneRaw;
+      if (isFounderAd) {
+        waDigits = BRAND_INFO.phoneRaw;
+      } else {
+        res.redirect(302, `/?platformContact=${encodeURIComponent(kind)}&contactId=${encodeURIComponent(id)}`);
+        return;
+      }
     }
 
     if (channel === 'tel') {

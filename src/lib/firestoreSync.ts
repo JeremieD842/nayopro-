@@ -2895,12 +2895,85 @@ function buildPhoneQueryVariants(rawPhone?: string): string[] {
   return Array.from(variants).filter(Boolean);
 }
 
+const BOSS_PERSONAL_PHONE_CANONICAL = '243821338794';
+const CLEANED_DEMO_BOSS_PHONE_STORAGE_KEY = 'nayopro_cleaned_demo_boss_phone_v1';
+
+export function isBossPersonalPhone(raw: unknown): boolean {
+  const norm = normalizeKinshasaPhone(String(raw ?? ''));
+  return norm === BOSS_PERSONAL_PHONE_CANONICAL || norm.endsWith('821338794');
+}
+
+function stripBossPersonalPhone(raw: unknown): string {
+  const s = String(raw ?? '').trim();
+  if (!s) return '';
+  return isBossPersonalPhone(s) ? '' : s;
+}
+
 function isProtectedAdminFirestoreDoc(data: Record<string, unknown> | undefined, docId: string): boolean {
   if (docId === ADMIN_FOUNDER_UID || docId === 'usr-admin-owner') return true;
   if (!data) return false;
   const roleUpper = String(data.role || '').trim().toUpperCase();
   const emailLower = String(data.email || '').trim().toLowerCase();
   return roleUpper === 'ADMIN' || (emailLower.length > 0 && isFounderAdminEmail(emailLower));
+}
+
+export async function cleanBossPhoneFromDemoFirestoreDocs(): Promise<number> {
+  if (!isFirebaseAdminSignedIn()) return 0;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage?.getItem(CLEANED_DEMO_BOSS_PHONE_STORAGE_KEY) === 'done') {
+      return 0;
+    }
+  } catch {
+    // ignore storage access issues
+  }
+
+  const targetCollections = [
+    'users',
+    COLLECTIONS.utilisateurs,
+    COLLECTIONS.experts,
+    COLLECTIONS.abonnes,
+    COLLECTIONS.entreprises,
+    COLLECTIONS.vendeurs,
+    COLLECTIONS.fournisseurs,
+    COLLECTIONS.produits,
+    'publications',
+    'communaute_publications',
+    'espacePosts',
+  ];
+  const phoneFields = ['phone', 'telephone', 'whatsapp', 'whatsappLink', 'sellerPhone', 'partnerPhone', 'authorPhone'] as const;
+
+  let updatedDocs = 0;
+  try {
+    for (const colName of targetCollections) {
+      const snap = await getDocs(query(collection(firestoreDb, colName))).catch(() => null);
+      if (!snap || snap.empty) continue;
+      for (const docSnap of snap.docs) {
+        const data = docSnap.data() as Record<string, unknown>;
+        if (isProtectedAdminFirestoreDoc(data, docSnap.id)) continue;
+        const patch: Record<string, unknown> = {};
+        for (const field of phoneFields) {
+          if (field in data && isBossPersonalPhone(data[field])) {
+            patch[field] = '';
+          }
+        }
+        if (Object.keys(patch).length > 0) {
+          patch.updatedAt = new Date().toISOString();
+          await updateDoc(doc(firestoreDb, colName, docSnap.id), patch).catch(() => {});
+          updatedDocs += 1;
+        }
+      }
+    }
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage?.setItem(CLEANED_DEMO_BOSS_PHONE_STORAGE_KEY, 'done');
+      }
+    } catch {
+      // ignore storage write issues
+    }
+  } catch {
+    // fail silently if offline or partial permissions
+  }
+  return updatedDocs;
 }
 
 async function performFirestoreUserCleanup(item: PendingFirestoreUserDeleteItem): Promise<number> {
@@ -3128,8 +3201,8 @@ function providerFromDoc(raw: Record<string, unknown>, id: string): ExpertProfil
     deliveryToday: typeof raw.deliveryToday === 'boolean' ? raw.deliveryToday : undefined,
     stockCommune: raw.stockCommune ? String(raw.stockCommune) : undefined,
     stockQuantityLabel: raw.stockQuantityLabel ? String(raw.stockQuantityLabel) : undefined,
-    phone: String(raw.whatsapp || raw.phone || ''),
-    whatsapp: String(raw.whatsapp || raw.phone || ''),
+    phone: stripBossPersonalPhone(raw.phone) || stripBossPersonalPhone(raw.whatsapp),
+    whatsapp: stripBossPersonalPhone(raw.whatsapp) || stripBossPersonalPhone(raw.phone),
     email: '',
     priceCdf: safePriceCdf,
     priceLabel: String(raw.priceLabel || '').trim() || 'Sur devis',
@@ -3154,7 +3227,7 @@ function providerFromDoc(raw: Record<string, unknown>, id: string): ExpertProfil
     ...(activities.length > 0 ? { activities } : {}),
     ...(servicesList.length > 0 ? { servicesList } : {}),
     ...(productsSummary.length > 0 ? { productsSummary } : {}),
-    hasContact: true,
+    hasContact: Boolean(stripBossPersonalPhone(raw.phone) || stripBossPersonalPhone(raw.whatsapp)),
     subscriptionStatus: (raw.subscriptionStatus as ExpertProfile['subscriptionStatus']) || 'ACTIF',
     subscriptionStartAt: raw.subscriptionStartAt ? String(raw.subscriptionStartAt) : null,
     subscriptionEndAt: raw.subscriptionEndAt ? String(raw.subscriptionEndAt) : null,
@@ -3532,7 +3605,8 @@ export async function deleteMaterialOnline(materialId: string): Promise<void> {
 
 function materialFromDoc(raw: Record<string, unknown>, id: string): MaterialItem {
   const resolvedPhoto = raw.photoDataUrl ? String(raw.photoDataUrl) : (raw.photoUrl ? String(raw.photoUrl) : undefined);
-  const resolvedPhone = String(raw.whatsapp || raw.sellerPhone || '');
+  const cleanWa = stripBossPersonalPhone(raw.whatsapp);
+  const cleanSellerPhone = stripBossPersonalPhone(raw.sellerPhone) || cleanWa;
   return {
     id,
     sellerId: String(raw.sellerId || ''),
@@ -3541,8 +3615,8 @@ function materialFromDoc(raw: Record<string, unknown>, id: string): MaterialItem
     unit: String(raw.unit || 'Unité'),
     priceCdf: typeof raw.priceCdf === 'number' ? raw.priceCdf : 0,
     supplier: String(raw.supplier || ''),
-    sellerPhone: resolvedPhone,
-    whatsapp: resolvedPhone,
+    sellerPhone: cleanSellerPhone,
+    whatsapp: cleanWa || cleanSellerPhone,
     province: raw.province ? String(raw.province) : 'Kinshasa',
     commune: String(raw.commune || 'Gombe'),
     stockCommune: raw.stockCommune ? String(raw.stockCommune) : undefined,
@@ -3861,8 +3935,8 @@ export async function fetchOnlineEntreprises(adminMode = false): Promise<ExpertP
         province: String(raw.province || '').trim() || 'Kinshasa',
         commune: safeCommune,
         zones: Array.isArray(raw.zones) ? normalizeStringArray(raw.zones) : [safeCommune],
-        phone: String(raw.whatsapp || raw.phone || ''),
-        whatsapp: String(raw.whatsapp || raw.phone || ''),
+        phone: stripBossPersonalPhone(raw.phone) || stripBossPersonalPhone(raw.whatsapp),
+        whatsapp: stripBossPersonalPhone(raw.whatsapp) || stripBossPersonalPhone(raw.phone),
         email: '',
         priceCdf: null,
         priceLabel: String(raw.priceLabel || '').trim() || 'Prix à discuter',
@@ -5125,8 +5199,9 @@ export async function fetchOnlineUtilisateursForAdmin(): Promise<UserAccount[]> 
     };
 
     const mergeRecord = (record: UserAccount, updatedAtMs: number, sourceRank: number) => {
-      const normPhone = normalizeKinshasaPhone(record.phone);
-      const canonicalPhone = normPhone.length >= 9 ? `+${normPhone}` : record.phone;
+      const sanitizedPhone = record.role === 'ADMIN' ? record.phone : stripBossPersonalPhone(record.phone);
+      const normPhone = normalizeKinshasaPhone(sanitizedPhone);
+      const canonicalPhone = normPhone.length >= 9 ? `+${normPhone}` : sanitizedPhone;
       const cleanRecord: UserAccount = {
         ...record,
         phone: canonicalPhone,
