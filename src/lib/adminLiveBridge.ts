@@ -682,7 +682,7 @@ export const DEFAULT_ADMIN_CONTROLS: GlobalAdminControls = {
   cielOuvertPrice24hUsd: 35,
   cielOuvertPriceHalfDayUsd: 12,
   cielOuvertPrice1DayUsd: 35,
-  tauxUSD: 2850,
+  tauxUSD: 2800,
   tauxEUR: 3050,
   commissionPercent: 20,
   reminderNoticeTemplate:

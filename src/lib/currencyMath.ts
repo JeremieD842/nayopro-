@@ -14,8 +14,8 @@ import type {
 export const DEFAULT_MAX_PRICE_FILTER = 15000;
 
 export const DEFAULT_EXCHANGE_RATES: ExchangeRates = {
-  usdToCdf: 2300,
-  eurToCdf: 2650,
+  usdToCdf: 2800,
+  eurToCdf: 3050,
 };
 
 export interface WorldCurrencyMeta {
@@ -27,8 +27,8 @@ export interface WorldCurrencyMeta {
 }
 
 export const WORLD_CURRENCIES: WorldCurrencyMeta[] = [
-  { code: 'USD', symbol: '$', name: 'Dollar Américain', country: 'États-Unis / International', defaultRateToCdf: 2300 },
-  { code: 'EUR', symbol: '€', name: 'Euro', country: 'Zone Euro / France / Allemagne', defaultRateToCdf: 2650 },
+  { code: 'USD', symbol: '$', name: 'Dollar Américain', country: 'États-Unis / International', defaultRateToCdf: 2800 },
+  { code: 'EUR', symbol: '€', name: 'Euro', country: 'Zone Euro / France / Allemagne', defaultRateToCdf: 3050 },
   { code: 'CDF', symbol: 'CDF', name: 'Franc Congolais', country: 'RDC - Kinshasa', defaultRateToCdf: 1 },
   { code: 'XAF', symbol: 'FCFA', name: 'Franc CFA (CEMAC)', country: 'Congo Brazzaville / Gabon / Cameroun', defaultRateToCdf: 3.8 },
   { code: 'XOF', symbol: 'FCFA', name: 'Franc CFA (UEMOA)', country: 'Sénégal / Côte d’Ivoire / Mali', defaultRateToCdf: 3.8 },
@@ -143,7 +143,7 @@ export const WORLD_CURRENCIES: WorldCurrencyMeta[] = [
   { code: 'JMD', symbol: 'J$', name: 'Dollar Jamaïcain', country: 'Jamaïque', defaultRateToCdf: 15 },
   { code: 'TTD', symbol: 'TT$', name: 'Dollar de Trinité-et-Tobago', country: 'Trinité-et-Tobago', defaultRateToCdf: 340 },
   { code: 'BBD', symbol: 'BBD$', name: 'Dollar Barbadien', country: 'Barbade', defaultRateToCdf: 1150 },
-  { code: 'BSD', symbol: 'BS$', name: 'Dollar Bahaméen', country: 'Bahamas', defaultRateToCdf: 2300 },
+  { code: 'BSD', symbol: 'BS$', name: 'Dollar Bahaméen', country: 'Bahamas', defaultRateToCdf: 2800 },
   { code: 'BZD', symbol: 'BZ$', name: 'Dollar Bélizien', country: 'Belize', defaultRateToCdf: 1150 },
   { code: 'HTG', symbol: 'G', name: 'Gourde Haïtienne', country: 'Haïti', defaultRateToCdf: 17 },
   { code: 'DOP', symbol: 'RD$', name: 'Peso Dominicain', country: 'République Dominicaine', defaultRateToCdf: 39 },
@@ -561,6 +561,15 @@ export function formatSpaced(n: number): string {
   return formatDots(n);
 }
 
+export function formatDecimalFr(n: number, decimals = 2): string {
+  const safe = Number.isFinite(n) ? n : 0;
+  const factor = Math.pow(10, decimals);
+  const rounded = Math.round(safe * factor) / factor;
+  const [intPart, decPart] = rounded.toFixed(decimals).split('.');
+  const spacedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  return decimals > 0 ? `${spacedInt},${decPart}` : spacedInt;
+}
+
 export function convertFromCdf(
   amountCdf: number,
   currency: CurrencyCode,
@@ -571,27 +580,29 @@ export function convertFromCdf(
   if (upper === 'CDF') return Math.round(amountCdf);
   if (upper === 'USD') {
     const rate = rates.usdToCdf > 0 ? rates.usdToCdf : DEFAULT_EXCHANGE_RATES.usdToCdf;
-    return Math.max(1, Math.round(amountCdf / rate));
+    return Math.round((amountCdf / rate) * 100) / 100;
   }
   if (upper === 'EUR') {
     const rate = rates.eurToCdf > 0 ? rates.eurToCdf : DEFAULT_EXCHANGE_RATES.eurToCdf;
-    return Math.max(1, Math.round(amountCdf / rate));
+    return Math.round((amountCdf / rate) * 100) / 100;
   }
   const customRate = rates.customRates?.[upper];
   if (customRate && customRate > 0) {
-    return Math.max(1, Math.round(amountCdf / customRate));
+    return Math.round((amountCdf / customRate) * 100) / 100;
   }
   const meta = WORLD_CURRENCIES.find((c) => c.code === upper);
   const baseRate = meta ? meta.defaultRateToCdf : 1;
-  return Math.max(1, Math.round(amountCdf / baseRate));
+  return Math.round((amountCdf / baseRate) * 100) / 100;
 }
 
 export function formatSingleCurrency(amount: number, currency: CurrencyCode): string {
-  const formatted = formatDots(amount);
   const upper = String(currency || 'CDF').toUpperCase();
   const meta = WORLD_CURRENCIES.find((c) => c.code === upper);
   const symbol = meta ? meta.symbol : upper;
-  return `${formatted} ${symbol}`;
+  if (upper === 'CDF') {
+    return `${formatDots(amount)} ${symbol}`;
+  }
+  return `${formatDecimalFr(amount, 2)} ${symbol}`;
 }
 
 export function formatPriceInCurrency(

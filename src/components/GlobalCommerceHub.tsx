@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useCurrency } from '../lib/currency.tsx';
 import {
   Search,
   Globe,
@@ -166,7 +167,21 @@ export const GlobalCommerceHub: React.FC<GlobalCommerceHubProps> = ({
   const [tab, setTab] = useState<HubTab>('catalog');
   const [lang, setLang] = useState<HubLang>('fr');
   const [currency, setCurrency] = useState<HubCurrency>('USD');
-  const [rates, setRates] = useState<Record<string, number>>({ USD: 1, CDF: 2850, EUR: 0.92, TRY: 34.5 });
+  const { rates: liveAdminRates } = useCurrency();
+  const [rates, setRates] = useState<Record<string, number>>(() => ({
+    USD: 1,
+    CDF: liveAdminRates.usdToCdf,
+    EUR: Number((liveAdminRates.usdToCdf / (liveAdminRates.eurToCdf || 3050)).toFixed(4)),
+    TRY: 34.5,
+  }));
+  useEffect(() => {
+    setRates((prev) => ({
+      ...prev,
+      USD: 1,
+      CDF: liveAdminRates.usdToCdf,
+      EUR: Number((liveAdminRates.usdToCdf / (liveAdminRates.eurToCdf || 3050)).toFixed(4)),
+    }));
+  }, [liveAdminRates.usdToCdf, liveAdminRates.eurToCdf]);
 
   // Catalog state
   const [products, setProducts] = useState<Array<CommerceProduct & { isTopSeller?: boolean }>>([]);

@@ -63,6 +63,7 @@ export const APP_SITE_VERSION = 'v3 - 30s veille';
 export const DEFAULT_VEILLE_SECONDS = 30;
 import {
   DEFAULT_CATEGORY_PRICING,
+  DEFAULT_EXCHANGE_RATES,
   DEFAULT_PAYMENT_NUMBERS,
   normalizeRefKey,
   sanitizeCategoryPricing,
@@ -4139,8 +4140,8 @@ export async function saveAppSettingsDocOnline(
       const existingFallback = await fetchAppSettingsDocOnline().catch(() => null);
       return {
         maxPriceFilter: Math.round(Number(config.maxPriceFilter ?? existingFallback?.maxPriceFilter ?? 15000)),
-        tauxUSD: Math.round(Number(config.tauxUSD ?? existingFallback?.tauxUSD ?? 2300)),
-        tauxEUR: Math.round(Number(config.tauxEUR ?? existingFallback?.tauxEUR ?? 2650)),
+        tauxUSD: Math.round(Number(config.tauxUSD ?? existingFallback?.tauxUSD ?? DEFAULT_EXCHANGE_RATES.usdToCdf)),
+        tauxEUR: Math.round(Number(config.tauxEUR ?? existingFallback?.tauxEUR ?? DEFAULT_EXCHANGE_RATES.eurToCdf)),
         priceExpertCdf: Math.round(Number(config.priceExpertCdf ?? existingFallback?.priceExpertCdf ?? 10000)),
         priceVendeurCdf: Math.round(Number(config.priceVendeurCdf ?? existingFallback?.priceVendeurCdf ?? 10000)),
         priceFournisseurCdf: Math.round(Number(config.priceFournisseurCdf ?? existingFallback?.priceFournisseurCdf ?? 15000)),
@@ -4165,8 +4166,8 @@ export async function saveAppSettingsDocOnline(
   const maxPriceFilter = Math.round(
     Number(config.maxPriceFilter ?? existing?.maxPriceFilter ?? 15000)
   );
-  const tauxUSD = Math.round(Number(config.tauxUSD ?? existing?.tauxUSD ?? 2300));
-  const tauxEUR = Math.round(Number(config.tauxEUR ?? existing?.tauxEUR ?? 2650));
+  const tauxUSD = Math.round(Number(config.tauxUSD ?? existing?.tauxUSD ?? DEFAULT_EXCHANGE_RATES.usdToCdf));
+  const tauxEUR = Math.round(Number(config.tauxEUR ?? existing?.tauxEUR ?? DEFAULT_EXCHANGE_RATES.eurToCdf));
   const priceExpertCdf = Math.round(Number(config.priceExpertCdf ?? existing?.priceExpertCdf ?? 10000));
   const priceVendeurCdf = Math.round(Number(config.priceVendeurCdf ?? existing?.priceVendeurCdf ?? 10000));
   const priceFournisseurCdf = Math.round(Number(config.priceFournisseurCdf ?? existing?.priceFournisseurCdf ?? 15000));
@@ -4942,8 +4943,8 @@ function parsePricingRatesDoc(d: Record<string, unknown>): PricingRatesParamReco
   const eur = Number(d.eurToCdf);
   return {
     categoryPricing: sanitizeCategoryPricing(d.categoryPricing),
-    usdToCdf: Number.isFinite(usd) && usd > 0 ? Math.round(usd) : 2300,
-    eurToCdf: Number.isFinite(eur) && eur > 0 ? Math.round(eur) : 2650,
+    usdToCdf: Number.isFinite(usd) && usd > 0 ? Math.round(usd) : DEFAULT_EXCHANGE_RATES.usdToCdf,
+    eurToCdf: Number.isFinite(eur) && eur > 0 ? Math.round(eur) : DEFAULT_EXCHANGE_RATES.eurToCdf,
     freeUntilJanuary: typeof d.freeUntilJanuary === 'boolean' ? d.freeUntilJanuary : true,
     updatedAt: typeof d.updatedAtIso === 'string' ? d.updatedAtIso : timestampToIso(d.updatedAt),
   };
@@ -4958,8 +4959,8 @@ export async function savePricingRatesOnline(
     if (!hasFsAdmin) {
       return {
         categoryPricing: sanitizeCategoryPricing(payload.categoryPricing),
-        usdToCdf: Math.round(Number(payload.usdToCdf)) || 2300,
-        eurToCdf: Math.round(Number(payload.eurToCdf)) || 2650,
+        usdToCdf: Math.round(Number(payload.usdToCdf)) || DEFAULT_EXCHANGE_RATES.usdToCdf,
+        eurToCdf: Math.round(Number(payload.eurToCdf)) || DEFAULT_EXCHANGE_RATES.eurToCdf,
         freeUntilJanuary: Boolean(payload.freeUntilJanuary),
         updatedAt: payload.updatedAt || new Date().toISOString(),
       };

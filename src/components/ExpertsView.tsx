@@ -359,19 +359,22 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
   );
 
   const activeCurrency: CurrencyCode = contextCurrency || 'CDF';
-  const tauxUSD = Number(rates?.usdToCdf) > 0 ? Number(rates.usdToCdf) : 2300;
-  const tauxEUR = Number(rates?.eurToCdf) > 0 ? Number(rates.eurToCdf) : 2650;
+  const tauxUSD = Number(rates?.usdToCdf) > 0 ? Number(rates.usdToCdf) : 2800;
+  const tauxEUR = Number(rates?.eurToCdf) > 0 ? Number(rates.eurToCdf) : 3050;
 
   const formatUsdInCurrency = (usdAmount: number, targetCurrency: CurrencyCode): string => {
     if (targetCurrency === 'USD') {
-      const clean = Number.isInteger(usdAmount) ? String(usdAmount) : usdAmount.toFixed(2);
-      return `${clean} $`;
+      const formatted = (Math.round(usdAmount * 100) / 100).toLocaleString('fr-FR', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+      return `${formatted} $`;
     }
     if (targetCurrency === 'CDF') {
       return `${Math.round(usdAmount * tauxUSD).toLocaleString('fr-FR')} CDF`;
     }
-    if (usdAmount === 0) return '0 €';
-    return `${((usdAmount * tauxUSD) / tauxEUR).toLocaleString('fr-FR', {
+    const eurVal = Math.round(((usdAmount * tauxUSD) / tauxEUR) * 100) / 100;
+    return `${eurVal.toLocaleString('fr-FR', {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     })} €`;

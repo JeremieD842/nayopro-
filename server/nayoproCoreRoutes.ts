@@ -384,12 +384,16 @@ export const DELIVERY_PARTNERS = [
   },
 ];
 
-const SIMPLE_EXCHANGE_FROM_USD: Record<string, number> = {
-  USD: 1,
-  CDF: 2850,
-  EUR: 0.92,
-  TRY: 34.5,
-};
+function getLiveRatesFromUsd(db = getDb()): Record<string, number> {
+  const usd = Number(db.exchangeRates?.usdToCdf) > 0 ? Number(db.exchangeRates.usdToCdf) : 2800;
+  const eur = Number(db.exchangeRates?.eurToCdf) > 0 ? Number(db.exchangeRates.eurToCdf) : 3050;
+  return {
+    USD: 1,
+    CDF: Math.round(usd),
+    EUR: Number((usd / eur).toFixed(4)),
+    TRY: 34.5,
+  };
+}
 
 function detectFirstName(text: string): string | null {
   const m = text.match(/(?:je m'appelle|moi c'est|mon nom est|mon prenom est|mon prénom est)\s+([A-Za-zÀ-ÿ-]{2,24})/i);
@@ -942,7 +946,7 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
   });
 
   app.get('/api/commerce/delivery-partners', (_req, res: Response) => {
-    res.json({ ok: true, partners: DELIVERY_PARTNERS, ratesFromUsd: SIMPLE_EXCHANGE_FROM_USD });
+    res.json({ ok: true, partners: DELIVERY_PARTNERS, ratesFromUsd: getLiveRatesFromUsd() });
   });
 
   app.get('/api/commerce/catalog', (req, res: Response) => {
@@ -998,7 +1002,7 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
     res.json({
       ok: true,
       products: enriched,
-      ratesFromUsd: SIMPLE_EXCHANGE_FROM_USD,
+      ratesFromUsd: getLiveRatesFromUsd(db),
     });
   });
 

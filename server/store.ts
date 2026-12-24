@@ -1713,7 +1713,7 @@ function syncMatriculesAndProvinces(state: DatabaseState, isNewStore: boolean = 
       maxLiveMinutes: fDef.maxLiveMinutes,
       usedLiveMinutes: 0,
       pricePaidUsd: DEFAULT_CIEL_OUVERT_PRICES_USD['10H'],
-      pricePaidCdf: Math.round(DEFAULT_CIEL_OUVERT_PRICES_USD['10H'] * (state.exchangeRates?.usdToCdf || 2850)),
+      pricePaidCdf: Math.round(DEFAULT_CIEL_OUVERT_PRICES_USD['10H'] * (state.exchangeRates?.usdToCdf || DEFAULT_EXCHANGE_RATES.usdToCdf)),
       conditionsAccepted: true,
       conditionsAcceptedAt: nowIso,
       status: 'ACTIF',

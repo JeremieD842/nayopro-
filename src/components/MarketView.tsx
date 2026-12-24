@@ -159,7 +159,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
   const [demandPhone, setDemandPhone] = useState(currentUser?.phone || '');
   const [demandSent, setDemandSent] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const { formatTriple, formatPrimary } = useCurrency();
+  const { formatTriple, formatPrimary, rates } = useCurrency();
 
   // Panier / Réservation Produit + Paiement NAYO PRO (Capture + Wallet Vendeur + 20%)
   const [reserveItem, setReserveItem] = useState<MaterialItem | null>(initialReserveItem);
@@ -449,8 +449,8 @@ export const MarketView: React.FC<MarketViewProps> = ({
               vendorMatricule: matchedWalletRecord?.matricule || matchedKyc?.matricule || 'NAYO-VD-PRO',
               vendorPhone: officialWalletPhone,
               orderNumber: orderRes.order.orderNumber || `CMD-${Date.now()}`,
-              saleAmountUsd: Number((totalCdf / 2850).toFixed(2)),
-              debtUsd: Number((commissionCdf / 2850).toFixed(2)),
+              saleAmountUsd: Number((totalCdf / (rates.usdToCdf || 2800)).toFixed(2)),
+              debtUsd: Number((commissionCdf / (rates.usdToCdf || 2800)).toFixed(2)),
               createdAt: new Date().toISOString(),
               hoursElapsed: 0,
               reminderCount: 0,

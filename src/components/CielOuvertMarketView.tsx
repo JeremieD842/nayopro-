@@ -122,7 +122,11 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
   const [liveSessions, setLiveSessions] = useState<CielOuvertLiveSessionSummary[]>([]);
   const [myOrders, setMyOrders] = useState<CielOuvertOrderRecord[]>([]);
   const [sellerOrders, setSellerOrders] = useState<CielOuvertOrderRecord[]>([]);
-  const [usdToCdf, setUsdToCdf] = useState(2850);
+  const { rates: liveAdminRates } = useCurrency();
+  const [usdToCdf, setUsdToCdf] = useState<number>(() => liveAdminRates.usdToCdf);
+  useEffect(() => {
+    setUsdToCdf(liveAdminRates.usdToCdf);
+  }, [liveAdminRates.usdToCdf]);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
@@ -226,7 +230,7 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
       setLiveSessions(data.liveSessions);
       setMyOrders(data.myOrders);
       setSellerOrders(data.sellerOrders);
-      setUsdToCdf(data.usdToCdf || 2850);
+      setUsdToCdf(liveAdminRates.usdToCdf || data.usdToCdf);
       if (data.schedule) {
         setSchedMode(data.schedule.mode);
         setSchedStart(data.schedule.dailyStartTime);
