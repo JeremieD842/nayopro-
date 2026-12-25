@@ -146,11 +146,13 @@ export interface FirestoreLivrePublic {
   exemple: boolean;
 }
 
-export async function fetchLivresFirestorePublic(max = 50): Promise<FirestoreLivrePublic[]> {
+export async function fetchLivresFirestorePublicSafe(
+  max = 50
+): Promise<{ items: FirestoreLivrePublic[]; ok: boolean; error?: string }> {
   try {
     const q = query(collection(firestoreDb, 'livres'), limit(max));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => {
+    const items = snap.docs.map((d) => {
       const data = d.data() || {};
       return {
         id: d.id,
@@ -165,9 +167,19 @@ export async function fetchLivresFirestorePublic(max = 50): Promise<FirestoreLiv
         exemple: Boolean(data.exemple),
       };
     });
-  } catch {
-    return [];
+    return { items, ok: true };
+  } catch (err) {
+    return {
+      items: [],
+      ok: false,
+      error: err instanceof Error ? err.message : String(err || 'Erreur Firestore livres'),
+    };
   }
+}
+
+export async function fetchLivresFirestorePublic(max = 50): Promise<FirestoreLivrePublic[]> {
+  const res = await fetchLivresFirestorePublicSafe(max);
+  return res.items;
 }
 
 export async function fetchExemples(): Promise<ExemplesSnapshot> {

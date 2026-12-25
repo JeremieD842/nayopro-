@@ -5,7 +5,11 @@ import LecteurLivre from './LecteurLivre';
 import MesLivres from './MesLivres';
 import { INITIAL_DEPARTMENTS } from '../data/kinshasaData.ts';
 import { suggererGroupe } from '../lib/communauteService.ts';
-import { fetchLivresFirestorePublic } from '../lib/exemplesService.ts';
+import { fetchLivresFirestorePublicSafe } from '../lib/exemplesService.ts';
+import {
+  filterRealPublicItems,
+  mergePreserveRealOnEmptyOrError,
+} from '../lib/publicationsResilience.ts';
 import { formatDecimalFr, formatSpaced, useCurrency } from '../lib/currency.tsx';
 
 interface BookItem {
@@ -53,6 +57,7 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
   const { rates } = useCurrency();
   const [books, setBooks] = useState<BookItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadErrorNotice, setLoadErrorNotice] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('TOUS');
   const [selectedLanguage, setSelectedLanguage] = useState('TOUS');
@@ -93,16 +98,22 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
   const fetchBooks = async () => {
     try {
       setLoading(true);
-      const [apiBooks, fsBooks] = await Promise.all([
+      let apiOk = false;
+      const [apiBooks, fsRes] = await Promise.all([
         fetch('/api/bibliotheque/books')
-          .then((res) => (res.ok ? res.json() : []))
-          .catch(() => []),
-        fetchLivresFirestorePublic(50),
+          .then(async (res) => {
+            if (!res.ok) return [] as BookItem[];
+            apiOk = true;
+            const parsed = await res.json();
+            return Array.isArray(parsed) ? (parsed as BookItem[]) : [];
+          })
+          .catch(() => [] as BookItem[]),
+        fetchLivresFirestorePublicSafe(50),
       ]);
 
       const merged: BookItem[] = Array.isArray(apiBooks) ? [...apiBooks] : [];
       const seenIds = new Set(merged.map((b) => b.id));
-      for (const fb of fsBooks) {
+      for (const fb of fsRes.items) {
         if (seenIds.has(fb.id)) continue;
         seenIds.add(fb.id);
         merged.push({
@@ -119,9 +130,30 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
           exemple: fb.exemple,
         });
       }
-      setBooks(merged);
+
+      const realBooks = filterRealPublicItems(merged);
+      const bothFailed = !apiOk && !fsRes.ok;
+
+      setBooks((prev) => {
+        const res = mergePreserveRealOnEmptyOrError(prev, realBooks, {
+          loadFailed: bothFailed,
+          allowIntentionalEmpty: !bothFailed && realBooks.length === 0,
+          cacheKey: 'livres',
+        });
+        if (bothFailed) {
+          setLoadErrorNotice(
+            res.items.length > 0
+              ? 'Connexion temporairement indisponible : affichage des derniers ouvrages réels connus (aucun exemple démo).'
+              : 'Impossible de charger le catalogue de la bibliothèque depuis Firebase/serveur pour le moment.'
+          );
+        } else {
+          setLoadErrorNotice(null);
+        }
+        return res.items;
+      });
     } catch (err) {
       console.error('Erreur chargement catalogue:', err);
+      setLoadErrorNotice('Erreur lors du chargement de la bibliothèque. Les derniers ouvrages réels connus sont conservés.');
     } finally {
       setLoading(false);
     }
@@ -172,6 +204,7 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
   };
 
   const filteredBooks = books.filter((b) => {
+    if (b.exemple === true) return false;
     const matchesSearch =
       b.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
       b.authorName.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -286,6 +319,18 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
       </div>
 
       <div className="max-w-7xl mx-auto">
+        {loadErrorNotice && (
+          <div className="mb-5 rounded-2xl border border-amber-500/40 bg-amber-950/50 px-4 py-3 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold">{loadErrorNotice}</span>
+            <button
+              type="button"
+              onClick={() => void fetchBooks()}
+              className="px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 font-bold"
+            >
+              Réessayer
+            </button>
+          </div>
+        )}
         {activeTab === 'catalogue' ? (
           <div>
             {/* Recherche & Filtres avancés */}

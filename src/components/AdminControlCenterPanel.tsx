@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
   Clock,
   Database,
+  FlaskConical,
   HelpCircle,
   RefreshCw,
   ShieldAlert,
@@ -12,6 +13,10 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import {
+  runRule21PublicationSurvivalTest,
+  type Rule21SurvivalTestReport,
+} from '../lib/publicationsResilience.ts';
 import type {
   ControlCenterCheckItem,
   ControlCenterVerificationReport,
@@ -69,6 +74,19 @@ export const AdminControlCenterPanel: React.FC<AdminControlCenterPanelProps> = (
   syncReport,
   onDismissSyncReport,
 }) => {
+  const [runningRule21Test, setRunningRule21Test] = useState(false);
+  const [rule21Report, setRule21Report] = useState<Rule21SurvivalTestReport | null>(null);
+
+  const handleRunRule21SurvivalTest = async () => {
+    setRunningRule21Test(true);
+    try {
+      const report = await runRule21PublicationSurvivalTest();
+      setRule21Report(report);
+    } finally {
+      setRunningRule21Test(false);
+    }
+  };
+
   const globalTone = !verificationReport
     ? 'bg-slate-50 border-slate-200 text-slate-800'
     : verificationReport.overallStatus === 'VERIFIE'
@@ -117,6 +135,15 @@ export const AdminControlCenterPanel: React.FC<AdminControlCenterPanelProps> = (
             )}
             <button
               type="button"
+              onClick={() => void handleRunRule21SurvivalTest()}
+              disabled={runningRule21Test}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-extrabold disabled:opacity-60"
+            >
+              <FlaskConical className={`w-3.5 h-3.5 ${runningRule21Test ? 'animate-pulse' : ''}`} />
+              {runningRule21Test ? 'Test TEST REGLE 21...' : 'Tester persistance (TEST REGLE 21)'}
+            </button>
+            <button
+              type="button"
               onClick={onRunVerifyFirebase}
               disabled={checkingFirebase}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#071A3E] hover:bg-[#0D3678] text-white text-[11px] font-extrabold disabled:opacity-60"
@@ -126,6 +153,47 @@ export const AdminControlCenterPanel: React.FC<AdminControlCenterPanelProps> = (
             </button>
           </div>
         </div>
+
+        {rule21Report && (
+          <div
+            className={`rounded-xl border p-3 text-[11px] space-y-1.5 ${
+              rule21Report.ok
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                : 'bg-amber-50 border-amber-300 text-amber-950'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <span className="font-extrabold flex items-center gap-1.5">
+                {rule21Report.ok ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                )}
+                {rule21Report.summary}
+              </span>
+              <button
+                type="button"
+                onClick={() => setRule21Report(null)}
+                aria-label="Fermer le rapport TEST REGLE 21"
+                className="p-0.5 rounded opacity-70 hover:opacity-100"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2 text-[10px] font-mono-num">
+              <span>Collection : {rule21Report.collection}</span>
+              <span>· Doc : {rule21Report.docId}</span>
+              <span>· Créé : {rule21Report.created ? 'OUI' : 'NON'}</span>
+              <span>· Relu serveur : {rule21Report.verifiedFromServer ? 'OUI' : 'NON'}</span>
+              <span>· Supprimé : {rule21Report.deleted ? 'OUI' : 'NON'}</span>
+              <span>· Vérifié absent : {rule21Report.verifiedDeletedFromServer ? 'OUI' : 'NON'}</span>
+              <span>· {rule21Report.latencyMs} ms</span>
+            </div>
+            {rule21Report.error && (
+              <p className="text-[10px] font-bold text-red-700">{rule21Report.error}</p>
+            )}
+          </div>
+        )}
 
         {!verificationReport ? (
           <p className="text-[11px] text-slate-600">

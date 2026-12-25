@@ -395,10 +395,10 @@ export async function demanderElargissement(params: {
   }
 }
 
-export async function fetchPublicationsVillePubliques(
+export async function fetchPublicationsVillePubliquesSafe(
   villeFiltre?: string,
   max = 40
-): Promise<PublicationVilleDoc[]> {
+): Promise<{ items: PublicationVilleDoc[]; ok: boolean; error?: string }> {
   try {
     const baseQuery = query(
       collection(firestoreDb, 'publications_ville'),
@@ -410,7 +410,7 @@ export async function fetchPublicationsVillePubliques(
     const nowMs = Date.now();
     const targetVille = normalizeForModeration((villeFiltre || '').trim());
 
-    return snap.docs
+    const items = snap.docs
       .map((d) => mapPubDoc(d.id, d.data() as Record<string, unknown>))
       .filter((pub) => {
         const finDate = timestampToDate(pub.date_fin);
@@ -423,10 +423,24 @@ export async function fetchPublicationsVillePubliques(
         const db = timestampToDate(b.date_debut)?.getTime() || 0;
         return db - da;
       });
+    return { items, ok: true };
   } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'publications_ville');
-    return [];
+    const errMsg = err instanceof Error ? err.message : String(err || 'Erreur Firestore publications_ville');
+    try {
+      handleFirestoreError(err, OperationType.LIST, 'publications_ville');
+    } catch {
+      // handled cleanly via return value
+    }
+    return { items: [], ok: false, error: errMsg };
   }
+}
+
+export async function fetchPublicationsVillePubliques(
+  villeFiltre?: string,
+  max = 40
+): Promise<PublicationVilleDoc[]> {
+  const res = await fetchPublicationsVillePubliquesSafe(villeFiltre, max);
+  return res.items;
 }
 
 export async function fetchMesPublicationsVille(userId: string, max = 30): Promise<PublicationVilleDoc[]> {

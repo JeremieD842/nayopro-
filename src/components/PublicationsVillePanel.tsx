@@ -15,7 +15,7 @@ import {
   contenuInterdit,
   demanderElargissement,
   fetchMesPublicationsVille,
-  fetchPublicationsVillePubliques,
+  fetchPublicationsVillePubliquesSafe,
   PORTEES_ELARGISSEMENT,
   type PorteeElargissement,
   type PublicationVilleDoc,
@@ -26,6 +26,7 @@ import {
   VIDEO_MAX_OCTETS,
   VIDEO_MAX_SECONDES,
 } from '../lib/publicationsVilleService.ts';
+import { mergePreserveRealOnEmptyOrError } from '../lib/publicationsResilience.ts';
 
 interface PublicationsVillePanelProps {
   firebaseUid: string | null;
@@ -73,6 +74,7 @@ export const PublicationsVillePanel: React.FC<PublicationsVillePanelProps> = ({
   const [publiques, setPubliques] = useState<PublicationVilleDoc[]>([]);
   const [mesPubs, setMesPubs] = useState<PublicationVilleDoc[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadErrorNotice, setLoadErrorNotice] = useState<string | null>(null);
 
   // Formulaire de soumission
   const [typeCompte, setTypeCompte] = useState<string>('Client');
@@ -104,12 +106,30 @@ export const PublicationsVillePanel: React.FC<PublicationsVillePanelProps> = ({
   const loadPublications = useCallback(async () => {
     setLoading(true);
     try {
-      const [pubList, myList] = await Promise.all([
-        fetchPublicationsVillePubliques(villeFiltre),
+      const [pubRes, myList] = await Promise.all([
+        fetchPublicationsVillePubliquesSafe(villeFiltre),
         firebaseUid ? fetchMesPublicationsVille(firebaseUid) : Promise.resolve([]),
       ]);
-      setPubliques(pubList);
-      setMesPubs(myList);
+      setPubliques((prev) => {
+        const merged = mergePreserveRealOnEmptyOrError(prev, pubRes.items, {
+          loadFailed: !pubRes.ok,
+          allowIntentionalEmpty: pubRes.ok && pubRes.items.length === 0,
+          cacheKey: 'publicationsVille',
+        });
+        if (!pubRes.ok) {
+          setLoadErrorNotice(
+            merged.items.length > 0
+              ? 'Connexion Firebase temporairement indisponible : affichage des dernières publications de ville réelles connues.'
+              : 'Impossible de charger les publications de ville depuis Firebase pour le moment.'
+          );
+        } else {
+          setLoadErrorNotice(null);
+        }
+        return merged.items;
+      });
+      if (myList.length > 0 || !firebaseUid) {
+        setMesPubs(myList);
+      }
     } finally {
       setLoading(false);
     }
@@ -263,6 +283,13 @@ export const PublicationsVillePanel: React.FC<PublicationsVillePanelProps> = ({
             </button>
           </div>
         </div>
+
+        {loadErrorNotice && (
+          <div className="rounded-xl px-3.5 py-2.5 text-xs font-semibold bg-amber-950/40 border border-amber-500/40 text-amber-200 flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 text-amber-400" />
+            <span>{loadErrorNotice}</span>
+          </div>
+        )}
 
         {loading ? (
           <p className="text-xs text-slate-400 py-4 text-center">Chargement des publications de {villeFiltre || 'toutes les villes'}...</p>

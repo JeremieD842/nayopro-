@@ -21,6 +21,7 @@ import { DRC_PROVINCES, DRC_PROVINCE_CITIES } from '../data/kinshasaData.ts';
 import { api, getContactGoUrl } from '../lib/api.ts';
 import { hasCardPhone } from '../lib/cardFormat.ts';
 import { uploadUserMediaToStorage } from '../lib/firestoreSync.ts';
+import { mirrorEspacePostToFirestore } from '../lib/publicationsResilience.ts';
 import { formatPriceInCurrency } from '../lib/currencyMath.ts';
 import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/formValidation.ts';
 import { tx, useLanguage } from '../lib/i18n.tsx';
@@ -275,6 +276,7 @@ export const EspaceNayoView: React.FC<EspaceNayoViewProps> = ({
           lang,
         });
         onPostCreated(res.post);
+        void mirrorEspacePostToFirestore(res.post);
         setTitle('');
         setDescription('');
         setPriceCdf('');

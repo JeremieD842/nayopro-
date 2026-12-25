@@ -20,13 +20,17 @@ import {
   type CommunauteGroupe,
   type CommunautePublication,
   creerGroupeAdmin,
-  fetchGroupesCommunaute,
+  fetchGroupesCommunauteSafe,
   fetchMesGroupes,
-  fetchPublicationsCommunaute,
+  fetchPublicationsCommunauteSafe,
   likerPublication,
   publierCommunaute,
   rejoindreGroupe,
 } from '../lib/communauteService.ts';
+import {
+  filterRealPublicItems,
+  mergePreserveRealOnEmptyOrError,
+} from '../lib/publicationsResilience.ts';
 import type { ExpertProfile } from '../types.ts';
 import { PublicationsVillePanel } from './PublicationsVillePanel.tsx';
 
@@ -81,6 +85,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
   const [selectedGroupeId, setSelectedGroupeId] = useState<string | null>(null);
   const [newTexte, setNewTexte] = useState('');
   const [loading, setLoading] = useState(true);
+  const [loadErrorNotice, setLoadErrorNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ text: string; ok: boolean } | null>(null);
   const [adminGrpNom, setAdminGrpNom] = useState('');
@@ -110,13 +115,47 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
       setFirebaseUid(uid);
       setCanAdminWrite(isAdmin && isFirebaseAdminSignedIn(user));
 
-      const [pubs, grps, joined] = await Promise.all([
-        fetchPublicationsCommunaute(50),
-        fetchGroupesCommunaute(50),
+      const [pubsRes, grpsRes, joined] = await Promise.all([
+        fetchPublicationsCommunauteSafe(50),
+        fetchGroupesCommunauteSafe(50),
         uid ? fetchMesGroupes(uid) : Promise.resolve([]),
       ]);
-      setPublications(pubs);
-      setGroupes(grps);
+
+      const realPubs = filterRealPublicItems(pubsRes.items);
+      const realGrps = filterRealPublicItems(grpsRes.items);
+      let notice: string | null = null;
+
+      setPublications((prev) => {
+        const res = mergePreserveRealOnEmptyOrError(prev, realPubs, {
+          loadFailed: !pubsRes.ok,
+          allowIntentionalEmpty: pubsRes.ok && realPubs.length === 0,
+          cacheKey: 'communautePublications',
+        });
+        if (!pubsRes.ok) {
+          notice =
+            res.items.length > 0
+              ? 'Connexion Firebase temporairement interrompue : affichage des dernières publications réelles connues (aucun exemple démo).'
+              : 'Impossible de lire les publications Communauté depuis Firebase pour le moment. Réessayez dans un instant.';
+        }
+        return res.items;
+      });
+
+      setGroupes((prev) => {
+        const res = mergePreserveRealOnEmptyOrError(prev, realGrps, {
+          loadFailed: !grpsRes.ok,
+          allowIntentionalEmpty: grpsRes.ok && realGrps.length === 0,
+          cacheKey: 'communauteGroupes',
+        });
+        if (!grpsRes.ok && !notice) {
+          notice =
+            res.items.length > 0
+              ? 'Connexion Firebase temporairement interrompue : affichage des derniers groupes réels connus.'
+              : 'Impossible de lire les groupes Communauté depuis Firebase pour le moment.';
+        }
+        return res.items;
+      });
+
+      setLoadErrorNotice(notice);
       setMesGroupes(joined);
     } finally {
       setLoading(false);
@@ -258,6 +297,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
 
   const filteredPublications = useMemo(() => {
     return publications.filter((p) => {
+      if (p.exemple === true) return false;
       if (p.statut === 'refusee' || p.visible === false) return false;
       const matchGroupe = !selectedGroupeId || p.groupeId === selectedGroupeId;
       const matchSearch =
@@ -297,6 +337,21 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-8 font-sans">
       <div id="communaute" className="max-w-7xl mx-auto space-y-6">
+        {loadErrorNotice && (
+          <div className="rounded-2xl border border-amber-500/40 bg-amber-950/50 px-4 py-3 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 font-semibold">
+              <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+              {loadErrorNotice}
+            </span>
+            <button
+              type="button"
+              onClick={() => void loadData()}
+              className="px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 font-bold"
+            >
+              Réessayer
+            </button>
+          </div>
+        )}
         {/* Barre de navigation dédiée : Bibliothèque | Communauté | Marché */}
         <nav className="flex flex-wrap items-center gap-2.5 bg-slate-900/90 border border-slate-800 p-3 rounded-2xl shadow-lg">
           {onBackToMain && (

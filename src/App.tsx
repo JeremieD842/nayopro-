@@ -65,6 +65,13 @@ import {
   setEmployeeAuthToken,
 } from './lib/api.ts';
 import {
+  fetchEspacePostsFromFirestore,
+  filterRealPublicItems,
+  loadLastKnownRealPublications,
+  mergePreserveRealOnEmptyOrError,
+  saveLastKnownRealPublications,
+} from './lib/publicationsResilience.ts';
+import {
   getSavedAdminEmbeddedPage,
   saveAdminEmbeddedPage,
   startAppAutoUpdateWatcher,
@@ -675,10 +682,11 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         onlineRuntimeConfigRes,
         onlinePubZonePricingRes,
         onlineGlobalMsgRes,
+        onlineEspaceRes,
       ] = await Promise.allSettled([
         api.getBootstrap(),
-        isFirebaseSignedIn ? fetchOnlinePublicCatalogFromServer() : Promise.resolve(null),
-        isFirebaseSignedIn ? fetchOnlineEntreprises(false) : Promise.resolve([]),
+        canUseFirestore ? fetchOnlinePublicCatalogFromServer() : Promise.resolve(null),
+        canUseFirestore ? fetchOnlineEntreprises(false) : Promise.resolve([]),
         isFirebaseSignedIn ? fetchAppSettingsDocOnline() : Promise.resolve(null),
         isFirebaseSignedIn ? fetchExchangeRatesOnline() : Promise.resolve(null),
         isFirebaseSignedIn ? fetchSiteSettingsOnline() : Promise.resolve(null),
@@ -688,10 +696,15 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         isFirebaseSignedIn ? fetchRuntimeConfigOnline() : Promise.resolve(null),
         isFirebaseSignedIn ? fetchPubZonePricingOnline() : Promise.resolve(null),
         isFirebaseSignedIn ? fetchGlobalMessageOnline() : Promise.resolve(null),
+        canUseFirestore ? fetchEspacePostsFromFirestore(60) : Promise.resolve({ items: [], ok: false }),
       ]);
 
       const data = serverRes.status === 'fulfilled' ? serverRes.value : null;
       const online = onlineRes.status === 'fulfilled' ? onlineRes.value : null;
+      const onlineEspace =
+        onlineEspaceRes.status === 'fulfilled' && onlineEspaceRes.value?.ok
+          ? onlineEspaceRes.value.items
+          : [];
       const onlineAppSettings = onlineAppSettingsRes.status === 'fulfilled' ? onlineAppSettingsRes.value : null;
       const onlineRates = onlineRatesRes.status === 'fulfilled' ? onlineRatesRes.value : null;
       const onlineSettings = onlineSettingsRes.status === 'fulfilled' ? onlineSettingsRes.value : null;
@@ -757,8 +770,36 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       }
 
       if (!data && !online) {
+        let restoredAny = false;
+        const cachedAds = loadLastKnownRealPublications<BillboardAd>('billboardAds');
+        const cachedProvs = loadLastKnownRealPublications<ExpertProfile>('providers');
+        const cachedMats = loadLastKnownRealPublications<MaterialItem>('materials');
+        const cachedParts = loadLastKnownRealPublications<PartnerItem>('partners');
+        const cachedPosts = loadLastKnownRealPublications<EspacePost>('espacePosts');
+        if (cachedAds.items.length > 0) {
+          restoredAny = true;
+          setBillboardAds((prev) => (prev.length > 0 ? prev : cachedAds.items));
+        }
+        if (cachedProvs.items.length > 0) {
+          restoredAny = true;
+          setProviders((prev) => (prev.length > 0 ? prev : cachedProvs.items));
+        }
+        if (cachedMats.items.length > 0) {
+          restoredAny = true;
+          setMaterials((prev) => (prev.length > 0 ? prev : cachedMats.items));
+        }
+        if (cachedParts.items.length > 0) {
+          restoredAny = true;
+          setPartners((prev) => (prev.length > 0 ? prev : cachedParts.items));
+        }
+        if (cachedPosts.items.length > 0) {
+          restoredAny = true;
+          setEspacePosts((prev) => (prev.length > 0 ? prev : cachedPosts.items));
+        }
         setBootstrapLoadError(
-          "Impossible de contacter la base de données pour le moment. Aucune donnée d'exemple n'a été affichée."
+          restoredAny
+            ? "Connexion à la base instable : affichage des dernières publications réelles connues (aucune donnée d'exemple). Reconnexion en cours..."
+            : "Impossible de contacter la base de données pour le moment. Aucune donnée d'exemple n'a été affichée."
         );
       } else {
         setBootstrapLoadError(null);
@@ -775,11 +816,27 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         setMachineryFleet(Array.isArray(data.machineryFleet) ? data.machineryFleet : []);
         setJobs(Array.isArray(data.jobs) ? data.jobs : []);
         setReviews(Array.isArray(data.reviews) ? data.reviews : []);
-        const srvPosts: EspacePost[] = Array.isArray(data.espacePosts) ? data.espacePosts : [];
-        setEspacePosts(srvPosts);
+        const srvPosts: EspacePost[] = filterRealPublicItems(
+          Array.isArray(data.espacePosts) ? data.espacePosts : []
+        );
+        const combinedInitialPosts: EspacePost[] = [...srvPosts];
+        const seenInitialPostIds = new Set(combinedInitialPosts.map((p) => p.id));
+        for (const fp of filterRealPublicItems(onlineEspace)) {
+          if (!seenInitialPostIds.has(fp.id)) {
+            seenInitialPostIds.add(fp.id);
+            combinedInitialPosts.push(fp);
+          }
+        }
+        combinedInitialPosts.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+        setEspacePosts((prev) =>
+          mergePreserveRealOnEmptyOrError(prev, combinedInitialPosts, {
+            allowIntentionalEmpty: false,
+            cacheKey: 'espacePosts',
+          }).items
+        );
         void fetchPublicationsCommunaute(50)
           .then((fsPubs) => {
-            const extraPosts: EspacePost[] = fsPubs
+            const extraPosts: EspacePost[] = filterRealPublicItems(fsPubs)
               .filter(isCommunautePublicationPubliclyVisible)
               .map((p) => ({
                 id: p.id,
@@ -800,15 +857,18 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                 comments: [],
                 createdAt: p.date ? p.date.toISOString() : new Date().toISOString(),
               }));
-            const seenIds = new Set(srvPosts.map((sp) => sp.id));
-            const merged = [...srvPosts];
+            const seenIds = new Set(combinedInitialPosts.map((sp) => sp.id));
+            const merged = [...combinedInitialPosts];
             for (const ep of extraPosts) {
               if (!seenIds.has(ep.id)) {
                 seenIds.add(ep.id);
                 merged.unshift(ep);
               }
             }
-            setEspacePosts(merged);
+            if (merged.length > 0) {
+              saveLastKnownRealPublications('espacePosts', merged);
+              setEspacePosts(merged);
+            }
           })
           .catch(() => {});
         setSubscriptionConfig(resolveSubscriptionConfig(data.subscriptionConfig, mergedAppSettings));
@@ -841,37 +901,70 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         if (!onlineAppSettings && !onlinePricingRates && onlineRates) onRatesUpdated(onlineRates);
       }
 
+      if (!data && onlineEspace.length > 0) {
+        const cleanOnlinePosts = filterRealPublicItems(onlineEspace);
+        saveLastKnownRealPublications('espacePosts', cleanOnlinePosts);
+        setEspacePosts((prev) =>
+          mergePreserveRealOnEmptyOrError(prev, cleanOnlinePosts, {
+            allowIntentionalEmpty: false,
+            cacheKey: 'espacePosts',
+          }).items
+        );
+      }
+
       if (Array.isArray(data?.deletedBillboardAdIds)) {
         syncServerDeletedAdIds(data.deletedBillboardAdIds);
       }
       const deletedAdSet = getLocallyDeletedAdIds();
       if (online && Array.isArray(online.billboardAds) && online.billboardAds.length > 0) {
         firestoreAdsLiveRef.current = true;
-        setBillboardAds(
-          online.billboardAds
-            .filter((a) => a && a.id && !deletedAdSet.has(a.id))
-            .sort((a, b) => {
-              const bTime = Date.parse(b.dateCreation || b.createdAt || b.startAt || '') || 0;
-              const aTime = Date.parse(a.dateCreation || a.createdAt || a.startAt || '') || 0;
-              return bTime - aTime;
-            })
-        );
+        const sortedAds = filterRealPublicItems(online.billboardAds)
+          .filter((a) => a && a.id && !deletedAdSet.has(a.id))
+          .sort((a, b) => {
+            const bTime = Date.parse(b.dateCreation || b.createdAt || b.startAt || '') || 0;
+            const aTime = Date.parse(a.dateCreation || a.createdAt || a.startAt || '') || 0;
+            return bTime - aTime;
+          });
+        setBillboardAds((prev) => {
+          const allPrevDeleted = prev.length > 0 && prev.every((item) => deletedAdSet.has(item.id));
+          return mergePreserveRealOnEmptyOrError(prev, sortedAds, {
+            allowIntentionalEmpty: allPrevDeleted,
+            cacheKey: 'billboardAds',
+          }).items;
+        });
       } else if (Array.isArray(data?.billboardAds)) {
-        setBillboardAds(
-          data.billboardAds
-            .filter((a) => a && a.id && !deletedAdSet.has(a.id))
-            .sort((a, b) => {
-              const bTime = Date.parse(b.dateCreation || b.createdAt || b.startAt || '') || 0;
-              const aTime = Date.parse(a.dateCreation || a.createdAt || a.startAt || '') || 0;
-              return bTime - aTime;
-            })
-        );
+        const sortedAds = filterRealPublicItems(data.billboardAds)
+          .filter((a) => a && a.id && !deletedAdSet.has(a.id))
+          .sort((a, b) => {
+            const bTime = Date.parse(b.dateCreation || b.createdAt || b.startAt || '') || 0;
+            const aTime = Date.parse(a.dateCreation || a.createdAt || a.startAt || '') || 0;
+            return bTime - aTime;
+          });
+        setBillboardAds((prev) => {
+          const allPrevDeleted = prev.length > 0 && prev.every((item) => deletedAdSet.has(item.id));
+          return mergePreserveRealOnEmptyOrError(prev, sortedAds, {
+            allowIntentionalEmpty: allPrevDeleted,
+            cacheKey: 'billboardAds',
+          }).items;
+        });
       }
 
       if (online && (online.meta.partnersSynced || online.partners.length > 0)) {
-        setPartners(Array.isArray(online.partners) ? online.partners : []);
+        const nextPartners = filterRealPublicItems(Array.isArray(online.partners) ? online.partners : []);
+        setPartners((prev) =>
+          mergePreserveRealOnEmptyOrError(prev, nextPartners, {
+            allowIntentionalEmpty: false,
+            cacheKey: 'partners',
+          }).items
+        );
       } else if (Array.isArray(data?.partners)) {
-        setPartners(data.partners);
+        const nextPartners = filterRealPublicItems(data.partners);
+        setPartners((prev) =>
+          mergePreserveRealOnEmptyOrError(prev, nextPartners, {
+            allowIntentionalEmpty: false,
+            cacheKey: 'partners',
+          }).items
+        );
       }
 
       const baseProviders =
@@ -883,22 +976,67 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
             ? data.providers
             : [];
       const onlineEnts = onlineEntRes.status === 'fulfilled' && Array.isArray(onlineEntRes.value) ? onlineEntRes.value : [];
-      if (onlineEnts.length > 0) {
-        const seen = new Set(baseProviders.map((p) => p?.id).filter(Boolean));
-        setProviders([...baseProviders.filter(Boolean), ...onlineEnts.filter((ent) => ent && !seen.has(ent.id))]);
-      } else if (baseProviders.length > 0 || (online && online.meta.providersSynced)) {
-        setProviders(baseProviders.filter(Boolean));
+      const nextProviders = filterRealPublicItems(
+        onlineEnts.length > 0
+          ? (() => {
+              const seen = new Set(baseProviders.map((p) => p?.id).filter(Boolean));
+              return [...baseProviders.filter(Boolean), ...onlineEnts.filter((ent) => ent && !seen.has(ent.id))];
+            })()
+          : baseProviders.filter(Boolean)
+      );
+      if (nextProviders.length > 0 || (online && online.meta.providersSynced)) {
+        setProviders((prev) =>
+          mergePreserveRealOnEmptyOrError(prev, nextProviders, {
+            allowIntentionalEmpty: false,
+            cacheKey: 'providers',
+          }).items
+        );
       }
 
       if (online && (online.meta.materialsSynced || online.materials.length > 0)) {
-        setMaterials(Array.isArray(online.materials) ? online.materials : []);
+        const nextMaterials = filterRealPublicItems(Array.isArray(online.materials) ? online.materials : []);
+        setMaterials((prev) =>
+          mergePreserveRealOnEmptyOrError(prev, nextMaterials, {
+            allowIntentionalEmpty: false,
+            cacheKey: 'materials',
+          }).items
+        );
       } else if (Array.isArray(data?.materials)) {
-        setMaterials(data.materials);
+        const nextMaterials = filterRealPublicItems(data.materials);
+        setMaterials((prev) =>
+          mergePreserveRealOnEmptyOrError(prev, nextMaterials, {
+            allowIntentionalEmpty: false,
+            cacheKey: 'materials',
+          }).items
+        );
       }
     } catch (err) {
       console.error('Erreur chargement NAYOPRO:', err);
+      const cachedAds = loadLastKnownRealPublications<BillboardAd>('billboardAds');
+      const cachedProvs = loadLastKnownRealPublications<ExpertProfile>('providers');
+      const cachedMats = loadLastKnownRealPublications<MaterialItem>('materials');
+      const cachedPosts = loadLastKnownRealPublications<EspacePost>('espacePosts');
+      let restoredAny = false;
+      if (cachedAds.items.length > 0) {
+        restoredAny = true;
+        setBillboardAds((prev) => (prev.length > 0 ? prev : cachedAds.items));
+      }
+      if (cachedProvs.items.length > 0) {
+        restoredAny = true;
+        setProviders((prev) => (prev.length > 0 ? prev : cachedProvs.items));
+      }
+      if (cachedMats.items.length > 0) {
+        restoredAny = true;
+        setMaterials((prev) => (prev.length > 0 ? prev : cachedMats.items));
+      }
+      if (cachedPosts.items.length > 0) {
+        restoredAny = true;
+        setEspacePosts((prev) => (prev.length > 0 ? prev : cachedPosts.items));
+      }
       setBootstrapLoadError(
-        "Erreur de lecture des données en ligne. Aucune donnée fictive n'a été affichée — vérifiez votre connexion et réessayez."
+        restoredAny
+          ? "Erreur temporaire de lecture en ligne : affichage des dernières publications réelles connues (aucune donnée fictive)."
+          : "Erreur de lecture des données en ligne. Aucune donnée fictive n'a été affichée — vérifiez votre connexion et réessayez."
       );
     }
   }, [onRatesUpdated]);
@@ -944,19 +1082,26 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         firestoreAdsLiveRef.current = true;
         onlineFlagsRef.current.adsSynced = true;
         const deletedAdSet = getLocallyDeletedAdIds();
-        setBillboardAds(
-          (Array.isArray(ads) ? ads : [])
-            .filter((a) => a && a.id && !deletedAdSet.has(a.id))
-            .sort((a, b) => {
-              const pinDiff = Number(Boolean(b.pinnedTop)) - Number(Boolean(a.pinnedTop));
-              if (pinDiff !== 0) return pinDiff;
-              const bTime = Date.parse(b.dateCreation || b.createdAt || b.startAt || '') || 0;
-              const aTime = Date.parse(a.dateCreation || a.createdAt || a.startAt || '') || 0;
-              return bTime - aTime;
-            })
-        );
+        const nextAds = filterRealPublicItems(Array.isArray(ads) ? ads : [])
+          .filter((a) => a && a.id && !deletedAdSet.has(a.id))
+          .sort((a, b) => {
+            const pinDiff = Number(Boolean(b.pinnedTop)) - Number(Boolean(a.pinnedTop));
+            if (pinDiff !== 0) return pinDiff;
+            const bTime = Date.parse(b.dateCreation || b.createdAt || b.startAt || '') || 0;
+            const aTime = Date.parse(a.dateCreation || a.createdAt || a.startAt || '') || 0;
+            return bTime - aTime;
+          });
+        setBillboardAds((prev) => {
+          const allPrevDeleted = prev.length > 0 && prev.every((item) => deletedAdSet.has(item.id));
+          return mergePreserveRealOnEmptyOrError(prev, nextAds, {
+            allowIntentionalEmpty: allPrevDeleted,
+            cacheKey: 'billboardAds',
+          }).items;
+        });
       },
-      undefined,
+      (err) => {
+        console.warn('Firestore publicites listener notice (publications réelles conservées):', err?.message || err);
+      },
       Math.max(50, adsLimit),
       false
     );
@@ -965,32 +1110,57 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
 
   useEffect(() => {
     if (!firestoreReachable) return;
-    const unsubscribeExperts = subscribeExpertsPaginated(expertsLimit, (provs) => {
-      const safeProvs = Array.isArray(provs) ? provs.filter(Boolean) : [];
-      if (onlineFlagsRef.current.providersSynced || safeProvs.length > 0) {
-        onlineFlagsRef.current.providersSynced = true;
-        setProviders(safeProvs);
+    const unsubscribeExperts = subscribeExpertsPaginated(
+      expertsLimit,
+      (provs) => {
+        const safeProvs = filterRealPublicItems(Array.isArray(provs) ? provs.filter(Boolean) : []);
+        if (onlineFlagsRef.current.providersSynced || safeProvs.length > 0) {
+          onlineFlagsRef.current.providersSynced = true;
+          setProviders((prev) =>
+            mergePreserveRealOnEmptyOrError(prev, safeProvs, {
+              allowIntentionalEmpty: false,
+              cacheKey: 'providers',
+            }).items
+          );
+        }
+      },
+      (err) => {
+        console.warn('Firestore experts listener notice (profils réels conservés):', err?.message || err);
       }
-    });
+    );
     return () => unsubscribeExperts();
   }, [expertsLimit, firestoreReachable]);
 
   useEffect(() => {
     if (!firestoreReachable) return;
-    const unsubscribeProducts = subscribeProduitsMarchePaginated(productsLimit, (mats) => {
-      const safeMats = Array.isArray(mats) ? mats.filter(Boolean) : [];
-      if (onlineFlagsRef.current.materialsSynced || safeMats.length > 0) {
-        onlineFlagsRef.current.materialsSynced = true;
-        setMaterials(safeMats);
+    const unsubscribeProducts = subscribeProduitsMarchePaginated(
+      productsLimit,
+      (mats) => {
+        const safeMats = filterRealPublicItems(Array.isArray(mats) ? mats.filter(Boolean) : []);
+        if (onlineFlagsRef.current.materialsSynced || safeMats.length > 0) {
+          onlineFlagsRef.current.materialsSynced = true;
+          setMaterials((prev) =>
+            mergePreserveRealOnEmptyOrError(prev, safeMats, {
+              allowIntentionalEmpty: false,
+              cacheKey: 'materials',
+            }).items
+          );
+        }
+      },
+      (err) => {
+        console.warn('Firestore produits_marche listener notice (produits réels conservés):', err?.message || err);
       }
-    });
+    );
     return () => unsubscribeProducts();
   }, [productsLimit, firestoreReachable]);
 
   useEffect(() => {
     if (!firestoreReachable) return;
     const unsubscribeCvs = subscribeCvsPaginated(cvsLimit, (nextCvs) => {
-      setCvs(Array.isArray(nextCvs) ? nextCvs.filter(Boolean) : []);
+      const safeCvs = filterRealPublicItems(Array.isArray(nextCvs) ? nextCvs.filter(Boolean) : []);
+      if (safeCvs.length > 0) {
+        setCvs(safeCvs);
+      }
     });
     return () => unsubscribeCvs();
   }, [cvsLimit, firestoreReachable]);
