@@ -41,6 +41,7 @@ import {
   sanitizeAccessCodePublic,
   sanitizeText,
   signEmployeeToken,
+  triggerAutomaticBackup,
 } from './serverContext.ts';
 import { verifyPassword } from './store.ts';
 
@@ -989,6 +990,7 @@ export function registerEmployeeRoutes(app: Express): void {
     db.employeePayments.unshift(payment);
     addAdminLog('PAIEMENT EMPLOYÉ', `${dossier.fullName} · ${amountCdf.toLocaleString('fr-FR')} CDF (${mode} - ${proofOrReference})`);
     saveDatabase();
+    triggerAutomaticBackup('AUTO_PAIEMENT');
     res.status(201).json({ payment, payments: db.employeePayments });
   });
 

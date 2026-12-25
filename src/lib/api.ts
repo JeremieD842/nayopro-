@@ -2,6 +2,12 @@
 import { getOrCreateVisitorClientId } from './security.ts';
 import { BRAND_INFO } from '../data/kinshasaData.ts';
 import type {
+  BackupCategoryCounts,
+  BackupRestorePreview,
+  BackupRestoreResult,
+  PlatformBackupRecord,
+} from './backupModel.ts';
+import type {
   AdComment,
   AdCommentReply,
   AdMediaItem,
@@ -2438,29 +2444,87 @@ export const api = {
       backupDirName: string;
       scheduleLabel: string;
       retentionMax: number;
-      backups: Array<{
-        filename: string;
-        createdAt: string;
-        sizeBytes: number;
-        reason: string;
-        counts: {
-          users: number;
-          providers: number;
-          orders: number;
-          cielOuvertOrders: number;
-          blockedCountries: number;
-        };
-      }>;
+      storageEphemeralWarning: string;
+      currentCounts: BackupCategoryCounts;
+      scope: {
+        included: readonly string[];
+        excluded: readonly string[];
+        autoTriggers: readonly string[];
+      };
+      backups: PlatformBackupRecord[];
     }>('/api/admin/backups/list'),
   adminCreateVaultBackup: () =>
-    request<{ ok: boolean; filename: string; sizeBytes: number; createdAt: string }>('/api/admin/backups/create', {
+    request<
+      PlatformBackupRecord & {
+        ok: boolean;
+        backup: PlatformBackupRecord;
+        sanitizedPayload: Record<string, unknown>;
+      }
+    >('/api/admin/backups/create', {
       method: 'POST',
     }),
-  adminRestoreVaultBackup: (filename: string) =>
-    request<{ ok: boolean; restoredFrom: string; preRestoreBackup: string }>(
-      `/api/admin/backups/${encodeURIComponent(filename)}/restore`,
-      { method: 'POST' }
+  adminMarkBackupCloudSynced: (filename: string, cloudDocId: string, cloudVerifiedAt?: string) =>
+    request<{ ok: boolean; backup: PlatformBackupRecord | null }>(
+      `/api/admin/backups/${encodeURIComponent(filename)}/mark-cloud-synced`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ cloudDocId, cloudVerifiedAt }),
+      }
     ),
+  adminPreviewVaultBackup: (filename: string) =>
+    request<{ ok: boolean; preview: BackupRestorePreview }>(
+      `/api/admin/backups/${encodeURIComponent(filename)}/preview`
+    ),
+  adminGetVaultBackupPayload: (filename: string) =>
+    request<{ ok: boolean; backup: PlatformBackupRecord; sanitizedPayload: Record<string, unknown> }>(
+      `/api/admin/backups/${encodeURIComponent(filename)}/payload`
+    ),
+  adminRestoreVaultBackup: (filename: string, confirmRestore: boolean) =>
+    request<BackupRestoreResult & { verificationNotes?: string[] }>(
+      `/api/admin/backups/${encodeURIComponent(filename)}/restore`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ confirmRestore }),
+      }
+    ),
+  adminRestoreCloudBackup: (
+    payload: Record<string, unknown>,
+    sourceLabel: string,
+    confirmRestore: boolean
+  ) =>
+    request<BackupRestoreResult & { verificationNotes?: string[] }>(
+      '/api/admin/backups/restore-cloud',
+      {
+        method: 'POST',
+        body: JSON.stringify({ payload, sourceLabel, confirmRestore }),
+      }
+    ),
+  adminInventoryMediaFiles: (candidateUrls: string[]) =>
+    request<{
+      ok: boolean;
+      cloudinaryApiUsed: boolean;
+      totalFiles: number;
+      totalBytes: number;
+      files: Array<{
+        fullPath: string;
+        name: string;
+        folderRoot: string;
+        bucket: string;
+        provider: 'Cloudinary' | 'Firebase Storage' | 'Supabase Storage';
+        sourceUrl: string;
+        sizeBytes: number;
+        contentType: string;
+        timeCreated: string;
+        updated: string;
+        md5Hash: string;
+        isPrivateAdminFolder: boolean;
+        verifiedHttpStatus: number;
+      }>;
+      notes: string[];
+    }>('/api/admin/backups/inventory-media', {
+      method: 'POST',
+      body: JSON.stringify({ candidateUrls }),
+    }),
   adminDownloadBackup: async (filename: string): Promise<void> => {
     const token = getAuthToken();
     const res = await fetch(`/api/admin/backups/${encodeURIComponent(filename)}/download`, {

@@ -39,6 +39,7 @@ import {
   isSafeAttachmentDataUrl,
   isSafeRemoteMediaUrl,
   listPlatformBackups,
+  markBackupCloudSynced,
   maskSecretLast4,
   normalizeCodeLoginId,
   normalizeRecoveryAnswer,
@@ -48,6 +49,7 @@ import {
   PLANETARY_BAN_24H_MS,
   pruneExpiredPreviewSandboxes,
   prunePlanetarySecurity,
+  readVerifiedBackupFile,
   requireAuth,
   requireRole,
   resolveIpGeoLocation,
@@ -59,6 +61,13 @@ import {
   unblockBossEverywhere,
   whitelistBossIp,
 } from './serverContext.ts';
+import {
+  BACKUP_SCOPE_SPEC,
+  computeRule15BackupCounts,
+  countsMatchExactly,
+  findSensitiveKeysDeep,
+} from '../src/lib/backupModel.ts';
+import { stripSecretsDeep } from '../src/lib/safeBackupUtils.ts';
 import {
   CLIENT_PREVIEW_USER_ID,
   addAdminLog,
@@ -145,16 +154,21 @@ export function registerAdminRoutes(app: Express): void {
   });
 
   // =========================================================================
-  // SAUVEGARDES AUTOMATIQUES (DOSSIER SÉPARÉ, 30 DERNIERS JOURS) — BOSS ONLY
+  // RÈGLE 15 — SAUVEGARDES VÉRIFIÉES & RESTAURATION CONTRÔLÉE — ADMIN ONLY
   // =========================================================================
   app.get('/api/admin/backups/list', requireAuth, requireRole('ADMIN'), (_req, res) => {
     try {
       const backups = listPlatformBackups();
+      const currentCounts = computeRule15BackupCounts(getDb() as unknown as Record<string, unknown>);
       res.json({
         ok: true,
         backupDirName: path.basename(BACKUPS_DIR),
-        scheduleLabel: 'Chaque jour à 03:00 (heure de Kinshasa)',
+        scheduleLabel: 'Automatique (inscription, paiement, historique + 03h00 Kinshasa) & manuelle',
         retentionMax: BACKUP_RETENTION_MAX,
+        storageEphemeralWarning:
+          'Le stockage disque du serveur applicatif peut être réinitialisé lors d’un redémarrage ou d’une republication. La réplication Cloud Firestore (sauvegardes_admin) assure une conservation permanente qui survit aux republications.',
+        currentCounts,
+        scope: BACKUP_SCOPE_SPEC,
         backups,
       });
     } catch (err) {
@@ -165,66 +179,514 @@ export function registerAdminRoutes(app: Express): void {
 
   app.post('/api/admin/backups/create', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
     try {
-      const created = createPlatformBackup('MANUAL_BOSS');
-      addAdminLog(
-        'Sauvegarde manuelle créée',
-        `${created.filename} (${Math.round(created.sizeBytes / 1024)} Ko)`,
-        'Boss NAYO PRO',
-        getClientIp(req)
-      );
-      saveDatabase();
-      res.json({ ok: true, ...created });
-    } catch (err) {
-      console.error('backups/create error:', err);
-      res.status(500).json({ error: 'Impossible de créer la sauvegarde.' });
-    }
-  });
-
-  app.get('/api/admin/backups/:filename/download', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
-    const filename = String(req.params.filename || '');
-    const safePath = resolveSafeBackupPath(filename);
-    if (!safePath) {
-      res.status(404).json({ error: 'Sauvegarde introuvable.' });
-      return;
-    }
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="${path.basename(safePath)}"`);
-    res.setHeader('Cache-Control', 'no-store');
-    res.sendFile(safePath);
-  });
-
-  app.post('/api/admin/backups/:filename/restore', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
-    const filename = String(req.params.filename || '');
-    const safePath = resolveSafeBackupPath(filename);
-    if (!safePath) {
-      res.status(404).json({ error: 'Sauvegarde introuvable.' });
-      return;
-    }
-    try {
-      const raw = fs.readFileSync(safePath, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<DatabaseState> & { _backupMeta?: unknown };
-      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.users)) {
-        res.status(400).json({ error: 'Fichier de sauvegarde invalide.' });
+      const created = createPlatformBackup('MANUEL_ADMIN');
+      const { sanitizedPayload, ...recordOnly } = created;
+      if (!recordOnly.verified || recordOnly.status !== 'reussie') {
+        res.status(500).json({
+          ok: false,
+          backup: recordOnly,
+          error: recordOnly.failureReason || 'La sauvegarde n’a pas pu être vérifiée après écriture.',
+        });
         return;
       }
-      const preRestore = createPlatformBackup('PRE_RESTORE');
-      delete parsed._backupMeta;
-      restoreDatabaseFromBackup(parsed);
       addAdminLog(
-        'Restauration de sauvegarde effectuée',
-        `Restauré depuis ${path.basename(safePath)} (sécurité préalable : ${preRestore.filename})`,
+        'Sauvegarde manuelle vérifiée',
+        `${recordOnly.filename} (${Math.round(recordOnly.sizeBytes / 1024)} Ko · ${recordOnly.counts.membres} membres · ${recordOnly.counts.paiements} paiements · ${recordOnly.counts.historiques} historiques)`,
         'Boss NAYO PRO',
         getClientIp(req)
       );
       saveDatabase();
       res.json({
         ok: true,
-        restoredFrom: path.basename(safePath),
-        preRestoreBackup: preRestore.filename,
+        ...recordOnly,
+        backup: recordOnly,
+        sanitizedPayload,
+      });
+    } catch (err) {
+      console.error('backups/create error:', err);
+      res.status(500).json({ ok: false, error: 'Impossible de créer la sauvegarde.' });
+    }
+  });
+
+  app.post('/api/admin/backups/:filename/mark-cloud-synced', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    const filename = String(req.params.filename || '');
+    const cloudDocId = sanitizeText(req.body?.cloudDocId, 128);
+    const cloudVerifiedAt = sanitizeText(req.body?.cloudVerifiedAt, 64) || new Date().toISOString();
+    if (!cloudDocId) {
+      res.status(400).json({ error: 'Identifiant document Firestore requis.' });
+      return;
+    }
+    const updated = markBackupCloudSynced(filename, cloudDocId, cloudVerifiedAt);
+    res.json({ ok: true, backup: updated });
+  });
+
+  app.get('/api/admin/backups/:filename/preview', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    const filename = String(req.params.filename || '');
+    const loaded = readVerifiedBackupFile(filename);
+    if (!loaded.ok || !loaded.record) {
+      res.status(404).json({ error: loaded.error || 'Sauvegarde introuvable.' });
+      return;
+    }
+    const currentCounts = computeRule15BackupCounts(getDb() as unknown as Record<string, unknown>);
+    res.json({
+      ok: true,
+      preview: {
+        backupId: loaded.record.id,
+        filename: loaded.record.filename,
+        createdAt: loaded.record.createdAt,
+        type: loaded.record.type,
+        triggerLabel: loaded.record.triggerLabel,
+        status: loaded.record.status,
+        storageLayer: loaded.record.storageLayer,
+        sizeBytes: loaded.record.sizeBytes,
+        verified: loaded.record.verified,
+        currentCounts,
+        backupCounts: loaded.record.counts,
+        willCreatePreRestoreBackup: true,
+      },
+    });
+  });
+
+  app.get('/api/admin/backups/:filename/payload', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    const filename = String(req.params.filename || '');
+    const loaded = readVerifiedBackupFile(filename);
+    if (!loaded.ok || !loaded.record || !loaded.sanitizedPayload) {
+      res.status(404).json({ error: loaded.error || 'Sauvegarde introuvable.' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      backup: loaded.record,
+      sanitizedPayload: loaded.sanitizedPayload,
+    });
+  });
+
+  app.get('/api/admin/backups/:filename/download', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    const filename = String(req.params.filename || '');
+    const loaded = readVerifiedBackupFile(filename);
+    if (!loaded.ok || !loaded.record || !loaded.sanitizedPayload) {
+      res.status(404).json({ error: loaded.error || 'Sauvegarde introuvable.' });
+      return;
+    }
+    const safeDownloadName = path.basename(loaded.record.filename);
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeDownloadName}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(JSON.stringify(loaded.sanitizedPayload, null, 2));
+  });
+
+  app.post('/api/admin/backups/:filename/restore', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    if (req.body?.confirmRestore !== true) {
+      res.status(400).json({
+        error: 'Confirmation explicite requise (confirmRestore: true) après aperçu avant toute restauration.',
+      });
+      return;
+    }
+    const filename = String(req.params.filename || '');
+    const loaded = readVerifiedBackupFile(filename);
+    if (!loaded.ok || !loaded.record || !loaded.sanitizedPayload) {
+      res.status(404).json({ error: loaded.error || 'Sauvegarde introuvable.' });
+      return;
+    }
+    const candidate = { ...loaded.sanitizedPayload } as Partial<DatabaseState> & { _backupMeta?: unknown };
+    if (!Array.isArray(candidate.users)) {
+      res.status(400).json({ error: 'Fichier de sauvegarde invalide (membres absents).' });
+      return;
+    }
+    try {
+      const beforeCounts = computeRule15BackupCounts(getDb() as unknown as Record<string, unknown>);
+      const preRestore = createPlatformBackup('PRE_RESTORE');
+      if (!preRestore.verified || preRestore.status !== 'reussie') {
+        res.status(500).json({
+          error: `Restauration annulée : la sauvegarde de sécurité préalable a échoué (${preRestore.failureReason || 'vérification impossible'}).`,
+        });
+        return;
+      }
+
+      delete candidate._backupMeta;
+      const expectedAfter = computeRule15BackupCounts(candidate as unknown as Record<string, unknown>);
+      restoreDatabaseFromBackup(candidate);
+      const afterCounts = computeRule15BackupCounts(getDb() as unknown as Record<string, unknown>);
+      const matchCheck = countsMatchExactly(expectedAfter, afterCounts);
+
+      addAdminLog(
+        'Restauration contrôlée effectuée',
+        `Restauré depuis ${loaded.record.filename} (sécurité préalable : ${preRestore.filename})`,
+        'Boss NAYO PRO',
+        getClientIp(req)
+      );
+      saveDatabase();
+
+      const { sanitizedPayload: _omitPre, ...preRecordOnly } = preRestore;
+      res.json({
+        ok: true,
+        restoredFrom: loaded.record.filename,
+        preRestoreBackup: preRecordOnly,
+        beforeCounts,
+        afterCounts,
+        verified: matchCheck.ok,
+        verificationNotes: matchCheck.diffs,
+        restoredAt: new Date().toISOString(),
       });
     } catch (err) {
       console.error('backups/restore error:', err);
       res.status(500).json({ error: 'Erreur lors de la restauration de la sauvegarde.' });
+    }
+  });
+
+  app.post('/api/admin/backups/restore-cloud', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    if (req.body?.confirmRestore !== true) {
+      res.status(400).json({
+        error: 'Confirmation explicite requise (confirmRestore: true) après aperçu avant toute restauration.',
+      });
+      return;
+    }
+    const sourceLabel = sanitizeText(req.body?.sourceLabel || req.body?.backupId, 140) || 'Firestore Cloud';
+    const rawPayload = req.body?.payload;
+    if (!rawPayload || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) {
+      res.status(400).json({ error: 'Données de sauvegarde Cloud invalides.' });
+      return;
+    }
+    const cleanPayload = stripSecretsDeep(rawPayload as Record<string, unknown>);
+    const sensitiveFound = findSensitiveKeysDeep(cleanPayload);
+    if (sensitiveFound.length > 0 || !Array.isArray(cleanPayload.users)) {
+      res.status(400).json({ error: 'Sauvegarde Cloud incomplète ou non conforme.' });
+      return;
+    }
+
+    try {
+      const beforeCounts = computeRule15BackupCounts(getDb() as unknown as Record<string, unknown>);
+      const preRestore = createPlatformBackup('PRE_RESTORE');
+      if (!preRestore.verified || preRestore.status !== 'reussie') {
+        res.status(500).json({
+          error: `Restauration annulée : la sauvegarde de sécurité préalable a échoué (${preRestore.failureReason || 'vérification impossible'}).`,
+        });
+        return;
+      }
+
+      const candidate = { ...cleanPayload } as Partial<DatabaseState> & { _backupMeta?: unknown };
+      delete candidate._backupMeta;
+      const expectedAfter = computeRule15BackupCounts(candidate as unknown as Record<string, unknown>);
+      restoreDatabaseFromBackup(candidate);
+      const afterCounts = computeRule15BackupCounts(getDb() as unknown as Record<string, unknown>);
+      const matchCheck = countsMatchExactly(expectedAfter, afterCounts);
+
+      addAdminLog(
+        'Restauration contrôlée depuis Firestore',
+        `Restauré depuis ${sourceLabel} (sécurité préalable : ${preRestore.filename})`,
+        'Boss NAYO PRO',
+        getClientIp(req)
+      );
+      saveDatabase();
+
+      const { sanitizedPayload: _omitPre, ...preRecordOnly } = preRestore;
+      res.json({
+        ok: true,
+        restoredFrom: sourceLabel,
+        preRestoreBackup: preRecordOnly,
+        beforeCounts,
+        afterCounts,
+        verified: matchCheck.ok,
+        verificationNotes: matchCheck.diffs,
+        restoredAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      console.error('backups/restore-cloud error:', err);
+      res.status(500).json({ error: 'Erreur lors de la restauration depuis Firestore.' });
+    }
+  });
+
+  // Inventaire réel des fichiers médias hébergés (Cloudinary API si configurée + vérification HEAD SSRF-allowlisted des URLs Firestore/serveur)
+  app.post('/api/admin/backups/inventory-media', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res) => {
+    try {
+      interface MediaInventoryServerItem {
+        fullPath: string;
+        name: string;
+        folderRoot: string;
+        bucket: string;
+        provider: 'Cloudinary' | 'Firebase Storage' | 'Supabase Storage';
+        sourceUrl: string;
+        sizeBytes: number;
+        contentType: string;
+        timeCreated: string;
+        updated: string;
+        md5Hash: string;
+        isPrivateAdminFolder: boolean;
+        verifiedHttpStatus: number;
+      }
+
+      const rawCandidates = Array.isArray(req.body?.candidateUrls) ? req.body.candidateUrls : [];
+      const candidateUrls = new Set<string>();
+      for (const u of rawCandidates.slice(0, 400)) {
+        if (typeof u === 'string' && u.trim()) candidateUrls.add(u.trim());
+      }
+
+      // Collecter aussi les URLs hébergées dans la base serveur locale
+      const collectFromObj = (val: unknown, depth = 0): void => {
+        if (depth > 10 || !val) return;
+        if (typeof val === 'string') {
+          const trimmed = val.trim();
+          if (
+            /^https:\/\/(res\.cloudinary\.com|firebasestorage\.googleapis\.com|storage\.googleapis\.com|[a-z0-9-]+\.supabase\.co\/storage\/v1\/object\/public\/)/i.test(
+              trimmed
+            )
+          ) {
+            candidateUrls.add(trimmed);
+          }
+          return;
+        }
+        if (Array.isArray(val)) {
+          for (const item of val) collectFromObj(item, depth + 1);
+          return;
+        }
+        if (typeof val === 'object') {
+          for (const v of Object.values(val as Record<string, unknown>)) {
+            collectFromObj(v, depth + 1);
+          }
+        }
+      };
+      collectFromObj(getDb());
+
+      const parseHostedMediaUrl = (
+        rawUrl: string
+      ): {
+        canonicalUrl: string;
+        provider: 'Cloudinary' | 'Firebase Storage' | 'Supabase Storage';
+        bucket: string;
+        fullPath: string;
+        folderRoot: string;
+        name: string;
+      } | null => {
+        try {
+          const parsed = new URL(rawUrl.trim());
+          if (parsed.protocol !== 'https:') return null;
+          const host = parsed.hostname.toLowerCase();
+          if (host === 'res.cloudinary.com') {
+            const match = parsed.pathname.match(/^\/([^/]+)\/(image|video|raw)\/upload\/(?:v\d+\/)?(.+)$/i);
+            if (!match) return null;
+            const cloudName = match[1];
+            const fullPath = decodeURIComponent(match[3]).replace(/^\/+/, '');
+            const parts = fullPath.split('/').filter(Boolean);
+            const folderRoot = parts.length > 1 ? parts[0] : 'cloudinary';
+            const name = parts[parts.length - 1] || fullPath;
+            return {
+              canonicalUrl: `${parsed.origin}${parsed.pathname}`,
+              provider: 'Cloudinary',
+              bucket: `cloudinary:${cloudName}`,
+              fullPath,
+              folderRoot,
+              name,
+            };
+          }
+          if (host === 'firebasestorage.googleapis.com') {
+            const match = parsed.pathname.match(/^\/v0\/b\/([^/]+)\/o\/(.+)$/i);
+            if (!match) return null;
+            const bucket = decodeURIComponent(match[1]);
+            const fullPath = decodeURIComponent(match[2]).replace(/^\/+/, '');
+            const parts = fullPath.split('/').filter(Boolean);
+            return {
+              canonicalUrl: rawUrl.trim(),
+              provider: 'Firebase Storage',
+              bucket,
+              fullPath,
+              folderRoot: parts.length > 1 ? parts[0] : 'root',
+              name: parts[parts.length - 1] || fullPath,
+            };
+          }
+          if (host.endsWith('.supabase.co') && parsed.pathname.includes('/storage/v1/object/public/')) {
+            const after = parsed.pathname.split('/storage/v1/object/public/')[1] || '';
+            const fullPath = decodeURIComponent(after).replace(/^\/+/, '');
+            const parts = fullPath.split('/').filter(Boolean);
+            return {
+              canonicalUrl: `${parsed.origin}${parsed.pathname}`,
+              provider: 'Supabase Storage',
+              bucket: host,
+              fullPath,
+              folderRoot: parts.length > 1 ? parts[0] : 'supabase',
+              name: parts[parts.length - 1] || fullPath,
+            };
+          }
+          return null;
+        } catch {
+          return null;
+        }
+      };
+
+      const itemsByKey = new Map<string, MediaInventoryServerItem>();
+      const notes: string[] = [];
+
+      // 1. Si Cloudinary Admin API est configurée côté serveur, lister TOUS les fichiers du compte Cloudinary
+      const resolveCloudinaryCreds = (): { cloudName: string; apiKey: string; apiSecret: string } | null => {
+        let cloudName = (
+          process.env.CLOUDINARY_CLOUD_NAME ||
+          process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME ||
+          process.env.VITE_CLOUDINARY_CLOUD_NAME ||
+          ''
+        ).trim();
+        let apiKey = (process.env.CLOUDINARY_API_KEY || '').trim();
+        let apiSecret = (process.env.CLOUDINARY_API_SECRET || '').trim();
+        const rawUrl = (process.env.CLOUDINARY_URL || '').trim();
+        if (rawUrl && (!cloudName || !apiKey || !apiSecret)) {
+          try {
+            const u = new URL(rawUrl);
+            if (u.protocol === 'cloudinary:') {
+              apiKey = apiKey || decodeURIComponent(u.username || '').trim();
+              apiSecret = apiSecret || decodeURIComponent(u.password || '').trim();
+              cloudName = cloudName || (u.hostname || '').trim();
+            }
+          } catch {
+            // ignore
+          }
+        }
+        if (!cloudName || !apiKey || !apiSecret) return null;
+        if (/^(TON_API_KEY|YOUR_API_KEY|API_KEY)$/i.test(apiKey)) return null;
+        return { cloudName, apiKey, apiSecret };
+      };
+
+      const cldCreds = resolveCloudinaryCreds();
+      let cloudinaryApiUsed = false;
+      if (cldCreds) {
+        const basicAuth = Buffer.from(`${cldCreds.apiKey}:${cldCreds.apiSecret}`).toString('base64');
+        for (const rType of ['video', 'image', 'raw'] as const) {
+          try {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 6000);
+            const resp = await fetch(
+              `https://api.cloudinary.com/v1_1/${encodeURIComponent(cldCreds.cloudName)}/resources/${rType}?max_results=500`,
+              {
+                headers: { Authorization: `Basic ${basicAuth}` },
+                signal: controller.signal,
+              }
+            );
+            clearTimeout(timer);
+            if (!resp.ok) continue;
+            cloudinaryApiUsed = true;
+            const json = (await resp.json()) as {
+              resources?: Array<{
+                public_id?: string;
+                format?: string;
+                resource_type?: string;
+                bytes?: number;
+                created_at?: string;
+                secure_url?: string;
+                etag?: string;
+              }>;
+            };
+            for (const r of json.resources || []) {
+              const pubId = String(r.public_id || '').trim();
+              if (!pubId) continue;
+              const ext = r.format ? `.${r.format}` : '';
+              const fullPath = pubId.endsWith(ext) ? pubId : `${pubId}${ext}`;
+              const parts = fullPath.split('/').filter(Boolean);
+              const folderRoot = parts.length > 1 ? parts[0] : 'cloudinary';
+              const name = parts[parts.length - 1] || fullPath;
+              const secureUrl = String(r.secure_url || '');
+              const key = `cloudinary:${fullPath.toLowerCase()}`;
+              itemsByKey.set(key, {
+                fullPath,
+                name,
+                folderRoot,
+                bucket: `cloudinary:${cldCreds.cloudName}`,
+                provider: 'Cloudinary',
+                sourceUrl: secureUrl,
+                sizeBytes: Number(r.bytes || 0),
+                contentType:
+                  rType === 'video'
+                    ? `video/${r.format || 'mp4'}`
+                    : rType === 'image'
+                    ? `image/${r.format || 'jpeg'}`
+                    : 'application/octet-stream',
+                timeCreated: String(r.created_at || ''),
+                updated: String(r.created_at || ''),
+                md5Hash: String(r.etag || ''),
+                isPrivateAdminFolder: folderRoot === 'admin_private',
+                verifiedHttpStatus: 200,
+              });
+            }
+          } catch {
+            // fallback vers vérification HEAD des URLs découvertes
+          }
+        }
+      } else {
+        notes.push(
+          'Inventaire Cloudinary effectué par vérification HTTP HEAD réelle des médias référencés dans Firestore et la base serveur (clés Admin API Cloudinary non présentes sur cet environnement).'
+        );
+      }
+
+      // 2. Vérifier par HTTP HEAD réel (SSRF-allowlisted) chaque URL média découverte non encore inventoriée
+      const dedupedCandidates = new Map<string, ReturnType<typeof parseHostedMediaUrl>>();
+      for (const rawUrl of candidateUrls) {
+        const parsed = parseHostedMediaUrl(rawUrl);
+        if (!parsed) continue;
+        const key = `${parsed.provider.toLowerCase()}:${parsed.fullPath.toLowerCase()}`;
+        if (!itemsByKey.has(key) && !dedupedCandidates.has(key)) {
+          dedupedCandidates.set(key, parsed);
+        }
+      }
+
+      const entries = Array.from(dedupedCandidates.entries()).slice(0, 120);
+      await Promise.all(
+        entries.map(async ([key, parsed]) => {
+          if (!parsed) return;
+          try {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 5000);
+            const headResp = await fetch(parsed.canonicalUrl, {
+              method: 'HEAD',
+              redirect: 'follow',
+              signal: controller.signal,
+            });
+            clearTimeout(timer);
+            const sizeBytes = Number(headResp.headers.get('content-length') || 0) || 0;
+            const contentType =
+              headResp.headers.get('content-type') ||
+              (/\.(mp4|mov|webm)$/i.test(parsed.name)
+                ? 'video/mp4'
+                : /\.(jpg|jpeg|png|webp|gif)$/i.test(parsed.name)
+                ? 'image/jpeg'
+                : 'application/octet-stream');
+            const lastMod = headResp.headers.get('last-modified') || '';
+            const etag = (headResp.headers.get('etag') || '').replace(/"/g, '');
+            const isoDate = lastMod && !Number.isNaN(Date.parse(lastMod)) ? new Date(lastMod).toISOString() : '';
+
+            if (headResp.ok) {
+              itemsByKey.set(key, {
+                fullPath: parsed.fullPath,
+                name: parsed.name,
+                folderRoot: parsed.folderRoot,
+                bucket: parsed.bucket,
+                provider: parsed.provider,
+                sourceUrl: parsed.canonicalUrl,
+                sizeBytes,
+                contentType,
+                timeCreated: isoDate,
+                updated: isoDate,
+                md5Hash: etag,
+                isPrivateAdminFolder: parsed.folderRoot === 'admin_private',
+                verifiedHttpStatus: headResp.status,
+              });
+            } else {
+              notes.push(`Média inaccessible (${headResp.status}) : ${parsed.fullPath}`);
+            }
+          } catch {
+            notes.push(`Vérification HEAD impossible (délai réseau) : ${parsed.fullPath}`);
+          }
+        })
+      );
+
+      const files = Array.from(itemsByKey.values()).sort((a, b) => a.fullPath.localeCompare(b.fullPath));
+      res.json({
+        ok: true,
+        cloudinaryApiUsed,
+        totalFiles: files.length,
+        totalBytes: files.reduce((acc, f) => acc + (f.sizeBytes || 0), 0),
+        files,
+        notes,
+      });
+    } catch (err) {
+      console.error('backups/inventory-media error:', err);
+      res.status(500).json({ error: 'Erreur lors de l’inventaire des fichiers médias.' });
     }
   });
 

@@ -1399,6 +1399,68 @@
         "CV": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" }
       }
+    },
+    "SauvegardeAdmin": {
+      "title": "SauvegardeAdmin",
+      "description": "Permanent Admin-only backup metadata and optional inline sanitized payload (zero passwords, hashes, or secrets) surviving redeployments.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "filename": { "type": "string", "maxLength": 160 },
+        "type": { "type": "string", "enum": ["manuelle", "automatique"] },
+        "trigger": { "type": "string", "maxLength": 64 },
+        "triggerLabel": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["reussie", "echouee", "incomplete"] },
+        "failureReason": { "type": "string", "maxLength": 500 },
+        "verified": { "type": "boolean" },
+        "secretsStripped": { "type": "boolean" },
+        "sizeBytes": { "type": "number" },
+        "sha256": { "type": "string", "maxLength": 128 },
+        "chunkCount": { "type": "number" },
+        "payloadJson": { "type": "string", "maxLength": 700000 },
+        "counts": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "verifiedAt": { "type": "string", "format": "date-time" },
+        "ownerUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "filename", "type", "trigger", "status", "verified", "secretsStripped", "sizeBytes", "chunkCount", "counts", "createdAt", "ownerUid"]
+    },
+    "SauvegardeAdminChunk": {
+      "title": "SauvegardeAdminChunk",
+      "description": "Chunked sanitized JSON slice (<650KB) belonging to a permanent Admin-only backup in sauvegardes_admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "backupId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "index": { "type": "number" },
+        "totalChunks": { "type": "number" },
+        "data": { "type": "string", "maxLength": 700000 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "backupId", "index", "totalChunks", "data", "ownerUid", "createdAt"]
+    },
+    "CommandeRecord": {
+      "title": "CommandeRecord",
+      "description": "Admin-managed order synchronization record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id"]
+    },
+    "PointRecord": {
+      "title": "PointRecord",
+      "description": "Admin-managed loyalty or activity point ledger record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "points": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id"]
     }
   },
   "firestore": {
@@ -1657,6 +1719,22 @@
     "/auth_lookup/{lookupId}": {
       "schema": { "$ref": "#/entities/AuthLookup" },
       "description": "Hashed identifier lookup records (no PII) for login by email, phone, or matricule."
+    },
+    "/sauvegardes_admin/{backupId}": {
+      "schema": { "$ref": "#/entities/SauvegardeAdmin" },
+      "description": "Permanent Admin-only sanitized backup records surviving container restarts and redeployments."
+    },
+    "/sauvegardes_admin_chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/SauvegardeAdminChunk" },
+      "description": "Permanent Admin-only chunked sanitized backup payloads."
+    },
+    "/commandes/{commandeId}": {
+      "schema": { "$ref": "#/entities/CommandeRecord" },
+      "description": "Admin-only order records scanned during full backups."
+    },
+    "/points/{pointId}": {
+      "schema": { "$ref": "#/entities/PointRecord" },
+      "description": "Admin-only points records scanned during full backups."
     }
   }
 }

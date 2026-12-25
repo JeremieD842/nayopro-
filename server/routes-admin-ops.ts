@@ -48,6 +48,7 @@ import {
   requireAuth,
   requireRole,
   sanitizeText,
+  triggerAutomaticBackup,
 } from './serverContext.ts';
 import {
   ADMIN_SUPPORT_PHONE,
@@ -503,6 +504,7 @@ export function registerAdminOpsRoutes(app: Express): void {
     db.payments.unshift(payment);
     addAdminLog('Validation Paiement Administrateur', `${user.name} — ${operatorRaw} (${amountCdf.toLocaleString('fr-FR')} CDF)`);
     saveDatabase();
+    triggerAutomaticBackup('AUTO_PAIEMENT');
     res.status(201).json({
       payment,
       payments: db.payments,
@@ -580,6 +582,7 @@ export function registerAdminOpsRoutes(app: Express): void {
     }
 
     saveDatabase();
+    triggerAutomaticBackup('AUTO_PAIEMENT');
     res.json({
       payment,
       payments: db.payments,
@@ -821,6 +824,7 @@ export function registerAdminOpsRoutes(app: Express): void {
     });
 
     saveDatabase();
+    triggerAutomaticBackup('AUTO_PAIEMENT');
     res.status(201).json({
       user: sanitizeUserForAdmin(targetUser),
       provider: targetProvider,

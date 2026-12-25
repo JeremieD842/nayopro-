@@ -20,6 +20,7 @@ import {
   OperationType,
   type FirestoreErrorInfo,
 } from './firebase.ts';
+import { stripSecretsDeep } from './safeBackupUtils.ts';
 
 export const FIRESTORE_AUDIT_COLLECTIONS = [
   'admins',
@@ -113,6 +114,9 @@ export interface StorageInventoryEntry {
   name: string;
   folderRoot: string;
   bucket: string;
+  provider: 'Cloudinary' | 'Firebase Storage' | 'Supabase Storage';
+  sourceUrl?: string;
+  referencedIn?: string[];
   sizeBytes: number;
   contentType: string;
   timeCreated: string;
@@ -153,6 +157,8 @@ export interface BossCompleteBackupReport {
     criticalCounts: Record<string, number>;
     collectionCounts: Record<string, number>;
     storageFolderCounts: Record<string, number>;
+    storageProviderCounts: Record<string, number>;
+    binaryMediaNotice: string;
     sampleReadProof: SampleReadProof;
     localServerCounts?: Record<string, number>;
   };
@@ -163,6 +169,7 @@ export interface BossCompleteBackupReport {
   storage: {
     files: StorageInventoryEntry[];
     errors: Record<string, string>;
+    notes: string[];
   };
   localServerSnapshot?: unknown;
 }
@@ -240,18 +247,80 @@ function formatKinshasaTimestamp(date: Date): { fileStamp: string; display: stri
   };
 }
 
+function extractHostedMediaUrlsRecursive(
+  val: unknown,
+  sourceLabel: string,
+  urlToRefs: Map<string, Set<string>>,
+  depth = 0
+): void {
+  if (depth > 10 || !val) return;
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (
+      /^https:\/\/(res\.cloudinary\.com|firebasestorage\.googleapis\.com|storage\.googleapis\.com|[a-z0-9-]+\.supabase\.co\/storage\/v1\/object\/public\/)/i.test(
+        trimmed
+      )
+    ) {
+      const clean = trimmed.split('?')[0];
+      let refs = urlToRefs.get(clean);
+      if (!refs) {
+        refs = new Set<string>();
+        urlToRefs.set(clean, refs);
+      }
+      refs.add(sourceLabel);
+    }
+    return;
+  }
+  if (Array.isArray(val)) {
+    for (const item of val) {
+      extractHostedMediaUrlsRecursive(item, sourceLabel, urlToRefs, depth + 1);
+    }
+    return;
+  }
+  if (typeof val === 'object') {
+    for (const v of Object.values(val as Record<string, unknown>)) {
+      extractHostedMediaUrlsRecursive(v, sourceLabel, urlToRefs, depth + 1);
+    }
+  }
+}
+
+function parseCloudinaryUrlClient(rawUrl: string): {
+  bucket: string;
+  fullPath: string;
+  folderRoot: string;
+  name: string;
+} | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.hostname.toLowerCase() !== 'res.cloudinary.com') return null;
+    const match = parsed.pathname.match(/^\/([^/]+)\/(image|video|raw)\/upload\/(?:v\d+\/)?(.+)$/i);
+    if (!match) return null;
+    const fullPath = decodeURIComponent(match[3]).replace(/^\/+/, '');
+    const parts = fullPath.split('/').filter(Boolean);
+    return {
+      bucket: `cloudinary:${match[1]}`,
+      fullPath,
+      folderRoot: parts.length > 1 ? parts[0] : 'cloudinary',
+      name: parts[parts.length - 1] || fullPath,
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function listStoragePrefixRecursive(
   prefixRef: StorageReference,
   visitedPaths: Set<string>,
   results: StorageInventoryEntry[],
   errors: Record<string, string>,
   onProgress?: (msg: string) => void
-): Promise<void> {
+): Promise<'ok' | 'bucket_missing'> {
   try {
     const res = await listAll(prefixRef);
     for (const itemRef of res.items) {
-      if (visitedPaths.has(itemRef.fullPath)) continue;
-      visitedPaths.add(itemRef.fullPath);
+      const dedupKey = `firebase:${itemRef.fullPath.toLowerCase()}`;
+      if (visitedPaths.has(dedupKey)) continue;
+      visitedPaths.add(dedupKey);
       const folderRoot = itemRef.fullPath.split('/')[0] || '';
       try {
         const meta = await getMetadata(itemRef);
@@ -260,6 +329,7 @@ async function listStoragePrefixRecursive(
           name: meta.name || itemRef.name,
           folderRoot,
           bucket: meta.bucket || firebaseConfig.storageBucket,
+          provider: 'Firebase Storage',
           sizeBytes: Number(meta.size || 0),
           contentType: meta.contentType || 'application/octet-stream',
           timeCreated: meta.timeCreated || '',
@@ -273,6 +343,7 @@ async function listStoragePrefixRecursive(
           name: itemRef.name,
           folderRoot,
           bucket: firebaseConfig.storageBucket,
+          provider: 'Firebase Storage',
           sizeBytes: 0,
           contentType: 'metadata-unreadable',
           timeCreated: '',
@@ -285,12 +356,22 @@ async function listStoragePrefixRecursive(
       }
     }
     for (const subRef of res.prefixes) {
-      onProgress?.(`Inventaire Storage : ${subRef.fullPath} (${results.length} fichiers)...`);
+      onProgress?.(`Inventaire Firebase Storage : ${subRef.fullPath} (${results.length} fichiers)...`);
       await listStoragePrefixRecursive(subRef, visitedPaths, results, errors, onProgress);
     }
+    return 'ok';
   } catch (err) {
-    errors[prefixRef.fullPath || '(root)'] =
-      err instanceof Error ? err.message : String(err);
+    const msg = err instanceof Error ? err.message : String(err);
+    const code = (err as { code?: string })?.code || '';
+    if (
+      code === 'storage/bucket-not-found' ||
+      code === 'storage/project-not-found' ||
+      /404|not found|bucket-not-found/i.test(msg)
+    ) {
+      return 'bucket_missing';
+    }
+    errors[prefixRef.fullPath || '(root)'] = msg;
+    return 'ok';
   }
 }
 
@@ -328,6 +409,7 @@ export async function runBossReadOnlyBackupAndInventory(
   }
 
   const discoveredUserIds = new Set<string>([bossUser.uid]);
+  const discoveredMediaUrlRefs = new Map<string, Set<string>>();
   let sampleCollection = '';
   let sampleDocId = '';
   let sampleKeys: string[] = [];
@@ -341,6 +423,7 @@ export async function runBossReadOnlyBackupAndInventory(
       const snap = await getDocs(query(collection(firestoreDb, colName), limit(2500)));
       const docsList: FirestoreExportDocEntry[] = snap.docs.map((d) => {
         const serialized = serializeFirestoreValue(d.data()) as Record<string, unknown>;
+        extractHostedMediaUrlsRecursive(serialized, `${colName}/${d.id}`, discoveredMediaUrlRefs);
         if (colName === 'users' || colName === 'utilisateurs') {
           discoveredUserIds.add(d.id);
           if (typeof serialized.uid === 'string' && serialized.uid.trim()) {
@@ -386,6 +469,7 @@ export async function runBossReadOnlyBackupAndInventory(
             id: singleSnap.id,
             data: serializeFirestoreValue(singleSnap.data()) as Record<string, unknown>,
           };
+          extractHostedMediaUrlsRecursive(entry.data, `${colName}/${singleSnap.id}`, discoveredMediaUrlRefs);
           collectionsData[colName] = [...(collectionsData[colName] || []), entry];
           collectionCounts[colName] = collectionsData[colName].length;
           totalFirestoreDocuments += 1;
@@ -401,50 +485,133 @@ export async function runBossReadOnlyBackupAndInventory(
     }
   }
 
-  // Inventaire Firebase Storage (strictement lecture seule : listAll + getMetadata)
+  // 1. Inventaire Firebase Storage (strictement lecture seule)
   const storageFiles: StorageInventoryEntry[] = [];
   const storageErrors: Record<string, string> = {};
-  const visitedStoragePaths = new Set<string>();
+  const storageNotes: string[] = [];
+  const visitedStorageKeys = new Set<string>();
 
+  let firebaseBucketMissing = false;
   for (const prefix of STORAGE_AUDIT_PREFIXES) {
     onProgress?.(`Inventaire Firebase Storage : /${prefix}...`);
-    await listStoragePrefixRecursive(
+    const status = await listStoragePrefixRecursive(
       ref(firebaseStorage, prefix),
-      visitedStoragePaths,
+      visitedStorageKeys,
       storageFiles,
       storageErrors,
       onProgress
     );
+    if (status === 'bucket_missing') {
+      firebaseBucketMissing = true;
+      storageNotes.push(
+        `Firebase Storage (${firebaseConfig.storageBucket}) : bucket non activé (HTTP 404) — 0 fichier. Les médias réels (vidéos/photos) sont hébergés sur Cloudinary.`
+      );
+      break;
+    }
   }
 
-  // Scanner aussi /users/<uid> découverts (car la racine /users/{userId} dépend du userId)
-  for (const uid of discoveredUserIds) {
-    if (!uid || !/^[a-zA-Z0-9_-]{3,128}$/.test(uid)) continue;
-    onProgress?.(`Inventaire Firebase Storage : /users/${uid}...`);
-    await listStoragePrefixRecursive(
-      ref(firebaseStorage, `users/${uid}`),
-      visitedStoragePaths,
-      storageFiles,
-      storageErrors,
-      onProgress
-    );
+  if (!firebaseBucketMissing) {
+    for (const uid of discoveredUserIds) {
+      if (!uid || !/^[a-zA-Z0-9_-]{3,128}$/.test(uid)) continue;
+      onProgress?.(`Inventaire Firebase Storage : /users/${uid}...`);
+      const st = await listStoragePrefixRecursive(
+        ref(firebaseStorage, `users/${uid}`),
+        visitedStorageKeys,
+        storageFiles,
+        storageErrors,
+        onProgress
+      );
+      if (st === 'bucket_missing') break;
+    }
+  }
+
+  // 2. Inventaire réel des médias hébergés (Cloudinary + Supabase + liens Firestore/Serveur vérifiés par HTTP HEAD)
+  onProgress?.('Inventaire réel des médias hébergés (Cloudinary & URLs Firestore)...');
+  const candidateUrls = Array.from(discoveredMediaUrlRefs.keys());
+  let serverInventorySucceeded = false;
+  try {
+    const inv = await api.adminInventoryMediaFiles(candidateUrls);
+    serverInventorySucceeded = Boolean(inv?.ok);
+    for (const note of inv?.notes || []) {
+      storageNotes.push(note);
+    }
+    for (const f of inv?.files || []) {
+      const dedupKey = `${f.provider.toLowerCase()}:${f.fullPath.toLowerCase()}`;
+      if (visitedStorageKeys.has(dedupKey)) continue;
+      visitedStorageKeys.add(dedupKey);
+      const refSet = discoveredMediaUrlRefs.get((f.sourceUrl || '').split('?')[0]);
+      storageFiles.push({
+        fullPath: f.fullPath,
+        name: f.name,
+        folderRoot: f.folderRoot,
+        bucket: f.bucket,
+        provider: f.provider,
+        sourceUrl: f.sourceUrl,
+        referencedIn: refSet ? Array.from(refSet) : undefined,
+        sizeBytes: f.sizeBytes,
+        contentType: f.contentType,
+        timeCreated: f.timeCreated,
+        updated: f.updated,
+        md5Hash: f.md5Hash,
+        isPrivateAdminFolder: f.isPrivateAdminFolder,
+      });
+    }
+  } catch {
+    // Repli navigateur direct sur Cloudinary (CORS Content-Length exposé) si session serveur indisponible
+  }
+
+  if (!serverInventorySucceeded && candidateUrls.length > 0) {
+    for (const url of candidateUrls) {
+      const parsed = parseCloudinaryUrlClient(url);
+      if (!parsed) continue;
+      const dedupKey = `cloudinary:${parsed.fullPath.toLowerCase()}`;
+      if (visitedStorageKeys.has(dedupKey)) continue;
+      try {
+        const resp = await fetch(url, { method: 'HEAD' });
+        if (!resp.ok) continue;
+        visitedStorageKeys.add(dedupKey);
+        const lastMod = resp.headers.get('last-modified') || '';
+        const isoDate = lastMod && !Number.isNaN(Date.parse(lastMod)) ? new Date(lastMod).toISOString() : '';
+        const refSet = discoveredMediaUrlRefs.get(url);
+        storageFiles.push({
+          fullPath: parsed.fullPath,
+          name: parsed.name,
+          folderRoot: parsed.folderRoot,
+          bucket: parsed.bucket,
+          provider: 'Cloudinary',
+          sourceUrl: url,
+          referencedIn: refSet ? Array.from(refSet) : undefined,
+          sizeBytes: Number(resp.headers.get('content-length') || 0) || 0,
+          contentType: resp.headers.get('content-type') || 'application/octet-stream',
+          timeCreated: isoDate,
+          updated: isoDate,
+          md5Hash: (resp.headers.get('etag') || '').replace(/"/g, ''),
+          isPrivateAdminFolder: false,
+        });
+      } catch {
+        // Ignorer si bloqué réseau
+      }
+    }
   }
 
   storageFiles.sort((a, b) => a.fullPath.localeCompare(b.fullPath));
   const totalStorageBytes = storageFiles.reduce((acc, f) => acc + (f.sizeBytes || 0), 0);
   const storageFolderCounts: Record<string, number> = {};
+  const storageProviderCounts: Record<string, number> = {};
   for (const f of storageFiles) {
     storageFolderCounts[f.folderRoot || 'root'] =
       (storageFolderCounts[f.folderRoot || 'root'] || 0) + 1;
+    const prov = f.provider || 'Firebase Storage';
+    storageProviderCounts[prov] = (storageProviderCounts[prov] || 0) + 1;
   }
 
-  // Copie en lecture seule de l'état serveur Express pour comparaison/sécurité additionnelle
+  // Copie en lecture seule (nettoyée de tout secret) de l'état serveur Express pour comparaison/sécurité additionnelle
   let localServerSnapshot: unknown = undefined;
   let localServerCounts: Record<string, number> | undefined = undefined;
   try {
     onProgress?.('Lecture de la base serveur locale en complément...');
     const srvExport = (await api.adminExportData()) as { data?: Record<string, unknown> };
-    localServerSnapshot = srvExport;
+    localServerSnapshot = stripSecretsDeep(srvExport);
     const rawData = (srvExport?.data && typeof srvExport.data === 'object'
       ? srvExport.data
       : srvExport) as Record<string, unknown>;
@@ -455,7 +622,7 @@ export async function runBossReadOnlyBackupAndInventory(
       }
     }
   } catch {
-    // Non bloquant : l'export Firestore + Storage reste complet même si la session serveur diffère
+    // Non bloquant : l'export Firestore + Médias reste complet même si la session serveur diffère
   }
 
   const criticalKeys = [
@@ -466,6 +633,7 @@ export async function runBossReadOnlyBackupAndInventory(
     'publicites',
     'produits_marche',
     'commandes',
+    'points',
     'demandes',
     'abonnements',
     'paiements_recus',
@@ -487,6 +655,8 @@ export async function runBossReadOnlyBackupAndInventory(
   }
 
   const nonEmptyCollectionsCount = Object.values(collectionCounts).filter((c) => c > 0).length;
+  const binaryMediaNotice =
+    'Les URLs permanentes, tailles réelles vérifiées (HTTP 200), types MIME et liens Firestore des médias (vidéos/photos Cloudinary) sont inventoriés et sauvegardés dans cet export. Les fichiers binaires vidéo lourds restent hébergés sur Cloudinary et ne sont pas copiés en binaire dans le JSON.';
 
   onProgress?.('Sauvegarde et inventaire prêts.');
 
@@ -513,6 +683,8 @@ export async function runBossReadOnlyBackupAndInventory(
       criticalCounts,
       collectionCounts,
       storageFolderCounts,
+      storageProviderCounts,
+      binaryMediaNotice,
       sampleReadProof: {
         connectionTestOk,
         connectionTestNote,
@@ -530,6 +702,7 @@ export async function runBossReadOnlyBackupAndInventory(
     storage: {
       files: storageFiles,
       errors: storageErrors,
+      notes: storageNotes,
     },
     localServerSnapshot,
   };
@@ -551,6 +724,7 @@ export function triggerDownloadJsonReport(report: BossCompleteBackupReport): voi
 export function triggerDownloadStorageCsv(report: BossCompleteBackupReport): void {
   const escapeCsv = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const headers = [
+    'provider',
     'fullPath',
     'folderRoot',
     'name',
@@ -559,6 +733,8 @@ export function triggerDownloadStorageCsv(report: BossCompleteBackupReport): voi
     'timeCreated',
     'updated',
     'bucket',
+    'sourceUrl',
+    'referencedIn',
     'isPrivateAdminFolder',
     'md5Hash',
   ];
@@ -566,6 +742,7 @@ export function triggerDownloadStorageCsv(report: BossCompleteBackupReport): voi
     headers.join(','),
     ...report.storage.files.map((f) =>
       [
+        escapeCsv(f.provider || 'Firebase Storage'),
         escapeCsv(f.fullPath),
         escapeCsv(f.folderRoot),
         escapeCsv(f.name),
@@ -574,6 +751,8 @@ export function triggerDownloadStorageCsv(report: BossCompleteBackupReport): voi
         escapeCsv(f.timeCreated),
         escapeCsv(f.updated),
         escapeCsv(f.bucket),
+        escapeCsv(f.sourceUrl || ''),
+        escapeCsv((f.referencedIn || []).join(' ; ')),
         escapeCsv(f.isPrivateAdminFolder ? 'OUI_ADMIN_ONLY' : 'NON'),
         escapeCsv(f.md5Hash),
       ].join(',')

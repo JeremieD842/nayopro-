@@ -387,6 +387,22 @@ service cloud.firestore {
     match /paiements_recus/{id} { allow read, write: if isAdmin(); }
     match /reclamations/{id} { allow read, write: if isAdmin(); }
     match /admin_private_vault/{id} { allow read, write: if isAdmin(); }
+    match /sauvegardes_admin/{id} {
+      allow get: if isValidId(id) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isValidId(id) && isAdmin()
+        && incoming().secretsStripped == true
+        && incoming().ownerUid == request.auth.uid;
+      allow delete: if isValidId(id) && isAdmin();
+    }
+    match /sauvegardes_admin_chunks/{id} {
+      allow get: if isValidId(id) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isValidId(id) && isAdmin()
+        && incoming().ownerUid == request.auth.uid
+        && incoming().data is string && incoming().data.size() <= 700000;
+      allow delete: if isValidId(id) && isAdmin();
+    }
     match /postes_nayopro/{id} { allow read, write: if isAdmin(); }
     match /dossiers_employes/{id} { allow read, write: if isAdmin(); }
     match /codes_acces_postes/{id} { allow read, write: if isAdmin(); }
@@ -632,6 +648,18 @@ service cloud.firestore {
     match /langues/{id} {
       allow get: if isValidId(id) && (isAdmin() || isPublicSafeDoc(resource.data));
       allow list: if isAdmin() || isPublicSafeDoc(resource.data);
+      allow create, update, delete: if isValidId(id) && isAdmin();
+    }
+
+    // Commandes & Points : strictement Admin (élimine les 2 erreurs de lecture sur l'audit complet)
+    match /commandes/{id} {
+      allow get: if isValidId(id) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if isValidId(id) && isAdmin();
+    }
+    match /points/{id} {
+      allow get: if isValidId(id) && isAdmin();
+      allow list: if isAdmin();
       allow create, update, delete: if isValidId(id) && isAdmin();
     }
   }

@@ -2755,8 +2755,31 @@ let db: DatabaseState = loadDatabase();
 
 export function restoreDatabaseFromBackup(backupData: Partial<DatabaseState>): DatabaseState {
   const safeBackup = stripUnsafeKeys(backupData);
+  const existingUsersById = new Map(db.users.map((u) => [u.id, u]));
+  const existingUsersByMatricule = new Map(
+    db.users.filter((u) => u.matricule).map((u) => [String(u.matricule).toUpperCase(), u])
+  );
+  const hydratedUsers = Array.isArray(safeBackup.users)
+    ? safeBackup.users.map((rawUser) => {
+        if (!rawUser || typeof rawUser !== 'object') return rawUser;
+        const u = rawUser as StoredUser;
+        const prev =
+          existingUsersById.get(u.id) ||
+          (u.matricule ? existingUsersByMatricule.get(String(u.matricule).toUpperCase()) : undefined);
+        if (!prev) return u;
+        return {
+          ...u,
+          passwordHash: u.passwordHash || prev.passwordHash,
+          secretCodeHash: u.secretCodeHash || prev.secretCodeHash,
+          secretCodeEnc: u.secretCodeEnc || prev.secretCodeEnc,
+          sessionVersion: typeof u.sessionVersion === 'number' ? u.sessionVersion : prev.sessionVersion,
+        };
+      })
+    : safeBackup.users;
+
   const mergedInput: Partial<DatabaseState> = {
     ...safeBackup,
+    ...(hydratedUsers !== undefined ? { users: hydratedUsers } : {}),
     adminCredentialHash: db.adminCredentialHash,
     adminPinHash: db.adminPinHash,
     adminEmailOverride: safeBackup.adminEmailOverride ?? db.adminEmailOverride,
@@ -3352,6 +3375,13 @@ export function getMachineryExpiryAlerts(state: DatabaseState = db): Array<{ ren
   return out;
 }
 
+type HistoryChangeBackupHook = (source: 'ADMIN_LOG' | 'TRACEABILITY', summary: string) => void;
+let historyChangeBackupHook: HistoryChangeBackupHook | null = null;
+
+export function registerHistoryChangeBackupHook(hook: HistoryChangeBackupHook): void {
+  historyChangeBackupHook = hook;
+}
+
 export function addAdminLog(
   action: string,
   targetLabel: string,
@@ -3370,6 +3400,14 @@ export function addAdminLog(
   if (store.adminLogs.length > 250) {
     store.adminLogs = store.adminLogs.slice(0, 250);
   }
+  const lowerAction = String(action || '').toLowerCase();
+  const isBackupSelfLog =
+    lowerAction.includes('sauvegarde') ||
+    lowerAction.includes('backup') ||
+    lowerAction.includes('restauration');
+  if (!isBackupSelfLog && historyChangeBackupHook) {
+    historyChangeBackupHook('ADMIN_LOG', `${action}: ${targetLabel}`.slice(0, 120));
+  }
 }
 
 export function recordTraceability(
@@ -3385,6 +3423,9 @@ export function recordTraceability(
   store.traceabilityJournal.unshift(item);
   if (store.traceabilityJournal.length > 1000) {
     store.traceabilityJournal = store.traceabilityJournal.slice(0, 1000);
+  }
+  if (historyChangeBackupHook && entry.category !== 'INSCRIPTION' && entry.category !== 'ABONNEMENT') {
+    historyChangeBackupHook('TRACEABILITY', `${entry.category}: ${entry.summary}`.slice(0, 120));
   }
   return item;
 }

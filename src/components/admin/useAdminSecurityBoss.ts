@@ -114,6 +114,8 @@ export function useAdminSecurityBoss(core: AdminCoreContext) {
         backupDirName: res.backupDirName,
         scheduleLabel: res.scheduleLabel,
         retentionMax: res.retentionMax,
+        storageEphemeralWarning: res.storageEphemeralWarning,
+        currentCounts: res.currentCounts,
         backups: res.backups || [],
       });
     } catch (err) {
@@ -180,7 +182,17 @@ export function useAdminSecurityBoss(core: AdminCoreContext) {
     setBackupFeedback(null);
     try {
       const res = await api.adminCreateVaultBackup();
-      setBackupFeedback({ kind: 'ok', text: `Sauvegarde créée : ${res.filename}` });
+      if (!res.verified || res.status !== 'reussie') {
+        setBackupFeedback({
+          kind: 'err',
+          text: res.failureReason || 'Sauvegarde incomplète : la relecture de vérification a échoué.',
+        });
+      } else {
+        setBackupFeedback({
+          kind: 'ok',
+          text: `Sauvegarde vérifiée : ${res.filename} (${res.counts.membres} membres, ${res.counts.paiements} paiements, ${res.counts.historiques} historiques).`,
+        });
+      }
       await refreshBackupsList();
     } catch (err) {
       setBackupFeedback({ kind: 'err', text: (err as Error).message || 'Impossible de créer la sauvegarde.' });
@@ -193,7 +205,7 @@ export function useAdminSecurityBoss(core: AdminCoreContext) {
     setBackupFeedback(null);
     try {
       await api.adminDownloadBackup(filename);
-      setBackupFeedback({ kind: 'ok', text: `Téléchargement lancé : ${filename}` });
+      setBackupFeedback({ kind: 'ok', text: `Téléchargement sans secret lancé : ${filename}` });
     } catch (err) {
       setBackupFeedback({ kind: 'err', text: (err as Error).message || 'Téléchargement impossible.' });
     }
@@ -203,13 +215,15 @@ export function useAdminSecurityBoss(core: AdminCoreContext) {
     setRestoringFilename(filename);
     setBackupFeedback(null);
     try {
-      const res = await api.adminRestoreVaultBackup(filename);
+      const res = await api.adminRestoreVaultBackup(filename, true);
       setConfirmRestoreFilename(null);
       setBackupFeedback({
         kind: 'ok',
-        text: `Restauration réussie depuis ${res.restoredFrom}. Copie de sécurité préalable : ${res.preRestoreBackup}.`,
+        text: `Restauration contrôlée réussie depuis ${res.restoredFrom}. Copie de sécurité préalable : ${res.preRestoreBackup.filename}.`,
       });
       await refreshBackupsList();
+      await loadOverview();
+      onDataChanged();
     } catch (err) {
       setBackupFeedback({ kind: 'err', text: (err as Error).message || 'Erreur lors de la restauration.' });
     } finally {

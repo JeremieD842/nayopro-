@@ -28,6 +28,7 @@ import { buildOfficialQuoteHtml, downloadHtmlDocument } from '../lib/invoiceHtml
 import { BusyLabel } from '../lib/useActionLock.ts';
 import { compressImageFile } from '../lib/v5Assets.ts';
 import type { BillboardAd, MachineryItem, MachineryStatus, MaterialOrderStatus, UserAccount } from '../types.ts';
+import { AdminBackupsCenter } from './AdminBackupsCenter.tsx';
 import { AdminSecurityBansPanel } from './AdminSecurityBansPanel.tsx';
 import { BossCompleteBackupPanel } from './BossCompleteBackupPanel.tsx';
 import { FounderAdminPanel, type AdminEmbeddedSitePage } from './FounderAdminPanel.tsx';
@@ -1880,7 +1881,16 @@ export const AdminStats: React.FC<AdminStatsProps> = ({
         );
       })()}
 
-      {menu === 'backups' && <BossCompleteBackupPanel />}
+      {menu === 'backups' && (
+        <div className="space-y-6">
+          <AdminBackupsCenter
+            onDataChanged={onDataChanged}
+            onOverviewRefresh={loadOverview}
+            onBackupsChanged={boss.refreshBackupsList}
+          />
+          <BossCompleteBackupPanel />
+        </div>
+      )}
 
       {menu === 'boss-alerts' && (
         <div className="space-y-5">

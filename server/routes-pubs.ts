@@ -63,6 +63,7 @@ import {
   requireRole,
   resolveTrustedPublicOrigin,
   sanitizeText,
+  triggerAutomaticBackup,
 } from './serverContext.ts';
 
 export function registerPubsRoutes(app: Express): void {
@@ -651,6 +652,7 @@ export function registerPubsRoutes(app: Express): void {
     }
     db.payments.unshift(payment);
     saveDatabase();
+    triggerAutomaticBackup('AUTO_PAIEMENT');
     res.status(201).json({
       payment,
       provider,

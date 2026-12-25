@@ -20,6 +20,7 @@ import {
   getPrimaryVaultKey,
   normalizeCountryRestrictions,
   recordTraceability,
+  registerHistoryChangeBackupHook,
   isInPreviewStore,
   runInPreviewStore,
   saveDatabase,
@@ -31,6 +32,15 @@ import {
   type StoredUser,
 } from './store.ts';
 import { ADMIN_SECRET_PATH_SHA256 } from '../src/lib/security.ts';
+import { stripSecretsDeep } from '../src/lib/safeBackupUtils.ts';
+import {
+  computeRule15BackupCounts,
+  countsMatchExactly,
+  describeBackupTrigger,
+  findSensitiveKeysDeep,
+  type BackupCategoryCounts,
+  type PlatformBackupRecord,
+} from '../src/lib/backupModel.ts';
 import type {
   AdminNotificationChannelStatus,
   AdminNotificationChannelsConfig,
@@ -1972,116 +1982,425 @@ export function resolveSafeBackupPath(filename: string): string | null {
   return resolved;
 }
 
-export function createPlatformBackup(reason = 'MANUAL'): {
-  filename: string;
-  sizeBytes: number;
-  createdAt: string;
-  counts: {
-    users: number;
-    providers: number;
-    orders: number;
-    cielOuvertOrders: number;
-    blockedCountries: number;
-  };
+const BACKUP_REGISTRY_FILE = path.resolve(BACKUPS_DIR, 'backup-registry.json');
+const BACKUP_REGISTRY_MAX = 40;
+let lastAutoHistoryBackupMs = 0;
+let autoBackupInFlight = false;
+
+function readBackupRegistry(): PlatformBackupRecord[] {
+  try {
+    ensureBackupsDir();
+    if (!fs.existsSync(BACKUP_REGISTRY_FILE)) return [];
+    const raw = fs.readFileSync(BACKUP_REGISTRY_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as PlatformBackupRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function appendBackupRegistry(entry: PlatformBackupRecord): void {
+  try {
+    ensureBackupsDir();
+    const current = readBackupRegistry().filter((item) => item && item.filename !== entry.filename);
+    const next = [entry, ...current]
+      .sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''))
+      .slice(0, BACKUP_REGISTRY_MAX);
+    const tmp = `${BACKUP_REGISTRY_FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, BACKUP_REGISTRY_FILE);
+  } catch (err) {
+    console.error('[NAYOPRO-BACKUP] Impossible de mettre à jour backup-registry.json:', err);
+  }
+}
+
+export function markBackupCloudSynced(filename: string, cloudDocId: string, cloudVerifiedAt: string): PlatformBackupRecord | null {
+  try {
+    ensureBackupsDir();
+    const current = readBackupRegistry();
+    let updated: PlatformBackupRecord | null = null;
+    const next = current.map((item) => {
+      if (item.filename !== filename) return item;
+      updated = {
+        ...item,
+        storageLayer: 'serveur_et_cloud',
+        cloudDocId,
+        cloudVerifiedAt,
+      };
+      return updated;
+    });
+    if (updated) {
+      const tmp = `${BACKUP_REGISTRY_FILE}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { encoding: 'utf8', mode: 0o600 });
+      fs.renameSync(tmp, BACKUP_REGISTRY_FILE);
+    }
+    return updated;
+  } catch {
+    return null;
+  }
+}
+
+export function createPlatformBackup(reason = 'MANUEL_ADMIN'): PlatformBackupRecord & {
+  sanitizedPayload?: Record<string, unknown>;
 } {
   ensureBackupsDir();
   const state = getDb();
   const now = new Date();
+  const nowIso = now.toISOString();
   const { stamp } = getKinshasaDateTimeParts(now);
   const safeReason = reason.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 28) || 'AUTO';
-  const filename = `nayopro-backup-${stamp}-${safeReason}.json`;
+  const randSuffix = crypto.randomBytes(2).toString('hex');
+  const filename = `nayopro-backup-${stamp}-${randSuffix}-${safeReason}.json`;
   const targetPath = path.resolve(BACKUPS_DIR, filename);
   const tmpPath = `${targetPath}.tmp`;
+  const triggerMeta = describeBackupTrigger(safeReason);
+  const expectedCounts: BackupCategoryCounts = computeRule15BackupCounts(state as unknown as Record<string, unknown>);
 
-  const blockedCountries = Object.values(state.countryRestrictions || {}).filter(
-    (s) => s === 'VIEW_ONLY' || s === 'BLOCKED_TOTAL'
-  ).length;
-  const counts = {
-    users: Array.isArray(state.users) ? state.users.length : 0,
-    providers: Array.isArray(state.providers) ? state.providers.length : 0,
-    orders: Array.isArray(state.materialOrders) ? state.materialOrders.length : 0,
-    cielOuvertOrders: Array.isArray(state.cielOuvertOrders) ? state.cielOuvertOrders.length : 0,
-    blockedCountries,
-  };
+  try {
+    if (!targetPath.startsWith(BACKUPS_DIR + path.sep)) {
+      throw new Error('Chemin de sauvegarde hors du coffre autorisé.');
+    }
 
-  const payload = {
-    ...state,
-    _backupMeta: {
-      version: 1,
-      createdAt: now.toISOString(),
-      reason: safeReason,
-      timezone: 'Africa/Kinshasa',
-      counts,
-    },
-  };
-  const serialized = JSON.stringify(payload);
-  fs.writeFileSync(tmpPath, serialized, { encoding: 'utf8', mode: 0o600 });
-  fs.renameSync(tmpPath, targetPath);
-  const stat = fs.statSync(targetPath);
+    // Sécurité Règle 15 #7 : zéro mot de passe, hash, code secret ni clé API dans la sauvegarde
+    const cleanState = stripSecretsDeep(state as unknown as Record<string, unknown>);
+    const sensitiveBeforeWrite = findSensitiveKeysDeep(cleanState);
+    if (sensitiveBeforeWrite.length > 0) {
+      throw new Error(`Clés sensibles détectées avant écriture (${sensitiveBeforeWrite[0]}).`);
+    }
 
-  const files = fs
-    .readdirSync(BACKUPS_DIR)
-    .filter((f) => /^nayopro-backup-[a-zA-Z0-9._-]+\.json$/.test(f))
-    .map((f) => ({ name: f, mtime: fs.statSync(path.join(BACKUPS_DIR, f)).mtimeMs }))
-    .sort((a, b) => b.mtime - a.mtime || b.name.localeCompare(a.name));
-  for (let i = BACKUP_RETENTION_MAX; i < files.length; i++) {
+    const payloadToWrite: Record<string, unknown> = {
+      ...cleanState,
+      _backupMeta: {
+        version: 2,
+        rule: 'REGLE_15',
+        createdAt: nowIso,
+        type: triggerMeta.type,
+        trigger: safeReason,
+        triggerLabel: triggerMeta.label,
+        timezone: 'Africa/Kinshasa',
+        secretsStripped: true,
+        counts: expectedCounts,
+      },
+    };
+
+    const serialized = JSON.stringify(payloadToWrite);
+    const writtenSha256 = crypto.createHash('sha256').update(serialized, 'utf8').digest('hex');
+
+    fs.writeFileSync(tmpPath, serialized, { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmpPath, targetPath);
+
+    // Règle d'or #5 : RELECTURE + VÉRIFICATION OBLIGATOIRE avant d'annoncer toute réussite
+    if (!fs.existsSync(targetPath)) {
+      throw new Error('Fichier introuvable après écriture sur disque.');
+    }
+    const stat = fs.statSync(targetPath);
+    if (stat.size <= 0) {
+      throw new Error('Fichier de sauvegarde vide (0 octet) après écriture.');
+    }
+
+    const rawReRead = fs.readFileSync(targetPath, 'utf8');
+    const reReadSha256 = crypto.createHash('sha256').update(rawReRead, 'utf8').digest('hex');
+    if (reReadSha256 !== writtenSha256) {
+      const incompleteRec: PlatformBackupRecord = {
+        id: filename,
+        filename,
+        createdAt: nowIso,
+        type: triggerMeta.type,
+        trigger: safeReason,
+        triggerLabel: triggerMeta.label,
+        status: 'incomplete',
+        failureReason: 'Empreinte SHA-256 différente lors de la relecture sur disque.',
+        verified: false,
+        sizeBytes: stat.size,
+        sha256: reReadSha256,
+        secretsStripped: true,
+        storageLayer: 'serveur_local',
+        counts: expectedCounts,
+      };
+      appendBackupRegistry(incompleteRec);
+      return incompleteRec;
+    }
+
+    const parsedReRead = JSON.parse(rawReRead) as Record<string, unknown>;
+    const reReadCounts = computeRule15BackupCounts(parsedReRead);
+    const sensitiveAfterRead = findSensitiveKeysDeep(parsedReRead);
+    const matchCheck = countsMatchExactly(expectedCounts, reReadCounts);
+
+    if (sensitiveAfterRead.length > 0 || !matchCheck.ok) {
+      const reasonMsg =
+        sensitiveAfterRead.length > 0
+          ? `Contrôle sécurité échoué : champ sensible détecté (${sensitiveAfterRead[0]}).`
+          : `Vérification post-relecture incomplète : ${matchCheck.diffs.join(' ; ')}.`;
+      const incompleteRec: PlatformBackupRecord = {
+        id: filename,
+        filename,
+        createdAt: nowIso,
+        type: triggerMeta.type,
+        trigger: safeReason,
+        triggerLabel: triggerMeta.label,
+        status: 'incomplete',
+        failureReason: reasonMsg,
+        verified: false,
+        sizeBytes: stat.size,
+        sha256: reReadSha256,
+        secretsStripped: sensitiveAfterRead.length === 0,
+        storageLayer: 'serveur_local',
+        counts: reReadCounts,
+      };
+      appendBackupRegistry(incompleteRec);
+      return incompleteRec;
+    }
+
+    const verifiedAt = new Date().toISOString();
+    const verifiedRecord: PlatformBackupRecord = {
+      id: filename,
+      filename,
+      createdAt: nowIso,
+      type: triggerMeta.type,
+      trigger: safeReason,
+      triggerLabel: triggerMeta.label,
+      status: 'reussie',
+      verified: true,
+      verifiedAt,
+      sizeBytes: stat.size,
+      sha256: reReadSha256,
+      secretsStripped: true,
+      storageLayer: 'serveur_local',
+      counts: reReadCounts,
+    };
+    appendBackupRegistry(verifiedRecord);
+
+    // Rotation des anciens fichiers sur disque (conserve les BACKUP_RETENTION_MAX plus récents)
+    const files = fs
+      .readdirSync(BACKUPS_DIR)
+      .filter((f) => /^nayopro-backup-[a-zA-Z0-9._-]+\.json$/.test(f))
+      .map((f) => ({ name: f, mtime: fs.statSync(path.join(BACKUPS_DIR, f)).mtimeMs }))
+      .sort((a, b) => b.mtime - a.mtime || b.name.localeCompare(a.name));
+    for (let i = BACKUP_RETENTION_MAX; i < files.length; i++) {
+      try {
+        fs.unlinkSync(path.join(BACKUPS_DIR, files[i].name));
+      } catch {
+        // ignore cleanup errors
+      }
+    }
+
+    return {
+      ...verifiedRecord,
+      sanitizedPayload: parsedReRead,
+    };
+  } catch (err) {
     try {
-      fs.unlinkSync(path.join(BACKUPS_DIR, files[i].name));
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
     } catch {
-      // ignore cleanup errors
+      // ignore
+    }
+    const failedRec: PlatformBackupRecord = {
+      id: filename,
+      filename,
+      createdAt: nowIso,
+      type: triggerMeta.type,
+      trigger: safeReason,
+      triggerLabel: triggerMeta.label,
+      status: 'echouee',
+      failureReason: err instanceof Error ? err.message : 'Erreur inconnue lors de la sauvegarde.',
+      verified: false,
+      sizeBytes: 0,
+      sha256: '',
+      secretsStripped: true,
+      storageLayer: 'serveur_local',
+      counts: expectedCounts,
+    };
+    appendBackupRegistry(failedRec);
+    return failedRec;
+  }
+}
+
+export function readVerifiedBackupFile(filename: string): {
+  ok: boolean;
+  record?: PlatformBackupRecord;
+  sanitizedPayload?: Record<string, unknown>;
+  error?: string;
+} {
+  const safePath = resolveSafeBackupPath(filename);
+  if (!safePath) {
+    return { ok: false, error: 'Sauvegarde introuvable dans le coffre serveur.' };
+  }
+  try {
+    const stat = fs.statSync(safePath);
+    const raw = fs.readFileSync(safePath, 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, error: 'Structure JSON de sauvegarde invalide.' };
+    }
+    const cleanPayload = stripSecretsDeep(parsed);
+    const counts = computeRule15BackupCounts(cleanPayload);
+    const meta = (parsed._backupMeta && typeof parsed._backupMeta === 'object'
+      ? parsed._backupMeta
+      : {}) as Record<string, unknown>;
+    const rawTrigger = String(meta.trigger || meta.reason || 'AUTO');
+    const trig = describeBackupTrigger(rawTrigger);
+    const sha256 = crypto.createHash('sha256').update(raw, 'utf8').digest('hex');
+    const registryMatch = readBackupRegistry().find((r) => r.filename === path.basename(safePath));
+    const hasUsers = Array.isArray(cleanPayload.users);
+    const record: PlatformBackupRecord = {
+      id: path.basename(safePath),
+      filename: path.basename(safePath),
+      createdAt: String(meta.createdAt || registryMatch?.createdAt || stat.mtime.toISOString()),
+      type: registryMatch?.type || trig.type,
+      trigger: registryMatch?.trigger || rawTrigger,
+      triggerLabel: registryMatch?.triggerLabel || trig.label,
+      status: hasUsers ? (registryMatch?.status || 'reussie') : 'incomplete',
+      failureReason: hasUsers ? registryMatch?.failureReason : 'Collection membres absente du fichier.',
+      verified: hasUsers,
+      verifiedAt: registryMatch?.verifiedAt || new Date().toISOString(),
+      sizeBytes: stat.size,
+      sha256,
+      secretsStripped: true,
+      storageLayer: registryMatch?.storageLayer || 'serveur_local',
+      counts,
+      cloudDocId: registryMatch?.cloudDocId,
+      cloudVerifiedAt: registryMatch?.cloudVerifiedAt,
+    };
+    return { ok: true, record, sanitizedPayload: cleanPayload };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? `Fichier illisible : ${err.message}` : 'Fichier de sauvegarde corrompu.',
+    };
+  }
+}
+
+export function triggerAutomaticBackup(
+  trigger: 'AUTO_INSCRIPTION' | 'AUTO_PAIEMENT' | 'AUTO_HISTORIQUE',
+  options?: { sync?: boolean }
+): PlatformBackupRecord | null {
+  if (isInPreviewStore()) return null;
+  if (autoBackupInFlight) return null;
+
+  if (trigger === 'AUTO_HISTORIQUE') {
+    const nowMs = Date.now();
+    if (!options?.sync && nowMs - lastAutoHistoryBackupMs < 8_000) {
+      return null;
+    }
+    lastAutoHistoryBackupMs = nowMs;
+  }
+
+  const run = () => {
+    if (autoBackupInFlight) return null;
+    autoBackupInFlight = true;
+    try {
+      const rec = createPlatformBackup(trigger);
+      if (rec.verified) {
+        console.info(
+          `[NAYOPRO-BACKUP] ${rec.triggerLabel} vérifiée : ${rec.filename} (${rec.counts.membres} membres, ${rec.counts.paiements} paiements, ${rec.counts.historiques} historiques)`
+        );
+      } else {
+        console.error(`[NAYOPRO-BACKUP] ${rec.triggerLabel} ${rec.status.toUpperCase()} : ${rec.failureReason || 'non vérifiée'}`);
+      }
+      return rec;
+    } finally {
+      autoBackupInFlight = false;
+    }
+  };
+
+  if (options?.sync) {
+    return run();
+  }
+  setImmediate(() => {
+    try {
+      run();
+    } catch (err) {
+      console.error('[NAYOPRO-BACKUP] Erreur sauvegarde automatique asynchrone:', err);
+    }
+  });
+  return null;
+}
+
+export function listPlatformBackups(): PlatformBackupRecord[] {
+  ensureBackupsDir();
+  const registry = readBackupRegistry();
+  const registryByName = new Map<string, PlatformBackupRecord>(
+    registry.map((item) => [item.filename, item])
+  );
+
+  const diskFilenames = fs
+    .readdirSync(BACKUPS_DIR)
+    .filter((f) => /^nayopro-backup-[a-zA-Z0-9._-]+\.json$/.test(f));
+
+  const combined = new Map<string, PlatformBackupRecord>();
+
+  for (const f of diskFilenames) {
+    const fullPath = path.join(BACKUPS_DIR, f);
+    const stat = fs.statSync(fullPath);
+    const reg = registryByName.get(f);
+    try {
+      const raw = fs.readFileSync(fullPath, 'utf8');
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const meta = (parsed._backupMeta && typeof parsed._backupMeta === 'object'
+        ? parsed._backupMeta
+        : {}) as Record<string, unknown>;
+      const rawTrigger = String(meta.trigger || meta.reason || reg?.trigger || 'AUTO');
+      const trig = describeBackupTrigger(rawTrigger);
+      const counts = computeRule15BackupCounts(parsed);
+      const hasUsers = Array.isArray(parsed.users);
+      const sha256 = reg?.sha256 || crypto.createHash('sha256').update(raw, 'utf8').digest('hex');
+
+      combined.set(f, {
+        id: f,
+        filename: f,
+        createdAt: String(meta.createdAt || reg?.createdAt || stat.mtime.toISOString()),
+        type: reg?.type || trig.type,
+        trigger: reg?.trigger || rawTrigger,
+        triggerLabel: reg?.triggerLabel || trig.label,
+        status: !hasUsers ? 'incomplete' : reg?.status || 'reussie',
+        failureReason: !hasUsers ? 'Fichier incomplet (collection membres manquante).' : reg?.failureReason,
+        verified: hasUsers && (reg ? reg.verified : true),
+        verifiedAt: reg?.verifiedAt || stat.mtime.toISOString(),
+        sizeBytes: stat.size,
+        sha256,
+        secretsStripped: true,
+        storageLayer: reg?.storageLayer || 'serveur_local',
+        counts,
+        cloudDocId: reg?.cloudDocId,
+        cloudVerifiedAt: reg?.cloudVerifiedAt,
+      });
+    } catch (err) {
+      const trig = describeBackupTrigger(reg?.trigger || 'AUTO');
+      combined.set(f, {
+        id: f,
+        filename: f,
+        createdAt: reg?.createdAt || stat.mtime.toISOString(),
+        type: reg?.type || trig.type,
+        trigger: reg?.trigger || 'AUTO',
+        triggerLabel: reg?.triggerLabel || trig.label,
+        status: 'echouee',
+        failureReason: err instanceof Error ? `Fichier corrompu ou illisible : ${err.message}` : 'Fichier JSON illisible.',
+        verified: false,
+        sizeBytes: stat.size,
+        sha256: '',
+        secretsStripped: true,
+        storageLayer: 'serveur_local',
+        counts: reg?.counts || computeRule15BackupCounts({}),
+      });
     }
   }
 
-  return { filename, sizeBytes: stat.size, createdAt: now.toISOString(), counts };
+  // Conserver aussi les tentatives échouées/incomplètes enregistrées dans le registre (transparence totale)
+  for (const reg of registry) {
+    if (!combined.has(reg.filename) && (reg.status === 'echouee' || reg.status === 'incomplete')) {
+      combined.set(reg.filename, reg);
+    }
+  }
+
+  return Array.from(combined.values())
+    .sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || '') || b.filename.localeCompare(a.filename))
+    .slice(0, BACKUP_RETENTION_MAX);
 }
 
-export function listPlatformBackups() {
-  ensureBackupsDir();
-  const files = fs
-    .readdirSync(BACKUPS_DIR)
-    .filter((f) => /^nayopro-backup-[a-zA-Z0-9._-]+\.json$/.test(f))
-    .map((f) => {
-      const fullPath = path.join(BACKUPS_DIR, f);
-      const stat = fs.statSync(fullPath);
-      let createdAt = stat.mtime.toISOString();
-      let reason = 'AUTO';
-      let counts = { users: 0, providers: 0, orders: 0, cielOuvertOrders: 0, blockedCountries: 0 };
-      try {
-        const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8')) as Partial<DatabaseState> & {
-          _backupMeta?: { createdAt?: string; reason?: string; counts?: typeof counts };
-        };
-        if (parsed._backupMeta?.createdAt) createdAt = parsed._backupMeta.createdAt;
-        if (parsed._backupMeta?.reason) reason = parsed._backupMeta.reason;
-        if (parsed._backupMeta?.counts) {
-          counts = parsed._backupMeta.counts;
-        } else {
-          counts = {
-            users: Array.isArray(parsed.users) ? parsed.users.length : 0,
-            providers: Array.isArray(parsed.providers) ? parsed.providers.length : 0,
-            orders: Array.isArray(parsed.materialOrders) ? parsed.materialOrders.length : 0,
-            cielOuvertOrders: Array.isArray(parsed.cielOuvertOrders) ? parsed.cielOuvertOrders.length : 0,
-            blockedCountries: Object.values(parsed.countryRestrictions || {}).filter(
-              (s) => s === 'VIEW_ONLY' || s === 'BLOCKED_TOTAL'
-            ).length,
-          };
-        }
-      } catch {
-        // leave defaults
-      }
-      return {
-        filename: f,
-        createdAt,
-        sizeBytes: stat.size,
-        reason,
-        counts,
-        mtime: stat.mtimeMs,
-      };
-    })
-    .sort((a, b) => b.mtime - a.mtime || b.filename.localeCompare(a.filename))
-    .slice(0, BACKUP_RETENTION_MAX)
-    .map(({ mtime: _omit, ...rest }) => rest);
-  return files;
-}
+// Branchement automatique du déclencheur sur toute modification d'historique (journal Admin & traçabilité)
+registerHistoryChangeBackupHook(() => {
+  triggerAutomaticBackup('AUTO_HISTORIQUE');
+});
 
 export function startDailyBackupScheduler(): void {
   try {
@@ -2089,7 +2408,7 @@ export function startDailyBackupScheduler(): void {
     const existing = listPlatformBackups();
     if (existing.length === 0) {
       const created = createPlatformBackup('STARTUP_INIT');
-      console.info(`[NAYOPRO-BACKUP] Sauvegarde initiale créée dans ${BACKUPS_DIR}/${created.filename}`);
+      console.info(`[NAYOPRO-BACKUP] Sauvegarde initiale (${created.status}) dans ${BACKUPS_DIR}/${created.filename}`);
     }
   } catch (err) {
     console.error('[NAYOPRO-BACKUP] Erreur sauvegarde initiale:', err);
@@ -2100,7 +2419,7 @@ export function startDailyBackupScheduler(): void {
       if (hour === '03' && minute === '00' && lastDailyBackupDateKey !== dateKey) {
         lastDailyBackupDateKey = dateKey;
         const created = createPlatformBackup('AUTO_03H_KINSHASA');
-        console.info(`[NAYOPRO-BACKUP] Sauvegarde quotidienne 03:00 Kinshasa créée : ${created.filename}`);
+        console.info(`[NAYOPRO-BACKUP] Sauvegarde quotidienne 03:00 Kinshasa (${created.status}) : ${created.filename}`);
       }
     } catch (err) {
       console.error('[NAYOPRO-BACKUP] Erreur sauvegarde quotidienne:', err);

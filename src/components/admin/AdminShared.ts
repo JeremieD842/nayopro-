@@ -1,5 +1,6 @@
 import type React from 'react';
 import type { AdminMemberDossierResponse, AdminOverviewResponse } from '../../lib/api.ts';
+import type { BackupCategoryCounts, PlatformBackupRecord } from '../../lib/backupModel.ts';
 import type { AdminAuthStatusReport } from '../../lib/firebase.ts';
 import type { CountryRestrictionStatus } from '../../lib/firestoreSync.ts';
 import type { AdminEmbeddedSitePage } from '../FounderAdminPanel.tsx';
@@ -215,19 +216,9 @@ export interface BackupMetaState {
   backupDirName: string;
   scheduleLabel: string;
   retentionMax: number;
-  backups: Array<{
-    filename: string;
-    createdAt: string;
-    sizeBytes: number;
-    reason: string;
-    counts: {
-      users: number;
-      providers: number;
-      orders: number;
-      cielOuvertOrders: number;
-      blockedCountries: number;
-    };
-  }>;
+  storageEphemeralWarning?: string;
+  currentCounts?: BackupCategoryCounts;
+  backups: PlatformBackupRecord[];
 }
 
 export interface BossAlertsDataState {

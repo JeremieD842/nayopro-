@@ -115,6 +115,7 @@ import {
   signSessionToken,
   sleepMs,
   syncAuthLookupForUser,
+  triggerAutomaticBackup,
   unblockBossEverywhere,
   verifiedWhatsappTokens,
   verifyBossCredential,
@@ -1251,6 +1252,7 @@ export function registerUsersRoutes(app: Express): void {
       targetMenu: 'members',
     });
     saveDatabase();
+    triggerAutomaticBackup('AUTO_INSCRIPTION');
     await Promise.race([syncAuthLookupForUser(newUser).catch(() => {}), sleepMs(1200)]);
     clearAuthFailures(rateKey);
     if (hasValidPhone || hasValidEmail) {
