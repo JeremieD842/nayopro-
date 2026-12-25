@@ -117,12 +117,34 @@ export const PremiumBillboard: React.FC<PremiumBillboardProps> = ({
   const { formatTriple } = useCurrency();
 
   const allActiveAds = useMemo(() => {
-    const active = billboardAds.filter((ad) => ad.status === 'ACTIVE');
+    const active = billboardAds.filter((ad) => {
+      if (!ad) return false;
+      const st = String(ad.status || '').trim().toUpperCase();
+      const rawStatut = String(ad.statut || '').trim().toUpperCase();
+      if (
+        rawStatut === 'INACTIF' ||
+        st === 'EN ATTENTE' ||
+        st === 'EXPIRÉE' ||
+        st === 'TERMINÉE' ||
+        st === 'REFUSÉE' ||
+        st === 'REJETÉE' ||
+        st === 'ARCHIVÉE' ||
+        st === 'INACTIVE' ||
+        st === 'EN PAUSE' ||
+        st === 'SUSPENDUE' ||
+        st === 'BLOQUÉE' ||
+        st === 'BLOQUEE' ||
+        st === 'BLOCKED'
+      ) {
+        return false;
+      }
+      return st === 'ACTIVE' || st === 'ACTIF' || rawStatut === 'ACTIVE' || rawStatut === 'ACTIF' || !ad.status;
+    });
     return [...active].sort((a, b) => {
       if (a.pinnedTop && !b.pinnedTop) return -1;
       if (!a.pinnedTop && b.pinnedTop) return 1;
-      const aFounder = Boolean(a.isFounderAd || a.transactionRef.startsWith('FOUNDER'));
-      const bFounder = Boolean(b.isFounderAd || b.transactionRef.startsWith('FOUNDER'));
+      const aFounder = Boolean(a.isFounderAd || (a.transactionRef && a.transactionRef.startsWith('FOUNDER')));
+      const bFounder = Boolean(b.isFounderAd || (b.transactionRef && b.transactionRef.startsWith('FOUNDER')));
       if (aFounder && !bFounder) return -1;
       if (!aFounder && bFounder) return 1;
       return 0;

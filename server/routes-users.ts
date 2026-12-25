@@ -1754,7 +1754,7 @@ export function registerUsersRoutes(app: Express): void {
     });
   });
 
-  app.patch('/api/client/profile', requireAuth, requireRole('CLIENT'), (req: AuthenticatedRequest, res) => {
+  app.patch('/api/client/profile', requireAuth, (req: AuthenticatedRequest, res) => {
     const db = getDb();
     const user = db.users.find((u) => u.id === req.authUser!.id);
     if (!user) {

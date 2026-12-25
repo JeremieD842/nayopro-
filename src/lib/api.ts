@@ -106,7 +106,6 @@ const EMPLOYEE_PROFILE_STORAGE_KEY = 'nayopro_employee_session_profile_v1';
 const EMPLOYEE_LAST_ACTIVE_STORAGE_KEY = 'nayopro_employee_session_last_active_v1';
 
 // Jeton actif en mémoire JS, synchronisé avec la session Admin persistée (24h)
-let memoryAuthToken: string | null = null;
 let memoryEmployeeToken: string | null = null;
 
 function sanitizeUserForStorage(user: UserAccount): UserAccount {
@@ -189,11 +188,27 @@ export function getSavedAdminSession(): { token: string; user: UserAccount; expi
   }
 }
 
+let memoryAuthToken: string | null = (() => {
+  if (typeof window === 'undefined') return null;
+  return window.localStorage.getItem('nayopro_auth_token') || null;
+})();
+
 export function setAuthToken(token: string | null): void {
   memoryAuthToken = token;
+  if (typeof window === 'undefined') return;
+  try {
+    if (token) {
+      window.localStorage.setItem('nayopro_auth_token', token);
+    } else {
+      window.localStorage.removeItem('nayopro_auth_token');
+    }
+  } catch {}
 }
 
 export function getAuthToken(): string | null {
+  if (!memoryAuthToken && typeof window !== 'undefined') {
+    memoryAuthToken = window.localStorage.getItem('nayopro_auth_token') || null;
+  }
   return memoryAuthToken;
 }
 

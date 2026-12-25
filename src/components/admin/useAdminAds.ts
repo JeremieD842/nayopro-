@@ -1003,6 +1003,11 @@ export function useAdminAds(core: AdminCoreContext, nonAdminUsers: UserAccount[]
     const serverDeleted = Array.isArray(data?.deletedBillboardAdIds) ? data.deletedBillboardAdIds : [];
     for (const id of serverDeleted) deletedIds.add(id);
     const byId = new Map<string, BillboardAd>();
+    for (const ad of (Array.isArray(data?.billboardAds) ? data.billboardAds : [])) {
+      if (ad && ad.id && !deletedIds.has(ad.id)) {
+        byId.set(ad.id, ad);
+      }
+    }
     for (const ad of (Array.isArray(firestoreBillboardAds) ? firestoreBillboardAds : [])) {
       if (ad && ad.id && !deletedIds.has(ad.id)) {
         byId.set(ad.id, ad);
@@ -1013,7 +1018,7 @@ export function useAdminAds(core: AdminCoreContext, nonAdminUsers: UserAccount[]
       const aTime = Date.parse(a.dateCreation || a.createdAt || a.startAt || '') || 0;
       return bTime - aTime;
     });
-  }, [data?.deletedBillboardAdIds, firestoreBillboardAds]);
+  }, [data?.billboardAds, data?.deletedBillboardAdIds, firestoreBillboardAds]);
 
   const allAdComments = useMemo(() => {
     const out: { ad: BillboardAd; comment: NonNullable<BillboardAd['comments']>[number] }[] = [];

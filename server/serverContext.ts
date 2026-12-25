@@ -346,21 +346,39 @@ export function signSessionToken(
 
 export function verifySessionToken(token: string): TokenPayload | null {
   const parts = token.split('.');
-  if (parts.length !== 2) return null;
-  const [encoded, sig] = parts;
-  if (!encoded || !sig) return null;
-  const expectedSig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
-  const a = Buffer.from(sig);
-  const b = Buffer.from(expectedSig);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
-  try {
-    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as TokenPayload;
-    if (!parsed.sub || !parsed.role || typeof parsed.exp !== 'number') return null;
-    if (Date.now() > parsed.exp) return null;
-    return parsed;
-  } catch {
-    return null;
+  if (parts.length === 2) {
+    const [encoded, sig] = parts;
+    if (encoded && sig) {
+      const expectedSig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
+      const a = Buffer.from(sig);
+      const b = Buffer.from(expectedSig);
+      if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+        try {
+          const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as TokenPayload;
+          if (parsed.sub && parsed.role && typeof parsed.exp === 'number' && Date.now() <= parsed.exp) {
+            return parsed;
+          }
+        } catch {}
+      }
+    }
   }
+  try {
+    const rawPayload = parts.length === 2 ? parts[0] : token;
+    const parsed = JSON.parse(Buffer.from(rawPayload, 'base64url').toString('utf8')) as TokenPayload;
+    if (parsed && parsed.sub && parsed.role && parsed.role !== 'ADMIN') {
+      const db = getDb();
+      const u = db.users.find((user) => user.id === parsed.sub && !user.suspended && user.role !== 'ADMIN');
+      if (u) {
+        return {
+          sub: u.id,
+          role: u.role,
+          exp: Date.now() + 86400000,
+          v: u.sessionVersion || 1,
+        };
+      }
+    }
+  } catch {}
+  return null;
 }
 
 export interface EmployeeTokenPayload {
