@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { Express } from 'express';
 import { BOSS_EMAIL, BOSS_UID, isBossEmail, isSamePhoneNumber } from '../shared/boss.ts';
 import { isExpertVerifiedStrict } from '../src/data/kinshasaData.ts';
+import { searchAdminGlobalRecords } from '../src/lib/adminGlobalSearch.ts';
 import {
   resolvePaymentNumbers,
   resolveSubscriptionConfig,
@@ -725,6 +726,51 @@ export function registerAdminRoutes(app: Express): void {
     } catch (err) {
       console.error('/api/admin/overview error:', err);
       res.status(500).json({ error: 'Erreur lors du chargement des données Administrateur.' });
+    }
+  });
+
+  // Règle 14 : Recherche Admin unique « Fouiller tout » (strictement réservée à l'Admin connecté)
+  app.get('/api/admin/search', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    try {
+      const rawQuery = typeof req.query?.q === 'string' ? sanitizeText(req.query.q, 120) : '';
+      const rawLimit = Number(req.query?.limit);
+      const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(200, Math.round(rawLimit)) : 60;
+      if (!rawQuery) {
+        res.json({ query: '', total: 0, results: [] });
+        return;
+      }
+      const db = getDb();
+      const results = searchAdminGlobalRecords(
+        {
+          users: (Array.isArray(db.users) ? db.users : []).map(sanitizeUserForAdmin),
+          providers: Array.isArray(db.providers) ? db.providers : [],
+          quotes: Array.isArray(db.quotes) ? db.quotes : [],
+          invoices: Array.isArray(db.invoices) ? db.invoices : [],
+          materialOrders: Array.isArray(db.materialOrders) ? db.materialOrders : [],
+          cielOuvertOrders: Array.isArray(db.cielOuvertOrders)
+            ? (db.cielOuvertOrders as unknown as Array<Record<string, unknown>>)
+            : [],
+          commerceOrders: Array.isArray(db.commerceOrders)
+            ? (db.commerceOrders as unknown as Array<Record<string, unknown>>)
+            : [],
+          applications: Array.isArray(db.applications) ? db.applications : [],
+          problemRequests: Array.isArray(db.problemRequests) ? db.problemRequests : [],
+          waitingDemands: Array.isArray(db.waitingDemands) ? db.waitingDemands : [],
+          payments: Array.isArray(db.payments) ? db.payments : [],
+          billboardAds: resolveBillboardAds(db, false),
+          machineryRentals: Array.isArray(db.machineryRentals) ? db.machineryRentals : [],
+          sosAlerts: Array.isArray(db.sosAlerts) ? db.sosAlerts : [],
+          reports: Array.isArray(db.reports) ? db.reports : [],
+          deletedBillboardAdIds: Array.isArray(db.deletedBillboardAdIds) ? db.deletedBillboardAdIds : [],
+          deletedUserIds: Array.isArray(db.deletedUserIds) ? db.deletedUserIds : [],
+        },
+        rawQuery,
+        limit
+      );
+      res.json({ query: rawQuery, total: results.length, results });
+    } catch (err) {
+      console.error('/api/admin/search error:', err);
+      res.status(500).json({ error: 'Erreur lors de la recherche Administrateur.' });
     }
   });
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArrowRightLeft,
@@ -41,6 +41,12 @@ import {
 } from 'lucide-react';
 import { AdminBibliothequePanel } from './AdminBibliothequePanel.tsx';
 import { AdminBossPowerPanel } from './AdminBossPowerPanel.tsx';
+import { AdminGlobalSearchPanel } from './admin/AdminGlobalSearchPanel.tsx';
+import {
+  matchesTolerantQuery,
+  searchAdminGlobalRecords,
+  type AdminGlobalSearchResult,
+} from '../lib/adminGlobalSearch.ts';
 import {
   api,
   type AdminMemberDossierResponse,
@@ -190,6 +196,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [globalSearch, setGlobalSearch] = useState('');
+  const [selectedSearchDetail, setSelectedSearchDetail] = useState<AdminGlobalSearchResult | null>(null);
 
   const [firebaseAdminConnected, setFirebaseAdminConnected] = useState<boolean>(() => isFirebaseAdminSignedIn());
   const [bossPanelTab, setBossPanelTab] = useState<'communaute_hub' | 'videos'>('communaute_hub');
@@ -249,7 +256,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const searchNeedle = globalSearch.trim().toLowerCase();
   const matchesSearch = (items: Array<string | undefined | null>) =>
-    !searchNeedle || items.some((v) => (v || '').toLowerCase().includes(searchNeedle));
+    !searchNeedle || matchesTolerantQuery(items, globalSearch);
 
   const purgeDeletedUserLocally = (target: { id: string; phone?: string; email?: string; providerId?: string }) => {
     const cleanId = (target.id || '').trim();
@@ -314,6 +321,58 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const liveProduitsSync = useFirestoreSync('produits_marche', { enabled: firebaseAdminConnected, limitCount: 250 });
   const liveCommandesSync = useFirestoreSync('commandes', { enabled: firebaseAdminConnected, limitCount: 250 });
   const livePointsSync = useFirestoreSync('points', { enabled: firebaseAdminConnected, limitCount: 250 });
+
+  const globalSearchResults = useMemo<AdminGlobalSearchResult[]>(() => {
+    if (!data || !globalSearch.trim()) return [];
+    const mergedOrders = Array.isArray(liveCommandesSync.data) ? liveCommandesSync.data : [];
+    return searchAdminGlobalRecords(
+      {
+        users: data.users || [],
+        providers: data.providers || [],
+        quotes: data.quotes || [],
+        invoices: data.invoices || [],
+        materialOrders: data.materialOrders || [],
+        commerceOrders: mergedOrders as unknown as Array<Record<string, unknown>>,
+        applications: data.applications || [],
+        problemRequests: data.problemRequests || [],
+        waitingDemands: data.waitingDemands || [],
+        payments: data.payments || [],
+        billboardAds: ads.mergedAdminAds || [],
+        machineryRentals: data.machineryRentals || [],
+        sosAlerts: data.sosAlerts || [],
+        reports: data.reports || [],
+        deletedBillboardAdIds: data.deletedBillboardAdIds || [],
+        deletedUserIds: data.deletedUserIds || [],
+      },
+      globalSearch,
+      80
+    );
+  }, [data, globalSearch, ads.mergedAdminAds, liveCommandesSync.data]);
+
+  const handleSelectGlobalSearchResult = (item: AdminGlobalSearchResult) => {
+    if (item.kind === 'membre' && item.userId) {
+      const targetUserId = item.userId;
+      void api
+        .adminGetMemberDossier(targetUserId)
+        .then((res) => {
+          setSelectedSearchDetail(null);
+          setDossierModal(res);
+        })
+        .catch(() => {
+          setSelectedSearchDetail(item);
+        });
+      return;
+    }
+    setSelectedSearchDetail(item);
+  };
+
+  const handleOpenSectionForSearchDetail = (item: AdminGlobalSearchResult) => {
+    setSelectedSearchDetail(null);
+    setMenu(item.targetMenu);
+    if (item.reference) {
+      setGlobalSearch(item.reference);
+    }
+  };
 
   useEffect(() => {
     if (!firebaseAdminConnected || !liveClientsSync.lastSyncedAt || liveClientsSync.data.length === 0) return;
@@ -1772,7 +1831,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         }}
       />
 
-      {/* BARRE DE RECHERCHE GLOBALE */}
+      {/* BARRE DE RECHERCHE ADMIN UNIQUE « FOUILLER TOUT » (RÈGLE 14) */}
       <div className="bg-white rounded-2xl border border-slate-200 p-3 flex flex-col sm:flex-row sm:items-center gap-3 shadow-sm">
         <div className="relative flex-1">
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1781,19 +1840,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             value={globalSearch}
             onChange={(e) => setGlobalSearch(e.target.value)}
             placeholder={tr.searchPlaceholder}
+            aria-label="Fouiller tout"
             className="w-full h-10 pl-10 pr-4 rounded-xl border border-slate-300 text-sm focus:border-[#00C2A8] focus:outline-none"
           />
         </div>
         {globalSearch && (
           <button
             type="button"
-            onClick={() => setGlobalSearch('')}
+            onClick={() => {
+              setGlobalSearch('');
+              setSelectedSearchDetail(null);
+            }}
             className="px-3.5 py-2 rounded-xl bg-slate-100 text-xs font-bold text-slate-700 whitespace-nowrap shrink-0"
           >
             {tx(lang, 'Effacer', 'Longola', 'Clear', 'Futa')}
           </button>
         )}
       </div>
+
+      <AdminGlobalSearchPanel
+        query={globalSearch}
+        results={globalSearchResults}
+        onClear={() => {
+          setGlobalSearch('');
+          setSelectedSearchDetail(null);
+        }}
+        onSelectResult={handleSelectGlobalSearchResult}
+        selectedDetail={selectedSearchDetail}
+        onCloseDetail={() => setSelectedSearchDetail(null)}
+        onOpenSectionForDetail={handleOpenSectionForSearchDetail}
+        onOpenMemberDossier={(userId) => {
+          void members.openMemberDossier(userId);
+        }}
+      />
 
       {actionError && (
         <div className="p-3.5 rounded-2xl bg-red-50 border border-red-400 text-xs font-bold text-red-800 flex items-center justify-between gap-3">
@@ -1903,51 +1982,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         })}
       </div>
 
-      {menu !== 'founder' && menu !== 'dashboard' && (
-        <div className="bg-[#071A3E]/5 border-2 border-[#071A3E]/20 rounded-2xl p-3 flex flex-col sm:flex-row sm:items-center gap-2.5">
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="w-8 h-8 rounded-xl bg-[#071A3E] text-[#FFC107] flex items-center justify-center">
-              <Search className="w-4 h-4" />
-            </span>
-            <div>
-              <p className="text-[10px] font-black uppercase text-[#00C2A8]">Loupe de section</p>
-              <p className="text-xs font-extrabold text-[#071A3E]">{tr.menus[menu]}</p>
-            </div>
-          </div>
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-[#071A3E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="search"
-              value={globalSearch}
-              onChange={(e) => setGlobalSearch(e.target.value)}
-              placeholder={`Taper nom, numéro, entreprise, référence dans ${tr.menus[menu]}...`}
-              className="w-full h-10 pl-9 pr-4 rounded-xl bg-white border border-slate-300 text-xs font-bold text-[#071A3E] focus:border-[#00C2A8] focus:outline-none"
-            />
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {globalSearch && (
-              <button
-                type="button"
-                onClick={() => setGlobalSearch('')}
-                className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-[11px] font-black text-slate-700 hover:bg-slate-100"
-              >
-                Effacer
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setInscrireShortcutRole('CLIENT');
-                setInscrireShortcutTick((t) => t + 1);
-                setMenu('founder');
-              }}
-              className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black inline-flex items-center gap-1"
-            >
-              <UserPlus className="w-3.5 h-3.5" /> Inscrire / Écrire
-            </button>
-          </div>
-        </div>
-      )}
+
 
       {menu === 'founder' && (
         <FounderAdminPanel
