@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { ShieldCheck, CheckCircle2, XCircle, AlertTriangle, BookOpen, UserCheck, Calendar } from 'lucide-react';
+import { getAuthToken } from '../lib/api.ts';
 import { AdminInscrireAuteur } from './AdminInscrireAuteur.tsx';
 import { AdminLivresStatsPanel } from './AdminLivresStatsPanel.tsx';
 import { AdminExemplesPanel } from './AdminExemplesPanel.tsx';
@@ -33,21 +34,30 @@ export const AdminBibliothequePanel: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [adminComment, setAdminComment] = useState('');
   const [selectedBookId, setSelectedBookId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetchPendingBooks();
+    void fetchPendingBooks();
   }, []);
 
   const fetchPendingBooks = async () => {
     try {
       setLoading(true);
-      const res = await fetch('/api/admin/bibliotheque/pending');
+      setActionError(null);
+      const token = getAuthToken();
+      const res = await fetch('/api/admin/bibliotheque/pending', {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
       if (res.ok) {
         const data = await res.json();
-        setPendingBooks(data);
+        setPendingBooks(Array.isArray(data) ? data : []);
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        setActionError((errData as { error?: string }).error || 'Impossible de charger les dépôts en attente.');
       }
     } catch (err) {
       console.error('Erreur chargement livres en attente:', err);
+      setActionError('Erreur réseau lors du chargement des dépôts.');
     } finally {
       setLoading(false);
     }
@@ -55,21 +65,27 @@ export const AdminBibliothequePanel: React.FC = () => {
 
   const handleValidate = async (bookId: string, action: 'APPROVE' | 'REJECT' | 'REQUEST_CHANGES') => {
     try {
+      setActionError(null);
+      const token = getAuthToken();
       const res = await fetch('/api/admin/bibliotheque/validate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({ bookId, action, adminComment }),
       });
       if (res.ok) {
         setAdminComment('');
         setSelectedBookId(null);
-        fetchPendingBooks();
+        void fetchPendingBooks();
       } else {
-        const data = await res.json();
-        alert(data.error || 'Erreur lors de l’action.');
+        const data = await res.json().catch(() => ({}));
+        setActionError((data as { error?: string }).error || 'Erreur lors de l’action.');
       }
     } catch (err) {
       console.error('Erreur validation admin:', err);
+      setActionError('Erreur réseau lors de la validation.');
     }
   };
 
@@ -95,6 +111,12 @@ export const AdminBibliothequePanel: React.FC = () => {
           {pendingBooks.length} en attente
         </span>
       </div>
+
+      {actionError && (
+        <div className="mb-4 rounded-xl border border-red-500/40 bg-red-950/60 px-4 py-2.5 text-xs font-semibold text-red-200">
+          {actionError}
+        </div>
+      )}
 
       {loading ? (
         <div className="text-center py-12">

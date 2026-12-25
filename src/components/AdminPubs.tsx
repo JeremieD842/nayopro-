@@ -2052,6 +2052,11 @@ export const AdminPubs: React.FC<AdminPubsProps> = ({ core, ads, ops }) => {
               </form>
             )}
 
+            {partners.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
+                Aucune donnée pour le moment.
+              </div>
+            ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {partners.map((p) => {
                 const { stLabel, stRaw, daysRemaining, cls } = getPartnerBadge(p);
@@ -2158,6 +2163,7 @@ export const AdminPubs: React.FC<AdminPubsProps> = ({ core, ads, ops }) => {
                 );
               })}
             </div>
+            )}
           </div>
         );
       })()}

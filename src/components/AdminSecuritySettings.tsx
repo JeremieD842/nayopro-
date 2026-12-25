@@ -777,7 +777,9 @@ export const AdminSecuritySettings: React.FC<AdminSecuritySettingsProps> = ({
                 <h3 className="font-display font-bold text-sm text-[#071A3E]">
                   {tx(lang, 'Services Manquants Demandés', 'Misala Ezangi Esɛngami', 'Missing Requested Services', 'Huduma Zisizopo Zilizoombwa')} ({dailyReport.missingServices.length})
                 </h3>
-                {dailyReport.missingServices.map((ms) => (
+                {dailyReport.missingServices.length === 0 ? (
+                  <p className="text-xs text-slate-500">Aucune donnée pour le moment.</p>
+                ) : dailyReport.missingServices.map((ms) => (
                   <div key={ms.id} className="rounded-xl border border-slate-200 p-3 text-xs space-y-2">
                     <div className="flex justify-between">
                       <strong>{ms.label}</strong>
@@ -822,7 +824,9 @@ export const AdminSecuritySettings: React.FC<AdminSecuritySettingsProps> = ({
                 <h3 className="font-display font-bold text-sm text-[#071A3E]">
                   {tx(lang, 'Demandes Clients En Attente', 'Basɛngi ya Clients Bazali Kozela', 'Pending Client Requests', 'Maombi Yanayosubiri')} ({data.waitingDemands?.length || 0})
                 </h3>
-                {(data.waitingDemands || []).map((dem) => (
+                {(data.waitingDemands || []).length === 0 ? (
+                  <p className="text-xs text-slate-500">Aucune donnée pour le moment.</p>
+                ) : (data.waitingDemands || []).map((dem) => (
                   <div key={dem.id} className="rounded-xl border border-slate-200 p-3 text-xs flex flex-wrap justify-between gap-2">
                     <div>
                       <p className="font-bold text-[#071A3E]">{dem.service || dem.query} ({dem.status})</p>

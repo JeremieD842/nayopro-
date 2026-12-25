@@ -104,7 +104,7 @@ export function registerBibliothequeRoutes(app: Express): void {
   });
 
   // 3. Admin : Voir les livres en attente de validation
-  app.get('/api/admin/bibliotheque/pending', (req: Request, res: Response) => {
+  app.get('/api/admin/bibliotheque/pending', requireAuth, requireRole('ADMIN'), (_req: Request, res: Response) => {
     try {
       const db = getDb();
       if (!db.bibliothequeLivres) db.bibliothequeLivres = [];
@@ -117,7 +117,7 @@ export function registerBibliothequeRoutes(app: Express): void {
   });
 
   // 4. Admin : Valider, rejeter ou demander des corrections
-  app.post('/api/admin/bibliotheque/validate', (req: Request, res: Response) => {
+  app.post('/api/admin/bibliotheque/validate', requireAuth, requireRole('ADMIN'), (req: Request, res: Response) => {
     try {
       const { bookId, action, adminComment } = req.body || {};
       if (!bookId || !['APPROVE', 'REJECT', 'REQUEST_CHANGES'].includes(action)) {

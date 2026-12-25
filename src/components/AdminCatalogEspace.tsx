@@ -329,6 +329,11 @@ export const AdminCatalogEspace: React.FC<AdminCatalogEspaceProps> = ({ core, op
                   </form>
                 )}
 
+                {(data.departments || []).length === 0 ? (
+                  <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
+                    Aucune donnée pour le moment.
+                  </div>
+                ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {data.departments.map((d) => (
                     <div key={d.id} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
@@ -385,6 +390,7 @@ export const AdminCatalogEspace: React.FC<AdminCatalogEspaceProps> = ({ core, op
                     </div>
                   ))}
                 </div>
+                )}
               </div>
             </div>
           )}
