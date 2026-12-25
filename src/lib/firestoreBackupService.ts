@@ -22,9 +22,13 @@ import {
   describeBackupTrigger,
   findSensitiveKeysDeep,
   type BackupCategoryCounts,
+  type BackupCodeVersionMeta,
+  type BackupFirestoreStats,
+  type BackupStorageInventoryStats,
   type PlatformBackupRecord,
 } from './backupModel.ts';
 import { stripSecretsDeep } from './safeBackupUtils.ts';
+import { BUNDLED_CODE_VERSION_MANIFEST } from '../../shared/codeVersionManifest.ts';
 
 const CLOUD_BACKUP_COLLECTION = 'sauvegardes_admin';
 const CLOUD_BACKUP_CHUNKS_COLLECTION = 'sauvegardes_admin_chunks';
@@ -35,8 +39,61 @@ function sanitizeCloudBackupId(raw: string): string {
   const cleaned = String(raw || '')
     .replace(/\.json$/i, '')
     .replace(/[^a-zA-Z0-9_-]/g, '_')
-    .slice(0, 110);
+    .slice(0, 96);
   return cleaned || `backup_${Date.now()}`;
+}
+
+function randomHexSuffix(len = 4): string {
+  const bytes = new Uint8Array(Math.ceil(len / 2));
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+    .slice(0, len);
+}
+
+/**
+ * Règle 20 #3 : Garantit qu'une nouvelle sauvegarde datée n'écrase JAMAIS
+ * un document existant dans Firestore sauvegardes_admin.
+ */
+async function resolveNonOverwritingCloudDocId(preferredId: string): Promise<string> {
+  const base = sanitizeCloudBackupId(preferredId);
+  let candidate = base;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      const existing = await getDocFromServer(doc(firestoreDb, CLOUD_BACKUP_COLLECTION, candidate));
+      if (!existing.exists()) {
+        return candidate;
+      }
+      candidate = `${base.slice(0, 88)}_${randomHexSuffix(6)}`;
+    } catch {
+      // Si la lecture préalable échoue pour une raison transitoire, garantir l'unicité par suffixe daté + aléatoire
+      return `${base.slice(0, 82)}_${Date.now().toString(36)}_${randomHexSuffix(4)}`;
+    }
+  }
+  return `${base.slice(0, 78)}_${Date.now().toString(36)}_${randomHexSuffix(6)}`;
+}
+
+export function getClientCodeVersionBackupMeta(): BackupCodeVersionMeta {
+  const versions = BUNDLED_CODE_VERSION_MANIFEST.versions || [];
+  const stable =
+    versions.find((v) => v.versionId === BUNDLED_CODE_VERSION_MANIFEST.currentStableVersionId) ||
+    versions.find((v) => v.status === 'stable') ||
+    versions[0];
+  const latest = versions[0];
+  return {
+    stableVersionId: stable?.versionId || BUNDLED_CODE_VERSION_MANIFEST.currentStableVersionId || 'inconnue',
+    stableFileCount: Number(stable?.fileCount || 0),
+    stableSha256: String(stable?.manifestSha256 || ''),
+    latestVersionId: latest?.versionId,
+    latestFileCount: Number(latest?.fileCount || 0),
+  };
 }
 
 export async function isCloudBackupSessionReady(): Promise<boolean> {
@@ -44,15 +101,25 @@ export async function isCloudBackupSessionReady(): Promise<boolean> {
   return isFirebaseAdminSignedIn();
 }
 
+export interface SaveBackupCloudExtraMeta {
+  scopesCovered?: string[];
+  firestoreStats?: BackupFirestoreStats;
+  storageStats?: BackupStorageInventoryStats;
+  codeVersionMeta?: BackupCodeVersionMeta;
+}
+
 export async function saveBackupToFirestoreAndVerify(
   backupMeta: PlatformBackupRecord,
-  rawSanitizedPayload: Record<string, unknown>
+  rawSanitizedPayload: Record<string, unknown>,
+  extraMeta?: SaveBackupCloudExtraMeta
 ): Promise<{
   ok: boolean;
   verified: boolean;
   cloudDocId?: string;
   cloudVerifiedAt?: string;
   reReadCounts?: BackupCategoryCounts;
+  sizeBytes?: number;
+  chunkCount?: number;
   reason?: string;
 }> {
   await waitForFirebaseAuthReady();
@@ -77,7 +144,10 @@ export async function saveBackupToFirestoreAndVerify(
 
   const expectedCounts = computeRule15BackupCounts(cleanPayload);
   const serialized = JSON.stringify(cleanPayload);
-  const cloudDocId = sanitizeCloudBackupId(backupMeta.filename || backupMeta.id);
+  const preferredDocId = sanitizeCloudBackupId(backupMeta.filename || backupMeta.id);
+  const cloudDocId = await resolveNonOverwritingCloudDocId(preferredDocId);
+  const effectiveCodeMeta = extraMeta?.codeVersionMeta || backupMeta.codeVersionMeta || getClientCodeVersionBackupMeta();
+  const effectiveScopes = extraMeta?.scopesCovered || backupMeta.scopesCovered || ['backend', 'parametres', 'code_manifeste'];
 
   try {
     let chunkCount = 0;
@@ -107,6 +177,7 @@ export async function saveBackupToFirestoreAndVerify(
       }
     }
 
+    const sizeBytes = new Blob([serialized]).size;
     const docPayload: Record<string, unknown> = {
       id: cloudDocId,
       filename: backupMeta.filename,
@@ -116,14 +187,22 @@ export async function saveBackupToFirestoreAndVerify(
       status: 'reussie',
       verified: true,
       secretsStripped: true,
-      sizeBytes: new Blob([serialized]).size,
+      sizeBytes,
       sha256: backupMeta.sha256 || '',
       chunkCount,
       counts: expectedCounts,
+      scopesCovered: effectiveScopes,
+      codeVersionMeta: effectiveCodeMeta,
       createdAt: backupMeta.createdAt,
       verifiedAt: new Date().toISOString(),
       ownerUid: uid,
     };
+    if (extraMeta?.firestoreStats || backupMeta.firestoreStats) {
+      docPayload.firestoreStats = extraMeta?.firestoreStats || backupMeta.firestoreStats;
+    }
+    if (extraMeta?.storageStats || backupMeta.storageStats) {
+      docPayload.storageStats = extraMeta?.storageStats || backupMeta.storageStats;
+    }
     if (inlineJson !== undefined) {
       docPayload.payloadJson = inlineJson;
     }
@@ -134,7 +213,7 @@ export async function saveBackupToFirestoreAndVerify(
       handleFirestoreError(err, OperationType.WRITE, `${CLOUD_BACKUP_COLLECTION}/${cloudDocId}`);
     }
 
-    // Règle d'or #5 : relecture obligatoire depuis le serveur Firestore pour PROUVER l'écriture permanente
+    // Règles 15 & 20 : relecture obligatoire depuis le serveur Firestore pour PROUVER l'écriture permanente
     let snap;
     try {
       snap = await getDocFromServer(doc(firestoreDb, CLOUD_BACKUP_COLLECTION, cloudDocId));
@@ -201,12 +280,93 @@ export async function saveBackupToFirestoreAndVerify(
       cloudDocId,
       cloudVerifiedAt,
       reReadCounts,
+      sizeBytes,
+      chunkCount,
     };
   } catch (err) {
     return {
       ok: false,
       verified: false,
       reason: err instanceof Error ? err.message : 'Erreur lors de la réplication Firestore.',
+    };
+  }
+}
+
+export async function verifyCloudBackupExistenceReal(cloudDocId: string): Promise<{
+  exists: boolean;
+  verified: boolean;
+  checkedAt: string;
+  note: string;
+  chunkCount?: number;
+}> {
+  const checkedAt = new Date().toISOString();
+  await waitForFirebaseAuthReady();
+  if (!isFirebaseAdminSignedIn()) {
+    return {
+      exists: false,
+      verified: false,
+      checkedAt,
+      note: 'Session Google Boss Firebase requise pour vérifier Firestore.',
+    };
+  }
+  try {
+    const snap = await getDocFromServer(doc(firestoreDb, CLOUD_BACKUP_COLLECTION, cloudDocId));
+    if (!snap.exists()) {
+      return {
+        exists: false,
+        verified: false,
+        checkedAt,
+        note: `ALERTE : document sauvegardes_admin/${cloudDocId} introuvable sur le serveur Firestore.`,
+      };
+    }
+    const data = snap.data() as Record<string, unknown>;
+    const chunkCount = Number(data.chunkCount || 0);
+    if (chunkCount === 0) {
+      if (typeof data.payloadJson !== 'string' || data.payloadJson.length < 2) {
+        return {
+          exists: true,
+          verified: false,
+          checkedAt,
+          chunkCount: 0,
+          note: 'ALERTE : document présent mais charge utile JSON vide.',
+        };
+      }
+      return {
+        exists: true,
+        verified: true,
+        checkedAt,
+        chunkCount: 0,
+        note: `Existence confirmée sur serveur Firestore (sauvegardes_admin/${cloudDocId} · 1 document complet).`,
+      };
+    }
+
+    for (let i = 0; i < chunkCount; i++) {
+      const chunkId = `${cloudDocId}_c${i}`;
+      const cSnap = await getDocFromServer(doc(firestoreDb, CLOUD_BACKUP_CHUNKS_COLLECTION, chunkId));
+      if (!cSnap.exists() || typeof cSnap.data()?.data !== 'string' || !cSnap.data()?.data.length) {
+        return {
+          exists: true,
+          verified: false,
+          checkedAt,
+          chunkCount,
+          note: `ALERTE : bloc Firestore #${i + 1}/${chunkCount} (${chunkId}) introuvable ou vide.`,
+        };
+      }
+    }
+
+    return {
+      exists: true,
+      verified: true,
+      checkedAt,
+      chunkCount,
+      note: `Existence confirmée sur serveur Firestore (sauvegardes_admin/${cloudDocId} + ${chunkCount} blocs relus).`,
+    };
+  } catch (err) {
+    return {
+      exists: false,
+      verified: false,
+      checkedAt,
+      note: err instanceof Error ? `Erreur vérification Firestore : ${err.message}` : 'Vérification Firestore impossible.',
     };
   }
 }
@@ -268,6 +428,25 @@ export async function listCloudBackupsFromFirestore(): Promise<{
           candidatures: Number(rawCounts.candidatures || 0),
           demandes: Number(rawCounts.demandes || 0),
         };
+        const scopesCovered = Array.isArray(data.scopesCovered)
+          ? data.scopesCovered.map((s) => String(s))
+          : undefined;
+        const firestoreStats =
+          data.firestoreStats && typeof data.firestoreStats === 'object'
+            ? (data.firestoreStats as BackupFirestoreStats)
+            : undefined;
+        const storageStats =
+          data.storageStats && typeof data.storageStats === 'object'
+            ? (data.storageStats as BackupStorageInventoryStats)
+            : undefined;
+        const codeVersionMeta =
+          data.codeVersionMeta && typeof data.codeVersionMeta === 'object'
+            ? (data.codeVersionMeta as BackupCodeVersionMeta)
+            : undefined;
+        const hasPayloadRef =
+          Number(data.chunkCount || 0) > 0 ||
+          (typeof data.payloadJson === 'string' && data.payloadJson.length > 2);
+
         return {
           id: d.id,
           filename: String(data.filename || `${d.id}.json`),
@@ -275,10 +454,17 @@ export async function listCloudBackupsFromFirestore(): Promise<{
           type: data.type === 'automatique' ? 'automatique' : trig.type,
           trigger: rawTrigger,
           triggerLabel: String(data.triggerLabel || trig.label),
-          status:
-            data.status === 'echouee' || data.status === 'incomplete' ? data.status : 'reussie',
-          failureReason: typeof data.failureReason === 'string' ? data.failureReason : undefined,
-          verified: Boolean(data.verified),
+          status: !hasPayloadRef
+            ? 'incomplete'
+            : data.status === 'echouee' || data.status === 'incomplete'
+              ? data.status
+              : 'reussie',
+          failureReason: !hasPayloadRef
+            ? 'ALERTE : métadonnées Firestore présentes mais charge utile absente.'
+            : typeof data.failureReason === 'string'
+              ? data.failureReason
+              : undefined,
+          verified: hasPayloadRef && Boolean(data.verified),
           verifiedAt: typeof data.verifiedAt === 'string' ? data.verifiedAt : undefined,
           sizeBytes: Number(data.sizeBytes || 0),
           sha256: String(data.sha256 || ''),
@@ -287,6 +473,15 @@ export async function listCloudBackupsFromFirestore(): Promise<{
           counts,
           cloudDocId: d.id,
           cloudVerifiedAt: typeof data.verifiedAt === 'string' ? data.verifiedAt : undefined,
+          scopesCovered,
+          firestoreStats,
+          storageStats,
+          codeVersionMeta,
+          liveExistenceStatus: hasPayloadRef ? 'verifie_reel' : 'introuvable_alerte',
+          liveExistenceCheckedAt: new Date().toISOString(),
+          liveExistenceNote: hasPayloadRef
+            ? `Document présent dans Firestore sauvegardes_admin/${d.id}.`
+            : 'Charge utile absente du document Firestore.',
         };
       })
       .sort((a, b) => (Date.parse(b.createdAt || '') || 0) - (Date.parse(a.createdAt || '') || 0));

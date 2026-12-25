@@ -28,6 +28,7 @@ import { buildOfficialQuoteHtml, downloadHtmlDocument } from '../lib/invoiceHtml
 import { BusyLabel } from '../lib/useActionLock.ts';
 import { compressImageFile } from '../lib/v5Assets.ts';
 import type { BillboardAd, MachineryItem, MachineryStatus, MaterialOrderStatus, UserAccount } from '../types.ts';
+import { AdminAutoBackupRule20Panel } from './AdminAutoBackupRule20Panel.tsx';
 import { AdminBackupsCenter } from './AdminBackupsCenter.tsx';
 import { AdminCodeVersionsPanel } from './AdminCodeVersionsPanel.tsx';
 import { AdminSecurityBansPanel } from './AdminSecurityBansPanel.tsx';
@@ -87,6 +88,7 @@ export const AdminStats: React.FC<AdminStatsProps> = ({
   } = core;
 
   const { formatTriple } = useCurrency();
+  const [backupsSyncNonce, setBackupsSyncNonce] = React.useState(0);
 
   const {
     setVisitorStats,
@@ -1884,10 +1886,21 @@ export const AdminStats: React.FC<AdminStatsProps> = ({
 
       {menu === 'backups' && (
         <div className="space-y-6">
+          <AdminAutoBackupRule20Panel
+            refreshNonce={backupsSyncNonce}
+            onBackupCreated={async () => {
+              setBackupsSyncNonce((n) => n + 1);
+              await boss.refreshBackupsList();
+            }}
+          />
           <AdminBackupsCenter
+            refreshNonce={backupsSyncNonce}
             onDataChanged={onDataChanged}
             onOverviewRefresh={loadOverview}
-            onBackupsChanged={boss.refreshBackupsList}
+            onBackupsChanged={async () => {
+              setBackupsSyncNonce((n) => n + 1);
+              await boss.refreshBackupsList();
+            }}
           />
           <AdminCodeVersionsPanel />
           <BossCompleteBackupPanel />

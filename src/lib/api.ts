@@ -2525,7 +2525,13 @@ export const api = {
       };
       backups: PlatformBackupRecord[];
     }>('/api/admin/backups/list'),
-  adminCreateVaultBackup: (reason?: 'MANUEL_ADMIN' | 'AVANT_SYNC_FIREBASE') =>
+  adminCreateVaultBackup: (
+    reason?:
+      | 'MANUEL_ADMIN'
+      | 'AVANT_SYNC_FIREBASE'
+      | 'MANUEL_R20_COMPLET'
+      | 'AUTO_CONNEXION_ADMIN_24H'
+  ) =>
     request<
       PlatformBackupRecord & {
         ok: boolean;
@@ -2535,6 +2541,19 @@ export const api = {
     >('/api/admin/backups/create', {
       method: 'POST',
       body: JSON.stringify(reason ? { reason } : {}),
+    }),
+  adminVerifyAllServerBackups: () =>
+    request<{
+      ok: boolean;
+      isServerlessRuntime: boolean;
+      backupDirName: string;
+      checkedAtIso: string;
+      totalChecked: number;
+      verifiedCount: number;
+      alertCount: number;
+      backups: PlatformBackupRecord[];
+    }>('/api/admin/backups/verify-all', {
+      method: 'POST',
     }),
   adminMarkBackupCloudSynced: (filename: string, cloudDocId: string, cloudVerifiedAt?: string) =>
     request<{ ok: boolean; backup: PlatformBackupRecord | null }>(

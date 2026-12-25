@@ -37,6 +37,7 @@ interface AdminBackupsCenterProps {
   onDataChanged: () => void;
   onOverviewRefresh: () => Promise<void> | void;
   onBackupsChanged?: () => Promise<void> | void;
+  refreshNonce?: number;
 }
 
 interface UnifiedBackupItem extends PlatformBackupRecord {
@@ -84,6 +85,7 @@ export const AdminBackupsCenter: React.FC<AdminBackupsCenterProps> = ({
   onDataChanged,
   onOverviewRefresh,
   onBackupsChanged,
+  refreshNonce = 0,
 }) => {
   const [serverBackups, setServerBackups] = useState<PlatformBackupRecord[]>([]);
   const [cloudBackups, setCloudBackups] = useState<PlatformBackupRecord[]>([]);
@@ -140,7 +142,7 @@ export const AdminBackupsCenter: React.FC<AdminBackupsCenterProps> = ({
 
   useEffect(() => {
     void loadAllBackups();
-  }, [loadAllBackups]);
+  }, [loadAllBackups, refreshNonce]);
 
   useEffect(() => {
     const unsubscribe = subscribeFirebaseAdminAuth((_user, isAdmin) => {
@@ -472,6 +474,14 @@ export const AdminBackupsCenter: React.FC<AdminBackupsCenterProps> = ({
   };
 
   const renderStatusBadge = (item: UnifiedBackupItem) => {
+    if (item.liveExistenceStatus === 'introuvable_alerte') {
+      return (
+        <span className="inline-flex items-center gap-1 text-xs font-bold text-red-800 bg-red-100 border border-red-300 px-2.5 py-1 rounded-lg">
+          <XCircle className="w-3.5 h-3.5" />
+          ALERTE : Introuvable / Non vérifiée
+        </span>
+      );
+    }
     if (item.status === 'reussie' && item.verified) {
       return (
         <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
@@ -827,6 +837,12 @@ export const AdminBackupsCenter: React.FC<AdminBackupsCenterProps> = ({
                         {item.filename}
                         {item.verifiedAt ? ` · Relue le ${formatDateTimeFR(item.verifiedAt)}` : ''}
                         {item.secretsStripped ? ' · 0 secret' : ''}
+                        {item.firestoreStats
+                          ? ` · Firestore: ${item.firestoreStats.collectionsScanned} coll. / ${item.firestoreStats.totalDocuments} docs`
+                          : ''}
+                        {item.storageStats
+                          ? ` · Storage (inventaire): ${item.storageStats.totalFiles} fichiers (${formatSizeKb(item.storageStats.totalBytes)})`
+                          : ''}
                       </div>
 
                       {item.failureReason && (

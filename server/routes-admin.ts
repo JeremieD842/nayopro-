@@ -35,6 +35,7 @@ import {
   getEnvResendApiKey,
   getResendApiKeySource,
   getUserSessionVersion,
+  IS_SERVERLESS_RUNTIME,
   isBossWhitelistedIp,
   isSafeAttachmentDataUrl,
   isSafeRemoteMediaUrl,
@@ -58,6 +59,7 @@ import {
   sendBossEmailDirect,
   signSessionToken,
   syncAuthLookupForUser,
+  verifyAllServerBackupsReal,
   unblockBossEverywhere,
   whitelistBossIp,
 } from './serverContext.ts';
@@ -189,7 +191,13 @@ export function registerAdminRoutes(app: Express): void {
   app.post('/api/admin/backups/create', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
     try {
       const requestedReason = sanitizeText(req.body?.reason, 40).toUpperCase();
-      const reason = requestedReason === 'AVANT_SYNC_FIREBASE' ? 'AVANT_SYNC_FIREBASE' : 'MANUEL_ADMIN';
+      const allowedReasons = new Set([
+        'MANUEL_ADMIN',
+        'AVANT_SYNC_FIREBASE',
+        'MANUEL_R20_COMPLET',
+        'AUTO_CONNEXION_ADMIN_24H',
+      ]);
+      const reason = allowedReasons.has(requestedReason) ? requestedReason : 'MANUEL_ADMIN';
       const created = createPlatformBackup(reason);
       const { sanitizedPayload, ...recordOnly } = created;
       if (!recordOnly.verified || recordOnly.status !== 'reussie') {
@@ -200,9 +208,17 @@ export function registerAdminRoutes(app: Express): void {
         });
         return;
       }
+      const logTitle =
+        reason === 'AVANT_SYNC_FIREBASE'
+          ? 'Sauvegarde préalable avant synchro Firebase'
+          : reason === 'MANUEL_R20_COMPLET'
+            ? 'Sauvegarde manuelle datée complète (Règle 20)'
+            : reason === 'AUTO_CONNEXION_ADMIN_24H'
+              ? 'Sauvegarde automatique connexion Admin (> 24 h · Règle 20)'
+              : 'Sauvegarde manuelle vérifiée';
       addAdminLog(
-        reason === 'AVANT_SYNC_FIREBASE' ? 'Sauvegarde préalable avant synchro Firebase' : 'Sauvegarde manuelle vérifiée',
-        `${recordOnly.filename} (${Math.round(recordOnly.sizeBytes / 1024)} Ko · ${recordOnly.counts.membres} membres · ${recordOnly.counts.paiements} paiements · ${recordOnly.counts.historiques} historiques)`,
+        logTitle,
+        `${recordOnly.filename} (${Math.round(recordOnly.sizeBytes / 1024)} Ko · ${recordOnly.counts.membres} membres · ${recordOnly.counts.publicites} pubs · ${recordOnly.counts.paiements} paiements · ${recordOnly.counts.historiques} historiques)`,
         'Boss NAYO PRO',
         getClientIp(req)
       );
@@ -216,6 +232,21 @@ export function registerAdminRoutes(app: Express): void {
     } catch (err) {
       console.error('backups/create error:', err);
       res.status(500).json({ ok: false, error: 'Impossible de créer la sauvegarde.' });
+    }
+  });
+
+  app.post('/api/admin/backups/verify-all', requireAuth, requireRole('ADMIN'), (_req, res) => {
+    try {
+      const result = verifyAllServerBackupsReal();
+      res.json({
+        ok: true,
+        isServerlessRuntime: IS_SERVERLESS_RUNTIME,
+        backupDirName: path.basename(BACKUPS_DIR),
+        ...result,
+      });
+    } catch (err) {
+      console.error('backups/verify-all error:', err);
+      res.status(500).json({ ok: false, error: 'Impossible de revérifier les sauvegardes serveur.' });
     }
   });
 

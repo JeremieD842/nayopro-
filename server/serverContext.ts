@@ -33,12 +33,14 @@ import {
 } from './store.ts';
 import { ADMIN_SECRET_PATH_SHA256 } from '../src/lib/security.ts';
 import { stripSecretsDeep } from '../src/lib/safeBackupUtils.ts';
+import { BUNDLED_CODE_VERSION_MANIFEST } from '../shared/codeVersionManifest.ts';
 import {
   computeRule15BackupCounts,
   countsMatchExactly,
   describeBackupTrigger,
   findSensitiveKeysDeep,
   type BackupCategoryCounts,
+  type BackupCodeVersionMeta,
   type PlatformBackupRecord,
 } from '../src/lib/backupModel.ts';
 import type {
@@ -2040,6 +2042,42 @@ export function markBackupCloudSynced(filename: string, cloudDocId: string, clou
   }
 }
 
+function buildSafeParametresSnapshot(cleanState: Record<string, unknown>): Record<string, unknown> {
+  const keys = [
+    'settings',
+    'categoryPricing',
+    'subscriptionConfig',
+    'paymentNumbers',
+    'cielOuvertSchedule',
+    'countryRestrictions',
+    'siteContent',
+    'broadcastSettings',
+  ];
+  const out: Record<string, unknown> = {};
+  for (const k of keys) {
+    if (cleanState[k] !== undefined) {
+      out[k] = cleanState[k];
+    }
+  }
+  return out;
+}
+
+function getBundledCodeVersionMeta(): BackupCodeVersionMeta {
+  const versions = BUNDLED_CODE_VERSION_MANIFEST.versions || [];
+  const stable =
+    versions.find((v) => v.versionId === BUNDLED_CODE_VERSION_MANIFEST.currentStableVersionId) ||
+    versions.find((v) => v.status === 'stable') ||
+    versions[0];
+  const latest = versions[0];
+  return {
+    stableVersionId: stable?.versionId || BUNDLED_CODE_VERSION_MANIFEST.currentStableVersionId || 'inconnue',
+    stableFileCount: Number(stable?.fileCount || 0),
+    stableSha256: String(stable?.manifestSha256 || ''),
+    latestVersionId: latest?.versionId,
+    latestFileCount: Number(latest?.fileCount || 0),
+  };
+}
+
 export function createPlatformBackup(reason = 'MANUEL_ADMIN'): PlatformBackupRecord & {
   sanitizedPayload?: Record<string, unknown>;
 } {
@@ -2055,24 +2093,27 @@ export function createPlatformBackup(reason = 'MANUEL_ADMIN'): PlatformBackupRec
   const tmpPath = `${targetPath}.tmp`;
   const triggerMeta = describeBackupTrigger(safeReason);
   const expectedCounts: BackupCategoryCounts = computeRule15BackupCounts(state as unknown as Record<string, unknown>);
+  const codeVersionMeta = getBundledCodeVersionMeta();
+  const scopesCovered = ['backend', 'parametres', 'code_manifeste'];
 
   try {
     if (!targetPath.startsWith(BACKUPS_DIR + path.sep)) {
       throw new Error('Chemin de sauvegarde hors du coffre autorisé.');
     }
 
-    // Sécurité Règle 15 #7 : zéro mot de passe, hash, code secret ni clé API dans la sauvegarde
+    // Sécurité Règles 15 & 20 : zéro mot de passe, hash, code secret ni clé API dans la sauvegarde
     const cleanState = stripSecretsDeep(state as unknown as Record<string, unknown>);
     const sensitiveBeforeWrite = findSensitiveKeysDeep(cleanState);
     if (sensitiveBeforeWrite.length > 0) {
       throw new Error(`Clés sensibles détectées avant écriture (${sensitiveBeforeWrite[0]}).`);
     }
 
+    const parametresSnapshot = buildSafeParametresSnapshot(cleanState);
     const payloadToWrite: Record<string, unknown> = {
       ...cleanState,
       _backupMeta: {
-        version: 2,
-        rule: 'REGLE_15',
+        version: 3,
+        rule: 'REGLE_15_ET_20',
         createdAt: nowIso,
         type: triggerMeta.type,
         trigger: safeReason,
@@ -2080,6 +2121,9 @@ export function createPlatformBackup(reason = 'MANUEL_ADMIN'): PlatformBackupRec
         timezone: 'Africa/Kinshasa',
         secretsStripped: true,
         counts: expectedCounts,
+        scopesCovered,
+        parametresKeys: Object.keys(parametresSnapshot),
+        codeVersionMeta,
       },
     };
 
@@ -2116,6 +2160,11 @@ export function createPlatformBackup(reason = 'MANUEL_ADMIN'): PlatformBackupRec
         secretsStripped: true,
         storageLayer: 'serveur_local',
         counts: expectedCounts,
+        scopesCovered,
+        codeVersionMeta,
+        liveExistenceStatus: 'introuvable_alerte',
+        liveExistenceCheckedAt: new Date().toISOString(),
+        liveExistenceNote: 'Empreinte SHA-256 divergente à la relecture.',
       };
       appendBackupRegistry(incompleteRec);
       return incompleteRec;
@@ -2146,6 +2195,11 @@ export function createPlatformBackup(reason = 'MANUEL_ADMIN'): PlatformBackupRec
         secretsStripped: sensitiveAfterRead.length === 0,
         storageLayer: 'serveur_local',
         counts: reReadCounts,
+        scopesCovered,
+        codeVersionMeta,
+        liveExistenceStatus: 'introuvable_alerte',
+        liveExistenceCheckedAt: new Date().toISOString(),
+        liveExistenceNote: reasonMsg,
       };
       appendBackupRegistry(incompleteRec);
       return incompleteRec;
@@ -2167,6 +2221,11 @@ export function createPlatformBackup(reason = 'MANUEL_ADMIN'): PlatformBackupRec
       secretsStripped: true,
       storageLayer: 'serveur_local',
       counts: reReadCounts,
+      scopesCovered,
+      codeVersionMeta,
+      liveExistenceStatus: 'verifie_reel',
+      liveExistenceCheckedAt: verifiedAt,
+      liveExistenceNote: 'Fichier relu et empreinte SHA-256 vérifiée sur le coffre serveur.',
     };
     appendBackupRegistry(verifiedRecord);
 
@@ -2343,7 +2402,16 @@ export function listPlatformBackups(): PlatformBackupRecord[] {
       const trig = describeBackupTrigger(rawTrigger);
       const counts = computeRule15BackupCounts(parsed);
       const hasUsers = Array.isArray(parsed.users);
-      const sha256 = reg?.sha256 || crypto.createHash('sha256').update(raw, 'utf8').digest('hex');
+      const sha256 = crypto.createHash('sha256').update(raw, 'utf8').digest('hex');
+      const shaMismatch = Boolean(reg?.sha256 && reg.sha256 !== sha256);
+      const checkedAt = new Date().toISOString();
+      const metaScopes = Array.isArray(meta.scopesCovered)
+        ? meta.scopesCovered.map((s) => String(s))
+        : reg?.scopesCovered;
+      const metaCode =
+        meta.codeVersionMeta && typeof meta.codeVersionMeta === 'object'
+          ? (meta.codeVersionMeta as BackupCodeVersionMeta)
+          : reg?.codeVersionMeta;
 
       combined.set(f, {
         id: f,
@@ -2352,9 +2420,13 @@ export function listPlatformBackups(): PlatformBackupRecord[] {
         type: reg?.type || trig.type,
         trigger: reg?.trigger || rawTrigger,
         triggerLabel: reg?.triggerLabel || trig.label,
-        status: !hasUsers ? 'incomplete' : reg?.status || 'reussie',
-        failureReason: !hasUsers ? 'Fichier incomplet (collection membres manquante).' : reg?.failureReason,
-        verified: hasUsers && (reg ? reg.verified : true),
+        status: !hasUsers || shaMismatch ? 'incomplete' : reg?.status || 'reussie',
+        failureReason: !hasUsers
+          ? 'Fichier incomplet (collection membres manquante).'
+          : shaMismatch
+            ? 'ALERTE : empreinte SHA-256 différente de celle enregistrée lors de la création.'
+            : reg?.failureReason,
+        verified: hasUsers && !shaMismatch && (reg ? reg.verified : true),
         verifiedAt: reg?.verifiedAt || stat.mtime.toISOString(),
         sizeBytes: stat.size,
         sha256,
@@ -2363,6 +2435,15 @@ export function listPlatformBackups(): PlatformBackupRecord[] {
         counts,
         cloudDocId: reg?.cloudDocId,
         cloudVerifiedAt: reg?.cloudVerifiedAt,
+        scopesCovered: metaScopes,
+        codeVersionMeta: metaCode,
+        liveExistenceStatus: !hasUsers || shaMismatch ? 'introuvable_alerte' : 'verifie_reel',
+        liveExistenceCheckedAt: checkedAt,
+        liveExistenceNote: !hasUsers
+          ? 'Collection membres absente lors de la relecture.'
+          : shaMismatch
+            ? 'Divergence SHA-256 détectée.'
+            : 'Fichier présent et relu sur le disque serveur.',
       });
     } catch (err) {
       const trig = describeBackupTrigger(reg?.trigger || 'AUTO');
@@ -2381,20 +2462,67 @@ export function listPlatformBackups(): PlatformBackupRecord[] {
         secretsStripped: true,
         storageLayer: 'serveur_local',
         counts: reg?.counts || computeRule15BackupCounts({}),
+        liveExistenceStatus: 'introuvable_alerte',
+        liveExistenceCheckedAt: new Date().toISOString(),
+        liveExistenceNote: 'Fichier JSON corrompu ou illisible sur disque.',
       });
     }
   }
 
-  // Conserver aussi les tentatives échouées/incomplètes enregistrées dans le registre (transparence totale)
+  // Règle 20 #5 : une sauvegarde annoncée dans le registre mais introuvable sur disque DOIT apparaître en alerte, jamais en succès ni masquée silencieusement
+  const missingCheckIso = new Date().toISOString();
   for (const reg of registry) {
-    if (!combined.has(reg.filename) && (reg.status === 'echouee' || reg.status === 'incomplete')) {
-      combined.set(reg.filename, reg);
+    if (!combined.has(reg.filename)) {
+      if (reg.cloudDocId && (reg.storageLayer === 'serveur_et_cloud' || reg.storageLayer === 'firestore_cloud')) {
+        combined.set(reg.filename, {
+          ...reg,
+          storageLayer: 'firestore_cloud',
+          liveExistenceStatus: 'non_verifie',
+          liveExistenceCheckedAt: missingCheckIso,
+          liveExistenceNote: 'Fichier disque local absent ; vérification Firestore requise.',
+        });
+      } else {
+        combined.set(reg.filename, {
+          ...reg,
+          status: 'echouee',
+          verified: false,
+          liveExistenceStatus: 'introuvable_alerte',
+          liveExistenceCheckedAt: missingCheckIso,
+          failureReason:
+            reg.failureReason ||
+            'ALERTE : sauvegarde annoncée dans le registre mais fichier introuvable sur le disque serveur.',
+          liveExistenceNote: 'Fichier absent du disque serveur (alerte intégrité Règle 20).',
+        });
+      }
     }
   }
 
   return Array.from(combined.values())
     .sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || '') || b.filename.localeCompare(a.filename))
     .slice(0, BACKUP_RETENTION_MAX);
+}
+
+export function verifyAllServerBackupsReal(): {
+  checkedAtIso: string;
+  totalChecked: number;
+  verifiedCount: number;
+  alertCount: number;
+  backups: PlatformBackupRecord[];
+} {
+  const backups = listPlatformBackups();
+  const verifiedCount = backups.filter(
+    (b) => b.status === 'reussie' && b.verified && b.liveExistenceStatus === 'verifie_reel'
+  ).length;
+  const alertCount = backups.filter(
+    (b) => b.liveExistenceStatus === 'introuvable_alerte' || b.status !== 'reussie' || !b.verified
+  ).length;
+  return {
+    checkedAtIso: new Date().toISOString(),
+    totalChecked: backups.length,
+    verifiedCount,
+    alertCount,
+    backups,
+  };
 }
 
 // Branchement automatique du déclencheur sur toute modification d'historique (journal Admin & traçabilité)
