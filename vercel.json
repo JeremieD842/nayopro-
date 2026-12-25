@@ -18,7 +18,7 @@
       "destination": "/api/[...path]"
     },
     {
-      "source": "/((?!api/|media/).*)",
+      "source": "/((?!api/|media/|assets/).*)",
       "destination": "/index.html"
     }
   ],

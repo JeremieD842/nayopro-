@@ -265,6 +265,8 @@ export async function createApp(
                 res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
                 res.setHeader('Pragma', 'no-cache');
                 res.setHeader('Expires', '0');
+              } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+                res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
               }
             },
           })
@@ -272,6 +274,14 @@ export async function createApp(
         app.get('*', (req, res) => {
           if (req.path.startsWith('/api/')) {
             res.status(404).json({ error: 'API non trouvée' });
+            return;
+          }
+          if (
+            req.path.startsWith('/assets/') ||
+            /\.(?:css|js|mjs|map|woff2?|ttf|png|jpe?g|svg|webp|ico|webmanifest)$/i.test(req.path)
+          ) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+            res.status(404).type('text/plain').send('Ressource statique introuvable');
             return;
           }
           res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
