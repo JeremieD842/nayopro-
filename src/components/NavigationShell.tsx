@@ -31,7 +31,14 @@ import {
   Zap,
 } from 'lucide-react';
 import { BRAND_INFO } from '../data/kinshasaData.ts';
-import { getCielOuvertSessionState, resolveEffectiveSlogan } from '../lib/adminLiveBridge.ts';
+import {
+  getCielOuvertSessionState,
+  getFestiveAnnouncement,
+  resolveEffectiveSlogan,
+  subscribeFestiveAnnouncementOnline,
+  type FestiveAnnouncementConfig,
+} from '../lib/adminLiveBridge.ts';
+import { FestiveBanner } from './FestiveBanner.tsx';
 import { api, buildWhatsAppLink } from '../lib/api.ts';
 import { CurrencySelector } from '../lib/currency.tsx';
 import { useLanguage, tx } from '../lib/i18n.tsx';
@@ -154,6 +161,28 @@ export const TopBar: React.FC<TopBarProps> = ({
     };
   }, [lang]);
 
+  const [festiveBanner, setFestiveBanner] = useState<FestiveAnnouncementConfig>(() =>
+    getFestiveAnnouncement()
+  );
+
+  useEffect(() => {
+    const syncFestive = () => {
+      setFestiveBanner(getFestiveAnnouncement());
+    };
+    window.addEventListener('nayopro_festive_announcement_updated', syncFestive);
+    window.addEventListener('storage', syncFestive);
+    const unsubFirestore = subscribeFestiveAnnouncementOnline((remoteCfg) => {
+      setFestiveBanner(remoteCfg);
+    });
+    return () => {
+      window.removeEventListener('nayopro_festive_announcement_updated', syncFestive);
+      window.removeEventListener('storage', syncFestive);
+      unsubFirestore();
+    };
+  }, []);
+
+  const showFestiveBanner = festiveBanner.enabled && festiveBanner.text.trim().length > 0;
+
   const supportPhoneRaw = (siteSettings?.supportWhatsapp || BRAND_INFO.phoneRaw).replace(/[^\d+]/g, '');
 
   const handleInstallClick = async () => {
@@ -171,9 +200,13 @@ export const TopBar: React.FC<TopBarProps> = ({
   return (
     <>
       <header className="sticky top-0 z-30 bg-white border-b border-slate-200 shadow-sm text-slate-900">
-        <div className="max-w-7xl mx-auto px-4 lg:px-8 py-3 flex items-center justify-between gap-4">
-          {/* GAUCHE : Menu Hamburger ☰ + Logo */}
-          <div className="flex items-center gap-3">
+        <div
+          className={`max-w-7xl mx-auto px-4 lg:px-8 py-3 flex items-center justify-between gap-3 ${
+            showFestiveBanner ? 'flex-wrap lg:flex-nowrap' : 'gap-4'
+          }`}
+        >
+          {/* GAUCHE : Menu Hamburger ☰ + Logo + Slogan défilant */}
+          <div className="flex items-center gap-3 order-1 shrink-0">
             {!locked && (
               <button
                 type="button"
@@ -219,8 +252,18 @@ export const TopBar: React.FC<TopBarProps> = ({
             </button>
           </div>
 
+          {/* MILIEU : Espace Fêtes / Annonces (entre le slogan défilant et le sélecteur de langue) */}
+          {showFestiveBanner && (
+            <div className="order-3 lg:order-2 w-full lg:w-auto lg:flex-1 flex justify-center min-w-0">
+              <FestiveBanner
+                config={festiveBanner}
+                className="w-full lg:w-auto lg:max-w-[440px]"
+              />
+            </div>
+          )}
+
           {/* DROITE : Sélecteur Langue (Drapeau FR | EN | LN | SW | PT | ES) + Bouton S'inscrire / Profil */}
-          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 order-2 lg:order-3">
             <div
               role="group"
               aria-label={t.drawerLanguage}

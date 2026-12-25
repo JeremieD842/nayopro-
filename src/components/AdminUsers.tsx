@@ -27,7 +27,17 @@ import {
   getCategoryPriceForProfile,
 } from '../lib/currencyMath.ts';
 import { tx } from '../lib/i18n.tsx';
-import { DEFAULT_OFFICIAL_SLOGAN, getCustomSlogan, saveCustomSlogan } from '../lib/adminLiveBridge.ts';
+import {
+  DEFAULT_OFFICIAL_SLOGAN,
+  FESTIVE_ANNOUNCEMENT_MAX_LENGTH,
+  getCustomSlogan,
+  getFestiveAnnouncement,
+  saveCustomSlogan,
+  saveFestiveAnnouncement,
+  subscribeFestiveAnnouncementOnline,
+  type FestiveColorTheme,
+  type FestiveEventType,
+} from '../lib/adminLiveBridge.ts';
 import { BusyLabel } from '../lib/useActionLock.ts';
 import type {
   AccountCategory,
@@ -39,6 +49,11 @@ import type {
 } from '../types.ts';
 import { PaymentLogo } from './PaymentLogo.tsx';
 import { ExpertAvatar } from './BrandVisuals.tsx';
+import {
+  FESTIVE_COLOR_OPTIONS,
+  FESTIVE_TYPE_OPTIONS,
+  FestiveBanner,
+} from './FestiveBanner.tsx';
 import {
   ADMIN_I18N,
   type AdminCoreContext,
@@ -230,6 +245,58 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ core, members, boss, ops
         : "Slogan enregistré avec succès"
     );
     setTimeout(() => setSloganSavedNotice(null), 4000);
+  };
+
+  const initialFestive = React.useMemo(() => getFestiveAnnouncement(), []);
+  const [festiveEnabled, setFestiveEnabled] = React.useState<boolean>(initialFestive.enabled);
+  const [festiveText, setFestiveText] = React.useState<string>(initialFestive.text);
+  const [festiveType, setFestiveType] = React.useState<FestiveEventType>(initialFestive.type);
+  const [festiveColor, setFestiveColor] = React.useState<FestiveColorTheme>(initialFestive.color);
+  const [festiveSavedNotice, setFestiveSavedNotice] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    const syncFestiveFromStorage = () => {
+      const cfg = getFestiveAnnouncement();
+      setFestiveEnabled(cfg.enabled);
+      setFestiveText(cfg.text);
+      setFestiveType(cfg.type);
+      setFestiveColor(cfg.color);
+    };
+    window.addEventListener('nayopro_festive_announcement_updated', syncFestiveFromStorage);
+    window.addEventListener('storage', syncFestiveFromStorage);
+    const unsubFirestore = subscribeFestiveAnnouncementOnline((cfg) => {
+      setFestiveEnabled(cfg.enabled);
+      setFestiveText(cfg.text);
+      setFestiveType(cfg.type);
+      setFestiveColor(cfg.color);
+    });
+    return () => {
+      window.removeEventListener('nayopro_festive_announcement_updated', syncFestiveFromStorage);
+      window.removeEventListener('storage', syncFestiveFromStorage);
+      unsubFirestore();
+    };
+  }, []);
+
+  const handleSaveFestiveAnnouncement = () => {
+    const saved = saveFestiveAnnouncement({
+      enabled: festiveEnabled,
+      text: festiveText.trim().slice(0, FESTIVE_ANNOUNCEMENT_MAX_LENGTH),
+      type: festiveType,
+      color: festiveColor,
+    });
+    setFestiveEnabled(saved.enabled);
+    setFestiveText(saved.text);
+    setFestiveType(saved.type);
+    setFestiveColor(saved.color);
+    const typeLabel = FESTIVE_TYPE_OPTIONS.find((o) => o.value === saved.type)?.label || 'Annonce simple';
+    const msg = saved.enabled
+      ? saved.text
+        ? `Annonce enregistrée et activée (${typeLabel}) : "${saved.text}"`
+        : 'Annonce enregistrée (ajoutez un texte pour la rendre visible sur l’accueil public).'
+      : 'Annonce enregistrée et désactivée : l’espace est masqué sur l’accueil public.';
+    setFestiveSavedNotice(msg);
+    notifySuccess(saved.enabled ? 'Annonce Fêtes activée et enregistrée' : 'Annonce Fêtes désactivée et enregistrée');
+    setTimeout(() => setFestiveSavedNotice(null), 5000);
   };
 
   if (!data) return null;
@@ -950,6 +1017,170 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ core, members, boss, ops
             {sloganSavedNotice && (
               <p className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5">
                 ✓ {sloganSavedNotice}
+              </p>
+            )}
+          </div>
+
+          {/* ================================================================ */}
+          {/* BLOC ESPACE FÊTES ET ANNONCES JUSTE SOUS LE SLOGAN DÉFILANT      */}
+          {/* ================================================================ */}
+          <div className="bg-white rounded-2xl border-2 border-[#071A3E] p-5 sm:p-6 space-y-5 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <p className="text-xs font-extrabold text-[#1490A8] uppercase tracking-wider">
+                  {tx(lang, 'Accueil Public · Bandeau Événementiel', 'Accueil · Bansango ya Fête', 'Public Homepage · Event Banner')}
+                </p>
+                <h3 className="font-display font-extrabold text-xl text-[#071A3E]">
+                  Espace Fêtes et annonces
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Affiché entre le slogan défilant et le sélecteur de langue quand il est activé. Disparaît complètement quand il est désactivé.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={festiveEnabled}
+                onClick={() => setFestiveEnabled((prev) => !prev)}
+                className={`inline-flex items-center gap-2.5 px-4 py-2 rounded-xl border-2 text-xs sm:text-sm font-black transition-colors whitespace-nowrap shrink-0 ${
+                  festiveEnabled
+                    ? 'bg-emerald-50 border-emerald-600 text-emerald-900'
+                    : 'bg-slate-100 border-slate-300 text-slate-700'
+                }`}
+              >
+                <span
+                  className={`relative inline-flex h-5 w-10 items-center rounded-full transition-colors ${
+                    festiveEnabled ? 'bg-emerald-600' : 'bg-slate-400'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                      festiveEnabled ? 'translate-x-5' : 'translate-x-1'
+                    }`}
+                  />
+                </span>
+                <span>{festiveEnabled ? 'Activé' : 'Désactivé'}</span>
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label
+                  htmlFor="admin-festive-text"
+                  className="block text-xs font-extrabold text-slate-700 mb-1.5"
+                >
+                  Texte de l&apos;annonce
+                </label>
+                <input
+                  id="admin-festive-text"
+                  type="text"
+                  maxLength={FESTIVE_ANNOUNCEMENT_MAX_LENGTH}
+                  value={festiveText}
+                  onChange={(e) => setFestiveText(e.target.value)}
+                  placeholder="Ex. : Joyeux Noël et Bonne Année à tous sur NAYOpro !"
+                  className="w-full rounded-xl border-2 border-slate-300 px-4 py-2.5 text-sm sm:text-base font-bold text-slate-900 focus:outline-none focus:border-[#00C2A8] bg-slate-50 focus:bg-white"
+                />
+                <p className="text-[11px] text-slate-500 mt-1 text-right">
+                  {festiveText.length}/{FESTIVE_ANNOUNCEMENT_MAX_LENGTH} caractères
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <span className="block text-xs font-extrabold text-slate-700 mb-1.5">
+                    Type de fête
+                  </span>
+                  <div className="grid grid-cols-2 gap-2">
+                    {FESTIVE_TYPE_OPTIONS.map((opt) => {
+                      const selected = festiveType === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => setFestiveType(opt.value)}
+                          aria-pressed={selected}
+                          className={`px-3 py-2 rounded-xl border-2 text-xs font-extrabold flex items-center gap-2 transition-colors ${
+                            selected
+                              ? 'border-[#071A3E] bg-[#071A3E] text-[#FFC107]'
+                              : 'border-slate-200 bg-slate-50 text-slate-800 hover:border-[#00C2A8]'
+                          }`}
+                        >
+                          <span aria-hidden="true">{opt.leftIcon}</span>
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <span className="block text-xs font-extrabold text-slate-700 mb-1.5">
+                    Couleur
+                  </span>
+                  <div className="grid grid-cols-2 gap-2">
+                    {FESTIVE_COLOR_OPTIONS.map((opt) => {
+                      const selected = festiveColor === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => setFestiveColor(opt.value)}
+                          aria-pressed={selected}
+                          className={`px-3 py-2 rounded-xl border-2 text-xs font-extrabold flex items-center gap-2 transition-colors ${
+                            selected
+                              ? 'border-[#071A3E] bg-[#071A3E]/5 text-[#071A3E] ring-2 ring-[#00C2A8]'
+                              : 'border-slate-200 bg-slate-50 text-slate-800 hover:border-[#00C2A8]'
+                          }`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`w-4 h-4 rounded-full border border-black/15 shrink-0 ${opt.swatchClass}`}
+                          />
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2">
+                <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                  {festiveEnabled && festiveText.trim()
+                    ? 'Aperçu en direct (visible sur l’accueil public)'
+                    : festiveEnabled
+                      ? 'Aperçu (ajoutez un texte pour afficher sur l’accueil)'
+                      : 'Aperçu (masqué sur l’accueil public tant que désactivé)'}
+                </p>
+                <div className="flex justify-center">
+                  <FestiveBanner
+                    config={{
+                      enabled: festiveEnabled,
+                      text: festiveText,
+                      type: festiveType,
+                      color: festiveColor,
+                      updatedAt: '',
+                    }}
+                    forceShow
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={handleSaveFestiveAnnouncement}
+                  className="px-6 py-2.5 rounded-xl bg-[#00C2A8] hover:bg-[#00a892] text-[#071A3E] font-black text-sm sm:text-base transition-colors whitespace-nowrap shadow-xs"
+                >
+                  Enregistrer l&apos;annonce
+                </button>
+              </div>
+            </div>
+
+            {festiveSavedNotice && (
+              <p className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5">
+                ✓ {festiveSavedNotice}
               </p>
             )}
           </div>

@@ -82,6 +82,57 @@
   animation-play-state: paused;
 }
 
+@keyframes nayo-festive-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2.5px);
+  }
+}
+
+@keyframes nayo-festive-sway {
+  0%, 100% {
+    transform: rotate(-6deg);
+  }
+  50% {
+    transform: rotate(6deg);
+  }
+}
+
+@keyframes nayo-festive-glow {
+  0%, 100% {
+    filter: brightness(1);
+  }
+  50% {
+    filter: brightness(1.08);
+  }
+}
+
+.animate-festive-float {
+  display: inline-block;
+  animation: nayo-festive-float 2.8s ease-in-out infinite;
+}
+
+.animate-festive-sway {
+  display: inline-block;
+  transform-origin: center bottom;
+  animation: nayo-festive-sway 3.2s ease-in-out infinite;
+}
+
+.animate-festive-glow {
+  animation: nayo-festive-glow 3.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-festive-float,
+  .animate-festive-sway,
+  .animate-festive-glow {
+    animation: none;
+  }
+}
+
+
 
 @keyframes nayo-shake {
   0%, 100% {

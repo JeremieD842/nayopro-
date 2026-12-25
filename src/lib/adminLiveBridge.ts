@@ -1299,4 +1299,126 @@ export function resolveEffectiveSlogan(lang: string = 'fr'): string {
   return current;
 }
 
+// -------------------------------------------------------------
+// 13. ESPACE FÊTES ET ANNONCES (ADMIN PRIX + TAUX & ACCUEIL)
+// -------------------------------------------------------------
+export type FestiveEventType = 'NOEL' | 'NOUVEL_AN' | 'ANNIVERSAIRE' | 'ANNONCE_SIMPLE';
+export type FestiveColorTheme = 'BLEU_NAYOPRO' | 'ROUGE_NOEL' | 'OR_NOUVEL_AN' | 'VERT';
+
+export interface FestiveAnnouncementConfig {
+  enabled: boolean;
+  text: string;
+  type: FestiveEventType;
+  color: FestiveColorTheme;
+  updatedAt: string;
+}
+
+export const FESTIVE_ANNOUNCEMENT_MAX_LENGTH = 200;
+
+export const DEFAULT_FESTIVE_ANNOUNCEMENT: FestiveAnnouncementConfig = {
+  enabled: false,
+  text: '',
+  type: 'ANNONCE_SIMPLE',
+  color: 'BLEU_NAYOPRO',
+  updatedAt: '',
+};
+
+const LS_FESTIVE_ANNOUNCEMENT_KEY = 'nayopro_festive_announcement';
+const FESTIVE_EVENT_TYPES: FestiveEventType[] = ['NOEL', 'NOUVEL_AN', 'ANNIVERSAIRE', 'ANNONCE_SIMPLE'];
+const FESTIVE_COLOR_THEMES: FestiveColorTheme[] = ['BLEU_NAYOPRO', 'ROUGE_NOEL', 'OR_NOUVEL_AN', 'VERT'];
+
+function normalizeFestiveAnnouncement(raw: unknown): FestiveAnnouncementConfig {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_FESTIVE_ANNOUNCEMENT };
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawType = String(obj.type || 'ANNONCE_SIMPLE') as FestiveEventType;
+  const rawColor = String(obj.color || 'BLEU_NAYOPRO') as FestiveColorTheme;
+  return {
+    enabled: Boolean(obj.enabled),
+    text: String(obj.text || '').trim().slice(0, FESTIVE_ANNOUNCEMENT_MAX_LENGTH),
+    type: FESTIVE_EVENT_TYPES.includes(rawType) ? rawType : 'ANNONCE_SIMPLE',
+    color: FESTIVE_COLOR_THEMES.includes(rawColor) ? rawColor : 'BLEU_NAYOPRO',
+    updatedAt: String(obj.updatedAt || ''),
+  };
+}
+
+export function getFestiveAnnouncement(): FestiveAnnouncementConfig {
+  try {
+    const raw = localStorage.getItem(LS_FESTIVE_ANNOUNCEMENT_KEY);
+    if (raw) {
+      return normalizeFestiveAnnouncement(JSON.parse(raw));
+    }
+  } catch {
+    // fallback
+  }
+  return { ...DEFAULT_FESTIVE_ANNOUNCEMENT };
+}
+
+export function saveFestiveAnnouncement(
+  config: Partial<FestiveAnnouncementConfig>
+): FestiveAnnouncementConfig {
+  const current = getFestiveAnnouncement();
+  const next = normalizeFestiveAnnouncement({
+    ...current,
+    ...config,
+    updatedAt: new Date().toISOString(),
+  });
+  try {
+    localStorage.setItem(LS_FESTIVE_ANNOUNCEMENT_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('nayopro_festive_announcement_updated', { detail: next }));
+  }
+  // Synchronisation Firestore (parametres/fetes_annonces) pour les visiteurs publics
+  try {
+    const refDoc = doc(firestoreDb, 'parametres', 'fetes_annonces');
+    void setDoc(refDoc, {
+      id: 'fetes_annonces',
+      enabled: next.enabled,
+      text: next.text,
+      type: next.type,
+      color: next.color,
+      updatedAt: next.updatedAt,
+    }).catch((err) => {
+      console.warn('Firestore fetes_annonces save notice:', err);
+    });
+  } catch {
+    // offline safe
+  }
+  return next;
+}
+
+export function subscribeFestiveAnnouncementOnline(
+  onUpdate: (config: FestiveAnnouncementConfig) => void
+): () => void {
+  try {
+    const refDoc = doc(firestoreDb, 'parametres', 'fetes_annonces');
+    return onSnapshot(
+      refDoc,
+      (snap) => {
+        if (!snap.exists()) return;
+        const remote = normalizeFestiveAnnouncement(snap.data());
+        const local = getFestiveAnnouncement();
+        if (!local.updatedAt || (remote.updatedAt && remote.updatedAt >= local.updatedAt)) {
+          try {
+            localStorage.setItem(LS_FESTIVE_ANNOUNCEMENT_KEY, JSON.stringify(remote));
+          } catch {
+            // ignore
+          }
+          onUpdate(remote);
+        }
+      },
+      (err) => {
+        console.warn('Firestore fetes_annonces listener notice:', err);
+      }
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+
 
