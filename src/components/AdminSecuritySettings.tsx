@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ClipboardList,
   Download,
@@ -54,6 +54,7 @@ export const AdminSecuritySettings: React.FC<AdminSecuritySettingsProps> = ({
   boss,
 }) => {
   const { tr: siteTr } = useLanguage();
+  const [confirmingCleanup, setConfirmingCleanup] = useState(false);
   const {
     lang,
     data,
@@ -519,23 +520,69 @@ export const AdminSecuritySettings: React.FC<AdminSecuritySettingsProps> = ({
                 {tx(lang, 'Journal de Traçabilité Inaltérable', 'Buku ya Bolandi ya Solo', 'Immutable Audit Log', 'Kumbukumbu ya Ukaguzi')} ({data.traceabilityJournal?.length || 0})
               </h3>
               <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={runningCleanup}
-                  onClick={() => {
-                    setRunningCleanup(true);
-                    void api
-                      .adminRunInactivityCleanup()
-                      .then((r) => {
-                        setActionNotice(tx(lang, `Nettoyage inactivité: ${r.result.warned} avertis, ${r.result.cleaned} nettoyés.`, `Bopeto ya bozangi mosala: ${r.result.warned} bakebisami, ${r.result.cleaned} balongwami.`, `Inactivity cleanup: ${r.result.warned} warned, ${r.result.cleaned} cleaned.`, `Usafishaji: ${r.result.warned} wameonywa, ${r.result.cleaned} wamesafishwa.`));
-                        loadOverview();
-                      })
-                      .finally(() => setRunningCleanup(false));
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-amber-100 text-amber-950 text-xs font-extrabold"
-                >
-                  {runningCleanup ? '...' : tx(lang, 'Vérifier Inactivité', 'Tala Bozangi Mosala', 'Check Inactivity', 'Kagua Kutofanya Kazi')}
-                </button>
+                {confirmingCleanup ? (
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl bg-amber-50 border border-amber-300 px-3 py-1.5">
+                    <span className="text-[11px] font-bold text-amber-950">
+                      {tx(
+                        lang,
+                        'Sauvegarde auto préalable + nettoyage inactifs ?',
+                        'Kobomba liboso + bopeto ya bazangi mosala?',
+                        'Auto-backup first + clean inactive accounts?',
+                        'Hifadhi nakala kwanza + safisha akaunti zisizotumika?'
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={runningCleanup}
+                      onClick={() => {
+                        setRunningCleanup(true);
+                        void api
+                          .adminRunInactivityCleanup(true)
+                          .then((r) => {
+                            setConfirmingCleanup(false);
+                            setActionNotice(
+                              tx(
+                                lang,
+                                `Nettoyage inactivité effectué (sauvegarde préalable vérifiée) : ${r.result.warned} averti(s), ${r.result.cleaned} nettoyé(s).`,
+                                `Bopeto ya bozangi mosala esali: ${r.result.warned} bakebisami, ${r.result.cleaned} balongwami.`,
+                                `Inactivity cleanup done (pre-backup verified): ${r.result.warned} warned, ${r.result.cleaned} cleaned.`,
+                                `Usafishaji umekamilika: ${r.result.warned} wameonywa, ${r.result.cleaned} wamesafishwa.`
+                              )
+                            );
+                            loadOverview();
+                          })
+                          .catch((err) => {
+                            notifyError(
+                              err instanceof Error
+                                ? err.message
+                                : tx(lang, 'Échec du nettoyage inactivité.', 'Bopeto elongi te.', 'Inactivity cleanup failed.', 'Usafishaji umeshindikana.')
+                            );
+                          })
+                          .finally(() => setRunningCleanup(false));
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-amber-600 text-white text-[11px] font-extrabold disabled:opacity-60"
+                    >
+                      {runningCleanup ? '...' : tx(lang, 'Confirmer', 'Ndima', 'Confirm', 'Thibitisha')}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={runningCleanup}
+                      onClick={() => setConfirmingCleanup(false)}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 text-[11px] font-bold"
+                    >
+                      {tx(lang, 'Annuler', 'Tika', 'Cancel', 'Ghairi')}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={runningCleanup}
+                    onClick={() => setConfirmingCleanup(true)}
+                    className="px-3.5 py-2 rounded-xl bg-amber-100 text-amber-950 text-xs font-extrabold"
+                  >
+                    {runningCleanup ? '...' : tx(lang, 'Vérifier Inactivité', 'Tala Bozangi Mosala', 'Check Inactivity', 'Kagua Kutofanya Kazi')}
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={downloadingTrace || isLocked('dl-trace')}

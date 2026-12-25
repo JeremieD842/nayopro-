@@ -29,6 +29,7 @@ import { BusyLabel } from '../lib/useActionLock.ts';
 import { compressImageFile } from '../lib/v5Assets.ts';
 import type { BillboardAd, MachineryItem, MachineryStatus, MaterialOrderStatus, UserAccount } from '../types.ts';
 import { AdminBackupsCenter } from './AdminBackupsCenter.tsx';
+import { AdminCodeVersionsPanel } from './AdminCodeVersionsPanel.tsx';
 import { AdminSecurityBansPanel } from './AdminSecurityBansPanel.tsx';
 import { BossCompleteBackupPanel } from './BossCompleteBackupPanel.tsx';
 import { FounderAdminPanel, type AdminEmbeddedSitePage } from './FounderAdminPanel.tsx';
@@ -1888,6 +1889,7 @@ export const AdminStats: React.FC<AdminStatsProps> = ({
             onOverviewRefresh={loadOverview}
             onBackupsChanged={boss.refreshBackupsList}
           />
+          <AdminCodeVersionsPanel />
           <BossCompleteBackupPanel />
         </div>
       )}

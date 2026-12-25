@@ -37,6 +37,7 @@ import {
   CODE_MAX_FAILURES,
   clearAuthFailures,
   clearCodeLoginFailuresForUser,
+  createPlatformBackup,
   escapeHtmlSafe,
   getCodeLoginFailureStatsForUser,
   invalidateUserSessions,
@@ -2344,13 +2345,36 @@ export function registerAdminOpsRoutes(app: Express): void {
     });
   });
 
-  app.post('/api/admin/inactivity-cleanup', requireAuth, requireRole('ADMIN'), (_req, res) => {
+  app.post('/api/admin/inactivity-cleanup', requireAuth, requireRole('ADMIN'), (req, res) => {
+    if (req.body?.confirmCleanup !== true) {
+      res.status(400).json({
+        error: 'Confirmation explicite du Boss requise avant tout nettoyage de comptes inactifs.',
+      });
+      return;
+    }
+    const preCleanupBackup = createPlatformBackup('AVANT_NETTOYAGE_INACTIVITE');
+    if (!preCleanupBackup.verified || preCleanupBackup.status !== 'reussie') {
+      res.status(409).json({
+        error: 'Nettoyage annulé : la sauvegarde automatique préalable n’a pas pu être vérifiée.',
+        preCleanupBackup,
+      });
+      return;
+    }
     const raw = runInactivityCleanup();
-    addAdminLog('Nettoyage Automatique Inactivité', `${raw.warnedCount} averti(s) · ${raw.cleanedCount} nettoyé(s)`);
+    addAdminLog(
+      'Nettoyage Automatique Inactivité',
+      `${raw.warnedCount} averti(s) · ${raw.cleanedCount} nettoyé(s) · Sauvegarde préalable : ${preCleanupBackup.filename}`
+    );
     saveDatabase();
     const db = getDb();
     res.json({
       result: { warned: raw.warnedCount, cleaned: raw.cleanedCount },
+      preCleanupBackup: {
+        id: preCleanupBackup.id,
+        filename: preCleanupBackup.filename,
+        verified: preCleanupBackup.verified,
+        createdAt: preCleanupBackup.createdAt,
+      },
       users: db.users.map(sanitizeUserForAdmin),
       traceabilityJournal: db.traceabilityJournal,
       stats: computePlatformStats(),
@@ -2478,14 +2502,29 @@ export function registerAdminOpsRoutes(app: Express): void {
       return;
     }
 
+    const preImportBackup = createPlatformBackup('AVANT_IMPORT_ADMIN');
+    if (!preImportBackup.verified || preImportBackup.status !== 'reussie') {
+      res.status(409).json({
+        error: 'Importation annulée : la sauvegarde automatique de sécurité préalable a échoué.',
+        preImportBackup,
+      });
+      return;
+    }
+
     const restored = restoreDatabaseFromBackup(candidate);
     addAdminLog(
       'Importation Sauvegarde Données',
-      `${restored.users.length} membres, ${restored.providers.length} experts/vendeurs, ${restored.billboardAds.length} campagnes`
+      `${restored.users.length} membres, ${restored.providers.length} experts/vendeurs, ${restored.billboardAds.length} campagnes · Sauvegarde préalable : ${preImportBackup.filename}`
     );
     saveDatabase(restored);
     res.json({
       ok: true,
+      preImportBackup: {
+        id: preImportBackup.id,
+        filename: preImportBackup.filename,
+        verified: preImportBackup.verified,
+        createdAt: preImportBackup.createdAt,
+      },
       counts: {
         users: restored.users.length,
         providers: restored.providers.length,
@@ -2552,6 +2591,15 @@ export function registerAdminOpsRoutes(app: Express): void {
       return;
     }
 
+    const preRestoreBackup = createPlatformBackup('PRE_RESTORE');
+    if (!preRestoreBackup.verified || preRestoreBackup.status !== 'reussie') {
+      res.status(409).json({
+        error: 'Restauration prudente annulée : la sauvegarde automatique de sécurité préalable a échoué.',
+        preRestoreBackup,
+      });
+      return;
+    }
+
     const { verification } = safeMergeDatabaseFromBackup(candidate);
     if (!verification.verified) {
       res.status(409).json({
@@ -2563,12 +2611,18 @@ export function registerAdminOpsRoutes(app: Express): void {
 
     addAdminLog(
       'Restauration prudente (Règle 11)',
-      `Avant: ${verification.before.inscriptions} inscr. / ${verification.before.paiements} paiem. → Après: ${verification.after.inscriptions} inscr. / ${verification.after.paiements} paiem. (${verification.addedRecords} ajouté(s), ${verification.keptNewerRecords} conservé(s) intact(s))`
+      `Avant: ${verification.before.inscriptions} inscr. / ${verification.before.paiements} paiem. → Après: ${verification.after.inscriptions} inscr. / ${verification.after.paiements} paiem. (${verification.addedRecords} ajouté(s), ${verification.keptNewerRecords} conservé(s) intact(s)) · Sauvegarde préalable : ${preRestoreBackup.filename}`
     );
     saveDatabase();
 
     res.json({
       ok: true,
+      preRestoreBackup: {
+        id: preRestoreBackup.id,
+        filename: preRestoreBackup.filename,
+        verified: preRestoreBackup.verified,
+        createdAt: preRestoreBackup.createdAt,
+      },
       verification,
       stats: computePlatformStats(),
     });

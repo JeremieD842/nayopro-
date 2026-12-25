@@ -1582,14 +1582,18 @@ export const api = {
       '/api/admin/notifications/mark-read',
       { method: 'POST', body: JSON.stringify(id ? { id } : {}) }
     ),
-  adminRunInactivityCleanup: () =>
+  adminRunInactivityCleanup: (confirmCleanup = false) =>
     request<{
       result: { warned: number; cleaned: number };
+      preCleanupBackup?: PlatformBackupRecord;
       users: UserAccount[];
       traceabilityJournal: TraceabilityEntry[];
       stats: PlatformStats;
       logs: AdminLogEntry[];
-    }>('/api/admin/inactivity-cleanup', { method: 'POST' }),
+    }>('/api/admin/inactivity-cleanup', {
+      method: 'POST',
+      body: JSON.stringify({ confirmCleanup }),
+    }),
   adminDownloadTraceabilityHtml: async (): Promise<void> => {
     const headers = new Headers();
     if (memoryAuthToken) {
@@ -3442,7 +3446,118 @@ export const api = {
       `/api/admin/commerce/disputes/${encodeURIComponent(id)}/resolve`,
       { method: 'POST', body: JSON.stringify(payload) }
     ),
+
+  // RÈGLE 19 : Registre des versions et points de restauration du code (Boss uniquement)
+  adminGetCodeVersions: () =>
+    request<CodeVersionsOverviewResponse>('/api/admin/code-versions'),
+  adminCreateCodeCheckpoint: (payload: {
+    versionId: string;
+    label: string;
+    status: 'stable' | 'en_test' | 'remplacee';
+    rulesIncluded: string;
+    rulesRange?: string[];
+    summary: string;
+    filesAffected: string[];
+    notes?: string;
+  }) =>
+    request<{ ok: boolean; entry: CodeVersionEntryDto; registry: CodeVersionRegistryDto }>(
+      '/api/admin/code-versions/checkpoint',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  adminGetCodeVersionDiff: (versionId: string) =>
+    request<CodeVersionDiffResponse>(
+      `/api/admin/code-versions/${encodeURIComponent(versionId)}/diff`
+    ),
+  adminUpdateCodeVersionStatus: (
+    versionId: string,
+    status: 'stable' | 'en_test' | 'remplacee'
+  ) =>
+    request<{ ok: boolean; entry: CodeVersionEntryDto; registry: CodeVersionRegistryDto }>(
+      `/api/admin/code-versions/${encodeURIComponent(versionId)}/status`,
+      { method: 'PATCH', body: JSON.stringify({ status }) }
+    ),
+  adminRollbackCodeVersion: (
+    versionId: string,
+    payload: { confirmRollback: boolean; acknowledgedDiffHash: string }
+  ) =>
+    request<{
+      ok: boolean;
+      restoredVersionId: string;
+      restoredFilesCount: number;
+      removedAddedFilesCount: number;
+      dataDirectoryUntouched: boolean;
+      preDataBackup: { id: string; filename: string; verified: boolean; createdAt: string };
+    }>(`/api/admin/code-versions/${encodeURIComponent(versionId)}/rollback`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };
+
+export interface CodeVersionEntryDto {
+  versionId: string;
+  label: string;
+  createdAt: string;
+  status: 'stable' | 'en_test' | 'remplacee';
+  rulesIncluded: string;
+  rulesRange: string[];
+  summary: string;
+  filesAffected: string[];
+  snapshotAvailable: boolean;
+  snapshotDir: string | null;
+  fileCount: number;
+  manifestSha256: string | null;
+  createdBy: string;
+  notes?: string;
+}
+
+export interface CodeVersionRegistryDto {
+  schemaVersion: number;
+  updatedAt: string;
+  currentStableVersionId: string | null;
+  latestVersionId: string | null;
+  honestHistoryNote: string;
+  versions: CodeVersionEntryDto[];
+}
+
+export interface CodeVersionsOverviewResponse {
+  ok: boolean;
+  registry: CodeVersionRegistryDto;
+  environment: {
+    workspaceWritable: boolean;
+    gitInstalled: boolean;
+    gitRepoPresent: boolean;
+    restorePointsDirExists: boolean;
+    registryFileExists: boolean;
+    mechanisms: Array<{
+      name: string;
+      available: boolean;
+      scope: string;
+      honestLimit: string;
+    }>;
+  };
+}
+
+export interface CodeVersionDiffResponse {
+  targetVersionId: string;
+  targetLabel: string;
+  targetCreatedAt: string;
+  targetStatus: 'stable' | 'en_test' | 'remplacee';
+  snapshotAvailable: boolean;
+  diffHash: string;
+  comparedAt: string;
+  addedSinceTarget: string[];
+  modifiedSinceTarget: string[];
+  removedSinceTarget: string[];
+  totalChangedFiles: number;
+  versionsAddedAfterTarget: Array<{
+    versionId: string;
+    label: string;
+    createdAt: string;
+    rulesIncluded: string;
+    status: 'stable' | 'en_test' | 'remplacee';
+  }>;
+  dataProtectionGuarantee: string;
+}
 
 export async function uploadMediaToCloudinary(
   file: File,

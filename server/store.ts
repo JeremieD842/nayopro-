@@ -1467,7 +1467,10 @@ export function repairMemberPhotos(state: DatabaseState): { repairedCount: numbe
   return { repairedCount: repairedCodes.length, repairedCodes };
 }
 
-export function repairBillboardAds(state: DatabaseState): { restoredCount: number; removedCount: number; totalAds: number } {
+export function repairBillboardAds(
+  state: DatabaseState,
+  isNewStore: boolean = false
+): { restoredCount: number; removedCount: number; totalAds: number } {
   const DEMO_AD_IDS = new Set(['ad-patio-restaurant', 'ad-1', 'ad-2', 'ad-pending-1', 'ad-expired-1']);
   const DEMO_ESPACE_POST_IDS = new Set(['esp-post-1', 'esp-post-2', 'esp-post-3']);
   const rawAds = Array.isArray(state.billboardAds) ? state.billboardAds : [];
@@ -1478,10 +1481,13 @@ export function repairBillboardAds(state: DatabaseState): { restoredCount: numbe
   const existingIds = new Set(existingAds.map((a) => a.id));
   const restored: BillboardAd[] = [...existingAds];
   let restoredCount = 0;
-  for (const tpl of INITIAL_BILLBOARD_ADS) {
-    if (!existingIds.has(tpl.id) && !DEMO_AD_IDS.has(tpl.id) && !tpl.id.startsWith('test-pub-proof')) {
-      restored.push({ ...tpl, status: tpl.status || 'ACTIVE', statut: 'actif' });
-      restoredCount++;
+  // RÈGLE 18 : Ne jamais réinjecter de publicités d'exemple dans une base existante
+  if (isNewStore) {
+    for (const tpl of INITIAL_BILLBOARD_ADS) {
+      if (!existingIds.has(tpl.id) && !DEMO_AD_IDS.has(tpl.id) && !tpl.id.startsWith('test-pub-proof')) {
+        restored.push({ ...tpl, status: tpl.status || 'ACTIVE', statut: 'actif' });
+        restoredCount++;
+      }
     }
   }
   for (const ad of restored) {
@@ -1540,7 +1546,7 @@ function syncMatriculesAndProvinces(state: DatabaseState, isNewStore: boolean = 
       changed = true;
     }
   }
-  const adRepair = repairBillboardAds(state);
+  const adRepair = repairBillboardAds(state, isNewStore);
   if (adRepair.restoredCount > 0 || adRepair.removedCount > 0) {
     changed = true;
   }
@@ -1638,21 +1644,23 @@ function syncMatriculesAndProvinces(state: DatabaseState, isNewStore: boolean = 
     }
   }
 
-  // Backfill photoUrl, idVerified, whatsappVerified sur les comptes démo vérifiés sans écraser les modifs admin
+  // RÈGLE 18 : Backfill de seed uniquement sur store vierge (jamais sur données réelles)
   for (const p of state.providers) {
-    const seed = INITIAL_PROVIDERS.find((ip) => ip.id === p.id);
-    if (seed) {
-      if (!p.photoUrl && seed.photoUrl) {
-        p.photoUrl = seed.photoUrl;
-        changed = true;
-      }
-      if (p.idVerified === undefined && seed.idVerified !== undefined) {
-        p.idVerified = seed.idVerified;
-        changed = true;
-      }
-      if (p.whatsappVerified === undefined && seed.whatsappVerified !== undefined) {
-        p.whatsappVerified = seed.whatsappVerified;
-        changed = true;
+    if (isNewStore) {
+      const seed = INITIAL_PROVIDERS.find((ip) => ip.id === p.id);
+      if (seed) {
+        if (!p.photoUrl && seed.photoUrl) {
+          p.photoUrl = seed.photoUrl;
+          changed = true;
+        }
+        if (p.idVerified === undefined && seed.idVerified !== undefined) {
+          p.idVerified = seed.idVerified;
+          changed = true;
+        }
+        if (p.whatsappVerified === undefined && seed.whatsappVerified !== undefined) {
+          p.whatsappVerified = seed.whatsappVerified;
+          changed = true;
+        }
       }
     }
     const owner = state.users.find((u) => u.id === p.userId);
@@ -1675,7 +1683,10 @@ function syncMatriculesAndProvinces(state: DatabaseState, isNewStore: boolean = 
     state.blockedPhones = [];
     changed = true;
   }
-  if (!Array.isArray(state.partners) || state.partners.length === 0) {
+  if (!Array.isArray(state.partners)) {
+    state.partners = isNewStore ? structuredClone(INITIAL_PARTNERS) : [];
+    changed = true;
+  } else if (isNewStore && state.partners.length === 0) {
     state.partners = structuredClone(INITIAL_PARTNERS);
     changed = true;
   }
@@ -1696,7 +1707,7 @@ function syncMatriculesAndProvinces(state: DatabaseState, isNewStore: boolean = 
     changed = true;
   }
   if (!Array.isArray(state.machineryFleet)) {
-    state.machineryFleet = structuredClone(INITIAL_MACHINERY_FLEET);
+    state.machineryFleet = isNewStore ? structuredClone(INITIAL_MACHINERY_FLEET) : [];
     changed = true;
   }
   if (!Array.isArray(state.machineryRentals)) {
@@ -2431,9 +2442,26 @@ function createInitialState(): DatabaseState {
 }
 
 const DB_BACKUP_PATH = path.join(DATA_DIR, 'nayopro-db.backup.json');
+let dbWriteProtectedDueToCorruptFile = false;
 
-function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
+export function isDbWriteProtected(): boolean {
+  return dbWriteProtectedDueToCorruptFile;
+}
+
+export function hydrateStateFromParsed(
+  parsed: Partial<DatabaseState>,
+  options?: { dryRun?: boolean }
+): DatabaseState {
   const initial = createInitialState();
+  const hasRealExistingData =
+    (Array.isArray(parsed.users) && parsed.users.length > 0) ||
+    (Array.isArray(parsed.providers) && parsed.providers.length > 0) ||
+    Boolean(parsed.adminCredentialHash) ||
+    (Array.isArray(parsed.billboardAds) && parsed.billboardAds.length > 0) ||
+    (Array.isArray(parsed.payments) && parsed.payments.length > 0) ||
+    (Array.isArray(parsed.invoices) && parsed.invoices.length > 0) ||
+    (Array.isArray(parsed.quotes) && parsed.quotes.length > 0);
+
   const effectiveFounderEmail = getEffectiveFounderEmail(parsed);
   const effectiveFounderPhone = getEffectiveFounderPhone(parsed);
   const envPassOverride = getEnvAdminPass();
@@ -2456,7 +2484,11 @@ function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
       ? hashPassword(envPinOverride)
       : parsed.adminPinHash ?? null;
 
-  const rawLoadedUsers = Array.isArray(parsed.users) ? [...parsed.users] : [...initial.users];
+  const rawLoadedUsers = Array.isArray(parsed.users)
+    ? [...parsed.users]
+    : hasRealExistingData
+      ? []
+      : [...initial.users];
   const isFakeDemoClient = (u: Partial<UserAccount>) =>
     u.id === 'usr-client-demo' ||
     (u.email || '').trim().toLowerCase() === 'client@test.com' ||
@@ -2493,29 +2525,36 @@ function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
   }
 
   let syncedProvidersGeo = false;
-  const sourceProviders = Array.isArray(parsed.providers) ? parsed.providers : initial.providers;
-  const mergedProviders = sourceProviders.map((p) => {
-    const tpl = initial.providers.find((ip) => ip.id === p.id);
-    if (p.quartier && typeof p.gpsLat === 'number' && typeof p.gpsLng === 'number') {
-      if (tpl && p.dispoNow === undefined && tpl.dispoNow) {
+  const sourceProviders = Array.isArray(parsed.providers)
+    ? parsed.providers
+    : hasRealExistingData
+      ? []
+      : initial.providers;
+  // RÈGLE 18 : Ne jamais injecter de champs provenant de prestataires d'exemple sur des données réelles
+  const mergedProviders = hasRealExistingData
+    ? sourceProviders
+    : sourceProviders.map((p) => {
+        const tpl = initial.providers.find((ip) => ip.id === p.id);
+        if (p.quartier && typeof p.gpsLat === 'number' && typeof p.gpsLng === 'number') {
+          if (tpl && p.dispoNow === undefined && tpl.dispoNow) {
+            syncedProvidersGeo = true;
+            return { ...p, dispoNow: tpl.dispoNow, dispoMetier: tpl.dispoMetier, dispoUntil: tpl.dispoUntil, canTravel: tpl.canTravel };
+          }
+          return p;
+        }
+        if (!tpl) return p;
         syncedProvidersGeo = true;
-        return { ...p, dispoNow: tpl.dispoNow, dispoMetier: tpl.dispoMetier, dispoUntil: tpl.dispoUntil, canTravel: tpl.canTravel };
-      }
-      return p;
-    }
-    if (!tpl) return p;
-    syncedProvidersGeo = true;
-    return {
-      ...p,
-      quartier: p.quartier || tpl.quartier,
-      gpsLat: typeof p.gpsLat === 'number' ? p.gpsLat : tpl.gpsLat,
-      gpsLng: typeof p.gpsLng === 'number' ? p.gpsLng : tpl.gpsLng,
-      dispoNow: p.dispoNow ?? tpl.dispoNow,
-      dispoMetier: p.dispoMetier ?? tpl.dispoMetier,
-      dispoUntil: p.dispoUntil ?? tpl.dispoUntil,
-      canTravel: p.canTravel ?? tpl.canTravel,
-    };
-  });
+        return {
+          ...p,
+          quartier: p.quartier || tpl.quartier,
+          gpsLat: typeof p.gpsLat === 'number' ? p.gpsLat : tpl.gpsLat,
+          gpsLng: typeof p.gpsLng === 'number' ? p.gpsLng : tpl.gpsLng,
+          dispoNow: p.dispoNow ?? tpl.dispoNow,
+          dispoMetier: p.dispoMetier ?? tpl.dispoMetier,
+          dispoUntil: p.dispoUntil ?? tpl.dispoUntil,
+          canTravel: p.canTravel ?? tpl.canTravel,
+        };
+      });
 
   const needsToutEn1Collections =
     !Array.isArray(parsed.invoices) ||
@@ -2531,6 +2570,7 @@ function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
     !Array.isArray(parsed.machineryRentals) ||
     !Array.isArray(parsed.marketingPosters);
 
+  // RÈGLE 18 : Sur une base contenant déjà des données réelles, aucune collection absente/vide ne reçoit de données démo
   const nextState: DatabaseState = {
     ...initial,
     ...parsed,
@@ -2554,40 +2594,44 @@ function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
     users: loadedUsers,
     departments: Array.isArray(parsed.departments) && parsed.departments.length > 0 ? parsed.departments : initial.departments,
     providers: mergedProviders,
-    materials: Array.isArray(parsed.materials) ? parsed.materials : initial.materials,
+    materials: Array.isArray(parsed.materials) ? parsed.materials : hasRealExistingData ? [] : initial.materials,
     materialOrders: Array.isArray(parsed.materialOrders) ? parsed.materialOrders : [],
-    machineryFleet: Array.isArray(parsed.machineryFleet) ? parsed.machineryFleet : initial.machineryFleet,
+    machineryFleet: Array.isArray(parsed.machineryFleet) ? parsed.machineryFleet : hasRealExistingData ? [] : initial.machineryFleet,
     machineryRentals: Array.isArray(parsed.machineryRentals) ? parsed.machineryRentals : [],
     marketingPosters: Array.isArray(parsed.marketingPosters) ? parsed.marketingPosters : [],
-    quotes: Array.isArray(parsed.quotes) ? parsed.quotes : initial.quotes,
-    invoices: Array.isArray(parsed.invoices) ? parsed.invoices : initial.invoices,
-    reviews: Array.isArray(parsed.reviews) ? parsed.reviews : initial.reviews,
-    reports: Array.isArray(parsed.reports) ? parsed.reports : initial.reports,
-    payments: Array.isArray(parsed.payments) ? parsed.payments : initial.payments,
-    jobs: Array.isArray(parsed.jobs) ? parsed.jobs : initial.jobs,
-    applications: Array.isArray(parsed.applications) ? parsed.applications : initial.applications,
-    portfolio: Array.isArray(parsed.portfolio) ? parsed.portfolio : initial.portfolio,
-    adminLogs: Array.isArray(parsed.adminLogs) ? parsed.adminLogs : initial.adminLogs,
+    quotes: Array.isArray(parsed.quotes) ? parsed.quotes : hasRealExistingData ? [] : initial.quotes,
+    invoices: Array.isArray(parsed.invoices) ? parsed.invoices : hasRealExistingData ? [] : initial.invoices,
+    reviews: Array.isArray(parsed.reviews) ? parsed.reviews : hasRealExistingData ? [] : initial.reviews,
+    reports: Array.isArray(parsed.reports) ? parsed.reports : hasRealExistingData ? [] : initial.reports,
+    payments: Array.isArray(parsed.payments) ? parsed.payments : hasRealExistingData ? [] : initial.payments,
+    jobs: Array.isArray(parsed.jobs) ? parsed.jobs : hasRealExistingData ? [] : initial.jobs,
+    applications: Array.isArray(parsed.applications) ? parsed.applications : hasRealExistingData ? [] : initial.applications,
+    portfolio: Array.isArray(parsed.portfolio) ? parsed.portfolio : hasRealExistingData ? [] : initial.portfolio,
+    adminLogs: Array.isArray(parsed.adminLogs) ? parsed.adminLogs : hasRealExistingData ? [] : initial.adminLogs,
     deletedBillboardAdIds: Array.isArray(parsed.deletedBillboardAdIds) ? parsed.deletedBillboardAdIds : [],
     deletedUserIds: Array.isArray(parsed.deletedUserIds) ? parsed.deletedUserIds : [],
-    billboardAds: (Array.isArray(parsed.billboardAds) && parsed.billboardAds.length > 0
+    billboardAds: (Array.isArray(parsed.billboardAds)
       ? parsed.billboardAds
-      : structuredClone(INITIAL_BILLBOARD_ADS)
+      : hasRealExistingData
+        ? []
+        : structuredClone(INITIAL_BILLBOARD_ADS)
     ).filter(
       (ad) => !(Array.isArray(parsed.deletedBillboardAdIds) && parsed.deletedBillboardAdIds.includes(ad.id))
     ),
-    partners: Array.isArray(parsed.partners) ? parsed.partners : initial.partners,
+    partners: Array.isArray(parsed.partners) ? parsed.partners : hasRealExistingData ? [] : initial.partners,
     problemRequests: Array.isArray(parsed.problemRequests) ? parsed.problemRequests : [],
     contactMessages: Array.isArray(parsed.contactMessages) ? parsed.contactMessages : [],
     adminNotifications: Array.isArray(parsed.adminNotifications) ? parsed.adminNotifications : [],
     registrationDrafts: Array.isArray(parsed.registrationDrafts) ? parsed.registrationDrafts : [],
-    conversations: Array.isArray(parsed.conversations) ? parsed.conversations : initial.conversations,
-    espacePosts: Array.isArray(parsed.espacePosts) ? parsed.espacePosts : initial.espacePosts,
-    waitingDemands: Array.isArray(parsed.waitingDemands) ? parsed.waitingDemands : initial.waitingDemands,
+    conversations: Array.isArray(parsed.conversations) ? parsed.conversations : hasRealExistingData ? [] : initial.conversations,
+    espacePosts: Array.isArray(parsed.espacePosts) ? parsed.espacePosts : hasRealExistingData ? [] : initial.espacePosts,
+    waitingDemands: Array.isArray(parsed.waitingDemands) ? parsed.waitingDemands : hasRealExistingData ? [] : initial.waitingDemands,
     urgentBroadcasts: Array.isArray(parsed.urgentBroadcasts) ? parsed.urgentBroadcasts : [],
     traceabilityJournal: Array.isArray(parsed.traceabilityJournal)
       ? parsed.traceabilityJournal
-      : initial.traceabilityJournal,
+      : hasRealExistingData
+        ? []
+        : initial.traceabilityJournal,
     callLogs: Array.isArray(parsed.callLogs) ? parsed.callLogs : [],
     sosAlerts: Array.isArray(parsed.sosAlerts) ? parsed.sosAlerts : [],
     cvLogs: Array.isArray(parsed.cvLogs) ? parsed.cvLogs : [],
@@ -2767,19 +2811,77 @@ function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
   }
 
   const syncedMatricules = syncMatriculesAndProvinces(nextState, false);
-  if (cleanedFakeAssistantSeed || cleanedDemoBossPhones || reencryptedLegacy || needsAdminSync || missingAdmin || syncedProvidersGeo || syncedMatricules || needsToutEn1Collections || !parsed.siteSettings || !parsed.visitorStats || !Array.isArray(parsed.broadcasts) || !fs.existsSync(DB_BACKUP_PATH)) {
+  if (
+    !options?.dryRun &&
+    (cleanedFakeAssistantSeed ||
+      cleanedDemoBossPhones ||
+      reencryptedLegacy ||
+      needsAdminSync ||
+      missingAdmin ||
+      syncedProvidersGeo ||
+      syncedMatricules ||
+      needsToutEn1Collections ||
+      !parsed.siteSettings ||
+      !parsed.visitorStats ||
+      !Array.isArray(parsed.broadcasts) ||
+      !fs.existsSync(DB_BACKUP_PATH))
+  ) {
     saveDatabase(nextState);
   }
   return nextState;
 }
 
+function tryRecoverFromVaultBackups(): DatabaseState | null {
+  try {
+    const vaultDir = path.resolve(
+      process.env.BACKUP_DIR?.trim() || path.join(path.dirname(DATA_DIR), 'nayopro-backups-vault')
+    );
+    if (!fs.existsSync(vaultDir)) return null;
+    const files = fs
+      .readdirSync(vaultDir)
+      .filter((f) => f.endsWith('.json'))
+      .map((f) => {
+        const full = path.join(vaultDir, f);
+        try {
+          return { full, mtimeMs: fs.statSync(full).mtimeMs };
+        } catch {
+          return { full, mtimeMs: 0 };
+        }
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+    for (const file of files) {
+      try {
+        const raw = fs.readFileSync(file.full, 'utf8');
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        const candidate = (
+          parsed && typeof parsed === 'object' && parsed.data && typeof parsed.data === 'object'
+            ? parsed.data
+            : parsed
+        ) as Partial<DatabaseState>;
+        if (candidate && typeof candidate === 'object' && (Array.isArray(candidate.users) || Array.isArray(candidate.providers))) {
+          console.warn(`[PROTECTION DONNÉES] Restauration automatique depuis sauvegarde coffre : ${path.basename(file.full)}`);
+          return hydrateStateFromParsed(candidate, { dryRun: true });
+        }
+      } catch {
+        // Essaie la sauvegarde précédente
+      }
+    }
+  } catch {
+    // Ignore erreur d'accès au répertoire de sauvegardes
+  }
+  return null;
+}
+
 function loadDatabase(): DatabaseState {
+  const hadExistingDbFile = fs.existsSync(DB_PATH) || fs.existsSync(DB_BACKUP_PATH);
   for (const candidate of [DB_PATH, DB_BACKUP_PATH]) {
     try {
       if (fs.existsSync(candidate)) {
         const raw = fs.readFileSync(candidate, 'utf8');
         const parsed = JSON.parse(raw) as Partial<DatabaseState>;
         if (parsed && typeof parsed === 'object') {
+          dbWriteProtectedDueToCorruptFile = false;
           return hydrateStateFromParsed(parsed);
         }
       }
@@ -2787,6 +2889,55 @@ function loadDatabase(): DatabaseState {
       console.error(`Erreur lecture ${candidate}, tentative fichier suivant:`, err);
     }
   }
+
+  // RÈGLE 18 : Si un fichier de base réel existait déjà mais est illisible, NE JAMAIS l'écraser par des exemples !
+  if (hadExistingDbFile) {
+    try {
+      if (fs.existsSync(DB_PATH)) {
+        const quarantinePath = `${DB_PATH}.corrupt-${Date.now()}.json`;
+        fs.copyFileSync(DB_PATH, quarantinePath);
+        console.error(`[PROTECTION DONNÉES] Base principale illisible mise en quarantaine : ${quarantinePath}`);
+      }
+    } catch (qErr) {
+      console.error('[PROTECTION DONNÉES] Impossible de copier le fichier corrompu:', qErr);
+    }
+    const recoveredFromVault = tryRecoverFromVaultBackups();
+    if (recoveredFromVault) {
+      dbWriteProtectedDueToCorruptFile = false;
+      saveDatabase(recoveredFromVault);
+      return recoveredFromVault;
+    }
+    dbWriteProtectedDueToCorruptFile = true;
+    console.error(
+      '[PROTECTION DONNÉES] Base existante illisible et aucune sauvegarde coffre lisible. Mode lecture protégée activé : aucune donnée démo écrite sur disque.'
+    );
+    const emptyProtected = hydrateStateFromParsed(
+      {
+        users: [],
+        providers: [],
+        materials: [],
+        machineryFleet: [],
+        quotes: [],
+        invoices: [],
+        reviews: [],
+        reports: [],
+        payments: [],
+        jobs: [],
+        applications: [],
+        portfolio: [],
+        adminLogs: [],
+        billboardAds: [],
+        partners: [],
+        conversations: [],
+        espacePosts: [],
+        waitingDemands: [],
+        traceabilityJournal: [],
+      },
+      { dryRun: true }
+    );
+    return emptyProtected;
+  }
+
   const initial = createInitialState();
   saveDatabase(initial);
   return initial;
@@ -2794,12 +2945,21 @@ function loadDatabase(): DatabaseState {
 
 let db: DatabaseState = loadDatabase();
 
+function isPlaceholderMediaUrl(url: unknown): boolean {
+  if (typeof url !== 'string') return true;
+  const trimmed = url.trim();
+  return !trimmed || trimmed === '/icon-512.png' || trimmed === 'icon-512.png';
+}
+
 export function restoreDatabaseFromBackup(backupData: Partial<DatabaseState>): DatabaseState {
   const safeBackup = stripUnsafeKeys(backupData);
   const existingUsersById = new Map(db.users.map((u) => [u.id, u]));
   const existingUsersByMatricule = new Map(
     db.users.filter((u) => u.matricule).map((u) => [String(u.matricule).toUpperCase(), u])
   );
+  const existingAdsById = new Map((db.billboardAds || []).map((ad) => [ad.id, ad]));
+  const existingProvidersById = new Map((db.providers || []).map((p) => [p.id, p]));
+
   const hydratedUsers = Array.isArray(safeBackup.users)
     ? safeBackup.users.map((rawUser) => {
         if (!rawUser || typeof rawUser !== 'object') return rawUser;
@@ -2818,13 +2978,53 @@ export function restoreDatabaseFromBackup(backupData: Partial<DatabaseState>): D
       })
     : safeBackup.users;
 
+  // RÈGLE 18 : Préserver les URLs médias (vidéos/photos) existantes si l'entrée restaurée a un média vide ou placeholder
+  const hydratedBillboardAds = Array.isArray(safeBackup.billboardAds)
+    ? safeBackup.billboardAds.map((rawAd) => {
+        if (!rawAd || typeof rawAd !== 'object') return rawAd;
+        const ad = rawAd as BillboardAd;
+        const prev = existingAdsById.get(ad.id);
+        if (!prev) return ad;
+        const prevHasVideo = Boolean(prev.videoUrl || prev.videoDataUrl || prev.mediaType === 'VIDEO');
+        const nextHasVideo = Boolean(ad.videoUrl || ad.videoDataUrl || ad.mediaType === 'VIDEO');
+        const prevMediaItems = Array.isArray(prev.mediaItems) ? prev.mediaItems : [];
+        const nextMediaItems = Array.isArray(ad.mediaItems) ? ad.mediaItems : [];
+        return {
+          ...ad,
+          imageUrl: isPlaceholderMediaUrl(ad.imageUrl) && !isPlaceholderMediaUrl(prev.imageUrl) ? prev.imageUrl : ad.imageUrl,
+          videoUrl: ad.videoUrl || (prevHasVideo && !nextHasVideo ? prev.videoUrl : ad.videoUrl),
+          videoDataUrl: ad.videoDataUrl || (prevHasVideo && !nextHasVideo ? prev.videoDataUrl : ad.videoDataUrl),
+          mediaType: !nextHasVideo && prevHasVideo && isPlaceholderMediaUrl(ad.imageUrl) ? 'VIDEO' : ad.mediaType,
+          mediaItems: nextMediaItems.length > 0 ? nextMediaItems : prevMediaItems.length > 0 ? prevMediaItems : ad.mediaItems,
+        };
+      })
+    : safeBackup.billboardAds;
+
+  const hydratedProviders = Array.isArray(safeBackup.providers)
+    ? safeBackup.providers.map((rawProv) => {
+        if (!rawProv || typeof rawProv !== 'object') return rawProv;
+        const p = rawProv as ExpertProfile;
+        const prev = existingProvidersById.get(p.id);
+        if (!prev) return p;
+        return {
+          ...p,
+          photoUrl: !isPlaceholderMediaUrl(p.photoUrl) ? p.photoUrl : prev.photoUrl || p.photoUrl,
+          avatarDataUrl: p.avatarDataUrl || prev.avatarDataUrl,
+          companyLogoDataUrl: p.companyLogoDataUrl || prev.companyLogoDataUrl,
+        };
+      })
+    : safeBackup.providers;
+
   const mergedInput: Partial<DatabaseState> = {
     ...safeBackup,
     ...(hydratedUsers !== undefined ? { users: hydratedUsers } : {}),
+    ...(hydratedBillboardAds !== undefined ? { billboardAds: hydratedBillboardAds } : {}),
+    ...(hydratedProviders !== undefined ? { providers: hydratedProviders } : {}),
     adminCredentialHash: db.adminCredentialHash,
     adminPinHash: db.adminPinHash,
     adminEmailOverride: safeBackup.adminEmailOverride ?? db.adminEmailOverride,
   };
+  dbWriteProtectedDueToCorruptFile = false;
   const restored = hydrateStateFromParsed(mergedInput);
   db = restored;
   saveDatabase(db);
@@ -3093,6 +3293,10 @@ export function createIsolatedPreviewState(): DatabaseState {
 
 export function saveDatabase(state?: DatabaseState): void {
   if (previewStoreContext.getStore()) {
+    return;
+  }
+  if (dbWriteProtectedDueToCorruptFile) {
+    console.warn('[PROTECTION DONNÉES] Écriture disque bloquée : un fichier de base corrompu a été détecté au démarrage. Restaurez une sauvegarde validée avant toute écriture.');
     return;
   }
   const target = state || db;

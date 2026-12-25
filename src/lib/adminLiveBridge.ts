@@ -41,66 +41,7 @@ export interface KycSubmission {
   isWalletActivated: boolean;
 }
 
-const DEFAULT_KYC_SEED: KycSubmission[] = [
-  {
-    id: 'kyc-v1',
-    userId: 'usr-v-001',
-    fullName: 'Mbuyi Kalala Alphonse',
-    role: 'VENDEUR',
-    phone: '',
-    email: 'mbuyi.commerce@gmail.com',
-    province: 'Kinshasa',
-    commune: 'Gombe',
-    quartier: 'Haut-Commandement',
-    addressExact: 'Avenue de la Justice, N° 45',
-    matricule: 'NAYO-VD-2025-084',
-    idCardPhotoUrl: 'https://images.unsplash.com/photo-1544717305-2782549b5136?auto=format&fit=crop&w=600&q=80',
-    avatarUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=300&q=80',
-    tradeProfession: 'Matériaux de Construction & Ciment',
-    submittedAt: new Date(Date.now() - 4 * 3600000).toISOString(),
-    status: 'EN_ATTENTE',
-    isWalletActivated: false,
-  },
-  {
-    id: 'kyc-ex2',
-    userId: 'usr-ex-002',
-    fullName: 'Kabongo Mukendi Jean-Pierre',
-    role: 'EXPERT',
-    phone: '+243 999 123 456',
-    email: 'kabongo.btp@gmail.com',
-    province: 'Kinshasa',
-    commune: 'Limete',
-    quartier: 'Résidentiel',
-    addressExact: '7e Rue Limete Industriel',
-    matricule: 'NAYO-EX-2025-102',
-    idCardPhotoUrl: 'https://images.unsplash.com/photo-1560250097-0b93528c311a?auto=format&fit=crop&w=600&q=80',
-    avatarUrl: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=300&q=80',
-    tradeProfession: 'Ingénieur BTP & Gros Œuvre',
-    submittedAt: new Date(Date.now() - 12 * 3600000).toISOString(),
-    status: 'VALIDE',
-    activatedWalletNumber: '+243 999 123 456',
-    isWalletActivated: true,
-  },
-  {
-    id: 'kyc-ent3',
-    userId: 'usr-ent-003',
-    fullName: 'Katanga BTP & Travaux SARL',
-    role: 'ENTREPRISE',
-    phone: '+243 812 555 789',
-    email: 'contact@katangabtp.cd',
-    province: 'Haut-Katanga',
-    commune: 'Lubumbashi',
-    quartier: 'Golf Météo',
-    addressExact: 'Avenue Munama, N° 12',
-    matricule: 'NAYO-EN-2025-019',
-    idCardPhotoUrl: 'https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=600&q=80',
-    avatarUrl: 'https://images.unsplash.com/photo-1577495508048-b635879837f1?auto=format&fit=crop&w=300&q=80',
-    tradeProfession: 'Génie Civil, Électricité Haute Tension & Forages',
-    submittedAt: new Date(Date.now() - 2 * 3600000).toISOString(),
-    status: 'EN_ATTENTE',
-    isWalletActivated: false,
-  },
-];
+// Règle 18 : aucune donnée de démonstration (KYC) n'est injectée par défaut.
 
 export function getKycSubmissions(): KycSubmission[] {
   try {
@@ -192,57 +133,7 @@ export interface PaymentCapture {
   rejectionReason?: string;
 }
 
-const DEFAULT_PAYMENTS_SEED: PaymentCapture[] = [
-  {
-    id: 'pay-cap-1',
-    submittedAt: new Date(Date.now() - 35 * 60000).toISOString(),
-    payerName: 'Merveille Tshimanga',
-    payerPhone: '+243 897 112 233',
-    beneficiaryName: 'Boutique Maman Ngwasuma',
-    beneficiaryPhone: '+243 821 338 794',
-    targetType: 'COMMANDE_MARCHE',
-    targetRef: 'NAYO-FAC-049',
-    amount: 80,
-    currency: 'USD',
-    operator: 'M-Pesa',
-    transactionRef: 'MP24309817726',
-    screenshotUrl: 'https://images.unsplash.com/photo-1556742049-0a67d5e86d26?auto=format&fit=crop&w=600&q=80',
-    status: 'EN_ATTENTE',
-  },
-  {
-    id: 'pay-cap-2',
-    submittedAt: new Date(Date.now() - 90 * 60000).toISOString(),
-    payerName: 'Boutique Ciment Kin',
-    payerPhone: '+243 812 334 455',
-    beneficiaryName: 'NAYO PRO Plateforme',
-    beneficiaryPhone: '+243 821 338 794',
-    targetType: 'COMMISSION_20',
-    targetRef: 'DETTE-20-FAC-001',
-    amount: 20,
-    currency: 'USD',
-    operator: 'Orange Money',
-    transactionRef: 'OM8871236541',
-    screenshotUrl: 'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?auto=format&fit=crop&w=600&q=80',
-    status: 'EN_ATTENTE',
-  },
-  {
-    id: 'pay-cap-3',
-    submittedAt: new Date(Date.now() - 3 * 3600000).toISOString(),
-    payerName: 'Tech & Électronique Ciel Ouvert',
-    payerPhone: '+243 971 002 991',
-    beneficiaryName: 'NAYO PRO Ciel Ouvert',
-    beneficiaryPhone: '+243 821 338 794',
-    targetType: 'TABLE_CIEL_OUVERT',
-    targetRef: 'TABLE-DEMI-JOURNEE',
-    amount: 15,
-    currency: 'USD',
-    operator: 'Airtel Money',
-    transactionRef: 'AIR77889922',
-    screenshotUrl: 'https://images.unsplash.com/photo-1526304640581-d334cdbbf45e?auto=format&fit=crop&w=600&q=80',
-    status: 'VALIDE',
-    verifiedAt: new Date(Date.now() - 2 * 3600000).toISOString(),
-  },
-];
+// Règle 18 : aucune capture de paiement de démonstration n'est injectée par défaut.
 
 export function getPaymentCaptures(): PaymentCapture[] {
   try {
@@ -312,38 +203,7 @@ export interface VendorDebt {
   proofReference?: string;
 }
 
-const DEFAULT_DEBTS_SEED: VendorDebt[] = [
-  {
-    id: 'debt-1',
-    vendorId: 'v-001',
-    vendorName: 'Quincaillerie Centrale Kinshasa',
-    vendorPhone: '',
-    vendorMatricule: 'NAYO-VD-2025-014',
-    orderNumber: 'NAYO-FAC-001',
-    saleAmountUsd: 100,
-    debtUsd: 20,
-    createdAt: new Date(Date.now() - 7 * 3600000).toISOString(),
-    hoursElapsed: 7,
-    status: 'IMPAYEE',
-    reminderCount: 2,
-    blocked: false,
-  },
-  {
-    id: 'debt-2',
-    vendorId: 'v-002',
-    vendorName: 'Dépôt Matériaux Bandal',
-    vendorPhone: '+243 890 001 122',
-    vendorMatricule: 'NAYO-VD-2025-055',
-    orderNumber: 'NAYO-FAC-019',
-    saleAmountUsd: 250,
-    debtUsd: 50,
-    createdAt: new Date(Date.now() - 25 * 3600000).toISOString(),
-    hoursElapsed: 25,
-    status: 'BLOQUE_24H',
-    reminderCount: 8,
-    blocked: true,
-  },
-];
+// Règle 18 : aucune dette vendeur de démonstration n'est injectée par défaut.
 
 export function syncVendorDebtsLiveState(list: VendorDebt[]): VendorDebt[] {
   const now = Date.now();
@@ -477,43 +337,7 @@ export interface NayoClaim {
   centreClearedAt?: string;
 }
 
-const DEFAULT_CLAIMS_SEED: NayoClaim[] = [
-  {
-    id: 'claim-1',
-    clientId: 'cli-001',
-    clientName: 'Madame Patricia Mwamba',
-    clientPhone: '+243 810 998 877',
-    vendorId: 'v-001',
-    vendorName: 'Boutique Exemple Kinshasa',
-    vendorPhone: '',
-    vendorMatricule: 'NAYO-VD-2025-014',
-    reason: 'Article non conforme reçu et refus de remboursement.',
-    severity: 'PETITE',
-    deadlineHours: 72,
-    createdAt: new Date(Date.now() - 20 * 3600000).toISOString(),
-    hoursElapsed: 20,
-    status: 'OUVERTE',
-    strikesCount: 1,
-  },
-  {
-    id: 'claim-2',
-    clientId: 'cli-002',
-    clientName: 'Entreprise SOGELAC RDC',
-    clientPhone: '+243 998 776 655',
-    vendorId: 'v-003',
-    vendorName: 'Expert Électromécanique Gombe',
-    vendorPhone: '+243 840 112 233',
-    vendorMatricule: 'NAYO-EX-2025-099',
-    reason: 'Non-exécution des travaux payés et fermeture injoignable.',
-    severity: 'GROSSE',
-    deadlineHours: 168,
-    createdAt: new Date(Date.now() - 170 * 3600000).toISOString(),
-    hoursElapsed: 170,
-    status: 'BLOQUEE_AUTO',
-    strikesCount: 2,
-    centreSummonSentAt: new Date(Date.now() - 160 * 3600000).toISOString(),
-  },
-];
+// Règle 18 : aucune réclamation de démonstration n'est injectée par défaut.
 
 export function getNayoClaims(): NayoClaim[] {
   try {
@@ -878,75 +702,7 @@ export interface CielOuvertVendorRecord {
   status: 'ACTIF' | 'EN ATTENTE' | 'ANNULE';
 }
 
-const DEFAULT_CIEL_OUVERT_VENDORS_SEED: CielOuvertVendorRecord[] = [
-  {
-    id: 'co-v1',
-    name: 'Boutique Maman Ngwasuma',
-    tableType: 'Table 1 Jour',
-    tablePriceUsd: 25,
-    tradeKind: 'ACHETER',
-    commune: 'Gombe · Kinshasa',
-    whatsapp: '',
-    status: 'ACTIF',
-    liveVideoUrl: 'https://images.unsplash.com/photo-1556742049-0a67d5e86d26?auto=format&fit=crop&w=700&q=80',
-    products: [
-      {
-        id: 'co-p1',
-        name: 'Robe Wax Royale Originale',
-        priceUsd: 35,
-        description: 'Tissu 100% coton, tailles S à XXL, fait main à Kinshasa',
-        photoUrl: 'https://images.unsplash.com/photo-1583391733956-3750e0ff4e8b?auto=format&fit=crop&w=600&q=80',
-      },
-      {
-        id: 'co-p2',
-        name: 'Sacs à main en Cuir Véritable',
-        priceUsd: 45,
-        description: 'Artisanat local de qualité supérieure, résistant',
-        photoUrl: 'https://images.unsplash.com/photo-1584917865442-de89df76afd3?auto=format&fit=crop&w=600&q=80',
-      },
-    ],
-  },
-  {
-    id: 'co-v2',
-    name: 'Tech & Électronique Ciel Ouvert',
-    tableType: 'Table Demi-journée',
-    tablePriceUsd: 15,
-    tradeKind: 'ACHETER',
-    commune: 'Limete · Kinshasa',
-    whatsapp: '',
-    status: 'ACTIF',
-    liveVideoUrl: 'https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&fit=crop&w=700&q=80',
-    products: [
-      {
-        id: 'co-p3',
-        name: 'Écouteurs Bluetooth Pro Max',
-        priceUsd: 20,
-        description: 'Son HD, autonomie 24h, réduction de bruit',
-        photoUrl: 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?auto=format&fit=crop&w=600&q=80',
-      },
-    ],
-  },
-  {
-    id: 'co-v3',
-    name: 'Sono, Chaises & Tentes Live Express',
-    tableType: 'Table 2 Heures',
-    tablePriceUsd: 5,
-    tradeKind: 'LOUER',
-    commune: 'Bandalungwa · Kinshasa',
-    whatsapp: '',
-    status: 'ACTIF',
-    liveVideoUrl: 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?auto=format&fit=crop&w=700&q=80',
-    products: [
-      {
-        id: 'co-p4',
-        name: 'Pack Sono + 50 Chaises Événement',
-        priceUsd: 60,
-        description: 'Location à la journée avec technicien son sur place',
-        photoUrl: 'https://images.unsplash.com/photo-1505236858219-8359eb29e329?auto=format&fit=crop&w=600&q=80',
-      },
-    ],
-  },
-];
+// Règle 18 : aucun vendeur Ciel Ouvert de démonstration n'est injecté par défaut.
 
 export function getCielOuvertVendors(): CielOuvertVendorRecord[] {
   try {
@@ -1125,39 +881,7 @@ export interface AdminOrderRecord {
   note?: string;
 }
 
-const DEFAULT_ADMIN_ORDERS_SEED: AdminOrderRecord[] = [
-  {
-    id: 'ord-1',
-    orderNumber: 'CMD-NAYO-049',
-    clientName: 'Merveille Tshimanga',
-    clientPhone: '+243 897 112 233',
-    vendorName: 'Quincaillerie Centrale Kinshasa',
-    vendorPhone: '',
-    itemName: 'Lot 20 Sacs Ciment Portland 50kg',
-    quantity: 20,
-    amountUsd: 160,
-    amountCdf: 368000,
-    paymentMode: 'NAYO PRO (Protégé 20%)',
-    status: 'CONFIRMÉE',
-    createdAt: new Date(Date.now() - 2 * 3600000).toISOString(),
-    note: 'Livraison Gombe',
-  },
-  {
-    id: 'ord-2',
-    orderNumber: 'CMD-NAYO-050',
-    clientName: 'Papa Jonas Lukusa',
-    clientPhone: '+243 815 442 990',
-    vendorName: 'Boutique Maman Ngwasuma',
-    vendorPhone: '',
-    itemName: 'Robe Wax Royale Originale',
-    quantity: 2,
-    amountUsd: 70,
-    amountCdf: 161000,
-    paymentMode: 'Ciel Ouvert (0%)',
-    status: 'EN ATTENTE',
-    createdAt: new Date(Date.now() - 45 * 60000).toISOString(),
-  },
-];
+// Règle 18 : aucune commande admin de démonstration n'est injectée par défaut.
 
 export function getAdminOrders(): AdminOrderRecord[] {
   try {

@@ -69,6 +69,15 @@ import {
 } from '../src/lib/backupModel.ts';
 import { stripSecretsDeep } from '../src/lib/safeBackupUtils.ts';
 import {
+  computeDiffSinceVersion,
+  createCodeRestorePoint,
+  executeControlledCodeRollback,
+  getCodeVersioningEnvironment,
+  readCodeVersionRegistry,
+  updateCodeVersionStatus,
+  type CodeVersionStatus,
+} from './codeVersionManager.ts';
+import {
   CLIENT_PREVIEW_USER_ID,
   addAdminLog,
   computeAdminDailySeries,
@@ -2372,5 +2381,167 @@ export function registerAdminRoutes(app: Express): void {
       exchangeRates: db.exchangeRates,
       logs: db.adminLogs,
     });
+  });
+
+  // RÈGLE 19 : Sauvegarde du code, registre des versions et retour arrière contrôlé (Boss uniquement)
+  const ensureBossOnlyCodeVersioning = (req: AuthenticatedRequest, res: import('express').Response): boolean => {
+    if (!req.authUser || req.authUser.role !== 'ADMIN' || !req.authUser.isBoss || req.authUser.isClientPreview) {
+      res.status(403).json({
+        error: 'Accès refusé : le registre des versions et la restauration du code sont strictement réservés au Boss.',
+      });
+      return false;
+    }
+    return true;
+  };
+
+  app.get('/api/admin/code-versions', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    if (!ensureBossOnlyCodeVersioning(req, res)) return;
+    const registry = readCodeVersionRegistry();
+    const environment = getCodeVersioningEnvironment();
+    res.json({
+      ok: true,
+      registry,
+      environment,
+    });
+  });
+
+  app.post('/api/admin/code-versions/checkpoint', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    if (!ensureBossOnlyCodeVersioning(req, res)) return;
+    try {
+      const versionId = sanitizeText(req.body?.versionId, 80);
+      const label = sanitizeText(req.body?.label, 120);
+      const rulesIncluded = sanitizeText(req.body?.rulesIncluded, 120) || 'Règles 1 à 19';
+      const summary = sanitizeText(req.body?.summary, 500) || label;
+      const rawStatus = sanitizeText(req.body?.status, 20);
+      const status: CodeVersionStatus =
+        rawStatus === 'stable' || rawStatus === 'en_test' || rawStatus === 'remplacee'
+          ? rawStatus
+          : 'en_test';
+      const filesAffected = Array.isArray(req.body?.filesAffected)
+        ? req.body.filesAffected.map((f: unknown) => sanitizeText(f, 200)).filter(Boolean).slice(0, 100)
+        : [];
+      const rulesRange = Array.isArray(req.body?.rulesRange)
+        ? req.body.rulesRange.map((r: unknown) => sanitizeText(r, 16)).filter(Boolean).slice(0, 30)
+        : [];
+      const notes = sanitizeText(req.body?.notes, 500) || undefined;
+
+      if (!versionId || !label) {
+        res.status(400).json({ error: 'Identifiant de version et libellé requis.' });
+        return;
+      }
+
+      const entry = createCodeRestorePoint({
+        versionId,
+        label,
+        status,
+        rulesIncluded,
+        rulesRange,
+        summary,
+        filesAffected,
+        createdBy: req.authUser?.email || 'Boss Admin',
+        notes,
+      });
+
+      addAdminLog(
+        'Point de restauration code (Règle 19)',
+        `${entry.versionId} (${entry.status}) · ${entry.fileCount} fichiers code archivés`
+      );
+      saveDatabase();
+
+      res.json({
+        ok: true,
+        entry,
+        registry: readCodeVersionRegistry(),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Échec de création du point de restauration code.',
+      });
+    }
+  });
+
+  app.get('/api/admin/code-versions/:versionId/diff', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    if (!ensureBossOnlyCodeVersioning(req, res)) return;
+    try {
+      const diff = computeDiffSinceVersion(String(req.params.versionId || ''));
+      res.json(diff);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Impossible de calculer les changements depuis cette version.',
+      });
+    }
+  });
+
+  app.patch('/api/admin/code-versions/:versionId/status', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    if (!ensureBossOnlyCodeVersioning(req, res)) return;
+    try {
+      const nextStatus = sanitizeText(req.body?.status, 20);
+      if (nextStatus !== 'stable' && nextStatus !== 'en_test' && nextStatus !== 'remplacee') {
+        res.status(400).json({ error: 'Statut invalide (attendu : stable, en_test ou remplacee).' });
+        return;
+      }
+      const entry = updateCodeVersionStatus(String(req.params.versionId || ''), nextStatus);
+      addAdminLog('Statut version code (Règle 19)', `${entry.versionId} → ${entry.status}`);
+      saveDatabase();
+      res.json({ ok: true, entry, registry: readCodeVersionRegistry() });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Impossible de mettre à jour le statut de version.',
+      });
+    }
+  });
+
+  app.post('/api/admin/code-versions/:versionId/rollback', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    if (!ensureBossOnlyCodeVersioning(req, res)) return;
+    if (req.body?.confirmRollback !== true) {
+      res.status(400).json({
+        error: 'Confirmation explicite du Boss requise après revue des changements récents.',
+      });
+      return;
+    }
+    const acknowledgedDiffHash = sanitizeText(req.body?.acknowledgedDiffHash, 64);
+    if (!acknowledgedDiffHash) {
+      res.status(400).json({
+        error: 'Vous devez d’abord consulter la liste des changements récents (diff) avant tout retour arrière.',
+      });
+      return;
+    }
+
+    // RÈGLE 18 + RÈGLE 19 : Sauvegarde vérifiée des données AVANT tout retour arrière de code
+    const preDataBackup = createPlatformBackup('AVANT_RETOUR_ARRIERE_CODE');
+    if (!preDataBackup.verified || preDataBackup.status !== 'reussie') {
+      res.status(409).json({
+        error: 'Retour arrière annulé : la sauvegarde automatique préalable des données n’a pas pu être vérifiée.',
+        preDataBackup,
+      });
+      return;
+    }
+
+    try {
+      const result = executeControlledCodeRollback({
+        versionId: String(req.params.versionId || ''),
+        acknowledgedDiffHash,
+        executedBy: req.authUser?.email || 'Boss Admin',
+      });
+      addAdminLog(
+        'Retour arrière code contrôlé (Règle 19)',
+        `Restauré vers ${result.restoredVersionId} (${result.restoredFilesCount} fichiers) · Données intactes · Sauvegarde préalable : ${preDataBackup.filename}`
+      );
+      saveDatabase();
+      res.json({
+        ok: true,
+        ...result,
+        preDataBackup: {
+          id: preDataBackup.id,
+          filename: preDataBackup.filename,
+          verified: preDataBackup.verified,
+          createdAt: preDataBackup.createdAt,
+        },
+      });
+    } catch (err) {
+      res.status(409).json({
+        error: err instanceof Error ? err.message : 'Retour arrière du code impossible.',
+      });
+    }
   });
 }

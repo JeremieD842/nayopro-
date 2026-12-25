@@ -43,14 +43,7 @@ import { SubscriptionPage } from './components/SubscriptionPage.tsx';
 import { SubscriptionTickerBanner } from './components/SubscriptionTickerBanner.tsx';
 import { TestUploadPage } from './components/TestUploadPage.tsx';
 import {
-  INITIAL_BILLBOARD_ADS,
   INITIAL_DEPARTMENTS,
-  INITIAL_ESPACE_POSTS,
-  INITIAL_JOBS,
-  INITIAL_MATERIALS,
-  INITIAL_PARTNERS,
-  INITIAL_PROVIDERS,
-  INITIAL_REVIEWS,
   INITIAL_SITE_SETTINGS,
   INITIAL_SUBSCRIPTION_CONFIG,
 } from './data/kinshasaData.ts';
@@ -265,37 +258,6 @@ interface SosContext {
   conversationId?: string;
 }
 
-const INITIAL_EXPERT_PRODUCTS: ExpertMarketProduct[] = [
-  {
-    id: 'exp-prod-1',
-    name: 'Perceuse Visseuse Bosch Pro',
-    priceUsd: 25,
-    description: 'Perceuse sans fil robuste pour chantiers et dépannages rapides.',
-    photoUrl: 'https://images.unsplash.com/photo-1504148455328-c376907d081c?auto=format&fit=crop&w=700&q=80',
-  },
-  {
-    id: 'exp-prod-2',
-    name: 'Kit Outillage Électricien',
-    priceUsd: 18,
-    description: 'Multimètre, pinces isolées et testeur de phase certifiés.',
-    photoUrl: 'https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&w=700&q=80',
-  },
-  {
-    id: 'exp-prod-3',
-    name: 'Panneau Solaire 300W',
-    priceUsd: 85,
-    description: 'Panneau monocristallin haute performance prêt pour installation.',
-    photoUrl: 'https://images.unsplash.com/photo-1509391366360-2e959784a276?auto=format&fit=crop&w=700&q=80',
-  },
-  {
-    id: 'exp-prod-4',
-    name: 'Kit Clés & Plomberie Pro',
-    priceUsd: 30,
-    description: 'Coffret complet clés à molette, raccords et ruban PTFE.',
-    photoUrl: 'https://images.unsplash.com/photo-1530124566582-a618bc2615dc?auto=format&fit=crop&w=700&q=80',
-  },
-];
-
 interface AppContentProps {
   exchangeRates: ExchangeRates;
   onRatesUpdated: (rates: ExchangeRates) => void;
@@ -384,20 +346,16 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     return 'home';
   });
   const [departments, setDepartments] = useState<DepartmentItem[]>(INITIAL_DEPARTMENTS);
-  const [providers, setProviders] = useState<ExpertProfile[]>(() =>
-    INITIAL_PROVIDERS.filter((p) => p.subscriptionStatus === 'ACTIF')
-  );
-  const [materials, setMaterials] = useState<MaterialItem[]>(() =>
-    INITIAL_MATERIALS.filter((m) => m.inStock)
-  );
+  // RÈGLE 18 : Ne jamais pré-remplir avec des données d'exemple ; afficher uniquement les données réelles ou un état vide/erreur honnête
+  const [providers, setProviders] = useState<ExpertProfile[]>([]);
+  const [materials, setMaterials] = useState<MaterialItem[]>([]);
   const [machineryFleet, setMachineryFleet] = useState<MachineryItem[]>([]);
-  const [jobs, setJobs] = useState<JobOffer[]>(() =>
-    INITIAL_JOBS.filter((j) => j.status === 'VALIDÉE')
-  );
-  const [reviews, setReviews] = useState<Review[]>(INITIAL_REVIEWS);
-  const [espacePosts, setEspacePosts] = useState<EspacePost[]>(INITIAL_ESPACE_POSTS);
-  const [partners, setPartners] = useState<PartnerItem[]>(INITIAL_PARTNERS);
+  const [jobs, setJobs] = useState<JobOffer[]>([]);
+  const [reviews, setReviews] = useState<Review[]>([]);
+  const [espacePosts, setEspacePosts] = useState<EspacePost[]>([]);
+  const [partners, setPartners] = useState<PartnerItem[]>([]);
   const [billboardAds, setBillboardAds] = useState<BillboardAd[]>([]);
+  const [bootstrapLoadError, setBootstrapLoadError] = useState<string | null>(null);
   const [cvs, setCvs] = useState<CvItem[]>([]);
   const [adsLimit, setAdsLimit] = useState(20);
   const [expertsLimit, setExpertsLimit] = useState(20);
@@ -607,7 +565,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   const [quoteFlowProvider, setQuoteFlowProvider] = useState<ExpertProfile | null>(null);
   const [sosContext, setSosContext] = useState<SosContext | null>(null);
   const [showProblemModal, setShowProblemModal] = useState(false);
-  const [expertProducts, setExpertProducts] = useState<ExpertMarketProduct[]>(INITIAL_EXPERT_PRODUCTS);
+  const [expertProducts, setExpertProducts] = useState<ExpertMarketProduct[]>([]);
 
   const [userGps, setUserGps] = useState<GeoPoint | null>(null);
   const [referenceProvince, setReferenceProvince] = useState('Kinshasa');
@@ -798,6 +756,14 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         });
       }
 
+      if (!data && !online) {
+        setBootstrapLoadError(
+          "Impossible de contacter la base de données pour le moment. Aucune donnée d'exemple n'a été affichée."
+        );
+      } else {
+        setBootstrapLoadError(null);
+      }
+
       if (data) {
         setDepartments(
           Array.isArray(onlineDepts) && onlineDepts.length > 0
@@ -807,8 +773,8 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
               : INITIAL_DEPARTMENTS
         );
         setMachineryFleet(Array.isArray(data.machineryFleet) ? data.machineryFleet : []);
-        setJobs(Array.isArray(data.jobs) ? data.jobs : INITIAL_JOBS);
-        setReviews(Array.isArray(data.reviews) ? data.reviews : INITIAL_REVIEWS);
+        setJobs(Array.isArray(data.jobs) ? data.jobs : []);
+        setReviews(Array.isArray(data.reviews) ? data.reviews : []);
         const srvPosts: EspacePost[] = Array.isArray(data.espacePosts) ? data.espacePosts : [];
         setEspacePosts(srvPosts);
         void fetchPublicationsCommunaute(50)
@@ -931,6 +897,9 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       }
     } catch (err) {
       console.error('Erreur chargement NAYOPRO:', err);
+      setBootstrapLoadError(
+        "Erreur de lecture des données en ligne. Aucune donnée fictive n'a été affichée — vérifiez votre connexion et réessayez."
+      );
     }
   }, [onRatesUpdated]);
 
@@ -2503,6 +2472,27 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
           }}
           locked={false}
         />
+      )}
+
+      {!isLocked && bootstrapLoadError && (
+        <div
+          role="alert"
+          className="bg-red-50 border-b border-red-200 text-red-900 px-4 py-2.5 text-xs sm:text-sm"
+        >
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-semibold">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
+              <span>{bootstrapLoadError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void fetchBootstrap()}
+              className="px-3 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold transition-colors"
+            >
+              Réessayer
+            </button>
+          </div>
+        </div>
       )}
 
       {securityBlockedMsg && (

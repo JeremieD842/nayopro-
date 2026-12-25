@@ -80,6 +80,9 @@ export const BACKUP_TRIGGER_LABELS: Record<string, { type: BackupKind; label: st
   AUTO_03H_KINSHASA: { type: 'automatique', label: 'Automatique — Quotidienne 03h00 (Kinshasa)' },
   PRE_RESTORE: { type: 'automatique', label: 'Automatique — Sécurité avant restauration' },
   AVANT_SYNC_FIREBASE: { type: 'automatique', label: 'Automatique — Sécurité avant synchronisation Firebase' },
+  AVANT_IMPORT_ADMIN: { type: 'automatique', label: 'Automatique — Sécurité avant importation / restauration' },
+  AVANT_NETTOYAGE_INACTIVITE: { type: 'automatique', label: 'Automatique — Sécurité avant nettoyage inactivité' },
+  AVANT_RETOUR_ARRIERE_CODE: { type: 'automatique', label: 'Automatique — Sécurité avant retour arrière du code' },
   STARTUP_INIT: { type: 'automatique', label: 'Automatique — Initialisation serveur' },
 };
 
