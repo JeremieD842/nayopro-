@@ -1889,6 +1889,27 @@ export const api = {
       '/api/admin/data/import',
       { method: 'POST', body: JSON.stringify({ backup, confirmImport }) }
     ),
+  adminGetSafeBackupSummary: () =>
+    request<import('./safeBackupUtils.ts').SafeBackupSummary>('/api/admin/data/safe-backup/summary'),
+  adminExportSafeBackup: () =>
+    request<{
+      exportedAt: string;
+      version: string;
+      filename: string;
+      secretsStripped: boolean;
+      counts: import('./safeBackupUtils.ts').SafeBackupCategoryCounts;
+      breakdown: import('./safeBackupUtils.ts').SafeBackupBreakdown;
+      data: Record<string, unknown>;
+    }>('/api/admin/data/safe-backup/export'),
+  adminSafeRestoreBackup: (backup: Record<string, unknown>, confirmRestore: boolean) =>
+    request<{
+      ok: boolean;
+      verification: import('./safeBackupUtils.ts').SafeRestoreVerificationResult;
+      stats: PlatformStats;
+    }>('/api/admin/data/safe-backup/restore', {
+      method: 'POST',
+      body: JSON.stringify({ backup, confirmRestore }),
+    }),
   recordPublicVisit: () =>
     request<{ ok: boolean }>('/api/public/visit', { method: 'POST' }),
   getPublicBroadcasts: () =>

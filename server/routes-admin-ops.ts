@@ -11,6 +11,10 @@ import {
   resolveSubscriptionConfig,
   sanitizePaymentNumbers,
 } from '../src/lib/currencyMath.ts';
+import {
+  computeSafeBackupSummary,
+  stripSecretsDeep,
+} from '../src/lib/safeBackupUtils.ts';
 import type {
   AccountCategory,
   CurrencyCode,
@@ -61,6 +65,7 @@ import {
   resolveBillboardAds,
   restoreDatabaseFromBackup,
   runInactivityCleanup,
+  safeMergeDatabaseFromBackup,
   sanitizeUser,
   sanitizeUserForAdmin,
   saveDatabase,
@@ -2477,6 +2482,80 @@ export function registerAdminOpsRoutes(app: Express): void {
         invoices: restored.invoices.length,
         payments: restored.payments.length,
       },
+      stats: computePlatformStats(),
+    });
+  });
+
+  // RÈGLE 11 : Sauvegarde des données sans perte (Admin uniquement, sans mot de passe ni secret)
+  app.get('/api/admin/data/safe-backup/summary', requireAuth, requireRole('ADMIN'), (_req, res) => {
+    const db = getDb();
+    res.json(computeSafeBackupSummary(db as unknown as Record<string, unknown>));
+  });
+
+  app.get('/api/admin/data/safe-backup/export', requireAuth, requireRole('ADMIN'), (_req, res) => {
+    const db = getDb();
+    const summary = computeSafeBackupSummary(db as unknown as Record<string, unknown>);
+    const cleanData = stripSecretsDeep(db as unknown as Record<string, unknown>);
+    const now = new Date();
+    const stamp = now.toISOString().slice(0, 16).replace('T', '_').replace(':', '-');
+    res.json({
+      exportedAt: now.toISOString(),
+      version: 'NAYOpro-safe-backup-v2',
+      filename: `NAYOPRO-sauvegarde-${stamp}.json`,
+      secretsStripped: true,
+      counts: summary.counts,
+      breakdown: summary.breakdown,
+      data: cleanData,
+    });
+  });
+
+  app.post('/api/admin/data/safe-backup/restore', requireAuth, requireRole('ADMIN'), (req, res) => {
+    if (req.body?.confirmRestore !== true) {
+      res.status(400).json({ error: 'Confirmation administrateur obligatoire avant restauration prudente.' });
+      return;
+    }
+    const rawBackup = req.body?.backup;
+    const candidate = (
+      rawBackup && typeof rawBackup === 'object' && 'data' in rawBackup
+        ? (rawBackup as { data: unknown }).data
+        : rawBackup
+    ) as Partial<DatabaseState> | undefined;
+
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
+      res.status(400).json({ error: 'Fichier de sauvegarde NAYOpro invalide.' });
+      return;
+    }
+    const hasCollection =
+      Array.isArray(candidate.users) ||
+      Array.isArray(candidate.providers) ||
+      Array.isArray(candidate.payments) ||
+      Array.isArray(candidate.espacePosts) ||
+      Array.isArray(candidate.billboardAds) ||
+      Boolean(candidate.subscriptionConfig && typeof candidate.subscriptionConfig === 'object');
+
+    if (!hasCollection) {
+      res.status(400).json({ error: 'Aucune collection NAYOpro reconnue dans ce fichier.' });
+      return;
+    }
+
+    const { verification } = safeMergeDatabaseFromBackup(candidate);
+    if (!verification.verified) {
+      res.status(409).json({
+        error: 'Restauration annulée automatiquement : la vérification des anciens comptes ou paiements a échoué.',
+        verification,
+      });
+      return;
+    }
+
+    addAdminLog(
+      'Restauration prudente (Règle 11)',
+      `Avant: ${verification.before.inscriptions} inscr. / ${verification.before.paiements} paiem. → Après: ${verification.after.inscriptions} inscr. / ${verification.after.paiements} paiem. (${verification.addedRecords} ajouté(s), ${verification.keptNewerRecords} conservé(s) intact(s))`
+    );
+    saveDatabase();
+
+    res.json({
+      ok: true,
+      verification,
       stats: computePlatformStats(),
     });
   });

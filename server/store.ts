@@ -32,6 +32,12 @@ import {
 } from '../src/data/kinshasaData.ts';
 import { DEFAULT_EXCHANGE_RATES, WORLD_CURRENCIES, convertFromCdf } from '../src/lib/currencyMath.ts';
 import { resolveAdVisualImage } from '../src/lib/mediaUpload.ts';
+import {
+  computeSafeBackupSummary,
+  mergeArrayLosslessById,
+  mergeConfigObjectLossless,
+  type SafeRestoreVerificationResult,
+} from '../src/lib/safeBackupUtils.ts';
 import type {
   AdminDailySeriesPoint,
   AdminLogEntry,
@@ -2365,6 +2371,171 @@ export function restoreDatabaseFromBackup(backupData: Partial<DatabaseState>): D
   db = restored;
   saveDatabase(db);
   return db;
+}
+
+const SAFE_MERGE_ARRAY_KEYS: ReadonlyArray<keyof DatabaseState> = [
+  'users',
+  'providers',
+  'partners',
+  'departments',
+  'materials',
+  'materialOrders',
+  'machineryFleet',
+  'machineryRentals',
+  'marketingPosters',
+  'quotes',
+  'invoices',
+  'reviews',
+  'reports',
+  'payments',
+  'jobs',
+  'applications',
+  'portfolio',
+  'adminLogs',
+  'billboardAds',
+  'bibliothequeLivres',
+  'bibliothequeAuteurs',
+  'bibliothequeAchats',
+  'problemRequests',
+  'contactMessages',
+  'adminNotifications',
+  'registrationDrafts',
+  'conversations',
+  'espacePosts',
+  'waitingDemands',
+  'urgentBroadcasts',
+  'traceabilityJournal',
+  'callLogs',
+  'sosAlerts',
+  'cvLogs',
+  'broadcasts',
+  'staffPosts',
+  'employeeDossiers',
+  'employeeActivityLogs',
+  'hierarchyReports',
+  'employeePayments',
+  'identityVerifications',
+  'remarquesClients',
+  'chatSignalements',
+  'commerceProducts',
+  'commerceOrders',
+  'commerceDisputes',
+  'commerceReviews',
+];
+
+export function createPreRestoreSnapshot(): boolean {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const snapPath = path.join(DATA_DIR, `nayopro-pre-restore-${stamp}.json`);
+    const resolvedSnap = path.resolve(snapPath);
+    if (!resolvedSnap.startsWith(path.resolve(DATA_DIR) + path.sep)) {
+      return false;
+    }
+    fs.writeFileSync(resolvedSnap, JSON.stringify(db, null, 2), 'utf8');
+    return true;
+  } catch (err) {
+    console.error('Erreur snapshot pré-restauration:', err);
+    return false;
+  }
+}
+
+export function safeMergeDatabaseFromBackup(
+  rawBackupData: Partial<DatabaseState>
+): { db: DatabaseState; verification: SafeRestoreVerificationResult } {
+  const snapshotCreated = createPreRestoreSnapshot();
+  const safeBackup = stripUnsafeKeys(rawBackupData) as Record<string, unknown>;
+
+  const beforeSummary = computeSafeBackupSummary(db as unknown as Record<string, unknown>);
+  const beforeUserIds = new Set(db.users.map((u) => u.id));
+  const beforePaymentIds = new Set(db.payments.map((p) => p.id));
+
+  const working = structuredClone(db) as unknown as Record<string, unknown>;
+  let addedRecords = 0;
+  let keptNewerRecords = 0;
+  let migratedFieldsCount = 0;
+
+  for (const key of SAFE_MERGE_ARRAY_KEYS) {
+    const incomingVal = safeBackup[key];
+    if (!Array.isArray(incomingVal)) continue;
+    const mergedRes = mergeArrayLosslessById(working[key], incomingVal);
+    working[key] = mergedRes.merged;
+    addedRecords += mergedRes.addedCount;
+    keptNewerRecords += mergedRes.keptNewerCount;
+    migratedFieldsCount += mergedRes.migratedFieldsCount;
+  }
+
+  // Configurations : préserve toujours les clés existantes et plus récentes
+  working.subscriptionConfig = mergeConfigObjectLossless(
+    working.subscriptionConfig as Record<string, unknown>,
+    safeBackup.subscriptionConfig
+  );
+  working.exchangeRates = mergeConfigObjectLossless(
+    working.exchangeRates as Record<string, unknown>,
+    safeBackup.exchangeRates
+  );
+  working.siteSettings = mergeConfigObjectLossless(
+    working.siteSettings as Record<string, unknown>,
+    safeBackup.siteSettings
+  );
+
+  // Conserve systématiquement les identifiants/secrets critiques de l'instance actuelle
+  working.adminCredentialHash = db.adminCredentialHash;
+  working.adminCredentialOverriddenAt = db.adminCredentialOverriddenAt;
+  working.adminPinHash = db.adminPinHash;
+  working.adminEmailOverride = db.adminEmailOverride;
+  working.adminPhoneOverride = db.adminPhoneOverride;
+  working.adminIpSecurity = db.adminIpSecurity;
+  working.revokedAdminJtis = db.revokedAdminJtis;
+  working.bossSettings = db.bossSettings;
+  working.boss2faRecoveryAnswerHash = db.boss2faRecoveryAnswerHash;
+  working.postAccessCodes = db.postAccessCodes;
+  working.patronDelegatedAuth = db.patronDelegatedAuth;
+
+  const mergedState = working as unknown as DatabaseState;
+
+  // Vérification automatique : aucun ancien compte ni ancien paiement ne doit manquer
+  const afterUserIds = new Set(mergedState.users.map((u) => u.id));
+  const afterPaymentIds = new Set(mergedState.payments.map((p) => p.id));
+
+  let missingOldUsersCount = 0;
+  for (const id of beforeUserIds) {
+    if (!afterUserIds.has(id)) missingOldUsersCount += 1;
+  }
+  let missingOldPaymentsCount = 0;
+  for (const id of beforePaymentIds) {
+    if (!afterPaymentIds.has(id)) missingOldPaymentsCount += 1;
+  }
+
+  // Sécurité absolue : n'écrit sur disque que si la vérification passe à 100%
+  if (missingOldUsersCount === 0 && missingOldPaymentsCount === 0) {
+    db = mergedState;
+    saveDatabase(db);
+  }
+
+  const afterSummary = computeSafeBackupSummary(db as unknown as Record<string, unknown>);
+  const verified = missingOldUsersCount === 0 && missingOldPaymentsCount === 0;
+
+  return {
+    db,
+    verification: {
+      ok: verified,
+      verified,
+      before: beforeSummary.counts,
+      after: afterSummary.counts,
+      beforeBreakdown: beforeSummary.breakdown,
+      afterBreakdown: afterSummary.breakdown,
+      missingOldUsersCount,
+      missingOldPaymentsCount,
+      addedRecords,
+      keptNewerRecords,
+      migratedFieldsCount,
+      snapshotCreated,
+      verifiedAt: new Date().toISOString(),
+    },
+  };
 }
 
 function activeDb(): DatabaseState {

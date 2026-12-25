@@ -60,6 +60,7 @@ import {
   FESTIVE_TYPE_OPTIONS,
   FestiveBanner,
 } from './FestiveBanner.tsx';
+import { AdminSafeBackupPanel } from './AdminSafeBackupPanel.tsx';
 import {
   ADMIN_I18N,
   type AdminCoreContext,
@@ -1404,6 +1405,11 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
               </div>
             </section>
           )}
+
+          {/* ================================================================ */}
+          {/* BLOC SAUVEGARDE DES DONNÉES (RÈGLE 11, ADMIN UNIQUEMENT)         */}
+          {/* ================================================================ */}
+          {isAdminVerified && <AdminSafeBackupPanel core={core} />}
 
           <form
             onSubmit={handleSavePricingAndRates}
