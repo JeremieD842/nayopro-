@@ -1779,10 +1779,13 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
       serverVisitorRaw?.total || 0,
       serverVisitorRaw?.dailyLog || {}
     );
-    if (visitorStats && visitorStats.total >= serverVisitorStats.total) {
+    if (visitorStats && visitorStats.total >= serverVisitorStats.total && visitorStats.dailyLog.length >= serverVisitorStats.dailyLog.length) {
       return visitorStats;
     }
-    return serverVisitorStats;
+    if (serverVisitorStats.total > 0 || serverVisitorStats.dailyLog.length > 0) {
+      return serverVisitorStats;
+    }
+    return visitorStats || serverVisitorStats;
   }, [visitorStats, data]);
 
   const filteredQuotes = (data?.quotes || []).filter(

@@ -219,6 +219,7 @@ export function normalizeKinshasaPhone(raw: string): string {
   }
   if (digits.startsWith('00242')) return `242${digits.slice(5)}`;
   if (digits.startsWith('242')) return digits;
+  if (digits.startsWith('00') && digits.length >= 10) return digits.slice(2);
   if (digits.startsWith('0') && digits.length >= 9) return `243${digits.slice(1)}`;
   if (digits.length === 9 && (digits.startsWith('8') || digits.startsWith('9'))) return `243${digits}`;
   return digits;

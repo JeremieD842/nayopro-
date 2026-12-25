@@ -1,86 +1,42 @@
 import type { BillboardAd } from '../types.ts';
 import { recordPubViewOnline } from './firestoreSync.ts';
-import { getVisitorDateKey } from './security.ts';
 
-const DAILY_VIEWS_STORAGE_KEY = 'nayopro_pub_views_daily';
-const memoryViewedIds = new Set<string>();
+const RECENT_VIEW_BURST_MS = 2000;
+const recentViewTimestamps = new Map<string, number>();
 const inFlightViewIds = new Set<string>();
-
-interface StoredDailyViews {
-  date: string;
-  ids: string[];
-}
-
-function readDailyViewedSet(): Set<string> {
-  const today = getVisitorDateKey();
-  const out = new Set<string>();
-  for (const key of memoryViewedIds) {
-    if (key.startsWith(`${today}:`)) {
-      out.add(key.slice(today.length + 1));
-    }
-  }
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return out;
-  }
-  try {
-    const raw = window.localStorage.getItem(DAILY_VIEWS_STORAGE_KEY);
-    if (!raw) return out;
-    const parsed = JSON.parse(raw) as Partial<StoredDailyViews>;
-    if (parsed.date !== today || !Array.isArray(parsed.ids)) {
-      return out;
-    }
-    for (const id of parsed.ids) {
-      if (typeof id === 'string' && id) {
-        out.add(id);
-        memoryViewedIds.add(`${today}:${id}`);
-      }
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return out;
-}
 
 export function hasViewedAdToday(adId: string): boolean {
   const cleanId = (adId || '').trim();
   if (!cleanId) return true;
   if (inFlightViewIds.has(cleanId)) return true;
-  const set = readDailyViewedSet();
-  return set.has(cleanId);
+  const lastTs = recentViewTimestamps.get(cleanId) || 0;
+  return Date.now() - lastTs < RECENT_VIEW_BURST_MS;
 }
 
 export function markAdViewedToday(adId: string): void {
   const cleanId = (adId || '').trim();
   if (!cleanId) return;
-  const today = getVisitorDateKey();
-  memoryViewedIds.add(`${today}:${cleanId}`);
-  const set = readDailyViewedSet();
-  set.add(cleanId);
-  if (typeof window !== 'undefined' && window.localStorage) {
-    try {
-      const payload: StoredDailyViews = {
-        date: today,
-        ids: Array.from(set).slice(-500),
-      };
-      window.localStorage.setItem(DAILY_VIEWS_STORAGE_KEY, JSON.stringify(payload));
-    } catch {
-      // ignore quota/private mode errors
-    }
-  }
+  recentViewTimestamps.set(cleanId, Date.now());
 }
 
-export async function tryRecordAdViewAfter3s(adId: string): Promise<boolean> {
+export async function tryRecordAdViewAfter3s(
+  adId: string,
+  adSnapshot?: Partial<BillboardAd> | null
+): Promise<{ recorded: boolean; nextViews?: number }> {
   const cleanId = (adId || '').trim();
   if (!cleanId || hasViewedAdToday(cleanId)) {
-    return false;
+    return { recorded: false };
   }
   inFlightViewIds.add(cleanId);
-  markAdViewedToday(cleanId);
   try {
-    const res = await recordPubViewOnline(cleanId);
-    return res.viewsCount > 0;
+    const res = await recordPubViewOnline(adSnapshot ? { ...adSnapshot, adId: cleanId } : cleanId);
+    if (res.viewsCount > 0) {
+      markAdViewedToday(cleanId);
+      return { recorded: true, nextViews: res.nextViews };
+    }
+    return { recorded: false };
   } catch {
-    return false;
+    return { recorded: false };
   } finally {
     inFlightViewIds.delete(cleanId);
   }

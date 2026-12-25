@@ -1365,6 +1365,40 @@
         "actif": { "type": "boolean" }
       },
       "required": ["code", "nom"]
+    },
+    "AuthLookup": {
+      "title": "AuthLookup",
+      "description": "Hashed identifier lookup index for multi-identifier authentication without exposing PII.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "matricule": { "type": "string", "maxLength": 60 },
+        "role": { "type": "string", "enum": ["CLIENT", "PRESTATAIRE", "ENTREPRISE"] },
+        "province": { "type": "string", "maxLength": 80 },
+        "commune": { "type": "string", "maxLength": 80 },
+        "suspended": { "type": "boolean" },
+        "secretHash": { "type": "string", "maxLength": 256 },
+        "passwordHash": { "type": "string", "maxLength": 256 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "matricule", "role"]
+    },
+    "MatriculeCounters": {
+      "title": "MatriculeCounters",
+      "description": "Monotonic per-category matricule sequence counters.",
+      "type": "object",
+      "properties": {
+        "CL": { "type": "number" },
+        "EX": { "type": "number" },
+        "VD": { "type": "number" },
+        "FO": { "type": "number" },
+        "EN": { "type": "number" },
+        "JB": { "type": "number" },
+        "CV": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
     }
   },
   "firestore": {
@@ -1375,6 +1409,10 @@
     "/system_meta/visitor_stats": {
       "schema": { "$ref": "#/entities/VisitorStats" },
       "description": "Admin-only visitor statistics counter."
+    },
+    "/system_meta/matricule_counters": {
+      "schema": { "$ref": "#/entities/MatriculeCounters" },
+      "description": "Monotonic per-category matricule sequence counters."
     },
     "/system_meta/{metaId}": {
       "schema": { "$ref": "#/entities/SystemCatalogMeta" },
@@ -1615,6 +1653,10 @@
     "/langues/{langueId}": {
       "schema": { "$ref": "#/entities/LangueDoc" },
       "description": "Admin-managed language configurations."
+    },
+    "/auth_lookup/{lookupId}": {
+      "schema": { "$ref": "#/entities/AuthLookup" },
+      "description": "Hashed identifier lookup records (no PII) for login by email, phone, or matricule."
     }
   }
 }

@@ -1322,7 +1322,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
               <input
                 type="file"
                 accept="image/*"
-                capture={'camera' as unknown as 'environment'}
+                capture="environment"
                 onChange={handlePhotoProblem}
                 className="sr-only"
               />
@@ -3169,7 +3169,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                     <input
                       type="file"
                       accept="image/*"
-                      capture={'camera' as unknown as 'environment'}
+                      capture="user"
                       onChange={handleExpPhotoChange}
                       className="sr-only"
                     />

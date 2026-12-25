@@ -1160,10 +1160,18 @@ export const api = {
       `/api/ads/${encodeURIComponent(adId)}/comments/${encodeURIComponent(commentId)}/reply`,
       { method: 'POST', body: JSON.stringify({ text }) }
     ),
-  trackAd: (id: string, action: 'VIEW_PROFILE' | 'WHATSAPP' | 'CALL' | 'CLICK' | 'MESSAGE' | string) =>
-    request<{ ok: boolean }>(`/api/ads/${encodeURIComponent(id)}/track`, {
+  trackAd: (
+    id: string,
+    action: 'VIEW' | 'VIEW_PROFILE' | 'WHATSAPP' | 'CALL' | 'CLICK' | 'MESSAGE' | string,
+    adSnapshot?: Partial<BillboardAd>
+  ) =>
+    request<{ ok: boolean; vues?: number; vues_totales?: number }>(`/api/ads/${encodeURIComponent(id)}/track`, {
       method: 'POST',
-      body: JSON.stringify({ action, visitorId: getOrCreateVisitorClientId() }),
+      body: JSON.stringify({
+        action,
+        visitorId: getOrCreateVisitorClientId(),
+        ...(adSnapshot ? { adSnapshot } : {}),
+      }),
     }),
   trackContactIntent: (kind: string, id: string, channel: string, sourceBlock?: string) =>
     request<{ ok: boolean }>('/api/contact/intent', {
@@ -1936,6 +1944,14 @@ export const api = {
     }>('/api/admin/sync-firestore-members', {
       method: 'POST',
       body: JSON.stringify({ users, providers }),
+    }),
+  adminRepairMatricules: () =>
+    request<{
+      ok: boolean;
+      repairedCount: number;
+      repaired: Array<{ userId: string; oldMatricule: string; newMatricule: string; name: string }>;
+    }>('/api/admin/users/repair-matricules', {
+      method: 'POST',
     }),
   adminInitBillboardMediaUpload: (payload: {
     fileName: string;

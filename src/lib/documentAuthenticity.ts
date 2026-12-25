@@ -276,28 +276,7 @@ export async function verifyRealProfilePhoto(
       img.src = dataUrl;
     });
 
-    if (
-      signals.includes('SYNTHETIC_FLAT_GRADIENT') &&
-      !hasCameraExif
-    ) {
-      return {
-        allowed: false,
-        isAiSuspected: true,
-        message: AI_PHOTO_REJECT_MESSAGE,
-        signals,
-        checkedAt,
-      };
-    }
-    if (signals.includes('SQUARE_AI_PRESET_RESOLUTION') && !hasCameraExif) {
-      // Exact 512x512 / 1024x1024 square with zero camera EXIF is strongly indicative of AI output
-      return {
-        allowed: false,
-        isAiSuspected: true,
-        message: AI_PHOTO_REJECT_MESSAGE,
-        signals,
-        checkedAt,
-      };
-    }
+    // Only AI metadata or suspect AI filenames reject photos; real WhatsApp/webcam/gallery photos often strip EXIF or have smooth studio backgrounds.
   }
 
   return {
@@ -411,15 +390,7 @@ export async function verifyRealProfilePhotoFile(
       URL.revokeObjectURL(objUrl);
     }
 
-    if ((signals.includes('SYNTHETIC_FLAT_GRADIENT') || signals.includes('SQUARE_AI_PRESET_RESOLUTION')) && !hasCameraExif) {
-      return {
-        allowed: false,
-        isAiSuspected: true,
-        message: AI_PHOTO_REJECT_MESSAGE,
-        signals,
-        checkedAt,
-      };
-    }
+    // Only explicit AI metadata or suspect AI filenames trigger rejection so real gallery/camera photos without EXIF always succeed.
   }
 
   return {

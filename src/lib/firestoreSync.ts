@@ -5099,7 +5099,7 @@ export async function recordVisitorVisit(): Promise<void> {
   }
 }
 
-export async function fetchVisitorStats(): Promise<VisitorStats> {
+export async function fetchVisitorStatsStrict(): Promise<VisitorStats | null> {
   try {
     const statsRef = doc(firestoreDb, COLLECTIONS.meta, 'visitor_stats');
     const snap = await getDoc(statsRef);
@@ -5109,9 +5109,13 @@ export async function fetchVisitorStats(): Promise<VisitorStats> {
       return computeVisitorAggregates(Number(d.total) || 0, rawDaily);
     }
   } catch (err) {
-    console.warn('fetchVisitorStats notice:', err);
+    console.warn('fetchVisitorStatsStrict notice:', err);
   }
-  return computeVisitorAggregates(0, {});
+  return null;
+}
+
+export async function fetchVisitorStats(): Promise<VisitorStats> {
+  return (await fetchVisitorStatsStrict()) ?? computeVisitorAggregates(0, {});
 }
 
 export async function saveBroadcastMessageOnline(
@@ -5335,6 +5339,33 @@ export async function fetchOnlineUtilisateursForAdmin(): Promise<UserAccount[]> 
   } catch {
     return [];
   }
+}
+
+export async function repairFirestoreDuplicateMatriculesOnline(
+  repairedEntries: Array<{ userId: string; oldMatricule?: string; newMatricule: string }>
+): Promise<number> {
+  if (!Array.isArray(repairedEntries) || repairedEntries.length === 0) return 0;
+  let updated = 0;
+  for (const item of repairedEntries) {
+    const uid = String(item.userId || '').trim();
+    const nextCode = String(item.newMatricule || '').trim().toUpperCase();
+    if (!uid || !nextCode) continue;
+    try {
+      await setDoc(
+        doc(firestoreDb, 'users', uid),
+        { matricule: nextCode, updatedAt: serverTimestamp() },
+        { merge: true }
+      );
+      await updateDoc(doc(firestoreDb, COLLECTIONS.utilisateurs, uid), {
+        matricule: nextCode,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+      updated += 1;
+    } catch {
+      // ignore individual permission/missing doc failures
+    }
+  }
+  return updated;
 }
 
 export async function recoverUserByPhoneOnline(phoneQuery: string): Promise<UserAccount | null> {
@@ -5772,23 +5803,45 @@ export function subscribePubZonePricingOnline(onUpdate: (pricing: BillboardZoneP
 
 export async function recordPubViewOnline(
   target: string | { pubId?: string; adId?: string; [k: string]: any }
-): Promise<{ viewsCount: number }> {
+): Promise<{ viewsCount: number; nextViews?: number }> {
+  const rawId = typeof target === 'string' ? target : target.pubId || target.adId || target.id || '';
+  const exactId = (rawId || '').trim();
+  if (!exactId || exactId.includes('/')) {
+    return { viewsCount: 0 };
+  }
+  const adSnapshot = typeof target === 'object' && target ? target : undefined;
+
+  let fsOk = false;
   try {
-    const rawId = typeof target === 'string' ? target : target.pubId || target.adId || '';
-    const exactId = (rawId || '').trim();
-    if (!exactId || exactId.includes('/')) {
-      return { viewsCount: 0 };
-    }
-    const safeId = exactId;
-    const refDoc = doc(firestoreDb, COLLECTIONS.publicites, safeId);
+    const refDoc = doc(firestoreDb, COLLECTIONS.publicites, exactId);
     await updateDoc(refDoc, {
       vues: increment(1),
       vues_totales: increment(1),
     });
-    return { viewsCount: 1 };
+    fsOk = true;
   } catch {
-    return { viewsCount: 0 };
+    fsOk = false;
   }
+
+  let serverOk = false;
+  let nextViews: number | undefined;
+  try {
+    const trackRes = await api.trackAd(exactId, 'VIEW', adSnapshot as Partial<BillboardAd> | undefined);
+    if (trackRes?.ok) {
+      serverOk = true;
+      const serverVal = Math.max(Number(trackRes.vues || 0), Number(trackRes.vues_totales || 0));
+      if (Number.isFinite(serverVal) && serverVal > 0) {
+        nextViews = serverVal;
+      }
+    }
+  } catch {
+    serverOk = false;
+  }
+
+  return {
+    viewsCount: fsOk || serverOk ? 1 : 0,
+    ...(typeof nextViews === 'number' ? { nextViews } : {}),
+  };
 }
 
 export async function recordPubActionOnline(

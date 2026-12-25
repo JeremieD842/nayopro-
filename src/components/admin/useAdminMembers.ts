@@ -1146,7 +1146,10 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
     return true;
   };
 
-  const nonAdminUsers = useMemo(() => (data?.users || []).filter((u) => u.role !== 'ADMIN'), [data?.users]);
+  const nonAdminUsers = useMemo(
+    () => (data?.users || []).filter((u) => u.role !== 'ADMIN' && !u.inactiveCleanedAt),
+    [data?.users]
+  );
 
   const memberMetas = useMemo(() => nonAdminUsers.map(getUserMeta), [nonAdminUsers, data?.providers, data?.reports, data?.applications, lang]);
 

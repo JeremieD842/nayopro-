@@ -1284,7 +1284,7 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
                     <input
                       type="file"
                       accept="image/*"
-                      capture={'camera' as unknown as 'environment'}
+                      capture="environment"
                       className="sr-only"
                       onChange={(e) => {
                         const f = e.target.files?.[0];
@@ -1341,7 +1341,7 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
                     <input
                       type="file"
                       accept="image/*"
-                      capture={'camera' as unknown as 'environment'}
+                      capture="environment"
                       className="sr-only"
                       onChange={(e) => {
                         const f = e.target.files?.[0];
@@ -1805,7 +1805,7 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
                   <input
                     type="file"
                     accept="image/*"
-                    capture={'camera' as unknown as 'environment'}
+                    capture="environment"
                     className="sr-only"
                     onChange={(e) => {
                       const f = e.target.files?.[0];

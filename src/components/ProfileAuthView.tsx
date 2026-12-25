@@ -41,7 +41,7 @@ import {
   findCountryByCode,
   WORLD_COUNTRIES,
 } from '../data/worldCountries.ts';
-import { api, buildWhatsAppLink, getAuthToken, saveEmployeeSession } from '../lib/api.ts';
+import { api, buildWhatsAppLink, getAuthToken, saveEmployeeSession, setAuthToken } from '../lib/api.ts';
 import {
   loginUserWithWhatsappAndSecretCode,
   registerUserWithWhatsappThenFirestore,
@@ -68,7 +68,11 @@ import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/form
 import { SITE_LANGUAGES, tx, useLanguage } from '../lib/i18n.tsx';
 import { BusyLabel, useActionLock } from '../lib/useActionLock.ts';
 import { compressPhotoForBillboard, validatePhotoFile } from '../lib/mediaUpload.ts';
-import { compressImageFile } from '../lib/v5Assets.ts';
+import {
+  MAX_REGISTRATION_PHOTO_BYTES,
+  formatRegistrationPhotoSizeError,
+  validateAndCompressRegistrationPhoto,
+} from '../lib/v5Assets.ts';
 import { Boss2faStepPanel, type Boss2faChallengeState } from './Boss2faStepPanel.tsx';
 import type {
   DepartmentItem,
@@ -447,6 +451,13 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (file.size > MAX_REGISTRATION_PHOTO_BYTES) {
+      const sizeErr = formatRegistrationPhotoSizeError(file.size);
+      setAvatarDataUrl('');
+      setFieldErrors((prev) => ({ ...prev, regAvatar: sizeErr }));
+      setErrorMsg(sizeErr);
+      return;
+    }
     const authCheck = await verifyRealProfilePhotoFile(file, kind);
     if (!authCheck.allowed) {
       setAvatarDataUrl('');
@@ -456,13 +467,18 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
       return;
     }
     try {
-      const compressed = await compressImageFile(file, 720, 0.72);
+      const compressed = await validateAndCompressRegistrationPhoto(file, 720, 0.72);
       setAvatarDataUrl(compressed);
       setAvatarAuthResult(authCheck);
       setFieldErrors((prev) => ({ ...prev, regAvatar: '' }));
       setErrorMsg(null);
-    } catch {
-      setErrorMsg(tx(lang, 'Impossible de charger la photo de profil.', 'Ekokaki kozwa fɔtɔ te.', 'Unable to load profile photo.', 'Imeshindikana kupakia picha ya wasifu.'));
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : tx(lang, 'Impossible de charger la photo de profil.', 'Ekokaki kozwa fɔtɔ te.', 'Unable to load profile photo.', 'Imeshindikana kupakia picha ya wasifu.');
+      setFieldErrors((prev) => ({ ...prev, regAvatar: msg }));
+      setErrorMsg(msg);
     }
   };
 
@@ -470,6 +486,13 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (file.size > MAX_REGISTRATION_PHOTO_BYTES) {
+      const sizeErr = formatRegistrationPhotoSizeError(file.size);
+      setRegCompanyLogoUrl('');
+      setFieldErrors((prev) => ({ ...prev, regCompanyLogo: sizeErr }));
+      setErrorMsg(sizeErr);
+      return;
+    }
     const authCheck = await verifyRealProfilePhotoFile(file, 'LOGO');
     if (!authCheck.allowed) {
       setRegCompanyLogoUrl('');
@@ -479,13 +502,18 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
       return;
     }
     try {
-      const compressed = await compressImageFile(file, 720, 0.75);
+      const compressed = await validateAndCompressRegistrationPhoto(file, 720, 0.75);
       setRegCompanyLogoUrl(compressed);
       setRegCompanyLogoAuthResult(authCheck);
       setFieldErrors((prev) => ({ ...prev, regCompanyLogo: '' }));
       setErrorMsg(null);
-    } catch {
-      setErrorMsg(tx(lang, 'Impossible de charger le logo.', 'Ekokaki kozwa logo te.', 'Unable to load logo.', 'Imeshindikana kupakia nembo.'));
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : tx(lang, 'Impossible de charger le logo.', 'Ekokaki kozwa logo te.', 'Unable to load logo.', 'Imeshindikana kupakia nembo.');
+      setFieldErrors((prev) => ({ ...prev, regCompanyLogo: msg }));
+      setErrorMsg(msg);
     }
   };
 
@@ -493,9 +521,16 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (file.size > MAX_REGISTRATION_PHOTO_BYTES) {
+      const sizeErr = formatRegistrationPhotoSizeError(file.size);
+      setRegIdDocPhotoUrl('');
+      setFieldErrors((prev) => ({ ...prev, regIdDocPhoto: sizeErr }));
+      setErrorMsg(sizeErr);
+      return;
+    }
     setRegIdScanBusy(true);
     try {
-      const url = await compressImageFile(file, 1080, 0.82);
+      const url = await validateAndCompressRegistrationPhoto(file, 1080, 0.82);
       setRegIdDocPhotoUrl(url);
       const resAuth = await verifyDocumentAuthenticity(url, 'IDENTITY', file.name);
       setRegIdAuthResult(resAuth);
@@ -507,8 +542,10 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
       } else {
         setFieldErrors((prev) => ({ ...prev, regIdDocPhoto: '' }));
       }
-    } catch {
-      setErrorMsg("Impossible de lire la photo du document d'identité.");
+    } catch (err) {
+      const msg = err instanceof Error && err.message ? err.message : "Impossible de lire la photo du document d'identité.";
+      setFieldErrors((prev) => ({ ...prev, regIdDocPhoto: msg }));
+      setErrorMsg(msg);
     } finally {
       setRegIdScanBusy(false);
     }
@@ -518,9 +555,16 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (file.size > MAX_REGISTRATION_PHOTO_BYTES) {
+      const sizeErr = formatRegistrationPhotoSizeError(file.size);
+      setUpIdCardPhotoUrl('');
+      setFieldErrors((prev) => ({ ...prev, upIdCard: sizeErr }));
+      setErrorMsg(sizeErr);
+      return;
+    }
     setUpIdScanBusy(true);
     try {
-      const url = await compressImageFile(file, 1080, 0.82);
+      const url = await validateAndCompressRegistrationPhoto(file, 1080, 0.82);
       setUpIdCardPhotoUrl(url);
       const authRes = await verifyDocumentAuthenticity(url, 'IDENTITY', file.name);
       setUpIdAuthResult(authRes);
@@ -532,8 +576,10 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
       } else {
         setFieldErrors((prev) => ({ ...prev, upIdCard: '' }));
       }
-    } catch {
-      setErrorMsg('Impossible de lire la pièce d’identité.');
+    } catch (err) {
+      const msg = err instanceof Error && err.message ? err.message : 'Impossible de lire la pièce d’identité.';
+      setFieldErrors((prev) => ({ ...prev, upIdCard: msg }));
+      setErrorMsg(msg);
     } finally {
       setUpIdScanBusy(false);
     }
@@ -543,16 +589,24 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (file.size > MAX_REGISTRATION_PHOTO_BYTES) {
+      const sizeErr = formatRegistrationPhotoSizeError(file.size);
+      setUpSelfiePhotoUrl('');
+      setFieldErrors((prev) => ({ ...prev, upSelfie: sizeErr }));
+      setErrorMsg(sizeErr);
+      return;
+    }
     const kind = upgradeMode === 'company' ? 'LOGO' : 'PHOTO';
     const authCheck = await verifyRealProfilePhotoFile(file, kind);
     if (!authCheck.allowed) {
       setUpSelfiePhotoUrl('');
       setUpSelfieAuthResult(authCheck);
       setFieldErrors((prev) => ({ ...prev, upSelfie: AI_PHOTO_REJECT_MESSAGE }));
+      setErrorMsg(AI_PHOTO_REJECT_MESSAGE);
       return;
     }
     try {
-      const url = await compressImageFile(file, 720, 0.75);
+      const url = await validateAndCompressRegistrationPhoto(file, 720, 0.75);
       setUpSelfiePhotoUrl(url);
       setUpSelfieAuthResult(authCheck);
       if (upgradeMode === 'company') {
@@ -560,8 +614,11 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
         setUpCompanyLogoAuthResult(authCheck);
       }
       setFieldErrors((prev) => ({ ...prev, upSelfie: '' }));
-    } catch {
-      setErrorMsg('Impossible de lire votre photo.');
+      setErrorMsg(null);
+    } catch (err) {
+      const msg = err instanceof Error && err.message ? err.message : 'Impossible de lire votre photo.';
+      setFieldErrors((prev) => ({ ...prev, upSelfie: msg }));
+      setErrorMsg(msg);
     }
   };
 
@@ -569,20 +626,31 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (file.size > MAX_REGISTRATION_PHOTO_BYTES) {
+      const sizeErr = formatRegistrationPhotoSizeError(file.size);
+      setUpCompanyLogoUrl('');
+      setFieldErrors((prev) => ({ ...prev, upCompanyLogo: sizeErr }));
+      setErrorMsg(sizeErr);
+      return;
+    }
     const authCheck = await verifyRealProfilePhotoFile(file, 'LOGO');
     if (!authCheck.allowed) {
       setUpCompanyLogoUrl('');
       setUpCompanyLogoAuthResult(authCheck);
       setFieldErrors((prev) => ({ ...prev, upCompanyLogo: AI_PHOTO_REJECT_MESSAGE }));
+      setErrorMsg(AI_PHOTO_REJECT_MESSAGE);
       return;
     }
     try {
-      const url = await compressImageFile(file, 720, 0.75);
+      const url = await validateAndCompressRegistrationPhoto(file, 720, 0.75);
       setUpCompanyLogoUrl(url);
       setUpCompanyLogoAuthResult(authCheck);
       setFieldErrors((prev) => ({ ...prev, upCompanyLogo: '' }));
-    } catch {
-      setErrorMsg('Impossible de lire le logo.');
+      setErrorMsg(null);
+    } catch (err) {
+      const msg = err instanceof Error && err.message ? err.message : 'Impossible de lire le logo.';
+      setFieldErrors((prev) => ({ ...prev, upCompanyLogo: msg }));
+      setErrorMsg(msg);
     }
   };
 
@@ -948,6 +1016,11 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
       return;
     }
 
+    if (file.size > MAX_REGISTRATION_PHOTO_BYTES) {
+      setClientAvatarError(formatRegistrationPhotoSizeError(file.size));
+      return;
+    }
+
     const check = validatePhotoFile(file);
     if (!check.ok) {
       setClientAvatarError(check.error || tx(lang, 'Format photo non supporté (JPG, PNG, WEBP).', 'Fɔtɔ esengeli JPG, PNG, WEBP.', 'Unsupported photo format (JPG, PNG, WEBP).', 'Aina ya picha haikubaliwi (JPG, PNG, WEBP).'));
@@ -1041,7 +1114,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                       <input
                         type="file"
                         accept="image/*"
-                        capture={'camera' as unknown as 'environment'}
+                        capture="user"
                         aria-label="Prendre une photo"
                         className="sr-only"
                         onChange={handleClientAvatarFileChange}
@@ -1850,7 +1923,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                       <input
                         type="file"
                         accept="image/*"
-                        capture={'camera' as unknown as 'environment'}
+                        capture="environment"
                         className="sr-only"
                         onChange={(ev) => void handleUpgradeIdCardFile(ev)}
                       />
@@ -1910,7 +1983,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                       <input
                         type="file"
                         accept="image/*"
-                        capture={'camera' as unknown as 'environment'}
+                        capture={upgradeMode === 'company' ? 'environment' : 'user'}
                         className="sr-only"
                         onChange={(ev) => void handleUpgradeSelfieFile(ev)}
                       />
@@ -1948,7 +2021,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                         <input
                           type="file"
                           accept="image/*"
-                          capture={'camera' as unknown as 'environment'}
+                          capture="environment"
                           className="sr-only"
                           onChange={(ev) => void handleUpgradeCompanyLogoFile(ev)}
                         />
@@ -2011,7 +2084,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                         try {
                           let url = '';
                           if (file.type.startsWith('image/')) {
-                            url = await compressImageFile(file, 1080, 0.82);
+                            url = await validateAndCompressRegistrationPhoto(file, 1080, 0.82);
                           } else {
                             url = await new Promise<string>((resolve, reject) => {
                               const reader = new FileReader();
@@ -2380,9 +2453,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
               deliveryToday: true,
             }).catch(() => {});
           } else if (accountType === 'ENTREPRISE') {
-            const entMatricule = res.user.matricule?.startsWith('NAYO-ENT')
-              ? res.user.matricule
-              : (res.user.matricule || 'NAYO-ENT-001').replace('NAYO-EN-', 'NAYO-ENT-');
+            const entMatricule = res.user.matricule || 'NAYO-EN-0001';
             await saveEntrepriseOnline({
               id: res.provider?.id || `ent_${res.user.id}`,
               userId: res.user.id,
@@ -2493,10 +2564,18 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
         const codeVal = loginMethod === 'code' ? loginSecretCode.trim() : (loginPassword.trim() || loginSecretCode.trim());
         if (!idVal) {
           nextErrs.loginMatricule = tx(lang, 'Entrez votre numéro WhatsApp, e-mail ou Matricule NAYOPRO.', 'Koma nimero ya WhatsApp, e-mail to Matricule NAYOPRO.', 'Enter your WhatsApp number, email or NAYOPRO ID.', 'Weka namba yako ya WhatsApp, barua pepe au Kitambulisho cha NAYOPRO.');
+          if (loginMethod === 'password') {
+            nextErrs.loginPhone = nextErrs.loginMatricule;
+          }
           if (!firstId) firstId = loginMethod === 'code' ? 'login-matricule' : 'login-phone';
         }
-        if (!/^\d{4}$/.test(codeVal)) {
-          nextErrs.loginSecretCode = tx(lang, 'Votre Code Secret doit contenir exactement 4 chiffres.', 'Code Secret na yo ezalaka na ba chiffres 4.', 'Your Secret Code must contain exactly 4 digits.', 'Nambari yako ya Siri ina tarakimu 4 kamili.');
+        if (loginMethod === 'code' ? !/^\d{4}$/.test(codeVal) : codeVal.length < 4) {
+          const codeErr =
+            loginMethod === 'code'
+              ? tx(lang, 'Votre Code Secret doit contenir exactement 4 chiffres.', 'Code Secret na yo ezalaka na ba chiffres 4.', 'Your Secret Code must contain exactly 4 digits.', 'Nambari yako ya Siri ina tarakimu 4 kamili.')
+              : tx(lang, 'Entrez votre Code Secret (4 chiffres) ou votre mot de passe.', 'Koma Code Secret (4 chiffres) to mot de passe na yo.', 'Enter your 4-digit Secret Code or password.', 'Weka Neno la siri au nenosiri lako.');
+          nextErrs.loginSecretCode = codeErr;
+          nextErrs.loginPassword = codeErr;
           if (!firstId) firstId = loginMethod === 'code' ? 'login-secret-code' : 'login-password';
         }
       }
@@ -2512,8 +2591,15 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
         try {
           const idVal = loginMethod === 'code' ? loginMatricule.trim() : loginPhone.trim();
           const codeVal = loginMethod === 'code' ? loginSecretCode.trim() : (loginPassword.trim() || loginSecretCode.trim());
-          const res = await loginUserWithWhatsappAndSecretCode(idVal, codeVal);
-          if (res.requires2FA && res.challengeId) {
+          const res = /^\d{4}$/.test(codeVal)
+            ? await loginUserWithWhatsappAndSecretCode(idVal, codeVal)
+            : await api.login(idVal, codeVal).then((r) => {
+                if ('token' in r && r.token) {
+                  setAuthToken(r.token);
+                }
+                return r;
+              });
+          if ('requires2FA' in res && res.requires2FA && res.challengeId) {
             setBoss2faChallenge({
               challengeId: res.challengeId,
               channel: res.channel || 'email',
@@ -2524,7 +2610,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             });
             return;
           }
-          if (res.token && res.user) {
+          if ('token' in res && res.token && res.user) {
             onAuthenticated(res.token, res.user, res.provider || null, false);
           } else {
             setErrorMsg(tx(lang, 'Double vérification 2FA requise.', 'Botali 2FA esengeli.', '2FA verification required.', 'Uthibitisho wa 2FA unahitajika.'));
@@ -2911,7 +2997,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                         <input
                           type="file"
                           accept="image/*"
-                          capture={'camera' as unknown as 'environment'}
+                          capture={accountType === 'ENTREPRISE' ? 'environment' : 'user'}
                           onChange={(e) => void handleAvatarUpload(e, accountType === 'ENTREPRISE' ? 'LOGO' : 'PHOTO')}
                           className="sr-only"
                         />
@@ -2946,7 +3032,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                             <input
                               type="file"
                               accept="image/*"
-                              capture={'camera' as unknown as 'environment'}
+                              capture="environment"
                               onChange={(e) => void handleRegCompanyLogoUpload(e)}
                               className="sr-only"
                             />
@@ -3406,7 +3492,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                             <input
                               type="file"
                               accept="image/*"
-                              capture={'camera' as unknown as 'environment'}
+                              capture="environment"
                               className="sr-only"
                               onChange={(ev) => void handleRegIdDocFile(ev)}
                             />
@@ -3488,7 +3574,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                                 try {
                                   let url = '';
                                   if (file.type.startsWith('image/')) {
-                                    url = await compressImageFile(file, 1080, 0.82);
+                                    url = await validateAndCompressRegistrationPhoto(file, 1080, 0.82);
                                   } else {
                                     url = await new Promise<string>((resolve, reject) => {
                                       const r = new FileReader();
@@ -3765,40 +3851,39 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                   <>
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        {tx(lang, 'Numéro Téléphone / WhatsApp *', 'Nimero ya Telefone / WhatsApp *', 'Phone / WhatsApp Number *', 'Nambari ya Simu / WhatsApp *')}
+                        {tx(lang, 'Téléphone, E-mail ou Matricule *', 'Telefone, E-mail to Matricule *', 'Phone, Email or NAYOPRO ID *', 'Simu, Barua pepe au Kitambulisho *')}
                       </label>
                       <input
                         id="login-phone"
-                        type="tel"
+                        type="text"
                         required
                         value={loginPhone}
                         onChange={(e) => {
                           setLoginPhone(e.target.value);
                           if (fieldErrors.loginPhone) setFieldErrors((prev) => ({ ...prev, loginPhone: '' }));
                         }}
-                        placeholder="243 812 345 678 ou +243 812 345 678"
+                        placeholder="+243 812 345 678, exemple@email.com ou NAYO-CL-0001"
                         className={fieldErrorClass(Boolean(fieldErrors.loginPhone), 'w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono-num')}
                       />
                       <FieldErrorText message={fieldErrors.loginPhone} />
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        {tx(lang, 'Code Secret (4 chiffres) *', 'Code ya sekele (4 chiffres) *', 'Secret Code (4 digits) *', 'Neno la siri (tarakimu 4) *')}
+                        {tx(lang, 'Code Secret (4 chiffres) ou Mot de passe *', 'Code ya sekele (4 chiffres) to Mot de passe *', 'Secret Code (4 digits) or Password *', 'Neno la siri (tarakimu 4) au Nenosiri *')}
                       </label>
                       <div className="relative">
                         <input
                           id="login-password"
                           type={showLoginPassword ? 'text' : 'password'}
-                          inputMode="numeric"
                           required
-                          maxLength={4}
+                          maxLength={64}
                           value={loginPassword}
                           onChange={(e) => {
-                            setLoginPassword(e.target.value.replace(/\D/g, '').slice(0, 4));
+                            setLoginPassword(e.target.value);
                             if (fieldErrors.loginPassword) setFieldErrors((prev) => ({ ...prev, loginPassword: '' }));
                           }}
-                          placeholder="4 chiffres"
-                          className={fieldErrorClass(Boolean(fieldErrors.loginPassword), 'w-full rounded-xl border border-slate-300 pl-3.5 pr-11 py-2.5 text-sm font-mono-num tracking-widest')}
+                          placeholder="4 chiffres ou mot de passe"
+                          className={fieldErrorClass(Boolean(fieldErrors.loginPassword), 'w-full rounded-xl border border-slate-300 pl-3.5 pr-11 py-2.5 text-sm font-mono-num')}
                         />
                         <button
                           type="button"

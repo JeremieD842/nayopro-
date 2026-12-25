@@ -124,7 +124,7 @@ export const MEDIA_ADDED_SUCCESS_MESSAGE = 'Média ajouté avec succès';
 export const EXPECTED_STORAGE_BUCKET = 'nayopro-gratuit.firebasestorage.app';
 export const STORAGE_BILLBOARD_FOLDER = 'panneau_publicitaire';
 
-export const ALLOWED_PHOTO_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp']);
+export const ALLOWED_PHOTO_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif']);
 export const ALLOWED_VIDEO_EXTENSIONS = new Set(['mp4', 'mov', 'webm']);
 export const ALLOWED_AUDIO_EXTENSIONS = new Set(['mp3', 'wav', 'ogg', 'webm', 'm4a', 'aac']);
 
@@ -132,7 +132,7 @@ export const BILLBOARD_FILE_INPUT_ACCEPT =
   '.jpg,.jpeg,.png,.webp,.mp4,.mov,.webm,image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm';
 
 export const PHOTO_ONLY_INPUT_ACCEPT =
-  '.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp';
+  '.jpg,.jpeg,.png,.webp,.gif,.heic,.heif,image/*';
 
 export const AUDIO_ONLY_INPUT_ACCEPT =
   '.mp3,.wav,.ogg,.m4a,.aac,.webm,audio/mpeg,audio/mp3,audio/wav,audio/ogg,audio/mp4,audio/aac,audio/webm';
@@ -416,22 +416,34 @@ export function detectMediaKindAndMime(file: Pick<File, 'name' | 'type'>): Detec
     ALLOWED_PHOTO_EXTENSIONS.has(ext) ||
     type === 'image/jpeg' ||
     type === 'image/jpg' ||
+    type === 'image/pjpeg' ||
     type === 'image/png' ||
-    type === 'image/webp'
+    type === 'image/x-png' ||
+    type === 'image/webp' ||
+    type === 'image/gif' ||
+    type === 'image/bmp' ||
+    type === 'image/avif' ||
+    type === 'image/heic' ||
+    type === 'image/heif' ||
+    type.startsWith('image/')
   ) {
     const resolvedExt = ALLOWED_PHOTO_EXTENSIONS.has(ext)
       ? ext
-      : type === 'image/png'
+      : type.includes('png')
         ? 'png'
-        : type === 'image/webp'
+        : type.includes('webp')
           ? 'webp'
-          : 'jpg';
+          : type.includes('gif')
+            ? 'gif'
+            : 'jpg';
     const mimeType =
       resolvedExt === 'png'
         ? 'image/png'
         : resolvedExt === 'webp'
           ? 'image/webp'
-          : 'image/jpeg';
+          : resolvedExt === 'gif'
+            ? 'image/gif'
+            : 'image/jpeg';
     return { kind: 'PHOTO', ext: resolvedExt, mimeType };
   }
 

@@ -542,17 +542,15 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
     if (!isOpen || !currentSlide || currentSlide.kind !== 'AD' || !currentSlide.ad) return;
     const targetAd = currentSlide.ad;
     const adId = targetAd.id;
-    if (hasViewedAdToday(adId)) return;
     const baseViews = getAdExactViews(targetAd);
 
     const timer = window.setTimeout(() => {
-      if (hasViewedAdToday(adId)) return;
-      void tryRecordAdViewAfter3s(adId).then((recorded) => {
-        if (recorded) {
-          onAdViewed?.(adId, baseViews + 1);
+      void tryRecordAdViewAfter3s(adId, targetAd).then((res) => {
+        if (res.recorded) {
+          onAdViewed?.(adId, typeof res.nextViews === 'number' ? res.nextViews : baseViews + 1);
         }
       });
-    }, 3100);
+    }, 2200);
 
     return () => window.clearTimeout(timer);
   }, [isOpen, currentSlide?.id, onAdViewed]);
@@ -891,7 +889,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
                           onClick={(e) => {
                             e.stopPropagation();
                             if (currentSlide.ad) {
-                              api.trackAd(currentSlide.ad.id, 'CLICK').catch(() => {});
+                              api.trackAd(currentSlide.ad.id, 'CLICK', currentSlide.ad).catch(() => {});
                               recordPubActionOnline(currentSlide.ad.id, 'CLICK').catch(() => {});
                             }
                           }}

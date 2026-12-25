@@ -10,6 +10,7 @@ import {
   CLIENT_PREVIEW_USER_ID,
   DATA_DIR,
   addAdminLog,
+  canonicalMatriculeCompareKey,
   decryptSecretCode,
   encryptSecretCode,
   ensureAdminAccount,
@@ -2338,14 +2339,18 @@ export function isValidEmail(email: string): boolean {
 export function isSafeAttachmentDataUrl(val: unknown): string | undefined {
   if (typeof val !== 'string' || !val) return undefined;
   const trimmed = val.trim();
-  if (trimmed.length > 2_800_000) return undefined;
+  if (trimmed.length > 4_000_000) return undefined;
   if (
-    /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed) ||
-    /^data:application\/pdf;base64,[A-Za-z0-9+/=]+$/i.test(trimmed)
+    /^data:image\/(png|jpeg|jpg|pjpeg|webp|gif|bmp|avif|heic|heif)(?:;[^;,]+)*;base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed) ||
+    /^data:application\/pdf(?:;[^;,]+)*;base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)
   ) {
-    return trimmed;
+    return trimmed.replace(/\s+/g, '');
   }
   return undefined;
+}
+
+export function isAttachmentOverSizeLimit(val: unknown): boolean {
+  return typeof val === 'string' && val.trim().startsWith('data:') && val.trim().length > 4_000_000;
 }
 
 export function isSafeMediaDataUrl(val: unknown): string | undefined {
@@ -3088,7 +3093,27 @@ export function getCodeLoginFailureStatsForUser(opts: {
 export const AI_PHOTO_REJECT_MESSAGE =
   'Veuillez mettre une vraie photo prise avec votre appareil photo, pas une image générée par IA';
 
-function readServerFirebaseConfig(): { projectId: string; databaseId: string; apiKey: string } | null {
+export function matchesUserMatricule(
+  user: Pick<StoredUser, 'matricule' | 'jobMatricule'>,
+  rawIdentifier: string
+): boolean {
+  const targetCanon = canonicalMatriculeCompareKey(rawIdentifier);
+  if (!targetCanon) return false;
+  const check = (candidate?: string | null): boolean => {
+    if (!candidate) return false;
+    const candUpper = normalizeCodeLoginId(candidate);
+    const idUpper = normalizeCodeLoginId(rawIdentifier);
+    if (candUpper && idUpper && candUpper === idUpper) return true;
+    const candCanon = canonicalMatriculeCompareKey(candidate);
+    if (candCanon && candCanon === targetCanon) return true;
+    if (candCanon.startsWith('NAYO-ENT-') && targetCanon === candCanon.replace('NAYO-ENT-', 'NAYO-EN-')) return true;
+    if (targetCanon.startsWith('NAYO-ENT-') && candCanon === targetCanon.replace('NAYO-ENT-', 'NAYO-EN-')) return true;
+    return false;
+  };
+  return check(user.matricule) || check(user.jobMatricule);
+}
+
+export function readServerFirebaseConfig(): { projectId: string; databaseId: string; apiKey: string } | null {
   try {
     const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
     if (!fs.existsSync(cfgPath)) return null;
@@ -3119,6 +3144,100 @@ function extractFsBool(field: unknown): boolean {
   return Boolean((field as { booleanValue?: unknown }).booleanValue);
 }
 
+function hashLookupKey(prefix: 'em' | 'ph' | 'mt', normalizedValue: string): string {
+  const digest = crypto.createHash('sha256').update(`nayopro-lookup:${prefix}:${normalizedValue}`).digest('hex').slice(0, 48);
+  return `${prefix}_${digest}`;
+}
+
+function buildLookupIdsForInput(rawIdentifier: string): string[] {
+  const cleanId = rawIdentifier.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+  if (!cleanId) return [];
+  const ids: string[] = [];
+  if (cleanId.includes('@')) {
+    ids.push(hashLookupKey('em', cleanId.toLowerCase()));
+  }
+  const phoneDigits = normalizeKinshasaPhone(cleanId.replace(/\s+/g, ''));
+  if (!cleanId.includes('@') && !/^NAYO-/i.test(cleanId) && phoneDigits.length >= 8) {
+    ids.push(hashLookupKey('ph', phoneDigits));
+  }
+  const upper = normalizeCodeLoginId(cleanId);
+  const canon = canonicalMatriculeCompareKey(cleanId);
+  if (canon) {
+    ids.push(hashLookupKey('mt', canon));
+    if (canon.startsWith('NAYO-ENT-')) {
+      ids.push(hashLookupKey('mt', canon.replace('NAYO-ENT-', 'NAYO-EN-')));
+    } else if (canon.startsWith('NAYO-EN-')) {
+      ids.push(hashLookupKey('mt', canon.replace('NAYO-EN-', 'NAYO-ENT-')));
+    }
+  }
+  if (upper && upper !== canon) {
+    ids.push(hashLookupKey('mt', upper));
+  }
+  return Array.from(new Set(ids));
+}
+
+export async function syncAuthLookupForUser(user: StoredUser): Promise<void> {
+  if (!user || user.role === 'ADMIN' || user.inactiveCleanedAt) return;
+  const fbCfg = readServerFirebaseConfig();
+  if (!fbCfg) return;
+
+  const lookupKeys: string[] = [];
+  if (user.email && user.email.includes('@')) {
+    lookupKeys.push(hashLookupKey('em', user.email.trim().toLowerCase()));
+  }
+  const normPhone = user.phone ? normalizeKinshasaPhone(user.phone) : '';
+  if (normPhone.length >= 8) {
+    lookupKeys.push(hashLookupKey('ph', normPhone));
+  }
+  const addMatriculeLookup = (mat?: string) => {
+    if (!mat) return;
+    const upper = normalizeCodeLoginId(mat);
+    const canon = canonicalMatriculeCompareKey(mat);
+    if (canon) lookupKeys.push(hashLookupKey('mt', canon));
+    if (upper && upper !== canon) lookupKeys.push(hashLookupKey('mt', upper));
+  };
+  addMatriculeLookup(user.matricule);
+  addMatriculeLookup(user.jobMatricule);
+
+  const uniqueLookupIds = Array.from(new Set(lookupKeys));
+  if (uniqueLookupIds.length === 0) return;
+
+  const nowIso = new Date().toISOString();
+  const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbCfg.projectId)}/databases/${encodeURIComponent(fbCfg.databaseId)}/documents/auth_lookup`;
+
+  await Promise.all(
+    uniqueLookupIds.map(async (lookupId) => {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 2000);
+      try {
+        const fields: Record<string, unknown> = {
+          id: { stringValue: lookupId },
+          userId: { stringValue: user.id },
+          matricule: { stringValue: user.matricule || user.jobMatricule || 'NAYO-CL' },
+          role: { stringValue: user.role },
+          province: { stringValue: user.province || 'Kinshasa' },
+          commune: { stringValue: user.commune || 'Gombe' },
+          suspended: { booleanValue: Boolean(user.suspended) },
+          secretHash: { stringValue: user.secretCodeHash || '' },
+          passwordHash: { stringValue: user.passwordHash || '' },
+          createdAt: { stringValue: user.createdAt || nowIso },
+          updatedAt: { stringValue: nowIso },
+        };
+        await fetch(`${baseUrl}?documentId=${encodeURIComponent(lookupId)}&key=${encodeURIComponent(fbCfg.apiKey)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({ fields }),
+        });
+      } catch {
+        // non-blocking index write
+      } finally {
+        clearTimeout(timeout);
+      }
+    })
+  );
+}
+
 export async function lookupFirestoreUserForLogin(rawIdentifier: string): Promise<{
   id: string;
   name: string;
@@ -3129,6 +3248,8 @@ export async function lookupFirestoreUserForLogin(rawIdentifier: string): Promis
   province: string;
   commune: string;
   codeSecret: string;
+  secretHash?: string;
+  passwordHash?: string;
   suspended: boolean;
   avatarDataUrl?: string;
   companyLogoDataUrl?: string;
@@ -3138,104 +3259,52 @@ export async function lookupFirestoreUserForLogin(rawIdentifier: string): Promis
   const cleanId = rawIdentifier.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
   if (!cleanId) return null;
 
-  const normalizedMatricule = normalizeCodeLoginId(cleanId);
-  const candidates: Array<{ field: string; value: string }> = [
-    { field: 'matricule', value: normalizedMatricule },
-  ];
-  const phoneNoSpaces = cleanId.replace(/\s+/g, '');
-  if (phoneNoSpaces.replace(/\D/g, '').length >= 8) {
-    const normPhone = normalizeKinshasaPhone(phoneNoSpaces);
-    const rawVariants = new Set<string>([phoneNoSpaces]);
-    if (normPhone) {
-      rawVariants.add(normPhone);
-      if (!normPhone.startsWith('+') && normPhone.length >= 9) {
-        rawVariants.add(`+${normPhone}`);
-      }
-      if (normPhone.startsWith('243') && normPhone.length >= 12) {
-        const local9 = normPhone.slice(3);
-        rawVariants.add(`0${local9}`);
-        rawVariants.add(local9);
-      }
-    }
-    for (const val of rawVariants) {
-      candidates.push({ field: 'telephone', value: val });
-    }
-  }
-  if (cleanId.includes('@')) {
-    candidates.push({ field: 'email', value: cleanId.toLowerCase() });
-  }
-
-  const endpoint = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbCfg.projectId)}/databases/${encodeURIComponent(fbCfg.databaseId)}/documents:runQuery?key=${encodeURIComponent(fbCfg.apiKey)}`;
-
-  for (const c of candidates) {
+  // 1. Requête directe par doc ID sur `auth_lookup/{lookupId}` (autorisée publiquement sans exposer de PII ni nécessiter `list`)
+  const lookupIds = buildLookupIdsForInput(cleanId);
+  for (const lookupId of lookupIds) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
+    const timeout = setTimeout(() => controller.abort(), 3000);
     try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          structuredQuery: {
-            from: [{ collectionId: 'users' }],
-            where: {
-              fieldFilter: {
-                field: { fieldPath: c.field },
-                op: 'EQUAL',
-                value: { stringValue: c.value },
-              },
-            },
-            limit: 1,
-          },
-        }),
-      });
+      const lookupUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbCfg.projectId)}/databases/${encodeURIComponent(fbCfg.databaseId)}/documents/auth_lookup/${encodeURIComponent(lookupId)}?key=${encodeURIComponent(fbCfg.apiKey)}`;
+      const res = await fetch(lookupUrl, { signal: controller.signal });
       if (!res.ok) continue;
-      const rows = (await res.json()) as Array<{
-        document?: { name?: string; fields?: Record<string, unknown> };
-      }>;
-      const doc = Array.isArray(rows) ? rows.find((r) => r.document?.name && r.document?.fields)?.document : undefined;
-      if (!doc || !doc.name || !doc.fields) continue;
-      const docId = doc.name.split('/').pop() || '';
-      if (!docId) continue;
+      const doc = (await res.json()) as { name?: string; fields?: Record<string, unknown> };
+      if (!doc?.fields) continue;
       const f = doc.fields;
+      const userId = extractFsString(f.userId);
+      if (!userId) continue;
       const roleRaw = extractFsString(f.role).toUpperCase();
       const role: UserRole =
         roleRaw === 'ENTREPRISE'
           ? 'ENTREPRISE'
-          : roleRaw === 'PRESTATAIRE' ||
-              roleRaw === 'VENDEUR' ||
-              roleRaw === 'EXPERT' ||
-              roleRaw === 'FOURNISSEUR'
+          : roleRaw === 'PRESTATAIRE'
             ? 'PRESTATAIRE'
             : 'CLIENT';
       return {
-        id: docId,
-        name: extractFsString(f.nom) || extractFsString(f.name) || cleanId,
-        phone: extractFsString(f.telephone) || extractFsString(f.phone),
-        email: extractFsString(f.email).toLowerCase(),
+        id: userId,
+        name: extractFsString(f.matricule) || 'Membre NAYOpro',
+        phone: !cleanId.includes('@') && !/^NAYO-/i.test(cleanId) && normalizeKinshasaPhone(cleanId).length >= 8 ? `+${normalizeKinshasaPhone(cleanId)}` : '',
+        email: cleanId.includes('@') ? cleanId.toLowerCase() : '',
         matricule: extractFsString(f.matricule) || 'NAYO-CL',
         role,
         province: extractFsString(f.province) || 'Kinshasa',
         commune: extractFsString(f.commune) || 'Gombe',
-        codeSecret: extractFsString(f.codeSecret) || extractFsString(f.secretCode),
-        suspended: extractFsBool(f.suspended) || extractFsString(f.status).toUpperCase() === 'BLOQUÉ',
-        avatarDataUrl:
-          isSafeRemoteMediaUrl(extractFsString(f.avatarDataUrl)) ||
-          isSafeAttachmentDataUrl(extractFsString(f.avatarDataUrl)),
-        companyLogoDataUrl:
-          isSafeRemoteMediaUrl(extractFsString(f.companyLogoDataUrl)) ||
-          isSafeAttachmentDataUrl(extractFsString(f.companyLogoDataUrl)),
+        codeSecret: '',
+        secretHash: extractFsString(f.secretHash) || undefined,
+        passwordHash: extractFsString(f.passwordHash) || undefined,
+        suspended: extractFsBool(f.suspended),
       };
     } catch {
-      // ignore network timeout on one candidate and try next
+      // try next lookup key
     } finally {
       clearTimeout(timeout);
     }
   }
 
+  // 2. Fallback direct `users/{docId}` si identifiant est un UID explicite
   if (/^[a-zA-Z0-9_-]{4,128}$/.test(cleanId)) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
+    const timeout = setTimeout(() => controller.abort(), 4000);
     try {
       const docEndpoint = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbCfg.projectId)}/databases/${encodeURIComponent(fbCfg.databaseId)}/documents/users/${encodeURIComponent(cleanId)}?key=${encodeURIComponent(fbCfg.apiKey)}`;
       const res = await fetch(docEndpoint, { signal: controller.signal });

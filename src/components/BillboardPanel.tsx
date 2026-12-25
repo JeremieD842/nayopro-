@@ -512,14 +512,12 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
     const activeTargetAd = viewerAd || current;
     if (!activeTargetAd || standbyOpen || (!viewerAd && !isBannerInView)) return;
     const adId = activeTargetAd.id;
-    if (hasViewedAdToday(adId)) return;
     const baseViews = getAdExactViews(activeTargetAd);
 
     const timer = window.setTimeout(() => {
-      if (hasViewedAdToday(adId)) return;
-      void tryRecordAdViewAfter3s(adId).then((recorded) => {
-        if (recorded) {
-          onAdViewed?.(adId, baseViews + 1);
+      void tryRecordAdViewAfter3s(adId, activeTargetAd).then((res) => {
+        if (res.recorded) {
+          onAdViewed?.(adId, typeof res.nextViews === 'number' ? res.nextViews : baseViews + 1);
         }
       });
     }, 1500);
@@ -528,9 +526,9 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
   }, [viewerAd?.id, current?.id, isBannerInView, standbyOpen, onAdViewed]);
 
   const handleTrackAdAction = useCallback((adId: string, action: 'CLICK' | 'WHATSAPP' | 'CALL' | 'MESSAGE' | 'VIEW_PROFILE') => {
-    api.trackAd(adId, action).catch(() => {});
+    api.trackAd(adId, action, current || viewerAd || undefined).catch(() => {});
     recordPubActionOnline(adId, action).catch(() => {});
-  }, []);
+  }, [current, viewerAd]);
 
   const showWhatsappBtn = hasAdWhatsapp(current);
   const href = resolveBillboardHref(current, lang);

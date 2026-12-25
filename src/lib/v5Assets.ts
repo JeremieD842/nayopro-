@@ -34,34 +34,73 @@ export const DEPARTMENT_PHOTO_MAP: Record<string, string> = {
   'dept-20': V5_HERO_PHOTOS.heroMamaPlumber,
 };
 
+export const MAX_REGISTRATION_PHOTO_BYTES = 10 * 1024 * 1024; // 10 Mo
+const MAX_REGISTRATION_DATA_URL_CHARS = 380_000;
+
+export function formatRegistrationPhotoSizeError(fileSize: number, maxBytes = MAX_REGISTRATION_PHOTO_BYTES): string {
+  const mb = (fileSize / (1024 * 1024)).toFixed(1);
+  const maxMb = Math.round(maxBytes / (1024 * 1024));
+  return `Fichier trop lourd (${mb} Mo). Taille maximale autorisée : ${maxMb} Mo. Veuillez choisir une photo plus légère.`;
+}
+
 /**
  * Compresse automatiquement toute image sélectionnée (< 350 Ko) pour connexions 3G/4G RDC.
  */
 export async function compressImageFile(file: File, maxDim = 1024, quality = 0.72): Promise<string> {
-  if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && file.type.startsWith('image/')) {
+  if (file.size > MAX_REGISTRATION_PHOTO_BYTES) {
+    throw new Error(formatRegistrationPhotoSizeError(file.size));
+  }
+  const renderScaledJpeg = (img: HTMLImageElement, targetDim: number, targetQuality: number): string => {
+    const ratio = Math.min(1, targetDim / Math.max(img.width || 1, img.height || 1));
+    const w = Math.max(1, Math.round((img.width || targetDim) * ratio));
+    const h = Math.max(1, Math.round((img.height || targetDim) * ratio));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Compression canvas indisponible.');
+    }
+    ctx.drawImage(img, 0, 0, w, h);
+    let dataUrl = canvas.toDataURL('image/jpeg', targetQuality);
+    if (dataUrl.length > MAX_REGISTRATION_DATA_URL_CHARS) {
+      dataUrl = canvas.toDataURL('image/jpeg', 0.56);
+    }
+    if (dataUrl.length > MAX_REGISTRATION_DATA_URL_CHARS && Math.max(w, h) > 640) {
+      const smallRatio = 640 / Math.max(w, h);
+      const sw = Math.max(1, Math.round(w * smallRatio));
+      const sh = Math.max(1, Math.round(h * smallRatio));
+      const c2 = document.createElement('canvas');
+      c2.width = sw;
+      c2.height = sh;
+      const ctx2 = c2.getContext('2d');
+      if (ctx2) {
+        ctx2.drawImage(img, 0, 0, sw, sh);
+        dataUrl = c2.toDataURL('image/jpeg', 0.55);
+      }
+    }
+    return dataUrl;
+  };
+
+  if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && (file.type.startsWith('image/') || !file.type)) {
     const objectUrl = URL.createObjectURL(file);
     try {
       return await new Promise<string>((resolve, reject) => {
         const img = new Image();
         img.onload = () => {
-          const ratio = Math.min(1, maxDim / Math.max(img.width, img.height));
-          const w = Math.max(1, Math.round(img.width * ratio));
-          const h = Math.max(1, Math.round(img.height * ratio));
-          const canvas = document.createElement('canvas');
-          canvas.width = w;
-          canvas.height = h;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            reject(new Error('Compression canvas indisponible.'));
-            return;
+          try {
+            resolve(renderScaledJpeg(img, maxDim, quality));
+          } catch (err) {
+            reject(err);
           }
-          ctx.drawImage(img, 0, 0, w, h);
-          resolve(canvas.toDataURL('image/jpeg', quality));
         };
-        img.onerror = () => reject(new Error('Lecture du fichier impossible.'));
+        img.onerror = () => reject(new Error('Format ou fichier photo non lisible. Choisissez une image JPG, PNG ou WEBP.'));
         img.src = objectUrl;
       });
-    } catch {
+    } catch (firstErr) {
+      if (firstErr instanceof Error && firstErr.message.toLowerCase().includes('trop lourd')) {
+        throw firstErr;
+      }
       // Fallback FileReader below
     } finally {
       URL.revokeObjectURL(objectUrl);
@@ -69,35 +108,44 @@ export async function compressImageFile(file: File, maxDim = 1024, quality = 0.7
   }
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Lecture du fichier impossible.'));
+    reader.onerror = () => reject(new Error('Lecture du fichier photo impossible.'));
     reader.onload = () => {
       const rawUrl = typeof reader.result === 'string' ? reader.result : '';
       if (!rawUrl.startsWith('data:image/')) {
-        resolve(rawUrl);
+        reject(new Error('Veuillez sélectionner un fichier image valide (JPG, PNG, WEBP).'));
         return;
       }
       const img = new Image();
-      img.onerror = () => resolve(rawUrl);
+      img.onerror = () => reject(new Error('Image corrompue ou format non supporté. Utilisez JPG, PNG ou WEBP.'));
       img.onload = () => {
-        const ratio = Math.min(1, maxDim / Math.max(img.width, img.height));
-        const w = Math.max(1, Math.round(img.width * ratio));
-        const h = Math.max(1, Math.round(img.height * ratio));
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
+        try {
+          const compressed = renderScaledJpeg(img, maxDim, quality);
+          resolve(compressed.length < rawUrl.length || rawUrl.length > MAX_REGISTRATION_DATA_URL_CHARS ? compressed : rawUrl);
+        } catch {
           resolve(rawUrl);
-          return;
         }
-        ctx.drawImage(img, 0, 0, w, h);
-        const compressed = canvas.toDataURL('image/jpeg', quality);
-        resolve(compressed.length < rawUrl.length ? compressed : rawUrl);
       };
       img.src = rawUrl;
     };
     reader.readAsDataURL(file);
   });
+}
+
+export async function validateAndCompressRegistrationPhoto(
+  file: File,
+  maxDim = 720,
+  quality = 0.72
+): Promise<string> {
+  if (file.size > MAX_REGISTRATION_PHOTO_BYTES) {
+    throw new Error(formatRegistrationPhotoSizeError(file.size));
+  }
+  const type = (file.type || '').toLowerCase();
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  const hasImageExt = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif'].includes(ext);
+  if (type && !type.startsWith('image/') && !hasImageExt) {
+    throw new Error(`Format non supporté pour « ${file.name} ». Choisissez une vraie photo JPG, PNG ou WEBP.`);
+  }
+  return compressImageFile(file, maxDim, quality);
 }
 
 /**

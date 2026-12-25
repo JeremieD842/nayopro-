@@ -231,7 +231,7 @@ export const ProblemPhotoModal: React.FC<ProblemPhotoModalProps> = ({
                         type="file"
                         accept="image/*"
                         multiple
-                        capture={'camera' as unknown as 'environment'}
+                        capture="environment"
                         disabled={compressing}
                         onChange={(e) => {
                           setFieldErrors((prev) => ({ ...prev, 'prob-photos': '' }));

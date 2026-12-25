@@ -1082,7 +1082,73 @@ export function sanitizePublicCielOuvertTable(table: CielOuvertTableRecord): Cie
   };
 }
 
-export function generateNextMatricule(prefix: MatriculePrefix, targetDb?: DatabaseState): string {
+function collectUsedMatriculeNumbers(prefix: MatriculePrefix, store: DatabaseState): { maxSeq: number; usedSeqs: Set<number>; usedCodes: Set<string> } {
+  const usedSeqs = new Set<number>();
+  const usedCodes = new Set<string>();
+  let maxSeq = 0;
+
+  const inspect = (code?: string | null) => {
+    if (!code) return;
+    const norm = code.trim().toUpperCase();
+    if (!norm) return;
+    usedCodes.add(norm);
+    const num = parseMatriculeNumber(norm, prefix);
+    if (num > 0) {
+      usedSeqs.add(num);
+      if (num > maxSeq) maxSeq = num;
+    }
+  };
+
+  for (const u of store.users || []) {
+    inspect(u.matricule);
+    inspect(u.jobMatricule);
+  }
+  for (const p of store.providers || []) {
+    inspect(p.matricule);
+  }
+  for (const a of store.applications || []) {
+    inspect(a.matricule);
+  }
+  for (const iv of store.identityVerifications || []) {
+    inspect(iv.matricule);
+  }
+  for (const cmd of store.materialOrders || []) {
+    inspect(cmd.orderNumber);
+  }
+  for (const loc of store.machineryRentals || []) {
+    inspect(loc.rentalNumber);
+  }
+  for (const inv of store.invoices || []) {
+    inspect(inv.invoiceNumber);
+  }
+  for (const sos of store.sosAlerts || []) {
+    inspect(sos.sosNumber);
+  }
+  for (const trc of store.traceabilityJournal || []) {
+    inspect(trc.traceNumber);
+  }
+  for (const reqItem of store.problemRequests || []) {
+    inspect(reqItem.requestNumber);
+  }
+  return { maxSeq, usedSeqs, usedCodes };
+}
+
+export function canonicalMatriculeCompareKey(code?: string | null): string {
+  const clean = String(code || '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/g, '-')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '');
+  if (!clean) return '';
+  const match = /^(?:NAYO-)?([A-Z]{2,5})-0*(\d+)$/.exec(clean);
+  if (match) {
+    return `NAYO-${match[1]}-${Number(match[2])}`;
+  }
+  return clean;
+}
+
+export function generateNextMatricule(prefix: MatriculePrefix, targetDb?: DatabaseState, minFloorSeq = 0): string {
   const store = targetDb || activeDb();
   if (!store.matriculeCounters) {
     store.matriculeCounters = {
@@ -1090,14 +1156,200 @@ export function generateNextMatricule(prefix: MatriculePrefix, targetDb?: Databa
       DEV: 0, FAC: 0, SOS: 0, TRC: 0, DEM: 0, CMD: 0, LOC: 0, TBL: 0, COCMD: 0, COFAC: 0,
     };
   }
-  store.matriculeCounters[prefix] = (store.matriculeCounters[prefix] || 0) + 1;
-  return formatMatricule(prefix, store.matriculeCounters[prefix]);
+  const { maxSeq, usedSeqs, usedCodes } = collectUsedMatriculeNumbers(prefix, store);
+  let seq = Math.max(store.matriculeCounters[prefix] || 0, maxSeq, minFloorSeq) + 1;
+  while (usedSeqs.has(seq) || usedCodes.has(formatMatricule(prefix, seq))) {
+    seq += 1;
+  }
+  store.matriculeCounters[prefix] = seq;
+  return formatMatricule(prefix, seq);
 }
 
 function parseMatriculeNumber(code: string | undefined, prefix: MatriculePrefix): number {
   if (!code) return 0;
-  const match = new RegExp(`^NAYO-${prefix}-(\\d+)$`).exec(code.trim().toUpperCase());
+  const match = new RegExp(`^(?:NAYO-)?${prefix}-(\\d+)$`).exec(code.trim().toUpperCase());
   return match ? Number(match[1]) || 0 : 0;
+}
+
+const REMOTE_MATRICULE_COUNTER_KEYS: ReadonlySet<MatriculePrefix> = new Set([
+  'CL', 'EX', 'VD', 'FO', 'EN', 'JB', 'CV',
+]);
+
+function readFirebaseClientConfigForStore(): { projectId: string; databaseId: string; apiKey: string } | null {
+  try {
+    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    if (!fs.existsSync(cfgPath)) return null;
+    const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+      projectId?: string;
+      firestoreDatabaseId?: string;
+      apiKey?: string;
+    };
+    if (!parsed.projectId || !parsed.firestoreDatabaseId || !parsed.apiKey) return null;
+    return {
+      projectId: parsed.projectId,
+      databaseId: parsed.firestoreDatabaseId,
+      apiKey: parsed.apiKey,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function syncRemoteMatriculeCounter(
+  prefix: MatriculePrefix,
+  minLocalSeq: number
+): Promise<number> {
+  if (!REMOTE_MATRICULE_COUNTER_KEYS.has(prefix)) {
+    return minLocalSeq;
+  }
+  const cfg = readFirebaseClientConfigForStore();
+  if (!cfg) return minLocalSeq;
+
+  const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.databaseId)}/documents/system_meta/matricule_counters?key=${encodeURIComponent(cfg.apiKey)}`;
+  let remoteMap: Record<string, number> = {};
+  let docExists = false;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1600);
+  try {
+    const getRes = await fetch(docUrl, { signal: controller.signal });
+    if (getRes.ok) {
+      docExists = true;
+      const body = (await getRes.json()) as { fields?: Record<string, { integerValue?: string; doubleValue?: number }> };
+      const fields = body?.fields || {};
+      for (const k of REMOTE_MATRICULE_COUNTER_KEYS) {
+        const f = fields[k];
+        const v = Number(f?.integerValue ?? f?.doubleValue ?? 0);
+        if (Number.isFinite(v) && v >= 0) remoteMap[k] = Math.floor(v);
+      }
+    }
+  } catch {
+    return minLocalSeq;
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const remoteCur = remoteMap[prefix] || 0;
+  const nextSeq = Math.max(minLocalSeq, remoteCur) + 1;
+
+  const writeController = new AbortController();
+  const writeTimer = setTimeout(() => writeController.abort(), 1600);
+  try {
+    const nowIso = new Date().toISOString();
+    if (!docExists) {
+      const createUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.databaseId)}/documents/system_meta?documentId=matricule_counters&key=${encodeURIComponent(cfg.apiKey)}`;
+      const fields: Record<string, unknown> = { updatedAt: { timestampValue: nowIso } };
+      for (const k of REMOTE_MATRICULE_COUNTER_KEYS) {
+        fields[k] = { integerValue: String(k === prefix ? nextSeq : 0) };
+      }
+      await fetch(createUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: writeController.signal,
+        body: JSON.stringify({ fields }),
+      }).catch(() => {});
+    } else {
+      const patchUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.databaseId)}/documents/system_meta/matricule_counters?updateMask.fieldPaths=${encodeURIComponent(prefix)}&updateMask.fieldPaths=updatedAt&key=${encodeURIComponent(cfg.apiKey)}`;
+      await fetch(patchUrl, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        signal: writeController.signal,
+        body: JSON.stringify({
+          fields: {
+            [prefix]: { integerValue: String(nextSeq) },
+            updatedAt: { timestampValue: nowIso },
+          },
+        }),
+      }).catch(() => {});
+    }
+  } catch {
+    // ignore remote write timeout; local floor still protects
+  } finally {
+    clearTimeout(writeTimer);
+  }
+
+  return nextSeq - 1;
+}
+
+let matriculeAllocMutex: Promise<unknown> = Promise.resolve();
+
+export function allocateUniqueMatriculeOnline(prefix: MatriculePrefix, targetDb?: DatabaseState): Promise<string> {
+  const run = matriculeAllocMutex.then(async () => {
+    const store = targetDb || activeDb();
+    const { maxSeq } = collectUsedMatriculeNumbers(prefix, store);
+    const localFloor = Math.max(store.matriculeCounters?.[prefix] || 0, maxSeq);
+    const remoteFloor = await syncRemoteMatriculeCounter(prefix, localFloor);
+    const code = generateNextMatricule(prefix, store, remoteFloor);
+    saveDatabase(store);
+    return code;
+  });
+  matriculeAllocMutex = run.catch(() => {});
+  return run;
+}
+
+export interface MatriculeRepairEntry {
+  userId: string;
+  name: string;
+  oldMatricule: string;
+  newMatricule: string;
+}
+
+export function repairDuplicateMatricules(state: DatabaseState): MatriculeRepairEntry[] {
+  const repairs: MatriculeRepairEntry[] = [];
+  const seenKeys = new Set<string>();
+  const nonAdmins = (state.users || [])
+    .map((u, idx) => ({ u, idx }))
+    .filter(({ u }) => u && u.role !== 'ADMIN' && !u.inactiveCleanedAt)
+    .sort((a, b) => {
+      const ta = Date.parse(a.u.createdAt || '') || 0;
+      const tb = Date.parse(b.u.createdAt || '') || 0;
+      return ta !== tb ? ta - tb : a.idx - b.idx;
+    });
+
+  const resolveUserPrefix = (u: StoredUser): MatriculePrefix => {
+    const linkedProvider = (state.providers || []).find((p) => p.id === u.providerId || p.userId === u.id);
+    if (linkedProvider?.accountCategory === 'ENTREPRISE' || u.role === 'ENTREPRISE') return 'EN';
+    if (linkedProvider?.accountCategory === 'VENDEUR') return 'VD';
+    if (linkedProvider?.accountCategory === 'FOURNISSEUR') return 'FO';
+    if (linkedProvider?.accountCategory === 'EXPERT' || u.role === 'PRESTATAIRE') return 'EX';
+    if (u.jobMatricule && u.matricule === u.jobMatricule) return 'CV';
+    return 'CL';
+  };
+
+  for (const { u } of nonAdmins) {
+    const linkedProvider = (state.providers || []).find((p) => p.id === u.providerId || p.userId === u.id);
+    const rawMat = (u.matricule || linkedProvider?.matricule || '').trim();
+    const key = canonicalMatriculeCompareKey(rawMat);
+    if (!rawMat || !key || seenKeys.has(key)) {
+      const prefix = resolveUserPrefix(u);
+      const nextCode = generateNextMatricule(prefix, state);
+      seenKeys.add(canonicalMatriculeCompareKey(nextCode));
+      if (rawMat !== nextCode) {
+        repairs.push({
+          userId: u.id,
+          name: u.name,
+          oldMatricule: rawMat || 'AUCUN',
+          newMatricule: nextCode,
+        });
+      }
+      u.matricule = nextCode;
+      if (linkedProvider) {
+        linkedProvider.matricule = nextCode;
+      }
+      for (const iv of state.identityVerifications || []) {
+        if (iv.userId === u.id) {
+          iv.matricule = nextCode;
+        }
+      }
+    } else {
+      seenKeys.add(key);
+      if (linkedProvider && linkedProvider.matricule !== rawMat) {
+        linkedProvider.matricule = rawMat;
+      }
+    }
+  }
+
+  return repairs;
 }
 
 const LEGACY_DEPT_MAP: Record<string, string> = {
@@ -1467,6 +1719,11 @@ function syncMatriculesAndProvinces(state: DatabaseState, isNewStore: boolean = 
       u.matricule = generateNextMatricule('CL', state);
       changed = true;
     }
+  }
+
+  const repairedDuplicates = repairDuplicateMatricules(state);
+  if (repairedDuplicates.length > 0) {
+    changed = true;
   }
 
   for (const m of state.materials) {

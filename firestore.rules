@@ -103,12 +103,40 @@ service cloud.firestore {
       allow create, update, delete: if isValidId(adminUid) && isAdmin();
     }
 
-    // Métadonnées système et compteur visiteurs
+    function isValidMatriculeCountersCreate(data) {
+      return !hasSecretAdFields(data)
+        && data.keys().hasOnly(['CL', 'EX', 'VD', 'FO', 'EN', 'JB', 'CV', 'updatedAt'])
+        && (!('CL' in data) || (data.CL is int && data.CL >= 0 && data.CL <= 1000000))
+        && (!('EX' in data) || (data.EX is int && data.EX >= 0 && data.EX <= 1000000))
+        && (!('VD' in data) || (data.VD is int && data.VD >= 0 && data.VD <= 1000000))
+        && (!('FO' in data) || (data.FO is int && data.FO >= 0 && data.FO <= 1000000))
+        && (!('EN' in data) || (data.EN is int && data.EN >= 0 && data.EN <= 1000000))
+        && (!('JB' in data) || (data.JB is int && data.JB >= 0 && data.JB <= 1000000))
+        && (!('CV' in data) || (data.CV is int && data.CV >= 0 && data.CV <= 1000000));
+    }
+
+    function isValidMatriculeCountersUpdate(nextData, prevData) {
+      return !hasSecretAdFields(nextData)
+        && nextData.diff(prevData).affectedKeys().hasOnly(['CL', 'EX', 'VD', 'FO', 'EN', 'JB', 'CV', 'updatedAt'])
+        && (!('CL' in nextData) || (nextData.CL is int && nextData.CL >= prevData.get('CL', 0) && nextData.CL <= prevData.get('CL', 0) + 100))
+        && (!('EX' in nextData) || (nextData.EX is int && nextData.EX >= prevData.get('EX', 0) && nextData.EX <= prevData.get('EX', 0) + 100))
+        && (!('VD' in nextData) || (nextData.VD is int && nextData.VD >= prevData.get('VD', 0) && nextData.VD <= prevData.get('VD', 0) + 100))
+        && (!('FO' in nextData) || (nextData.FO is int && nextData.FO >= prevData.get('FO', 0) && nextData.FO <= prevData.get('FO', 0) + 100))
+        && (!('EN' in nextData) || (nextData.EN is int && nextData.EN >= prevData.get('EN', 0) && nextData.EN <= prevData.get('EN', 0) + 100))
+        && (!('JB' in nextData) || (nextData.JB is int && nextData.JB >= prevData.get('JB', 0) && nextData.JB <= prevData.get('JB', 0) + 100))
+        && (!('CV' in nextData) || (nextData.CV is int && nextData.CV >= prevData.get('CV', 0) && nextData.CV <= prevData.get('CV', 0) + 100));
+    }
+
+    // Métadonnées système et compteur visiteurs / compteurs matricules
     match /system_meta/{metaId} {
       allow get: if isValidId(metaId);
       allow list: if isAdmin();
-      allow create: if isAdmin() || (metaId == 'visitor_stats' && incoming().total == 1 && incoming().updatedAt == request.time);
-      allow update: if isAdmin() || (metaId == 'visitor_stats' && incoming().total == existing().total + 1 && incoming().updatedAt == request.time);
+      allow create: if isAdmin()
+        || (metaId == 'visitor_stats' && incoming().total == 1 && incoming().updatedAt == request.time)
+        || (metaId == 'matricule_counters' && isValidMatriculeCountersCreate(incoming()));
+      allow update: if isAdmin()
+        || (metaId == 'visitor_stats' && incoming().total == existing().total + 1 && incoming().updatedAt == request.time)
+        || (metaId == 'matricule_counters' && isValidMatriculeCountersUpdate(incoming(), existing()));
       allow delete: if isAdmin();
     }
 
@@ -146,12 +174,26 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(pubId) && (isAdmin() || existing().ownerUid == request.auth.uid);
     }
 
-    // Publicités : champs secrets strictement Admin, création connectée, modif/suppr propriétaire ou Admin
+    function isValidPublicAdViewIncrement(nextData, prevData) {
+      return !hasSecretAdFields(nextData)
+        && (prevData.get('status', '') in ['ACTIVE', 'active'] || prevData.get('statut', '') in ['ACTIVE', 'active', 'actif'])
+        && nextData.diff(prevData).affectedKeys().hasOnly(['vues', 'vues_totales'])
+        && nextData.get('vues', 0) is number
+        && nextData.get('vues_totales', 0) is number
+        && nextData.get('vues', 0) == prevData.get('vues', 0) + 1
+        && nextData.get('vues_totales', 0) == prevData.get('vues_totales', 0) + 1;
+    }
+
+    // Publicités : champs secrets strictement Admin, création connectée, incrémentation vues contrôlée, modif/suppr propriétaire ou Admin
     match /publicites/{adId} {
       allow get: if isValidId(adId) && (isAdmin() || (isPublicSafeDoc(resource.data) && (resource.data.status in ['ACTIVE', 'active'] || resource.data.statut in ['ACTIVE', 'active', 'actif'] || (isSignedIn() && resource.data.ownerUid == request.auth.uid))));
       allow list: if isAdmin() || (isPublicSafeDoc(resource.data) && (resource.data.status in ['ACTIVE', 'active'] || resource.data.statut in ['ACTIVE', 'active', 'actif']));
       allow create: if isSignedIn() && isValidId(adId) && (isAdmin() || (incoming().ownerUid == request.auth.uid && incoming().status == 'EN ATTENTE' && !hasSecretAdFields(incoming())));
-      allow update: if isSignedIn() && isValidId(adId) && (isAdmin() || (isValidOwnUpdate(incoming(), existing()) && incoming().status == existing().status));
+      allow update: if isValidId(adId) && (
+        isAdmin()
+        || (isSignedIn() && isValidOwnUpdate(incoming(), existing()) && incoming().status == existing().status)
+        || isValidPublicAdViewIncrement(incoming(), existing())
+      );
       allow delete: if isSignedIn() && isValidId(adId) && (isAdmin() || existing().ownerUid == request.auth.uid);
     }
 
@@ -255,6 +297,22 @@ service cloud.firestore {
       allow create: if isValidId(utilisateurId) && (isAdmin() || isValidPublicUserRegistration(incoming()));
       allow update: if isSignedIn() && isValidId(utilisateurId) && (isAdmin() || (isOwnerUid(utilisateurId) && incoming().role == existing().role && incoming().status == existing().status));
       allow delete: if isValidId(utilisateurId) && isAdmin();
+    }
+
+    // Index d'authentification haché (aucune donnée personnelle : ni nom, ni téléphone, ni e-mail, ni code en clair)
+    match /auth_lookup/{lookupId} {
+      allow get: if isValidId(lookupId);
+      allow list: if false;
+      allow create: if isValidId(lookupId) && (
+        isAdmin() || (
+          !hasSecretAdFields(incoming())
+          && incoming().keys().hasOnly(['id', 'userId', 'matricule', 'role', 'province', 'commune', 'suspended', 'secretHash', 'passwordHash', 'createdAt', 'updatedAt'])
+          && incoming().userId is string && incoming().userId.size() >= 1 && incoming().userId.size() <= 128
+          && incoming().matricule is string && incoming().matricule.size() >= 1 && incoming().matricule.size() <= 60
+          && incoming().role in ['CLIENT', 'PRESTATAIRE', 'ENTREPRISE']
+        )
+      );
+      allow update, delete: if isValidId(lookupId) && isAdmin();
     }
 
     // Signalements & Remarques clients : création connectée, lecture / gestion Admin uniquement
@@ -446,12 +504,30 @@ service cloud.firestore {
     match /nayo_tv_pubs/{id} {
       allow get: if isValidId(id) && (isAdmin() || isPublicSafeDoc(resource.data));
       allow list: if isAdmin() || isPublicSafeDoc(resource.data);
-      allow create, update, delete: if isValidId(id) && isAdmin();
+      allow create, delete: if isValidId(id) && isAdmin();
+      allow update: if isValidId(id) && (
+        isAdmin() || (
+          !hasSecretAdFields(incoming())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['vues', 'vues_totales'])
+          && incoming().get('vues', 0) is number
+          && incoming().get('vues_totales', 0) is number
+          && incoming().get('vues', 0) == existing().get('vues', 0) + 1
+          && incoming().get('vues_totales', 0) == existing().get('vues_totales', 0) + 1
+        )
+      );
     }
     // Exception précise : lecture publique de nayo_tv_pubs/actuel seulement (sans champs secrets), écriture Admin seulement
     match /nayo_tv_pubs/actuel {
       allow get: if isAdmin() || resource == null || isPublicSafeDoc(resource.data);
-      allow create, update, delete: if isAdmin();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (
+        !hasSecretAdFields(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['vues', 'vues_totales'])
+        && incoming().get('vues', 0) is number
+        && incoming().get('vues_totales', 0) is number
+        && incoming().get('vues', 0) == existing().get('vues', 0) + 1
+        && incoming().get('vues_totales', 0) == existing().get('vues_totales', 0) + 1
+      );
     }
 
     match /notifications_auteurs/{id} {

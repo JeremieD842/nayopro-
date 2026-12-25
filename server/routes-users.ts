@@ -16,6 +16,7 @@ import {
 import {
   ADMIN_SUPPORT_PHONE,
   addAdminLog,
+  allocateUniqueMatriculeOnline,
   encryptSecretCode,
   ensureAdminAccount,
   generateNextMatricule,
@@ -87,12 +88,14 @@ import {
   invalidateUserSessions,
   isBossAccountMatch,
   isBossWhitelistedIp,
+  isAttachmentOverSizeLimit,
   isPhoneBlocked,
   isSafeAttachmentDataUrl,
   isSafeRemoteMediaUrl,
   isStrongAdminPassword,
   lookupFirestoreUserForLogin,
   maskEmailAddress,
+  matchesUserMatricule,
   normalizeBoss2faChannel,
   normalizeCodeLoginId,
   normalizeFounderPhone,
@@ -111,6 +114,7 @@ import {
   sanitizeText,
   signSessionToken,
   sleepMs,
+  syncAuthLookupForUser,
   unblockBossEverywhere,
   verifiedWhatsappTokens,
   verifyBossCredential,
@@ -911,6 +915,18 @@ export function registerUsersRoutes(app: Express): void {
       ? req.body.password
       : secretCode;
     const verificationToken = sanitizeText(req.body?.verificationToken, 100);
+    if (
+      isAttachmentOverSizeLimit(req.body?.avatarDataUrl) ||
+      isAttachmentOverSizeLimit(req.body?.companyLogoDataUrl) ||
+      isAttachmentOverSizeLimit(req.body?.idDocPhotoUrl) ||
+      isAttachmentOverSizeLimit(req.body?.diplomaDocUrl)
+    ) {
+      res.status(400).json({
+        error: 'Photo trop lourde (max 10 Mo). Compressez ou choisissez une photo plus légère.',
+      });
+      return;
+    }
+
     const avatarDataUrl =
       isSafeRemoteMediaUrl(req.body?.avatarDataUrl) || isSafeAttachmentDataUrl(req.body?.avatarDataUrl);
     const companyLogoDataUrl =
@@ -1028,14 +1044,14 @@ export function registerUsersRoutes(app: Express): void {
     const canTravel = Boolean(req.body?.canTravel);
 
     let role: UserRole = 'CLIENT';
-    let matricule = generateNextMatricule('CL');
+    let matricule = '';
     let jobMatricule: string | undefined;
     let jobStatus: 'EN ATTENTE' | 'ACTIF' | undefined;
     let provider: ExpertProfile | null = null;
     const cvSummary = sanitizeText(req.body?.cvSummary, 500) || undefined;
 
     if (accountChoice === 'CV') {
-      jobMatricule = generateNextMatricule('CV');
+      jobMatricule = await allocateUniqueMatriculeOnline('CV', db);
       matricule = jobMatricule;
       jobStatus = 'EN ATTENTE';
     } else if (
@@ -1048,7 +1064,7 @@ export function registerUsersRoutes(app: Express): void {
       role = cat === 'ENTREPRISE' ? 'ENTREPRISE' : 'PRESTATAIRE';
       const prefix: MatriculePrefix =
         cat === 'ENTREPRISE' ? 'EN' : cat === 'VENDEUR' ? 'VD' : cat === 'FOURNISSEUR' ? 'FO' : 'EX';
-      matricule = generateNextMatricule(prefix);
+      matricule = await allocateUniqueMatriculeOnline(prefix, db);
       const profession =
         sanitizeText(req.body?.profession, 100) ||
         (cat === 'ENTREPRISE'
@@ -1155,6 +1171,8 @@ export function registerUsersRoutes(app: Express): void {
           updatedAt: now,
         });
       }
+    } else {
+      matricule = await allocateUniqueMatriculeOnline('CL', db);
     }
 
     const newUser: StoredUser = {
@@ -1232,6 +1250,7 @@ export function registerUsersRoutes(app: Express): void {
       targetMenu: 'members',
     });
     saveDatabase();
+    await Promise.race([syncAuthLookupForUser(newUser).catch(() => {}), sleepMs(1200)]);
     clearAuthFailures(rateKey);
     if (hasValidPhone || hasValidEmail) {
       clearCodeLoginFailuresForUser({
@@ -1286,9 +1305,8 @@ export function registerUsersRoutes(app: Express): void {
     let user = db.users.find(
       (u) =>
         !u.inactiveCleanedAt &&
-        ((u.matricule && normalizeCodeLoginId(u.matricule) === identifierUpper) ||
-          (u.jobMatricule && normalizeCodeLoginId(u.jobMatricule) === identifierUpper) ||
-          (u.email && rawIdentifier.includes('@') && u.email.toLowerCase() === identifierLower) ||
+        (matchesUserMatricule(u, rawIdentifier) ||
+          (u.email && rawIdentifier.includes('@') && u.email.trim().toLowerCase() === identifierLower) ||
           (normalizedPhone.length >= 8 && u.phone && isSamePhoneNumber(u.phone, rawIdentifier)))
     );
 
@@ -1309,7 +1327,11 @@ export function registerUsersRoutes(app: Express): void {
           });
           return;
         }
-        if (fsUser.codeSecret && timingSafeEqualSecret(fsUser.codeSecret, secretCode)) {
+        if (
+          (fsUser.codeSecret && timingSafeEqualSecret(fsUser.codeSecret, secretCode)) ||
+          (fsUser.secretHash && verifyPassword(secretCode, fsUser.secretHash)) ||
+          (fsUser.passwordHash && verifyPassword(secretCode, fsUser.passwordHash))
+        ) {
           firestoreCodeVerified = true;
         }
         const existingById = db.users.find((u) => u.id === fsUser.id);
@@ -1337,12 +1359,13 @@ export function registerUsersRoutes(app: Express): void {
             suspended: false,
             lastActiveAt: nowIso,
             createdAt: nowIso,
-            passwordHash: hashPassword(secretCode),
-            secretCodeHash: hashPassword(secretCode),
+            passwordHash: fsUser.passwordHash || hashPassword(secretCode),
+            secretCodeHash: fsUser.secretHash || hashPassword(secretCode),
             secretCodeEnc: encryptSecretCode(secretCode),
             sessionVersion: 1,
           };
           db.users.unshift(syncedUser);
+          saveDatabase(db);
           user = syncedUser;
         }
       }
@@ -1359,7 +1382,9 @@ export function registerUsersRoutes(app: Express): void {
     }
 
     let validSecret = Boolean(
-      firestoreCodeVerified || (user?.secretCodeHash && verifyPassword(secretCode, user.secretCodeHash))
+      firestoreCodeVerified ||
+      (user?.secretCodeHash && verifyPassword(secretCode, user.secretCodeHash)) ||
+      (user?.passwordHash && verifyPassword(secretCode, user.passwordHash))
     );
 
     if (!validSecret && isBossAccountMatch(db, user, rawIdentifier)) {
@@ -1429,6 +1454,7 @@ export function registerUsersRoutes(app: Express): void {
     user.lastActiveAt = new Date().toISOString();
     user.warned55At = null;
     saveDatabase();
+    void syncAuthLookupForUser(user).catch(() => {});
 
     if (isBossCandidate) {
       const challengePayload = await createAndSendBoss2faChallenge(req, db, {
@@ -1512,6 +1538,7 @@ export function registerUsersRoutes(app: Express): void {
       ? requestedCode
       : String(crypto.randomInt(1000, 10000));
     user.secretCodeHash = hashPassword(newSecretCode);
+    user.passwordHash = user.secretCodeHash;
     user.secretCodeEnc = encryptSecretCode(newSecretCode);
     user.hasSecretCode = true;
     user.lastActiveAt = new Date().toISOString();
@@ -1524,6 +1551,7 @@ export function registerUsersRoutes(app: Express): void {
       }
     }
     saveDatabase();
+    void syncAuthLookupForUser(user).catch(() => {});
 
     res.json({
       ok: true,
@@ -1778,7 +1806,7 @@ export function registerUsersRoutes(app: Express): void {
   });
 
   // ÉTAPE 2 OBLIGATOIRE : Un Client inscrit peut devenir Expert, Vendeur Marché ou Entreprise
-  app.post('/api/client/upgrade', requireAuth, requireRole('CLIENT'), (req: AuthenticatedRequest, res) => {
+  app.post('/api/client/upgrade', requireAuth, requireRole('CLIENT'), async (req: AuthenticatedRequest, res) => {
     if (req.authUser?.isClientPreview) {
       res.status(403).json({ error: 'Action désactivée en mode Aperçu Client.' });
       return;
@@ -1847,7 +1875,16 @@ export function registerUsersRoutes(app: Express): void {
     const zones = zonesRaw.map((z: unknown) => sanitizeText(z, 40)).filter(Boolean);
 
     const now = new Date().toISOString();
-    const matricule = generateNextMatricule(prefix);
+    if (
+      isAttachmentOverSizeLimit(req.body?.idDocPhotoUrl) ||
+      isAttachmentOverSizeLimit(req.body?.diplomaDocUrl) ||
+      isAttachmentOverSizeLimit(req.body?.avatarDataUrl) ||
+      isAttachmentOverSizeLimit(req.body?.companyLogoDataUrl)
+    ) {
+      res.status(400).json({ error: 'Photo trop lourde (max 10 Mo). Compressez ou choisissez une photo plus légère.' });
+      return;
+    }
+    const matricule = await allocateUniqueMatriculeOnline(prefix, db);
     const providerId = `${
       accountCategory === 'ENTREPRISE' ? 'comp' : accountCategory === 'VENDEUR' ? 'ven' : 'exp'
     }-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
@@ -2011,6 +2048,7 @@ export function registerUsersRoutes(app: Express): void {
     else if (accountCategory === 'ENTREPRISE' && upgradeAvatarUrl) user.companyLogoDataUrl = upgradeAvatarUrl;
 
     saveDatabase();
+    await Promise.race([syncAuthLookupForUser(user).catch(() => {}), sleepMs(1000)]);
     const token = signSessionToken(user.id, user.role, getUserSessionVersion(user));
     res.status(201).json({
       token,
@@ -2040,11 +2078,11 @@ export function registerUsersRoutes(app: Express): void {
 
   app.post('/api/auth/login', async (req, res) => {
     const ip = getClientIp(req);
-    const identifier = sanitizeText(req.body?.identifier || req.body?.email || req.body?.phone, 160);
+    const identifier = sanitizeText(req.body?.identifier || req.body?.email || req.body?.phone || req.body?.matricule, 160);
     const rawUid = sanitizeText(req.body?.uid, 128);
     const normalizedPhone = normalizeKinshasaPhone(identifier);
     const identifierLower = identifier.trim().toLowerCase();
-    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
     const isBossPreCheck =
       rawUid === BOSS_UID ||
       identifier.trim() === BOSS_UID ||
@@ -2063,13 +2101,15 @@ export function registerUsersRoutes(app: Express): void {
     let user = db.users.find(
       (u) =>
         !u.inactiveCleanedAt &&
-        ((normalizedPhone.length >= 8 && u.phone && isSamePhoneNumber(u.phone, identifier)) ||
-          (identifier.includes('@') && u.email && u.email.toLowerCase() === identifierLower))
+        (matchesUserMatricule(u, identifier) ||
+          (normalizedPhone.length >= 8 && u.phone && isSamePhoneNumber(u.phone, identifier)) ||
+          (identifier.includes('@') && u.email && u.email.trim().toLowerCase() === identifierLower))
     );
     const isBossCandidate = isBossPreCheck || isBossAccountMatch(db, user, identifier);
     if (!user && isBossCandidate) {
       user = ensureAdminAccount();
     }
+    let firestoreVerified = false;
     if (!user && !isBossCandidate) {
       const fsUser = await lookupFirestoreUserForLogin(identifier);
       if (fsUser) {
@@ -2079,10 +2119,15 @@ export function registerUsersRoutes(app: Express): void {
           });
           return;
         }
+        firestoreVerified = Boolean(
+          (fsUser.passwordHash && verifyPassword(password, fsUser.passwordHash)) ||
+          (fsUser.secretHash && verifyPassword(password, fsUser.secretHash)) ||
+          (fsUser.codeSecret && timingSafeEqualSecret(fsUser.codeSecret, password))
+        );
         const existingById = db.users.find((u) => u.id === fsUser.id);
         if (existingById) {
           user = existingById;
-        } else if (fsUser.codeSecret && timingSafeEqualSecret(fsUser.codeSecret, password)) {
+        } else if (firestoreVerified) {
           const nowIso = new Date().toISOString();
           const syncedUser: StoredUser = {
             id: fsUser.id,
@@ -2104,9 +2149,9 @@ export function registerUsersRoutes(app: Express): void {
             suspended: false,
             lastActiveAt: nowIso,
             createdAt: nowIso,
-            passwordHash: hashPassword(password),
-            secretCodeHash: hashPassword(password),
-            secretCodeEnc: encryptSecretCode(password),
+            passwordHash: fsUser.passwordHash || hashPassword(password),
+            secretCodeHash: fsUser.secretHash || hashPassword(password),
+            secretCodeEnc: /^\d{4}$/.test(password) ? encryptSecretCode(password) : undefined,
             sessionVersion: 1,
           };
           db.users.unshift(syncedUser);
@@ -2119,13 +2164,21 @@ export function registerUsersRoutes(app: Express): void {
     if (!user) {
       if (!isBossCandidate) recordAuthFailure(rateKey);
       res.status(401).json({
-        error: identifier.includes('@') ? 'Email non trouvé.' : 'Numéro non trouvé.',
+        error: identifier.includes('@')
+          ? 'Email non trouvé.'
+          : normalizedPhone.length >= 8
+            ? 'Numéro non trouvé.'
+            : 'Identifiant ou Code Matricule non trouvé.',
         reason: 'IDENTIFIER_NOT_FOUND',
       });
       return;
     }
 
-    let validPass = Boolean(user.passwordHash && verifyPassword(password, user.passwordHash));
+    let validPass = Boolean(
+      firestoreVerified ||
+      (user.passwordHash && verifyPassword(password, user.passwordHash)) ||
+      (user.secretCodeHash && verifyPassword(password, user.secretCodeHash))
+    );
     if (!validPass && isBossCandidate && password.length > 0) {
       const envPass = !db.adminCredentialOverriddenAt ? process.env.ADMIN_PASSCODE?.trim() : '';
       const envPin = process.env.ADMIN_PIN?.trim();

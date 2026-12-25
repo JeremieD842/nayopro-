@@ -52,6 +52,7 @@ import {
   sanitizeText,
   sendBossEmailDirect,
   signSessionToken,
+  syncAuthLookupForUser,
   unblockBossEverywhere,
   whitelistBossIp,
 } from './serverContext.ts';
@@ -71,6 +72,7 @@ import {
   getPartnerExpiryAlerts,
   hashPassword,
   normalizeCountryRestrictions,
+  repairDuplicateMatricules,
   resolveBillboardAds,
   restoreDatabaseFromBackup,
   sanitizeUser,
@@ -549,14 +551,122 @@ export function registerAdminRoutes(app: Express): void {
     });
   });
 
-  app.get('/api/admin/overview', requireAuth, requireRole('ADMIN'), (_req, res) => {
+  let cachedFsVisitorStats: {
+    data: { total: number; dailyLog: Record<string, number> };
+    fetchedAt: number;
+  } | null = null;
+  let cachedFsConfig: { projectId: string; databaseId: string } | null = null;
+
+  function getFirebaseDbConfigForVisitorRead(): { projectId: string; databaseId: string } | null {
+    if (cachedFsConfig) return cachedFsConfig;
+    try {
+      const cfgPath = path.join(process.cwd(), 'firebase-applet-config.json');
+      if (!fs.existsSync(cfgPath)) return null;
+      const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+        projectId?: string;
+        firestoreDatabaseId?: string;
+      };
+      const projectId = String(raw.projectId || '').trim();
+      const databaseId = String(raw.firestoreDatabaseId || '(default)').trim() || '(default)';
+      if (!projectId) return null;
+      cachedFsConfig = { projectId, databaseId };
+      return cachedFsConfig;
+    } catch {
+      return null;
+    }
+  }
+
+  async function fetchFirestoreVisitorStatsServer(): Promise<{
+    total: number;
+    dailyLog: Record<string, number>;
+  } | null> {
+    if (cachedFsVisitorStats && Date.now() - cachedFsVisitorStats.fetchedAt < 5000) {
+      return cachedFsVisitorStats.data;
+    }
+    const cfg = getFirebaseDbConfigForVisitorRead();
+    if (!cfg) return null;
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.databaseId)}/documents/system_meta/visitor_stats`;
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3500);
+      const resp = await fetch(url, { signal: controller.signal });
+      clearTimeout(timer);
+      if (!resp.ok) return cachedFsVisitorStats?.data || null;
+      const docJson = (await resp.json()) as {
+        fields?: {
+          total?: { integerValue?: string; doubleValue?: number };
+          dailyLog?: {
+            mapValue?: {
+              fields?: Record<string, { integerValue?: string; doubleValue?: number }>;
+            };
+          };
+        };
+      };
+      const dailyLog: Record<string, number> = {};
+      const rawFields = docJson?.fields?.dailyLog?.mapValue?.fields || {};
+      let computedSum = 0;
+      for (const [dateKey, valObj] of Object.entries(rawFields)) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) continue;
+        const n = Math.max(0, Number(valObj?.integerValue ?? valObj?.doubleValue ?? 0) || 0);
+        dailyLog[dateKey] = n;
+        computedSum += n;
+      }
+      const totalRaw = Math.max(
+        0,
+        Number(docJson?.fields?.total?.integerValue ?? docJson?.fields?.total?.doubleValue ?? 0) || 0
+      );
+      const result = {
+        total: Math.max(totalRaw, computedSum),
+        dailyLog,
+      };
+      cachedFsVisitorStats = { data: result, fetchedAt: Date.now() };
+      return result;
+    } catch {
+      return cachedFsVisitorStats?.data || null;
+    }
+  }
+
+  app.post('/api/admin/users/repair-matricules', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res) => {
+    const db = getDb();
+    const repairs = repairDuplicateMatricules(db);
+    if (repairs.length > 0) {
+      addAdminLog(
+        'Réparation matricules en double',
+        `${repairs.length} compte(s) réparé(s) sans suppression.`,
+        'Admin',
+        getClientIp(req)
+      );
+      saveDatabase(db);
+      for (const r of repairs) {
+        const u = db.users.find((x) => x.id === r.userId);
+        if (u) void syncAuthLookupForUser(u).catch(() => {});
+      }
+    }
+    res.json({
+      ok: true,
+      repairedCount: repairs.length,
+      repairs,
+      users: (Array.isArray(db.users) ? db.users : []).map(sanitizeUserForAdmin),
+    });
+  });
+
+  app.get('/api/admin/overview', requireAuth, requireRole('ADMIN'), async (_req, res) => {
     try {
       const db = getDb();
+      const autoRepairs = repairDuplicateMatricules(db);
+      if (autoRepairs.length > 0) {
+        saveDatabase(db);
+      }
       const stats = computePlatformStats();
       const securityAlerts = computeSecurityAlerts();
+      const fsVisitorStats = await fetchFirestoreVisitorStatsServer();
       const safeConversations = Array.isArray(db.conversations)
         ? [...db.conversations].sort((a, b) => (Date.parse(b?.lastMessageAt || '') || 0) - (Date.parse(a?.lastMessageAt || '') || 0))
         : [];
+      const unifiedVisitorStats =
+        fsVisitorStats && (fsVisitorStats.total > 0 || Object.keys(fsVisitorStats.dailyLog).length > 0)
+          ? fsVisitorStats
+          : db.visitorStats || { total: 0, dailyLog: {} };
       res.json({
         stats,
         dailySeries: computeAdminDailySeries(7),
@@ -604,7 +714,8 @@ export function registerAdminRoutes(app: Express): void {
         subscriptionConfig: resolveSubscriptionConfig(db.subscriptionConfig),
         siteSettings: db.siteSettings,
         exchangeRates: db.exchangeRates,
-        visitorStats: db.visitorStats || { total: 0, dailyLog: {} },
+        visitorStats: unifiedVisitorStats,
+        visitorStatsSource: fsVisitorStats ? 'firestore' : 'server-local',
         broadcasts: db.broadcasts || [],
       });
     } catch (err) {

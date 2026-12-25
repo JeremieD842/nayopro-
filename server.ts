@@ -82,6 +82,8 @@ export async function createApp(
   });
 
   const LARGE_JSON_PREFIXES = [
+    '/api/auth/register',
+    '/api/client/upgrade',
     '/api/admin/data/import',
     '/api/admin/ads',
     '/api/admin/posters',
@@ -128,7 +130,10 @@ export async function createApp(
             ? 413
             : 400;
         res.status(status).json({
-          error: status === 413 ? 'Charge utile trop volumineuse.' : 'Corps JSON invalide.',
+          error:
+            status === 413
+              ? 'Fichier photo trop lourd pour le serveur (max 10 Mo par photo). Veuillez choisir une photo plus légère.'
+              : 'Corps JSON invalide.',
         });
         return;
       }

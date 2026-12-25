@@ -96,13 +96,14 @@ import {
   fetchPubZonePricingOnline,
   fetchReclamationsOnline,
   fetchRuntimeConfigOnline,
-  fetchVisitorStats,
+  fetchVisitorStatsStrict,
   formatHeureCongo,
   getLocallyDeletedUserIds,
   isBossPersonalPhone,
   markUserIdLocallyDeleted,
   migratePublicitesSecretFieldsToAdminOnly,
   saveRuntimeConfigOnline,
+  repairFirestoreDuplicateMatriculesOnline,
   subscribeAbonnementsOnline,
   subscribeBlockedAttemptsOnline,
   subscribeCountryRestrictionsOnline,
@@ -512,6 +513,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       lastFirestoreUsersRef.current = filteredFsUsers;
       if (filteredFsUsers.length > 0 || fsProviders.length > 0) {
         const syncRes = await api.adminSyncFirestoreMembers(filteredFsUsers, fsProviders).catch(() => null);
+        const repairRes = await api.adminRepairMatricules().catch(() => null);
+        if (repairRes?.ok && Array.isArray(repairRes.repaired) && repairRes.repaired.length > 0) {
+          await repairFirestoreDuplicateMatriculesOnline(repairRes.repaired).catch(() => {});
+          for (const rep of repairRes.repaired) {
+            const matchFs = filteredFsUsers.find((fu) => fu.id === rep.userId);
+            if (matchFs) matchFs.matricule = rep.newMatricule;
+          }
+          if (syncRes?.users) {
+            for (const rep of repairRes.repaired) {
+              const matchUser = syncRes.users.find((su) => su.id === rep.userId);
+              if (matchUser) matchUser.matricule = rep.newMatricule;
+            }
+          }
+        }
         setData((prev) => {
           if (!prev) return prev;
           for (const delId of prev.deletedUserIds || []) {
@@ -590,10 +605,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             }
           }
 
-          const computedClients = baseUsers.filter((u) => u.role === 'CLIENT').length;
+          const activeMergedUsers = baseUsers.filter((u) => u.role !== 'ADMIN' && !u.inactiveCleanedAt);
+          const computedClients = activeMergedUsers.filter((u) => u.role === 'CLIENT').length;
+          const computedMembers = activeMergedUsers.length;
           const nextStats = syncRes?.stats
-            ? { ...syncRes.stats, totalClients: Math.max(syncRes.stats.totalClients, computedClients) }
-            : { ...prev.stats, totalClients: Math.max(prev.stats.totalClients, computedClients) };
+            ? {
+                ...syncRes.stats,
+                totalClients: computedClients,
+                totalMembersCount: computedMembers,
+              }
+            : {
+                ...prev.stats,
+                totalClients: computedClients,
+                totalMembersCount: computedMembers,
+              };
 
           return {
             ...prev,
@@ -623,7 +648,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     Promise.all([
       api.getAdminOverview(),
       silent ? Promise.resolve(null) : api.getNayoDailyReport(lang).catch(() => null),
-      fetchVisitorStats().catch(() => null),
+      fetchVisitorStatsStrict().catch(() => null),
       Promise.all([
         fetchBroadcastsOnline().catch(() => [] as BroadcastMessageRecord[]),
         api.getPublicBroadcasts().then((r) => r.broadcasts).catch(() => [] as BroadcastMessageRecord[]),
@@ -712,7 +737,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               users: nextUsers,
             };
           });
-          if (vStats) ops.setVisitorStats(vStats);
+          if (vStats && (vStats.total > 0 || vStats.dailyLog.length > 0)) ops.setVisitorStats(vStats);
           if (fsBanners) ops.setBannersList(fsBanners);
           if (fsPartners) ops.setPartnersFirestoreList(fsPartners);
           if (fsCountryStatuses || srvCountryRestrictions?.countryStatuses) {

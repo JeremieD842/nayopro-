@@ -22,7 +22,7 @@ import { DRC_PROVINCES, DRC_PROVINCE_CITIES } from '../data/kinshasaData.ts';
 import type { AdminAccountRoleType } from '../lib/adminLiveBridge.ts';
 import { api, buildWhatsAppLink } from '../lib/api.ts';
 import { MultiPrice, formatSingleCurrency, useCurrency } from '../lib/currency.tsx';
-import { fetchVisitorStats } from '../lib/firestoreSync.ts';
+import { fetchVisitorStatsStrict } from '../lib/firestoreSync.ts';
 import { tx } from '../lib/i18n.tsx';
 import { buildOfficialQuoteHtml, downloadHtmlDocument } from '../lib/invoiceHtml.ts';
 import { BusyLabel } from '../lib/useActionLock.ts';
@@ -756,8 +756,8 @@ export const AdminStats: React.FC<AdminStatsProps> = ({
                 disabled={isLocked('refresh-visitors')}
                 onClick={() =>
                   void runLocked('refresh-visitors', async () => {
-                    const fresh = await fetchVisitorStats();
-                    setVisitorStats(fresh);
+                    const fresh = await fetchVisitorStatsStrict();
+                    if (fresh) setVisitorStats(fresh);
                     loadOverview(true);
                   })
                 }

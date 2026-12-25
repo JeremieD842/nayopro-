@@ -11,6 +11,7 @@ import {
   User,
   X,
 } from 'lucide-react';
+import { api, setAuthToken } from '../lib/api.ts';
 import {
   loginUserWithWhatsappAndSecretCode,
   registerUserWithWhatsappThenFirestore,
@@ -160,21 +161,27 @@ export const AuthBottomDrawer: React.FC<AuthBottomDrawerProps> = ({
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    if (!loginIdentifier.trim()) {
+    const cleanId = loginIdentifier.trim();
+    const cleanSecret = loginSecret.trim();
+    if (!cleanId) {
       setErrorMsg('Entrez votre Téléphone (+243...), Email ou Matricule.');
       return;
     }
-    if (!/^\d{4}$/.test(loginSecret.trim())) {
-      setErrorMsg('Votre Code Secret contient 4 chiffres.');
+    if (cleanSecret.length < 4) {
+      setErrorMsg('Entrez votre Code Secret (4 chiffres) ou mot de passe.');
       return;
     }
     setBusy(true);
     try {
-      const res = await loginUserWithWhatsappAndSecretCode(
-        loginIdentifier.trim(),
-        loginSecret.trim()
-      );
-      if (res.requires2FA && res.challengeId) {
+      const res = /^\d{4}$/.test(cleanSecret)
+        ? await loginUserWithWhatsappAndSecretCode(cleanId, cleanSecret)
+        : await api.login(cleanId, cleanSecret).then((r) => {
+            if ('token' in r && r.token) {
+              setAuthToken(r.token);
+            }
+            return r;
+          });
+      if ('requires2FA' in res && res.requires2FA && res.challengeId) {
         setBoss2faChallenge({
           challengeId: res.challengeId,
           channel: res.channel || 'email',
@@ -185,7 +192,7 @@ export const AuthBottomDrawer: React.FC<AuthBottomDrawerProps> = ({
         });
         return;
       }
-      if (res.token && res.user) {
+      if ('token' in res && res.token && res.user) {
         onClose();
         onAuthenticated(res.token, res.user, res.provider || null, false);
       } else {
@@ -396,13 +403,12 @@ export const AuthBottomDrawer: React.FC<AuthBottomDrawerProps> = ({
                 <ShieldCheck className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type={showCode ? 'text' : 'password'}
-                  inputMode="numeric"
-                  maxLength={4}
+                  maxLength={64}
                   required
                   value={loginSecret}
-                  onChange={(e) => setLoginSecret(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                  placeholder="4 chiffres"
-                  className="w-full h-11 pl-9 pr-10 rounded-xl border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white text-sm font-mono-num tracking-widest"
+                  onChange={(e) => setLoginSecret(e.target.value)}
+                  placeholder="Code (4 chiffres) ou mot de passe"
+                  className="w-full h-11 pl-9 pr-10 rounded-xl border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white text-sm font-mono-num"
                 />
                 <button
                   type="button"

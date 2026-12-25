@@ -58,6 +58,7 @@ import {
   isSafeMediaDataUrl,
   isSafeRemoteMediaUrl,
   optionalAuth,
+  readServerFirebaseConfig,
   requireAuth,
   requireRole,
   resolveTrustedPublicOrigin,
@@ -902,16 +903,101 @@ export function registerPubsRoutes(app: Express): void {
   const adViewCache = new Map<string, number>();
   const adActionCache = new Map<string, number>();
 
-  app.post('/api/ads/:id/track', optionalAuth, (req: AuthenticatedRequest, res) => {
+  async function hydrateAdFromFirestoreIfMissing(db: ReturnType<typeof getDb>, adId: string, snap?: Record<string, unknown>): Promise<BillboardAd | null> {
+    const existing = db.billboardAds.find((a) => a.id === adId);
+    if (existing) return existing;
+
+    const fbCfg = readServerFirebaseConfig();
+    let title = sanitizeText(snap?.title || snap?.titre, 160);
+    let providerName = sanitizeText(snap?.providerName || snap?.nom_compte || snap?.nom_societe, 160);
+    let fsViews = Number(snap?.vues_totales || snap?.vues || 0) || 0;
+    let foundInFirestore = false;
+
+    if (fbCfg && /^[a-zA-Z0-9_-]{1,128}$/.test(adId)) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 2000);
+      try {
+        const resFs = await fetch(
+          `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbCfg.projectId)}/databases/${encodeURIComponent(fbCfg.databaseId)}/documents/publicites/${encodeURIComponent(adId)}?key=${encodeURIComponent(fbCfg.apiKey)}`,
+          { signal: controller.signal }
+        );
+        if (resFs.ok) {
+          const docJson = (await resFs.json()) as { fields?: Record<string, { stringValue?: string; integerValue?: string; doubleValue?: number }> };
+          const f = docJson?.fields;
+          if (f) {
+            foundInFirestore = true;
+            title = f.title?.stringValue || f.titre?.stringValue || title || 'Publicité NAYOpro';
+            providerName = f.providerName?.stringValue || f.nom_compte?.stringValue || f.nom_societe?.stringValue || providerName || 'Partenaire NAYOpro';
+            const v1 = Number(f.vues_totales?.integerValue ?? f.vues_totales?.doubleValue ?? 0) || 0;
+            const v2 = Number(f.vues?.integerValue ?? f.vues?.doubleValue ?? 0) || 0;
+            fsViews = Math.max(fsViews, v1, v2);
+          }
+        }
+      } catch {
+        // fallback below if snapshot valid
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+
+    if (!foundInFirestore && !title) {
+      return null;
+    }
+
+    const nowIso = new Date().toISOString();
+    const endIso = new Date(Date.now() + 30 * 86400000).toISOString();
+    const hydrated: BillboardAd = {
+      id: adId,
+      providerId: sanitizeText(snap?.providerId, 128) || 'firestore-sync',
+      providerName: providerName || 'Partenaire NAYOpro',
+      accountCategory: 'EXPERT',
+      providerProvince: sanitizeText(snap?.providerProvince, 80) || 'Kinshasa',
+      providerCommune: sanitizeText(snap?.providerCommune, 80) || 'Gombe',
+      providerRating: Number(snap?.providerRating) || 5,
+      title: title || 'Publicité NAYOpro',
+      description: sanitizeText(snap?.description, 400) || '',
+      mediaUrl: sanitizeText(snap?.mediaUrl || snap?.imageUrl, 2048) || undefined,
+      mediaType: sanitizeText(snap?.mediaType, 10) === 'VIDEO' ? 'VIDEO' : 'PHOTO',
+      position: 'HAUT',
+      isFounderAd: Boolean(snap?.isFounderAd),
+      hasContact: true,
+      visualKey: sanitizeText(snap?.visualKey, 120) || 'heroMamaPlumber',
+      durationDays: ((): 1 | 7 | 30 => {
+        const d = Number(snap?.durationDays);
+        return d === 1 || d === 7 || d === 30 ? d : 30;
+      })(),
+      amountCdf: Number(snap?.amountCdf) || 0,
+      operator: 'M-Pesa',
+      transactionRef: sanitizeText(snap?.transactionRef, 80) || `FS-${adId.slice(0, 12)}`,
+      status: 'ACTIVE',
+      startAt: nowIso,
+      endAt: endIso,
+      startDate: nowIso.slice(0, 10),
+      endDate: endIso.slice(0, 10),
+      targetBlock: 'experts',
+      vues: fsViews,
+      vues_totales: fsViews,
+      actions_click: 0,
+      actions_whatsapp: 0,
+      createdAt: nowIso,
+    };
+    db.billboardAds.unshift(hydrated);
+    return hydrated;
+  }
+
+  app.post('/api/ads/:id/track', optionalAuth, async (req: AuthenticatedRequest, res) => {
     const db = getDb();
-    const ad = db.billboardAds.find((a) => a.id === req.params.id);
+    const adId = sanitizeText(req.params.id, 128);
+    const adSnap = req.body?.adSnapshot && typeof req.body.adSnapshot === 'object' ? (req.body.adSnapshot as Record<string, unknown>) : undefined;
+    const ad = db.billboardAds.find((a) => a.id === adId) || (await hydrateAdFromFirestoreIfMissing(db, adId, adSnap));
     if (!ad) {
       res.status(404).json({ error: 'Publicité introuvable.' });
       return;
     }
     const prefetch = req.headers['sec-purpose'] || req.headers['purpose'];
     if (prefetch) {
-      res.json({ ok: true, vues_totales: ad.vues_totales || 0 });
+      const cur = Math.max(Number(ad.vues) || 0, Number(ad.vues_totales) || 0);
+      res.json({ ok: true, vues: cur, vues_totales: cur });
       return;
     }
 
@@ -928,8 +1014,9 @@ export function registerPubsRoutes(app: Express): void {
     if (actionRaw === 'VIEW') {
       const cacheKey = `${ad.id}_${visitorKey}`;
       const lastSeen = adViewCache.get(cacheKey) || 0;
-      if (now - lastSeen < 6 * 3600000) {
-        res.json({ ok: true, vues_totales: ad.vues_totales || 0 });
+      if (now - lastSeen < 1500) {
+        const cur = Math.max(Number(ad.vues) || 0, Number(ad.vues_totales) || 0);
+        res.json({ ok: true, vues: cur, vues_totales: cur });
         return;
       }
       adViewCache.set(cacheKey, now);
@@ -938,9 +1025,11 @@ export function registerPubsRoutes(app: Express): void {
         if (oldestKey) adViewCache.delete(oldestKey);
       }
 
-      ad.vues_totales = (Number(ad.vues_totales) || 0) + 1;
+      const nextViews = Math.max(Number(ad.vues) || 0, Number(ad.vues_totales) || 0) + 1;
+      ad.vues = nextViews;
+      ad.vues_totales = nextViews;
       saveDatabase();
-      res.json({ ok: true, vues_totales: ad.vues_totales });
+      res.json({ ok: true, vues: nextViews, vues_totales: nextViews });
       return;
     }
 
