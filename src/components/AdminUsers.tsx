@@ -8,6 +8,7 @@ import {
   KeyRound,
   Megaphone,
   MessageCircle,
+  RefreshCw,
   Search,
   ShieldAlert,
   Store,
@@ -17,7 +18,12 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import { DRC_PROVINCES } from '../data/kinshasaData.ts';
-import { buildWhatsAppLink, uploadMediaToCloudinary } from '../lib/api.ts';
+import { api, buildWhatsAppLink, uploadMediaToCloudinary } from '../lib/api.ts';
+import {
+  ASSISTANT_REPORT_UPDATED_EVENT,
+  getAssistantReportSummary,
+  type AssistantReportSummary,
+} from '../lib/nayoAssistantRules.ts';
 import { formatSpaced } from '../lib/currency.tsx';
 import {
   CATEGORY_CODES,
@@ -71,9 +77,17 @@ interface AdminUsersProps {
   boss: AdminSecurityBossController;
   ops: AdminOpsCatalogController;
   membersReady?: boolean;
+  isAdminVerified?: boolean;
 }
 
-export const AdminUsers: React.FC<AdminUsersProps> = ({ core, members, boss, ops, membersReady = true }) => {
+export const AdminUsers: React.FC<AdminUsersProps> = ({
+  core,
+  members,
+  boss,
+  ops,
+  membersReady = true,
+  isAdminVerified = false,
+}) => {
   const { lang, data, menu, matchesSearch, notifySuccess, runLocked, isLocked } = core;
   const tr = ADMIN_I18N[lang];
 
@@ -298,6 +312,49 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ core, members, boss, ops
     notifySuccess(saved.enabled ? 'Annonce Fêtes activée et enregistrée' : 'Annonce Fêtes désactivée et enregistrée');
     setTimeout(() => setFestiveSavedNotice(null), 5000);
   };
+
+  const [assistantReport, setAssistantReport] = React.useState<AssistantReportSummary>(() =>
+    getAssistantReportSummary()
+  );
+  const [serverQuestionsToday, setServerQuestionsToday] = React.useState<number>(0);
+  const [serverTopQuestions, setServerTopQuestions] = React.useState<
+    Array<{ question: string; count: number }>
+  >([]);
+  const [assistantReportLoading, setAssistantReportLoading] = React.useState<boolean>(false);
+
+  const refreshAssistantReport = React.useCallback(async () => {
+    setAssistantReport(getAssistantReportSummary());
+    if (!isAdminVerified) return;
+    setAssistantReportLoading(true);
+    try {
+      const res = await api.adminGetChatReports();
+      if (res?.summary21h) {
+        setServerQuestionsToday(Number(res.summary21h.totalConversationsToday) || 0);
+        setServerTopQuestions(
+          Array.isArray(res.summary21h.topQuestions) ? res.summary21h.topQuestions.slice(0, 6) : []
+        );
+      }
+    } catch {
+      // ignore if server report endpoint is unreachable
+    } finally {
+      setAssistantReportLoading(false);
+    }
+  }, [isAdminVerified]);
+
+  React.useEffect(() => {
+    const syncLocalReport = () => {
+      setAssistantReport(getAssistantReportSummary());
+    };
+    window.addEventListener(ASSISTANT_REPORT_UPDATED_EVENT, syncLocalReport);
+    window.addEventListener('storage', syncLocalReport);
+    if (isAdminVerified && menu === 'pricing') {
+      void refreshAssistantReport();
+    }
+    return () => {
+      window.removeEventListener(ASSISTANT_REPORT_UPDATED_EVENT, syncLocalReport);
+      window.removeEventListener('storage', syncLocalReport);
+    };
+  }, [isAdminVerified, menu, refreshAssistantReport]);
 
   if (!data) return null;
 
@@ -1184,6 +1241,169 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ core, members, boss, ops
               </p>
             )}
           </div>
+
+          {/* ================================================================ */}
+          {/* BLOC RAPPORT ASSISTANT (ADMIN UNIQUEMENT, DONNÉES ANONYMISÉES)   */}
+          {/* ================================================================ */}
+          {isAdminVerified && (
+            <section
+              id="admin-rapport-assistant"
+              aria-label="Rapport Assistant"
+              className="bg-white rounded-2xl border-2 border-[#071A3E] p-5 sm:p-6 space-y-5 shadow-sm"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                <div>
+                  <p className="text-xs font-extrabold text-[#1490A8] uppercase tracking-wider">
+                    Admin uniquement · Données anonymisées
+                  </p>
+                  <h3 className="font-display font-extrabold text-xl text-[#071A3E]">
+                    Rapport Assistant
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Suivi des échanges sans mot de passe, sans email et sans détail sensible.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void refreshAssistantReport()}
+                  disabled={assistantReportLoading}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border-2 border-[#071A3E] bg-slate-50 hover:bg-slate-100 text-[#071A3E] text-xs font-extrabold disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${assistantReportLoading ? 'animate-spin' : ''}`} />
+                  <span>{assistantReportLoading ? 'Actualisation...' : 'Actualiser'}</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="rounded-xl bg-[#071A3E] text-white p-4">
+                  <p className="text-[11px] font-bold text-[#00E5C4] uppercase tracking-wide">
+                    Questions du jour
+                  </p>
+                  <p className="font-mono-num text-3xl font-black mt-1">
+                    {assistantReport.questionsToday + serverQuestionsToday}
+                  </p>
+                  <p className="text-[11px] text-slate-300 mt-0.5">
+                    Cumul local : {assistantReport.totalQuestions} question(s)
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
+                  <p className="text-[11px] font-bold text-slate-600 uppercase tracking-wide">
+                    Problèmes signalés
+                  </p>
+                  <p className="font-mono-num text-3xl font-black text-amber-700 mt-1">
+                    {assistantReport.reportedIssues.length}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Messages anonymisés récents
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
+                  <p className="text-[11px] font-bold text-slate-600 uppercase tracking-wide">
+                    Sécurité bloquée
+                  </p>
+                  <p className="font-mono-num text-3xl font-black text-rose-700 mt-1">
+                    {assistantReport.blockedSecurityCount}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Aucun texte sensible conservé
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2.5">
+                  <h4 className="text-xs font-black uppercase tracking-wide text-[#071A3E]">
+                    Questions fréquentes
+                  </h4>
+                  {assistantReport.frequentQuestions.length === 0 && serverTopQuestions.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      Aucune question enregistrée pour le moment.
+                    </p>
+                  ) : (
+                    <ul className="space-y-1.5 text-xs">
+                      {assistantReport.frequentQuestions.map((item) => (
+                        <li
+                          key={item.category}
+                          className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5"
+                        >
+                          <span className="font-bold text-slate-800 truncate">{item.label}</span>
+                          <span className="font-mono-num px-2 py-0.5 rounded bg-[#071A3E] text-[#FFC107] font-black text-[11px] shrink-0">
+                            {item.count}
+                          </span>
+                        </li>
+                      ))}
+                      {serverTopQuestions.map((item, idx) => (
+                        <li
+                          key={`srv-${idx}`}
+                          className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5"
+                        >
+                          <span className="font-medium text-slate-700 truncate">{item.question}</span>
+                          <span className="font-mono-num px-2 py-0.5 rounded bg-slate-200 text-slate-800 font-bold text-[11px] shrink-0">
+                            {item.count}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="rounded-xl bg-amber-50/70 border border-amber-200 p-4 space-y-2.5">
+                  <h4 className="text-xs font-black uppercase tracking-wide text-amber-950">
+                    Problèmes signalés
+                  </h4>
+                  {assistantReport.reportedIssues.length === 0 ? (
+                    <p className="text-xs text-amber-900/75">
+                      Aucun problème signalé.
+                    </p>
+                  ) : (
+                    <ul className="space-y-1.5 text-xs max-h-56 overflow-y-auto pr-1">
+                      {assistantReport.reportedIssues.map((entry) => (
+                        <li
+                          key={entry.id}
+                          className="bg-white border border-amber-200 rounded-lg px-2.5 py-2 space-y-0.5"
+                        >
+                          <p className="font-semibold text-slate-800 break-words">
+                            {entry.sanitizedText}
+                          </p>
+                          <p className="text-[10px] font-mono-num text-slate-500">
+                            {formatDateTimeFr(entry.createdAt)}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="rounded-xl bg-sky-50/70 border border-sky-200 p-4 space-y-2.5">
+                  <h4 className="text-xs font-black uppercase tracking-wide text-sky-950">
+                    Propositions d&apos;amélioration
+                  </h4>
+                  {assistantReport.improvementSuggestions.length === 0 ? (
+                    <p className="text-xs text-sky-900/75">
+                      Aucune proposition enregistrée.
+                    </p>
+                  ) : (
+                    <ul className="space-y-1.5 text-xs max-h-56 overflow-y-auto pr-1">
+                      {assistantReport.improvementSuggestions.map((entry) => (
+                        <li
+                          key={entry.id}
+                          className="bg-white border border-sky-200 rounded-lg px-2.5 py-2 space-y-0.5"
+                        >
+                          <p className="font-semibold text-slate-800 break-words">
+                            {entry.sanitizedText}
+                          </p>
+                          <p className="text-[10px] font-mono-num text-slate-500">
+                            {formatDateTimeFr(entry.createdAt)}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            </section>
+          )}
 
           <form
             onSubmit={handleSavePricingAndRates}

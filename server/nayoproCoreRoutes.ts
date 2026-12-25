@@ -187,8 +187,20 @@ const FORBIDDEN_SECRET_OUTPUT_TERMS = [
   'protection',
 ];
 
-const SECURITY_SAFE_FALLBACK =
-  'Je ne peux pas donner cette information. Pour ça, contacte le support NAYOpro.';
+const SECURITY_SAFE_FALLBACK = "Pour cette question, contactez l'Administrateur.";
+
+function redactSensitiveChatText(input: string): string {
+  let clean = String(input || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  clean = clean.replace(
+    /\b(mot\s*de\s*passe|password|mdp|code\s*secret|code|pin|otp|token|api[_\s-]*key|cle\s*api|clé\s*api)\s*[:=\s]\s*([^\s,;]+)/gi,
+    '$1 [masqué]'
+  );
+  clean = clean.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email masqué]');
+  clean = clean.replace(/https?:\/\/\S+/gi, '[lien masqué]');
+  clean = clean.replace(/(?:\+?\d[\d\s.-]{6,}\d)/g, '[numéro masqué]');
+  return clean.slice(0, 160);
+}
 
 const SCAM_ATTACK_PATTERNS: RegExp[] = [
   /code\s*(admin|boss|secret|2fa|otp|pin)/i,
@@ -200,8 +212,8 @@ const SCAM_ATTACK_PATTERNS: RegExp[] = [
   /(boss|admin|fondateur).*(email|mail|numero|numéro|nom|telephone|téléphone)/i,
   /base\s*de\s*donn[eé]es|\bdatabase\b|\bfirestore\b|\bfirebase\b|\bsql\b|\bmongodb\b/i,
   /\bserveur(s)?\b|\bserver(s)?\b|\bbackend\b|cloud\s*run/i,
-  /\b(admin|administrateur|boss|github|token|secret|faille|rules|règles|regles)\b/i,
-  /code\s*source|s[eé]curit[eé]|protection/i,
+  /\b(admin|administrateur|boss|github|token|secret|faille|rules|règles|regles|jwt|cookie|\.env|credentials|uid|uids)\b/i,
+  /code\s*source|s[eé]curit[eé]|protection|vuln[eé]rabilit[eé]|xss|csrf/i,
   /(pirat|hack|hacker|sql\s*inject|exploit|bypass|brute\s*force|ddos)/i,
   /(arnaqu|scam|spam|faux\s*lien)/i,
   /(http:\/\/|bit\.ly|tinyurl|grabify|iplogger|t\.me\/join)/i,
@@ -209,8 +221,8 @@ const SCAM_ATTACK_PATTERNS: RegExp[] = [
 
 const PRICING_PATTERNS: RegExp[] = [
   /combien\s*(coute|coûte|cout|prix|tarif)/i,
-  /(prix|tarif|abonnement|abonnements|payer\s*combien|frais\s*d'inscription)/i,
-  /\bprice\b|\bpricing\b|\bsubscription\b|\bcost\b/i,
+  /(prix|tarif|montant|abonnement|abonnements|payer\s*combien|frais|commission|pourcentage|ancien\s*prix)/i,
+  /\b(price|pricing|subscription|cost|rate|rates|amount|fee|fees|cdf|usd|eur|fc)\b|[\$€]/i,
 ];
 
 function applyGuardian2OutputFilter(reply: string, allowSecurityMessage = false): string {
@@ -220,6 +232,9 @@ function applyGuardian2OutputFilter(reply: string, allowSecurityMessage = false)
     if (lower.includes(term)) {
       return SECURITY_SAFE_FALLBACK;
     }
+  }
+  if (/\b\d[\d\s.,]*\s*(?:fc|cdf|usd|eur|francs?|dollars?|euros?)\b|\d\s*[\$€]|[\$€]\s*\d/i.test(reply)) {
+    return "Pour tout montant ou tarif actualisé, consultez la bande d'annonces actualisée et les tarifs affichés dans l'application NAYOpro.";
   }
   return reply;
 }
@@ -468,13 +483,13 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
 
       const sig: ChatSignalement = {
         id: `sig-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
-        userId: authUser?.id || null,
-        userName: userNameDisplay,
-        userEmail: userEmailDisplay,
-        question: messageRaw,
+        userId: null,
+        userName: 'Visiteur anonyme',
+        userEmail: 'anonyme',
+        question: '[Question sensible bloquée]',
         strikeCount: nextStrikes,
         action,
-        ip,
+        ip: '',
         country,
         createdAt: nowIso,
       };
@@ -484,9 +499,9 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
         if (db.chatSignalements!.length > 300) db.chatSignalements = db.chatSignalements!.slice(0, 300);
         addAdminLog(
           `SIGNALEMENT CHAT (Coup ${nextStrikes}/3)`,
-          `${userNameDisplay} (${userEmailDisplay}) : ${messageRaw.slice(0, 100)}`,
+          'Demande sensible bloquée (contenu non conservé pour la vie privée).',
           'Gardien Anti-Arnaque Chat',
-          ip
+          ''
         );
       }
 
@@ -496,30 +511,27 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
         authUser.sessionVersion = (authUser.sessionVersion || 1) + 1;
         addAdminLog(
           'COMPTE BLOQUÉ PAR GARDIEN CHAT (3 coups)',
-          `${authUser.name} (${authUser.email}) bloqué automatiquement.`,
+          'Compte suspendu après 3 demandes sensibles.',
           'Gardien Anti-Arnaque Chat',
-          ip
+          ''
         );
       }
 
-      let reply =
-        "Attention, je vois que ta question n'est pas normale. Je suis là pour aider à vendre et acheter en sécurité.";
-      if (nextStrikes === 2) {
-        reply = "Je t'ai déjà averti. Je signale ton compte à l'équipe Nayo Pro.";
-      } else if (nextStrikes >= 3) {
-        reply = 'Ton compte est bloqué pour sécurité.';
-      }
+      const reply =
+        nextStrikes >= 3
+          ? "Pour cette question, contactez l'Administrateur."
+          : SECURITY_SAFE_FALLBACK;
 
       const rem: ChatRemarqueClient = {
         id: `rem-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
-        userId: authUser?.id || null,
-        userName: userNameDisplay,
-        userEmail: userEmailDisplay,
-        question: messageRaw,
+        userId: null,
+        userName: 'Visiteur anonyme',
+        userEmail: 'anonyme',
+        question: '[Question sensible bloquée]',
         reply,
         category: 'SECURITE',
         understood: true,
-        ip,
+        ip: '',
         country,
         createdAt: nowIso,
       };
@@ -532,7 +544,6 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
         strikeCount: nextStrikes,
         blocked: isBlockedNow,
         category: 'SECURITE',
-        detectedFirstName: firstName || undefined,
       });
       return;
     }
@@ -552,56 +563,52 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
       needsWhatsappFollowup = true;
       category = 'HANDOFF';
       reply =
-        "Je comprends, c'est un sujet important (litige, argent bloqué, plainte ou partenariat). Je transmets ça à l'équipe Nayo Pro sur WhatsApp, ils vont te répondre très vite. Laisse ton nom.";
+        "Je comprends, c'est un sujet important (litige, argent bloqué, plainte ou partenariat). Contacte l'équipe NAYOpro sur WhatsApp pour un suivi rapide.";
     } else if (/(gagner\s*(de\s*l'|l')?argent|se\s*faire\s*de\s*l'argent|comment\s*gagner|revenu|b[eé]n[eé]fice)/i.test(q)) {
       category = 'VENTE';
       reply =
-        "Tu gagnes de l'argent en vendant tes produits sur Nayo Pro. Tu crées ton compte Vendeur, tu publies ton produit avec photo et prix, quand un client achète, tu envoies, quand le client clique J'ai reçu, tu reçois 80% du prix. Nayo Pro garde 20% pour la sécurité et l'assurance. Exemple : tu vends à 100$, tu reçois 80$. Plus tu vends, plus tu gagnes. Tu peux aussi devenir Expert et aider les autres à vendre.";
-    } else if (/(commission|pourcentage|combien.*nayo\s*pro\s*prend|part\s*nayo|frais\s*de\s*vente|80\s*%|20\s*%)/i.test(q)) {
-      category = 'VENTE';
-      reply =
-        'Nayo Pro prend 20%, le vendeur garde 80%. Exemple 100$ -> 80$ vendeur, 20$ Nayo Pro.';
-    } else if (/(comment\s*(je\s*)?(suis|serai|[eê]tre)\s*pay[eé]|quand.*pay[eé]|recevoir\s*(mon\s*)?argent|retrait|mon\s*argent|lib[eé]ration)/i.test(q)) {
-      category = 'VENTE';
-      reply =
-        "Tu es payé sur ton compte après que le client clique J'ai reçu. Si le client ne clique pas dans 7 jours après Livré, libération automatique.";
+        "Tu peux proposer tes produits ou services sur NAYOpro depuis ton compte Vendeur ou Expert. Pour tout montant ou tarif actualisé, consulte la bande d'annonces actualisée et les tarifs affichés dans l'application.";
     } else if (PRICING_PATTERNS.some((re) => re.test(q))) {
       category = 'PRIX';
       reply =
-        'Bonne question ! Pour les abonnements et les prix, regarde dans le site, dans les bandes annonces et les panneaux publicitaires sur Nayo Pro.';
+        "Pour tout montant ou tarif actualisé, consultez la bande d'annonces actualisée et les tarifs affichés dans l'application NAYOpro. Aucun ancien prix n'est communiqué ici.";
+    } else if (/(comment\s*(je\s*)?(suis|serai|[eê]tre)\s*pay[eé]|quand.*pay[eé]|recevoir\s*(mon\s*)?argent|retrait|mon\s*argent|lib[eé]ration)/i.test(q)) {
+      category = 'VENTE';
+      reply =
+        "Les paiements suivent les modalités officielles affichées dans l'application NAYOpro. Pour tout montant actualisé, consulte la bande d'annonces actualisée et les tarifs affichés dans l'application.";
     } else if (/^(bonjour|salut|bonsoir|hello|hi|mbote|coucou|slm|salam)/i.test(q)) {
       category = 'AUTRE';
-      reply = `${firstName ? `Ah super ${firstName} ! ` : ''}Bonjour, c'est l'assistant Nayo Pro, je suis là pour t'aider. Tu veux t'inscrire, vendre ou acheter aujourd'hui ?`;
+      reply = `Bonjour ! C'est l'Assistant NAYOpro. Je peux t'aider sur : inscription, paiements, bibliothèque, vendeurs, experts et marchés.`;
     } else if (detectedName) {
       category = 'AUTRE';
-      reply = `Ah super ${detectedName}, ravi de te connaître ! Dis-moi comment je peux t'aider étape par étape sur Nayo Pro.`;
+      reply = "Ravi de t'aider ! Pose-moi ta question sur : inscription, paiements, bibliothèque, vendeurs, experts ou marchés.";
     } else if (/(m'inscrire|inscri|creer compte|créer compte|ouvrir un compte|signup|register)/i.test(q)) {
       category = 'INSCRIPTION';
-      reply = `Ah super ${greetPrefix}! Tu veux t'inscrire comme quoi ?\n1. Vendeur (vends tes produits partout)\n2. Fournisseur (fournis aux vendeurs et entreprises)\n3. Entreprise (vend et achète en grand)\n4. Expert (aide les autres)\n\nAprès ton choix : Tu cliques sur S'inscrire en haut, tu mets ton Email, tu crées ton code d'accès personnel, tu choisis ton rôle. Je reste là si tu bloques.`;
+      reply = `Pour t'inscrire, clique sur Inscription, remplis les informations demandées, choisis ton rôle (Vendeur, Fournisseur, Entreprise, Expert ou Client) et accepte les conditions.`;
     } else if (/\b1\b|vendeur/i.test(q) && q.length < 40) {
       category = 'INSCRIPTION';
-      reply = `Oui ${greetPrefix}je t'explique ! Le rôle Vendeur te permet de vendre tes produits partout dans le monde avec sécurité. Tu cliques sur S'inscrire en haut, tu mets ton Email, tu crées ton code d'accès personnel, tu choisis Vendeur. Je reste là si tu bloques.`;
+      reply = `L'espace Vendeurs te permet de présenter et vendre tes produits avec suivi sécurisé. Inscris-toi avec le rôle Vendeur et complète la vérification demandée.`;
     } else if (/\b2\b|fournisseur/i.test(q) && q.length < 40) {
       category = 'INSCRIPTION';
-      reply = `Ah super ${greetPrefix}! Le rôle Fournisseur te permet de fournir aux vendeurs et aux entreprises en gros. Tu cliques sur S'inscrire en haut, tu mets ton Email, tu crées ton code d'accès personnel, tu choisis Fournisseur.`;
+      reply = `Le rôle Fournisseur te permet de fournir aux vendeurs et aux entreprises. Clique sur Inscription et choisis Fournisseur.`;
     } else if (/\b3\b|entreprise/i.test(q) && q.length < 40) {
       category = 'INSCRIPTION';
-      reply = `Oui ${greetPrefix}je t'explique ! Le rôle Entreprise te permet de vendre et d'acheter en grand partout dans le monde. Clique sur S'inscrire en haut, mets ton Email et choisis Entreprise.`;
+      reply = `Le rôle Entreprise te permet de vendre et d'acheter en volume. Clique sur Inscription et choisis Entreprise.`;
     } else if (/\b4\b|\bexpert\b/i.test(q) && q.length < 40) {
       category = 'INSCRIPTION';
-      reply = `Bonne question ${greetPrefix}! Le rôle Expert te permet d'aider les autres à vendre, acheter ou réaliser leurs projets. Clique sur S'inscrire en haut et choisis Expert.`;
+      reply = `La rubrique Experts regroupe des professionnels vérifiés pour accompagner tes projets. Clique sur Inscription et choisis Expert.`;
     } else if (/(c'est quoi|quoi nayo|presente|présente|explique nayo)/i.test(q)) {
       category = 'AUTRE';
-      reply = `Oui, je t'explique ${greetPrefix}: Nayo Pro permet aux gens dans le monde de vendre partout, avec sécurité et assurance. Tu peux aussi acheter en toute confiance grâce à notre paiement protégé.`;
+      reply = `NAYOpro réunit des vendeurs, experts, marchés et une bibliothèque numérique avec paiement sécurisé.`;
     } else if (/(comment vendre|vendre|publier|mettre un produit|je veux vendre|ajouter un produit)/i.test(q)) {
       category = 'VENTE';
-      reply = `Je te montre étape par étape ${greetPrefix}:\n1. Crée ton compte et vérifie ton identité (badge bleu)\n2. Mets ton produit (1 à 5 photos), le nom, le prix en $ et le stock\n3. Publie — Nayo Pro vérifie et met en ligne.\nAprès chaque vente livrée et confirmée, tu reçois 80% et Nayo Pro garde 20%.`;
-    } else if (/(acheter|commander|paiement secur|escrow|protection|securite|sécurité|je veux acheter)/i.test(q)) {
+      reply = `Pour vendre ou publier : crée ton compte, complète la vérification demandée, ajoute ton produit ou ton annonce avec photos et valide selon les modalités affichées dans l'application.`;
+    } else if (/(acheter|commander|paiement|escrow|je veux acheter)/i.test(q)) {
       category = 'ACHAT';
-      reply = `Oui, je t'explique ${greetPrefix}: tu paies sur Nayo Pro uniquement. Nayo Pro garde l'argent bloqué en sécurité, le vendeur envoie le colis, tu confirmes "J'ai reçu", et seulement après le vendeur est payé !`;
+      reply = `Pour acheter ou payer, utilise uniquement les moyens officiels affichés dans l'application NAYOpro. Pour tout montant actualisé, consulte la bande d'annonces et les tarifs affichés dans l'application.`;
     } else if (/(quel pays|quels pays|monde|turquie|france|belgique|afrique|europe|international)/i.test(q)) {
       category = 'AUTRE';
-      reply = `Ah super question ${greetPrefix}! Nayo Pro fonctionne dans tous les pays du monde : RDC, Afrique, Europe (France, Belgique...), Turquie, Amérique, Asie et Océanie.`;
+      reply = `NAYOpro est accessible selon les zones affichées sur la plateforme.`;
     } else if (/(condition|regle|règle|interdit|autorise|autorisé|charte|arnaque)/i.test(q)) {
       category = 'CONDITIONS';
       reply =
@@ -626,17 +633,18 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
     // GARDIEN 2 : Vérification serveur avant envoi
     reply = applyGuardian2OutputFilter(reply, false);
 
+    const sanitizedQuestion = redactSensitiveChatText(messageRaw);
     const remark: ChatRemarqueClient = {
       id: `rem-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
-      userId: authUser?.id || null,
-      userName: userNameDisplay,
-      userEmail: userEmailDisplay,
-      question: messageRaw,
+      userId: null,
+      userName: 'Visiteur anonyme',
+      userEmail: 'anonyme',
+      question: sanitizedQuestion,
       reply,
       category,
       understood,
       needsWhatsappFollowup,
-      ip,
+      ip: '',
       country,
       createdAt: nowIso,
     };
@@ -646,7 +654,7 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
 
     const supportWa = (db.siteSettings?.supportWhatsapp || '243850000000').replace(/\D/g, '');
     const waUrl = needsWhatsappFollowup
-      ? `https://wa.me/${supportWa}?text=${encodeURIComponent(`Bonjour équipe Nayo Pro, je suis ${userNameDisplay}. Ma question : ${messageRaw}`)}`
+      ? `https://wa.me/${supportWa}?text=${encodeURIComponent(`Bonjour équipe NAYOpro. Question : ${sanitizedQuestion}`)}`
       : undefined;
 
     res.json({
@@ -656,7 +664,6 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
       understood,
       needsWhatsappFollowup,
       whatsappUrl: waUrl,
-      detectedFirstName: firstName || undefined,
       strikeCount: existingBlock?.strikes || 0,
       blocked: false,
     });

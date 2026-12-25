@@ -1868,7 +1868,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         onOpenStandbyTv={onOpenStandbyTv}
       />
 
-      <AdminUsers core={core} members={members} boss={boss} ops={ops} membersReady={membersListReady} />
+      <AdminUsers
+        core={core}
+        members={members}
+        boss={boss}
+        ops={ops}
+        membersReady={membersListReady}
+        isAdminVerified={serverVerifiedAdmin}
+      />
 
       <AdminPubs core={core} ads={ads} ops={ops} />
 

@@ -1,11 +1,27 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Send, Cog, Handshake, MessageCircle, ShieldAlert, ExternalLink } from 'lucide-react';
+import {
+  X,
+  Send,
+  Cog,
+  Handshake,
+  MessageCircle,
+  ShieldAlert,
+  ExternalLink,
+  AlertTriangle,
+  Lightbulb,
+} from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { useLanguage } from '../lib/i18n.tsx';
 import {
+  detectAssistantInteractionKind,
   getForbiddenAssistantReply,
+  getPricingRedirectReply,
+  hasPriceAmount,
   isForbiddenAssistantTopic,
+  isPricingQuestion,
+  mapKnowledgeKeyToCategory,
   matchSiteKnowledgeKey,
+  recordAssistantInteraction,
   repondreAssistant,
 } from '../lib/nayoAssistantRules.ts';
 
@@ -18,17 +34,19 @@ interface ChatMessageItem {
   time: string;
 }
 
-function getVisitorId(): string {
+type AssistantComposerMode = 'chat' | 'issue' | 'suggestion';
+
+function getAnonVisitorId(): string {
   try {
-    const key = 'nayo_chat_visitor_id';
-    let id = localStorage.getItem(key);
+    const key = 'nayo_chat_anon_id';
+    let id = sessionStorage.getItem(key);
     if (!id) {
-      id = `v-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      localStorage.setItem(key, id);
+      id = `a-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      sessionStorage.setItem(key, id);
     }
     return id;
   } catch {
-    return 'visitor-local';
+    return 'anon-session';
   }
 }
 
@@ -53,19 +71,13 @@ export const NayoAssistantChat: React.FC<NayoAssistantChatProps> = ({
   const isEn = assistantLang === 'en';
 
   const welcomeText = isEn
-    ? 'Hello! I can help with: registration, books, views, community, city publication, payment, and languages.'
-    : "Bonjour ! Je peux t'aider sur : inscription, livres, vues, communauté, publication par ville, paiement et langues.";
+    ? 'Hello! I can help with: registration, payments, library, sellers, experts, and markets. For any current amount, please check the updated announcement banner and in-app rates.'
+    : "Bonjour ! Je peux t'aider sur : inscription, paiements, bibliothèque, vendeurs, experts et marchés. Pour tout montant, consulte la bande d'annonces actualisée et les tarifs affichés dans l'application.";
 
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
   const [typing, setTyping] = useState(false);
-  const [firstName, setFirstName] = useState<string>(() => {
-    try {
-      return localStorage.getItem('nayo_chat_first_name') || '';
-    } catch {
-      return '';
-    }
-  });
+  const [composerMode, setComposerMode] = useState<AssistantComposerMode>('chat');
   const [messages, setMessages] = useState<ChatMessageItem[]>([
     {
       id: 'welcome-1',
@@ -91,9 +103,11 @@ export const NayoAssistantChat: React.FC<NayoAssistantChatProps> = ({
     }
   }, [open]);
 
-  const sendMessage = async (rawText: string) => {
+  const sendMessage = async (rawText: string, explicitMode?: AssistantComposerMode) => {
     const clean = rawText.trim();
     if (!clean || typing) return;
+
+    const activeMode = explicitMode ?? composerMode;
 
     const userMsg: ChatMessageItem = {
       id: `u-${Date.now()}`,
@@ -103,11 +117,13 @@ export const NayoAssistantChat: React.FC<NayoAssistantChatProps> = ({
     };
     setMessages((prev) => [...prev, userMsg]);
     setInput('');
+    setComposerMode('chat');
     setTyping(true);
 
-    // 1. SÉCURITÉ : bloqué immédiatement en local sans jamais contacter le serveur ni divulguer quoi que ce soit
+    // 1. SÉCURITÉ : refus strict sans détail sensible, sans appel serveur et sans stocker le texte brut
     if (isForbiddenAssistantTopic(clean)) {
-      await new Promise((r) => setTimeout(r, 250));
+      recordAssistantInteraction({ kind: 'question', category: 'SECURITE' });
+      await new Promise((r) => setTimeout(r, 200));
       setMessages((prev) => [
         ...prev,
         {
@@ -122,9 +138,65 @@ export const NayoAssistantChat: React.FC<NayoAssistantChatProps> = ({
       return;
     }
 
-    // 2. CONNAISSANCES OFFICIELLES DU SITE : réponse instantanée et toujours disponible
-    if (matchSiteKnowledgeKey(clean)) {
-      await new Promise((r) => setTimeout(r, 280));
+    // 2. SIGNALEMENT DE PROBLÈME OU PROPOSITION D'AMÉLIORATION (données anonymisées)
+    const kind = detectAssistantInteractionKind(clean, activeMode);
+    if (kind === 'issue' || kind === 'suggestion') {
+      recordAssistantInteraction({
+        kind,
+        category: kind === 'issue' ? 'PROBLEME' : 'SUGGESTION',
+        rawText: clean,
+      });
+      await new Promise((r) => setTimeout(r, 220));
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a-fbk-${Date.now()}`,
+          sender: 'assistant',
+          text:
+            kind === 'issue'
+              ? isEn
+                ? 'Thank you. Your issue report has been logged anonymously for the Administrator (no password or personal data saved).'
+                : "Merci. Votre signalement a été transmis de façon anonymisée à l'Administrateur (aucun mot de passe ni donnée personnelle stockée)."
+              : isEn
+                ? 'Thank you for your improvement idea! It has been logged anonymously for the Administrator.'
+                : "Merci pour votre proposition d'amélioration ! Elle a été transmise de façon anonymisée à l'Administrateur.",
+          time: nowTimeLabel(isEn),
+        },
+      ]);
+      setTyping(false);
+      return;
+    }
+
+    // 3. MONTANTS / TARIFS : renvoie systématiquement vers la bande d'annonces / tarifs affichés dans l'app
+    if (isPricingQuestion(clean)) {
+      recordAssistantInteraction({
+        kind: 'question',
+        category: 'PRIX_TARIFS',
+        rawText: clean,
+      });
+      await new Promise((r) => setTimeout(r, 220));
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a-price-${Date.now()}`,
+          sender: 'assistant',
+          text: getPricingRedirectReply(assistantLang),
+          time: nowTimeLabel(isEn),
+        },
+      ]);
+      setTyping(false);
+      return;
+    }
+
+    // 4. CONNAISSANCES OFFICIELLES DU SITE : inscription, paiements, bibliothèque, vendeurs, experts, marchés
+    const matchedKey = matchSiteKnowledgeKey(clean);
+    if (matchedKey) {
+      recordAssistantInteraction({
+        kind: 'question',
+        category: mapKnowledgeKeyToCategory(matchedKey),
+        rawText: clean,
+      });
+      await new Promise((r) => setTimeout(r, 220));
       setMessages((prev) => [
         ...prev,
         {
@@ -138,30 +210,28 @@ export const NayoAssistantChat: React.FC<NayoAssistantChatProps> = ({
       return;
     }
 
-    // 3. Question hors mots-clés : interroge le serveur avec repli garanti + filtre de sécurité sur la réponse
+    // 5. Question libre : interroge le serveur sans nom/email/mot de passe + double filtre sécurité & prix
+    recordAssistantInteraction({
+      kind: 'question',
+      category: 'GENERAL',
+      rawText: clean,
+    });
     try {
       const res = await api.chatAssistant({
         message: clean,
-        visitorId: getVisitorId(),
-        firstName: firstName || undefined,
+        visitorId: getAnonVisitorId(),
       });
 
-      if (res.detectedFirstName && res.detectedFirstName !== firstName) {
-        setFirstName(res.detectedFirstName);
-        try {
-          localStorage.setItem('nayo_chat_first_name', res.detectedFirstName);
-        } catch {
-          // ignore
-        }
-      }
-
-      const rawReply = typeof res.reply === 'string' && res.reply.trim()
-        ? res.reply
-        : repondreAssistant(clean, assistantLang);
+      const rawReply =
+        typeof res.reply === 'string' && res.reply.trim()
+          ? res.reply
+          : repondreAssistant(clean, assistantLang);
 
       const safeReply = isForbiddenAssistantTopic(rawReply)
         ? getForbiddenAssistantReply(assistantLang)
-        : rawReply;
+        : hasPriceAmount(rawReply)
+          ? getPricingRedirectReply(assistantLang)
+          : rawReply;
 
       setMessages((prev) => [
         ...prev,
@@ -195,37 +265,46 @@ export const NayoAssistantChat: React.FC<NayoAssistantChatProps> = ({
   };
 
   const handleQuickAction = (label: string) => {
-    void sendMessage(label);
+    void sendMessage(label, 'chat');
+  };
+
+  const startComposerMode = (mode: AssistantComposerMode) => {
+    setComposerMode(mode);
+    inputRef.current?.focus();
   };
 
   return (
     <>
-      {/* Bouton flottant rond en bas à droite — toujours visible et s'ouvre toujours */}
+      {/* Bouton public Assistant NAYOpro — bien visible sur l'accueil avec libellé explicite */}
       {!open && (
         <button
           id="nayo-assistant-fab"
           data-btn-id="btn-assistant"
           type="button"
           onClick={() => setOpen(true)}
-          aria-label={isEn ? 'Open NAYOpro Assistant' : "Ouvrir l'assistant NAYOpro"}
-          className="fixed bottom-20 right-4 sm:bottom-5 sm:right-5 z-[9990] group flex items-center justify-center w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-white border-[3px] border-white shadow-[0_10px_30px_rgba(10,140,166,0.45)] hover:scale-105 active:scale-95 transition-transform cursor-pointer"
+          aria-label={isEn ? 'Open NAYOpro Assistant' : "Ouvrir l'Assistant NAYOpro"}
+          className="fixed bottom-20 right-3 sm:bottom-5 sm:right-5 z-[9990] group flex items-center gap-2.5 pl-1.5 pr-4 py-1.5 rounded-full bg-[#071A3E] text-white border-2 border-[#00C2A8] shadow-[0_10px_30px_rgba(10,140,166,0.45)] hover:bg-[#0A2557] hover:scale-[1.03] active:scale-95 transition-all cursor-pointer"
         >
-          <span
-            className="absolute inset-0 rounded-full animate-ping opacity-35"
-            style={{ backgroundColor: '#0A8CA6' }}
-          />
-          <span className="relative w-full h-full rounded-full overflow-hidden flex items-center justify-center bg-gradient-to-br from-[#0A8CA6] via-[#0A8CA6] to-[#1A1A1A]">
+          <span className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-full shrink-0 overflow-hidden flex items-center justify-center bg-gradient-to-br from-[#0A8CA6] via-[#0A8CA6] to-[#1A1A1A] border border-white/80">
             <span
-              className="absolute left-1 top-1.5 sm:left-1.5 sm:top-2 w-7 h-7 sm:w-8 sm:h-8 rounded-full border-2 border-white flex items-center justify-center shadow-md"
+              className="absolute left-0.5 top-1 w-5 h-5 sm:w-5.5 sm:h-5.5 rounded-full border border-white flex items-center justify-center"
               style={{ backgroundColor: '#0A8CA6' }}
             >
-              <Cog className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white group-hover:rotate-90 transition-transform duration-500" />
+              <Cog className="w-3 h-3 text-white group-hover:rotate-90 transition-transform duration-500" />
             </span>
             <span
-              className="absolute right-1 bottom-1.5 sm:right-1.5 sm:bottom-2 w-7 h-7 sm:w-8 sm:h-8 rounded-full border-2 border-white flex items-center justify-center shadow-md"
+              className="absolute right-0.5 bottom-1 w-5 h-5 sm:w-5.5 sm:h-5.5 rounded-full border border-white flex items-center justify-center"
               style={{ backgroundColor: '#1A1A1A' }}
             >
-              <Handshake className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white" />
+              <Handshake className="w-3 h-3 text-white" />
+            </span>
+          </span>
+          <span className="flex flex-col items-start leading-tight text-left">
+            <span className="text-xs sm:text-sm font-black tracking-wide text-white whitespace-nowrap">
+              {isEn ? 'NAYOpro Assistant' : 'Assistant NAYOpro'}
+            </span>
+            <span className="text-[10px] font-semibold text-[#00E5C4] whitespace-nowrap">
+              {isEn ? 'Questions & help' : 'Questions & aide'}
             </span>
           </span>
         </button>
@@ -235,7 +314,7 @@ export const NayoAssistantChat: React.FC<NayoAssistantChatProps> = ({
       {open && (
         <div
           id="nayo-assistant-window"
-          className="fixed bottom-4 right-4 z-[9995] w-[calc(100vw-2rem)] max-w-[390px] h-[560px] max-h-[82vh] bg-white rounded-3xl shadow-[0_20px_60px_rgba(0,0,0,0.32)] border border-slate-200 flex flex-col overflow-hidden transition-all duration-300"
+          className="fixed bottom-4 right-4 z-[9995] w-[calc(100vw-2rem)] max-w-[395px] h-[585px] max-h-[84vh] bg-white rounded-3xl shadow-[0_20px_60px_rgba(0,0,0,0.32)] border border-slate-200 flex flex-col overflow-hidden transition-all duration-300"
           role="dialog"
           aria-label={isEn ? 'NAYOpro Assistant' : 'Assistant NAYOpro'}
         >
@@ -260,14 +339,15 @@ export const NayoAssistantChat: React.FC<NayoAssistantChatProps> = ({
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <span className="font-black text-sm tracking-wide">NAYOpro</span>
+                  <span className="font-black text-sm tracking-wide">
+                    {isEn ? 'NAYOpro Assistant' : 'Assistant NAYOpro'}
+                  </span>
                   <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block" />
                 </div>
-                <p className="text-[11px] font-semibold leading-tight text-white/95">
-                  {isEn ? 'NAYOpro Assistant' : 'Assistant NAYOpro'}
-                </p>
-                <p className="text-[10px] italic text-cyan-100/90 mt-0.5">
-                  l&apos;expertise sans frontières
+                <p className="text-[10.5px] font-semibold text-white/90 leading-tight mt-0.5">
+                  {isEn
+                    ? 'No password or sensitive data collected'
+                    : 'Aucun mot de passe ni donnée sensible collectée'}
                 </p>
               </div>
             </div>
@@ -302,7 +382,7 @@ export const NayoAssistantChat: React.FC<NayoAssistantChatProps> = ({
                     {m.isWarning && (
                       <div className="flex items-center gap-1.5 font-bold text-red-700 text-[11px] mb-1">
                         <ShieldAlert className="w-3.5 h-3.5" />
-                        {isEn ? 'NAYOpro Support' : 'Support NAYOpro'}
+                        {isEn ? 'Administrator Contact' : 'Contact Administrateur'}
                       </div>
                     )}
                     <div>{m.text}</div>
@@ -314,7 +394,7 @@ export const NayoAssistantChat: React.FC<NayoAssistantChatProps> = ({
                         className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors"
                       >
                         <MessageCircle className="w-3.5 h-3.5" />
-                        {isEn ? 'Contact NAYOpro on WhatsApp' : 'Envoyer sur WhatsApp Nayo Pro'}
+                        {isEn ? 'Contact NAYOpro on WhatsApp' : 'Contacter NAYOpro sur WhatsApp'}
                         <ExternalLink className="w-3 h-3" />
                       </a>
                     )}
@@ -342,8 +422,8 @@ export const NayoAssistantChat: React.FC<NayoAssistantChatProps> = ({
               </div>
             )}
 
-            {/* Boutons rapides */}
-            <div className="pt-1 grid grid-cols-2 gap-2">
+            {/* Boutons rapides : les 6 rubriques publiques demandées */}
+            <div className="pt-1 grid grid-cols-2 gap-1.5">
               <button
                 type="button"
                 disabled={typing}
@@ -351,34 +431,74 @@ export const NayoAssistantChat: React.FC<NayoAssistantChatProps> = ({
                 className="px-2.5 py-2 rounded-xl text-[11.5px] font-bold text-white shadow-sm hover:opacity-95 disabled:opacity-50 cursor-pointer"
                 style={{ backgroundColor: '#0A8CA6' }}
               >
-                {isEn ? 'Register' : 'Inscription'}
+                {isEn ? 'Registration' : 'Inscription'}
               </button>
               <button
                 type="button"
                 disabled={typing}
-                onClick={() => handleQuickAction(isEn ? 'Books & Library' : 'Livres et Bibliothèque')}
+                onClick={() => handleQuickAction(isEn ? 'Payments' : 'Paiements')}
                 className="px-2.5 py-2 rounded-xl text-[11.5px] font-bold text-white shadow-sm hover:opacity-95 disabled:opacity-50 cursor-pointer"
                 style={{ backgroundColor: '#1A1A1A' }}
               >
-                {isEn ? 'Books & Views' : 'Livres & Vues'}
+                {isEn ? 'Payments' : 'Paiements'}
               </button>
               <button
                 type="button"
                 disabled={typing}
-                onClick={() => handleQuickAction(isEn ? 'Publish by city' : 'Publier par ville')}
+                onClick={() => handleQuickAction(isEn ? 'Library' : 'Bibliothèque')}
                 className="px-2.5 py-2 rounded-xl text-[11.5px] font-bold bg-white shadow-sm hover:bg-cyan-50 disabled:opacity-50 cursor-pointer"
                 style={{ color: '#0A8CA6', border: '1.5px solid #0A8CA6' }}
               >
-                {isEn ? 'City Ad' : 'Publier par ville'}
+                {isEn ? 'Library' : 'Bibliothèque'}
               </button>
               <button
                 type="button"
                 disabled={typing}
-                onClick={() => handleQuickAction(isEn ? 'Community groups' : 'Communauté et groupes')}
+                onClick={() => handleQuickAction(isEn ? 'Sellers' : 'Vendeurs')}
                 className="px-2.5 py-2 rounded-xl text-[11.5px] font-bold bg-white shadow-sm hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
                 style={{ color: '#1A1A1A', border: '1.5px solid #1A1A1A' }}
               >
-                {isEn ? 'Community' : 'Communauté'}
+                {isEn ? 'Sellers' : 'Vendeurs'}
+              </button>
+              <button
+                type="button"
+                disabled={typing}
+                onClick={() => handleQuickAction(isEn ? 'Experts' : 'Experts')}
+                className="px-2.5 py-2 rounded-xl text-[11.5px] font-bold bg-white shadow-sm hover:bg-cyan-50 disabled:opacity-50 cursor-pointer"
+                style={{ color: '#071A3E', border: '1.5px solid #071A3E' }}
+              >
+                {isEn ? 'Experts' : 'Experts'}
+              </button>
+              <button
+                type="button"
+                disabled={typing}
+                onClick={() => handleQuickAction(isEn ? 'Markets' : 'Marchés')}
+                className="px-2.5 py-2 rounded-xl text-[11.5px] font-bold bg-white shadow-sm hover:bg-emerald-50 disabled:opacity-50 cursor-pointer"
+                style={{ color: '#047857', border: '1.5px solid #047857' }}
+              >
+                {isEn ? 'Markets' : 'Marchés'}
+              </button>
+            </div>
+
+            {/* Signalement de problème & proposition d'amélioration (anonymisés) */}
+            <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+              <button
+                type="button"
+                disabled={typing}
+                onClick={() => startComposerMode('issue')}
+                className="px-2 py-1.5 rounded-xl text-[11px] font-bold bg-amber-50 text-amber-900 border border-amber-300 hover:bg-amber-100 inline-flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                <span>{isEn ? 'Report issue' : 'Signaler un problème'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={typing}
+                onClick={() => startComposerMode('suggestion')}
+                className="px-2 py-1.5 rounded-xl text-[11px] font-bold bg-sky-50 text-sky-900 border border-sky-300 hover:bg-sky-100 inline-flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <Lightbulb className="w-3.5 h-3.5 shrink-0" />
+                <span>{isEn ? 'Suggest idea' : 'Proposer amélioration'}</span>
               </button>
             </div>
 
@@ -413,29 +533,60 @@ export const NayoAssistantChat: React.FC<NayoAssistantChatProps> = ({
             )}
           </div>
 
-          <form
-            onSubmit={handleSubmit}
-            className="p-2.5 bg-white border-t border-slate-200 flex items-center gap-2 shrink-0"
-          >
-            <input
-              ref={inputRef}
-              type="text"
-              value={input}
-              disabled={typing}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder={isEn ? 'Ask your question...' : 'Écris ta question...'}
-              className="flex-1 px-3.5 py-2.5 rounded-full bg-slate-100 text-sm text-[#1A1A1A] placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0A8CA6] disabled:opacity-60"
-            />
-            <button
-              type="submit"
-              disabled={!input.trim() || typing}
-              aria-label={isEn ? 'Send' : 'Envoyer'}
-              className="w-10 h-10 rounded-full text-white flex items-center justify-center shadow disabled:opacity-40 cursor-pointer shrink-0"
-              style={{ backgroundColor: '#0A8CA6' }}
-            >
-              <Send className="w-4 h-4" />
-            </button>
-          </form>
+          <div className="bg-white border-t border-slate-200 shrink-0">
+            {composerMode !== 'chat' && (
+              <div className="px-3 pt-2 flex items-center justify-between text-[11px] font-bold">
+                <span className={composerMode === 'issue' ? 'text-amber-800' : 'text-sky-800'}>
+                  {composerMode === 'issue'
+                    ? isEn
+                      ? 'Anonymous issue report (no password)'
+                      : 'Signalement anonymisé (sans mot de passe)'
+                    : isEn
+                      ? 'Anonymous improvement suggestion'
+                      : "Proposition d'amélioration anonymisée"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setComposerMode('chat')}
+                  className="text-slate-500 hover:text-slate-800 underline cursor-pointer"
+                >
+                  {isEn ? 'Cancel' : 'Annuler'}
+                </button>
+              </div>
+            )}
+            <form onSubmit={handleSubmit} className="p-2.5 flex items-center gap-2">
+              <input
+                ref={inputRef}
+                type="text"
+                value={input}
+                disabled={typing}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder={
+                  composerMode === 'issue'
+                    ? isEn
+                      ? 'Describe the issue...'
+                      : 'Décris le problème...'
+                    : composerMode === 'suggestion'
+                      ? isEn
+                        ? 'Write your idea...'
+                        : 'Écris ta proposition...'
+                      : isEn
+                        ? 'Ask your question...'
+                        : 'Pose ta question...'
+                }
+                className="flex-1 px-3.5 py-2.5 rounded-full bg-slate-100 text-sm text-[#1A1A1A] placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0A8CA6] disabled:opacity-60"
+              />
+              <button
+                type="submit"
+                disabled={!input.trim() || typing}
+                aria-label={isEn ? 'Send' : 'Envoyer'}
+                className="w-10 h-10 rounded-full text-white flex items-center justify-center shadow disabled:opacity-40 cursor-pointer shrink-0"
+                style={{ backgroundColor: '#0A8CA6' }}
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            </form>
+          </div>
         </div>
       )}
     </>
