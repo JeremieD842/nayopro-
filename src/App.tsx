@@ -61,11 +61,14 @@ import {
   clearSavedAdminSession,
   clearSavedEmployeeSession,
   getAuthToken,
+  getClientPreviewToken,
   getSavedAdminSession,
   getSavedEmployeeSession,
+  isClientPreviewUser,
   refreshSavedAdminSessionToken,
   saveAdminSession,
   setAuthToken,
+  setClientPreviewToken,
   setEmployeeAuthToken,
 } from './lib/api.ts';
 import {
@@ -518,7 +521,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    if (currentUser && currentUser.role !== 'ADMIN') {
+    if (currentUser && currentUser.role !== 'ADMIN' && !isClientPreviewUser(currentUser)) {
       localStorage.setItem('nayopro_current_user', JSON.stringify(currentUser));
     } else if (!currentUser || currentUser.role === 'ADMIN') {
       localStorage.removeItem('nayopro_current_user');
@@ -649,7 +652,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   }, [requestUserGps]);
 
   useEffect(() => {
-    if (userGps && currentUser && currentUser.role !== 'ADMIN') {
+    if (userGps && currentUser && currentUser.role !== 'ADMIN' && !inAdminClientMode && !isClientPreviewUser(currentUser)) {
       api
         .locationPing({
           currentProvince: referenceProvince,
@@ -663,7 +666,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         })
         .catch(() => {});
     }
-  }, [userGps, currentUser?.id]);
+  }, [userGps, currentUser?.id, inAdminClientMode]);
 
   useEffect(() => {
     const handleGlobalClick = (e: MouseEvent) => {
@@ -1164,6 +1167,15 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       setCurrentPathname(nextPath);
       if (isHiddenAdminUrl(nextPath)) {
         setShowSplash(false);
+        if (inAdminClientMode || isClientPreviewUser(currentUser)) {
+          if (nextHash === '#experts') setActiveTab('experts');
+          else if (nextHash === '#marche') setActiveTab('market');
+          else if (nextHash === '#emploi') setActiveTab('jobs');
+          else if (nextHash === '#entreprises') setActiveTab('companies');
+          else if (nextHash === '#profil') setActiveTab('profile');
+          else if (nextHash === '#ciel-ouvert') setActiveTab('ciel-ouvert');
+          return;
+        }
         if (nextHash === '#ciel-ouvert') {
           window.history.replaceState(null, '', nextPath);
         }
@@ -1212,7 +1224,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       window.removeEventListener('hashchange', syncRouteUrl);
       window.removeEventListener('popstate', syncRouteUrl);
     };
-  }, [activeTab, currentUser]);
+  }, [activeTab, currentUser, inAdminClientMode]);
 
   // Inject/remove <meta name="robots" content="noindex, nofollow"> sur la porte secrète Admin
   useEffect(() => {
@@ -1257,7 +1269,12 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     }
     setNavAuthNotice(null);
     setActiveTab(tab);
-    if (typeof window !== 'undefined' && currentUser?.role !== 'ADMIN') {
+    if (
+      typeof window !== 'undefined' &&
+      currentUser?.role !== 'ADMIN' &&
+      !inAdminClientMode &&
+      !isClientPreviewUser(currentUser)
+    ) {
       if (tab === 'conditions' && !window.location.pathname.endsWith('/conditions-nayopro')) {
         window.history.pushState(null, '', '/conditions-nayopro');
         setCurrentPathname('/conditions-nayopro');
@@ -1397,6 +1414,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     if (user.role !== 'ADMIN' || !token) {
       return;
     }
+    setClientPreviewToken(null);
     saveAdminSession(token, user);
     setCurrentUser(user);
     setCurrentProvider(null);
@@ -1417,6 +1435,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       handleAdminAuthenticated(token, user);
       return;
     }
+    setClientPreviewToken(null);
     setAuthToken(token);
     setCurrentUser(user);
     setCurrentProvider(provider);
@@ -1439,6 +1458,11 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   };
 
   const handleLogout = useCallback(() => {
+    const previewToken = getClientPreviewToken();
+    if (previewToken) {
+      api.adminExitClientMode(previewToken).catch(() => {});
+      setClientPreviewToken(null);
+    }
     const activeToken = getAuthToken();
     if (activeToken) {
       api.logout(activeToken).catch(() => {});
@@ -1477,42 +1501,46 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
 
   const handleEnterAdminClientMode = useCallback(async (options?: { tab?: MainTab; openStandby?: boolean }) => {
     if (!currentUser || currentUser.role !== 'ADMIN') return;
-    const currentAdminToken = getAuthToken() || getSavedAdminSession()?.token;
-    if (!currentAdminToken) return;
-    try {
-      const res = await api.adminEnterClientMode();
-      if (!res?.ok || !res.clientToken || res.clientUser?.role !== 'CLIENT' || res.clientToken === currentAdminToken) {
-        return;
-      }
-      // Conserve systématiquement la session Boss dans localStorage + état React (jamais perdue)
-      saveAdminSession(currentAdminToken, currentUser);
-      setSavedAdminSession({ token: currentAdminToken, user: currentUser });
-      setAuthToken(res.clientToken);
-      setCurrentUser(res.clientUser);
-      setCurrentProvider(null);
-      setInAdminClientMode(true);
-      setActiveTab(options?.tab || 'home');
-      if (options?.openStandby) {
-        setShowSplash(false);
-        setShowStandby(true);
-      }
-    } catch {
-      // Ne jamais basculer en mode aperçu si le serveur refuse ou si la session Admin a expiré
+    setClientPreviewToken(null);
+    const currentAdminToken = getSavedAdminSession()?.token || getAuthToken();
+    if (!currentAdminToken) {
+      throw new Error('Session Boss Admin introuvable. Rechargez le Bureau Admin.');
     }
+    const res = await api.adminEnterClientMode();
+    if (!res?.ok || !res.clientToken || res.clientUser?.role !== 'CLIENT' || res.clientToken === currentAdminToken) {
+      throw new Error('Le serveur n’a pas pu initialiser le bac à sable Mode Client.');
+    }
+    // Conserve intacte la session Boss dans localStorage + mémoire : le jeton d’aperçu reste isolé
+    saveAdminSession(currentAdminToken, currentUser);
+    setSavedAdminSession({ token: currentAdminToken, user: currentUser });
+    setClientPreviewToken(res.clientToken);
+    setCurrentUser(res.clientUser);
+    setCurrentProvider(null);
+    setAdminEmbeddedPage(null);
+    setShowIconSplash(false);
+    setShowSplash(false);
+    setShowStandby(Boolean(options?.openStandby));
+    setInAdminClientMode(true);
+    setActiveTab(options?.tab || 'home');
   }, [currentUser]);
 
   const handleReturnToAdminMode = useCallback(() => {
     const adminBackup = savedAdminSession || getSavedAdminSession();
-    if (!adminBackup) return;
-    const previewToken = getAuthToken();
-    if (previewToken && previewToken !== adminBackup.token) {
+    const previewToken = getClientPreviewToken();
+    setClientPreviewToken(null);
+    if (previewToken) {
       api.adminExitClientMode(previewToken).catch(() => {});
+    } else if (adminBackup?.token) {
+      api.adminExitClientMode(adminBackup.token).catch(() => {});
     }
+    if (!adminBackup) return;
     saveAdminSession(adminBackup.token, adminBackup.user);
     setAuthToken(adminBackup.token);
     setCurrentUser(adminBackup.user);
     setCurrentProvider(null);
     setSavedAdminSession(null);
+    setAdminEmbeddedPage(null);
+    setShowStandby(false);
     setInAdminClientMode(false);
   }, [savedAdminSession]);
 
@@ -1590,7 +1618,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   const activeCompanies = safeProviders.filter((p) => p.accountCategory === 'ENTREPRISE' && p.subscriptionStatus === 'ACTIF');
   const isSecretAdminRoute = isHiddenAdminUrl(currentPathname);
   const isAuthenticatedAdmin = currentUser?.role === 'ADMIN' && Boolean(getAuthToken());
-  const isLocked = isSecretAdminRoute && !isAuthenticatedAdmin;
+  const isAdminInClientPreview =
+    (inAdminClientMode || isClientPreviewUser(currentUser)) &&
+    Boolean(savedAdminSession || getSavedAdminSession());
+  const isLocked = isSecretAdminRoute && !isAuthenticatedAdmin && !isAdminInClientPreview;
 
   // Veille Automatique après 30 secondes d'inactivité (touche l'écran pour sortir)
   const configuredVeilleSec =
@@ -1675,7 +1706,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       dialCode: country.dialCode,
     };
   const isBossOrAdminRoute =
-    isSecretAdminRoute || isAuthenticatedAdmin || isFounderAdminEmail(currentUser?.email);
+    isSecretAdminRoute || isAuthenticatedAdmin || isAdminInClientPreview || isFounderAdminEmail(currentUser?.email);
   const currentCountryStatus: CountryRestrictionStatus =
     countryStatuses[effectiveCountryCode] || 'AUTHORIZED';
   const isBlockedTotal = currentCountryStatus === 'BLOCKED_TOTAL' && !isBossOrAdminRoute;
@@ -2487,7 +2518,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         </div>
       )}
 
-      {(inAdminClientMode || currentUser?.id === 'usr-client-preview-admin') && (savedAdminSession || getSavedAdminSession()) && (
+      {isAdminInClientPreview && (
         <div
           data-client-preview-banner="true"
           className="sticky top-0 z-50 bg-[#FFC107] text-[#071A3E] border-b-2 border-[#071A3E] px-4 py-2.5 shadow-lg"
@@ -2625,7 +2656,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                 cmsPublicContents={cmsPublicContents}
                 visitorZone={visitorZone}
                 onAdViewed={handleAdViewedCountUpdated}
-                isAdmin={Boolean((currentUser?.role === 'ADMIN' && Boolean(getAuthToken())) || savedAdminSession)}
+                isAdmin={Boolean(isAuthenticatedAdmin && !inAdminClientMode)}
                 onDeleteAd={async (ad) => {
                   await deleteBillboardAdOnline(ad.id);
                   await api.adminDeleteAd(ad.id).catch(() => null);
@@ -3029,7 +3060,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                 }}
                 onOpenMarket={() => navigateTo('market')}
                 onOpenEspaceNayo={() => navigateTo('espace')}
-                isAdmin={Boolean((currentUser?.role === 'ADMIN' && Boolean(getAuthToken())) || savedAdminSession)}
+                isAdmin={Boolean(isAuthenticatedAdmin && !inAdminClientMode)}
               />
             )}
 
@@ -3042,7 +3073,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                 providers={safeProviders}
                 initialThemeFilter={communauteThemeFilter}
                 currentUserName={currentUser?.name || ''}
-                isAdmin={Boolean((currentUser?.role === 'ADMIN' && Boolean(getAuthToken())) || savedAdminSession)}
+                isAdmin={Boolean(isAuthenticatedAdmin && !inAdminClientMode)}
               />
             )}
         </>

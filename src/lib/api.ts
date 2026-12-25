@@ -201,6 +201,21 @@ let memoryAuthToken: string | null = (() => {
   return window.localStorage.getItem('nayopro_auth_token') || null;
 })();
 
+// Jeton dédié au Mode Client (aperçu Admin) : strictement en mémoire, n'écrase JAMAIS la session Admin persistée
+let memoryClientPreviewToken: string | null = null;
+
+export function setClientPreviewToken(token: string | null): void {
+  memoryClientPreviewToken = token || null;
+}
+
+export function getClientPreviewToken(): string | null {
+  return memoryClientPreviewToken;
+}
+
+export function isClientPreviewTokenActive(): boolean {
+  return Boolean(memoryClientPreviewToken);
+}
+
 export function setAuthToken(token: string | null): void {
   memoryAuthToken = token;
   if (typeof window === 'undefined') return;
@@ -214,6 +229,9 @@ export function setAuthToken(token: string | null): void {
 }
 
 export function getAuthToken(): string | null {
+  if (memoryClientPreviewToken) {
+    return memoryClientPreviewToken;
+  }
   if (!memoryAuthToken && typeof window !== 'undefined') {
     memoryAuthToken = window.localStorage.getItem('nayopro_auth_token') || null;
   }
@@ -342,8 +360,11 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       headers.set('x-employee-token', empToken);
       touchEmployeeSessionActivity();
     }
-  } else if (!headers.has('Authorization') && memoryAuthToken) {
-    headers.set('Authorization', `Bearer ${memoryAuthToken}`);
+  } else if (!headers.has('Authorization')) {
+    const activeToken = memoryClientPreviewToken || memoryAuthToken;
+    if (activeToken) {
+      headers.set('Authorization', `Bearer ${activeToken}`);
+    }
   }
 
   const res = await fetch(path, { ...options, headers });
