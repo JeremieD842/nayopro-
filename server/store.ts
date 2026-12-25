@@ -1352,6 +1352,80 @@ export function repairDuplicateMatricules(state: DatabaseState): MatriculeRepair
   return repairs;
 }
 
+export function repairMemberPhotos(state: DatabaseState): { repairedCount: number; repairedCodes: string[] } {
+  const repairedCodes: string[] = [];
+  const providers = Array.isArray(state.providers) ? state.providers : [];
+  const tables = Array.isArray(state.cielOuvertTables) ? state.cielOuvertTables : [];
+  const ads = Array.isArray(state.billboardAds) ? state.billboardAds : [];
+  const nonAdmins = (state.users || []).filter((u) => u && u.role !== 'ADMIN' && !u.inactiveCleanedAt);
+
+  const pickNonEmpty = (...vals: Array<string | undefined | null>): string | undefined => {
+    for (const v of vals) {
+      const clean = typeof v === 'string' ? v.trim() : '';
+      if (clean) return clean;
+    }
+    return undefined;
+  };
+
+  for (const u of nonAdmins) {
+    const normMat = (u.matricule || '').trim().toUpperCase();
+    const prov =
+      (u.providerId ? providers.find((p) => p.id === u.providerId) : undefined) ||
+      providers.find((p) => p.userId === u.id) ||
+      (normMat ? providers.find((p) => p.matricule && p.matricule.trim().toUpperCase() === normMat) : undefined) ||
+      null;
+    const table = tables.find(
+      (t) => t.userId === u.id || (prov && t.providerId === prov.id) || (normMat && t.sellerMatricule?.trim().toUpperCase() === normMat)
+    );
+    const linkedAd = ads.find(
+      (a) => a.linkedUserId === u.id || (prov && a.providerId === prov.id)
+    );
+
+    const bestLogo = pickNonEmpty(u.companyLogoDataUrl, prov?.companyLogoDataUrl);
+    const bestPhoto = pickNonEmpty(
+      u.avatarDataUrl,
+      bestLogo,
+      prov?.avatarDataUrl,
+      prov?.photoUrl,
+      table?.sellerPhotoUrl,
+      linkedAd?.linkedAvatarDataUrl
+    );
+
+    let updated = false;
+    if (bestPhoto && !u.avatarDataUrl) {
+      u.avatarDataUrl = bestPhoto;
+      updated = true;
+    }
+    if (bestLogo && !u.companyLogoDataUrl) {
+      u.companyLogoDataUrl = bestLogo;
+      updated = true;
+    }
+    if (prov) {
+      if (!u.providerId) {
+        u.providerId = prov.id;
+        updated = true;
+      }
+      if (bestPhoto && !prov.avatarDataUrl) {
+        prov.avatarDataUrl = bestPhoto;
+        updated = true;
+      }
+      if (bestPhoto && !prov.photoUrl) {
+        prov.photoUrl = bestPhoto;
+        updated = true;
+      }
+      if (bestLogo && !prov.companyLogoDataUrl) {
+        prov.companyLogoDataUrl = bestLogo;
+        updated = true;
+      }
+    }
+    if (updated) {
+      repairedCodes.push(u.matricule || u.id);
+    }
+  }
+
+  return { repairedCount: repairedCodes.length, repairedCodes };
+}
+
 const LEGACY_DEPT_MAP: Record<string, string> = {
   batiment: 'dept-01',
   'location-engins': 'dept-03',
@@ -1723,6 +1797,11 @@ function syncMatriculesAndProvinces(state: DatabaseState, isNewStore: boolean = 
 
   const repairedDuplicates = repairDuplicateMatricules(state);
   if (repairedDuplicates.length > 0) {
+    changed = true;
+  }
+
+  const repairedPhotos = repairMemberPhotos(state);
+  if (repairedPhotos.repairedCount > 0) {
     changed = true;
   }
 

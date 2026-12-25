@@ -62,6 +62,7 @@ import {
   saveUtilisateurOnline,
   saveVendeurOnline,
   subscribeBlockedCountriesOnline,
+  syncUserAvatarInFirestoreOnline,
   type BroadcastMessageRecord,
 } from '../lib/firestoreSync.ts';
 import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/formValidation.ts';
@@ -876,6 +877,13 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
           conditionsAccepted: true,
         });
 
+        const syncedAvatar = res.user.avatarDataUrl || upSelfiePhotoUrl || undefined;
+        const syncedLogo = res.user.companyLogoDataUrl || upCompanyLogoUrl || undefined;
+        void syncUserAvatarInFirestoreOnline(res.user.id, {
+          avatarDataUrl: syncedAvatar,
+          companyLogoDataUrl: syncedLogo,
+        }).catch(() => {});
+
         if (res.provider) {
           await publishProviderAndSubscriberOnline(res.provider, {
             requireGoogleAuth: false,
@@ -894,6 +902,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             commune: upCommune,
             quartier: upQuartier || undefined,
             deliveryToday: true,
+            avatarDataUrl: syncedAvatar,
           }).catch(() => {});
         } else if (targetType === 'FOURNISSEUR') {
           await saveFournisseurOnline({
@@ -906,6 +915,8 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             supplyDomain: upProfession.trim(),
             commune: upCommune,
             deliveryToday: true,
+            avatarDataUrl: syncedAvatar,
+            companyLogoDataUrl: syncedLogo,
           }).catch(() => {});
         } else if (targetType === 'ENTREPRISE') {
           await saveEntrepriseOnline({
@@ -931,6 +942,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                   ? `${parsedCdf} CDF`
                   : tx(lang, 'Prix à débattre', 'Ntalo ya kosolola', 'Price negotiable', 'Bei ya mazungumzo'),
             websiteUrl: regCompanyWebsite.trim() || undefined,
+            logoDataUrl: syncedLogo || syncedAvatar,
           }).catch(() => {});
         }
 
@@ -1050,6 +1062,9 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
         avatarDataUrl: uploadedUrl,
         photoAuthenticity: aiCheck,
       });
+      void syncUserAvatarInFirestoreOnline(res.user.id, {
+        avatarDataUrl: res.user.avatarDataUrl || uploadedUrl,
+      }).catch(() => {});
       onUserUpdated?.(res.user);
       setClientAvatarSuccess(tx(lang, 'Photo de profil mise à jour.', 'Fɔtɔ ya profil esalami sika.', 'Profile photo updated.', 'Picha ya wasifu imesasishwa.'));
     } catch (err) {
@@ -2389,6 +2404,11 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             websiteUrl: regCompanyWebsite.trim() || undefined,
           });
 
+          const signupAvatar = res.user.avatarDataUrl || avatarDataUrl || undefined;
+          const signupLogo =
+            res.user.companyLogoDataUrl ||
+            (accountType === 'ENTREPRISE' ? avatarDataUrl || regCompanyLogoUrl || undefined : regCompanyLogoUrl || undefined);
+
           await saveUtilisateurOnline({
             id: res.user.id,
             matricule: res.user.matricule,
@@ -2404,6 +2424,8 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             avenue: avenue.trim() || undefined,
             parcelNumber: parcelNumber.trim() || undefined,
             profession: regProfession.trim() || regCvSummary.trim() || undefined,
+            avatarDataUrl: signupAvatar,
+            companyLogoDataUrl: signupLogo,
             whatsappVerified: false,
           }).catch(() => {});
 
@@ -2411,6 +2433,8 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             await publishProviderAndSubscriberOnline(
               {
                 ...res.provider,
+                avatarDataUrl: res.provider.avatarDataUrl || signupAvatar || signupLogo,
+                companyLogoDataUrl: res.provider.companyLogoDataUrl || signupLogo,
                 companyCategory: accountType === 'ENTREPRISE' ? regCompanyCategory : res.provider.companyCategory,
                 pricingMode:
                   accountType === 'ENTREPRISE'
@@ -2439,6 +2463,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
               commune,
               quartier: quartier.trim() || undefined,
               deliveryToday: true,
+              avatarDataUrl: signupAvatar,
             }).catch(() => {});
           } else if (accountType === 'FOURNISSEUR') {
             await saveFournisseurOnline({
@@ -2451,6 +2476,8 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
               supplyDomain: regProfession.trim() || 'Wholesale',
               commune,
               deliveryToday: true,
+              avatarDataUrl: signupAvatar,
+              companyLogoDataUrl: signupLogo,
             }).catch(() => {});
           } else if (accountType === 'ENTREPRISE') {
             const entMatricule = res.user.matricule || 'NAYO-EN-0001';

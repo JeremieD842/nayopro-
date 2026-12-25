@@ -2378,6 +2378,9 @@ export function isSafeRemoteMediaUrl(val: unknown): string | undefined {
   if (/^\/media\/panneau_publicitaire\/[a-zA-Z0-9._-]+$/i.test(trimmed)) {
     return trimmed;
   }
+  if (/^\/src\/assets\/images\/[a-zA-Z0-9._-]+$/i.test(trimmed)) {
+    return trimmed;
+  }
   if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/media\/panneau_publicitaire\/[a-zA-Z0-9._-]+$/i.test(trimmed)) {
     return trimmed;
   }

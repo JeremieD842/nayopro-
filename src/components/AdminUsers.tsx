@@ -65,6 +65,7 @@ import {
   ADMIN_I18N,
   type AdminCoreContext,
   formatDateTimeFr,
+  resolveMemberPhotoUrl,
 } from './admin/AdminShared.ts';
 import type {
   AdminMembersController,
@@ -91,6 +92,7 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
 }) => {
   const { lang, data, menu, matchesSearch, notifySuccess, runLocked, isLocked } = core;
   const tr = ADMIN_I18N[lang];
+  const [brokenPhotoUrls, setBrokenPhotoUrls] = React.useState<Record<string, boolean>>({});
 
   const {
     memberTab,
@@ -828,6 +830,8 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
                   ) : (
                     filteredMembers.map((m) => {
                       const revealed = Boolean(revealedSecretIds[m.user.id]);
+                      const memberPhoto = m.avatarUrl || resolveMemberPhotoUrl(m.user, m.provider);
+                      const showRealPhoto = Boolean(memberPhoto && !brokenPhotoUrls[memberPhoto]);
                       return (
                         <tr
                           key={m.user.id}
@@ -836,10 +840,15 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
                         >
                           <td className="py-3 px-3">
                             <div className="flex items-center gap-2.5">
-                              {m.user.avatarDataUrl || m.provider?.avatarDataUrl ? (
+                              {showRealPhoto && memberPhoto ? (
                                 <img
-                                  src={m.user.avatarDataUrl || m.provider?.avatarDataUrl}
+                                  src={memberPhoto}
                                   alt={m.user.name}
+                                  onError={() =>
+                                    setBrokenPhotoUrls((prev) =>
+                                      prev[memberPhoto] ? prev : { ...prev, [memberPhoto]: true }
+                                    )
+                                  }
                                   className="w-9 h-9 rounded-xl object-cover border border-slate-200 shrink-0"
                                 />
                               ) : (

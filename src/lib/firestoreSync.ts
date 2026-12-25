@@ -252,7 +252,7 @@ function timestampToIso(val: unknown, fallback = new Date().toISOString()): stri
   return fallback;
 }
 
-async function shrinkImageDataUrlIfNeeded(dataUrl: string | undefined, maxChars = 420_000): Promise<string | undefined> {
+export async function shrinkImageDataUrlIfNeeded(dataUrl: string | undefined, maxChars = 420_000): Promise<string | undefined> {
   if (!dataUrl) return undefined;
   if (dataUrl.length <= maxChars) return dataUrl;
   if (typeof document === 'undefined' || !dataUrl.startsWith('data:image/')) {
@@ -2671,7 +2671,8 @@ export async function publishProviderAndSubscriberOnline(
     if (!hasFsAdmin) return;
   }
   const safeId = toValidId(provider.id, 'prov');
-  const safeAvatar = await shrinkImageDataUrlIfNeeded(provider.avatarDataUrl, 400_000);
+  const safeAvatar = await shrinkImageDataUrlIfNeeded(provider.avatarDataUrl || provider.photoUrl || provider.companyLogoDataUrl, 360_000);
+  const safeLogo = await shrinkImageDataUrlIfNeeded(provider.companyLogoDataUrl, 320_000);
   const safeZones = Array.isArray(provider.zones)
     ? provider.zones.filter((z) => typeof z === 'string').slice(0, 30)
     : [];
@@ -2720,6 +2721,8 @@ export async function publishProviderAndSubscriberOnline(
     requestsCount: typeof provider.requestsCount === 'number' ? provider.requestsCount : 0,
     avatarKey: (provider.avatarKey || 'batiment').slice(0, 80),
     avatarDataUrl: safeAvatar,
+    photoUrl: safeAvatar,
+    companyLogoDataUrl: safeLogo,
     hasContact: Boolean(provider.phone || provider.email),
     subscriptionStatus: effStatus,
     subscriptionStartAt: provider.subscriptionStartAt ? provider.subscriptionStartAt.slice(0, 60) : undefined,
@@ -2761,7 +2764,8 @@ export async function publishProviderAndSubscriberOnline(
         pricingMode: provider.pricingMode || 'NEGOTIABLE',
         priceLabel: provider.priceLabel ? provider.priceLabel.slice(0, 100) : undefined,
         websiteUrl: provider.websiteUrl ? provider.websiteUrl.slice(0, 300) : undefined,
-        logoDataUrl: safeAvatar,
+        logoDataUrl: safeLogo || safeAvatar,
+        avatarDataUrl: safeAvatar || safeLogo,
         verified: effVerified,
         rating: typeof provider.rating === 'number' ? provider.rating : 5,
         reviewCount: typeof provider.reviewCount === 'number' ? provider.reviewCount : 0,
@@ -3220,8 +3224,15 @@ function providerFromDoc(raw: Record<string, unknown>, id: string): ExpertProfil
     requestsCount: Math.max(0, safeFiniteNumber(raw.requestsCount, 0)),
     declaredRevenueCdf: Math.max(0, safeFiniteNumber(raw.declaredRevenueCdf, 0)),
     avatarKey: String(raw.avatarKey || '').trim() || 'batiment',
-    avatarDataUrl: raw.avatarDataUrl ? String(raw.avatarDataUrl) : (raw.photoUrl ? String(raw.photoUrl) : undefined),
+    avatarDataUrl: raw.avatarDataUrl
+      ? String(raw.avatarDataUrl)
+      : raw.photoUrl
+        ? String(raw.photoUrl)
+        : raw.companyLogoDataUrl
+          ? String(raw.companyLogoDataUrl)
+          : undefined,
     photoUrl: raw.photoUrl ? String(raw.photoUrl) : (raw.avatarDataUrl ? String(raw.avatarDataUrl) : undefined),
+    companyLogoDataUrl: raw.companyLogoDataUrl ? String(raw.companyLogoDataUrl) : undefined,
     realizations: Array.isArray(raw.realizations) ? raw.realizations : [],
     ...(commercialOffers.length > 0 ? { commercialOffers } : {}),
     ...(activities.length > 0 ? { activities } : {}),
@@ -3750,11 +3761,19 @@ export async function saveUtilisateurOnline(user: {
   quartier?: string;
   avenue?: string;
   parcelNumber?: string;
+  avatarDataUrl?: string;
+  companyLogoDataUrl?: string;
+  photoUrl?: string;
   status?: 'EN ATTENTE' | 'ACTIF' | 'BLOQUÉ';
 }): Promise<void> {
   const safeId = toValidId(user.id, 'usr');
   const cleanPhone = user.phone?.trim() ? user.phone.trim().slice(0, 40) : undefined;
   const cleanEmail = user.email?.trim() ? user.email.trim().toLowerCase().slice(0, 160) : undefined;
+  const safeAvatar = await shrinkImageDataUrlIfNeeded(
+    user.avatarDataUrl || user.photoUrl || (user.role === 'ENTREPRISE' ? user.companyLogoDataUrl : undefined),
+    320_000
+  );
+  const safeLogo = await shrinkImageDataUrlIfNeeded(user.companyLogoDataUrl, 320_000);
   await createPublicDocWithServerTimestamps(COLLECTIONS.utilisateurs, safeId, {
     id: safeId,
     matricule: user.matricule ? user.matricule.slice(0, 60) : undefined,
@@ -3771,8 +3790,30 @@ export async function saveUtilisateurOnline(user: {
     quartier: user.quartier ? user.quartier.slice(0, 100) : undefined,
     avenue: user.avenue ? user.avenue.slice(0, 120) : undefined,
     parcelNumber: user.parcelNumber ? user.parcelNumber.slice(0, 40) : undefined,
+    avatarDataUrl: safeAvatar,
+    companyLogoDataUrl: safeLogo,
     status: user.status === 'ACTIF' || user.status === 'BLOQUÉ' ? user.status : 'EN ATTENTE',
   });
+}
+
+export async function syncUserAvatarInFirestoreOnline(
+  userId: string,
+  media: { avatarDataUrl?: string; companyLogoDataUrl?: string }
+): Promise<void> {
+  const cleanId = (userId || '').trim();
+  if (!cleanId) return;
+  const safeAvatar = await shrinkImageDataUrlIfNeeded(media.avatarDataUrl, 320_000);
+  const safeLogo = await shrinkImageDataUrlIfNeeded(media.companyLogoDataUrl, 320_000);
+  if (!safeAvatar && !safeLogo) return;
+  const patch: Record<string, unknown> = {
+    ...(safeAvatar ? { avatarDataUrl: safeAvatar } : {}),
+    ...(safeLogo ? { companyLogoDataUrl: safeLogo } : {}),
+    updatedAt: serverTimestamp(),
+  };
+  await Promise.all([
+    setDoc(doc(firestoreDb, 'users', cleanId), patch, { merge: true }).catch(() => {}),
+    setDoc(doc(firestoreDb, COLLECTIONS.utilisateurs, toValidId(cleanId, 'usr')), patch, { merge: true }).catch(() => {}),
+  ]);
 }
 
 export async function saveVendeurOnline(input: {
@@ -3786,8 +3827,10 @@ export async function saveVendeurOnline(input: {
   commune: string;
   quartier?: string;
   deliveryToday?: boolean;
+  avatarDataUrl?: string;
 }): Promise<void> {
   const safeId = toValidId(input.id, 'vend');
+  const safeAvatar = await shrinkImageDataUrlIfNeeded(input.avatarDataUrl, 320_000);
   await createPublicDocWithServerTimestamps(COLLECTIONS.vendeurs, safeId, {
     id: safeId,
     userId: input.userId ? input.userId.slice(0, 128) : undefined,
@@ -3799,6 +3842,7 @@ export async function saveVendeurOnline(input: {
     commune: (input.commune || 'Gombe').slice(0, 80),
     quartier: input.quartier ? input.quartier.slice(0, 100) : undefined,
     deliveryToday: Boolean(input.deliveryToday),
+    avatarDataUrl: safeAvatar,
     subscriptionStatus: 'EN ATTENTE',
   });
 }
@@ -3814,8 +3858,12 @@ export async function saveFournisseurOnline(input: {
   commune: string;
   stockQuantityLabel?: string;
   deliveryToday?: boolean;
+  avatarDataUrl?: string;
+  companyLogoDataUrl?: string;
 }): Promise<void> {
   const safeId = toValidId(input.id, 'fourn');
+  const safeAvatar = await shrinkImageDataUrlIfNeeded(input.avatarDataUrl, 320_000);
+  const safeLogo = await shrinkImageDataUrlIfNeeded(input.companyLogoDataUrl, 320_000);
   await createPublicDocWithServerTimestamps(COLLECTIONS.fournisseurs, safeId, {
     id: safeId,
     userId: input.userId ? input.userId.slice(0, 128) : undefined,
@@ -3827,6 +3875,8 @@ export async function saveFournisseurOnline(input: {
     commune: (input.commune || 'Gombe').slice(0, 80),
     stockQuantityLabel: input.stockQuantityLabel ? input.stockQuantityLabel.slice(0, 120) : undefined,
     deliveryToday: Boolean(input.deliveryToday),
+    avatarDataUrl: safeAvatar,
+    companyLogoDataUrl: safeLogo,
     subscriptionStatus: 'EN ATTENTE',
   });
 }
@@ -5156,10 +5206,51 @@ export async function fetchBroadcastsOnline(): Promise<BroadcastMessageRecord[]>
 
 export async function fetchOnlineUtilisateursForAdmin(): Promise<UserAccount[]> {
   try {
-    const [utilSnap, usersSnap] = await Promise.all([
+    const [utilSnap, usersSnap, vendeursSnap, fournisseursSnap, entreprisesSnap, expertsSnap] = await Promise.all([
       getDocs(query(collection(firestoreDb, COLLECTIONS.utilisateurs))).catch(() => null),
       getDocs(query(collection(firestoreDb, 'users'))).catch(() => null),
+      getDocs(query(collection(firestoreDb, COLLECTIONS.vendeurs))).catch(() => null),
+      getDocs(query(collection(firestoreDb, COLLECTIONS.fournisseurs))).catch(() => null),
+      getDocs(query(collection(firestoreDb, COLLECTIONS.entreprises))).catch(() => null),
+      getDocs(query(collection(firestoreDb, COLLECTIONS.experts))).catch(() => null),
     ]);
+
+    const pickDocPhoto = (r: Record<string, unknown>, ...keys: string[]): string | undefined => {
+      for (const k of keys) {
+        const v = typeof r[k] === 'string' ? (r[k] as string).trim() : '';
+        if (v) return v;
+      }
+      return undefined;
+    };
+
+    const extraPhotoByKey = new Map<string, { avatarDataUrl?: string; companyLogoDataUrl?: string }>();
+    const indexExtraPhoto = (raw: Record<string, unknown>, docId: string) => {
+      const avatar = pickDocPhoto(raw, 'avatarDataUrl', 'photoUrl', 'avatarUrl', 'logoDataUrl', 'companyLogoDataUrl');
+      const logo = pickDocPhoto(raw, 'companyLogoDataUrl', 'logoDataUrl');
+      if (!avatar && !logo) return;
+      const keys: string[] = [];
+      const uid = String(raw.userId || docId || '').trim();
+      const mat = String(raw.matricule || '').replace(/\s+/g, '').toUpperCase();
+      const ph = normalizeKinshasaPhone(String(raw.phone || raw.telephone || raw.whatsapp || ''));
+      const em = String(raw.email || '').trim().toLowerCase();
+      if (uid) keys.push(`id:${uid}`);
+      if (mat) keys.push(`mat:${mat}`);
+      if (ph.length >= 8) keys.push(`phone:${ph}`);
+      if (em) keys.push(`email:${em}`);
+      for (const k of keys) {
+        const prev = extraPhotoByKey.get(k);
+        extraPhotoByKey.set(k, {
+          avatarDataUrl: prev?.avatarDataUrl || avatar,
+          companyLogoDataUrl: prev?.companyLogoDataUrl || logo,
+        });
+      }
+    };
+
+    for (const snap of [expertsSnap, entreprisesSnap, vendeursSnap, fournisseursSnap]) {
+      for (const d of snap?.docs || []) {
+        indexExtraPhoto(d.data() as Record<string, unknown>, d.id);
+      }
+    }
 
     const locallyDeletedIds = getLocallyDeletedUserIds();
     const EPOCH_ISO = '1970-01-01T00:00:00.000Z';
@@ -5202,13 +5293,36 @@ export async function fetchOnlineUtilisateursForAdmin(): Promise<UserAccount[]> 
       return aIsNewer ? a || b : b || a;
     };
 
+    const resolveExtraPhotos = (acc: UserAccount): { avatarDataUrl?: string; companyLogoDataUrl?: string } => {
+      const normPhone = normalizeKinshasaPhone(acc.phone || '');
+      const mat = (acc.matricule || '').replace(/\s+/g, '').toUpperCase();
+      const em = (acc.email || '').trim().toLowerCase();
+      const candidates = [
+        extraPhotoByKey.get(`id:${acc.id}`),
+        mat ? extraPhotoByKey.get(`mat:${mat}`) : undefined,
+        normPhone.length >= 8 ? extraPhotoByKey.get(`phone:${normPhone}`) : undefined,
+        em ? extraPhotoByKey.get(`email:${em}`) : undefined,
+      ].filter(Boolean) as Array<{ avatarDataUrl?: string; companyLogoDataUrl?: string }>;
+      let avatar = acc.avatarDataUrl;
+      let logo = acc.companyLogoDataUrl;
+      for (const c of candidates) {
+        if (!avatar && c.avatarDataUrl) avatar = c.avatarDataUrl;
+        if (!logo && c.companyLogoDataUrl) logo = c.companyLogoDataUrl;
+      }
+      if (!avatar && logo) avatar = logo;
+      return { avatarDataUrl: avatar, companyLogoDataUrl: logo };
+    };
+
     const mergeRecord = (record: UserAccount, updatedAtMs: number, sourceRank: number) => {
       const sanitizedPhone = record.role === 'ADMIN' ? record.phone : stripBossPersonalPhone(record.phone);
       const normPhone = normalizeKinshasaPhone(sanitizedPhone);
       const canonicalPhone = normPhone.length >= 9 ? `+${normPhone}` : sanitizedPhone;
+      const recovered = resolveExtraPhotos({ ...record, phone: canonicalPhone });
       const cleanRecord: UserAccount = {
         ...record,
         phone: canonicalPhone,
+        ...(recovered.avatarDataUrl ? { avatarDataUrl: recovered.avatarDataUrl } : {}),
+        ...(recovered.companyLogoDataUrl ? { companyLogoDataUrl: recovered.companyLogoDataUrl } : {}),
       };
       const normEmail = cleanRecord.email.trim().toLowerCase();
       const dedupeKey =
@@ -5252,6 +5366,8 @@ export async function fetchOnlineUtilisateursForAdmin(): Promise<UserAccount[]> 
           email: winner.email || loser.email,
           matricule: winner.matricule || loser.matricule,
           adminVisibleCode: winner.adminVisibleCode || loser.adminVisibleCode,
+          avatarDataUrl: winner.avatarDataUrl || loser.avatarDataUrl || winner.companyLogoDataUrl || loser.companyLogoDataUrl,
+          companyLogoDataUrl: winner.companyLogoDataUrl || loser.companyLogoDataUrl,
           createdAt: earliestCreated || EPOCH_ISO,
         },
       });
@@ -5272,6 +5388,8 @@ export async function fetchOnlineUtilisateursForAdmin(): Promise<UserAccount[]> 
       const createdIso = timestampToIso(r.createdAt, EPOCH_ISO);
       const updatedIso = timestampToIso(r.updatedAt, createdIso);
       const updatedMs = Date.parse(updatedIso) || 0;
+      const rawLogo = pickDocPhoto(r, 'companyLogoDataUrl', 'logoDataUrl');
+      const rawAvatar = pickDocPhoto(r, 'avatarDataUrl', 'photoUrl', 'avatarUrl') || rawLogo;
       mergeRecord(
         {
           id: rawId,
@@ -5282,6 +5400,8 @@ export async function fetchOnlineUtilisateursForAdmin(): Promise<UserAccount[]> 
           whatsappVerified: Boolean(r.whatsappVerified),
           matricule: r.matricule ? String(r.matricule).replace(/\s+/g, '').toUpperCase() : undefined,
           ...(rawCodeSecret ? { adminVisibleCode: rawCodeSecret } : {}),
+          ...(rawAvatar ? { avatarDataUrl: rawAvatar } : {}),
+          ...(rawLogo ? { companyLogoDataUrl: rawLogo } : {}),
           province: String(r.province || 'Kinshasa'),
           commune: String(r.commune || 'Gombe'),
           quartier: r.quartier ? String(r.quartier) : undefined,
@@ -5306,6 +5426,8 @@ export async function fetchOnlineUtilisateursForAdmin(): Promise<UserAccount[]> 
       const createdIso = timestampToIso(r.createdAt, EPOCH_ISO);
       const updatedIso = timestampToIso(r.updatedAt, createdIso);
       const updatedMs = Date.parse(updatedIso) || 0;
+      const rawLogo = pickDocPhoto(r, 'companyLogoDataUrl', 'logoDataUrl');
+      const rawAvatar = pickDocPhoto(r, 'avatarDataUrl', 'photoUrl', 'avatarUrl') || rawLogo;
       mergeRecord(
         {
           id: rawId,
@@ -5315,6 +5437,8 @@ export async function fetchOnlineUtilisateursForAdmin(): Promise<UserAccount[]> 
           phone: String(r.phone || r.telephone || '').trim(),
           whatsappVerified: r.whatsappVerified !== false,
           matricule: r.matricule ? String(r.matricule).replace(/\s+/g, '').toUpperCase() : undefined,
+          ...(rawAvatar ? { avatarDataUrl: rawAvatar } : {}),
+          ...(rawLogo ? { companyLogoDataUrl: rawLogo } : {}),
           province: String(r.province || 'Kinshasa'),
           commune: String(r.commune || 'Gombe'),
           quartier: r.quartier ? String(r.quartier) : undefined,

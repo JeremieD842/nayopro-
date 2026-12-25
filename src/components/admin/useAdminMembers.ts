@@ -828,7 +828,13 @@ export function useAdminMembers(core: AdminCoreContext) {
       priceCdf: prov?.priceCdf != null ? String(prov.priceCdf) : '',
       priceLabel: prov?.priceLabel || '',
       description: prov?.description || user.cvSummary || '',
-      avatarDataUrl: prov?.avatarDataUrl || prov?.photoUrl || user.avatarDataUrl || '',
+      avatarDataUrl:
+        user.avatarDataUrl ||
+        user.companyLogoDataUrl ||
+        prov?.avatarDataUrl ||
+        prov?.companyLogoDataUrl ||
+        prov?.photoUrl ||
+        '',
       verificationVideoDataUrl: prov?.verificationVideoDataUrl || '',
       verified: Boolean(prov?.verified),
       subscriptionStatus: prov?.subscriptionStatus || user.jobStatus || 'ACTIF',

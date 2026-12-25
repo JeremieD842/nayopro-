@@ -35,6 +35,8 @@ import {
   getResendApiKeySource,
   getUserSessionVersion,
   isBossWhitelistedIp,
+  isSafeAttachmentDataUrl,
+  isSafeRemoteMediaUrl,
   listPlatformBackups,
   maskSecretLast4,
   normalizeCodeLoginId,
@@ -73,6 +75,7 @@ import {
   hashPassword,
   normalizeCountryRestrictions,
   repairDuplicateMatricules,
+  repairMemberPhotos,
   resolveBillboardAds,
   restoreDatabaseFromBackup,
   sanitizeUser,
@@ -654,7 +657,8 @@ export function registerAdminRoutes(app: Express): void {
     try {
       const db = getDb();
       const autoRepairs = repairDuplicateMatricules(db);
-      if (autoRepairs.length > 0) {
+      const photoRepairs = repairMemberPhotos(db);
+      if (autoRepairs.length > 0 || photoRepairs.repairedCount > 0) {
         saveDatabase(db);
       }
       const stats = computePlatformStats();
@@ -832,6 +836,15 @@ export function registerAdminRoutes(app: Express): void {
             (normPhone.length >= 8 && normalizeKinshasaPhone(u.phone) === normPhone) ||
             (normEmail.length >= 4 && (u.email || '').trim().toLowerCase() === normEmail))
       );
+      const safeRemoteAvatar =
+        isSafeRemoteMediaUrl(r.avatarDataUrl) ||
+        isSafeAttachmentDataUrl(r.avatarDataUrl) ||
+        isSafeRemoteMediaUrl(r.photoUrl) ||
+        isSafeAttachmentDataUrl(r.photoUrl);
+      const safeRemoteLogo =
+        isSafeRemoteMediaUrl(r.companyLogoDataUrl) || isSafeAttachmentDataUrl(r.companyLogoDataUrl);
+      const resolvedRemoteAvatar = safeRemoteAvatar || safeRemoteLogo;
+
       if (!existingUser) {
         const role: UserRole = rawRoleUpper === 'ENTREPRISE' || rawRoleUpper === 'PRESTATAIRE' ? rawRoleUpper : 'CLIENT';
         db.users.push({
@@ -843,6 +856,8 @@ export function registerAdminRoutes(app: Express): void {
           whatsappVerified: Boolean(r.whatsappVerified ?? true),
           hasSecretCode: Boolean(validRemoteCode),
           matricule: cleanMatricule,
+          ...(resolvedRemoteAvatar ? { avatarDataUrl: resolvedRemoteAvatar } : {}),
+          ...(safeRemoteLogo ? { companyLogoDataUrl: safeRemoteLogo } : {}),
           province: sanitizeText(r.province, 80) || 'Kinshasa',
           commune: sanitizeText(r.commune, 80) || 'Gombe',
           quartier: sanitizeText(r.quartier, 100) || undefined,
@@ -868,6 +883,14 @@ export function registerAdminRoutes(app: Express): void {
         if (canonicalPhone && existingUser.phone !== canonicalPhone && normalizeKinshasaPhone(existingUser.phone) === normPhone) {
           existingUser.phone = canonicalPhone;
         }
+        if (resolvedRemoteAvatar && !existingUser.avatarDataUrl) {
+          existingUser.avatarDataUrl = resolvedRemoteAvatar;
+          addedUsers += 1;
+        }
+        if (safeRemoteLogo && !existingUser.companyLogoDataUrl) {
+          existingUser.companyLogoDataUrl = safeRemoteLogo;
+          addedUsers += 1;
+        }
         if (validRemoteCode && (!existingUser.secretCodeEnc || !existingUser.secretCodeHash)) {
           existingUser.secretCodeHash = hashPassword(validRemoteCode);
           existingUser.secretCodeEnc = encryptSecretCode(validRemoteCode);
@@ -883,8 +906,19 @@ export function registerAdminRoutes(app: Express): void {
       const id = sanitizeText(p.id, 128);
       const name = sanitizeText(p.name, 160);
       if (!id || !name) continue;
-      const exists = db.providers.some((existing) => existing.id === id);
-      if (!exists) {
+      const pAvatar =
+        isSafeRemoteMediaUrl(p.avatarDataUrl) ||
+        isSafeAttachmentDataUrl(p.avatarDataUrl) ||
+        isSafeRemoteMediaUrl(p.photoUrl) ||
+        isSafeAttachmentDataUrl(p.photoUrl);
+      const pPhoto =
+        isSafeRemoteMediaUrl(p.photoUrl) ||
+        isSafeAttachmentDataUrl(p.photoUrl) ||
+        pAvatar;
+      const pLogo =
+        isSafeRemoteMediaUrl(p.companyLogoDataUrl) || isSafeAttachmentDataUrl(p.companyLogoDataUrl);
+      const existingProv = db.providers.find((existing) => existing.id === id);
+      if (!existingProv) {
         const accountCategoryRaw = sanitizeText(p.accountCategory, 20);
         const accountCategory: AccountCategory =
           accountCategoryRaw === 'VENDEUR' || accountCategoryRaw === 'FOURNISSEUR' || accountCategoryRaw === 'ENTREPRISE'
@@ -921,7 +955,9 @@ export function registerAdminRoutes(app: Express): void {
           requestsCount: typeof p.requestsCount === 'number' ? p.requestsCount : 0,
           declaredRevenueCdf: 0,
           avatarKey: sanitizeText(p.avatarKey, 60) || 'plombier',
-          avatarDataUrl: typeof p.avatarDataUrl === 'string' ? p.avatarDataUrl : undefined,
+          avatarDataUrl: pAvatar || pLogo,
+          ...(pPhoto || pLogo ? { photoUrl: pPhoto || pLogo } : {}),
+          ...(pLogo ? { companyLogoDataUrl: pLogo } : {}),
           realizations: [],
           subscriptionStatus: (sanitizeText(p.subscriptionStatus, 20) as SubscriptionStatus) || 'EN ATTENTE',
           subscriptionStartAt: typeof p.subscriptionStartAt === 'string' ? p.subscriptionStartAt : null,
@@ -929,10 +965,24 @@ export function registerAdminRoutes(app: Express): void {
           createdAt: sanitizeText(p.createdAt, 64) || new Date().toISOString(),
         });
         addedProviders += 1;
+      } else {
+        if ((pAvatar || pLogo) && !existingProv.avatarDataUrl) {
+          existingProv.avatarDataUrl = pAvatar || pLogo;
+          addedProviders += 1;
+        }
+        if ((pPhoto || pLogo) && !existingProv.photoUrl) {
+          existingProv.photoUrl = pPhoto || pLogo;
+          addedProviders += 1;
+        }
+        if (pLogo && !existingProv.companyLogoDataUrl) {
+          existingProv.companyLogoDataUrl = pLogo;
+          addedProviders += 1;
+        }
       }
     }
 
-    if (addedUsers > 0 || addedProviders > 0) {
+    const repairedSyncedPhotos = repairMemberPhotos(db);
+    if (addedUsers > 0 || addedProviders > 0 || repairedSyncedPhotos.repairedCount > 0) {
       saveDatabase();
     }
     res.json({

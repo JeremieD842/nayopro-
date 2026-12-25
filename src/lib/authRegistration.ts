@@ -16,6 +16,7 @@ import type {
   UserRole,
 } from '../types.ts';
 import { upsertAdminRegisteredAccount } from './adminLiveBridge.ts';
+import { shrinkImageDataUrlIfNeeded } from './firestoreSync.ts';
 import { AI_PHOTO_REJECT_MESSAGE, type ProfilePhotoAuthenticityResult } from './documentAuthenticity.ts';
 
 export interface WhatsappRegistrationInput {
@@ -280,7 +281,9 @@ export async function registerUserWithWhatsappThenFirestore(
       requestsCount: 0,
       declaredRevenueCdf: 0,
       avatarKey: accountCategory === 'EXPERT' ? 'plombier' : 'entreprise',
-      avatarDataUrl: input.avatarDataUrl || undefined,
+      avatarDataUrl: input.avatarDataUrl || input.companyLogoDataUrl || undefined,
+      photoUrl: input.avatarDataUrl || input.companyLogoDataUrl || undefined,
+      companyLogoDataUrl: input.companyLogoDataUrl || (accountCategory === 'ENTREPRISE' ? input.avatarDataUrl || undefined : undefined),
       realizations: [],
       idDocumentDataUrl: input.idDocPhotoUrl,
       idDocType: input.idDocType,
@@ -296,6 +299,19 @@ export async function registerUserWithWhatsappThenFirestore(
     };
   }
 
+  const rawPhotoForUser =
+    serverAuth.user.avatarDataUrl ||
+    input.avatarDataUrl ||
+    (input.accountType === 'ENTREPRISE' ? input.companyLogoDataUrl : undefined);
+  const rawLogoForUser =
+    serverAuth.user.companyLogoDataUrl ||
+    input.companyLogoDataUrl ||
+    (input.accountType === 'ENTREPRISE' ? input.avatarDataUrl : undefined);
+  const [fsAvatarDataUrl, fsCompanyLogoDataUrl] = await Promise.all([
+    shrinkImageDataUrlIfNeeded(rawPhotoForUser, 320_000).catch(() => rawPhotoForUser),
+    shrinkImageDataUrlIfNeeded(rawLogoForUser, 320_000).catch(() => rawLogoForUser),
+  ]);
+
   // 2. Synchronisation Firestore `users/{userId}` non bloquante (ne bloque jamais l'inscription)
   const userDocPayload: Record<string, unknown> = {
     id: userId,
@@ -308,6 +324,8 @@ export async function registerUserWithWhatsappThenFirestore(
     role: role.toLowerCase(),
     province: cleanProvince.slice(0, 80),
     commune: cleanCommune.slice(0, 80),
+    ...(fsAvatarDataUrl ? { avatarDataUrl: fsAvatarDataUrl } : {}),
+    ...(fsCompanyLogoDataUrl ? { companyLogoDataUrl: fsCompanyLogoDataUrl } : {}),
     status: 'EN ATTENTE',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -317,7 +335,7 @@ export async function registerUserWithWhatsappThenFirestore(
 
   const userAccount: UserAccount = {
     ...serverAuth.user,
-    avatarDataUrl: serverAuth.user.avatarDataUrl || input.avatarDataUrl || undefined,
+    avatarDataUrl: serverAuth.user.avatarDataUrl || input.avatarDataUrl || rawLogoForUser || undefined,
     companyLogoDataUrl:
       serverAuth.user.companyLogoDataUrl ||
       input.companyLogoDataUrl ||
@@ -348,6 +366,7 @@ export async function registerUserWithWhatsappThenFirestore(
       secretCode: cleanSecretCode,
       status: 'ACTIF',
       walletActivated: true,
+      avatarUrl: userAccount.avatarDataUrl || userAccount.companyLogoDataUrl,
       createdAt: nowIso,
     });
   } catch {}

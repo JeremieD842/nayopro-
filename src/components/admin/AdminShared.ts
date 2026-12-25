@@ -307,11 +307,34 @@ export interface PendingBackupImportState {
 
 export type UserMetaEntry = ReturnType<typeof computeUserMeta>;
 
+export function resolveMemberPhotoUrl(
+  u: Pick<UserAccount, 'avatarDataUrl' | 'companyLogoDataUrl'> | null | undefined,
+  provider?: Pick<ExpertProfile, 'avatarDataUrl' | 'companyLogoDataUrl' | 'photoUrl'> | null
+): string | undefined {
+  const candidates = [
+    u?.avatarDataUrl,
+    u?.companyLogoDataUrl,
+    provider?.avatarDataUrl,
+    provider?.companyLogoDataUrl,
+    provider?.photoUrl,
+  ];
+  for (const c of candidates) {
+    const clean = typeof c === 'string' ? c.trim() : '';
+    if (clean) return clean;
+  }
+  return undefined;
+}
+
 export function computeUserMeta(u: UserAccount, data: AdminOverviewResponse | null, lang: AppLanguage) {
   const providers = data?.providers || [];
   const reports = data?.reports || [];
   const apps = data?.applications || [];
-  const provider = u.providerId ? providers.find((p) => p.id === u.providerId) || null : null;
+  const normMat = (u.matricule || '').trim().toUpperCase();
+  const provider =
+    (u.providerId ? providers.find((p) => p.id === u.providerId) : undefined) ||
+    providers.find((p) => p.userId === u.id) ||
+    (normMat ? providers.find((p) => p.matricule && p.matricule.trim().toUpperCase() === normMat) : undefined) ||
+    null;
   const userApps = apps.filter((a) => a.candidateUserId === u.id || (u.jobMatricule && a.matricule === u.jobMatricule));
   const reportsAgainst = reports.filter(
     (r) =>
@@ -359,10 +382,12 @@ export function computeUserMeta(u: UserAccount, data: AdminOverviewResponse | nu
   const quartier = provider?.quartier || u.quartier || '';
   const gpsLat = typeof provider?.gpsLat === 'number' ? provider.gpsLat : u.gpsLat ?? null;
   const gpsLng = typeof provider?.gpsLng === 'number' ? provider.gpsLng : u.gpsLng ?? null;
+  const avatarUrl = resolveMemberPhotoUrl(u, provider);
 
   return {
     user: u,
     provider,
+    avatarUrl,
     userApps,
     reportsAgainst,
     hasOpenReport,

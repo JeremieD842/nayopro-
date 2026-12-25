@@ -1007,6 +1007,7 @@ export interface AdminRegisteredAccount {
   secretCode: string;
   status: 'ACTIF' | 'EN ATTENTE' | 'BLOQUÉ' | 'ANNULÉ';
   walletActivated: boolean;
+  avatarUrl?: string;
   notes?: string;
   createdAt: string;
 }
@@ -1073,7 +1074,7 @@ export function upsertAdminRegisteredAccount(account: AdminRegisteredAccount): A
       idCardPhotoUrl:
         matchedKyc?.idCardPhotoUrl ||
         'https://images.unsplash.com/photo-1560250097-0b93528c311a?auto=format&fit=crop&w=600&q=80',
-      avatarUrl: matchedKyc?.avatarUrl,
+      avatarUrl: account.avatarUrl || matchedKyc?.avatarUrl,
       tradeProfession: account.category,
       submittedAt: account.createdAt,
       status: account.status === 'ACTIF' ? 'VALIDE' : account.status === 'ANNULÉ' || account.status === 'BLOQUÉ' ? 'REJETE' : 'EN_ATTENTE',

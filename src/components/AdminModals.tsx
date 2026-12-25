@@ -32,8 +32,14 @@ import { BusyLabel } from '../lib/useActionLock.ts';
 import { compressImageFile } from '../lib/v5Assets.ts';
 import type { AccountCategory, PaymentOperator, SubscriptionCategoryCode } from '../types.ts';
 import { AdminProfileMap } from './AdminProfileMap.tsx';
+import { ExpertAvatar } from './BrandVisuals.tsx';
 import { NetflixVideoPlayer } from './NetflixVideoPlayer.tsx';
-import { type AdminCoreContext, formatDateTimeFr, getFounderDurations } from './admin/AdminShared.ts';
+import {
+  type AdminCoreContext,
+  formatDateTimeFr,
+  getFounderDurations,
+  resolveMemberPhotoUrl,
+} from './admin/AdminShared.ts';
 import type {
   AdminAdsController,
   AdminMembersController,
@@ -51,6 +57,7 @@ interface AdminModalsProps {
 
 export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, boss, ads }) => {
   const { lang, data, dossierModal, setDossierModal, runLocked, isLocked } = core;
+  const [brokenPhotoUrls, setBrokenPhotoUrls] = React.useState<Record<string, boolean>>({});
 
   const {
     editingMember,
@@ -388,6 +395,18 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
                 className="w-full rounded-xl border border-slate-300 px-3 py-2"
               />
               <div className="flex flex-wrap items-center gap-2">
+                {editingMember.avatarDataUrl && !brokenPhotoUrls[editingMember.avatarDataUrl] && (
+                  <img
+                    src={editingMember.avatarDataUrl}
+                    alt={editingMember.name}
+                    onError={() =>
+                      setBrokenPhotoUrls((prev) =>
+                        prev[editingMember.avatarDataUrl] ? prev : { ...prev, [editingMember.avatarDataUrl]: true }
+                      )
+                    }
+                    className="w-10 h-10 rounded-xl object-cover border border-slate-300 shrink-0"
+                  />
+                )}
                 <label className="px-3 py-1.5 rounded-lg bg-[#071A3E] text-white font-bold cursor-pointer">
                   {editingMember.avatarDataUrl ? 'Changer Photo (50 Mo)' : '+ Photo (50 Mo)'}
                   <input
@@ -444,17 +463,39 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
 
       {dossierModal && (() => {
         const m = getUserMeta(dossierModal.user);
+        const dossierPhoto = m.avatarUrl || resolveMemberPhotoUrl(m.user, m.provider);
+        const showDossierPhoto = Boolean(dossierPhoto && !brokenPhotoUrls[dossierPhoto]);
         return (
           <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
             <div className="bg-white w-full sm:max-w-3xl max-h-[92vh] rounded-t-3xl sm:rounded-3xl overflow-hidden flex flex-col border border-slate-200 shadow-2xl">
               <div className="px-5 py-4 bg-[#071A3E] text-white flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs font-bold text-[#00C2A8]">
-                    {tx(lang, 'FICHE COMPLÈTE MEMBRE', 'FISI YA MOBIMBA YA MOSANGANI', 'FULL MEMBER DOSSIER', 'JALADA KAMILI LA MWANACHAMA')} · {m.categoryLabel}
-                  </p>
-                  <h3 className="font-display font-extrabold text-lg">
-                    {m.user.name} ({m.user.matricule || m.user.jobMatricule || '-'})
-                  </h3>
+                <div className="flex items-center gap-3 min-w-0">
+                  {showDossierPhoto && dossierPhoto ? (
+                    <img
+                      src={dossierPhoto}
+                      alt={m.user.name}
+                      onError={() =>
+                        setBrokenPhotoUrls((prev) =>
+                          prev[dossierPhoto] ? prev : { ...prev, [dossierPhoto]: true }
+                        )
+                      }
+                      className="w-12 h-12 rounded-2xl object-cover border-2 border-[#00C2A8] shrink-0 bg-white"
+                    />
+                  ) : (
+                    <ExpertAvatar
+                      name={m.user.name}
+                      avatarKey={m.provider?.avatarKey || 'plombier'}
+                      size="md"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[#00C2A8]">
+                      {tx(lang, 'FICHE COMPLÈTE MEMBRE', 'FISI YA MOBIMBA YA MOSANGANI', 'FULL MEMBER DOSSIER', 'JALADA KAMILI LA MWANACHAMA')} · {m.categoryLabel}
+                    </p>
+                    <h3 className="font-display font-extrabold text-lg truncate">
+                      {m.user.name} ({m.user.matricule || m.user.jobMatricule || '-'})
+                    </h3>
+                  </div>
                 </div>
                 <button
                   type="button"
@@ -566,12 +607,12 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
                       </span>
                       <span
                         className={`px-2 py-0.5 rounded font-bold ${
-                          Boolean(m.provider.avatarDataUrl || m.provider.photoUrl || m.user.avatarDataUrl)
+                          Boolean(dossierPhoto)
                             ? 'bg-emerald-600 text-white'
                             : 'bg-white text-slate-500 border border-slate-200'
                         }`}
                       >
-                        1. {tx(lang, 'Photo réelle', 'Fɔtɔ ya solo', 'Real photo', 'Picha halisi')} {Boolean(m.provider.avatarDataUrl || m.provider.photoUrl || m.user.avatarDataUrl) ? '✓' : '✗'}
+                        1. {tx(lang, 'Photo réelle', 'Fɔtɔ ya solo', 'Real photo', 'Picha halisi')} {Boolean(dossierPhoto) ? '✓' : '✗'}
                       </span>
                       <button
                         type="button"

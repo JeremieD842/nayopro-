@@ -1133,6 +1133,7 @@ export function registerUsersRoutes(app: Express): void {
         declaredRevenueCdf: 0,
         avatarKey: cat === 'EXPERT' ? 'plombier' : 'entreprise',
         avatarDataUrl: cat === 'ENTREPRISE' ? companyLogoDataUrl || avatarDataUrl : avatarDataUrl,
+        photoUrl: cat === 'ENTREPRISE' ? companyLogoDataUrl || avatarDataUrl : avatarDataUrl,
         companyLogoDataUrl: companyLogoDataUrl || (cat === 'ENTREPRISE' ? avatarDataUrl : undefined),
         realizations: [],
         subscriptionStatus: 'EN ATTENTE',
@@ -1788,7 +1789,10 @@ export function registerUsersRoutes(app: Express): void {
       user.avatarDataUrl = avatarDataUrl;
       if (user.providerId) {
         const prov = db.providers.find((p) => p.id === user.providerId);
-        if (prov) prov.avatarDataUrl = avatarDataUrl;
+        if (prov) {
+          prov.avatarDataUrl = avatarDataUrl;
+          prov.photoUrl = avatarDataUrl;
+        }
       }
     }
     const companyLogoDataUrl =
@@ -1798,7 +1802,11 @@ export function registerUsersRoutes(app: Express): void {
       user.companyLogoDataUrl = companyLogoDataUrl;
       if (user.providerId) {
         const prov = db.providers.find((p) => p.id === user.providerId);
-        if (prov) prov.companyLogoDataUrl = companyLogoDataUrl;
+        if (prov) {
+          prov.companyLogoDataUrl = companyLogoDataUrl;
+          if (!prov.avatarDataUrl) prov.avatarDataUrl = companyLogoDataUrl;
+          if (!prov.photoUrl) prov.photoUrl = companyLogoDataUrl;
+        }
       }
     }
     saveDatabase();
@@ -1973,6 +1981,7 @@ export function registerUsersRoutes(app: Express): void {
       declaredRevenueCdf: 0,
       avatarKey: accountCategory === 'EXPERT' ? 'plombier' : 'entreprise',
       avatarDataUrl: accountCategory === 'ENTREPRISE' ? upgradeLogoUrl || upgradeAvatarUrl : upgradeAvatarUrl,
+      photoUrl: accountCategory === 'ENTREPRISE' ? upgradeLogoUrl || upgradeAvatarUrl : upgradeAvatarUrl,
       companyLogoDataUrl: upgradeLogoUrl || (accountCategory === 'ENTREPRISE' ? upgradeAvatarUrl : undefined),
       activities:
         accountCategory === 'ENTREPRISE' && sanitizeText(req.body?.activities, 200)

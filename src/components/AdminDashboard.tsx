@@ -369,6 +369,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           const safeRawPhone = isBossPersonalPhone(rawPhone) ? '' : rawPhone;
           const normP = safeRawPhone ? normalizeKinshasaPhone(safeRawPhone) : '';
           const canonicalP = normP.length >= 9 ? `+${normP}` : safeRawPhone;
+          const liveLogo =
+            (typeof docItem.companyLogoDataUrl === 'string' && docItem.companyLogoDataUrl.trim()) ||
+            (typeof docItem.logoDataUrl === 'string' && docItem.logoDataUrl.trim()) ||
+            existing.companyLogoDataUrl;
+          const liveAvatar =
+            (typeof docItem.avatarDataUrl === 'string' && docItem.avatarDataUrl.trim()) ||
+            (typeof docItem.photoUrl === 'string' && docItem.photoUrl.trim()) ||
+            liveLogo ||
+            existing.avatarDataUrl;
           byId.set(docItem.id, {
             ...existing,
             ...(typeof rawSuspended === 'boolean'
@@ -377,6 +386,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             name: stableName,
             ...(canonicalP ? { phone: canonicalP } : {}),
             ...(typeof docItem.email === 'string' && docItem.email.trim() ? { email: docItem.email.trim() } : {}),
+            ...(liveAvatar ? { avatarDataUrl: liveAvatar } : {}),
+            ...(liveLogo ? { companyLogoDataUrl: liveLogo } : {}),
           });
         }
       }
@@ -533,7 +544,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             deletedIds.add(delId);
           }
           const prevCodeById = new Map<string, string>();
+          const prevUserById = new Map<string, UserAccount>();
           for (const pu of prev.users) {
+            prevUserById.set(pu.id, pu);
             if (pu.adminVisibleCode && /^\d{4}$/.test(pu.adminVisibleCode)) {
               prevCodeById.set(pu.id, pu.adminVisibleCode);
             }
@@ -553,17 +566,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             if (fm) fsByMatricule.set(fm, fu);
           }
 
+          const mergedProvSeed = (syncRes?.providers ? [...syncRes.providers] : [...prev.providers]).filter(
+            (p) => !deletedIds.has(p.id) && !deletedIds.has(p.userId)
+          );
+          const fsProvById = new Map(fsProviders.map((p) => [p.id, p]));
+          const fsProvByUserId = new Map(fsProviders.map((p) => [p.userId, p]));
+          const provById = new Map(mergedProvSeed.map((p) => [p.id, p]));
+          const provByUserId = new Map(mergedProvSeed.map((p) => [p.userId, p]));
+          for (const fp of fsProviders) {
+            if (deletedIds.has(fp.id) || deletedIds.has(fp.userId)) continue;
+            if (!provById.has(fp.id)) provById.set(fp.id, fp);
+            if (fp.userId && !provByUserId.has(fp.userId)) provByUserId.set(fp.userId, fp);
+          }
+
           const rawBaseUsers = (syncRes?.users ? [...syncRes.users] : [...prev.users]).filter(
             (u) => !deletedIds.has(u.id)
           );
           const baseUsers = rawBaseUsers.map((u) => {
-            const recentCode = members.recentlyResetCodesRef.current[u.id];
-            if (recentCode) {
-              return { ...u, adminVisibleCode: recentCode };
-            }
-            if (u.adminVisibleCode && /^\d{4}$/.test(u.adminVisibleCode)) {
-              return u;
-            }
             const um = (u.matricule || '').replace(/\s+/g, '').toUpperCase();
             const ue = (u.email || '').trim().toLowerCase();
             const up = normalizeKinshasaPhone(u.phone || '');
@@ -572,8 +591,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               (um ? fsByMatricule.get(um) : undefined) ||
               (ue ? fsByEmail.get(ue) : undefined) ||
               (up.length >= 8 ? fsByPhone.get(up) : undefined);
-            const preserved = matchedFs?.adminVisibleCode || prevCodeById.get(u.id);
-            return preserved ? { ...u, adminVisibleCode: preserved } : u;
+            const prevUser = prevUserById.get(u.id);
+            const linkedProv =
+              (u.providerId ? provById.get(u.providerId) || fsProvById.get(u.providerId) : undefined) ||
+              provByUserId.get(u.id) ||
+              fsProvByUserId.get(u.id);
+
+            const mergedAvatar =
+              u.avatarDataUrl ||
+              matchedFs?.avatarDataUrl ||
+              prevUser?.avatarDataUrl ||
+              linkedProv?.avatarDataUrl ||
+              linkedProv?.photoUrl ||
+              undefined;
+            const mergedLogo =
+              u.companyLogoDataUrl ||
+              matchedFs?.companyLogoDataUrl ||
+              prevUser?.companyLogoDataUrl ||
+              linkedProv?.companyLogoDataUrl ||
+              undefined;
+
+            const recentCode = members.recentlyResetCodesRef.current[u.id];
+            const preservedCode =
+              recentCode ||
+              (u.adminVisibleCode && /^\d{4}$/.test(u.adminVisibleCode)
+                ? u.adminVisibleCode
+                : matchedFs?.adminVisibleCode || prevCodeById.get(u.id));
+
+            return {
+              ...u,
+              ...(preservedCode ? { adminVisibleCode: preservedCode } : {}),
+              ...(mergedAvatar ? { avatarDataUrl: mergedAvatar } : {}),
+              ...(mergedLogo ? { companyLogoDataUrl: mergedLogo } : {}),
+            };
           });
 
           const seenPhones = new Set(baseUsers.map((u) => normalizeKinshasaPhone(u.phone || '')).filter((p) => p.length >= 8));
@@ -593,14 +643,48 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             if (fe) seenEmails.add(fe);
           }
 
-          const baseProviders = (syncRes?.providers ? [...syncRes.providers] : [...prev.providers]).filter(
-            (p) => !deletedIds.has(p.id) && !deletedIds.has(p.userId)
-          );
+          const baseUserById = new Map(baseUsers.map((u) => [u.id, u]));
+          const prevProvById = new Map(prev.providers.map((p) => [p.id, p]));
+          const baseProviders = mergedProvSeed.map((p) => {
+            const matchedFs = fsProvById.get(p.id) || (p.userId ? fsProvByUserId.get(p.userId) : undefined);
+            const prevProv = prevProvById.get(p.id);
+            const linkedUser = p.userId ? baseUserById.get(p.userId) : undefined;
+            const avatarDataUrl =
+              p.avatarDataUrl ||
+              matchedFs?.avatarDataUrl ||
+              prevProv?.avatarDataUrl ||
+              linkedUser?.avatarDataUrl ||
+              undefined;
+            const companyLogoDataUrl =
+              p.companyLogoDataUrl ||
+              matchedFs?.companyLogoDataUrl ||
+              prevProv?.companyLogoDataUrl ||
+              linkedUser?.companyLogoDataUrl ||
+              undefined;
+            const photoUrl =
+              p.photoUrl ||
+              matchedFs?.photoUrl ||
+              prevProv?.photoUrl ||
+              avatarDataUrl ||
+              undefined;
+            return {
+              ...p,
+              ...(avatarDataUrl ? { avatarDataUrl } : {}),
+              ...(companyLogoDataUrl ? { companyLogoDataUrl } : {}),
+              ...(photoUrl ? { photoUrl } : {}),
+            };
+          });
           const seenProvIds = new Set(baseProviders.map((p) => p.id));
           for (const fp of fsProviders) {
             if (deletedIds.has(fp.id) || deletedIds.has(fp.userId)) continue;
             if (!seenProvIds.has(fp.id)) {
-              baseProviders.push(fp);
+              const linkedUser = fp.userId ? baseUserById.get(fp.userId) : undefined;
+              baseProviders.push({
+                ...fp,
+                ...(fp.avatarDataUrl || linkedUser?.avatarDataUrl ? { avatarDataUrl: fp.avatarDataUrl || linkedUser?.avatarDataUrl } : {}),
+                ...(fp.companyLogoDataUrl || linkedUser?.companyLogoDataUrl ? { companyLogoDataUrl: fp.companyLogoDataUrl || linkedUser?.companyLogoDataUrl } : {}),
+                ...(fp.photoUrl || fp.avatarDataUrl || linkedUser?.avatarDataUrl ? { photoUrl: fp.photoUrl || fp.avatarDataUrl || linkedUser?.avatarDataUrl } : {}),
+              });
               seenProvIds.add(fp.id);
             }
           }

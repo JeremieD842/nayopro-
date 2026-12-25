@@ -62,6 +62,7 @@ import {
   getMachineryExpiryAlerts,
   hashPassword,
   recordTraceability,
+  repairMemberPhotos,
   resolveBillboardAds,
   restoreDatabaseFromBackup,
   runInactivityCleanup,
@@ -1127,12 +1128,21 @@ export function registerAdminOpsRoutes(app: Express): void {
 
   app.get('/api/admin/members/:id/dossier', requireAuth, requireRole('ADMIN'), (req, res) => {
     const db = getDb();
+    const photoRep = repairMemberPhotos(db);
+    if (photoRep.repairedCount > 0) {
+      saveDatabase(db);
+    }
     const user = db.users.find((u) => u.id === req.params.id);
     if (!user) {
       res.status(404).json({ error: 'Membre introuvable.' });
       return;
     }
-    const provider = user.providerId ? db.providers.find((p) => p.id === user.providerId) || null : null;
+    const normMat = (user.matricule || '').trim().toUpperCase();
+    const provider =
+      (user.providerId ? db.providers.find((p) => p.id === user.providerId) : undefined) ||
+      db.providers.find((p) => p.userId === user.id) ||
+      (normMat ? db.providers.find((p) => p.matricule && p.matricule.trim().toUpperCase() === normMat) : undefined) ||
+      null;
     const quotes = db.quotes.filter((q) => q.clientId === user.id || (provider && q.providerId === provider.id));
     const invoices = (db.invoices || []).filter((inv) => inv.clientId === user.id || (provider && inv.providerId === provider.id));
     const conversations = db.conversations.filter((c) => c.clientUserId === user.id || c.partnerUserId === user.id);
