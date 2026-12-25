@@ -89,7 +89,7 @@ function getUsableMediaSrc(val?: string): string {
   }
   if (/^https?:\/\/[^\s<>"']+$/i.test(trimmed)) return trimmed;
   if (/^\/media\/panneau_publicitaire\/[a-zA-Z0-9._-]+$/i.test(trimmed)) return trimmed;
-  if (/^\/(icon(-[0-9]+)?\.(png|svg)|assets\/[a-zA-Z0-9._/-]+|src\/assets\/[a-zA-Z0-9._/-]+)$/i.test(trimmed)) return trimmed;
+  if (/^\/(icon(-[0-9]+)?\.(png|svg|jpe?g|webp)|assets\/[a-zA-Z0-9._/-]+|src\/assets\/[a-zA-Z0-9._/-]+)(\?.*)?$/i.test(trimmed)) return trimmed;
   if (/^data:(image|video|audio)\/[a-z0-9.+-]+;base64,/i.test(trimmed)) return trimmed;
   return '';
 }
@@ -120,7 +120,7 @@ function extractStandbyAdPhotos(ad: BillboardAd): string[] {
     }
   }
   const topUrl = getUsableMediaSrc(ad.mediaUrl) || getUsableMediaSrc(String(rawAny.media_url || ''));
-  if (topUrl && ad.mediaType !== 'VIDEO' && !/\.(mp4|webm|mov)(\?|$)/i.test(topUrl)) {
+  if (topUrl && !/\.(mp4|webm|mov|m4v)(\?|$)/i.test(topUrl)) {
     push(topUrl);
   }
   return out;

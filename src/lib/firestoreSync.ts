@@ -431,7 +431,7 @@ export function isHttpsStorageUrl(val: unknown): string {
   }
   if (/^https:\/\/[^\s<>"']+$/i.test(trimmed)) return trimmed;
   if (/^\/media\/panneau_publicitaire\/[a-zA-Z0-9._-]+$/i.test(trimmed)) return trimmed;
-  if (/^\/(icon(-[0-9]+)?\.(png|svg)|assets\/[a-zA-Z0-9._/-]+|src\/assets\/[a-zA-Z0-9._/-]+)$/i.test(trimmed)) return trimmed;
+  if (/^\/(icon(-[0-9]+)?\.(png|svg|jpe?g|webp)|assets\/[a-zA-Z0-9._/-]+|src\/assets\/[a-zA-Z0-9._/-]+)(\?.*)?$/i.test(trimmed)) return trimmed;
   if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/media\/panneau_publicitaire\/[a-zA-Z0-9._-]+$/i.test(trimmed)) {
     return trimmed;
   }
@@ -456,7 +456,7 @@ export function isUsableMediaUrl(val: unknown): string {
     resolved = trimmed;
   } else if (/^\/media\/panneau_publicitaire\/[a-zA-Z0-9._-]+$/i.test(trimmed)) {
     resolved = trimmed;
-  } else if (/^\/(icon(-[0-9]+)?\.(png|svg)|assets\/[a-zA-Z0-9._/-]+|src\/assets\/[a-zA-Z0-9._/-]+)$/i.test(trimmed)) {
+  } else if (/^\/(icon(-[0-9]+)?\.(png|svg|jpe?g|webp)|assets\/[a-zA-Z0-9._/-]+|src\/assets\/[a-zA-Z0-9._/-]+)(\?.*)?$/i.test(trimmed)) {
     resolved = trimmed;
   } else if (/^data:(image|video|audio)\/[a-z0-9.+-]+;base64,/i.test(trimmed)) {
     resolved = trimmed;
@@ -817,6 +817,43 @@ export async function publishBillboardAdOnline(
   const canUseAdminUpdate = isFirebaseAdminSignedIn();
   const hasFirebaseUser = Boolean(firebaseAuth.currentUser);
 
+  const isDefaultPlaceholderMedia = (val: unknown): boolean =>
+    typeof val === 'string' && /^\/icon(-[0-9]+)?\.(png|svg)(\?.*)?$/i.test(val.trim());
+  const isRealVideoMediaUrl = (val: unknown): boolean => {
+    const clean = isUsableMediaUrl(val);
+    if (!clean) return false;
+    return /^data:video\//i.test(clean) || /\.(mp4|webm|mov|m4v)(\?|$)/i.test(clean) || /\/video\/upload\//i.test(clean);
+  };
+
+  // Lire le document existant AVANT toute écriture pour ne JAMAIS écraser une vraie vidéo existante par /icon-512.png
+  const panneauRef = doc(firestoreDb, COLLECTIONS.panneau, safeAdId);
+  const existingSnap = await getDoc(panneauRef).catch(() => null);
+  const isNewDoc = !existingSnap || !existingSnap.exists();
+  const existingRaw = (!isNewDoc && existingSnap?.data() ? (existingSnap.data() as Record<string, unknown>) : null);
+
+  const existingVideoItems: StoredMediaItemMeta[] = [];
+  if (existingRaw && Array.isArray(existingRaw.mediaItems)) {
+    for (let i = 0; i < existingRaw.mediaItems.length; i += 1) {
+      const m = existingRaw.mediaItems[i] as Record<string, unknown> | undefined;
+      if (!m) continue;
+      const u = isUsableMediaUrl(m.mediaUrl) || isUsableMediaUrl(m.dataUrl);
+      if (u && (String(m.type || '').toUpperCase() === 'VIDEO' || isRealVideoMediaUrl(u))) {
+        existingVideoItems.push({
+          id: typeof m.id === 'string' && m.id.trim() ? m.id.trim() : `${safeAdId}_existing_v_${i}`,
+          type: 'VIDEO',
+          mediaUrl: u,
+          dataUrl: u,
+          ...(typeof m.durationSec === 'number' ? { durationSec: m.durationSec } : {}),
+        });
+      }
+    }
+  }
+  const existingRealVideoUrl =
+    (existingRaw && isRealVideoMediaUrl(existingRaw.videoUrl) ? isUsableMediaUrl(existingRaw.videoUrl) : '') ||
+    (existingRaw && isRealVideoMediaUrl(existingRaw.videoDataUrl) ? isUsableMediaUrl(existingRaw.videoDataUrl) : '') ||
+    (existingVideoItems[0]?.mediaUrl || existingVideoItems[0]?.dataUrl || '') ||
+    (existingRaw && isRealVideoMediaUrl(existingRaw.mediaUrl) ? isUsableMediaUrl(existingRaw.mediaUrl) : '');
+
   const rawItems: AdMediaItem[] =
     Array.isArray(ad.mediaItems) && ad.mediaItems.length > 0
       ? ad.mediaItems.slice(0, 10)
@@ -837,7 +874,7 @@ export async function publishBillboardAdOnline(
             ? [
                 {
                   id: `${safeAdId}_m0`,
-                  type: (ad.mediaType === 'VIDEO' ? 'VIDEO' : 'PHOTO') as 'PHOTO' | 'VIDEO',
+                  type: (ad.mediaType === 'VIDEO' || isRealVideoMediaUrl(ad.mediaUrl) ? 'VIDEO' : 'PHOTO') as 'PHOTO' | 'VIDEO',
                   dataUrl: ad.mediaUrl,
                   mediaUrl: isHttpsStorageUrl(ad.mediaUrl) || undefined,
                   durationSec: ad.videoDurationSec,
@@ -855,7 +892,7 @@ export async function publishBillboardAdOnline(
     if (remoteHttps) {
       storedMediaItems.push({
         id: safeMediaId,
-        type: item.type === 'VIDEO' ? 'VIDEO' : 'PHOTO',
+        type: item.type === 'VIDEO' || isRealVideoMediaUrl(remoteHttps) ? 'VIDEO' : 'PHOTO',
         dataUrl: remoteHttps,
         mediaUrl: remoteHttps,
         ...(typeof item.durationSec === 'number' ? { durationSec: item.durationSec } : {}),
@@ -869,7 +906,7 @@ export async function publishBillboardAdOnline(
     if (dataUrl.length <= INLINE_MEDIA_MAX_CHARS) {
       storedMediaItems.push({
         id: safeMediaId,
-        type: item.type === 'VIDEO' ? 'VIDEO' : 'PHOTO',
+        type: item.type === 'VIDEO' || isRealVideoMediaUrl(dataUrl) ? 'VIDEO' : 'PHOTO',
         dataUrl,
         ...(typeof item.durationSec === 'number' ? { durationSec: item.durationSec } : {}),
       });
@@ -887,18 +924,23 @@ export async function publishBillboardAdOnline(
 
   const fallbackDefaultMedia = DEFAULT_NAYO_AD_IMAGE;
 
-  const inlinePhoto = storedMediaItems.find((m) => m.type === 'PHOTO' && (m.mediaUrl || m.dataUrl));
-  const inlineVideo = storedMediaItems.find((m) => m.type === 'VIDEO' && (m.mediaUrl || m.dataUrl));
+  const inlinePhoto = storedMediaItems.find(
+    (m) => m.type === 'PHOTO' && (m.mediaUrl || m.dataUrl) && !isDefaultPlaceholderMedia(m.mediaUrl || m.dataUrl)
+  );
+  const inlineVideo = storedMediaItems.find(
+    (m) => (m.type === 'VIDEO' || isRealVideoMediaUrl(m.mediaUrl || m.dataUrl)) && isRealVideoMediaUrl(m.mediaUrl || m.dataUrl)
+  );
   const explicitImageUrls = Array.isArray(ad.imageUrls)
     ? ad.imageUrls.map((u) => isUsableMediaUrl(u)).filter(Boolean).slice(0, 5)
     : [];
+  const realExplicitImageUrls = explicitImageUrls.filter((u) => !isDefaultPlaceholderMedia(u));
   const itemImageUrls = storedMediaItems
     .filter((m) => m.type === 'PHOTO')
     .map((m) => isUsableMediaUrl(m.mediaUrl || m.dataUrl))
     .filter(Boolean)
     .slice(0, 5);
   const resolvedPhotoUrl =
-    explicitImageUrls[0] ||
+    realExplicitImageUrls[0] ||
     isUsableMediaUrl(ad.imageUrl || inlinePhoto?.mediaUrl || inlinePhoto?.dataUrl || ad.photoDataUrl) ||
     fallbackDefaultMedia;
   const resolvedImageUrls =
@@ -907,9 +949,32 @@ export async function publishBillboardAdOnline(
       : itemImageUrls.length > 0
         ? itemImageUrls
         : [resolvedPhotoUrl];
-  const resolvedVideoUrl =
-    isUsableMediaUrl(ad.videoUrl || inlineVideo?.mediaUrl || inlineVideo?.dataUrl || ad.videoDataUrl) ||
-    '';
+
+  let resolvedVideoUrl =
+    [ad.videoUrl, inlineVideo?.mediaUrl, inlineVideo?.dataUrl, ad.videoDataUrl, ad.mediaUrl]
+      .map((u) => (isRealVideoMediaUrl(u) ? isUsableMediaUrl(u) : ''))
+      .find(Boolean) || '';
+
+  // GARDE-FOU CRITIQUE : si Firestore contient déjà une vraie vidéo, ne JAMAIS l'écraser par le fallback PHOTO /icon-512.png
+  if (!resolvedVideoUrl && existingRealVideoUrl) {
+    resolvedVideoUrl = existingRealVideoUrl;
+    const preservedItems =
+      existingVideoItems.length > 0
+        ? existingVideoItems
+        : [
+            {
+              id: `${safeAdId}_preserved_v0`,
+              type: 'VIDEO' as const,
+              mediaUrl: existingRealVideoUrl,
+              dataUrl: existingRealVideoUrl,
+            },
+          ];
+    const nonDefaultIncoming = storedMediaItems.filter(
+      (m) => !isDefaultPlaceholderMedia(m.mediaUrl || m.dataUrl) && !m.id.endsWith('-default-m')
+    );
+    storedMediaItems.splice(0, storedMediaItems.length, ...preservedItems, ...nonDefaultIncoming);
+  }
+
   const resolvedAudioUrl = isUsableMediaUrl(ad.audioUrl) || '';
   const resolvedSonType: AdSoundType = ad.sonType || (resolvedAudioUrl ? 'musique' : 'vide');
   const resolvedLien = normalizeClientLink(ad.lien);
@@ -926,16 +991,18 @@ export async function publishBillboardAdOnline(
     });
   }
 
+  const hasRealPhoto = Boolean(inlinePhoto) || realExplicitImageUrls.length > 0;
   const resolvedPrimaryUrl =
-    (resolvedVideoUrl && !inlinePhoto && explicitImageUrls.length === 0 ? resolvedVideoUrl : '') ||
-    resolvedPhotoUrl ||
+    (resolvedVideoUrl && !hasRealPhoto ? resolvedVideoUrl : '') ||
+    (!isDefaultPlaceholderMedia(resolvedPhotoUrl) ? resolvedPhotoUrl : '') ||
+    resolvedVideoUrl ||
     isUsableMediaUrl(ad.mediaUrl) ||
     fallbackDefaultMedia;
 
   const canonicalType: 'externe' | 'compte' =
     ad.adType === 'externe' || ad.type === 'externe' ? 'externe' : 'compte';
   const canonicalTypeMedia: 'photo' | 'video' =
-    resolvedVideoUrl && !inlinePhoto && explicitImageUrls.length === 0
+    resolvedVideoUrl
       ? 'video'
       : (storedMediaItems[0]?.type || ad.mediaType) === 'VIDEO'
         ? 'video'
@@ -950,7 +1017,13 @@ export async function publishBillboardAdOnline(
   const canonicalCompanyOrAccount = (
     ad.nomSociete || ad.providerName || ad.nomCompte || 'NAYOPRO'
   ).slice(0, 160);
-  const canonicalDate = (ad.dateCreation || ad.createdAt || publishedAtIso).slice(0, 60);
+  const existingCanonicalDate =
+    existingRaw && typeof existingRaw.date_creation === 'string' && existingRaw.date_creation.trim()
+      ? existingRaw.date_creation.trim()
+      : existingRaw && typeof existingRaw.date === 'string' && existingRaw.date.trim()
+        ? existingRaw.date.trim()
+        : '';
+  const canonicalDate = (existingCanonicalDate || ad.dateCreation || ad.createdAt || publishedAtIso).slice(0, 60);
   const ownerUid = firebaseAuth.currentUser?.uid || '';
 
   const secretTargetingPayload = stripUndefined({
@@ -1024,9 +1097,6 @@ export async function publishBillboardAdOnline(
     publishedAtIso,
   };
 
-  const panneauRef = doc(firestoreDb, COLLECTIONS.panneau, safeAdId);
-  const existingSnap = await getDoc(panneauRef).catch(() => null);
-  const isNewDoc = !existingSnap || !existingSnap.exists();
   if (isNewDoc) {
     panneauPayload.vues = typeof ad.vues === 'number' ? ad.vues : (ad.vues_totales || 0);
     panneauPayload.vues_totales = typeof ad.vues_totales === 'number' ? ad.vues_totales : (ad.vues || 0);
@@ -1211,7 +1281,12 @@ export async function updateBillboardAdOnline(
     isUsableMediaUrl(raw.photoDataUrl) ||
     isUsableMediaUrl(raw.mediaUrl) ||
     DEFAULT_NAYO_AD_IMAGE;
-  const existingVideoUrl = isUsableMediaUrl(raw.videoUrl) || isUsableMediaUrl(raw.videoDataUrl) || '';
+  const existingMediaVideoUrl = Array.isArray(raw.mediaItems)
+    ? (raw.mediaItems as Array<Record<string, unknown>>)
+        .map((m) => isUsableMediaUrl(m?.mediaUrl) || isUsableMediaUrl(m?.dataUrl))
+        .find((u) => /^data:video\//i.test(u) || /\.(mp4|webm|mov|m4v)(\?|$)/i.test(u) || /\/video\/upload\//i.test(u)) || ''
+    : '';
+  const existingVideoUrl = isUsableMediaUrl(raw.videoUrl) || isUsableMediaUrl(raw.videoDataUrl) || existingMediaVideoUrl || '';
   const existingAudioUrl = isUsableMediaUrl(raw.audioUrl) || '';
 
   const finalImageUrls = Array.isArray(patch.imageUrls)
@@ -1273,10 +1348,12 @@ export async function updateBillboardAdOnline(
   const canonicalDesc = (patch.description || '').trim().slice(0, 600);
   const canonicalPrice = (patch.priceLabel || '').trim().slice(0, 100);
   const canonicalWhatsapp = (patch.whatsappLink || '').trim().slice(0, 120);
-  const finalPrimaryMedia = finalImageUrl || finalVideoUrl;
+  const hasRealPhotoUrl = resolvedImageUrlsForDoc.some((u) => !/^\/icon(-[0-9]+)?\.(png|svg)(\?.*)?$/i.test(u.trim()));
+  const finalPrimaryMedia = (finalVideoUrl && !hasRealPhotoUrl ? finalVideoUrl : '') || finalImageUrl || finalVideoUrl;
   const finalMediaType: 'PHOTO' | 'VIDEO' =
-    patch.mediaType ||
-    (finalVideoUrl && resolvedImageUrlsForDoc.length === 0 ? 'VIDEO' : 'PHOTO');
+    finalVideoUrl
+      ? 'VIDEO'
+      : patch.mediaType || 'PHOTO';
 
   const storedItems: StoredMediaItemMeta[] = [];
   if (Array.isArray(patch.mediaItems) && patch.mediaItems.length > 0) {
@@ -1864,10 +1941,8 @@ async function hydrateBillboardAdFromDoc(raw: Record<string, unknown>, id: strin
       });
     }
     if (hydratedItems.length === 0 && rawTopMediaUrl) {
-      const inferredType: 'PHOTO' | 'VIDEO' =
-        String(raw.mediaType || '').toUpperCase() === 'VIDEO' || /\.(mp4|webm|mov)(\?|$)/i.test(rawTopMediaUrl)
-          ? 'VIDEO'
-          : 'PHOTO';
+      const isRealVid = /\.(mp4|webm|mov|m4v)(\?|$)/i.test(rawTopMediaUrl) || /^data:video\//i.test(rawTopMediaUrl);
+      const inferredType: 'PHOTO' | 'VIDEO' = isRealVid ? 'VIDEO' : 'PHOTO';
       hydratedItems.push({
         id: `${id}_primary`,
         type: inferredType,
@@ -2155,6 +2230,148 @@ export async function migratePublicitesSecretFieldsToAdminOnly(): Promise<{ migr
   return { migrated };
 }
 
+const DEMO_AD_IDS_TO_PURGE = [
+  'ad-patio-restaurant',
+  'ad-1',
+  'ad-2',
+  'ad-pending-1',
+  'ad-expired-1',
+  'test-pub-proof-695231',
+] as const;
+
+const DEMO_ESPACE_POST_IDS_TO_PURGE = ['esp-post-1', 'esp-post-2', 'esp-post-3'] as const;
+
+const LOST_VIDEO_RECOVERY_IDS = ['ad-1797851446792-a0e2', 'ad-1797783879945-937d'] as const;
+
+export function isPurgedDemoAdId(id?: string): boolean {
+  if (!id) return false;
+  return (
+    (DEMO_AD_IDS_TO_PURGE as readonly string[]).includes(id) ||
+    id.startsWith('test-pub-proof')
+  );
+}
+
+let demoPurgeAndVideoRecoveryDone = false;
+
+export async function recoverLostVideosAndPurgeDemosOnline(): Promise<{
+  restoredVideos: Array<{ id: string; videoUrl: string; source: string }>;
+  deletedDemoAds: string[];
+  deletedDemoPosts: string[];
+}> {
+  const result: {
+    restoredVideos: Array<{ id: string; videoUrl: string; source: string }>;
+    deletedDemoAds: string[];
+    deletedDemoPosts: string[];
+  } = {
+    restoredVideos: [],
+    deletedDemoAds: [],
+    deletedDemoPosts: [],
+  };
+  if (demoPurgeAndVideoRecoveryDone || !isFirebaseAdminSignedIn()) {
+    return result;
+  }
+  demoPurgeAndVideoRecoveryDone = true;
+
+  const isRealVideo = (val: unknown): string => {
+    const clean = isUsableMediaUrl(val);
+    if (!clean) return '';
+    return /^data:video\//i.test(clean) || /\.(mp4|webm|mov|m4v)(\?|$)/i.test(clean) || /\/video\/upload\//i.test(clean)
+      ? clean
+      : '';
+  };
+
+  const extractVideoFromRaw = (raw: Record<string, unknown> | undefined): string => {
+    if (!raw) return '';
+    const direct =
+      isRealVideo(raw.videoUrl) ||
+      isRealVideo(raw.videoDataUrl) ||
+      isRealVideo(raw.mediaUrl) ||
+      isRealVideo(raw.media_url);
+    if (direct) return direct;
+    if (Array.isArray(raw.mediaItems)) {
+      for (const m of raw.mediaItems as Array<Record<string, unknown>>) {
+        const u = isRealVideo(m?.mediaUrl) || isRealVideo(m?.dataUrl);
+        if (u) return u;
+      }
+    }
+    return '';
+  };
+
+  // ÉTAPE 2 : Chercher les vidéos originales de LE PATIO et Eloko Print dans les collections historiques accessibles Admin
+  for (const adId of LOST_VIDEO_RECOVERY_IDS) {
+    try {
+      const pubRef = doc(firestoreDb, COLLECTIONS.publicites, adId);
+      const pubSnap = await getDoc(pubRef).catch(() => null);
+      const pubRaw = pubSnap?.exists() ? ((pubSnap.data() || {}) as Record<string, unknown>) : undefined;
+      if (extractVideoFromRaw(pubRaw)) {
+        continue; // Déjà une vraie vidéo
+      }
+      for (const srcCol of ['panneau_publicitaire', 'campagnes_publicitaires', 'nayo_tv_pubs', 'pubs'] as const) {
+        const legacySnap = await getDoc(doc(firestoreDb, srcCol, adId)).catch(() => null);
+        if (!legacySnap || !legacySnap.exists()) continue;
+        const foundVideo = extractVideoFromRaw((legacySnap.data() || {}) as Record<string, unknown>);
+        if (foundVideo) {
+          await updateDoc(pubRef, {
+            videoUrl: foundVideo,
+            videoDataUrl: foundVideo.length <= 2048 ? foundVideo : '',
+            mediaUrl: foundVideo,
+            media_url: foundVideo,
+            mediaType: 'VIDEO',
+            type_media: 'video',
+            mediaItems: [
+              {
+                id: `${adId}-video-restored`,
+                type: 'VIDEO',
+                mediaUrl: foundVideo,
+                dataUrl: foundVideo,
+              },
+            ],
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+          result.restoredVideos.push({ id: adId, videoUrl: foundVideo, source: srcCol });
+          break;
+        }
+      }
+    } catch {
+      // non-bloquant
+    }
+  }
+
+  // ÉTAPE 3 : Supprimer strictement les 6 pubs de démo et les 3 posts démo dans Firestore
+  for (const demoId of DEMO_AD_IDS_TO_PURGE) {
+    markAdIdLocallyDeleted(demoId);
+    for (const colName of [COLLECTIONS.publicites, 'panneau_publicitaire', 'campagnes_publicitaires', 'nayo_tv_pubs'] as const) {
+      try {
+        const refDoc = doc(firestoreDb, colName, demoId);
+        const snap = await getDoc(refDoc).catch(() => null);
+        if (snap && snap.exists()) {
+          await deleteDoc(refDoc);
+          result.deletedDemoAds.push(`${colName}/${demoId}`);
+        }
+      } catch {
+        // ignore absent/unpermitted
+      }
+    }
+  }
+
+  for (const postId of DEMO_ESPACE_POST_IDS_TO_PURGE) {
+    for (const colName of ['publications', 'communaute_publications'] as const) {
+      try {
+        const refDoc = doc(firestoreDb, colName, postId);
+        const snap = await getDoc(refDoc).catch(() => null);
+        if (snap && snap.exists()) {
+          await deleteDoc(refDoc);
+          result.deletedDemoPosts.push(`${colName}/${postId}`);
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  return result;
+}
+
 export async function fetchOnlineBillboardAds(adminMode = false): Promise<BillboardAd[]> {
   try {
     const canReadAll = adminMode && isFirebaseAdminSignedIn();
@@ -2176,7 +2393,9 @@ export async function fetchOnlineBillboardAds(adminMode = false): Promise<Billbo
           return hydrateBillboardAdFromDoc(merged, d.id);
         })
       );
-      return sortBillboardAdsForDisplay(adList.filter((ad) => ad && ad.id && !deletedSet.has(ad.id)));
+      return sortBillboardAdsForDisplay(
+        adList.filter((ad) => ad && ad.id && !deletedSet.has(ad.id) && !isPurgedDemoAdId(ad.id))
+      );
     }
 
     // Lecture publique sécurisée : 2 requêtes conformes à firestore.rules (status ou statut actif, zéro champ secret)
@@ -2196,7 +2415,9 @@ export async function fetchOnlineBillboardAds(adminMode = false): Promise<Billbo
     const adList = await Promise.all(
       Array.from(rawById.entries()).map(([id, raw]) => hydrateBillboardAdFromDoc(raw, id))
     );
-    return sortBillboardAdsForDisplay(adList.filter((ad) => ad && ad.id && !deletedSet.has(ad.id)));
+    return sortBillboardAdsForDisplay(
+      adList.filter((ad) => ad && ad.id && !deletedSet.has(ad.id) && !isPurgedDemoAdId(ad.id))
+    );
   } catch (err) {
     const code = (err as { code?: string })?.code || '';
     if (code === 'permission-denied' && !adminMode) {
@@ -2248,7 +2469,9 @@ export function subscribeOnlineBillboardAds(
             if (disposed || seq !== pubSeq) return;
             const deletedSet = getLocallyDeletedAdIds();
             const filtered = sortBillboardAdsForDisplay(
-              (Array.isArray(ads) ? ads : []).filter((ad) => ad && ad.id && !deletedSet.has(ad.id))
+              (Array.isArray(ads) ? ads : []).filter(
+                (ad) => ad && ad.id && !deletedSet.has(ad.id) && !isPurgedDemoAdId(ad.id)
+              )
             );
             onUpdate(filtered);
           })
@@ -2287,7 +2510,11 @@ export function subscribeOnlineBillboardAds(
       .then((ads) => {
         if (disposed || seq !== pubSeq) return;
         const deletedSet = getLocallyDeletedAdIds();
-        onUpdate(sortBillboardAdsForDisplay(ads.filter((ad) => ad && ad.id && !deletedSet.has(ad.id))));
+        onUpdate(
+          sortBillboardAdsForDisplay(
+            ads.filter((ad) => ad && ad.id && !deletedSet.has(ad.id) && !isPurgedDemoAdId(ad.id))
+          )
+        );
       })
       .catch((err) => {
         if (!disposed && onError) onError(err instanceof Error ? err : new Error(String(err)));

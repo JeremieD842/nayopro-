@@ -15,6 +15,7 @@ import {
   formatHeureCongo,
   getLocallyDeletedAdIds,
   isHttpsStorageUrl,
+  isPurgedDemoAdId,
   markAdIdLocallyDeleted,
   publishBillboardAdOnline,
   updateBillboardAdOnline,
@@ -1004,12 +1005,12 @@ export function useAdminAds(core: AdminCoreContext, nonAdminUsers: UserAccount[]
     for (const id of serverDeleted) deletedIds.add(id);
     const byId = new Map<string, BillboardAd>();
     for (const ad of (Array.isArray(data?.billboardAds) ? data.billboardAds : [])) {
-      if (ad && ad.id && !deletedIds.has(ad.id)) {
+      if (ad && ad.id && !deletedIds.has(ad.id) && !isPurgedDemoAdId(ad.id)) {
         byId.set(ad.id, ad);
       }
     }
     for (const ad of (Array.isArray(firestoreBillboardAds) ? firestoreBillboardAds : [])) {
-      if (ad && ad.id && !deletedIds.has(ad.id)) {
+      if (ad && ad.id && !deletedIds.has(ad.id) && !isPurgedDemoAdId(ad.id)) {
         byId.set(ad.id, ad);
       }
     }

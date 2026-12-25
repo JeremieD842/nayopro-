@@ -1426,22 +1426,38 @@ export function repairMemberPhotos(state: DatabaseState): { repairedCount: numbe
   return { repairedCount: repairedCodes.length, repairedCodes };
 }
 
-export function repairBillboardAds(state: DatabaseState): { restoredCount: number; totalAds: number } {
-  const existingAds = Array.isArray(state.billboardAds) ? state.billboardAds : [];
+export function repairBillboardAds(state: DatabaseState): { restoredCount: number; removedCount: number; totalAds: number } {
+  const DEMO_AD_IDS = new Set(['ad-patio-restaurant', 'ad-1', 'ad-2', 'ad-pending-1', 'ad-expired-1']);
+  const DEMO_ESPACE_POST_IDS = new Set(['esp-post-1', 'esp-post-2', 'esp-post-3']);
+  const rawAds = Array.isArray(state.billboardAds) ? state.billboardAds : [];
+  const existingAds = rawAds.filter(
+    (a) => a && a.id && !DEMO_AD_IDS.has(a.id) && !a.id.startsWith('test-pub-proof')
+  );
+  let removedCount = rawAds.length - existingAds.length;
   const existingIds = new Set(existingAds.map((a) => a.id));
   const restored: BillboardAd[] = [...existingAds];
   let restoredCount = 0;
   for (const tpl of INITIAL_BILLBOARD_ADS) {
-    if (!existingIds.has(tpl.id)) {
-      restored.push({ ...tpl, status: tpl.status || 'ACTIVE' });
+    if (!existingIds.has(tpl.id) && !DEMO_AD_IDS.has(tpl.id) && !tpl.id.startsWith('test-pub-proof')) {
+      restored.push({ ...tpl, status: tpl.status || 'ACTIVE', statut: 'actif' });
       restoredCount++;
     }
   }
   for (const ad of restored) {
     if (!ad.status) ad.status = 'ACTIVE';
+    if (!ad.statut) ad.statut = 'actif';
   }
   state.billboardAds = restored;
-  return { restoredCount, totalAds: restored.length };
+
+  if (Array.isArray(state.espacePosts)) {
+    const filteredPosts = state.espacePosts.filter((p) => p && p.id && !DEMO_ESPACE_POST_IDS.has(p.id));
+    if (filteredPosts.length !== state.espacePosts.length) {
+      removedCount += state.espacePosts.length - filteredPosts.length;
+      state.espacePosts = filteredPosts;
+    }
+  }
+
+  return { restoredCount, removedCount, totalAds: restored.length };
 }
 
 const LEGACY_DEPT_MAP: Record<string, string> = {
@@ -1484,7 +1500,7 @@ function syncMatriculesAndProvinces(state: DatabaseState, isNewStore: boolean = 
     }
   }
   const adRepair = repairBillboardAds(state);
-  if (adRepair.restoredCount > 0) {
+  if (adRepair.restoredCount > 0 || adRepair.removedCount > 0) {
     changed = true;
   }
 
@@ -3074,7 +3090,7 @@ export function resolveBillboardAds(state: DatabaseState, publicOnly: boolean): 
   const supportPhone = state.siteSettings?.supportWhatsapp || ADMIN_SUPPORT_PHONE;
   const deletedSet = new Set(Array.isArray(state.deletedBillboardAdIds) ? state.deletedBillboardAdIds : []);
   const resolved = (state.billboardAds || []).filter((ad) => ad && !deletedSet.has(ad.id)).map((ad) => {
-    const isExternal = ad.adType === 'externe' || ad.type === 'externe';
+    const isExternal = ad.adType === 'externe' || ad.type === 'externe' || ad.providerId === 'externe-direct';
     const isFounder = !isExternal && Boolean(ad.isFounderAd || ad.providerId === 'admin-founder');
     const likedBy = Array.isArray(ad.likedBy) ? ad.likedBy : [];
     const comments = Array.isArray(ad.comments) ? ad.comments : [];
@@ -3083,6 +3099,13 @@ export function resolveBillboardAds(state: DatabaseState, publicOnly: boolean): 
     const visualFallback = resolveAdVisualImage(ad);
     const primaryUrl = ad.mediaUrl || primaryMedia?.mediaUrl || primaryMedia?.dataUrl || ad.videoDataUrl || ad.photoDataUrl || visualFallback;
     const effectiveStatut: 'actif' | 'inactif' = ad.status === 'ACTIVE' ? 'actif' : 'inactif';
+    const hasRealVideo = Boolean(
+      ad.videoUrl ||
+      ad.videoDataUrl ||
+      (primaryMedia && primaryMedia.type === 'VIDEO') ||
+      (typeof primaryUrl === 'string' && /\.(mp4|webm|mov)(\?|$)/i.test(primaryUrl))
+    );
+    const effectiveMediaType: 'VIDEO' | 'PHOTO' = hasRealVideo ? 'VIDEO' : 'PHOTO';
 
     if (isExternal) {
       const contact = (ad.numeroWhatsapp || ad.whatsappLink || '').trim();
@@ -3102,7 +3125,7 @@ export function resolveBillboardAds(state: DatabaseState, publicOnly: boolean): 
         proofDataUrl: publicOnly ? undefined : ad.proofDataUrl,
         mediaItems,
         mediaUrl: primaryUrl,
-        mediaType: primaryMedia?.type || ad.mediaType || (ad.videoDataUrl ? 'VIDEO' : 'PHOTO'),
+        mediaType: effectiveMediaType,
         photoDataUrl: ad.photoDataUrl || mediaItems?.find((m) => m.type === 'PHOTO')?.mediaUrl || mediaItems?.find((m) => m.type === 'PHOTO')?.dataUrl,
         videoDataUrl: ad.videoDataUrl || mediaItems?.find((m) => m.type === 'VIDEO')?.mediaUrl || mediaItems?.find((m) => m.type === 'VIDEO')?.dataUrl,
         position: ad.position || 'HAUT',
@@ -3129,7 +3152,7 @@ export function resolveBillboardAds(state: DatabaseState, publicOnly: boolean): 
         hasContact: Boolean(founderContact),
         mediaItems,
         mediaUrl: primaryUrl,
-        mediaType: primaryMedia?.type || ad.mediaType || (ad.videoDataUrl ? 'VIDEO' : 'PHOTO'),
+        mediaType: effectiveMediaType,
         photoDataUrl: ad.photoDataUrl || mediaItems?.find((m) => m.type === 'PHOTO')?.mediaUrl || mediaItems?.find((m) => m.type === 'PHOTO')?.dataUrl,
         videoDataUrl: ad.videoDataUrl || mediaItems?.find((m) => m.type === 'VIDEO')?.mediaUrl || mediaItems?.find((m) => m.type === 'VIDEO')?.dataUrl,
         position: ad.position || 'HAUT',
@@ -3184,7 +3207,7 @@ export function resolveBillboardAds(state: DatabaseState, publicOnly: boolean): 
       proofDataUrl: publicOnly ? undefined : ad.proofDataUrl,
       mediaItems,
       mediaUrl: primaryUrl,
-      mediaType: primaryMedia?.type || ad.mediaType || (ad.videoDataUrl ? 'VIDEO' : 'PHOTO'),
+      mediaType: effectiveMediaType,
       photoDataUrl: ad.photoDataUrl || mediaItems?.find((m) => m.type === 'PHOTO')?.mediaUrl || mediaItems?.find((m) => m.type === 'PHOTO')?.dataUrl,
       videoDataUrl: ad.videoDataUrl || mediaItems?.find((m) => m.type === 'VIDEO')?.mediaUrl || mediaItems?.find((m) => m.type === 'VIDEO')?.dataUrl,
       position: ad.position || 'HAUT',

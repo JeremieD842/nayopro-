@@ -112,6 +112,14 @@ function resolveBillboardHref(ad: BillboardAd | undefined, lang: 'fr' | 'ln' | '
   )}`;
 }
 
+function isRealVideoSrc(url?: string): boolean {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (/^data:video\//i.test(trimmed)) return true;
+  return /\.(mp4|webm|mov|m4v)(\?|$)/i.test(trimmed);
+}
+
 function getUsableMediaSrc(val?: string): string {
   if (typeof val !== 'string') return '';
   const trimmed = val.trim();
@@ -126,7 +134,7 @@ function getUsableMediaSrc(val?: string): string {
   }
   if (/^https?:\/\/[^\s<>"']+$/i.test(trimmed)) return trimmed;
   if (/^\/media\/panneau_publicitaire\/[a-zA-Z0-9._-]+$/i.test(trimmed)) return trimmed;
-  if (/^\/(icon(-[0-9]+)?\.(png|svg)|assets\/[a-zA-Z0-9._/-]+|src\/assets\/[a-zA-Z0-9._/-]+)$/i.test(trimmed)) return trimmed;
+  if (/^\/(icon(-[0-9]+)?\.(png|svg|jpe?g|webp)|assets\/[a-zA-Z0-9._/-]+|src\/assets\/[a-zA-Z0-9._/-]+)(\?.*)?$/i.test(trimmed)) return trimmed;
   if (/^data:(image|video|audio)\/[a-z0-9.+-]+;base64,/i.test(trimmed)) return trimmed;
   return '';
 }
@@ -136,8 +144,10 @@ function collectRawPhotoUrls(ad: BillboardAd, brokenUrls?: Record<string, true>)
   const out: string[] = [];
   const pushSrc = (raw?: string) => {
     const src = getUsableMediaSrc(raw);
-    if (!src || brokenUrls?.[src] || seen.has(src)) return;
-    seen.add(src);
+    if (!src || isRealVideoSrc(src) || brokenUrls?.[src]) return;
+    const dedupKey = src.replace(/\?v=[^&]+$/i, '');
+    if (seen.has(dedupKey)) return;
+    seen.add(dedupKey);
     out.push(src);
   };
 
@@ -148,37 +158,34 @@ function collectRawPhotoUrls(ad: BillboardAd, brokenUrls?: Record<string, true>)
   pushSrc(ad.photoDataUrl);
   if (Array.isArray(ad.mediaItems)) {
     ad.mediaItems.forEach((m) => {
-      if (m.type === 'PHOTO') {
+      if (m.type === 'PHOTO' || !isRealVideoSrc(m.mediaUrl || m.dataUrl)) {
         pushSrc(m.mediaUrl || m.dataUrl);
       }
     });
   }
   const topSrc = getUsableMediaSrc(ad.mediaUrl);
-  if (topSrc) {
-    const isVid = ad.mediaType === 'VIDEO' || /\.(mp4|webm|mov)(\?|$)/i.test(topSrc);
-    if (!isVid) {
-      pushSrc(topSrc);
-    }
+  if (topSrc && !isRealVideoSrc(topSrc)) {
+    pushSrc(topSrc);
   }
   return out;
 }
 
 function getCampaignVideoSrc(ad: BillboardAd | undefined, brokenUrls?: Record<string, true>): string {
   if (!ad) return '';
-  const candidates = [
+  const candidates: (string | undefined)[] = [
     ad.videoUrl,
     ad.videoDataUrl,
     ...(Array.isArray(ad.mediaItems)
-      ? ad.mediaItems.filter((m) => m.type === 'VIDEO').map((m) => m.mediaUrl || m.dataUrl)
+      ? ad.mediaItems.filter((m) => m.type === 'VIDEO' || isRealVideoSrc(m.mediaUrl || m.dataUrl)).map((m) => m.mediaUrl || m.dataUrl)
       : []),
   ];
   const topSrc = getUsableMediaSrc(ad.mediaUrl);
-  if (topSrc && (ad.mediaType === 'VIDEO' || /\.(mp4|webm|mov)(\?|$)/i.test(topSrc))) {
+  if (topSrc && isRealVideoSrc(topSrc)) {
     candidates.push(topSrc);
   }
   for (const raw of candidates) {
     const src = getUsableMediaSrc(raw);
-    if (src && !brokenUrls?.[src]) {
+    if (src && isRealVideoSrc(src) && !brokenUrls?.[src]) {
       return src;
     }
   }
@@ -201,7 +208,11 @@ function getCampaignBannerMedias(ad: BillboardAd, brokenUrls?: Record<string, tr
     });
   }
 
-  realPhotos.slice(0, 10).forEach((src, idx) => {
+  const extraPhotos = videoSrc
+    ? realPhotos.filter((src) => !/^\/icon(-[0-9]+)?\.(png|svg)(\?.*)?$/i.test(src))
+    : realPhotos;
+
+  extraPhotos.slice(0, 10).forEach((src, idx) => {
     items.push({
       id: `${ad.id}-photo-${idx}`,
       type: 'PHOTO',
@@ -209,6 +220,15 @@ function getCampaignBannerMedias(ad: BillboardAd, brokenUrls?: Record<string, tr
       ...(src.startsWith('http') || src.startsWith('/media/') || src.startsWith('/icon') || src.startsWith('/assets/') ? { mediaUrl: src } : {}),
     });
   });
+
+  if (items.length === 0) {
+    items.push({
+      id: `${ad.id}-photo-fallback`,
+      type: 'PHOTO',
+      dataUrl: '/icon-512.png',
+      mediaUrl: '/icon-512.png',
+    });
+  }
 
   return items;
 }
@@ -441,7 +461,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
   // - Un seul timer actif à la fois (toujours clearTimeout avant d'en créer un nouveau)
   const currentId = current?.id || '';
   const activeMediaId = activeMedia?.id || '';
-  const activeMediaIsVideo = activeMedia?.type === 'VIDEO' || Boolean(currentVideoSrc);
+  const activeMediaIsVideo = activeMedia?.type === 'VIDEO';
   const isAudioOnlyAuto = !currentVideoSrc && Boolean(currentAudioSrc) && sonAutorise;
 
   useEffect(() => {

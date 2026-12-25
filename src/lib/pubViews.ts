@@ -59,8 +59,9 @@ export function getAdExactWhatsappClicks(ad?: Partial<BillboardAd> | null): numb
 
 export function isVideoBillboardAd(ad?: Partial<BillboardAd> | null): boolean {
   if (!ad) return false;
-  if (ad.videoUrl || ad.videoDataUrl || ad.mediaType === 'VIDEO') return true;
-  if (Array.isArray(ad.mediaItems) && ad.mediaItems.some((m) => m.type === 'VIDEO')) return true;
+  if (ad.videoUrl && !/\.(png|jpe?g|webp|svg)(\?|$)/i.test(ad.videoUrl)) return true;
+  if (ad.videoDataUrl && (ad.videoDataUrl.startsWith('data:video/') || /\.(mp4|webm|mov|m4v)(\?|$)/i.test(ad.videoDataUrl))) return true;
+  if (Array.isArray(ad.mediaItems) && ad.mediaItems.some((m) => m.type === 'VIDEO' && (!m.mediaUrl || !/\.(png|jpe?g|webp|svg)(\?|$)/i.test(m.mediaUrl)))) return true;
   const top = String(ad.mediaUrl || '').trim();
-  return /\.(mp4|webm|mov)(\?|$)/i.test(top);
+  return /\.(mp4|webm|mov|m4v)(\?|$)/i.test(top) || top.startsWith('data:video/');
 }

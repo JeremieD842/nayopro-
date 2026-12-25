@@ -903,34 +903,186 @@ export function registerPubsRoutes(app: Express): void {
   const adViewCache = new Map<string, number>();
   const adActionCache = new Map<string, number>();
 
+  const isRealVideoUrl = (val: unknown): boolean => {
+    if (typeof val !== 'string') return false;
+    const t = val.trim();
+    if (!t) return false;
+    return /^data:video\//i.test(t) || /\.(mp4|webm|mov|m4v)(\?|$)/i.test(t) || /\/video\/upload\//i.test(t);
+  };
+
   async function hydrateAdFromFirestoreIfMissing(db: ReturnType<typeof getDb>, adId: string, snap?: Record<string, unknown>): Promise<BillboardAd | null> {
+    const DEMO_AD_IDS = new Set(['ad-patio-restaurant', 'ad-1', 'ad-2', 'ad-pending-1', 'ad-expired-1', 'test-pub-proof-695231']);
+    if (!adId || DEMO_AD_IDS.has(adId) || adId.startsWith('test-pub-proof')) return null;
+    if (Array.isArray(db.deletedBillboardAdIds) && db.deletedBillboardAdIds.includes(adId)) return null;
     const existing = db.billboardAds.find((a) => a.id === adId);
     if (existing) return existing;
+
+    type FsValue = {
+      stringValue?: string;
+      integerValue?: string;
+      doubleValue?: number;
+      booleanValue?: boolean;
+      timestampValue?: string;
+      arrayValue?: { values?: FsValue[] };
+      mapValue?: { fields?: Record<string, FsValue> };
+    };
+    const fsStr = (f: Record<string, FsValue> | undefined, ...keys: string[]): string => {
+      if (!f) return '';
+      for (const k of keys) {
+        const v = f[k]?.stringValue;
+        if (typeof v === 'string' && v.trim()) return v.trim();
+      }
+      return '';
+    };
+    const fsNum = (f: Record<string, FsValue> | undefined, ...keys: string[]): number => {
+      if (!f) return 0;
+      for (const k of keys) {
+        const entry = f[k];
+        if (!entry) continue;
+        const n = Number(entry.integerValue ?? entry.doubleValue ?? NaN);
+        if (Number.isFinite(n) && n >= 0) return n;
+      }
+      return 0;
+    };
+    const fsIsoDate = (f: Record<string, FsValue> | undefined, ...keys: string[]): string => {
+      if (!f) return '';
+      for (const k of keys) {
+        const entry = f[k];
+        if (!entry) continue;
+        const raw = entry.timestampValue || entry.stringValue || '';
+        if (raw && !Number.isNaN(Date.parse(raw))) return new Date(raw).toISOString();
+      }
+      return '';
+    };
+    const fsStrArray = (f: Record<string, FsValue> | undefined, key: string): string[] => {
+      const vals = f?.[key]?.arrayValue?.values;
+      if (!Array.isArray(vals)) return [];
+      return vals.map((v) => (typeof v?.stringValue === 'string' ? v.stringValue.trim() : '')).filter(Boolean);
+    };
+    const fsMediaItems = (f: Record<string, FsValue> | undefined): NonNullable<BillboardAd['mediaItems']> => {
+      const vals = f?.mediaItems?.arrayValue?.values;
+      if (!Array.isArray(vals)) return [];
+      const out: NonNullable<BillboardAd['mediaItems']> = [];
+      for (let i = 0; i < vals.length; i += 1) {
+        const mf = vals[i]?.mapValue?.fields;
+        if (!mf) continue;
+        const mUrl = fsStr(mf, 'mediaUrl', 'dataUrl');
+        if (!mUrl) continue;
+        const rawType = fsStr(mf, 'type').toUpperCase();
+        const type: 'PHOTO' | 'VIDEO' = rawType === 'VIDEO' || isRealVideoUrl(mUrl) ? 'VIDEO' : 'PHOTO';
+        const dur = fsNum(mf, 'durationSec');
+        out.push({
+          id: fsStr(mf, 'id') || `${adId}-m-${i}`,
+          type,
+          mediaUrl: mUrl,
+          dataUrl: fsStr(mf, 'dataUrl', 'mediaUrl') || mUrl,
+          ...(dur > 0 ? { durationSec: dur } : {}),
+        });
+      }
+      return out;
+    };
 
     const fbCfg = readServerFirebaseConfig();
     let title = sanitizeText(snap?.title || snap?.titre, 160);
     let providerName = sanitizeText(snap?.providerName || snap?.nom_compte || snap?.nom_societe, 160);
+    let description = sanitizeText(snap?.description, 600);
+    let whatsappLink = sanitizeText(snap?.whatsappLink || snap?.numeroWhatsapp || snap?.numero_whatsapp, 120);
+    let imageUrl = sanitizeText(snap?.imageUrl || snap?.photoDataUrl, 2048);
+    let imageUrls: string[] = Array.isArray(snap?.imageUrls)
+      ? (snap.imageUrls as unknown[]).map((u) => sanitizeText(u, 2048)).filter(Boolean).slice(0, 5)
+      : [];
+    let videoUrl = sanitizeText(snap?.videoUrl || snap?.videoDataUrl, 2048);
+    let videoDataUrl = sanitizeText(snap?.videoDataUrl || snap?.videoUrl, 2048);
+    let mediaUrl = sanitizeText(snap?.mediaUrl || snap?.media_url, 2048);
+    let mediaTypeRaw = sanitizeText(snap?.mediaType || snap?.type_media, 20).toUpperCase();
+    let mediaItems: NonNullable<BillboardAd['mediaItems']> = Array.isArray(snap?.mediaItems)
+      ? (snap.mediaItems as Array<Record<string, unknown>>)
+          .map((m, idx) => {
+            const u = sanitizeText(m?.mediaUrl || m?.dataUrl, 2048);
+            if (!u) return null;
+            const t: 'PHOTO' | 'VIDEO' =
+              String(m?.type || '').toUpperCase() === 'VIDEO' || isRealVideoUrl(u) ? 'VIDEO' : 'PHOTO';
+            const dur = Number(m?.durationSec);
+            return {
+              id: sanitizeText(m?.id, 128) || `${adId}-snap-m-${idx}`,
+              type: t,
+              mediaUrl: u,
+              dataUrl: sanitizeText(m?.dataUrl || m?.mediaUrl, 2048) || u,
+              ...(Number.isFinite(dur) && dur > 0 ? { durationSec: dur } : {}),
+            };
+          })
+          .filter((x): x is NonNullable<typeof x> => Boolean(x))
+      : [];
+    let createdAtIso =
+      typeof snap?.createdAt === 'string' && !Number.isNaN(Date.parse(snap.createdAt))
+        ? new Date(snap.createdAt).toISOString()
+        : '';
+    let startAtIso =
+      typeof snap?.startAt === 'string' && !Number.isNaN(Date.parse(snap.startAt))
+        ? new Date(snap.startAt).toISOString()
+        : '';
+    let endAtIso =
+      typeof snap?.endAt === 'string' && !Number.isNaN(Date.parse(snap.endAt))
+        ? new Date(snap.endAt).toISOString()
+        : '';
+    let providerProvince = sanitizeText(snap?.providerProvince, 80) || 'Kinshasa';
+    let providerCommune = sanitizeText(snap?.providerCommune, 80) || 'Gombe';
     let fsViews = Number(snap?.vues_totales || snap?.vues || 0) || 0;
+    let fsClicks = Number(snap?.actions_click || snap?.clics_voir || 0) || 0;
+    let fsWhatsappClicks = Number(snap?.actions_whatsapp || snap?.clics_whatsapp || 0) || 0;
     let foundInFirestore = false;
 
     if (fbCfg && /^[a-zA-Z0-9_-]{1,128}$/.test(adId)) {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 2000);
+      const timeout = setTimeout(() => controller.abort(), 3000);
       try {
         const resFs = await fetch(
           `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbCfg.projectId)}/databases/${encodeURIComponent(fbCfg.databaseId)}/documents/publicites/${encodeURIComponent(adId)}?key=${encodeURIComponent(fbCfg.apiKey)}`,
           { signal: controller.signal }
         );
         if (resFs.ok) {
-          const docJson = (await resFs.json()) as { fields?: Record<string, { stringValue?: string; integerValue?: string; doubleValue?: number }> };
+          const docJson = (await resFs.json()) as { fields?: Record<string, FsValue>; createTime?: string };
           const f = docJson?.fields;
           if (f) {
             foundInFirestore = true;
-            title = f.title?.stringValue || f.titre?.stringValue || title || 'Publicité NAYOpro';
-            providerName = f.providerName?.stringValue || f.nom_compte?.stringValue || f.nom_societe?.stringValue || providerName || 'Partenaire NAYOpro';
-            const v1 = Number(f.vues_totales?.integerValue ?? f.vues_totales?.doubleValue ?? 0) || 0;
-            const v2 = Number(f.vues?.integerValue ?? f.vues?.doubleValue ?? 0) || 0;
-            fsViews = Math.max(fsViews, v1, v2);
+            title = fsStr(f, 'title', 'titre') || title || 'Publicité NAYOpro';
+            providerName = fsStr(f, 'providerName', 'nom_compte', 'nom_societe') || providerName || 'Partenaire NAYOpro';
+            description = fsStr(f, 'description') || description;
+            whatsappLink = fsStr(f, 'whatsappLink', 'numero_whatsapp', 'telephone') || whatsappLink;
+            providerProvince = fsStr(f, 'providerProvince') || providerProvince;
+            providerCommune = fsStr(f, 'providerCommune') || providerCommune;
+
+            const fsVideoUrl = fsStr(f, 'videoUrl', 'videoDataUrl');
+            const fsImageUrl = fsStr(f, 'imageUrl', 'photoDataUrl');
+            const fsMediaUrl = fsStr(f, 'mediaUrl', 'media_url');
+            const fsImgs = fsStrArray(f, 'imageUrls');
+            const fsItems = fsMediaItems(f);
+            const fsMediaType = fsStr(f, 'mediaType', 'type_media').toUpperCase();
+
+            if (fsItems.length > 0) mediaItems = fsItems;
+            if (fsVideoUrl) {
+              videoUrl = fsVideoUrl;
+              videoDataUrl = fsStr(f, 'videoDataUrl') || fsVideoUrl;
+            }
+            if (fsImageUrl) imageUrl = fsImageUrl;
+            if (fsImgs.length > 0) imageUrls = fsImgs;
+            if (fsMediaUrl) mediaUrl = fsMediaUrl;
+            if (fsMediaType) mediaTypeRaw = fsMediaType;
+
+            const fsCreated =
+              fsIsoDate(f, 'createdAt', 'date_creation', 'date', 'datePublication', 'startAt') ||
+              (docJson.createTime && !Number.isNaN(Date.parse(docJson.createTime))
+                ? new Date(docJson.createTime).toISOString()
+                : '');
+            if (fsCreated) createdAtIso = fsCreated;
+            const fsStart = fsIsoDate(f, 'startAt', 'datePublication', 'createdAt');
+            if (fsStart) startAtIso = fsStart;
+            const fsEnd = fsIsoDate(f, 'endAt', 'dateExpiration');
+            if (fsEnd) endAtIso = fsEnd;
+
+            fsViews = Math.max(fsViews, fsNum(f, 'vues_totales', 'vues'));
+            fsClicks = Math.max(fsClicks, fsNum(f, 'actions_click', 'clics_voir'));
+            fsWhatsappClicks = Math.max(fsWhatsappClicks, fsNum(f, 'actions_whatsapp', 'clics_whatsapp'));
           }
         }
       } catch {
@@ -944,24 +1096,58 @@ export function registerPubsRoutes(app: Express): void {
       return null;
     }
 
+    const itemVideoUrl = mediaItems.find((m) => m.type === 'VIDEO' || isRealVideoUrl(m.mediaUrl || m.dataUrl));
+    const resolvedVideoUrl =
+      (isRealVideoUrl(videoUrl) ? videoUrl : '') ||
+      (isRealVideoUrl(videoDataUrl) ? videoDataUrl : '') ||
+      (itemVideoUrl ? itemVideoUrl.mediaUrl || itemVideoUrl.dataUrl : '') ||
+      (isRealVideoUrl(mediaUrl) ? mediaUrl : '');
+    const resolvedMediaType: 'PHOTO' | 'VIDEO' =
+      resolvedVideoUrl || mediaTypeRaw === 'VIDEO' ? 'VIDEO' : 'PHOTO';
+    const resolvedImageUrl = imageUrl || imageUrls[0] || (!isRealVideoUrl(mediaUrl) ? mediaUrl : '') || '/icon-512.png';
+    const resolvedPrimaryMediaUrl = resolvedVideoUrl || mediaUrl || resolvedImageUrl;
+
+    if (resolvedVideoUrl && !mediaItems.some((m) => m.type === 'VIDEO' || isRealVideoUrl(m.mediaUrl || m.dataUrl))) {
+      mediaItems = [
+        {
+          id: `${adId}-video-0`,
+          type: 'VIDEO',
+          mediaUrl: resolvedVideoUrl,
+          dataUrl: resolvedVideoUrl,
+        },
+        ...mediaItems,
+      ];
+    }
+
     const nowIso = new Date().toISOString();
-    const endIso = new Date(Date.now() + 30 * 86400000).toISOString();
+    const finalCreatedAt = createdAtIso || startAtIso || nowIso;
+    const finalStartAt = startAtIso || finalCreatedAt;
+    const finalEndAt = endAtIso || new Date(Date.parse(finalStartAt) + 30 * 86400000).toISOString();
+
     const hydrated: BillboardAd = {
       id: adId,
       providerId: sanitizeText(snap?.providerId, 128) || 'firestore-sync',
       providerName: providerName || 'Partenaire NAYOpro',
+      nomSociete: providerName || 'Partenaire NAYOpro',
+      nomCompte: providerName || 'Partenaire NAYOpro',
       accountCategory: 'EXPERT',
-      providerProvince: sanitizeText(snap?.providerProvince, 80) || 'Kinshasa',
-      providerCommune: sanitizeText(snap?.providerCommune, 80) || 'Gombe',
+      providerProvince,
+      providerCommune,
       providerRating: Number(snap?.providerRating) || 5,
       title: title || 'Publicité NAYOpro',
-      description: sanitizeText(snap?.description, 400) || '',
-      mediaUrl: sanitizeText(snap?.mediaUrl || snap?.imageUrl, 2048) || undefined,
-      mediaType: sanitizeText(snap?.mediaType, 10) === 'VIDEO' ? 'VIDEO' : 'PHOTO',
+      description,
+      mediaUrl: resolvedPrimaryMediaUrl || undefined,
+      imageUrl: resolvedImageUrl,
+      photoDataUrl: resolvedImageUrl,
+      ...(imageUrls.length > 0 ? { imageUrls } : {}),
+      ...(resolvedVideoUrl ? { videoUrl: resolvedVideoUrl, videoDataUrl: videoDataUrl || resolvedVideoUrl } : {}),
+      ...(mediaItems.length > 0 ? { mediaItems } : {}),
+      mediaType: resolvedMediaType,
       position: 'HAUT',
       isFounderAd: Boolean(snap?.isFounderAd),
-      hasContact: true,
-      visualKey: sanitizeText(snap?.visualKey, 120) || 'heroMamaPlumber',
+      hasContact: Boolean(whatsappLink),
+      ...(whatsappLink ? { whatsappLink, numeroWhatsapp: whatsappLink } : {}),
+      visualKey: sanitizeText(snap?.visualKey, 120) || 'batiment',
       durationDays: ((): 1 | 7 | 30 => {
         const d = Number(snap?.durationDays);
         return d === 1 || d === 7 || d === 30 ? d : 30;
@@ -970,16 +1156,17 @@ export function registerPubsRoutes(app: Express): void {
       operator: 'M-Pesa',
       transactionRef: sanitizeText(snap?.transactionRef, 80) || `FS-${adId.slice(0, 12)}`,
       status: 'ACTIVE',
-      startAt: nowIso,
-      endAt: endIso,
-      startDate: nowIso.slice(0, 10),
-      endDate: endIso.slice(0, 10),
+      statut: 'actif',
+      startAt: finalStartAt,
+      endAt: finalEndAt,
+      startDate: finalStartAt.slice(0, 10),
+      endDate: finalEndAt.slice(0, 10),
       targetBlock: 'experts',
       vues: fsViews,
       vues_totales: fsViews,
-      actions_click: 0,
-      actions_whatsapp: 0,
-      createdAt: nowIso,
+      actions_click: fsClicks,
+      actions_whatsapp: fsWhatsappClicks,
+      createdAt: finalCreatedAt,
     };
     db.billboardAds.unshift(hydrated);
     return hydrated;

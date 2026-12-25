@@ -872,10 +872,20 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         syncServerDeletedAdIds(data.deletedBillboardAdIds);
       }
       const deletedAdSet = getLocallyDeletedAdIds();
-      if (online && Array.isArray(online.billboardAds)) {
+      if (online && Array.isArray(online.billboardAds) && online.billboardAds.length > 0) {
         firestoreAdsLiveRef.current = true;
         setBillboardAds(
           online.billboardAds
+            .filter((a) => a && a.id && !deletedAdSet.has(a.id))
+            .sort((a, b) => {
+              const bTime = Date.parse(b.dateCreation || b.createdAt || b.startAt || '') || 0;
+              const aTime = Date.parse(a.dateCreation || a.createdAt || a.startAt || '') || 0;
+              return bTime - aTime;
+            })
+        );
+      } else if (Array.isArray(data?.billboardAds)) {
+        setBillboardAds(
+          data.billboardAds
             .filter((a) => a && a.id && !deletedAdSet.has(a.id))
             .sort((a, b) => {
               const bTime = Date.parse(b.dateCreation || b.createdAt || b.startAt || '') || 0;

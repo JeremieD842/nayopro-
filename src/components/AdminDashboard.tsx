@@ -102,6 +102,7 @@ import {
   isBossPersonalPhone,
   markUserIdLocallyDeleted,
   migratePublicitesSecretFieldsToAdminOnly,
+  recoverLostVideosAndPurgeDemosOnline,
   saveRuntimeConfigOnline,
   repairFirestoreDuplicateMatriculesOnline,
   subscribeAbonnementsOnline,
@@ -1026,6 +1027,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setAuthCheckDone(true);
       if (isAdmin) {
         void migratePublicitesSecretFieldsToAdminOnly()
+          .then(() => recoverLostVideosAndPurgeDemosOnline())
           .then(() => fetchOnlineBillboardAds(true))
           .then((adsList) => {
             if (active && Array.isArray(adsList)) {
