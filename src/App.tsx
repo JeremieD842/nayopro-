@@ -497,14 +497,33 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
 
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => {
     if (typeof window === 'undefined') return null;
-    if (!isHiddenAdminUrl(window.location.pathname) && !isTestUploadUrl(window.location.pathname)) {
-      return null;
+    if (isHiddenAdminUrl(window.location.pathname) || isTestUploadUrl(window.location.pathname)) {
+      const restored = getSavedAdminSession();
+      if (restored) {
+        setAuthToken(restored.token);
+        return restored.user;
+      }
     }
-    const restored = getSavedAdminSession();
-    if (!restored) return null;
-    setAuthToken(restored.token);
-    return restored.user;
+    const savedUserRaw = localStorage.getItem('nayopro_current_user');
+    if (savedUserRaw) {
+      try {
+        const parsedUser = JSON.parse(savedUserRaw);
+        if (parsedUser && parsedUser.id) {
+          return parsedUser;
+        }
+      } catch {}
+    }
+    return null;
   });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (currentUser && currentUser.role !== 'ADMIN') {
+      localStorage.setItem('nayopro_current_user', JSON.stringify(currentUser));
+    } else if (!currentUser || currentUser.role === 'ADMIN') {
+      localStorage.removeItem('nayopro_current_user');
+    }
+  }, [currentUser]);
   const [employeeSession, setEmployeeSession] = useState<EmployeeSessionProfile | null>(() => {
     if (typeof window === 'undefined') return null;
     if (isHiddenAdminUrl(window.location.pathname)) return null;

@@ -1426,6 +1426,24 @@ export function repairMemberPhotos(state: DatabaseState): { repairedCount: numbe
   return { repairedCount: repairedCodes.length, repairedCodes };
 }
 
+export function repairBillboardAds(state: DatabaseState): { restoredCount: number; totalAds: number } {
+  const existingAds = Array.isArray(state.billboardAds) ? state.billboardAds : [];
+  const existingIds = new Set(existingAds.map((a) => a.id));
+  const restored: BillboardAd[] = [...existingAds];
+  let restoredCount = 0;
+  for (const tpl of INITIAL_BILLBOARD_ADS) {
+    if (!existingIds.has(tpl.id)) {
+      restored.push({ ...tpl, status: tpl.status || 'ACTIVE' });
+      restoredCount++;
+    }
+  }
+  for (const ad of restored) {
+    if (!ad.status) ad.status = 'ACTIVE';
+  }
+  state.billboardAds = restored;
+  return { restoredCount, totalAds: restored.length };
+}
+
 const LEGACY_DEPT_MAP: Record<string, string> = {
   batiment: 'dept-01',
   'location-engins': 'dept-03',
@@ -1464,6 +1482,10 @@ function syncMatriculesAndProvinces(state: DatabaseState, isNewStore: boolean = 
       counters[key] = 0;
       changed = true;
     }
+  }
+  const adRepair = repairBillboardAds(state);
+  if (adRepair.restoredCount > 0) {
+    changed = true;
   }
 
   // Migration automatique vers les 20 Départements Officiels 2026 tout en préservant les ajouts custom du Fondateur
@@ -2491,7 +2513,10 @@ function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
     adminLogs: Array.isArray(parsed.adminLogs) ? parsed.adminLogs : initial.adminLogs,
     deletedBillboardAdIds: Array.isArray(parsed.deletedBillboardAdIds) ? parsed.deletedBillboardAdIds : [],
     deletedUserIds: Array.isArray(parsed.deletedUserIds) ? parsed.deletedUserIds : [],
-    billboardAds: (Array.isArray(parsed.billboardAds) ? parsed.billboardAds : initial.billboardAds).filter(
+    billboardAds: (Array.isArray(parsed.billboardAds) && parsed.billboardAds.length > 0
+      ? parsed.billboardAds
+      : structuredClone(INITIAL_BILLBOARD_ADS)
+    ).filter(
       (ad) => !(Array.isArray(parsed.deletedBillboardAdIds) && parsed.deletedBillboardAdIds.includes(ad.id))
     ),
     partners: Array.isArray(parsed.partners) ? parsed.partners : initial.partners,
