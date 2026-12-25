@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -22,6 +22,10 @@ import {
   type BackupRestorePreview,
   type PlatformBackupRecord,
 } from '../lib/backupModel.ts';
+import {
+  ensureAdminFirebaseSession,
+  subscribeFirebaseAdminAuth,
+} from '../lib/firebase.ts';
 import {
   isCloudBackupSessionReady,
   listCloudBackupsFromFirestore,
@@ -89,11 +93,13 @@ export const AdminBackupsCenter: React.FC<AdminBackupsCenterProps> = ({
   const [cloudReadError, setCloudReadError] = useState<string | null>(null);
 
   const [loadingList, setLoadingList] = useState<boolean>(false);
+  const [connectingCloud, setConnectingCloud] = useState<boolean>(false);
   const [creatingBackup, setCreatingBackup] = useState<boolean>(false);
   const [replicatingKey, setReplicatingKey] = useState<string | null>(null);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [loadingPreviewKey, setLoadingPreviewKey] = useState<string | null>(null);
   const [showScopeDetails, setShowScopeDetails] = useState<boolean>(false);
+  const prevCloudAdminRef = useRef<boolean>(false);
 
   const [banner, setBanner] = useState<{
     kind: 'ok' | 'warn' | 'err';
@@ -116,6 +122,7 @@ export const AdminBackupsCenter: React.FC<AdminBackupsCenterProps> = ({
       setCurrentCounts(serverRes.currentCounts || null);
       setStorageWarning(serverRes.storageEphemeralWarning || '');
       setCloudSessionReady(fsReady);
+      prevCloudAdminRef.current = fsReady;
 
       const cloudRes = await listCloudBackupsFromFirestore();
       setCloudBackups(cloudRes.backups || []);
@@ -134,6 +141,52 @@ export const AdminBackupsCenter: React.FC<AdminBackupsCenterProps> = ({
   useEffect(() => {
     void loadAllBackups();
   }, [loadAllBackups]);
+
+  useEffect(() => {
+    const unsubscribe = subscribeFirebaseAdminAuth((_user, isAdmin) => {
+      setCloudSessionReady(isAdmin);
+      if (isAdmin && !prevCloudAdminRef.current) {
+        prevCloudAdminRef.current = true;
+        void loadAllBackups();
+      } else if (!isAdmin) {
+        prevCloudAdminRef.current = false;
+      }
+    });
+    return () => unsubscribe();
+  }, [loadAllBackups]);
+
+  const handleConnectCloudBoss = async () => {
+    if (connectingCloud) return;
+    setConnectingCloud(true);
+    setBanner(null);
+    try {
+      await ensureAdminFirebaseSession({
+        interactive: true,
+        preferPopupImmediately: true,
+        forceTokenRefresh: true,
+      });
+      setCloudSessionReady(true);
+      prevCloudAdminRef.current = true;
+      await loadAllBackups();
+      setBanner({
+        kind: 'ok',
+        title: 'Session Google Boss Firebase active',
+        detail:
+          'Lecture de la collection permanente Firestore sauvegardes_admin effectuée. Les sauvegardes créées ici seront désormais enregistrées et relues dans Firestore.',
+      });
+    } catch (err) {
+      setBanner({
+        kind: 'err',
+        title: 'Connexion Google Boss Firebase non effectuée',
+        detail:
+          err instanceof Error
+            ? err.message
+            : 'Impossible de connecter la session Google Boss Firebase.',
+      });
+    } finally {
+      setConnectingCloud(false);
+    }
+  };
 
   const unifiedBackups = useMemo<UnifiedBackupItem[]>(() => {
     const byKey = new Map<string, UnifiedBackupItem>();
@@ -518,6 +571,21 @@ export const AdminBackupsCenter: React.FC<AdminBackupsCenterProps> = ({
               )}
               {creatingBackup ? 'Création et relecture…' : 'Sauvegarder maintenant'}
             </button>
+            {!cloudSessionReady && (
+              <button
+                type="button"
+                onClick={() => void handleConnectCloudBoss()}
+                disabled={connectingCloud}
+                className="px-3.5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 transition cursor-pointer"
+              >
+                {connectingCloud ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Cloud className="w-3.5 h-3.5" />
+                )}
+                {connectingCloud ? 'Connexion…' : 'Connecter Google Boss (Firestore)'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void loadAllBackups()}
@@ -702,8 +770,29 @@ export const AdminBackupsCenter: React.FC<AdminBackupsCenterProps> = ({
             Lecture des sauvegardes en cours…
           </div>
         ) : unifiedBackups.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500">
-            Aucune sauvegarde enregistrée pour le moment. Cliquez sur <strong>« Sauvegarder maintenant »</strong> pour créer et vérifier votre première sauvegarde.
+          <div className="p-8 text-center text-sm text-slate-600 space-y-3">
+            {!cloudSessionReady ? (
+              <>
+                <p className="max-w-2xl mx-auto leading-relaxed">
+                  <strong>0 sauvegarde locale</strong> sur ce serveur (les sauvegardes créées sur le disque local de l’atelier ne sont pas déployées sur le serveur publié, dont le stockage temporaire repart à zéro) et la <strong>session Google Boss Firebase n’est pas encore connectée</strong> pour lire la collection permanente <span className="font-mono text-xs">sauvegardes_admin</span>.
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => void handleConnectCloudBoss()}
+                    disabled={connectingCloud}
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                  >
+                    <Cloud className="w-3.5 h-3.5" />
+                    {connectingCloud ? 'Connexion Google Boss…' : 'Connecter Google Boss (Firestore)'}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <p className="max-w-2xl mx-auto leading-relaxed">
+                <strong>0 sauvegarde locale</strong> sur ce serveur et <strong>0 sauvegarde permanente</strong> trouvée dans Firestore (<span className="font-mono text-xs">sauvegardes_admin</span>) pour le moment. Les sauvegardes antérieures réalisées uniquement sur le disque local de l’atelier n’ont pas été répliquées dans Firestore. Cliquez sur <strong>« Sauvegarder maintenant »</strong> pour créer et vérifier votre première sauvegarde permanente Firestore.
+              </p>
+            )}
           </div>
         ) : (
           <div className="divide-y divide-slate-100">

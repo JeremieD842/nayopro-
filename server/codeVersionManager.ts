@@ -1,8 +1,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { BUNDLED_CODE_VERSION_MANIFEST } from '../shared/codeVersionManifest.ts';
 
 export type CodeVersionStatus = 'stable' | 'en_test' | 'remplacee';
+export type CodeSnapshotState =
+  | 'accessible_ici'
+  | 'archive_atelier_non_accessible'
+  | 'inexistant';
 
 export interface CodeVersionEntry {
   versionId: string;
@@ -13,7 +18,10 @@ export interface CodeVersionEntry {
   rulesRange: string[];
   summary: string;
   filesAffected: string[];
+  archivedInWorkspace: boolean;
   snapshotAvailable: boolean;
+  snapshotAccessibleOnThisServer: boolean;
+  snapshotState: CodeSnapshotState;
   snapshotDir: string | null;
   fileCount: number;
   manifestSha256: string | null;
@@ -63,13 +71,22 @@ export interface CodeVersionDiffResult {
 
 export interface CodeVersioningEnvironmentInfo {
   workspaceWritable: boolean;
+  canCreateRestorePointHere: boolean;
+  cannotCreateReason: string | null;
   gitInstalled: boolean;
   gitRepoPresent: boolean;
+  gitStatus: 'absent' | 'lecture_seule_deploiement' | 'local_editable';
+  gitHeadRef: string | null;
   restorePointsDirExists: boolean;
+  archivedSnapshotsCount: number;
+  accessibleSnapshotsCount: number;
   registryFileExists: boolean;
+  registrySource: 'fichier_disque' | 'manifeste_embarque';
   mechanisms: Array<{
     name: string;
     available: boolean;
+    badgeLabel: string;
+    badgeTone: 'ok' | 'warn' | 'muted';
     scope: string;
     honestLimit: string;
   }>;
@@ -80,6 +97,8 @@ const RESTORE_POINTS_ROOT = path.join(WORKSPACE_ROOT, '.restore-points');
 const SNAPSHOTS_DIR = path.join(RESTORE_POINTS_ROOT, 'snapshots');
 const REGISTRY_JSON_PATH = path.join(WORKSPACE_ROOT, 'VERSION_REGISTRY.json');
 const REGISTRY_MD_PATH = path.join(WORKSPACE_ROOT, 'VERSIONS_CODE.md');
+const BUNDLED_MANIFEST_TS_PATH = path.join(WORKSPACE_ROOT, 'shared', 'codeVersionManifest.ts');
+const BUNDLED_MANIFEST_JSON_PATH = path.join(WORKSPACE_ROOT, 'shared', 'codeVersionManifest.json');
 
 const VERSION_ID_REGEX = /^[a-zA-Z0-9._-]{3,80}$/;
 
@@ -141,8 +160,15 @@ export function isSecretOrDataPath(relPath: string): boolean {
   if (base.endsWith('.key') || base.endsWith('.pem') || base.endsWith('.p12') || base.endsWith('.pfx')) return true;
   if (base.includes('nayopro-db') || base.includes('admin-vault') || base.includes('service-account')) return true;
   if (lower.includes('/.env') || lower.includes('secret-key') || lower.includes('private-key')) return true;
-  // Ne jamais écraser le registre lui-même lors d'un rollback de code
-  if (norm === 'VERSION_REGISTRY.json' || norm === 'VERSIONS_CODE.md') return true;
+  // Ne jamais écraser le registre / manifeste embarqué lors d'un rollback de code
+  if (
+    norm === 'VERSION_REGISTRY.json' ||
+    norm === 'VERSIONS_CODE.md' ||
+    norm === 'shared/codeVersionManifest.ts' ||
+    norm === 'shared/codeVersionManifest.json'
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -264,46 +290,137 @@ export function isWorkspaceCodeWritable(): boolean {
   }
 }
 
+function inspectGitState(workspaceWritable: boolean): {
+  gitRepoPresent: boolean;
+  gitStatus: 'absent' | 'lecture_seule_deploiement' | 'local_editable';
+  gitHeadRef: string | null;
+} {
+  const gitDir = path.join(WORKSPACE_ROOT, '.git');
+  const headPath = path.join(gitDir, 'HEAD');
+  try {
+    if (!fs.existsSync(gitDir) || !fs.existsSync(headPath)) {
+      return { gitRepoPresent: false, gitStatus: 'absent', gitHeadRef: null };
+    }
+    const rawHead = fs.readFileSync(headPath, 'utf8').trim();
+    const gitHeadRef = rawHead.startsWith('ref:')
+      ? rawHead.replace(/^ref:\s*/, '').trim()
+      : rawHead.slice(0, 12) || null;
+    if (!workspaceWritable) {
+      return {
+        gitRepoPresent: true,
+        gitStatus: 'lecture_seule_deploiement',
+        gitHeadRef,
+      };
+    }
+    return {
+      gitRepoPresent: true,
+      gitStatus: 'local_editable',
+      gitHeadRef,
+    };
+  } catch {
+    return { gitRepoPresent: false, gitStatus: 'absent', gitHeadRef: null };
+  }
+}
+
 export function getCodeVersioningEnvironment(): CodeVersioningEnvironmentInfo {
   const workspaceWritable = isWorkspaceCodeWritable();
-  const gitRepoPresent = fs.existsSync(path.join(WORKSPACE_ROOT, '.git'));
+  const gitInfo = inspectGitState(workspaceWritable);
   const restorePointsDirExists = fs.existsSync(SNAPSHOTS_DIR);
   const registryFileExists = fs.existsSync(REGISTRY_JSON_PATH);
+  const registry = readCodeVersionRegistry();
+  const archivedSnapshotsCount = registry.versions.filter((v) => v.archivedInWorkspace).length;
+  const accessibleSnapshotsCount = registry.versions.filter((v) => v.snapshotAccessibleOnThisServer).length;
+
+  const canCreateRestorePointHere = workspaceWritable;
+  const cannotCreateReason = canCreateRestorePointHere
+    ? null
+    : 'Serveur publié en lecture seule (serverless) : impossible d’écrire des fichiers source ici. Créez les points de restauration depuis l’atelier AI Studio avant publication.';
+
+  const restorePointsBadge =
+    workspaceWritable && accessibleSnapshotsCount > 0
+      ? { available: true, badgeLabel: 'Actif ici', badgeTone: 'ok' as const }
+      : archivedSnapshotsCount > 0
+        ? {
+            available: false,
+            badgeLabel: 'Archivé dans l’atelier (non accessible ici)',
+            badgeTone: 'warn' as const,
+          }
+        : { available: false, badgeLabel: 'Absent', badgeTone: 'muted' as const };
+
+  const restorePointsLimit =
+    workspaceWritable && accessibleSnapshotsCount > 0
+      ? `Snapshots présents et lisibles sur cet atelier (${accessibleSnapshotsCount} point(s) accessible(s) dans .restore-points/). Non déployés sur Vercel (.gitignore) : à compléter par GitHub ou les checkpoints AI Studio.`
+      : archivedSnapshotsCount > 0
+        ? `${archivedSnapshotsCount} snapshot(s) archivé(s) dans l’atelier AI Studio (.restore-points/), mais dossier exclu du déploiement publié (.gitignore / serverless lecture seule). La consultation du registre et des empreintes reste exacte ici ; le retour arrière s’effectue depuis l’atelier.`
+        : 'Aucun snapshot de code créé pour le moment.';
+
+  const gitBadge =
+    gitInfo.gitStatus === 'local_editable'
+      ? {
+          available: true,
+          badgeLabel: 'Actif (Git local)',
+          badgeTone: 'ok' as const,
+          limit: `Dépôt .git détecté dans ce workspace (${gitInfo.gitHeadRef || 'HEAD'}).`,
+        }
+      : gitInfo.gitStatus === 'lecture_seule_deploiement'
+        ? {
+            available: false,
+            badgeLabel: 'Déploiement GitHub (lecture seule)',
+            badgeTone: 'warn' as const,
+            limit: `Un dossier .git issu du déploiement (${gitInfo.gitHeadRef || 'HEAD'}) est présent sur ce serveur en lecture seule, mais aucun dépôt Git local modifiable n’est initialisé dans l’atelier AI Studio.`,
+          }
+        : {
+            available: false,
+            badgeLabel: 'Absent',
+            badgeTone: 'muted' as const,
+            limit: 'Aucun dépôt .git détecté dans cet espace de travail ; pas d’historique de commits Git local.',
+          };
 
   return {
     workspaceWritable,
+    canCreateRestorePointHere,
+    cannotCreateReason,
     gitInstalled: true,
-    gitRepoPresent,
+    gitRepoPresent: gitInfo.gitRepoPresent,
+    gitStatus: gitInfo.gitStatus,
+    gitHeadRef: gitInfo.gitHeadRef,
     restorePointsDirExists,
+    archivedSnapshotsCount,
+    accessibleSnapshotsCount,
     registryFileExists,
+    registrySource: registryFileExists ? 'fichier_disque' : 'manifeste_embarque',
     mechanisms: [
       {
         name: 'Points de restauration code NAYOpro (.restore-points + VERSION_REGISTRY.json)',
-        available: workspaceWritable && restorePointsDirExists,
+        available: restorePointsBadge.available,
+        badgeLabel: restorePointsBadge.badgeLabel,
+        badgeTone: restorePointsBadge.badgeTone,
         scope: 'Code applicatif uniquement (src/, server/, shared/, public/, règles Firebase, config) — exclut strictement data/, sauvegardes et secrets',
-        honestLimit: workspaceWritable
-          ? 'Stocké dans le workspace serveur (local non commité sur Git). À doubler avec les checkpoints AI Studio ou GitHub pour une copie externe.'
-          : 'Lecture seule en environnement serverless (Vercel/Lambda) : la consultation du registre fonctionne, mais la création/restauration de code nécessite l’atelier AI Studio ou le serveur éditable.',
+        honestLimit: restorePointsLimit,
       },
       {
         name: 'Checkpoints / Historique AI Studio Build',
         available: true,
+        badgeLabel: 'Disponible dans AI Studio',
+        badgeTone: 'ok',
         scope: 'Instantanés automatiques gérés par l’interface AI Studio à chaque tour de conversation',
         honestLimit: 'Restaure tout le workspace d’un bloc sans séparation code/données locales ; ne jamais restaurer un checkpoint AI Studio sans vérifier les changements récents et sans s’assurer que les données vivent dans Firestore / sauvegardes Règle 15.',
       },
       {
         name: 'Dépôt Git local (.git)',
-        available: gitRepoPresent,
+        available: gitBadge.available,
+        badgeLabel: gitBadge.badgeLabel,
+        badgeTone: gitBadge.badgeTone,
         scope: 'Branches et commits Git',
-        honestLimit: gitRepoPresent
-          ? 'Dépôt Git local présent.'
-          : 'Aucun dépôt .git initialisé dans cet espace de travail ; pas d’historique de commits Git local.',
+        honestLimit: gitBadge.limit,
       },
       {
         name: 'Sauvegardes des données (Règle 15 — nayopro-backups-vault + Firestore sauvegardes_admin)',
         available: true,
+        badgeLabel: 'Actif (Cloud Firestore permanent)',
+        badgeTone: 'ok',
         scope: 'Données persistantes (comptes, publications, paiements, devis, factures, historiques, paramètres)',
-        honestLimit: 'Couvre les données métier (pas le code source), et garantit qu’un retour arrière de code n’efface jamais les données nouvelles.',
+        honestLimit: 'Couvre les données métier (pas le code source). Sur le site publié (serverless), seul Firestore permanent (sauvegardes_admin) survit aux redémarrages : connectez la session Google Boss pour les consulter/répliquer.',
       },
     ],
   };
@@ -348,34 +465,157 @@ export function renderRegistryMarkdown(registry: CodeVersionRegistry): string {
   return lines.join('\n');
 }
 
+function hydrateVersionEntrySnapshotState(
+  raw: Partial<CodeVersionEntry> & { versionId: string }
+): CodeVersionEntry {
+  const safeId = VERSION_ID_REGEX.test(raw.versionId) ? raw.versionId : '';
+  const absSnap = safeId ? path.join(SNAPSHOTS_DIR, safeId, 'manifest.json') : '';
+  const accessibleHere = Boolean(absSnap && fs.existsSync(absSnap));
+
+  let fileCount = Number(raw.fileCount || 0);
+  let manifestSha256 = raw.manifestSha256 || null;
+
+  // Si le manifeste physique est lisible sur ce serveur, on lit le nombre réel et l'empreinte réelle directement depuis le fichier
+  if (accessibleHere) {
+    try {
+      const m = JSON.parse(fs.readFileSync(absSnap, 'utf8')) as Partial<CodeFileManifest>;
+      if (typeof m.fileCount === 'number' && m.fileCount > 0) {
+        fileCount = m.fileCount;
+      }
+      if (typeof m.manifestSha256 === 'string' && m.manifestSha256) {
+        manifestSha256 = m.manifestSha256;
+      }
+    } catch {
+      // Garde les métadonnées existantes si erreur de lecture transitoire
+    }
+  }
+
+  const archivedInWorkspace =
+    accessibleHere ||
+    Boolean(raw.archivedInWorkspace) ||
+    Boolean(raw.snapshotDir && fileCount > 0 && manifestSha256);
+
+  const snapshotState: CodeSnapshotState = accessibleHere
+    ? 'accessible_ici'
+    : archivedInWorkspace
+      ? 'archive_atelier_non_accessible'
+      : 'inexistant';
+
+  return {
+    versionId: raw.versionId,
+    label: raw.label || raw.versionId,
+    createdAt: raw.createdAt || 'inconnu',
+    status: raw.status || 'remplacee',
+    rulesIncluded: raw.rulesIncluded || 'inconnu',
+    rulesRange: Array.isArray(raw.rulesRange) ? raw.rulesRange : [],
+    summary: raw.summary || '',
+    filesAffected: Array.isArray(raw.filesAffected) ? raw.filesAffected : [],
+    archivedInWorkspace,
+    snapshotAvailable: accessibleHere,
+    snapshotAccessibleOnThisServer: accessibleHere,
+    snapshotState,
+    snapshotDir: raw.snapshotDir || (archivedInWorkspace && safeId ? `.restore-points/snapshots/${safeId}` : null),
+    fileCount,
+    manifestSha256,
+    createdBy: raw.createdBy || 'inconnu',
+    ...(raw.notes ? { notes: raw.notes } : {}),
+  };
+}
+
 export function readCodeVersionRegistry(): CodeVersionRegistry {
+  let baseRegistry: {
+    schemaVersion: number;
+    updatedAt: string;
+    currentStableVersionId: string | null;
+    latestVersionId: string | null;
+    honestHistoryNote: string;
+    versions: Array<Partial<CodeVersionEntry> & { versionId: string }>;
+  } | null = null;
+
   try {
     if (fs.existsSync(REGISTRY_JSON_PATH)) {
       const parsed = JSON.parse(fs.readFileSync(REGISTRY_JSON_PATH, 'utf8')) as CodeVersionRegistry;
-      if (parsed && Array.isArray(parsed.versions)) {
-        // Synchronise l'existence réelle des snapshots sur disque
-        for (const v of parsed.versions) {
-          if (v.snapshotDir && VERSION_ID_REGEX.test(v.versionId)) {
-            const absSnap = path.join(SNAPSHOTS_DIR, v.versionId, 'manifest.json');
-            v.snapshotAvailable = fs.existsSync(absSnap);
-          }
-        }
-        return parsed;
+      if (parsed && Array.isArray(parsed.versions) && parsed.versions.length > 0) {
+        baseRegistry = parsed;
       }
     }
   } catch (err) {
-    console.error('[RÈGLE 19] Erreur lecture VERSION_REGISTRY.json:', err);
+    console.error('[RÈGLE 19] Erreur lecture VERSION_REGISTRY.json, utilisation du manifeste embarqué:', err);
+  }
+
+  // Fallback garanti vers le manifeste embarqué dans le code déployé (Vercel / aperçu publié)
+  if (!baseRegistry) {
+    baseRegistry = structuredClone(BUNDLED_CODE_VERSION_MANIFEST);
   }
 
   return {
-    schemaVersion: 1,
-    updatedAt: new Date().toISOString(),
-    currentStableVersionId: null,
-    latestVersionId: null,
+    schemaVersion: baseRegistry.schemaVersion || 1,
+    updatedAt: baseRegistry.updatedAt || new Date().toISOString(),
+    currentStableVersionId: baseRegistry.currentStableVersionId || null,
+    latestVersionId: baseRegistry.latestVersionId || null,
     honestHistoryNote:
+      baseRegistry.honestHistoryNote ||
       'Les numéros de version et dates exactes antérieurs à la mise en place du registre (avant la règle 13) sont inconnus dans cet environnement sans dépôt Git et sont marqués « inconnu ».',
-    versions: [],
+    versions: baseRegistry.versions.map((v) => hydrateVersionEntrySnapshotState(v)),
   };
+}
+
+function renderBundledManifestTs(registry: CodeVersionRegistry): string {
+  const cleanPayload = {
+    schemaVersion: registry.schemaVersion,
+    updatedAt: registry.updatedAt,
+    currentStableVersionId: registry.currentStableVersionId,
+    latestVersionId: registry.latestVersionId,
+    honestHistoryNote: registry.honestHistoryNote,
+    versions: registry.versions.map((v) => ({
+      versionId: v.versionId,
+      label: v.label,
+      createdAt: v.createdAt,
+      status: v.status,
+      rulesIncluded: v.rulesIncluded,
+      rulesRange: v.rulesRange,
+      summary: v.summary,
+      filesAffected: v.filesAffected,
+      archivedInWorkspace: v.archivedInWorkspace,
+      snapshotDir: v.snapshotDir,
+      fileCount: v.fileCount,
+      manifestSha256: v.manifestSha256,
+      createdBy: v.createdBy,
+      ...(v.notes ? { notes: v.notes } : {}),
+    })),
+  };
+
+  return `// Manifeste embarqué généré automatiquement depuis les vrais fichiers .restore-points/snapshots/*/manifest.json
+// et VERSION_REGISTRY.json (aucune valeur devinée, aucun secret ni aucune donnée métier).
+
+export interface BundledCodeVersionEntry {
+  versionId: string;
+  label: string;
+  createdAt: string;
+  status: 'stable' | 'en_test' | 'remplacee';
+  rulesIncluded: string;
+  rulesRange: string[];
+  summary: string;
+  filesAffected: string[];
+  archivedInWorkspace: boolean;
+  snapshotDir: string | null;
+  fileCount: number;
+  manifestSha256: string | null;
+  createdBy: string;
+  notes?: string;
+}
+
+export interface BundledCodeVersionRegistry {
+  schemaVersion: number;
+  updatedAt: string;
+  currentStableVersionId: string | null;
+  latestVersionId: string | null;
+  honestHistoryNote: string;
+  versions: BundledCodeVersionEntry[];
+}
+
+export const BUNDLED_CODE_VERSION_MANIFEST: BundledCodeVersionRegistry = ${JSON.stringify(cleanPayload, null, 2)};
+`;
 }
 
 export function writeCodeVersionRegistry(registry: CodeVersionRegistry): void {
@@ -391,6 +631,19 @@ export function writeCodeVersionRegistry(registry: CodeVersionRegistry): void {
   const tmpMd = `${REGISTRY_MD_PATH}.${process.pid}.tmp`;
   fs.writeFileSync(tmpMd, md, 'utf8');
   fs.renameSync(tmpMd, REGISTRY_MD_PATH);
+
+  // Maintenir le manifeste embarqué synchronisé pour les environnements déployés (Vercel / aperçu publié)
+  try {
+    const tmpBundledTs = `${BUNDLED_MANIFEST_TS_PATH}.${process.pid}.tmp`;
+    fs.writeFileSync(tmpBundledTs, renderBundledManifestTs(registry), 'utf8');
+    fs.renameSync(tmpBundledTs, BUNDLED_MANIFEST_TS_PATH);
+
+    const tmpBundledJson = `${BUNDLED_MANIFEST_JSON_PATH}.${process.pid}.tmp`;
+    fs.writeFileSync(tmpBundledJson, JSON.stringify(registry, null, 2) + '\n', 'utf8');
+    fs.renameSync(tmpBundledJson, BUNDLED_MANIFEST_JSON_PATH);
+  } catch (err) {
+    console.warn('[RÈGLE 19] Synchronisation shared/codeVersionManifest non bloquante:', err);
+  }
 }
 
 export function createCodeRestorePoint(params: {
@@ -413,7 +666,7 @@ export function createCodeRestorePoint(params: {
   const snapDir = resolveSnapshotDir(safeId);
   const filesRoot = path.join(snapDir, 'files');
 
-  fs.mkdirSync(filesRoot, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(filesRoot, { recursive: true, mode: 0o755 });
 
   const trackedFiles = collectTrackedCodeFiles();
   const manifestFiles: Record<string, { sha256: string; sizeBytes: number }> = {};
@@ -424,7 +677,7 @@ export function createCodeRestorePoint(params: {
     if (!dstAbs.startsWith(filesRoot + path.sep)) {
       throw new Error(`Chemin snapshot invalide : ${rel}`);
     }
-    fs.mkdirSync(path.dirname(dstAbs), { recursive: true });
+    fs.mkdirSync(path.dirname(dstAbs), { recursive: true, mode: 0o755 });
     const content = fs.readFileSync(srcAbs);
     fs.writeFileSync(dstAbs, content);
     manifestFiles[rel] = {
@@ -457,7 +710,10 @@ export function createCodeRestorePoint(params: {
     filesAffected: params.filesAffected
       .map((f) => normalizeRelPath(f))
       .filter((f) => f && !isSecretOrDataPath(f)),
+    archivedInWorkspace: true,
     snapshotAvailable: true,
+    snapshotAccessibleOnThisServer: true,
+    snapshotState: 'accessible_ici',
     snapshotDir: `.restore-points/snapshots/${safeId}`,
     fileCount: trackedFiles.length,
     manifestSha256,

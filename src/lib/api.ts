@@ -3493,6 +3493,11 @@ export const api = {
     }),
 };
 
+export type CodeSnapshotStateDto =
+  | 'accessible_ici'
+  | 'archive_atelier_non_accessible'
+  | 'inexistant';
+
 export interface CodeVersionEntryDto {
   versionId: string;
   label: string;
@@ -3502,7 +3507,10 @@ export interface CodeVersionEntryDto {
   rulesRange: string[];
   summary: string;
   filesAffected: string[];
+  archivedInWorkspace: boolean;
   snapshotAvailable: boolean;
+  snapshotAccessibleOnThisServer: boolean;
+  snapshotState: CodeSnapshotStateDto;
   snapshotDir: string | null;
   fileCount: number;
   manifestSha256: string | null;
@@ -3524,13 +3532,22 @@ export interface CodeVersionsOverviewResponse {
   registry: CodeVersionRegistryDto;
   environment: {
     workspaceWritable: boolean;
+    canCreateRestorePointHere: boolean;
+    cannotCreateReason: string | null;
     gitInstalled: boolean;
     gitRepoPresent: boolean;
+    gitStatus: 'absent' | 'lecture_seule_deploiement' | 'local_editable';
+    gitHeadRef: string | null;
     restorePointsDirExists: boolean;
+    archivedSnapshotsCount: number;
+    accessibleSnapshotsCount: number;
     registryFileExists: boolean;
+    registrySource: 'fichier_disque' | 'manifeste_embarque';
     mechanisms: Array<{
       name: string;
       available: boolean;
+      badgeLabel: string;
+      badgeTone: 'ok' | 'warn' | 'muted';
       scope: string;
       honestLimit: string;
     }>;

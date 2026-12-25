@@ -244,15 +244,33 @@ export const AdminCodeVersionsPanel: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => setShowCreateForm((v) => !v)}
-              disabled={!overview?.environment.workspaceWritable}
-              className="px-3.5 py-2 rounded-xl bg-[#FFC107] hover:bg-amber-300 text-[#071A3E] text-xs font-black inline-flex items-center gap-1.5 disabled:opacity-50"
+              onClick={() => {
+                if (overview?.environment.canCreateRestorePointHere) {
+                  setShowCreateForm((v) => !v);
+                }
+              }}
+              disabled={!overview?.environment.canCreateRestorePointHere}
+              title={
+                overview?.environment.cannotCreateReason ||
+                'Créer un point de restauration versionné du code'
+              }
+              className="px-3.5 py-2 rounded-xl bg-[#FFC107] hover:bg-amber-300 text-[#071A3E] text-xs font-black inline-flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-[#FFC107]"
             >
               <Plus className="w-3.5 h-3.5" />
               Créer un point de restauration
             </button>
           </div>
         </div>
+
+        {overview && !overview.environment.canCreateRestorePointHere && overview.environment.cannotCreateReason && (
+          <div className="mt-3 rounded-xl bg-amber-400/15 border border-amber-300/35 px-3.5 py-2 text-[11px] text-amber-100 flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-[#FFC107] shrink-0 mt-0.5" />
+            <span>
+              <strong>Bouton « Créer un point de restauration » désactivé ici :</strong>{' '}
+              {overview.environment.cannotCreateReason}
+            </span>
+          </div>
+        )}
 
         {stableVersion && (
           <div className="mt-4 rounded-2xl bg-emerald-500/15 border border-emerald-300/30 p-3.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -266,12 +284,14 @@ export const AdminCodeVersionsPanel: React.FC = () => {
               </div>
               <p className="text-slate-100">
                 {stableVersion.rulesIncluded} · Date : {formatDateFR(stableVersion.createdAt)} ·{' '}
-                {stableVersion.snapshotAvailable
-                  ? `${stableVersion.fileCount} fichiers code archivés`
-                  : 'Snapshot absent'}
+                {stableVersion.snapshotState === 'accessible_ici'
+                  ? `Snapshot accessible ici : ${stableVersion.fileCount} fichiers, empreinte ${stableVersion.manifestSha256 ? `${stableVersion.manifestSha256.slice(0, 16)}…` : 'inconnue'}`
+                  : stableVersion.snapshotState === 'archive_atelier_non_accessible'
+                    ? `Snapshot archivé dans l'atelier : ${stableVersion.fileCount} fichiers, empreinte ${stableVersion.manifestSha256 ? `${stableVersion.manifestSha256.slice(0, 16)}…` : 'inconnue'}, non accessible depuis ce serveur`
+                    : 'Snapshot absent (aucun snapshot archivé)'}
               </p>
             </div>
-            {stableVersion.snapshotAvailable && (
+            {stableVersion.snapshotState === 'accessible_ici' ? (
               <button
                 type="button"
                 onClick={() => void handleInspectDiff(stableVersion.versionId)}
@@ -283,7 +303,11 @@ export const AdminCodeVersionsPanel: React.FC = () => {
                   ? 'Analyse…'
                   : 'Voir les changements depuis la stable'}
               </button>
-            )}
+            ) : stableVersion.snapshotState === 'archive_atelier_non_accessible' ? (
+              <span className="px-2.5 py-1 rounded-xl bg-amber-400/20 border border-amber-300/40 text-amber-100 text-[11px] font-extrabold shrink-0">
+                Diff / retour arrière depuis l’atelier
+              </span>
+            ) : null}
           </div>
         )}
       </div>
@@ -434,12 +458,14 @@ export const AdminCodeVersionsPanel: React.FC = () => {
                     <span className="font-extrabold text-[#071A3E]">{m.name}</span>
                     <span
                       className={`px-2 py-0.5 rounded text-[10px] font-black uppercase shrink-0 ${
-                        m.available
+                        m.badgeTone === 'ok'
                           ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-slate-200 text-slate-600'
+                          : m.badgeTone === 'warn'
+                            ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                            : 'bg-slate-200 text-slate-600'
                       }`}
                     >
-                      {m.available ? 'Actif' : 'Absent / Lecture seule'}
+                      {m.badgeLabel || (m.available ? 'Actif' : 'Absent')}
                     </span>
                   </div>
                   <p className="text-slate-600">{m.scope}</p>
@@ -503,17 +529,22 @@ export const AdminCodeVersionsPanel: React.FC = () => {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {v.status !== 'stable' && v.snapshotAvailable && (
+                    {v.status !== 'stable' && v.archivedInWorkspace && (
                       <button
                         type="button"
                         disabled={updatingStatusId === v.versionId || !overview?.environment.workspaceWritable}
                         onClick={() => void handleMarkStatus(v.versionId, 'stable')}
-                        className="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[11px] font-extrabold disabled:opacity-50"
+                        title={
+                          !overview?.environment.workspaceWritable
+                            ? 'Changement de statut disponible uniquement depuis l’atelier éditable'
+                            : 'Promouvoir cette version comme dernière version stable'
+                        }
+                        className="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[11px] font-extrabold disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         Marquer stable
                       </button>
                     )}
-                    {v.snapshotAvailable ? (
+                    {v.snapshotState === 'accessible_ici' ? (
                       <button
                         type="button"
                         disabled={loadingDiffId === v.versionId}
@@ -525,9 +556,13 @@ export const AdminCodeVersionsPanel: React.FC = () => {
                           ? 'Vérification…'
                           : 'Vérifier diff / Retour arrière'}
                       </button>
+                    ) : v.snapshotState === 'archive_atelier_non_accessible' ? (
+                      <span className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-bold">
+                        Archivé dans l’atelier (non accessible ici)
+                      </span>
                     ) : (
                       <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 text-[11px] font-semibold">
-                        Pas de snapshot antérieur
+                        Aucun snapshot créé (antérieur au registre)
                       </span>
                     )}
                   </div>
@@ -551,16 +586,27 @@ export const AdminCodeVersionsPanel: React.FC = () => {
                   )}
                 </div>
 
-                {v.snapshotAvailable && (
-                  <div className="text-[11px] text-slate-500 flex flex-wrap gap-3">
+                {v.snapshotState === 'accessible_ici' && (
+                  <div className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-1.5 flex flex-wrap gap-3">
                     <span>
-                      Snapshot : <code>{v.snapshotDir}</code> ({v.fileCount} fichiers code)
+                      <strong>Snapshot accessible ici :</strong> <code>{v.snapshotDir}</code> ({v.fileCount} fichiers)
                     </span>
                     {v.manifestSha256 && (
                       <span>
                         Empreinte : <code>{v.manifestSha256.slice(0, 16)}…</code>
                       </span>
                     )}
+                  </div>
+                )}
+                {v.snapshotState === 'archive_atelier_non_accessible' && (
+                  <div className="text-[11px] text-amber-950 bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5">
+                    <strong>
+                      Snapshot archivé dans l&apos;atelier : {v.fileCount} fichiers, empreinte{' '}
+                      <code>{v.manifestSha256 ? `${v.manifestSha256.slice(0, 16)}…` : 'inconnue'}</code>, non accessible depuis ce serveur.
+                    </strong>{' '}
+                    <span className="text-amber-900">
+                      (Dossier <code>{v.snapshotDir}</code> conservé dans l&apos;atelier AI Studio, non inclus dans le déploiement publié.)
+                    </span>
                   </div>
                 )}
               </div>

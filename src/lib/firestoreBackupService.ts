@@ -225,60 +225,71 @@ export async function listCloudBackupsFromFirestore(): Promise<{
     };
   }
   try {
-    const q = query(
-      collection(firestoreDb, CLOUD_BACKUP_COLLECTION),
-      orderBy('createdAt', 'desc'),
-      limit(30)
-    );
-    const snap = await getDocs(q);
-    const list: PlatformBackupRecord[] = snap.docs.map((d) => {
-      const data = d.data() as Record<string, unknown>;
-      const rawTrigger = String(data.trigger || 'MANUEL_ADMIN');
-      const trig = describeBackupTrigger(rawTrigger);
-      const rawCounts = (data.counts && typeof data.counts === 'object'
-        ? data.counts
-        : {}) as Partial<BackupCategoryCounts>;
-      const counts: BackupCategoryCounts = {
-        membres: Number(rawCounts.membres || 0),
-        providers: Number(rawCounts.providers || 0),
-        photosMembres: Number(rawCounts.photosMembres || 0),
-        paiements: Number(rawCounts.paiements || 0),
-        abonnementsPayments: Number(rawCounts.abonnementsPayments || 0),
-        employeePayments: Number(rawCounts.employeePayments || 0),
-        historiques: Number(rawCounts.historiques || 0),
-        adminLogs: Number(rawCounts.adminLogs || 0),
-        traceabilityJournal: Number(rawCounts.traceabilityJournal || 0),
-        conversations: Number(rawCounts.conversations || 0),
-        callLogs: Number(rawCounts.callLogs || 0),
-        reviews: Number(rawCounts.reviews || 0),
-        devis: Number(rawCounts.devis || 0),
-        factures: Number(rawCounts.factures || 0),
-        commandes: Number(rawCounts.commandes || 0),
-        publicites: Number(rawCounts.publicites || 0),
-        candidatures: Number(rawCounts.candidatures || 0),
-        demandes: Number(rawCounts.demandes || 0),
-      };
-      return {
-        id: d.id,
-        filename: String(data.filename || `${d.id}.json`),
-        createdAt: String(data.createdAt || ''),
-        type: data.type === 'automatique' ? 'automatique' : trig.type,
-        trigger: rawTrigger,
-        triggerLabel: String(data.triggerLabel || trig.label),
-        status:
-          data.status === 'echouee' || data.status === 'incomplete' ? data.status : 'reussie',
-        failureReason: typeof data.failureReason === 'string' ? data.failureReason : undefined,
-        verified: Boolean(data.verified),
-        verifiedAt: typeof data.verifiedAt === 'string' ? data.verifiedAt : undefined,
-        sizeBytes: Number(data.sizeBytes || 0),
-        sha256: String(data.sha256 || ''),
-        secretsStripped: Boolean(data.secretsStripped ?? true),
-        storageLayer: 'firestore_cloud',
-        counts,
-        cloudDocId: d.id,
-        cloudVerifiedAt: typeof data.verifiedAt === 'string' ? data.verifiedAt : undefined,
-      };
-    });
+    let snap;
+    try {
+      const orderedQuery = query(
+        collection(firestoreDb, CLOUD_BACKUP_COLLECTION),
+        orderBy('createdAt', 'desc'),
+        limit(30)
+      );
+      snap = await getDocs(orderedQuery);
+    } catch {
+      const fallbackQuery = query(
+        collection(firestoreDb, CLOUD_BACKUP_COLLECTION),
+        limit(30)
+      );
+      snap = await getDocs(fallbackQuery);
+    }
+    const list: PlatformBackupRecord[] = snap.docs
+      .map((d): PlatformBackupRecord => {
+        const data = d.data() as Record<string, unknown>;
+        const rawTrigger = String(data.trigger || 'MANUEL_ADMIN');
+        const trig = describeBackupTrigger(rawTrigger);
+        const rawCounts = (data.counts && typeof data.counts === 'object'
+          ? data.counts
+          : {}) as Partial<BackupCategoryCounts>;
+        const counts: BackupCategoryCounts = {
+          membres: Number(rawCounts.membres || 0),
+          providers: Number(rawCounts.providers || 0),
+          photosMembres: Number(rawCounts.photosMembres || 0),
+          paiements: Number(rawCounts.paiements || 0),
+          abonnementsPayments: Number(rawCounts.abonnementsPayments || 0),
+          employeePayments: Number(rawCounts.employeePayments || 0),
+          historiques: Number(rawCounts.historiques || 0),
+          adminLogs: Number(rawCounts.adminLogs || 0),
+          traceabilityJournal: Number(rawCounts.traceabilityJournal || 0),
+          conversations: Number(rawCounts.conversations || 0),
+          callLogs: Number(rawCounts.callLogs || 0),
+          reviews: Number(rawCounts.reviews || 0),
+          devis: Number(rawCounts.devis || 0),
+          factures: Number(rawCounts.factures || 0),
+          commandes: Number(rawCounts.commandes || 0),
+          publicites: Number(rawCounts.publicites || 0),
+          candidatures: Number(rawCounts.candidatures || 0),
+          demandes: Number(rawCounts.demandes || 0),
+        };
+        return {
+          id: d.id,
+          filename: String(data.filename || `${d.id}.json`),
+          createdAt: String(data.createdAt || ''),
+          type: data.type === 'automatique' ? 'automatique' : trig.type,
+          trigger: rawTrigger,
+          triggerLabel: String(data.triggerLabel || trig.label),
+          status:
+            data.status === 'echouee' || data.status === 'incomplete' ? data.status : 'reussie',
+          failureReason: typeof data.failureReason === 'string' ? data.failureReason : undefined,
+          verified: Boolean(data.verified),
+          verifiedAt: typeof data.verifiedAt === 'string' ? data.verifiedAt : undefined,
+          sizeBytes: Number(data.sizeBytes || 0),
+          sha256: String(data.sha256 || ''),
+          secretsStripped: Boolean(data.secretsStripped ?? true),
+          storageLayer: 'firestore_cloud' as const,
+          counts,
+          cloudDocId: d.id,
+          cloudVerifiedAt: typeof data.verifiedAt === 'string' ? data.verifiedAt : undefined,
+        };
+      })
+      .sort((a, b) => (Date.parse(b.createdAt || '') || 0) - (Date.parse(a.createdAt || '') || 0));
     return { available: true, backups: list };
   } catch (err) {
     return {

@@ -46,7 +46,8 @@
       "fileCount": 216,
       "manifestSha256": "8cef61b8cc8174962d0b84a71bfdea49c568bb7dc52551345f8748fa1d7b258f",
       "createdBy": "Boss Admin (mise en place Règle 19)",
-      "notes": "En attente de validation visuelle du propriétaire pour promotion vers stable."
+      "notes": "En attente de validation visuelle du propriétaire pour promotion vers stable.",
+      "archivedInWorkspace": true
     },
     {
       "versionId": "v1.18.0-stable-regle-18",
@@ -89,7 +90,8 @@
       "fileCount": 215,
       "manifestSha256": "e44de9325c9b62c3de2f73ed7dbab5fcf8b78522c32c9285b2787a6df001190f",
       "createdBy": "Boss Admin (validation Règle 18)",
-      "notes": "Point de restauration créé avant toute modification de la Règle 19. Ne contient aucune donnée ni aucun secret."
+      "notes": "Point de restauration créé avant toute modification de la Règle 19. Ne contient aucune donnée ni aucun secret.",
+      "archivedInWorkspace": true
     },
     {
       "versionId": "historique-r13-a-r17",
@@ -120,7 +122,8 @@
       "fileCount": 0,
       "manifestSha256": null,
       "createdBy": "inconnu (avant registre Règle 19)",
-      "notes": "Historique reconstitué honnêtement sans snapshot fichier dédié."
+      "notes": "Historique reconstitué honnêtement sans snapshot fichier dédié.",
+      "archivedInWorkspace": false
     },
     {
       "versionId": "historique-r1-a-r12-inconnu",
@@ -149,7 +152,8 @@
       "fileCount": 0,
       "manifestSha256": null,
       "createdBy": "inconnu",
-      "notes": "Marqué « inconnu » volontairement pour ne jamais inventer l’historique passé."
+      "notes": "Marqué « inconnu » volontairement pour ne jamais inventer l’historique passé.",
+      "archivedInWorkspace": false
     }
   ]
 }
