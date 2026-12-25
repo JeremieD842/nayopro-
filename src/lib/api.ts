@@ -33,6 +33,7 @@ import type {
   CommerceReview,
   CategoryPriceMatrix,
   ContactMessageRecord,
+  ControlCenterCheckItem,
   ConversationMessage,
   ConversationThread,
   CvActivityLog,
@@ -42,6 +43,7 @@ import type {
   EspacePostType,
   ExchangeRates,
   ExpertProfile,
+  FirebaseSyncPreview,
   FounderDurationKey,
   InvoiceRecord,
   JobApplication,
@@ -216,6 +218,13 @@ export function getAuthToken(): string | null {
     memoryAuthToken = window.localStorage.getItem('nayopro_auth_token') || null;
   }
   return memoryAuthToken;
+}
+
+export const CLIENT_PREVIEW_USER_ID_CLIENT = 'usr-client-preview-admin';
+
+export function isClientPreviewUser(user?: Pick<UserAccount, 'id' | 'matricule'> | null): boolean {
+  if (!user) return false;
+  return user.id === CLIENT_PREVIEW_USER_ID_CLIENT || user.matricule === 'TEST-CL-APERCU';
 }
 
 export function clearSavedEmployeeSession(): void {
@@ -2379,11 +2388,49 @@ export const api = {
       method: 'POST',
     }),
   adminEnterClientMode: () =>
-    request<{ ok: boolean; clientToken: string; clientUser: UserAccount; expiresInSec?: number }>(
-      '/api/admin/enter-client-mode',
-      {
-        method: 'POST',
-      }
+    request<{
+      ok: boolean;
+      isClientPreview?: boolean;
+      previewSandboxId?: string;
+      clientToken: string;
+      clientUser: UserAccount;
+      expiresInSec?: number;
+    }>('/api/admin/enter-client-mode', {
+      method: 'POST',
+    }),
+  adminExitClientMode: (tokenOverride?: string, previewSandboxId?: string) =>
+    request<{ ok: boolean; closedSandboxes: number; exitedAt: string }>('/api/admin/exit-client-mode', {
+      method: 'POST',
+      headers: tokenOverride ? { Authorization: `Bearer ${tokenOverride}` } : undefined,
+      body: JSON.stringify(previewSandboxId ? { previewSandboxId } : {}),
+    }),
+  adminVerifyFirebaseServer: () =>
+    request<{
+      ok: boolean;
+      checkedAt: string;
+      checkedAtHeure: string;
+      firebaseProjectId?: string;
+      firestoreDatabaseId?: string;
+      checks: ControlCenterCheckItem[];
+    }>('/api/admin/control-center/verify-firebase', {
+      method: 'POST',
+    }),
+  adminGetFirebaseSyncPreview: () =>
+    request<{ ok: boolean; preview: FirebaseSyncPreview }>('/api/admin/control-center/sync-preview'),
+  clientPreviewGetTestOrders: () =>
+    request<{
+      ok: boolean;
+      isClientPreview: boolean;
+      totalTestOrders: number;
+      materialOrders: MaterialOrder[];
+      quotes: QuoteRequest[];
+      commerceOrders: Array<Record<string, unknown>>;
+      cielOuvertOrders: Array<Record<string, unknown>>;
+    }>('/api/admin/client-preview/test-orders'),
+  clientPreviewDeleteTestOrders: (id?: string) =>
+    request<{ ok: boolean; removed: number; remaining: number }>(
+      id ? `/api/admin/client-preview/test-orders?id=${encodeURIComponent(id)}` : '/api/admin/client-preview/test-orders',
+      { method: 'DELETE' }
     ),
   adminUpdatePubPricing: (pricing: unknown) =>
     request<{ ok: boolean }>('/api/admin/pub-pricing', {
@@ -2453,7 +2500,7 @@ export const api = {
       };
       backups: PlatformBackupRecord[];
     }>('/api/admin/backups/list'),
-  adminCreateVaultBackup: () =>
+  adminCreateVaultBackup: (reason?: 'MANUEL_ADMIN' | 'AVANT_SYNC_FIREBASE') =>
     request<
       PlatformBackupRecord & {
         ok: boolean;
@@ -2462,6 +2509,7 @@ export const api = {
       }
     >('/api/admin/backups/create', {
       method: 'POST',
+      body: JSON.stringify(reason ? { reason } : {}),
     }),
   adminMarkBackupCloudSynced: (filename: string, cloudDocId: string, cloudVerifiedAt?: string) =>
     request<{ ok: boolean; backup: PlatformBackupRecord | null }>(
@@ -2938,8 +2986,20 @@ export const api = {
   // =========================================================================
   // CIEL OUVERT : MARCHÉ PROGRAMMABLE, 4 FORMULES, RESERVATION=VENDEUR, STOCK, CODE+FACTURE
   // =========================================================================
+  getCielOuvertAccess: () =>
+    request<{
+      closed: boolean;
+      open: boolean;
+      enabled: boolean;
+      mode: 'OUVERT' | 'PROGRAMME' | 'FERME';
+      marketWindow: CielOuvertMarketWindow;
+      usdToCdf: number;
+    }>('/api/ciel-ouvert/access'),
+
   getCielOuvertState: () =>
     request<{
+      closed?: boolean;
+      message?: string;
       schedule: CielOuvertScheduleConfig;
       marketWindow: CielOuvertMarketWindow;
       formulas: CielOuvertFormulaConfig[];
@@ -2961,14 +3021,15 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  adminToggleCielOuvert: (enabled?: boolean) =>
+  adminToggleCielOuvert: (enabled?: boolean, mode?: 'OUVERT' | 'PROGRAMME' | 'FERME') =>
     request<{
       schedule: CielOuvertScheduleConfig;
       marketWindow: CielOuvertMarketWindow;
       formulas: CielOuvertFormulaConfig[];
+      usdToCdf?: number;
     }>('/api/admin/ciel-ouvert/toggle', {
       method: 'POST',
-      body: JSON.stringify({ enabled }),
+      body: JSON.stringify(mode ? { enabled, mode } : { enabled }),
     }),
 
   adminCreateMemberFree: (payload: {

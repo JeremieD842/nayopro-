@@ -501,7 +501,7 @@ export const ADMIN_I18N: Record<
   }
 > = {
   fr: {
-    badge: 'COMPTE ADMINISTRATEUR NAYOPRO · CONTRÔLE TOTAL 100%',
+    badge: 'COMPTE ADMINISTRATEUR NAYOPRO · CENTRE DE CONTRÔLE',
     title: 'Centre de Contrôle Administrateur NAYOPRO',
     subtitle: 'Membres · Abonnements · Photo Problème · Partenaires · Pubs Multi-Média · Sécurité · Paramètres',
     refresh: 'Actualiser',
@@ -547,7 +547,7 @@ export const ADMIN_I18N: Record<
     },
   },
   ln: {
-    badge: 'COMPTE ADMINISTRATEUR NAYOPRO · BOKONZI MOBIMBA 100%',
+    badge: 'COMPTE ADMINISTRATEUR NAYOPRO · ESIKA YA BOKONZI',
     title: 'Esika ya Bokonzi ya Administrateur NAYOPRO',
     subtitle: 'Bato · Abonnements · Photo ya Problème · Baninga · Ba Pubs · Sécurité · Paramètres',
     refresh: 'Bongisa lisusu',
@@ -593,7 +593,7 @@ export const ADMIN_I18N: Record<
     },
   },
   sw: {
-    badge: 'AKAUNTI YA MSIMAMIZI NAYOPRO · UDHIBITI KAMILI 100%',
+    badge: 'AKAUNTI YA MSIMAMIZI NAYOPRO · KITUO CHA UDHIBITI',
     title: 'Kituo cha Udhibiti cha Msimamizi NAYOPRO',
     subtitle: 'Wanachama · Usajili · Picha za Matatizo · Washirika · Matangazo · Usalama · Mipangilio',
     refresh: 'Onyesha upya',
@@ -639,7 +639,7 @@ export const ADMIN_I18N: Record<
     },
   },
   en: {
-    badge: 'NAYOPRO ADMIN ACCOUNT · 100% FULL CONTROL',
+    badge: 'NAYOPRO ADMIN ACCOUNT · CONTROL CENTER',
     title: 'NAYOPRO Founder Administration Center',
     subtitle: 'Members · Subscriptions · Problem Photos · Partners · Multi-Media Ads · Security · Settings',
     refresh: 'Refresh',
@@ -685,7 +685,7 @@ export const ADMIN_I18N: Record<
     },
   },
   pt: {
-    badge: 'CONTA ADMINISTRADOR NAYOPRO · CONTROLO TOTAL 100%',
+    badge: 'CONTA ADMINISTRADOR NAYOPRO · CENTRO DE CONTROLO',
     title: 'Centro de Controlo do Administrador NAYOPRO',
     subtitle: 'Membros · Subscrições · Fotos de Problemas · Parceiros · Anúncios · Segurança · Definições',
     refresh: 'Atualizar',
@@ -731,7 +731,7 @@ export const ADMIN_I18N: Record<
     },
   },
   es: {
-    badge: 'CUENTA ADMINISTRADOR NAYOPRO · CONTROL TOTAL 100%',
+    badge: 'CUENTA ADMINISTRADOR NAYOPRO · CENTRO DE CONTROL',
     title: 'Centro de Control Administrador NAYOPRO',
     subtitle: 'Miembros · Suscripciones · Fotos de Problemas · Socios · Anuncios · Seguridad · Ajustes',
     refresh: 'Actualizar',

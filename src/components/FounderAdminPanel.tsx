@@ -1155,15 +1155,18 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
       const nextActive = targetActive !== undefined ? targetActive : !cielOuvertSchedule?.enabled;
       const res = await api.adminToggleCielOuvert(nextActive);
       setCielOuvertSchedule(res.schedule);
-      const isClientOpen = Boolean(res.schedule.enabled) && Boolean(res.marketWindow?.isOpen);
+      const isClientOpen =
+        Boolean(res.schedule.enabled) &&
+        res.schedule.mode !== 'FERME' &&
+        Boolean(res.marketWindow?.isOpen);
       localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
-      setCielOuvertSessionState({ active: res.schedule.enabled });
-      setCielOuvertState((prev) => ({ ...prev, active: res.schedule.enabled }));
+      setCielOuvertSessionState({ active: isClientOpen });
+      setCielOuvertState((prev) => ({ ...prev, active: Boolean(res.schedule.enabled) }));
       window.dispatchEvent(new Event('nayopro_ciel_ouvert_updated'));
       setFeedbackMsg({
         text: res.schedule.enabled
-          ? `BOUTON MARCHÉ CIEL OUVERT : ACTIVÉ — La programmation automatique (${res.schedule.dailyStartTime} - ${res.schedule.dailyEndTime} Kinshasa) est en vigueur.`
-          : 'BOUTON MARCHÉ CIEL OUVERT : DÉSACTIVÉ — Le marché et le bandeau sont coupés pour tous les clients.',
+          ? `BOUTON MARCHÉ CIEL OUVERT : ACTIVÉ (${res.schedule.mode} · ${res.schedule.dailyStartTime} - ${res.schedule.dailyEndTime} Kinshasa).`
+          : 'BOUTON MARCHÉ CIEL OUVERT : DÉSACTIVÉ — Le marché et le bouton d’entrée sont retirés pour le public (données conservées).',
       });
     } catch (e) {
       setFeedbackMsg({
@@ -2930,16 +2933,23 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               {(['2H', '6H', '10H', '24H'] as const).map((fid) => {
-                const defaultLims = {
+                const defaultLims: Record<'2H' | '6H' | '10H' | '24H', {
+                  maxPhotos: number;
+                  maxVideos: number;
+                  maxLiveMinutes: number;
+                  liveAllowed?: boolean;
+                  bannerIncluded?: boolean;
+                  bannerLabel?: string;
+                  commissionPercent?: number;
+                }> = {
                   '2H': { maxPhotos: 5, maxVideos: 1, maxLiveMinutes: 120 },
                   '6H': { maxPhotos: 15, maxVideos: 3, maxLiveMinutes: 360 },
                   '10H': { maxPhotos: 25, maxVideos: 6, maxLiveMinutes: 600 },
                   '24H': { maxPhotos: 40, maxVideos: 10, maxLiveMinutes: 1440 },
                 };
                 const lim = cielOuvertSchedule?.formulaLimits?.[fid] || defaultLims[fid];
-                const curCode = cielOuvertSchedule?.priceCurrency || 'USD';
-                const val =
-                  cielOuvertSchedule?.formulaPrices?.[fid] ??
+                const rateUsdToCdf = controls.tauxUSD || 2300;
+                const priceUsd =
                   cielOuvertSchedule?.formulaPricesUsd?.[fid] ??
                   (fid === '2H'
                     ? cielOuvertState.tablePrices.table2h
@@ -2948,20 +2958,34 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                       : fid === '10H'
                         ? cielOuvertState.tablePrices.table10h
                         : cielOuvertState.tablePrices.table24h);
+                const priceCdf = Math.round(Number(priceUsd) * rateUsdToCdf);
+                const liveAllowed = lim.liveAllowed !== undefined ? Boolean(lim.liveAllowed) && lim.maxLiveMinutes > 0 : lim.maxLiveMinutes > 0;
                 const hrs = Math.round((lim.maxLiveMinutes / 60) * 10) / 10;
+                const durationLabel = fid === '2H' ? '2 h' : fid === '6H' ? '6 h' : fid === '10H' ? '10 h' : '24 h';
+                const bannerIncluded = lim.bannerIncluded !== undefined ? Boolean(lim.bannerIncluded) : Boolean(cielOuvertSchedule?.bannerText);
+                const bannerLabel = bannerIncluded
+                  ? (lim.bannerLabel || cielOuvertSchedule?.bannerText || 'MARCHÉ CIEL OUVERT - EN DIRECT')
+                  : 'Non inclus';
+                const comm = lim.commissionPercent !== undefined ? lim.commissionPercent : (cielOuvertSchedule?.commissionPercent ?? 0);
                 return (
                   <div
                     key={fid}
-                    className={`p-3.5 rounded-xl border ${fid === '24H' ? 'bg-amber-50 border-amber-200' : 'bg-slate-50 border-slate-200'}`}
+                    className={`p-3.5 rounded-xl border space-y-1 ${fid === '24H' ? 'bg-amber-50 border-amber-200' : 'bg-slate-50 border-slate-200'}`}
                   >
                     <p className={`text-[11px] font-black uppercase ${fid === '24H' ? 'text-amber-900' : 'text-slate-600'}`}>
-                      Formule {fid}
+                      Formule {durationLabel}
                     </p>
-                    <p className="font-mono-num font-black text-xl text-[#071A3E]">
-                      {Number(val).toLocaleString('fr-FR')} {curCode}
+                    <p className="font-mono-num font-black text-lg text-[#071A3E]">
+                      {priceCdf.toLocaleString('fr-FR')} FC
                     </p>
-                    <p className={`text-[10px] font-semibold mt-0.5 ${fid === '24H' ? 'text-amber-800' : 'text-slate-500'}`}>
-                      {lim.maxPhotos} photos · {lim.maxVideos} vidéo{lim.maxVideos > 1 ? 's' : ''} · {fid === '24H' ? `${cielOuvertSchedule?.dailyStartTime || '08:00'}–${cielOuvertSchedule?.dailyEndTime || '22:00'}` : `${hrs}h live`}
+                    <p className="font-mono-num font-extrabold text-xs text-slate-700">
+                      {Number(priceUsd).toLocaleString('fr-FR')} $ USD (1 $ = {rateUsdToCdf.toLocaleString('fr-FR')} FC)
+                    </p>
+                    <p className={`text-[10.5px] font-semibold ${fid === '24H' ? 'text-amber-800' : 'text-slate-600'}`}>
+                      {lim.maxPhotos} photos · {lim.maxVideos} vidéo{lim.maxVideos > 1 ? 's' : ''} · {liveAllowed ? `Live ${hrs}h` : 'Live non inclus'}
+                    </p>
+                    <p className="text-[10px] font-bold text-slate-600">
+                      Bandeau : {bannerIncluded ? `Inclus (${bannerLabel})` : 'Non inclus'} · Comm. : {comm}%
                     </p>
                   </div>
                 );

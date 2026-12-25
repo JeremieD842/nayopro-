@@ -7,6 +7,7 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
+  getDocsFromServer,
   increment,
   limit,
   onSnapshot,
@@ -57,6 +58,10 @@ import type {
   IdentityVerificationRecord,
   PatronDelegatedAuth,
   PatronSecurityAlert,
+  ControlCenterCheckItem,
+  ControlCenterVerificationReport,
+  FirebaseSyncCollectionResult,
+  FirebaseSyncExecutionReport,
 } from '../types.ts';
 
 export const APP_SITE_VERSION = 'v3 - 30s veille';
@@ -6803,16 +6808,405 @@ export function subscribeReclamationsOnline(onList: (items: ReclamationRecord[])
   );
 }
 
-export async function verifyFirebaseCollectionsReadyOnline(): Promise<boolean> {
-  if (!isFirebaseAdminSignedIn()) return false;
+export async function runRealFirebaseVerificationOnline(): Promise<ControlCenterVerificationReport> {
+  const checkedAt = new Date().toISOString();
+  const checkedAtHeure = new Intl.DateTimeFormat('fr-FR', {
+    timeZone: 'Africa/Kinshasa',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(new Date());
+
+  const checks: ControlCenterCheckItem[] = [];
+  let firebaseProjectId = '';
+  let firestoreDatabaseId = '(default)';
+
+  // 1. Contrôles serveur réels (session Boss, config Firebase, firestore.rules, base serveur, stockage médias Cloudinary)
   try {
-    const testDocRef = doc(firestoreDb, COLLECTIONS.meta, 'readiness_check');
-    await setDoc(testDocRef, { checkedAt: serverTimestamp(), status: 'READY' }, { merge: true });
-    return true;
+    const serverRes = await api.adminVerifyFirebaseServer();
+    firebaseProjectId = serverRes.firebaseProjectId || '';
+    firestoreDatabaseId = serverRes.firestoreDatabaseId || '(default)';
+    if (Array.isArray(serverRes.checks)) {
+      checks.push(...serverRes.checks);
+    }
   } catch (err) {
-    console.warn('verifyFirebaseCollectionsReadyOnline notice:', err);
-    return false;
+    checks.push({
+      id: 'server_boss_session',
+      label: 'Vérification serveur & session Boss',
+      category: 'SESSION',
+      status: 'ECHEC',
+      summary: 'Échec de l’appel serveur /api/admin/control-center/verify-firebase.',
+      reason: err instanceof Error ? err.message : 'Erreur réseau ou session Boss invalide',
+      checkedAt,
+    });
   }
+
+  // 2. Session Firebase Auth côté navigateur
+  await waitForFirebaseAuthReady().catch(() => {});
+  const fbUser = firebaseAuth.currentUser;
+  const fbIsBoss = isFirebaseAdminSignedIn();
+  checks.push(
+    fbIsBoss
+      ? {
+          id: 'firebase_auth_boss',
+          label: 'Session Firebase Auth (Boss)',
+          category: 'SESSION',
+          status: 'REUSSI',
+          summary: `Connecté sur Firebase Auth (${fbUser?.email || ADMIN_FOUNDER_EMAIL})`,
+          detail: `UID : ${fbUser?.uid || ADMIN_FOUNDER_UID}`,
+          checkedAt,
+        }
+      : {
+          id: 'firebase_auth_boss',
+          label: 'Session Firebase Auth (Boss)',
+          category: 'SESSION',
+          status: 'NON_VERIFIE',
+          summary: fbUser
+            ? `Session Firebase Auth non-Boss (${fbUser.email || fbUser.uid})`
+            : 'Non connecté à Firebase Auth dans ce navigateur (session serveur Boss active).',
+          reason:
+            'Les lectures publiques Firestore fonctionnent, mais l’écriture/lecture des collections privées Boss (sauvegardes_admin, paiements) nécessite une connexion Google Firebase Boss.',
+          checkedAt,
+        }
+  );
+
+  // 3. Connexion réelle Firestore (lecture directe serveur, sans cache)
+  const connT0 = Date.now();
+  try {
+    const pingPromise = getDocFromServer(doc(firestoreDb, 'test', 'connection'));
+    const timeoutPromise = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error('Délai dépassé (8s) lors de la connexion à Firestore')), 8000)
+    );
+    const snap = await Promise.race([pingPromise, timeoutPromise]);
+    const latencyMs = Date.now() - connT0;
+    checks.push({
+      id: 'firestore_live_connection',
+      label: 'Connexion Firestore en direct',
+      category: 'CONNEXION',
+      status: 'REUSSI',
+      summary: `Connexion Firestore active (${latencyMs} ms)`,
+      detail: snap.exists()
+        ? 'Lecture directe serveur réussie sur test/connection.'
+        : 'Serveur Firestore joint en direct (test/connection vérifié sans erreur réseau).',
+      latencyMs,
+      checkedAt,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    checks.push({
+      id: 'firestore_live_connection',
+      label: 'Connexion Firestore en direct',
+      category: 'CONNEXION',
+      status: 'ECHEC',
+      summary: 'Connexion directe au serveur Firestore échouée.',
+      reason: msg,
+      latencyMs: Date.now() - connT0,
+      checkedAt,
+    });
+  }
+
+  // 4. Lecture réelle des collections critiques Firestore
+  const criticalCollections: Array<{ name: string; label: string; bossOnly: boolean }> = [
+    { name: COLLECTIONS.publicites, label: 'publicites', bossOnly: false },
+    { name: COLLECTIONS.experts, label: 'experts', bossOnly: false },
+    { name: COLLECTIONS.produits, label: 'produits_marche', bossOnly: false },
+    { name: COLLECTIONS.utilisateurs, label: 'utilisateurs', bossOnly: true },
+    { name: COLLECTIONS.paiementsRecus, label: 'paiements_recus', bossOnly: true },
+    { name: 'sauvegardes_admin', label: 'sauvegardes_admin', bossOnly: true },
+  ];
+
+  const colT0 = Date.now();
+  const okCols: string[] = [];
+  const failedCols: string[] = [];
+  const skippedBossCols: string[] = [];
+
+  for (const col of criticalCollections) {
+    try {
+      const q = query(collection(firestoreDb, col.name), limit(5));
+      const snap = await Promise.race([
+        getDocsFromServer(q),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 7000)),
+      ]);
+      okCols.push(`${col.label} (${snap.size} lu${snap.size > 1 ? 's' : ''})`);
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      if (col.bossOnly && !fbIsBoss && (code === 'permission-denied' || /permission/i.test(rawMsg))) {
+        skippedBossCols.push(`${col.label} (protégée par règles Boss — Firebase Auth Boss requis)`);
+      } else {
+        failedCols.push(`${col.label} (${code || rawMsg})`);
+      }
+    }
+  }
+
+  const colLatency = Date.now() - colT0;
+  if (failedCols.length > 0) {
+    checks.push({
+      id: 'firestore_critical_collections',
+      label: 'Lecture des collections critiques Firestore',
+      category: 'COLLECTIONS',
+      status: 'ECHEC',
+      summary: `${okCols.length}/${criticalCollections.length} lues · ${failedCols.length} en erreur`,
+      detail: okCols.length > 0 ? `Lues : ${okCols.join(', ')}` : undefined,
+      reason: failedCols.join(' · '),
+      latencyMs: colLatency,
+      checkedAt,
+    });
+  } else if (skippedBossCols.length > 0) {
+    checks.push({
+      id: 'firestore_critical_collections',
+      label: 'Lecture des collections critiques Firestore',
+      category: 'COLLECTIONS',
+      status: 'NON_VERIFIE',
+      summary: `${okCols.length}/${criticalCollections.length} collections publiques lues · ${skippedBossCols.length} collection(s) privée(s) non vérifiée(s)`,
+      detail: `Lues : ${okCols.join(', ')}`,
+      reason: skippedBossCols.join(' · '),
+      latencyMs: colLatency,
+      checkedAt,
+    });
+  } else {
+    checks.push({
+      id: 'firestore_critical_collections',
+      label: 'Lecture des collections critiques Firestore',
+      category: 'COLLECTIONS',
+      status: 'REUSSI',
+      summary: `${okCols.length}/${criticalCollections.length} collections critiques lues en direct`,
+      detail: okCols.join(' · '),
+      latencyMs: colLatency,
+      checkedAt,
+    });
+  }
+
+  const passedCount = checks.filter((c) => c.status === 'REUSSI').length;
+  const failedCount = checks.filter((c) => c.status === 'ECHEC').length;
+  const unverifiedCount = checks.filter((c) => c.status === 'NON_VERIFIE').length;
+  const totalCount = checks.length;
+  const percentVerified = totalCount > 0 ? Math.round((passedCount / totalCount) * 100) : 0;
+
+  let overallStatus: ControlCenterVerificationReport['overallStatus'] = 'NON_VERIFIE';
+  if (totalCount === 0) {
+    overallStatus = 'NON_VERIFIE';
+  } else if (failedCount > 0) {
+    overallStatus = 'ECHEC';
+  } else if (unverifiedCount > 0) {
+    overallStatus = 'PARTIEL';
+  } else if (passedCount === totalCount) {
+    overallStatus = 'VERIFIE';
+  }
+
+  return {
+    checkedAt,
+    checkedAtHeure,
+    overallStatus,
+    passedCount,
+    failedCount,
+    unverifiedCount,
+    totalCount,
+    percentVerified,
+    checks,
+    firebaseProjectId,
+    firestoreDatabaseId,
+  };
+}
+
+export async function verifyFirebaseCollectionsReadyOnline(): Promise<ControlCenterVerificationReport> {
+  return runRealFirebaseVerificationOnline();
+}
+
+export async function syncFullCatalogToFirestoreVerified(payload: {
+  billboardAds: BillboardAd[];
+  partners: PartnerItem[];
+  providers: ExpertProfile[];
+  materials: MaterialItem[];
+  users?: UserAccount[];
+  quotes?: QuoteRequest[];
+  sosAlerts?: SosAlert[];
+  preSyncBackupFilename?: string;
+  preSyncBackupVerified: boolean;
+}): Promise<FirebaseSyncExecutionReport> {
+  const executedAt = new Date().toISOString();
+  const executedAtHeure = formatHeureCongo();
+
+  await waitForFirebaseAuthReady().catch(() => {});
+  const hasFirebaseBossAuth = isFirebaseAdminSignedIn();
+  if (!hasFirebaseBossAuth) {
+    return {
+      ok: false,
+      executedAt,
+      executedAtHeure,
+      preSyncBackupFilename: payload.preSyncBackupFilename,
+      preSyncBackupVerified: payload.preSyncBackupVerified,
+      totalAttempted: 0,
+      totalWritten: 0,
+      totalFailed: 0,
+      collections: [],
+      errors: [
+        'Session Firebase Auth Boss absente dans ce navigateur. Aucune écriture effectuée vers Firebase (zéro faux succès). Connectez le compte Google Boss ou relancez après connexion Firebase.',
+      ],
+      summaryMessage:
+        'Synchronisation bloquée : aucune session Firebase Auth Boss active (0 document écrit, sauvegarde préalable conservée).',
+    };
+  }
+
+  const results: FirebaseSyncCollectionResult[] = [];
+  const globalErrors: string[] = [];
+
+  const runBatch = async <T>(
+    collectionName: string,
+    label: string,
+    items: T[],
+    writer: (item: T) => Promise<void>
+  ): Promise<void> => {
+    const colResult: FirebaseSyncCollectionResult = {
+      collection: collectionName,
+      label,
+      attempted: items.length,
+      written: 0,
+      failed: 0,
+      verifiedReadable: false,
+      errors: [],
+    };
+    for (const item of items) {
+      try {
+        await writer(item);
+        colResult.written += 1;
+      } catch (err) {
+        colResult.failed += 1;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (colResult.errors.length < 5) colResult.errors.push(msg);
+      }
+    }
+    try {
+      const verifySnap = await getDocsFromServer(query(collection(firestoreDb, collectionName), limit(1)));
+      colResult.verifiedReadable = verifySnap.size > 0 || items.length === 0;
+    } catch (err) {
+      colResult.verifiedReadable = false;
+      const msg = err instanceof Error ? err.message : String(err);
+      colResult.errors.push(`Relecture post-synchro échouée : ${msg}`);
+    }
+    if (colResult.errors.length > 0) {
+      globalErrors.push(`${label} : ${colResult.errors[0]}`);
+    }
+    results.push(colResult);
+  };
+
+  // Écriture non destructive (fusion uniquement, aucune suppression silencieuse)
+  await runBatch(COLLECTIONS.publicites, 'Publicités actives', payload.billboardAds, async (ad) => {
+    await publishBillboardAdOnline(ad, { requireGoogleAuth: false });
+  });
+
+  await runBatch(COLLECTIONS.partenaires, 'Partenaires officiels', payload.partners, async (partner) => {
+    await publishPartnerOnline(partner, { requireGoogleAuth: false });
+  });
+
+  await runBatch(COLLECTIONS.experts, 'Prestataires / Experts', payload.providers, async (prov) => {
+    await publishProviderAndSubscriberOnline(prov, { requireGoogleAuth: false });
+  });
+
+  await runBatch(COLLECTIONS.produits, 'Produits du Marché', payload.materials, async (mat) => {
+    await publishMaterialOnline(mat, { requireGoogleAuth: false });
+  });
+
+  const nonAdminUsers = (payload.users || []).filter((u) => u && u.role !== 'ADMIN');
+  await runBatch(COLLECTIONS.utilisateurs, 'Membres (sans secrets Admin)', nonAdminUsers, async (u) => {
+    const safeId = toValidId(u.id, 'usr');
+    await upsertDocWithServerTimestamps(COLLECTIONS.utilisateurs, safeId, {
+      id: safeId,
+      matricule: u.matricule ? u.matricule.slice(0, 60) : undefined,
+      name: (u.name || 'Membre').slice(0, 160),
+      phone: (u.phone || '+243000000000').slice(0, 40),
+      email: u.email ? u.email.slice(0, 160) : undefined,
+      role: u.role,
+      province: (u.province || 'Kinshasa').slice(0, 80),
+      commune: (u.commune || 'Gombe').slice(0, 80),
+      quartier: u.quartier ? u.quartier.slice(0, 100) : undefined,
+      avenue: u.avenue ? u.avenue.slice(0, 120) : undefined,
+      parcelNumber: u.parcelNumber ? u.parcelNumber.slice(0, 40) : undefined,
+      status: u.suspended ? 'BLOQUÉ' : 'ACTIF',
+    });
+  });
+
+  await runBatch(COLLECTIONS.demandes, 'Demandes & Devis', payload.quotes || [], async (q) => {
+    const safeId = toValidId(q.id, 'dem');
+    await upsertDocWithServerTimestamps(COLLECTIONS.demandes, safeId, {
+      id: safeId,
+      requestType: q.destinationText ? 'COURSE' : 'DEVIS',
+      clientName: (q.clientName || 'Client').slice(0, 140),
+      clientPhone: q.clientPhone ? q.clientPhone.slice(0, 40) : undefined,
+      providerId: q.providerId ? q.providerId.slice(0, 128) : undefined,
+      providerName: q.providerName ? q.providerName.slice(0, 160) : undefined,
+      serviceLabel: (q.service || 'Service').slice(0, 180),
+      commune: (q.commune || 'Gombe').slice(0, 80),
+      destinationText: q.destinationText ? q.destinationText.slice(0, 240) : undefined,
+      estimatedPriceCdf: q.estimatedPriceCdf,
+      etaMinutes: q.etaMinutes,
+      gpsLat: q.gpsLat,
+      gpsLng: q.gpsLng,
+      details: (q.details || '').slice(0, 1200),
+      status:
+        q.status === 'Terminée'
+          ? 'TERMINEE'
+          : q.status === 'Acceptée'
+            ? 'ACCEPTEE'
+            : q.status === 'Refusée'
+              ? 'ANNULEE'
+              : 'EN_ATTENTE',
+    });
+  });
+
+  await runBatch(COLLECTIONS.alertesSos, 'Alertes SOS', payload.sosAlerts || [], async (s) => {
+    const safeId = toValidId(s.id, 'sos');
+    await upsertDocWithServerTimestamps(COLLECTIONS.alertesSos, safeId, {
+      id: safeId,
+      reporterId: s.userId ? s.userId.slice(0, 128) : undefined,
+      reporterName: (s.userName || 'Utilisateur').slice(0, 160),
+      reporterPhone: s.userPhone ? s.userPhone.slice(0, 40) : undefined,
+      reporterMatricule: s.userMatricule ? s.userMatricule.slice(0, 60) : undefined,
+      accountType: 'CLIENT',
+      commune: (s.commune || 'Gombe').slice(0, 80),
+      quartier: s.quartier ? s.quartier.slice(0, 100) : undefined,
+      avenue: s.avenue ? s.avenue.slice(0, 140) : undefined,
+      gpsLat: typeof s.gpsLat === 'number' ? s.gpsLat : undefined,
+      gpsLng: typeof s.gpsLng === 'number' ? s.gpsLng : undefined,
+      mapsUrl: s.mapsLink ? s.mapsLink.slice(0, 300) : undefined,
+      note: (s.reason || '').slice(0, 600),
+      status: s.status === 'RÉSOLU' ? 'RÉSOLU' : s.status === 'EN COURS' ? 'PRIS EN CHARGE' : 'NOUVEAU',
+    });
+  });
+
+  await runBatch(
+    COLLECTIONS.parametres,
+    'Configuration site',
+    [{ version_site: APP_SITE_VERSION, temps_veille_secondes: DEFAULT_VEILLE_SECONDS }],
+    async (cfg) => {
+      await saveRuntimeConfigOnline(cfg, { requireGoogleAuth: false });
+    }
+  );
+
+  const totalAttempted = results.reduce((sum, r) => sum + r.attempted, 0);
+  const totalWritten = results.reduce((sum, r) => sum + r.written, 0);
+  const totalFailed = results.reduce((sum, r) => sum + r.failed, 0);
+  const ok = totalFailed === 0 && globalErrors.length === 0;
+
+  return {
+    ok,
+    executedAt,
+    executedAtHeure,
+    preSyncBackupFilename: payload.preSyncBackupFilename,
+    preSyncBackupVerified: payload.preSyncBackupVerified,
+    totalAttempted,
+    totalWritten,
+    totalFailed,
+    collections: results,
+    errors: globalErrors,
+    summaryMessage: ok
+      ? `Synchronisation Firebase réussie (${executedAtHeure}) : ${totalWritten}/${totalAttempted} document(s) écrits et relus, 0 échec.`
+      : `Synchronisation terminée avec erreurs (${executedAtHeure}) : ${totalWritten}/${totalAttempted} écrits, ${totalFailed} échec(s).`,
+  };
 }
 
 export async function saveIdentityVerificationOnline(

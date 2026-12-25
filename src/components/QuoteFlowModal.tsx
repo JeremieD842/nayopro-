@@ -19,7 +19,7 @@ import {
   KINSHASA_LOCATIONS_INDEX,
   estimateKinshasaCourse,
 } from '../data/kinshasaData.ts';
-import { api, buildWhatsAppLink } from '../lib/api.ts';
+import { api, buildWhatsAppLink, isClientPreviewUser } from '../lib/api.ts';
 import { MultiPrice } from '../lib/currency.tsx';
 import { formatHeureCongo, saveDemandeOnline } from '../lib/firestoreSync.ts';
 import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/formValidation.ts';
@@ -337,23 +337,26 @@ export const QuoteFlowModal: React.FC<QuoteFlowModalProps> = ({
         MAX_MESSAGE_LENGTH
       );
 
-      const demandeId = `dem_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      await saveDemandeOnline({
-        id: demandeId,
-        requestType: destinationText.trim() ? 'COURSE' : isSeller ? 'MATERIAUX' : 'DEVIS',
-        clientName: currentUser.name,
-        clientPhone: currentUser.phone,
-        providerId: provider.id,
-        providerName: provider.name,
-        serviceLabel: selectedChecks[0] || provider.profession,
-        commune,
-        destinationText: destinationText.trim() || undefined,
-        estimatedPriceCdf: courseEstimate.estimatedPriceCdf,
-        etaMinutes: courseEstimate.etaMinutes,
-        gpsLat: gpsLat ?? undefined,
-        gpsLng: gpsLng ?? undefined,
-        details: combinedDetails || provider.profession,
-      });
+      const isClientPreview = isClientPreviewUser(currentUser);
+      if (!isClientPreview) {
+        const demandeId = `dem_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        await saveDemandeOnline({
+          id: demandeId,
+          requestType: destinationText.trim() ? 'COURSE' : isSeller ? 'MATERIAUX' : 'DEVIS',
+          clientName: currentUser.name,
+          clientPhone: currentUser.phone,
+          providerId: provider.id,
+          providerName: provider.name,
+          serviceLabel: selectedChecks[0] || provider.profession,
+          commune,
+          destinationText: destinationText.trim() || undefined,
+          estimatedPriceCdf: courseEstimate.estimatedPriceCdf,
+          etaMinutes: courseEstimate.etaMinutes,
+          gpsLat: gpsLat ?? undefined,
+          gpsLng: gpsLng ?? undefined,
+          details: combinedDetails || provider.profession,
+        });
+      }
 
       const res = await api.createQuote({
         providerId: provider.id,
@@ -379,7 +382,9 @@ export const QuoteFlowModal: React.FC<QuoteFlowModalProps> = ({
         dispatchToTopDispo,
       });
       setFirestoreNotice(
-        `${tx(lang, 'Enregistré en ligne', 'Ekomami na internet', 'Saved online', 'Imehifadhiwa mtandaoni')} - ${formatHeureCongo()}`
+        isClientPreview
+          ? `DEVIS TEST SIMULÉ (${res.quote.quoteNumber}) — aucun devis réel ni notification envoyée.`
+          : `${tx(lang, 'Enregistré en ligne', 'Ekomami na internet', 'Saved online', 'Imehifadhiwa mtandaoni')} - ${formatHeureCongo()}`
       );
       onSubmitted(
         {

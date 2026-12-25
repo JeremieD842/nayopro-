@@ -39,7 +39,7 @@ import {
   savePubZonePricingOnline,
   saveRuntimeConfigOnline,
   saveSiteSettingsOnline,
-  syncFullCatalogToFirestore,
+  syncFullCatalogToFirestoreVerified,
   uploadBillboardMediaToStorage,
   verifyClientModeFromServer,
   type BroadcastMessageRecord,
@@ -67,6 +67,8 @@ import type {
   DepartmentItem,
   EspacePost,
   ExpertProfile,
+  FirebaseSyncExecutionReport,
+  FirebaseSyncPreview,
   FirestoreDemandeRecord,
   InvoiceRecord,
   MachineryItem,
@@ -127,6 +129,11 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
   const [cielOuvertSchedule, setCielOuvertSchedule] = useState<CielOuvertScheduleConfig | null>(null);
   const [togglingCielOuvert, setTogglingCielOuvert] = useState(false);
 
+  // RÈGLE 17 — Aperçu, confirmation et résultat réel de la synchronisation Firebase
+  const [firebaseSyncPreview, setFirebaseSyncPreview] = useState<FirebaseSyncPreview | null>(null);
+  const [loadingSyncPreview, setLoadingSyncPreview] = useState(false);
+  const [firebaseSyncReport, setFirebaseSyncReport] = useState<FirebaseSyncExecutionReport | null>(null);
+
   useEffect(() => {
     const syncSchedule = () => {
       api
@@ -149,13 +156,16 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
       const nextTarget = !cielOuvertSchedule?.enabled;
       const res = await api.adminToggleCielOuvert(nextTarget);
       setCielOuvertSchedule(res.schedule);
-      const isClientOpen = Boolean(res.schedule.enabled) && Boolean(res.marketWindow?.isOpen);
+      const isClientOpen =
+        Boolean(res.schedule.enabled) &&
+        res.schedule.mode !== 'FERME' &&
+        Boolean(res.marketWindow?.isOpen);
       localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
       window.dispatchEvent(new Event('nayopro_ciel_ouvert_updated'));
       setActionNotice(
         res.schedule.enabled
-          ? `BOUTON MARCHÉ CIEL OUVERT : ACTIVÉ — La programmation automatique (${res.schedule.dailyStartTime} - ${res.schedule.dailyEndTime} Kinshasa) est en vigueur.`
-          : 'BOUTON MARCHÉ CIEL OUVERT : DÉSACTIVÉ — Le marché est immédiatement coupé pour tous les clients.'
+          ? `BOUTON MARCHÉ CIEL OUVERT : ACTIVÉ (${res.schedule.mode} · ${res.schedule.dailyStartTime} - ${res.schedule.dailyEndTime} Kinshasa).`
+          : 'BOUTON MARCHÉ CIEL OUVERT : DÉSACTIVÉ — Le marché est immédiatement fermé pour le public (données conservées).'
       );
     } catch (e) {
       setActionError(e instanceof Error ? e.message : 'Erreur lors du basculement du marché Ciel Ouvert');
@@ -1127,12 +1137,41 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
   };
 
   const handleSyncAllToFirebase = async () => {
-    if (!data) return;
+    setLoadingSyncPreview(true);
+    setActionError(null);
+    try {
+      const res = await api.adminGetFirebaseSyncPreview();
+      if (!res?.ok || !res.preview) {
+        throw new Error('Impossible de calculer l’aperçu de synchronisation Firebase.');
+      }
+      setFirebaseSyncPreview(res.preview);
+    } catch (err) {
+      notifyError(err, 'Impossible de préparer l’aperçu de synchronisation vers Firebase.');
+    } finally {
+      setLoadingSyncPreview(false);
+    }
+  };
+
+  const handleCancelFirebaseSync = () => {
+    setFirebaseSyncPreview(null);
+  };
+
+  const handleConfirmFirebaseSync = async () => {
+    if (!data || !firebaseSyncPreview) return;
     setSyncingFirestore(true);
     setActionError(null);
     setActionNotice(null);
     try {
-      const summary = await syncFullCatalogToFirestore({
+      // Étape 1 obligatoire Règle 17 : sauvegarde préalable automatique vérifiée
+      const preBackup = await api.adminCreateVaultBackup('AVANT_SYNC_FIREBASE');
+      if (!preBackup?.ok || !preBackup.backup?.verified) {
+        throw new Error(
+          'Sauvegarde préalable échouée : synchronisation vers Firebase annulée par sécurité.'
+        );
+      }
+
+      // Étape 2 : écriture non destructive (merge) + comptage réel + relecture de vérification
+      const report = await syncFullCatalogToFirestoreVerified({
         billboardAds: data.billboardAds,
         partners: data.partners || [],
         providers: data.providers,
@@ -1140,25 +1179,33 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
         users: data.users,
         quotes: data.quotes,
         sosAlerts: data.sosAlerts,
-        jobApplications: data.applications,
+        preSyncBackupFilename: preBackup.backup.filename,
+        preSyncBackupVerified: true,
       });
-      await saveRuntimeConfigOnline(
-        { version_site: APP_SITE_VERSION, temps_veille_secondes: DEFAULT_VEILLE_SECONDS },
-        { requireGoogleAuth: false }
-      ).catch(() => {});
-      await loadFirestoreAdminData(false);
-      notifySuccess(
+
+      setFirebaseSyncReport(report);
+      setFirebaseSyncPreview(null);
+
+      if (report.ok) {
+        await loadFirestoreAdminData(false);
+        notifySuccess(report.summaryMessage);
+        onDataChanged();
+      } else {
+        setActionError(
+          `${report.summaryMessage}${report.errors[0] ? ` — ${report.errors[0]}` : ''}`
+        );
+      }
+    } catch (err) {
+      notifyError(
+        err,
         tx(
           lang,
-          `Publié sur Firebase pour tout le monde - ${formatHeureCongo()} (${summary.adsCount} campagnes, ${summary.partnersCount} partenaires, ${summary.providersCount} experts, ${summary.materialsCount} produits)`,
-          `Ebimi na Firebase mpo na bato nyonso - ${formatHeureCongo()} (${summary.adsCount} pubs, ${summary.partnersCount} partenaires, ${summary.providersCount} experts, ${summary.materialsCount} biloko)`,
-          `Published on Firebase for everyone - ${formatHeureCongo()} (${summary.adsCount} campaigns, ${summary.partnersCount} partners, ${summary.providersCount} experts, ${summary.materialsCount} products)`,
-          `Imechapishwa Firebase - ${formatHeureCongo()}`
+          'Synchronisation vers Firebase échouée.',
+          'Libunga Firebase : synchronisation elongi te.',
+          'Firebase sync failed.',
+          'Hitilafu ya usawazishaji.'
         )
       );
-      onDataChanged();
-    } catch (err) {
-      notifyError(err, tx(lang, 'Erreur Firebase : synchronisation complète échouée.', 'Libunga Firebase : synchronisation elongi te.', 'Firebase error: full sync failed.', 'Hitilafu ya usawazishaji.'));
     } finally {
       setSyncingFirestore(false);
     }
@@ -1168,19 +1215,32 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
     setVerifyingClient(true);
     setActionError(null);
     try {
-      const report = await verifyClientModeFromServer();
-      setClientVerifyReport(report);
-      notifySuccess(
+      if (onEnterClientMode) {
+        await onEnterClientMode({ tab: 'home' });
+      } else {
+        const report = await verifyClientModeFromServer();
+        setClientVerifyReport(report);
+        notifySuccess(
+          tx(
+            lang,
+            `Vérification mode Client (${report.checkedAtHeure}) : ${report.ads.length} campagnes actives, ${report.partners.length} partenaires, ${report.products.length} produits, ${report.featuredExperts.length} experts vedettes, ${report.companies.length} entreprises.`,
+            `Kotala mode Client (${report.checkedAtHeure}) : ${report.ads.length} pubs, ${report.partners.length} partenaires, ${report.products.length} biloko.`,
+            `Client mode check (${report.checkedAtHeure}): ${report.ads.length} active campaigns, ${report.partners.length} partners, ${report.products.length} products.`,
+            `Ukaguzi wa hali ya mteja (${report.checkedAtHeure}).`
+          )
+        );
+      }
+    } catch (err) {
+      notifyError(
+        err,
         tx(
           lang,
-          `Vérification mode Client réussie (${report.checkedAtHeure}) : ${report.ads.length} campagnes actives, ${report.partners.length} partenaires, ${report.products.length} produits, ${report.featuredExperts.length} experts vedettes, ${report.companies.length} entreprises.`,
-          `Kotala mode Client elongi (${report.checkedAtHeure}) : ${report.ads.length} pubs, ${report.partners.length} partenaires, ${report.products.length} biloko, ${report.featuredExperts.length} experts, ${report.companies.length} ba entreprises.`,
-          `Client mode check succeeded (${report.checkedAtHeure}): ${report.ads.length} active campaigns, ${report.partners.length} partners, ${report.products.length} products, ${report.featuredExperts.length} featured experts, ${report.companies.length} companies.`,
-          `Ukaguzi wa hali ya mteja umefanikiwa (${report.checkedAtHeure}).`
+          'Impossible d’ouvrir l’aperçu en mode Client.',
+          'Libunga na kofungola mode Client.',
+          'Unable to open Client preview mode.',
+          'Hitilafu ya kufungua hali ya Mteja.'
         )
       );
-    } catch (err) {
-      notifyError(err, tx(lang, 'Erreur lecture Firestore en mode Client.', 'Libunga na kotanga Firestore lokola Client.', 'Error reading Firestore in Client mode.', 'Hitilafu ya kusoma Firestore.'));
     } finally {
       setVerifyingClient(false);
     }
@@ -1707,11 +1767,11 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
     });
   };
 
-  const handleEnterClientModeClick = async () => {
+  const handleEnterClientModeClick = async (options?: { tab?: 'home' | 'experts' | 'market'; openStandby?: boolean }) => {
     if (!onEnterClientMode || enteringClientMode) return;
     setEnteringClientMode(true);
     try {
-      await onEnterClientMode();
+      await onEnterClientMode(options || { tab: 'market' });
     } finally {
       setEnteringClientMode(false);
     }
@@ -2216,6 +2276,12 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
     handleSaveEditEspace,
     handleEspaceMediaUpload,
     handleSyncAllToFirebase,
+    handleConfirmFirebaseSync,
+    handleCancelFirebaseSync,
+    firebaseSyncPreview,
+    loadingSyncPreview,
+    firebaseSyncReport,
+    setFirebaseSyncReport,
     handleVerifyClientMode,
     handleQueryNayoReport,
     handleMissingServiceDecision,

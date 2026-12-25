@@ -128,9 +128,14 @@ export const TopBar: React.FC<TopBarProps> = ({
       .getCielOuvertState()
       .then((res) => {
         if (res?.schedule) {
-          const isClientOpen = Boolean(res.schedule.enabled) && Boolean(res.marketWindow?.isOpen);
+          const isClientOpen =
+            !res.closed &&
+            Boolean(res.schedule.enabled) &&
+            res.schedule.mode !== 'FERME' &&
+            Boolean(res.marketWindow?.isOpen);
           setCielOuvertActive(isClientOpen);
           localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
+          window.dispatchEvent(new Event('nayopro_ciel_ouvert_updated'));
         }
       })
       .catch(() => {});
@@ -828,6 +833,20 @@ export const BottomNav: React.FC<{ activeTab: MainTab; onNavigate: (tab: MainTab
     const handleUpdate = () => {
       setCielOuvertActive(localStorage.getItem('nayopro_ciel_ouvert_active') === 'true');
     };
+    api
+      .getCielOuvertState()
+      .then((res) => {
+        if (res?.schedule) {
+          const isClientOpen =
+            !res.closed &&
+            Boolean(res.schedule.enabled) &&
+            res.schedule.mode !== 'FERME' &&
+            Boolean(res.marketWindow?.isOpen);
+          setCielOuvertActive(isClientOpen);
+          localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
+        }
+      })
+      .catch(() => {});
     window.addEventListener('nayopro_ciel_ouvert_updated', handleUpdate);
     window.addEventListener('storage', handleUpdate);
     return () => {

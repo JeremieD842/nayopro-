@@ -111,7 +111,7 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
     }
     setQuoteLoading(true);
     try {
-      await api.createQuote({
+      const res = await api.createQuote({
         providerId: expert.id,
         service,
         province,
@@ -122,23 +122,26 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
         budgetCdf,
         photoName,
       });
+      const isPreview = currentUser.id === 'usr-client-preview-admin';
       const hasDirectPhone = hasCardPhone(expert.whatsapp || expert.phone);
       setQuoteMessage(
-        tx(
-          lang,
-          hasDirectPhone
-            ? `Votre demande de devis a été transmise à ${expert.name}. Vous pouvez aussi poursuivre directement sur WhatsApp.`
-            : `Votre demande de devis a été transmise à ${expert.name}. Vous pouvez suivre sa réponse depuis la plateforme.`,
-          hasDirectPhone
-            ? `Senga na yo ya ntalo etindami epai ya ${expert.name}. Okoki mpe kokoba mbala moko na WhatsApp.`
-            : `Senga na yo ya ntalo etindami epai ya ${expert.name}. Okoki kolanda eyano na plateforme.`,
-          hasDirectPhone
-            ? `Your quote request has been sent to ${expert.name}. You can also continue directly on WhatsApp.`
-            : `Your quote request has been sent to ${expert.name}. You can follow their reply on the platform.`,
-          hasDirectPhone
-            ? `Ombi lako la bei limetumwa kwa ${expert.name}. Unaweza pia kuendelea moja kwa moja kwenye WhatsApp.`
-            : `Ombi lako la bei limetumwa kwa ${expert.name}. Unaweza kufuatilia jibu lake kwenye jukwaa.`
-        )
+        isPreview
+          ? `DEVIS TEST SIMULÉ (${res.quote.quoteNumber}) pour ${expert.name} — aucun devis réel créé, aucun paiement, aucune notification envoyée.`
+          : tx(
+              lang,
+              hasDirectPhone
+                ? `Votre demande de devis a été transmise à ${expert.name}. Vous pouvez aussi poursuivre directement sur WhatsApp.`
+                : `Votre demande de devis a été transmise à ${expert.name}. Vous pouvez suivre sa réponse depuis la plateforme.`,
+              hasDirectPhone
+                ? `Senga na yo ya ntalo etindami epai ya ${expert.name}. Okoki mpe kokoba mbala moko na WhatsApp.`
+                : `Senga na yo ya ntalo etindami epai ya ${expert.name}. Okoki kolanda eyano na plateforme.`,
+              hasDirectPhone
+                ? `Your quote request has been sent to ${expert.name}. You can also continue directly on WhatsApp.`
+                : `Your quote request has been sent to ${expert.name}. You can follow their reply on the platform.`,
+              hasDirectPhone
+                ? `Ombi lako la bei limetumwa kwa ${expert.name}. Unaweza pia kuendelea moja kwa moja kwenye WhatsApp.`
+                : `Ombi lako la bei limetumwa kwa ${expert.name}. Unaweza kufuatilia jibu lake kwenye jukwaa.`
+            )
       );
       onQuoteCreated();
     } catch (err) {

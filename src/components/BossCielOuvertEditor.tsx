@@ -64,7 +64,10 @@ export const BossCielOuvertEditor: React.FC<BossCielOuvertEditorProps> = ({
   compactHeader = false,
 }) => {
   const { rates } = useCurrency();
-  const usdToCdf = rates?.usdToCdf || DEFAULT_EXCHANGE_RATES.usdToCdf;
+  const [serverUsdToCdf, setServerUsdToCdf] = useState<number>(
+    () => rates?.usdToCdf || DEFAULT_EXCHANGE_RATES.usdToCdf
+  );
+  const usdToCdf = serverUsdToCdf || rates?.usdToCdf || DEFAULT_EXCHANGE_RATES.usdToCdf;
   const eurToCdf = rates?.eurToCdf || DEFAULT_EXCHANGE_RATES.eurToCdf;
 
   const [expanded, setExpanded] = useState(defaultExpanded);
@@ -99,7 +102,7 @@ export const BossCielOuvertEditor: React.FC<BossCielOuvertEditorProps> = ({
 
   const hydrateFromSchedule = (s: CielOuvertScheduleConfig) => {
     setEnabled(Boolean(s.enabled));
-    setMode(s.mode || 'PROGRAMME');
+    setMode(s.mode || 'FERME');
     setDailyStartTime(s.dailyStartTime || '08:00');
     setDailyEndTime(s.dailyEndTime || '22:00');
     setStartDateIso(s.startDateIso || new Date().toISOString().slice(0, 10));
@@ -114,15 +117,29 @@ export const BossCielOuvertEditor: React.FC<BossCielOuvertEditorProps> = ({
       '24H': String(srcPrices['24H'] ?? DEFAULT_PRICES['24H']),
     });
     const srcLimits = s.formulaLimits || DEFAULT_LIMITS;
+    const globalBanner = s.bannerText || 'MARCHÉ CIEL OUVERT - EN DIRECT';
+    const hydrateLimit = (id: CielOuvertFormulaId): CielOuvertFormulaLimits => {
+      const l = srcLimits[id] || DEFAULT_LIMITS[id];
+      const maxLiveMinutes = Number.isFinite(Number(l.maxLiveMinutes)) ? Number(l.maxLiveMinutes) : DEFAULT_LIMITS[id].maxLiveMinutes;
+      return {
+        maxPhotos: l.maxPhotos ?? DEFAULT_LIMITS[id].maxPhotos,
+        maxVideos: l.maxVideos ?? DEFAULT_LIMITS[id].maxVideos,
+        maxLiveMinutes,
+        liveAllowed: l.liveAllowed !== undefined ? Boolean(l.liveAllowed) && maxLiveMinutes > 0 : maxLiveMinutes > 0,
+        bannerIncluded: l.bannerIncluded !== undefined ? Boolean(l.bannerIncluded) : globalBanner.trim().length > 0,
+        bannerLabel: l.bannerLabel ?? '',
+        commissionPercent: l.commissionPercent,
+      };
+    };
     setLimits({
-      '2H': { ...(srcLimits['2H'] || DEFAULT_LIMITS['2H']) },
-      '6H': { ...(srcLimits['6H'] || DEFAULT_LIMITS['6H']) },
-      '10H': { ...(srcLimits['10H'] || DEFAULT_LIMITS['10H']) },
-      '24H': { ...(srcLimits['24H'] || DEFAULT_LIMITS['24H']) },
+      '2H': hydrateLimit('2H'),
+      '6H': hydrateLimit('6H'),
+      '10H': hydrateLimit('10H'),
+      '24H': hydrateLimit('24H'),
     });
     setTitle(s.title || 'Grand Marché Ciel Ouvert NAYOpro');
     setSubtitle(s.subtitle || 'Ventes en direct TikTok-Live, stock automatique & factures certifiées');
-    setBannerText(s.bannerText || 'MARCHÉ CIEL OUVERT - EN DIRECT');
+    setBannerText(globalBanner);
     setCommissionPercent(String(s.commissionPercent ?? 0));
     if (s.updatedAt) {
       setLastUpdatedLabel(new Date(s.updatedAt).toLocaleString('fr-FR'));
@@ -135,8 +152,9 @@ export const BossCielOuvertEditor: React.FC<BossCielOuvertEditorProps> = ({
       api
         .getCielOuvertState()
         .then((res) => {
-          if (active && res?.schedule) {
-            hydrateFromSchedule(res.schedule);
+          if (active) {
+            if (res?.usdToCdf) setServerUsdToCdf(res.usdToCdf);
+            if (res?.schedule) hydrateFromSchedule(res.schedule);
           }
         })
         .catch(() => {})
@@ -189,9 +207,10 @@ export const BossCielOuvertEditor: React.FC<BossCielOuvertEditorProps> = ({
         '24H': Math.max(0.01, Number(prices['24H']) || DEFAULT_PRICES['24H']),
       };
       const parsedComm = Math.max(0, Math.min(50, Number(commissionPercent) || 0));
+      const effectiveEnabled = mode !== 'FERME' && enabled;
       const res = await api.adminUpdateCielOuvertSchedule({
-        enabled,
-        mode,
+        enabled: effectiveEnabled,
+        mode: effectiveEnabled ? mode : 'FERME',
         dailyStartTime,
         dailyEndTime,
         startDateIso,
@@ -205,12 +224,15 @@ export const BossCielOuvertEditor: React.FC<BossCielOuvertEditorProps> = ({
         commissionPercent: parsedComm,
       });
       hydrateFromSchedule(res.schedule);
-      const isClientOpen = Boolean(res.schedule.enabled) && Boolean(res.marketWindow?.isOpen);
+      const isClientOpen =
+        Boolean(res.schedule.enabled) &&
+        res.schedule.mode !== 'FERME' &&
+        Boolean(res.marketWindow?.isOpen);
       localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
       window.dispatchEvent(new Event('nayopro_ciel_ouvert_updated'));
       onSaved?.(res.schedule);
       setSuccessMsg(
-        `MODIFICATION ENREGISTRÉE ! Nouveaux prix (${priceCurrency} : ${parsedPrices['2H']} / ${parsedPrices['6H']} / ${parsedPrices['10H']} / ${parsedPrices['24H']}), heures (${dailyStartTime} → ${dailyEndTime} Kinshasa), limites et commission (${parsedComm}%) appliqués immédiatement partout sans aucune donnée effacée.`
+        `MODIFICATION ENREGISTRÉE ! Nouveaux prix (${priceCurrency} : ${parsedPrices['2H']} / ${parsedPrices['6H']} / ${parsedPrices['10H']} / ${parsedPrices['24H']} · taux 1 USD = ${usdToCdf.toLocaleString('fr-FR')} FC), heures (${dailyStartTime} → ${dailyEndTime} Kinshasa), limites, bandeaux et commission (${parsedComm}%) appliqués immédiatement partout sans aucune donnée effacée.`
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde.');
@@ -283,7 +305,7 @@ export const BossCielOuvertEditor: React.FC<BossCielOuvertEditorProps> = ({
                 1. Modifier les prix des 4 formules (2H, 6H, 10H, 24H)
               </h3>
               <span className="text-[11px] font-bold text-amber-900 dark:text-amber-300">
-                Monnaie active de saisie : {priceCurrency} ({currentCurrencyMeta?.symbol || priceCurrency})
+                Monnaie : {priceCurrency} ({currentCurrencyMeta?.symbol || priceCurrency}) · Taux officiel : 1 USD = {usdToCdf.toLocaleString('fr-FR')} FC
               </span>
             </div>
 
@@ -380,12 +402,16 @@ export const BossCielOuvertEditor: React.FC<BossCielOuvertEditorProps> = ({
                 <span>Mode</span>
                 <select
                   value={mode}
-                  onChange={(e) => setMode(e.target.value as 'PROGRAMME' | 'OUVERT' | 'FERME')}
+                  onChange={(e) => {
+                    const nextMode = e.target.value as 'PROGRAMME' | 'OUVERT' | 'FERME';
+                    setMode(nextMode);
+                    setEnabled(nextMode !== 'FERME');
+                  }}
                   className="w-full h-10 rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold text-[#071A3E]"
                 >
                   <option value="PROGRAMME">PROGRAMME (Automatique)</option>
                   <option value="OUVERT">OUVERT (Forcé)</option>
-                  <option value="FERME">FERME</option>
+                  <option value="FERME">FERME (Désactivé)</option>
                 </select>
               </label>
               <label className="text-xs font-extrabold text-slate-700 dark:text-slate-200 space-y-1">
@@ -429,23 +455,25 @@ export const BossCielOuvertEditor: React.FC<BossCielOuvertEditorProps> = ({
             </div>
           </div>
 
-          {/* 3. LIMITES DES 4 FORMULES (PHOTOS, VIDÉOS, DURÉE LIVE) */}
+          {/* 3. LIMITES, LIVE, BANDEAU & COMMISSION PAR FORMULE */}
           <div className="rounded-2xl border border-slate-300 bg-slate-50 dark:bg-slate-800/70 p-4 space-y-3">
             <h3 className="font-display font-black text-sm sm:text-base text-[#071A3E] dark:text-white flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-[#00C2A8]" />
-              3. Modifier les limites des formules (photos, vidéos, durée du live)
+              3. Limites par formule (photos, vidéos, droit &amp; durée live, bandeau, commission)
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               {FORMULA_IDS.map((id) => {
                 const lim = limits[id] || DEFAULT_LIMITS[id];
+                const isLiveAllowed = lim.liveAllowed !== undefined ? Boolean(lim.liveAllowed) : lim.maxLiveMinutes > 0;
                 const hoursHint = Math.round((lim.maxLiveMinutes / 60) * 10) / 10;
+                const isBannerIncluded = lim.bannerIncluded !== undefined ? Boolean(lim.bannerIncluded) : bannerText.trim().length > 0;
                 return (
                   <div
                     key={id}
                     className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-2.5"
                   >
                     <p className="font-black text-xs text-[#071A3E] dark:text-white uppercase">
-                      Limites Formule {id}
+                      Formule {id}
                     </p>
                     <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 space-y-1">
                       <span>Max Photos</span>
@@ -479,19 +507,96 @@ export const BossCielOuvertEditor: React.FC<BossCielOuvertEditorProps> = ({
                         className="w-full h-9 rounded-lg border border-slate-300 px-2.5 text-xs font-black text-[#071A3E]"
                       />
                     </label>
+                    <label className="flex items-center justify-between gap-2 text-[11px] font-bold text-slate-700 dark:text-slate-200 pt-1">
+                      <span>Droit au Live</span>
+                      <input
+                        type="checkbox"
+                        checked={isLiveAllowed}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setLimits((prev) => ({
+                            ...prev,
+                            [id]: {
+                              ...prev[id],
+                              liveAllowed: checked,
+                              maxLiveMinutes: checked
+                                ? Math.max(15, prev[id].maxLiveMinutes || DEFAULT_LIMITS[id].maxLiveMinutes)
+                                : 0,
+                            },
+                          }));
+                        }}
+                        className="w-4 h-4 accent-[#071A3E]"
+                      />
+                    </label>
                     <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 space-y-1">
-                      <span>Durée Live (min) · ≈ {hoursHint}h</span>
+                      <span>Durée Live (min) · {isLiveAllowed ? `≈ ${hoursHint}h` : 'Non inclus'}</span>
                       <input
                         type="number"
-                        min={15}
+                        min={0}
                         max={10080}
-                        value={lim.maxLiveMinutes}
+                        disabled={!isLiveAllowed}
+                        value={isLiveAllowed ? lim.maxLiveMinutes : 0}
+                        onChange={(e) => {
+                          const mins = Math.max(0, Number(e.target.value) || 0);
+                          setLimits((prev) => ({
+                            ...prev,
+                            [id]: { ...prev[id], maxLiveMinutes: mins, liveAllowed: mins > 0 },
+                          }));
+                        }}
+                        className="w-full h-9 rounded-lg border border-slate-300 px-2.5 text-xs font-black text-[#071A3E] disabled:bg-slate-100"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 text-[11px] font-bold text-slate-700 dark:text-slate-200 pt-1">
+                      <span>Bandeau inclus</span>
+                      <input
+                        type="checkbox"
+                        checked={isBannerIncluded}
                         onChange={(e) =>
                           setLimits((prev) => ({
                             ...prev,
-                            [id]: { ...prev[id], maxLiveMinutes: Math.max(15, Number(e.target.value) || 15) },
+                            [id]: { ...prev[id], bannerIncluded: e.target.checked },
                           }))
                         }
+                        className="w-4 h-4 accent-[#071A3E]"
+                      />
+                    </label>
+                    {isBannerIncluded && (
+                      <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 space-y-1">
+                        <span>Libellé bandeau (vide = global)</span>
+                        <input
+                          type="text"
+                          maxLength={120}
+                          placeholder={bannerText || 'Bandeau global'}
+                          value={lim.bannerLabel || ''}
+                          onChange={(e) =>
+                            setLimits((prev) => ({
+                              ...prev,
+                              [id]: { ...prev[id], bannerLabel: e.target.value },
+                            }))
+                          }
+                          className="w-full h-9 rounded-lg border border-slate-300 px-2.5 text-[11px] font-bold text-[#071A3E]"
+                        />
+                      </label>
+                    )}
+                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 space-y-1">
+                      <span>Commission % (vide = globale {commissionPercent}%)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={50}
+                        step="0.5"
+                        placeholder={`${commissionPercent}`}
+                        value={lim.commissionPercent !== undefined ? String(lim.commissionPercent) : ''}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setLimits((prev) => ({
+                            ...prev,
+                            [id]: {
+                              ...prev[id],
+                              commissionPercent: raw === '' ? undefined : Math.max(0, Math.min(50, Number(raw) || 0)),
+                            },
+                          }));
+                        }}
                         className="w-full h-9 rounded-lg border border-slate-300 px-2.5 text-xs font-black text-[#071A3E]"
                       />
                     </label>

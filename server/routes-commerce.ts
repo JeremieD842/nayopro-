@@ -134,15 +134,17 @@ export function registerCommerceRoutes(app: Express): void {
     const createdQuotes: QuoteRequest[] = [];
     const nowIso = new Date().toISOString();
 
+    const isClientPreview = Boolean(req.authUser?.isClientPreview);
     for (const prov of targetProviders) {
-      const quoteNumber = generateNextMatricule('DEV');
+      const rawQuoteNumber = generateNextMatricule('DEV');
+      const quoteNumber = isClientPreview ? `TEST-${rawQuoteNumber}` : rawQuoteNumber;
       const quote: QuoteRequest = {
-        id: `qt-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+        id: `${isClientPreview ? 'test-qt' : 'qt'}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
         quoteGroupId,
         quoteNumber,
         clientId: user.id,
         clientName: user.name,
-        clientMatricule: user.matricule || 'NAYO-CL-0000',
+        clientMatricule: user.matricule || (isClientPreview ? 'TEST-CL-APERCU' : 'NAYO-CL-0000'),
         clientPhone: user.phone,
         providerId: prov.id,
         providerName: prov.name,
@@ -164,11 +166,18 @@ export function registerCommerceRoutes(app: Express): void {
         budgetCdf,
         status: 'En attente',
         locked: false,
+        ...(isClientPreview ? { isTestOrder: true } : {}),
         createdAt: nowIso,
       };
       db.quotes.unshift(quote);
-      prov.requestsCount += 1;
+      if (!isClientPreview) {
+        prov.requestsCount += 1;
+      }
       createdQuotes.push(quote);
+
+      if (isClientPreview) {
+        continue;
+      }
 
       const partnerUser = db.users.find((u) => u.id === prov.userId);
       const quoteText = `Demande de devis ${quoteNumber} (${urgency}) : ${service} (${province} · ${commune}). ${details}`;
@@ -220,34 +229,46 @@ export function registerCommerceRoutes(app: Express): void {
       }
     }
 
-    recordTraceability({
-      category: 'DEVIS',
-      actorUserId: user.id,
-      actorName: user.name,
-      actorMatricule: user.matricule,
-      actorPhone: user.phone,
-      targetName: primaryProvider.name,
-      targetMatricule: primaryProvider.matricule,
-      province,
-      commune,
-      quartier: quartier || undefined,
-      avenue: avenue || undefined,
-      summary: `Devis envoyé (${createdQuotes.length} prestataire(s)) : ${service} — ${urgency}.`,
-      refCode: createdQuotes[0].quoteNumber,
+    if (!isClientPreview) {
+      recordTraceability({
+        category: 'DEVIS',
+        actorUserId: user.id,
+        actorName: user.name,
+        actorMatricule: user.matricule,
+        actorPhone: user.phone,
+        targetName: primaryProvider.name,
+        targetMatricule: primaryProvider.matricule,
+        province,
+        commune,
+        quartier: quartier || undefined,
+        avenue: avenue || undefined,
+        summary: `Devis envoyé (${createdQuotes.length} prestataire(s)) : ${service} — ${urgency}.`,
+        refCode: createdQuotes[0].quoteNumber,
+      });
+      notifyAdminClientEvent(db, {
+        type: 'DEVIS',
+        title: `Nouveau devis ${createdQuotes[0].quoteNumber} (${urgency})`,
+        summary: `${user.name} demande « ${service} » auprès de ${primaryProvider.name} (${commune}).`,
+        clientName: user.name,
+        clientPhone: user.phone,
+        commune,
+        refCode: createdQuotes[0].quoteNumber,
+        targetMenu: 'quotes',
+      });
+      saveDatabase();
+    }
+    res.status(201).json({
+      quote: createdQuotes[0],
+      dispatchedQuotes: createdQuotes,
+      quoteGroupId,
+      ...(isClientPreview
+        ? {
+            isTestOrder: true,
+            testNotice:
+              'Devis simulé (TEST) en mode Aperçu Client : aucun devis réel enregistré, aucun paiement créé, aucune notification envoyée au prestataire.',
+          }
+        : {}),
     });
-    notifyAdminClientEvent(db, {
-      type: 'DEVIS',
-      title: `Nouveau devis ${createdQuotes[0].quoteNumber} (${urgency})`,
-      summary: `${user.name} demande « ${service} » auprès de ${primaryProvider.name} (${commune}).`,
-      clientName: user.name,
-      clientPhone: user.phone,
-      commune,
-      refCode: createdQuotes[0].quoteNumber,
-      targetMenu: 'quotes',
-    });
-
-    saveDatabase();
-    res.status(201).json({ quote: createdQuotes[0], dispatchedQuotes: createdQuotes, quoteGroupId });
   });
 
   // RÉPONSE OFFICIELLE PRESTATAIRE AU DEVIS
@@ -795,15 +816,17 @@ export function registerCommerceRoutes(app: Express): void {
       res.status(400).json({ error: 'Numéro WhatsApp client valide requis pour commander.' });
       return;
     }
-    const orderNumber = generateNextMatricule('CMD');
+    const isClientPreview = Boolean(req.authUser?.isClientPreview);
+    const rawOrderNumber = generateNextMatricule('CMD');
+    const orderNumber = isClientPreview ? `TEST-${rawOrderNumber}` : rawOrderNumber;
     const nowIso = new Date().toISOString();
 
     const order = {
-      id: `ord-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      id: `${isClientPreview ? 'test-ord' : 'ord'}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
       orderNumber,
       clientId: user?.id,
       clientName,
-      clientMatricule: user?.matricule,
+      clientMatricule: user?.matricule || (isClientPreview ? 'TEST-CL-APERCU' : undefined),
       clientPhone,
       materialId: material.id,
       materialName: material.name,
@@ -813,34 +836,46 @@ export function registerCommerceRoutes(app: Express): void {
       province,
       commune,
       status: 'EN ATTENTE' as MaterialOrderStatus,
+      ...(isClientPreview ? { isTestOrder: true } : {}),
       updatedAt: nowIso,
       createdAt: nowIso,
     };
     db.materialOrders.unshift(order);
-    recordTraceability({
-      category: 'DEVIS',
-      actorUserId: user?.id,
-      actorName: clientName,
-      actorMatricule: user?.matricule || orderNumber,
-      actorPhone: clientPhone,
-      targetName: material.supplier,
-      province,
-      commune,
-      summary: `Commande Matériaux ${orderNumber} : ${quantity}x ${material.name} (${order.totalCdf.toLocaleString('fr-FR')} CDF).`,
-      refCode: orderNumber,
+    if (!isClientPreview) {
+      recordTraceability({
+        category: 'DEVIS',
+        actorUserId: user?.id,
+        actorName: clientName,
+        actorMatricule: user?.matricule || orderNumber,
+        actorPhone: clientPhone,
+        targetName: material.supplier,
+        province,
+        commune,
+        summary: `Commande Matériaux ${orderNumber} : ${quantity}x ${material.name} (${order.totalCdf.toLocaleString('fr-FR')} CDF).`,
+        refCode: orderNumber,
+      });
+      notifyAdminClientEvent(db, {
+        type: 'COMMANDE',
+        title: `Nouvelle commande ${orderNumber}`,
+        summary: `${quantity}x ${material.name} (${order.totalCdf.toLocaleString('fr-FR')} CDF) — ${province} / ${commune}`,
+        clientName,
+        clientPhone,
+        commune,
+        refCode: orderNumber,
+        targetMenu: 'orders-market',
+      });
+      saveDatabase();
+    }
+    res.status(201).json({
+      order,
+      ...(isClientPreview
+        ? {
+            isTestOrder: true,
+            testNotice:
+              'Commande simulée (TEST) en mode Aperçu Client : aucune commande réelle enregistrée, aucun paiement créé, aucune notification envoyée au prestataire.',
+          }
+        : {}),
     });
-    notifyAdminClientEvent(db, {
-      type: 'COMMANDE',
-      title: `Nouvelle commande ${orderNumber}`,
-      summary: `${quantity}x ${material.name} (${order.totalCdf.toLocaleString('fr-FR')} CDF) — ${province} / ${commune}`,
-      clientName,
-      clientPhone,
-      commune,
-      refCode: orderNumber,
-      targetMenu: 'orders-market',
-    });
-    saveDatabase();
-    res.status(201).json({ order });
   });
 
   app.post('/api/machinery/:id/request-rent', requireAuth, (req: AuthenticatedRequest, res) => {

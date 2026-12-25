@@ -798,15 +798,49 @@ export function getEffectiveCielOuvertFormulaDef(
   const custom = schedule?.formulaLimits?.[formulaId];
   const maxPhotos = Math.max(1, Math.min(500, Math.round(Number(custom?.maxPhotos ?? base.maxPhotos) || base.maxPhotos)));
   const maxVideos = Math.max(0, Math.min(100, Math.round(Number(custom?.maxVideos ?? base.maxVideos) ?? base.maxVideos)));
-  const maxLiveMinutes = Math.max(15, Math.min(10080, Math.round(Number(custom?.maxLiveMinutes ?? base.maxLiveMinutes) || base.maxLiveMinutes)));
-  const hoursRounded = Math.round((maxLiveMinutes / 60) * 10) / 10;
-  const liveLabel = maxLiveMinutes % 60 === 0 ? `${hoursRounded}h` : `${maxLiveMinutes} min`;
+  const rawLive = custom?.maxLiveMinutes !== undefined ? Number(custom.maxLiveMinutes) : base.maxLiveMinutes;
+  const maxLiveMinutes = Number.isFinite(rawLive)
+    ? Math.max(0, Math.min(10080, Math.round(rawLive)))
+    : base.maxLiveMinutes;
+  const liveAllowed =
+    custom?.liveAllowed !== undefined
+      ? Boolean(custom.liveAllowed) && maxLiveMinutes > 0
+      : maxLiveMinutes > 0;
+  const effectiveLiveMinutes = liveAllowed ? maxLiveMinutes : 0;
+  const globalBanner = (schedule?.bannerText || '').trim();
+  const bannerIncluded =
+    custom?.bannerIncluded !== undefined
+      ? Boolean(custom.bannerIncluded)
+      : globalBanner.length > 0;
+  const bannerLabel = bannerIncluded
+    ? ((custom?.bannerLabel || '').trim() || globalBanner || 'MARCHÉ CIEL OUVERT - EN DIRECT')
+    : '';
+  const globalCommission = Number.isFinite(Number(schedule?.commissionPercent))
+    ? Math.max(0, Math.min(50, Math.round(Number(schedule?.commissionPercent) * 100) / 100))
+    : 0;
+  const commissionPercent =
+    custom?.commissionPercent !== undefined && Number.isFinite(Number(custom.commissionPercent))
+      ? Math.max(0, Math.min(50, Math.round(Number(custom.commissionPercent) * 100) / 100))
+      : globalCommission;
+  const hoursRounded = Math.round((effectiveLiveMinutes / 60) * 10) / 10;
+  const liveLabel = !liveAllowed
+    ? 'Live non inclus'
+    : effectiveLiveMinutes % 60 === 0
+      ? `Live ${hoursRounded}h`
+      : `Live ${effectiveLiveMinutes} min`;
+  const durationLabel =
+    formulaId === '2H' ? '2 h' : formulaId === '6H' ? '6 h' : formulaId === '10H' ? '10 h' : '24 h';
   return {
     ...base,
+    durationLabel,
     maxPhotos,
     maxVideos,
-    maxLiveMinutes,
-    subtitle: `${maxPhotos} photo${maxPhotos > 1 ? 's' : ''} · ${maxVideos} vidéo${maxVideos > 1 ? 's' : ''} · Live ${liveLabel}`,
+    maxLiveMinutes: effectiveLiveMinutes,
+    liveAllowed,
+    bannerIncluded,
+    bannerLabel,
+    commissionPercent,
+    subtitle: `${maxPhotos} photo${maxPhotos > 1 ? 's' : ''} · ${maxVideos} vidéo${maxVideos > 1 ? 's' : ''} · ${liveLabel}`,
   };
 }
 
@@ -1028,48 +1062,55 @@ export function getCielOuvertFormulasList(
   schedule: CielOuvertScheduleConfig,
   usdToCdf = DEFAULT_EXCHANGE_RATES.usdToCdf
 ): CielOuvertFormulaConfig[] {
+  const safeUsdToCdf = Number(usdToCdf) > 0 ? Number(usdToCdf) : DEFAULT_EXCHANGE_RATES.usdToCdf;
   const prices = schedule?.formulaPricesUsd || DEFAULT_CIEL_OUVERT_PRICES_USD;
   const fallbackCurrency = String(schedule?.priceCurrency || 'USD').trim().toUpperCase();
   const perFormulaCurrencies = schedule?.formulaPriceCurrencies;
   const sourcePrices = schedule?.formulaPrices;
   const durationDays = Math.max(1, Math.min(30, Math.round(Number(schedule?.durationDays) || 1)));
-  const dailyWindowMin = getCielOuvertDailyWindowMinutes(schedule);
   return (['2H', '6H', '10H', '24H'] as CielOuvertFormulaId[]).map((id) => {
     const def = getEffectiveCielOuvertFormulaDef(schedule, id);
     const sourceCurrency = String(perFormulaCurrencies?.[id] || fallbackCurrency || 'USD').trim().toUpperCase();
-    const priceUsd = Math.max(0.01, Number(prices[id] ?? DEFAULT_CIEL_OUVERT_PRICES_USD[id]) || DEFAULT_CIEL_OUVERT_PRICES_USD[id]);
-    const sourcePrice =
+    const rawSourcePrice =
       sourcePrices && Number.isFinite(Number(sourcePrices[id])) && Number(sourcePrices[id]) > 0
         ? Number(sourcePrices[id])
-        : priceUsd;
-    const priceCdf =
-      sourceCurrency === 'CDF' && sourcePrices && Number(sourcePrices[id]) > 0
-        ? Math.round(Number(sourcePrices[id]))
-        : Math.round(priceUsd * usdToCdf);
+        : Math.max(0.01, Number(prices[id] ?? DEFAULT_CIEL_OUVERT_PRICES_USD[id]) || DEFAULT_CIEL_OUVERT_PRICES_USD[id]);
+    let priceUsd: number;
+    let priceCdf: number;
+    if (sourceCurrency === 'CDF') {
+      priceCdf = Math.round(rawSourcePrice);
+      priceUsd = Math.round((priceCdf / safeUsdToCdf) * 100) / 100;
+    } else if (sourceCurrency === 'USD') {
+      priceUsd = Math.round(rawSourcePrice * 100) / 100;
+      priceCdf = Math.round(priceUsd * safeUsdToCdf);
+    } else {
+      const rateToCdf = getCurrencyRateToCdf(sourceCurrency, { usdToCdf: safeUsdToCdf });
+      priceCdf = Math.round(rawSourcePrice * rateToCdf);
+      priceUsd = Math.round((priceCdf / safeUsdToCdf) * 100) / 100;
+    }
+    const baseHours = id === '2H' ? 2 : id === '6H' ? 6 : id === '10H' ? 10 : 24;
     if (id === '24H') {
-      const hasCustomLimit = Boolean(schedule?.formulaLimits?.['24H']?.maxLiveMinutes);
-      const scaledMinutes = hasCustomLimit ? def.maxLiveMinutes * durationDays : dailyWindowMin * durationDays;
       const startLabel = schedule?.dailyStartTime || '08:00';
       const endLabel = schedule?.dailyEndTime || '22:00';
       return {
         ...def,
         priceUsd,
         priceCdf,
+        exchangeRateUsdToCdf: safeUsdToCdf,
         sourceCurrency,
-        sourcePrice,
-        maxLiveMinutes: scaledMinutes,
-        durationHours: Math.round((scaledMinutes / 60) * 10) / 10,
-        subtitle: `${def.maxPhotos} photo${def.maxPhotos > 1 ? 's' : ''} · ${def.maxVideos} vidéo${def.maxVideos > 1 ? 's' : ''} · ${startLabel} → ${endLabel} (× ${durationDays} j)`,
-        description: `Heures programmées (${startLabel} → ${endLabel} × ${durationDays} j) · ${def.maxPhotos} photos · ${def.maxVideos} vidéos`,
+        sourcePrice: rawSourcePrice,
+        durationHours: baseHours,
+        description: `Journée complète 24 h (horaires ${startLabel} → ${endLabel}, extensible sur ${durationDays} j) · ${def.maxPhotos} photos · ${def.maxVideos} vidéos`,
       };
     }
     return {
       ...def,
       priceUsd,
       priceCdf,
+      exchangeRateUsdToCdf: safeUsdToCdf,
       sourceCurrency,
-      sourcePrice,
-      durationHours: Math.round((def.maxLiveMinutes / 60) * 10) / 10,
+      sourcePrice: rawSourcePrice,
+      durationHours: baseHours,
     };
   });
 }
@@ -2969,24 +3010,83 @@ export function runInPreviewStore<T>(state: DatabaseState, fn: () => T): T {
 
 export function createIsolatedPreviewState(): DatabaseState {
   const clone = structuredClone(db);
-  if (!clone.users.some((u) => u.id === CLIENT_PREVIEW_USER_ID)) {
-    const nowIso = new Date().toISOString();
-    clone.users.unshift({
-      id: CLIENT_PREVIEW_USER_ID,
-      role: 'CLIENT',
-      name: 'Client Aperçu (Fondateur)',
-      email: 'client.apercu@nayopro.local',
-      phone: '+243000000000',
-      province: 'Kinshasa',
-      commune: 'Gombe',
-      suspended: false,
-      conditionsAccepted: true,
-      conditionsAcceptedAt: nowIso,
-      lastActiveAt: nowIso,
-      createdAt: nowIso,
-      passwordHash: '',
-      sessionVersion: 1,
-    });
+  const nowIso = new Date().toISOString();
+  const previewUser: StoredUser = {
+    id: CLIENT_PREVIEW_USER_ID,
+    role: 'CLIENT',
+    name: 'Client Aperçu (Mode Test Admin)',
+    email: 'apercu.client@nayopro.test',
+    phone: '+243000000000',
+    matricule: 'TEST-CL-APERCU',
+    province: 'Kinshasa',
+    commune: 'Gombe',
+    quartier: 'Centre-Ville',
+    suspended: false,
+    conditionsAccepted: true,
+    conditionsAcceptedAt: nowIso,
+    lastActiveAt: nowIso,
+    createdAt: nowIso,
+    passwordHash: '',
+    sessionVersion: 1,
+  };
+
+  // Sécurité Règle 17 : aucune donnée privée d'un autre membre ni aucun secret ne doit exister dans le bac à sable Client
+  clone.users = [previewUser];
+  clone.providers = (clone.providers || [])
+    .filter((p) => p && p.subscriptionStatus === 'ACTIF')
+    .map((p) => sanitizePublicProvider(p));
+  clone.materials = (clone.materials || []).map((m) => sanitizePublicMaterial(m));
+  clone.espacePosts = (clone.espacePosts || []).map((p) => sanitizePublicEspacePost(p));
+
+  // Collections privées ou transactionnelles vidées dans le bac à sable
+  clone.quotes = [];
+  clone.materialOrders = [];
+  clone.invoices = [];
+  clone.payments = [];
+  clone.applications = [];
+  clone.adminLogs = [];
+  clone.problemRequests = [];
+  clone.contactMessages = [];
+  clone.adminNotifications = [];
+  clone.registrationDrafts = [];
+  clone.conversations = [];
+  clone.waitingDemands = [];
+  clone.urgentBroadcasts = [];
+  clone.traceabilityJournal = [];
+  clone.callLogs = [];
+  clone.sosAlerts = [];
+  clone.cvLogs = [];
+  clone.reports = [];
+  clone.employeeDossiers = [];
+  clone.postAccessCodes = [];
+  clone.employeeActivityLogs = [];
+  clone.hierarchyReports = [];
+  clone.employeePayments = [];
+  clone.identityVerifications = [];
+  clone.patronSecurityAlerts = [];
+  clone.cielOuvertOrders = [];
+  clone.commerceOrders = [];
+  clone.commerceDisputes = [];
+  clone.commerceWallets = {};
+  clone.sellerDisputeLosses = {};
+  clone.machineryRentals = [];
+  clone.remarquesClients = [];
+  clone.chatSignalements = [];
+  clone.chatBlockedIdentities = {};
+  clone.bossRealtimeAlerts = [];
+  clone.bossKnownDevices = [];
+  clone.bossSettings = undefined;
+  clone.boss2faRecoveryAnswerHash = null;
+  clone.adminCredentialHash = null;
+  clone.adminPinHash = null;
+  clone.adminIpSecurity = undefined;
+  clone.revokedAdminJtis = [];
+  clone.blockedAttempts = [];
+  if (Array.isArray(clone.cielOuvertTables)) {
+    clone.cielOuvertTables = clone.cielOuvertTables.map((t) => ({
+      ...t,
+      sellerPhone: '',
+    }));
   }
   return clone;
 }

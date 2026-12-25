@@ -179,7 +179,9 @@ export function registerAdminRoutes(app: Express): void {
 
   app.post('/api/admin/backups/create', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
     try {
-      const created = createPlatformBackup('MANUEL_ADMIN');
+      const requestedReason = sanitizeText(req.body?.reason, 40).toUpperCase();
+      const reason = requestedReason === 'AVANT_SYNC_FIREBASE' ? 'AVANT_SYNC_FIREBASE' : 'MANUEL_ADMIN';
+      const created = createPlatformBackup(reason);
       const { sanitizedPayload, ...recordOnly } = created;
       if (!recordOnly.verified || recordOnly.status !== 'reussie') {
         res.status(500).json({
@@ -190,7 +192,7 @@ export function registerAdminRoutes(app: Express): void {
         return;
       }
       addAdminLog(
-        'Sauvegarde manuelle vérifiée',
+        reason === 'AVANT_SYNC_FIREBASE' ? 'Sauvegarde préalable avant synchro Firebase' : 'Sauvegarde manuelle vérifiée',
         `${recordOnly.filename} (${Math.round(recordOnly.sizeBytes / 1024)} Ko · ${recordOnly.counts.membres} membres · ${recordOnly.counts.paiements} paiements · ${recordOnly.counts.historiques} historiques)`,
         'Boss NAYO PRO',
         getClientIp(req)
@@ -1236,6 +1238,401 @@ export function registerAdminRoutes(app: Express): void {
     }
   });
 
+  // =========================================================================
+  // RÈGLE 17 — CENTRE DE CONTRÔLE (VÉRIFIER FIREBASE, APERÇU SYNC, MODE CLIENT)
+  // =========================================================================
+  app.post('/api/admin/control-center/verify-firebase', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res) => {
+    const checkedAt = new Date().toISOString();
+    const checkedAtHeure = new Intl.DateTimeFormat('fr-FR', {
+      timeZone: 'Africa/Kinshasa',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).format(new Date());
+
+    const checks: Array<{
+      id: string;
+      label: string;
+      category: 'CONNEXION' | 'COLLECTIONS' | 'REGLES' | 'SESSION' | 'MEDIAS' | 'SERVEUR';
+      status: 'REUSSI' | 'ECHEC' | 'NON_VERIFIE';
+      summary: string;
+      detail?: string;
+      reason?: string;
+      latencyMs?: number;
+      checkedAt: string;
+    }> = [];
+
+    const db = getDb();
+    let firebaseProjectId = '';
+    let firestoreDatabaseId = '(default)';
+
+    // 1. Session Boss serveur
+    const bossUser = db.users.find((u) => u.id === req.authUser?.id && u.role === 'ADMIN' && !u.suspended);
+    checks.push(
+      bossUser && req.authUser?.isBoss
+        ? {
+            id: 'server_boss_session',
+            label: 'Session Boss (serveur)',
+            category: 'SESSION',
+            status: 'REUSSI',
+            summary: `Session Boss valide (${bossUser.email || BOSS_EMAIL})`,
+            detail: `Rôle ADMIN vérifié · IP ${getClientIp(req)}`,
+            checkedAt,
+          }
+        : {
+            id: 'server_boss_session',
+            label: 'Session Boss (serveur)',
+            category: 'SESSION',
+            status: 'ECHEC',
+            summary: 'Session Boss serveur invalide ou non reconnue.',
+            reason: 'Identité Boss non confirmée sur le serveur.',
+            checkedAt,
+          }
+    );
+
+    // 2. Configuration Firebase (firebase-applet-config.json)
+    const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    try {
+      if (!fs.existsSync(configPath)) {
+        checks.push({
+          id: 'firebase_config_file',
+          label: 'Configuration Firebase',
+          category: 'CONNEXION',
+          status: 'ECHEC',
+          summary: 'Fichier firebase-applet-config.json introuvable.',
+          reason: 'Configuration projet Firebase absente du serveur.',
+          checkedAt,
+        });
+      } else {
+        const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as Record<string, unknown>;
+        firebaseProjectId = typeof parsed.projectId === 'string' ? parsed.projectId.trim() : '';
+        firestoreDatabaseId =
+          typeof parsed.firestoreDatabaseId === 'string' && parsed.firestoreDatabaseId.trim()
+            ? parsed.firestoreDatabaseId.trim()
+            : '(default)';
+        const hasApiKey = typeof parsed.apiKey === 'string' && parsed.apiKey.trim().length > 10;
+        if (firebaseProjectId && hasApiKey) {
+          checks.push({
+            id: 'firebase_config_file',
+            label: 'Configuration Firebase',
+            category: 'CONNEXION',
+            status: 'REUSSI',
+            summary: `Projet ${firebaseProjectId} · Base ${firestoreDatabaseId}`,
+            detail: 'projectId, apiKey et firestoreDatabaseId présents.',
+            checkedAt,
+          });
+        } else {
+          checks.push({
+            id: 'firebase_config_file',
+            label: 'Configuration Firebase',
+            category: 'CONNEXION',
+            status: 'ECHEC',
+            summary: 'Configuration Firebase incomplète.',
+            reason: !firebaseProjectId ? 'projectId manquant' : 'apiKey manquante',
+            checkedAt,
+          });
+        }
+      }
+    } catch (err) {
+      checks.push({
+        id: 'firebase_config_file',
+        label: 'Configuration Firebase',
+        category: 'CONNEXION',
+        status: 'ECHEC',
+        summary: 'Erreur lecture firebase-applet-config.json.',
+        reason: err instanceof Error ? err.message : 'Erreur JSON',
+        checkedAt,
+      });
+    }
+
+    // 3. Règles d'accès Firestore (firestore.rules)
+    const rulesPath = path.resolve(process.cwd(), 'firestore.rules');
+    try {
+      if (!fs.existsSync(rulesPath)) {
+        checks.push({
+          id: 'firestore_rules_audit',
+          label: 'Règles d’accès Firestore',
+          category: 'REGLES',
+          status: 'ECHEC',
+          summary: 'Fichier firestore.rules introuvable.',
+          reason: 'Aucune règle de sécurité Firestore présente sur le disque.',
+          checkedAt,
+        });
+      } else {
+        const rulesSrc = fs.readFileSync(rulesPath, 'utf8');
+        const requiredCollections = [
+          'utilisateurs',
+          'publicites',
+          'panneau_publicitaire',
+          'paiements_recus',
+          'abonnements',
+          'commandes',
+          'sauvegardes_admin',
+          'parametres',
+        ];
+        const missingCols = requiredCollections.filter((col) => !rulesSrc.includes(`/${col}/`));
+        const hasDefaultDeny = /match\s+\/\{document=\*\*\}\s*\{\s*allow\s+read,\s*write:\s*if\s+false;/m.test(rulesSrc);
+        const hasBossGuard = rulesSrc.includes('isFounderAdmin()') || rulesSrc.includes('isAdmin()');
+        if (missingCols.length === 0 && hasDefaultDeny && hasBossGuard) {
+          checks.push({
+            id: 'firestore_rules_audit',
+            label: 'Règles d’accès Firestore',
+            category: 'REGLES',
+            status: 'REUSSI',
+            summary: `firestore.rules actif (${requiredCollections.length}/${requiredCollections.length} collections critiques + refus par défaut)`,
+            detail: 'Contrôle Boss vérifié et fermeture par défaut /{document=**} active.',
+            checkedAt,
+          });
+        } else {
+          const reasons: string[] = [];
+          if (missingCols.length > 0) reasons.push(`Collections non couvertes : ${missingCols.join(', ')}`);
+          if (!hasDefaultDeny) reasons.push('Refus par défaut /{document=**} manquant');
+          if (!hasBossGuard) reasons.push('Garde Boss/Admin absente');
+          checks.push({
+            id: 'firestore_rules_audit',
+            label: 'Règles d’accès Firestore',
+            category: 'REGLES',
+            status: 'ECHEC',
+            summary: 'Règles Firestore incomplètes.',
+            reason: reasons.join(' · '),
+            checkedAt,
+          });
+        }
+      }
+    } catch (err) {
+      checks.push({
+        id: 'firestore_rules_audit',
+        label: 'Règles d’accès Firestore',
+        category: 'REGLES',
+        status: 'ECHEC',
+        summary: 'Impossible de lire firestore.rules.',
+        reason: err instanceof Error ? err.message : 'Erreur lecture fichier',
+        checkedAt,
+      });
+    }
+
+    // 4. Base serveur NAYOpro & collections critiques
+    const activeAds = resolveBillboardAds(db, false);
+    const backupList = listPlatformBackups();
+    const serverCounts = computeRule15BackupCounts(db as unknown as Record<string, unknown>);
+    checks.push({
+      id: 'server_critical_data',
+      label: 'Collections critiques (serveur)',
+      category: 'SERVEUR',
+      status: serverCounts.membres > 0 ? 'REUSSI' : 'ECHEC',
+      summary: `${serverCounts.membres} membres · ${activeAds.length} pubs · ${serverCounts.paiements} paiements · ${backupList.length} sauvegarde(s)`,
+      detail: `Devis: ${db.quotes.length} · Commandes matériaux: ${db.materialOrders.length} · Factures: ${db.invoices.length}`,
+      ...(serverCounts.membres === 0 ? { reason: 'Aucun compte membre détecté dans la base serveur.' } : {}),
+      checkedAt,
+    });
+
+    // 5. Stockage médias réels (vérification HTTP HEAD réelle sur les URLs médias allowlistées)
+    const mediaCandidates: Array<{ label: string; url: string; expectedType: 'VIDEO' | 'PHOTO' }> = [];
+    for (const ad of activeAds) {
+      const videoUrl =
+        (typeof ad.videoUrl === 'string' && ad.videoUrl.startsWith('https://') ? ad.videoUrl : '') ||
+        (typeof ad.videoDataUrl === 'string' && ad.videoDataUrl.startsWith('https://') ? ad.videoDataUrl : '') ||
+        (Array.isArray(ad.mediaItems)
+          ? ad.mediaItems.find((m) => m.type === 'VIDEO' && (m.mediaUrl || m.dataUrl || '').startsWith('https://'))?.mediaUrl ||
+            ad.mediaItems.find((m) => m.type === 'VIDEO' && (m.mediaUrl || m.dataUrl || '').startsWith('https://'))?.dataUrl ||
+            ''
+          : '');
+      if (videoUrl) {
+        mediaCandidates.push({ label: `${ad.title || ad.id} (vidéo)`, url: videoUrl, expectedType: 'VIDEO' });
+      } else {
+        const photoUrl =
+          (typeof ad.imageUrl === 'string' && ad.imageUrl.startsWith('https://') ? ad.imageUrl : '') ||
+          (typeof ad.photoDataUrl === 'string' && ad.photoDataUrl.startsWith('https://') ? ad.photoDataUrl : '');
+        if (photoUrl) {
+          mediaCandidates.push({ label: `${ad.title || ad.id} (photo)`, url: photoUrl, expectedType: 'PHOTO' });
+        }
+      }
+    }
+
+    const ALLOWED_MEDIA_HOSTS = new Set(['res.cloudinary.com', 'firebasestorage.googleapis.com', 'storage.googleapis.com']);
+    if (mediaCandidates.length === 0) {
+      checks.push({
+        id: 'media_storage_check',
+        label: 'Stockage médias (Cloudinary / vidéos)',
+        category: 'MEDIAS',
+        status: 'NON_VERIFIE',
+        summary: 'Aucun média distant HTTPS trouvé sur les publicités actives.',
+        reason: 'Aucune URL Cloudinary ou Firebase Storage à tester.',
+        checkedAt,
+      });
+    } else {
+      const t0 = Date.now();
+      let okMedia = 0;
+      const failedMedia: string[] = [];
+      const okDetails: string[] = [];
+      for (const item of mediaCandidates.slice(0, 12)) {
+        try {
+          const parsed = new URL(item.url);
+          if (parsed.protocol !== 'https:' || !ALLOWED_MEDIA_HOSTS.has(parsed.hostname.toLowerCase())) {
+            failedMedia.push(`${item.label} (hôte non autorisé)`);
+            continue;
+          }
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 6000);
+          try {
+            const headRes = await fetch(item.url, { method: 'HEAD', signal: controller.signal });
+            if (headRes.ok) {
+              okMedia += 1;
+              const ct = headRes.headers.get('content-type') || 'inconnu';
+              const len = Number(headRes.headers.get('content-length') || 0);
+              okDetails.push(`${item.label}: HTTP ${headRes.status} (${ct}${len > 0 ? `, ${(len / 1024 / 1024).toFixed(2)} Mo` : ''})`);
+            } else {
+              failedMedia.push(`${item.label}: HTTP ${headRes.status}`);
+            }
+          } finally {
+            clearTimeout(timer);
+          }
+        } catch (err) {
+          failedMedia.push(`${item.label}: ${err instanceof Error ? err.message : 'inaccessible'}`);
+        }
+      }
+      const latencyMs = Date.now() - t0;
+      if (okMedia === mediaCandidates.length) {
+        checks.push({
+          id: 'media_storage_check',
+          label: 'Stockage médias (Cloudinary / vidéos)',
+          category: 'MEDIAS',
+          status: 'REUSSI',
+          summary: `${okMedia}/${mediaCandidates.length} média(s) distant(s) accessibles (HTTP 200)`,
+          detail: okDetails.join(' · '),
+          latencyMs,
+          checkedAt,
+        });
+      } else {
+        checks.push({
+          id: 'media_storage_check',
+          label: 'Stockage médias (Cloudinary / vidéos)',
+          category: 'MEDIAS',
+          status: 'ECHEC',
+          summary: `${okMedia}/${mediaCandidates.length} média(s) accessibles · ${failedMedia.length} en erreur`,
+          reason: failedMedia.join(' · '),
+          detail: okDetails.join(' · '),
+          latencyMs,
+          checkedAt,
+        });
+      }
+    }
+
+    res.json({
+      ok: true,
+      checkedAt,
+      checkedAtHeure,
+      firebaseProjectId,
+      firestoreDatabaseId,
+      checks,
+    });
+  });
+
+  app.get('/api/admin/control-center/sync-preview', requireAuth, requireRole('ADMIN'), (_req: AuthenticatedRequest, res) => {
+    const db = getDb();
+    let targetProjectId = 'non-configuré';
+    let targetDatabaseId = '(default)';
+    try {
+      const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+      if (fs.existsSync(configPath)) {
+        const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as Record<string, unknown>;
+        if (typeof parsed.projectId === 'string' && parsed.projectId.trim()) {
+          targetProjectId = parsed.projectId.trim();
+        }
+        if (typeof parsed.firestoreDatabaseId === 'string' && parsed.firestoreDatabaseId.trim()) {
+          targetDatabaseId = parsed.firestoreDatabaseId.trim();
+        }
+      }
+    } catch {
+      // keep default
+    }
+
+    const activeAds = resolveBillboardAds(db, false);
+    const nonAdminUsers = (db.users || []).filter((u) => u && u.role !== 'ADMIN' && !u.inactiveCleanedAt);
+    const collections = [
+      {
+        collection: 'publicites',
+        label: 'Publicités actives (Panneau & TV)',
+        recordCount: activeAds.length,
+        sampleIds: activeAds.slice(0, 5).map((a) => `${a.title || a.id} (${a.mediaType || 'MEDIA'})`),
+        overwriteScope: 'Fusion (merge) des fiches publicitaires sans écraser les vidéos existantes.',
+      },
+      {
+        collection: 'partenaires',
+        label: 'Partenaires officiels',
+        recordCount: (db.partners || []).length,
+        sampleIds: (db.partners || []).slice(0, 5).map((p) => p.name || p.id),
+        overwriteScope: 'Fusion (merge) des fiches partenaires par ID.',
+      },
+      {
+        collection: 'experts',
+        label: 'Prestataires / Experts / Entreprises',
+        recordCount: (db.providers || []).length,
+        sampleIds: (db.providers || []).slice(0, 5).map((p) => p.name || p.id),
+        overwriteScope: 'Fusion (merge) des profils prestataires et abonnements par ID.',
+      },
+      {
+        collection: 'produits_marche',
+        label: 'Produits & Matériaux du Marché',
+        recordCount: (db.materials || []).length,
+        sampleIds: (db.materials || []).slice(0, 5).map((m) => m.name || m.id),
+        overwriteScope: 'Fusion (merge) des articles du marché par ID.',
+      },
+      {
+        collection: 'utilisateurs',
+        label: 'Membres (hors comptes Admin/secrets)',
+        recordCount: nonAdminUsers.length,
+        sampleIds: nonAdminUsers.slice(0, 5).map((u) => `${u.name}${u.matricule ? ` (${u.matricule})` : ''}`),
+        overwriteScope: 'Fusion (merge) des champs publics/profil — aucun mot de passe ni code secret envoyé.',
+      },
+      {
+        collection: 'demandes',
+        label: 'Demandes & Devis',
+        recordCount: (db.quotes || []).length,
+        sampleIds: (db.quotes || []).slice(0, 5).map((q) => q.quoteNumber || q.id),
+        overwriteScope: 'Fusion (merge) des demandes/devis par ID.',
+      },
+      {
+        collection: 'alertes_sos',
+        label: 'Alertes SOS',
+        recordCount: (db.sosAlerts || []).length,
+        sampleIds: (db.sosAlerts || []).slice(0, 5).map((s) => s.id),
+        overwriteScope: 'Fusion (merge) des alertes SOS par ID.',
+      },
+      {
+        collection: 'parametres',
+        label: 'Configuration site (version & veille)',
+        recordCount: 1,
+        sampleIds: ['runtime_config'],
+        overwriteScope: 'Mise à jour de runtime_config uniquement.',
+      },
+    ];
+
+    const totalRecordsToWrite = collections.reduce((acc, c) => acc + c.recordCount, 0);
+
+    res.json({
+      ok: true,
+      preview: {
+        direction: 'Serveur NAYOpro (data/nayopro-db.json) → Firebase Firestore',
+        sourceLabel: 'Base serveur NAYOpro locale',
+        targetProjectId,
+        targetDatabaseId,
+        deletionPolicy:
+          'AUCUNE SUPPRESSION SILENCIEUSE — Écriture uniquement par ajout/fusion (merge: true). Aucun document existant dans Firebase n’est supprimé.',
+        overwriteWarning:
+          'Les documents existants dans Firebase portant le même identifiant verront leurs champs mis à jour depuis la base serveur NAYOpro. Les vidéos publicitaires existantes sont protégées et ne sont jamais remplacées par une image par défaut.',
+        preSyncBackupRequired: true,
+        totalRecordsToWrite,
+        collections,
+        generatedAt: new Date().toISOString(),
+      },
+    });
+  });
+
   app.post('/api/admin/enter-client-mode', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
     if (req.authUser?.isClientPreview) {
       res.status(403).json({ error: 'Déjà en mode Aperçu Client.' });
@@ -1272,10 +1669,90 @@ export function registerAdminRoutes(app: Express): void {
     });
     res.json({
       ok: true,
+      isClientPreview: true,
+      previewSandboxId: jti,
       clientToken,
       clientUser: sanitizeUser(clientUser),
       expiresInSec: Math.floor(CLIENT_PREVIEW_TTL_MS / 1000),
     });
+  });
+
+  app.post('/api/admin/exit-client-mode', requireAuth, (req: AuthenticatedRequest, res) => {
+    let closedCount = 0;
+    if (req.authUser?.isClientPreview && req.authUser.jti) {
+      if (clientPreviewSandboxes.delete(req.authUser.jti)) {
+        closedCount += 1;
+      }
+      res.json({ ok: true, closedSandboxes: closedCount, exitedAt: new Date().toISOString() });
+      return;
+    }
+    if (req.authUser?.role === 'ADMIN' && req.authUser.isBoss) {
+      const requestedId = sanitizeText(req.body?.previewSandboxId, 128);
+      if (requestedId && clientPreviewSandboxes.has(requestedId)) {
+        const entry = clientPreviewSandboxes.get(requestedId);
+        if (entry && entry.adminUserId === req.authUser.id) {
+          clientPreviewSandboxes.delete(requestedId);
+          closedCount += 1;
+        }
+      } else {
+        for (const [key, entry] of clientPreviewSandboxes.entries()) {
+          if (entry.adminUserId === req.authUser.id) {
+            clientPreviewSandboxes.delete(key);
+            closedCount += 1;
+          }
+        }
+      }
+      res.json({ ok: true, closedSandboxes: closedCount, exitedAt: new Date().toISOString() });
+      return;
+    }
+    res.status(403).json({ error: 'Accès non autorisé.' });
+  });
+
+  app.get('/api/admin/client-preview/test-orders', requireAuth, (req: AuthenticatedRequest, res) => {
+    if (!req.authUser?.isClientPreview) {
+      res.status(403).json({ error: 'Réservé à la session Mode Client (aperçu Admin).' });
+      return;
+    }
+    const db = getDb();
+    const materialOrders = (db.materialOrders || []).filter((o) => o.isTestOrder || String(o.orderNumber || '').startsWith('TEST-'));
+    const quotes = (db.quotes || []).filter((q) => q.isTestOrder || String(q.quoteNumber || '').startsWith('TEST-'));
+    const commerceOrders = (db.commerceOrders || []).filter((o) => o.isTestOrder || String(o.orderNumber || '').startsWith('TEST-'));
+    const cielOuvertOrders = (db.cielOuvertOrders || []).filter((o) => String(o.orderNumber || '').startsWith('TEST-'));
+    res.json({
+      ok: true,
+      isClientPreview: true,
+      totalTestOrders: materialOrders.length + quotes.length + commerceOrders.length + cielOuvertOrders.length,
+      materialOrders,
+      quotes,
+      commerceOrders,
+      cielOuvertOrders,
+    });
+  });
+
+  app.delete('/api/admin/client-preview/test-orders', requireAuth, (req: AuthenticatedRequest, res) => {
+    if (!req.authUser?.isClientPreview) {
+      res.status(403).json({ error: 'Réservé à la session Mode Client (aperçu Admin).' });
+      return;
+    }
+    const db = getDb();
+    const targetId = typeof req.query?.id === 'string' ? req.query.id.trim() : '';
+    let removed = 0;
+    const filterOut = <T extends { id: string }>(arr: T[] | undefined): T[] => {
+      if (!Array.isArray(arr)) return [];
+      if (!targetId) {
+        removed += arr.length;
+        return [];
+      }
+      const next = arr.filter((item) => item.id !== targetId);
+      removed += arr.length - next.length;
+      return next;
+    };
+    db.materialOrders = filterOut(db.materialOrders);
+    db.quotes = filterOut(db.quotes);
+    db.commerceOrders = filterOut(db.commerceOrders);
+    db.cielOuvertOrders = filterOut(db.cielOuvertOrders);
+    db.invoices = filterOut(db.invoices);
+    res.json({ ok: true, removed, remaining: db.materialOrders.length + db.quotes.length + (db.commerceOrders?.length || 0) });
   });
 
   app.post('/api/admin/broadcasts', requireAuth, requireRole('ADMIN'), (req, res) => {

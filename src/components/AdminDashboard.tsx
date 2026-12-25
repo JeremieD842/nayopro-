@@ -41,6 +41,7 @@ import {
 } from 'lucide-react';
 import { AdminBibliothequePanel } from './AdminBibliothequePanel.tsx';
 import { AdminBossPowerPanel } from './AdminBossPowerPanel.tsx';
+import { AdminControlCenterPanel } from './AdminControlCenterPanel.tsx';
 import { AdminGlobalSearchPanel } from './admin/AdminGlobalSearchPanel.tsx';
 import {
   matchesTolerantQuery,
@@ -1625,7 +1626,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             type="button"
             onClick={() => void boss.handleCheckFirebaseReadiness()}
             disabled={boss.checkingFirebaseReady}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#071A3E] text-xs font-black whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#071A3E] text-xs font-black whitespace-nowrap shrink-0 disabled:opacity-60"
           >
             <ShieldCheck className="w-4 h-4" />
             {boss.checkingFirebaseReady ? 'Vérification...' : 'Vérifier Firebase'}
@@ -1633,34 +1634,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <button
             type="button"
             onClick={() => void ops.handleSyncAllToFirebase()}
-            disabled={ops.syncingFirestore}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-extrabold whitespace-nowrap shrink-0"
+            disabled={ops.syncingFirestore || ops.loadingSyncPreview}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-extrabold whitespace-nowrap shrink-0 disabled:opacity-60"
           >
             <Upload className="w-4 h-4" />
             {ops.syncingFirestore
               ? tx(lang, 'Synchro...', 'Ezali kotinda...', 'Syncing...', 'Inasawazisha...')
-              : tx(lang, 'Synchroniser vers Firebase', 'Tinda na Firebase', 'Sync to Firebase', 'Sawazisha Firebase')}
+              : ops.loadingSyncPreview
+                ? 'Aperçu...'
+                : tx(lang, 'Synchroniser vers Firebase', 'Tinda na Firebase', 'Sync to Firebase', 'Sawazisha Firebase')}
           </button>
           <button
             type="button"
             onClick={() => void ops.handleVerifyClientMode()}
             disabled={ops.verifyingClient}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold whitespace-nowrap shrink-0 disabled:opacity-60"
           >
             <Eye className="w-4 h-4 text-[#FFC107]" />
             {ops.verifyingClient
-              ? tx(lang, 'Vérif...', 'Ezali kotala...', 'Checking...', 'Inakagua...')
+              ? tx(lang, 'Ouverture...', 'Ezali kofungola...', 'Opening...', 'Inafungua...')
               : tx(lang, 'Vérifier en mode Client', 'Tala lokola Client', 'Verify Client Mode', 'Kagua kama Mteja')}
           </button>
           {onEnterClientMode && (
             <button
               type="button"
-              onClick={() => void ops.handleEnterClientModeClick()}
+              onClick={() => void ops.handleEnterClientModeClick({ tab: 'market' })}
               disabled={ops.enteringClientMode}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FFC107] hover:bg-amber-300 text-[#071A3E] text-xs font-black whitespace-nowrap shrink-0 shadow-sm disabled:opacity-60"
             >
               <Users className="w-4 h-4" />
-              {ops.enteringClientMode ? 'Ouverture...' : 'MODE CLIENT / COMMANDER COMME UN CLIENT'}
+              {ops.enteringClientMode ? 'Ouverture...' : 'Commander comme un client'}
             </button>
           )}
           <button
@@ -1730,6 +1733,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </button>
         </div>
       </div>
+
+      {/* CENTRE DE CONTRÔLE RÉEL (RÈGLE 17 : VÉRIFIER FIREBASE + SYNCHRONISER AVEC APERÇU & SAUVEGARDE PRÉALABLE) */}
+      <AdminControlCenterPanel
+        verificationReport={boss.firebaseVerificationReport}
+        checkingFirebase={boss.checkingFirebaseReady}
+        onRunVerifyFirebase={() => void boss.handleCheckFirebaseReadiness()}
+        syncPreview={ops.firebaseSyncPreview}
+        loadingSyncPreview={ops.loadingSyncPreview}
+        syncingFirestore={ops.syncingFirestore}
+        onConfirmSync={() => void ops.handleConfirmFirebaseSync()}
+        onCancelSync={ops.handleCancelFirebaseSync}
+        syncReport={ops.firebaseSyncReport}
+        onDismissSyncReport={() => ops.setFirebaseSyncReport(null)}
+      />
 
       {/* BOUTON MARCHÉ CIEL OUVERT : [ ACTIVER / DÉSACTIVER ] — INTERRUPTEUR MAÎTRE BOSS */}
       <div

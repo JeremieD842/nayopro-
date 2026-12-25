@@ -7,14 +7,15 @@ import {
   lookupReferenceOnline,
   markBlockedAttemptReviewedOnline,
   publishProviderAndSubscriberOnline,
+  runRealFirebaseVerificationOnline,
   savePaiementRecuOnline,
   saveReclamationOnline,
   updateAbonnementDecisionOnline,
-  verifyFirebaseCollectionsReadyOnline,
 } from '../../lib/firestoreSync.ts';
 import { tx } from '../../lib/i18n.tsx';
 import type {
   BlockedAttemptRecord,
+  ControlCenterVerificationReport,
   ExpertProfile,
   PaiementRecu,
   PaymentOperator,
@@ -101,6 +102,8 @@ export function useAdminSecurityBoss(core: AdminCoreContext) {
   const [smsSaving, setSmsSaving] = useState(false);
 
   const [checkingFirebaseReady, setCheckingFirebaseReady] = useState(false);
+  const [firebaseVerificationReport, setFirebaseVerificationReport] =
+    useState<ControlCenterVerificationReport | null>(null);
   const [firebaseReadinessBanner, setFirebaseReadinessBanner] = useState<{
     message: string;
     details: string[];
@@ -387,13 +390,29 @@ export function useAdminSecurityBoss(core: AdminCoreContext) {
   const handleCheckFirebaseReadiness = async () => {
     setCheckingFirebaseReady(true);
     try {
-      const res = (await verifyFirebaseCollectionsReadyOnline()) as any;
-      const msg = typeof res === 'object' && res?.message ? res.message : 'Toutes les collections Firebase sont prêtes et vérifiées.';
-      const details = typeof res === 'object' && res?.details ? res.details : ['Firestore & Storage configurés sans erreur.'];
-      setFirebaseReadinessBanner({ message: msg, details });
-      notifySuccess(msg);
+      const report = await runRealFirebaseVerificationOnline();
+      setFirebaseVerificationReport(report);
+      const summaryLine =
+        report.overallStatus === 'VERIFIE'
+          ? `Vérification Firebase réussie (${report.checkedAtHeure}) : ${report.passedCount}/${report.totalCount} contrôles réussis (${report.percentVerified} %).`
+          : report.overallStatus === 'PARTIEL'
+            ? `Vérification partielle (${report.checkedAtHeure}) : ${report.passedCount}/${report.totalCount} réussis, ${report.unverifiedCount} non vérifié(s).`
+            : `Vérification en échec (${report.checkedAtHeure}) : ${report.passedCount}/${report.totalCount} réussis, ${report.failedCount} échec(s).`;
+      setFirebaseReadinessBanner({
+        message: summaryLine,
+        details: report.checks.map(
+          (c) => `${c.label} : ${c.status === 'REUSSI' ? 'Réussi' : c.status === 'ECHEC' ? `Échoué (${c.reason || c.summary})` : `Non vérifié (${c.reason || c.summary})`}`
+        ),
+      });
+      if (report.overallStatus === 'VERIFIE') {
+        notifySuccess(summaryLine);
+      } else if (report.overallStatus === 'PARTIEL') {
+        setActionNotice(summaryLine);
+      } else {
+        notifyError(new Error(summaryLine), summaryLine);
+      }
     } catch (err) {
-      notifyError(err, 'Vérification Firebase incomplète.');
+      notifyError(err, 'Vérification Firebase échouée.');
     } finally {
       setCheckingFirebaseReady(false);
     }
@@ -739,6 +758,8 @@ export function useAdminSecurityBoss(core: AdminCoreContext) {
     setSmsRawInput,
     smsSaving,
     checkingFirebaseReady,
+    firebaseVerificationReport,
+    setFirebaseVerificationReport,
     firebaseReadinessBanner,
     setFirebaseReadinessBanner,
     refreshBackupsList,

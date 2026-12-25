@@ -2964,7 +2964,13 @@ export function optionalAuth(req: AuthenticatedRequest, _res: Response, next: Ne
       const db = getDb();
       const user = db.users.find((u) => u.id === payload.sub && !u.suspended);
       if (user && (payload.v ?? 1) === getUserSessionVersion(user)) {
-        req.authUser = { id: user.id, role: user.role, jti: payload.jti };
+        req.authUser = {
+          id: user.id,
+          role: user.role,
+          email: user.email,
+          isBoss: user.role === 'ADMIN' && isBossUserIdentity(user),
+          jti: payload.jti,
+        };
       }
     }
   }

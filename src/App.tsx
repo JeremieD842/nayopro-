@@ -570,7 +570,11 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       .getCielOuvertState()
       .then((res) => {
         if (res?.schedule) {
-          const isClientOpen = Boolean(res.schedule.enabled) && Boolean(res.marketWindow?.isOpen);
+          const isClientOpen =
+            !res.closed &&
+            Boolean(res.schedule.enabled) &&
+            res.schedule.mode !== 'FERME' &&
+            Boolean(res.marketWindow?.isOpen);
           setCielOuvertActive(isClientOpen);
           localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
         }
@@ -1338,7 +1342,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         clientPhone: currentUser?.phone || undefined,
       })
       .then((res) => {
-        if (firebaseAuth.currentUser) {
+        if (firebaseAuth.currentUser && !inAdminClientMode && currentUser?.id !== 'usr-client-preview-admin') {
           void saveDemandeOnline({
             id: res.order.id,
             requestType: 'MATERIAUX',
@@ -1473,13 +1477,15 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
 
   const handleEnterAdminClientMode = useCallback(async (options?: { tab?: MainTab; openStandby?: boolean }) => {
     if (!currentUser || currentUser.role !== 'ADMIN') return;
-    const currentAdminToken = getAuthToken();
+    const currentAdminToken = getAuthToken() || getSavedAdminSession()?.token;
     if (!currentAdminToken) return;
     try {
       const res = await api.adminEnterClientMode();
       if (!res?.ok || !res.clientToken || res.clientUser?.role !== 'CLIENT' || res.clientToken === currentAdminToken) {
         return;
       }
+      // Conserve systématiquement la session Boss dans localStorage + état React (jamais perdue)
+      saveAdminSession(currentAdminToken, currentUser);
       setSavedAdminSession({ token: currentAdminToken, user: currentUser });
       setAuthToken(res.clientToken);
       setCurrentUser(res.clientUser);
@@ -1496,13 +1502,15 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   }, [currentUser]);
 
   const handleReturnToAdminMode = useCallback(() => {
-    if (!savedAdminSession) return;
+    const adminBackup = savedAdminSession || getSavedAdminSession();
+    if (!adminBackup) return;
     const previewToken = getAuthToken();
-    if (previewToken && previewToken !== savedAdminSession.token) {
-      api.logout(previewToken).catch(() => {});
+    if (previewToken && previewToken !== adminBackup.token) {
+      api.adminExitClientMode(previewToken).catch(() => {});
     }
-    saveAdminSession(savedAdminSession.token, savedAdminSession.user);
-    setCurrentUser(savedAdminSession.user);
+    saveAdminSession(adminBackup.token, adminBackup.user);
+    setAuthToken(adminBackup.token);
+    setCurrentUser(adminBackup.user);
     setCurrentProvider(null);
     setSavedAdminSession(null);
     setInAdminClientMode(false);
@@ -2479,19 +2487,45 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         </div>
       )}
 
-      {inAdminClientMode && savedAdminSession && (
-        <div className="sticky top-0 z-40 bg-[#FFC107] text-[#071A3E] border-b-2 border-[#071A3E] px-4 py-2.5 shadow-lg">
-          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
-            <span className="text-xs sm:text-sm font-black">
-              Mode Client actif — Vous naviguez et commandez comme un client normal
-            </span>
-            <button
-              type="button"
-              onClick={handleReturnToAdminMode}
-              className="px-4 py-1.5 rounded-xl bg-[#071A3E] hover:bg-[#0D3678] text-white text-xs font-black shadow-md transition-colors"
-            >
-              RETOUR MODE ADMIN
-            </button>
+      {(inAdminClientMode || currentUser?.id === 'usr-client-preview-admin') && (savedAdminSession || getSavedAdminSession()) && (
+        <div
+          data-client-preview-banner="true"
+          className="sticky top-0 z-50 bg-[#FFC107] text-[#071A3E] border-b-2 border-[#071A3E] px-4 py-2.5 shadow-lg"
+        >
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2.5">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#071A3E] text-[#FFC107] text-[11px] font-black uppercase tracking-wide w-fit">
+                Mode Client (aperçu Admin)
+              </span>
+              <span className="text-xs font-extrabold">
+                Simulation sécurisée (TEST) — 0 commande réelle · 0 paiement réel · 0 notification prestataire
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => navigateTo('market')}
+                className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-[#071A3E] border border-[#071A3E]/30 text-xs font-extrabold transition-colors"
+              >
+                Commander comme un client (Test)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void api.clientPreviewDeleteTestOrders().catch(() => {});
+                }}
+                className="px-3 py-1.5 rounded-xl bg-red-600/15 hover:bg-red-600/25 text-red-950 border border-red-800/30 text-xs font-extrabold transition-colors"
+              >
+                Effacer les tests
+              </button>
+              <button
+                type="button"
+                onClick={handleReturnToAdminMode}
+                className="px-4 py-1.5 rounded-xl bg-[#071A3E] hover:bg-[#0D3678] text-white text-xs font-black shadow-md transition-colors"
+              >
+                Quitter le mode Client → Retour Admin
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -2770,7 +2804,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
             {activeTab === 'ciel-ouvert' && (
               <CielOuvertMarketView
                 currentUser={currentUser}
-                isAdmin={isFounderAdminEmail(currentUser?.email) || currentUser?.role === 'ADMIN'}
+                isAdmin={Boolean(
+                  isFounderAdminEmail(currentUser?.email) || currentUser?.role === 'ADMIN'
+                )}
+                onGoHome={() => navigateTo('home', 'accueil')}
                 onRequireAuth={() => {
                   setAuthDrawerMode('client');
                   setAuthDrawerOpen(true);

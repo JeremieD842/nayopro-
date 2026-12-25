@@ -21,7 +21,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { api, buildWhatsAppLink, getContactGoUrl } from '../lib/api.ts';
+import { api, buildWhatsAppLink, getContactGoUrl, isClientPreviewUser } from '../lib/api.ts';
 import {
   publishProductDirectOnline,
   saveDemandeOnline,
@@ -365,7 +365,8 @@ export const MarketView: React.FC<MarketViewProps> = ({
     );
     const sellerWalletActive = Boolean(matchedWalletRecord || matchedKyc || reserveItem.sellerId?.startsWith('sel-'));
 
-    if (reservePayByNayo) {
+    const isClientPreview = isClientPreviewUser(currentUser);
+    if (reservePayByNayo && !isClientPreview) {
       if (!sellerWalletActive) {
         setReserveError(
           'Paiement par NAYO PRO bloqué : le vendeur n’a pas encore activé son Wallet officiel auprès de l’Admin.'
@@ -397,85 +398,91 @@ export const MarketView: React.FC<MarketViewProps> = ({
           clientName: currentUser?.name || undefined,
           clientPhone: reservePhone.trim() || currentUser?.phone || undefined,
         });
-        void saveDemandeOnline({
-          id: orderRes.order.id,
-          requestType: 'MATERIAUX',
-          clientName: orderRes.order.clientName || currentUser?.name || 'Client NAYOPRO',
-          clientPhone: reservePhone.trim() || currentUser?.phone || undefined,
-          providerName: reserveItem.supplier,
-          serviceLabel: `${reserveItem.name} (x${reserveQty})`,
-          commune: deliveryCommune,
-          estimatedPriceCdf: totalCdf,
-          details: `Commande ${orderRes.order.orderNumber} · ${reserveQty} × ${reserveItem.name} via ${reserveOperator}`,
-        }).catch(() => {});
 
-        if (reservePayByNayo) {
-          const officialWalletPhone =
-            matchedWalletRecord?.walletNumber ||
-            matchedKyc?.activatedWalletNumber ||
-            matchedKyc?.phone ||
-            reserveItem.sellerPhone ||
-            'Plateforme NAYO PRO';
-          const mobileOperator: 'M-Pesa' | 'Orange Money' | 'Airtel Money' =
-            reserveOperator === 'Orange Money' || reserveOperator === 'Airtel Money'
-              ? reserveOperator
-              : 'M-Pesa';
-          const capEntry = {
-            id: `pay-cap-ord-${Date.now()}`,
-            submittedAt: new Date().toISOString(),
-            payerName: currentUser?.name || 'Client NAYOPRO',
-            payerPhone: reservePhone.trim() || currentUser?.phone || '+243',
-            beneficiaryName: reserveItem.supplier,
-            beneficiaryPhone: officialWalletPhone,
-            targetType: 'COMMANDE_MARCHE' as const,
-            targetRef: `${orderRes.order.orderNumber || orderRes.order.id} · ${reserveItem.name}`,
-            amount: totalCdf,
-            currency: 'CDF' as const,
-            operator: mobileOperator,
-            transactionRef: reserveTxRef.trim().toUpperCase(),
-            screenshotUrl: reserveCaptureUrl,
-            status: 'EN_ATTENTE' as const,
-          };
-          savePaymentCaptures([capEntry, ...getPaymentCaptures()]);
+        // Sécurité Règle 17 : en Mode Client (aperçu Admin), aucune écriture Firestore ni localStorage réel !
+        if (!isClientPreview) {
+          void saveDemandeOnline({
+            id: orderRes.order.id,
+            requestType: 'MATERIAUX',
+            clientName: orderRes.order.clientName || currentUser?.name || 'Client NAYOPRO',
+            clientPhone: reservePhone.trim() || currentUser?.phone || undefined,
+            providerName: reserveItem.supplier,
+            serviceLabel: `${reserveItem.name} (x${reserveQty})`,
+            commune: deliveryCommune,
+            estimatedPriceCdf: totalCdf,
+            details: `Commande ${orderRes.order.orderNumber} · ${reserveQty} × ${reserveItem.name} via ${reserveOperator}`,
+          }).catch(() => {});
 
-          const existingDebts = getVendorDebts();
-          const commissionCdf = Math.round(totalCdf * 0.2);
-          saveVendorDebts([
-            {
-              id: `debt-${Date.now()}`,
-              vendorId: reserveItem.sellerId || 'vendor',
-              vendorName: reserveItem.supplier,
-              vendorMatricule: matchedWalletRecord?.matricule || matchedKyc?.matricule || 'NAYO-VD-PRO',
-              vendorPhone: officialWalletPhone,
-              orderNumber: orderRes.order.orderNumber || `CMD-${Date.now()}`,
-              saleAmountUsd: Number((totalCdf / (rates.usdToCdf || 2300)).toFixed(2)),
-              debtUsd: Number((commissionCdf / (rates.usdToCdf || 2300)).toFixed(2)),
-              createdAt: new Date().toISOString(),
-              hoursElapsed: 0,
-              reminderCount: 0,
-              blocked: false,
-              status: 'IMPAYEE',
-            },
-            ...existingDebts,
-          ]);
+          if (reservePayByNayo) {
+            const officialWalletPhone =
+              matchedWalletRecord?.walletNumber ||
+              matchedKyc?.activatedWalletNumber ||
+              matchedKyc?.phone ||
+              reserveItem.sellerPhone ||
+              'Plateforme NAYO PRO';
+            const mobileOperator: 'M-Pesa' | 'Orange Money' | 'Airtel Money' =
+              reserveOperator === 'Orange Money' || reserveOperator === 'Airtel Money'
+                ? reserveOperator
+                : 'M-Pesa';
+            const capEntry = {
+              id: `pay-cap-ord-${Date.now()}`,
+              submittedAt: new Date().toISOString(),
+              payerName: currentUser?.name || 'Client NAYOPRO',
+              payerPhone: reservePhone.trim() || currentUser?.phone || '+243',
+              beneficiaryName: reserveItem.supplier,
+              beneficiaryPhone: officialWalletPhone,
+              targetType: 'COMMANDE_MARCHE' as const,
+              targetRef: `${orderRes.order.orderNumber || orderRes.order.id} · ${reserveItem.name}`,
+              amount: totalCdf,
+              currency: 'CDF' as const,
+              operator: mobileOperator,
+              transactionRef: reserveTxRef.trim().toUpperCase(),
+              screenshotUrl: reserveCaptureUrl,
+              status: 'EN_ATTENTE' as const,
+            };
+            savePaymentCaptures([capEntry, ...getPaymentCaptures()]);
+
+            const existingDebts = getVendorDebts();
+            const commissionCdf = Math.round(totalCdf * 0.2);
+            saveVendorDebts([
+              {
+                id: `debt-${Date.now()}`,
+                vendorId: reserveItem.sellerId || 'vendor',
+                vendorName: reserveItem.supplier,
+                vendorMatricule: matchedWalletRecord?.matricule || matchedKyc?.matricule || 'NAYO-VD-PRO',
+                vendorPhone: officialWalletPhone,
+                orderNumber: orderRes.order.orderNumber || `CMD-${Date.now()}`,
+                saleAmountUsd: Number((totalCdf / (rates.usdToCdf || 2300)).toFixed(2)),
+                debtUsd: Number((commissionCdf / (rates.usdToCdf || 2300)).toFixed(2)),
+                createdAt: new Date().toISOString(),
+                hoursElapsed: 0,
+                reminderCount: 0,
+                blocked: false,
+                status: 'IMPAYEE',
+              },
+              ...existingDebts,
+            ]);
+          }
         }
 
         setReserveSuccess(
-          reservePayByNayo
-            ? tx(
-                lang,
-                `Paiement protégé NAYO PRO enregistré (${formatPrimary(totalCdf)}) ! Preuve ${reserveTxRef.toUpperCase()} acceptée et transmise à l’Admin.`,
-                `Kofuta na NAYO PRO endimami (${formatPrimary(totalCdf)})!`,
-                `Protected NAYO PRO payment submitted (${formatPrimary(totalCdf)})! Proof accepted.`,
-                `Malipo yaliyolindwa na NAYO PRO yametumwa (${formatPrimary(totalCdf)})!`
-              )
-            : tx(
-                lang,
-                `Réservation confirmée : ${reserveQty} × ${reserveItem.name} (${formatPrimary(totalCdf)}) via ${reserveOperator}. Le vendeur ${reserveItem.supplier} vous contacte rapidement.`,
-                `Kobomba endimami : ${reserveQty} × ${reserveItem.name} (${formatPrimary(totalCdf)}) na ${reserveOperator}. Moteki ${reserveItem.supplier} akobenga yo noki.`,
-                `Reservation confirmed: ${reserveQty} × ${reserveItem.name} (${formatPrimary(totalCdf)}) via ${reserveOperator}. Seller ${reserveItem.supplier} will contact you shortly.`,
-                `Uhifadhi umethibitishwa: ${reserveQty} × ${reserveItem.name} (${formatPrimary(totalCdf)}) kupitia ${reserveOperator}. Muuzaji ${reserveItem.supplier} atawasiliana nawe hivi karibuni.`
-              )
+          isClientPreview
+            ? `COMMANDE TEST SIMULÉE (${orderRes.order.orderNumber || orderRes.order.id}) : ${reserveQty} × ${reserveItem.name} (${formatPrimary(totalCdf)}). Aucune commande réelle créée, aucun paiement réel débité, aucune notification envoyée au vendeur. Effacée automatiquement en quittant le mode Client.`
+            : reservePayByNayo
+              ? tx(
+                  lang,
+                  `Paiement protégé NAYO PRO enregistré (${formatPrimary(totalCdf)}) ! Preuve ${reserveTxRef.toUpperCase()} acceptée et transmise à l’Admin.`,
+                  `Kofuta na NAYO PRO endimami (${formatPrimary(totalCdf)})!`,
+                  `Protected NAYO PRO payment submitted (${formatPrimary(totalCdf)})! Proof accepted.`,
+                  `Malipo yaliyolindwa na NAYO PRO yametumwa (${formatPrimary(totalCdf)})!`
+                )
+              : tx(
+                  lang,
+                  `Réservation confirmée : ${reserveQty} × ${reserveItem.name} (${formatPrimary(totalCdf)}) via ${reserveOperator}. Le vendeur ${reserveItem.supplier} vous contacte rapidement.`,
+                  `Kobomba endimami : ${reserveQty} × ${reserveItem.name} (${formatPrimary(totalCdf)}) na ${reserveOperator}. Moteki ${reserveItem.supplier} akobenga yo noki.`,
+                  `Reservation confirmed: ${reserveQty} × ${reserveItem.name} (${formatPrimary(totalCdf)}) via ${reserveOperator}. Seller ${reserveItem.supplier} will contact you shortly.`,
+                  `Uhifadhi umethibitishwa: ${reserveQty} × ${reserveItem.name} (${formatPrimary(totalCdf)}) kupitia ${reserveOperator}. Muuzaji ${reserveItem.supplier} atawasiliana nawe hivi karibuni.`
+                )
         );
       } catch (err) {
         setReserveError(
@@ -514,15 +521,17 @@ export const MarketView: React.FC<MarketViewProps> = ({
           userName: currentUser?.name,
           urgent: true,
         });
-        void saveDemandeOnline({
-          id: demRes.demand.id,
-          requestType: 'MATERIAUX',
-          clientName: currentUser?.name || 'Client NAYOPRO',
-          clientPhone: demPhone || undefined,
-          serviceLabel: 'Vendeur Matériaux',
-          commune: demCommune,
-          details: demandNeed.trim(),
-        }).catch(() => {});
+        if (!isClientPreviewUser(currentUser)) {
+          void saveDemandeOnline({
+            id: demRes.demand.id,
+            requestType: 'MATERIAUX',
+            clientName: currentUser?.name || 'Client NAYOPRO',
+            clientPhone: demPhone || undefined,
+            serviceLabel: 'Vendeur Matériaux',
+            commune: demCommune,
+            details: demandNeed.trim(),
+          }).catch(() => {});
+        }
         setDemandSent(
           tx(
             lang,

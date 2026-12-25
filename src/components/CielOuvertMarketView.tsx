@@ -72,6 +72,7 @@ interface CielOuvertMarketViewProps {
   currentUser?: UserAccount | null;
   isAdmin?: boolean;
   onRequireAuth: () => void;
+  onGoHome?: () => void;
   onStartConversation?: (vendor: CielOuvertVendor) => void;
   onOpenSubscription?: (planId?: SubscriptionPlanId) => void;
   onSellerUpgraded?: (user: UserAccount, provider?: ExpertProfile | null) => void;
@@ -105,15 +106,18 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
   currentUser,
   isAdmin: isAdminProp = false,
   onRequireAuth,
+  onGoHome,
   onSellerUpgraded,
 }) => {
   useLanguage();
-  const { formatPrimary, currency } = useCurrency();
+  const { rates: liveAdminRates } = useCurrency();
   const isBoss = Boolean(
     isFounderAdminEmail(currentUser?.email) || isAdminProp || currentUser?.role === 'ADMIN'
   );
 
   const [loading, setLoading] = useState(true);
+  const [closedByServer, setClosedByServer] = useState(false);
+  const [closedMessage, setClosedMessage] = useState('Marché Ciel Ouvert temporairement fermé.');
   const [schedule, setSchedule] = useState<CielOuvertScheduleConfig | null>(null);
   const [marketWindow, setMarketWindow] = useState<CielOuvertMarketWindow | null>(null);
   const [formulas, setFormulas] = useState<CielOuvertFormulaConfig[]>([]);
@@ -122,11 +126,7 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
   const [liveSessions, setLiveSessions] = useState<CielOuvertLiveSessionSummary[]>([]);
   const [myOrders, setMyOrders] = useState<CielOuvertOrderRecord[]>([]);
   const [sellerOrders, setSellerOrders] = useState<CielOuvertOrderRecord[]>([]);
-  const { rates: liveAdminRates } = useCurrency();
   const [usdToCdf, setUsdToCdf] = useState<number>(() => liveAdminRates.usdToCdf);
-  useEffect(() => {
-    setUsdToCdf(liveAdminRates.usdToCdf);
-  }, [liveAdminRates.usdToCdf]);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
@@ -222,6 +222,9 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
   const loadState = useCallback(async () => {
     try {
       const data = await api.getCielOuvertState();
+      const isClosedNow = Boolean(data.closed || !data.schedule?.enabled || data.schedule?.mode === 'FERME');
+      setClosedByServer(isClosedNow);
+      if (data.message) setClosedMessage(data.message);
       setSchedule(data.schedule);
       setMarketWindow(data.marketWindow);
       setFormulas(data.formulas);
@@ -230,7 +233,13 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
       setLiveSessions(data.liveSessions);
       setMyOrders(data.myOrders);
       setSellerOrders(data.sellerOrders);
-      setUsdToCdf(liveAdminRates.usdToCdf || data.usdToCdf);
+      if (data.usdToCdf) setUsdToCdf(data.usdToCdf);
+      const isClientOpen =
+        !isClosedNow &&
+        Boolean(data.schedule?.enabled) &&
+        data.schedule?.mode !== 'FERME' &&
+        Boolean(data.marketWindow?.isOpen);
+      localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
       if (data.schedule) {
         setSchedMode(data.schedule.mode);
         setSchedStart(data.schedule.dailyStartTime);
@@ -625,13 +634,18 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
       const res = await api.adminToggleCielOuvert(nextTarget);
       setSchedule(res.schedule);
       setMarketWindow(res.marketWindow);
-      const isClientOpen = Boolean(res.schedule.enabled) && Boolean(res.marketWindow?.isOpen);
+      setFormulas(res.formulas);
+      if (res.usdToCdf) setUsdToCdf(res.usdToCdf);
+      const isClientOpen =
+        Boolean(res.schedule.enabled) &&
+        res.schedule.mode !== 'FERME' &&
+        Boolean(res.marketWindow?.isOpen);
       localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
       window.dispatchEvent(new Event('nayopro_ciel_ouvert_updated'));
       setBannerMsg(
         res.schedule.enabled
-          ? `BOUTON MARCHÉ CIEL OUVERT : ACTIVÉ — Programmation automatique (${res.schedule.dailyStartTime} - ${res.schedule.dailyEndTime} Kinshasa) en cours.`
-          : 'BOUTON MARCHÉ CIEL OUVERT : DÉSACTIVÉ — Le marché est immédiatement coupé pour tous les clients.'
+          ? `BOUTON MARCHÉ CIEL OUVERT : ACTIVÉ (${res.schedule.mode} · ${res.schedule.dailyStartTime} - ${res.schedule.dailyEndTime} Kinshasa).`
+          : 'BOUTON MARCHÉ CIEL OUVERT : DÉSACTIVÉ — Le marché est immédiatement fermé pour le public (données conservées).'
       );
     } catch (err) {
       setBannerErr(err instanceof Error ? err.message : 'Erreur lors du basculement.');
@@ -665,6 +679,41 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
     () => formulas.find((f) => f.id === resFormulaId) || formulas[0],
     [formulas, resFormulaId]
   );
+
+  const isPubliclyClosed = !isBoss && (closedByServer || (schedule !== null && (!schedule.enabled || schedule.mode === 'FERME')));
+
+  if (!loading && isPubliclyClosed) {
+    return (
+      <div className="max-w-2xl mx-auto px-4 py-14">
+        <div className="bg-white dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-700 rounded-3xl p-8 shadow-xl text-center space-y-5">
+          <div className="w-16 h-16 mx-auto rounded-2xl bg-slate-100 dark:bg-slate-800 text-[#071A3E] dark:text-[#FFC107] flex items-center justify-center">
+            <Power className="w-8 h-8" />
+          </div>
+          <div className="space-y-2">
+            <span className="inline-block px-3 py-1 rounded-full bg-red-100 text-red-800 text-xs font-black uppercase tracking-wider">
+              Accès fermé
+            </span>
+            <h1 className="font-display font-black text-2xl text-[#071A3E] dark:text-white">
+              Marché Ciel Ouvert temporairement fermé
+            </h1>
+            <p className="text-sm text-slate-600 dark:text-slate-300">
+              {closedMessage || 'Le Marché Ciel Ouvert est actuellement désactivé par l’administration NAYOpro. Revenez dès sa réouverture.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (onGoHome) onGoHome();
+              else window.location.hash = '';
+            }}
+            className="px-6 py-3 rounded-2xl bg-[#071A3E] hover:bg-black text-[#FFC107] font-black text-sm shadow-md"
+          >
+            Retour à l’accueil
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-6 space-y-6">
@@ -707,7 +756,7 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
                 <span>
                   <Calendar className="w-3.5 h-3.5 inline mr-1" />
                   Horaires : {marketWindow.dailyStartTime} → {marketWindow.dailyEndTime} (Kinshasa :{' '}
-                  {marketWindow.kinshasaNowLabel}) · Durée : {marketWindow.durationDays} jour(s) · Commission : {schedule?.commissionPercent ?? 0}%
+                  {marketWindow.kinshasaNowLabel}) · Durée : {marketWindow.durationDays} jour(s) · Taux : 1 USD = {usdToCdf.toLocaleString('fr-FR')} FC
                 </span>
               </p>
             )}
@@ -751,42 +800,66 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
           </div>
         </div>
 
-        {/* LES 4 FORMULES (2H, 6H, 10H, 24H) */}
+        {/* LES 4 FORMULES (2H, 6H, 10H, 24H) — PRIX FC & USD, DURÉE, PHOTOS, VIDÉOS, LIVE, BANDEAU, COMMISSION */}
         {formulas.length > 0 && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-5">
-            {formulas.map((f) => (
-              <div
-                key={f.id}
-                className="bg-white/10 backdrop-blur-md border border-white/15 rounded-2xl p-3.5 flex flex-col justify-between gap-2"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="px-2.5 py-0.5 rounded-lg bg-[#00C2A8] text-[#071A3E] font-black text-xs">
-                    {f.id}
-                  </span>
-                  <div className="text-right">
-                    <span className="font-black text-sm text-[#FFC107] block">
-                      {f.sourcePrice && f.sourceCurrency
-                        ? `${Number(f.sourcePrice).toLocaleString('fr-FR')} ${f.sourceCurrency}`
-                        : formatPrimary(f.priceCdf)}
-                    </span>
-                    <span className="text-[10px] font-bold text-slate-200 block">
-                      {currency !== (f.sourceCurrency || '').toUpperCase()
-                        ? `≈ ${formatPrimary(f.priceCdf)}`
-                        : `≈ ${f.priceUsd} $ · ${f.priceCdf.toLocaleString('fr-FR')} FC`}
-                    </span>
-                    {isBoss && (
-                      <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-emerald-500/25 border border-emerald-400/40 text-[9px] font-black text-emerald-200 uppercase">
-                        0 FC (Boss uniquement)
+            {formulas.map((f) => {
+              const durationText = f.durationLabel || (f.id === '2H' ? '2 h' : f.id === '6H' ? '6 h' : f.id === '10H' ? '10 h' : '24 h');
+              const liveEnabled = f.liveAllowed !== undefined ? f.liveAllowed : f.maxLiveMinutes > 0;
+              const liveHrs = Math.round((f.maxLiveMinutes / 60) * 10) / 10;
+              const liveText = liveEnabled
+                ? `Inclus (max ${f.maxLiveMinutes % 60 === 0 ? `${liveHrs} h` : `${f.maxLiveMinutes} min`})`
+                : 'Non inclus';
+              const hasBanner = f.bannerIncluded !== undefined ? f.bannerIncluded : Boolean(schedule?.bannerText);
+              const bannerValue = hasBanner ? (f.bannerLabel || schedule?.bannerText || 'MARCHÉ CIEL OUVERT - EN DIRECT') : 'Non inclus';
+              const commVal = f.commissionPercent !== undefined ? f.commissionPercent : (schedule?.commissionPercent ?? 0);
+              return (
+                <div
+                  key={f.id}
+                  className="bg-white/10 backdrop-blur-md border border-white/15 rounded-2xl p-4 flex flex-col justify-between gap-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="inline-block px-2.5 py-0.5 rounded-lg bg-[#00C2A8] text-[#071A3E] font-black text-xs">
+                        Formule {durationText}
                       </span>
-                    )}
+                      <p className="font-bold text-xs text-white mt-1.5">{f.label}</p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <span className="font-black text-sm text-[#FFC107] block">
+                        {f.priceCdf.toLocaleString('fr-FR')} FC
+                      </span>
+                      <span className="text-xs font-extrabold text-white block">
+                        {Number(f.priceUsd).toLocaleString('fr-FR')} $ USD
+                      </span>
+                      {isBoss && (
+                        <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-emerald-500/25 border border-emerald-400/40 text-[9px] font-black text-emerald-200 uppercase">
+                          0 FC (Boss)
+                        </span>
+                      )}
+                    </div>
                   </div>
+                  <dl className="grid grid-cols-2 gap-x-2 gap-y-1 text-[11px] border-t border-white/15 pt-2.5">
+                    <div className="text-slate-300">Durée :</div>
+                    <div className="text-white font-bold text-right">{durationText}</div>
+                    <div className="text-slate-300">Photos :</div>
+                    <div className="text-white font-bold text-right">{f.maxPhotos} max</div>
+                    <div className="text-slate-300">Vidéos :</div>
+                    <div className="text-white font-bold text-right">{f.maxVideos} max</div>
+                    <div className="text-slate-300">Live :</div>
+                    <div className="text-white font-bold text-right">{liveText}</div>
+                    <div className="text-slate-300">Commission :</div>
+                    <div className="text-white font-bold text-right">{commVal} %</div>
+                    <div className="col-span-2 pt-1 border-t border-white/10 text-[10.5px]">
+                      <span className="text-slate-300">Bandeau : </span>
+                      <span className={hasBanner ? 'text-[#FFC107] font-bold' : 'text-slate-400 font-semibold'}>
+                        {hasBanner ? `Inclus (${bannerValue})` : 'Non inclus'}
+                      </span>
+                    </div>
+                  </dl>
                 </div>
-                <div>
-                  <p className="font-bold text-xs text-white">{f.label}</p>
-                  <p className="text-[11px] text-slate-300 mt-0.5">{f.subtitle}</p>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

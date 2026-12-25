@@ -1188,15 +1188,19 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
       return;
     }
 
+    const isClientPreview = Boolean(req.authUser?.isClientPreview);
     const totalUsd = Math.round(product.priceUsd * quantity * 100) / 100;
     const commissionUsd = Math.round(totalUsd * 0.2 * 100) / 100;
     const sellerNetUsd = Math.round((totalUsd - commissionUsd) * 100) / 100;
     const nowIso = new Date().toISOString();
-    const orderNumber = `NP-${new Date().getFullYear()}-${String((db.commerceOrders?.length || 0) + 1001)}`;
+    const rawOrderNumber = `NP-${new Date().getFullYear()}-${String((db.commerceOrders?.length || 0) + 1001)}`;
+    const orderNumber = isClientPreview ? `TEST-${rawOrderNumber}` : rawOrderNumber;
 
-    product.stock -= quantity;
+    if (!isClientPreview) {
+      product.stock -= quantity;
+    }
     const order: CommerceOrder = {
-      id: `ord-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      id: `${isClientPreview ? 'test-ord' : 'ord'}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
       orderNumber,
       productId: product.id,
       productName: product.name,
@@ -1215,40 +1219,46 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
       shippingAddress,
       status: 'PAYE',
       escrowStatus: 'LOCKED',
-      sellerNotifiedAt: nowIso,
+      sellerNotifiedAt: isClientPreview ? undefined : nowIso,
+      ...(isClientPreview ? { isTestOrder: true } : {}),
       createdAt: nowIso,
       updatedAt: nowIso,
     };
 
     db.commerceOrders!.unshift(order);
-    addAdminLog(
-      `COMMANDE ESCROW ${orderNumber} (${totalUsd}$)`,
-      `Commission Nayo Pro 20% = ${commissionUsd}$ · Vendeur 80% = ${sellerNetUsd}$ (bloqué)`,
-      buyer.name,
-      getClientIp(req)
-    );
-    saveDatabase(db);
-
-    // PROMPT 4 : Alerte Email réelle au vendeur ("Nouvelle commande, envoie dans 48h")
-    const sellerUser = db.users.find((u) => u.id === product.sellerId);
-    if (sellerUser?.email && sendEmail) {
-      void sendEmail(
-        sellerUser.email,
-        `Nouvelle commande ${orderNumber} — envoie dans 48h | NAYO.PRO`,
-        `<div style="font-family:sans-serif;max-width:520px;margin:auto;padding:24px;border:1px solid #e2e8f0;border-radius:16px">
-          <h2 style="color:#0A8CA6;margin:0 0 12px">Paiement reçu, en attente d'envoi</h2>
-          <p>Commande <strong>${orderNumber}</strong> pour <strong>${product.name}</strong> (×${quantity}).</p>
-          <p>Total bloqué chez Nayo Pro : <strong>${totalUsd} $</strong> (ta part 80% = <strong>${sellerNetUsd} $</strong> · commission Nayo Pro 20% = <strong>${commissionUsd} $</strong>).</p>
-          <p>Adresse client : ${shippingAddress}</p>
-          <p style="color:#b91c1c;font-weight:bold">Envoie le colis dans les 48h et renseigne le numéro de suivi sur Nayo Pro.</p>
-        </div>`
+    if (!isClientPreview) {
+      addAdminLog(
+        `COMMANDE ESCROW ${orderNumber} (${totalUsd}$)`,
+        `Commission Nayo Pro 20% = ${commissionUsd}$ · Vendeur 80% = ${sellerNetUsd}$ (bloqué)`,
+        buyer.name,
+        getClientIp(req)
       );
+      saveDatabase(db);
+
+      // PROMPT 4 : Alerte Email réelle au vendeur ("Nouvelle commande, envoie dans 48h")
+      const sellerUser = db.users.find((u) => u.id === product.sellerId);
+      if (sellerUser?.email && sendEmail) {
+        void sendEmail(
+          sellerUser.email,
+          `Nouvelle commande ${orderNumber} — envoie dans 48h | NAYO.PRO`,
+          `<div style="font-family:sans-serif;max-width:520px;margin:auto;padding:24px;border:1px solid #e2e8f0;border-radius:16px">
+            <h2 style="color:#0A8CA6;margin:0 0 12px">Paiement reçu, en attente d'envoi</h2>
+            <p>Commande <strong>${orderNumber}</strong> pour <strong>${product.name}</strong> (×${quantity}).</p>
+            <p>Total bloqué chez Nayo Pro : <strong>${totalUsd} $</strong> (ta part 80% = <strong>${sellerNetUsd} $</strong> · commission Nayo Pro 20% = <strong>${commissionUsd} $</strong>).</p>
+            <p>Adresse client : ${shippingAddress}</p>
+            <p style="color:#b91c1c;font-weight:bold">Envoie le colis dans les 48h et renseigne le numéro de suivi sur Nayo Pro.</p>
+          </div>`
+        );
+      }
     }
 
     res.status(201).json({
       ok: true,
       order,
-      message: `Paiement sécurisé confirmé ! ${totalUsd}$ est bloqué chez Nayo Pro. Le vendeur a reçu l'alerte : "Nouvelle commande, envoie dans 48h".`,
+      ...(isClientPreview ? { isTestOrder: true } : {}),
+      message: isClientPreview
+        ? `Commande TEST (${orderNumber}) simulée en mode Aperçu Client : aucun paiement réel débité, aucun email envoyé au vendeur.`
+        : `Paiement sécurisé confirmé ! ${totalUsd}$ est bloqué chez Nayo Pro. Le vendeur a reçu l'alerte : "Nouvelle commande, envoie dans 48h".`,
     });
   });
 

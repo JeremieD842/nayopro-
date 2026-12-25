@@ -161,7 +161,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
       api
         .getCielOuvertState()
         .then((res) => {
-          const isClientOpen = Boolean(res.schedule.enabled) && Boolean(res.marketWindow?.isOpen);
+          const isClientOpen =
+            !res.closed &&
+            Boolean(res.schedule?.enabled) &&
+            res.schedule.mode !== 'FERME' &&
+            Boolean(res.marketWindow?.isOpen);
           setCielOuvertActive(isClientOpen);
           localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
           setCielOuvertLiveCount(res.liveSessions?.length || 0);

@@ -385,6 +385,7 @@ export interface QuoteRequest {
   proposal?: QuoteProposal;
   invoiceId?: string;
   archived?: boolean;
+  isTestOrder?: boolean;
   createdAt: string;
 }
 
@@ -444,6 +445,7 @@ export interface MaterialOrder {
   status: MaterialOrderStatus;
   whatsappAlertSentAt?: string;
   whatsappAlertMessage?: string;
+  isTestOrder?: boolean;
   updatedAt?: string;
   createdAt: string;
 }
@@ -1043,6 +1045,7 @@ export interface CommerceOrder {
   autoReleaseAt?: string;
   reviewed?: boolean;
   sellerNotifiedAt?: string;
+  isTestOrder?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -1805,6 +1808,10 @@ export interface CielOuvertFormulaLimits {
   maxPhotos: number;
   maxVideos: number;
   maxLiveMinutes: number;
+  liveAllowed?: boolean;
+  bannerIncluded?: boolean;
+  bannerLabel?: string;
+  commissionPercent?: number;
 }
 
 export interface CielOuvertFormulaConfig {
@@ -1812,13 +1819,19 @@ export interface CielOuvertFormulaConfig {
   label: string;
   shortLabel: string;
   subtitle: string;
+  durationLabel?: string;
   maxPhotos: number;
   maxVideos: number;
   maxLiveMinutes: number;
+  liveAllowed?: boolean;
+  bannerIncluded?: boolean;
+  bannerLabel?: string;
+  commissionPercent?: number;
   durationHours?: number;
   description?: string;
   priceUsd: number;
   priceCdf: number;
+  exchangeRateUsdToCdf?: number;
   sourceCurrency?: string;
   sourcePrice?: number;
   isMultiDayCapable: boolean;
@@ -1970,6 +1983,80 @@ export interface CielOuvertLiveSessionSummary {
   maxLiveMinutes: number;
   remainingSeconds: number;
 }
+
+export type ControlCenterCheckStatus = 'REUSSI' | 'ECHEC' | 'NON_VERIFIE';
+
+export interface ControlCenterCheckItem {
+  id: string;
+  label: string;
+  category: 'CONNEXION' | 'COLLECTIONS' | 'REGLES' | 'SESSION' | 'MEDIAS' | 'SERVEUR';
+  status: ControlCenterCheckStatus;
+  summary: string;
+  detail?: string;
+  reason?: string;
+  latencyMs?: number;
+  checkedAt: string;
+}
+
+export interface ControlCenterVerificationReport {
+  checkedAt: string;
+  checkedAtHeure: string;
+  overallStatus: 'VERIFIE' | 'PARTIEL' | 'ECHEC' | 'NON_VERIFIE';
+  passedCount: number;
+  failedCount: number;
+  unverifiedCount: number;
+  totalCount: number;
+  percentVerified: number;
+  checks: ControlCenterCheckItem[];
+  firebaseProjectId?: string;
+  firestoreDatabaseId?: string;
+}
+
+export interface FirebaseSyncPreviewCollection {
+  collection: string;
+  label: string;
+  recordCount: number;
+  sampleIds: string[];
+  overwriteScope: string;
+}
+
+export interface FirebaseSyncPreview {
+  direction: string;
+  sourceLabel: string;
+  targetProjectId: string;
+  targetDatabaseId: string;
+  deletionPolicy: string;
+  overwriteWarning: string;
+  preSyncBackupRequired: boolean;
+  totalRecordsToWrite: number;
+  collections: FirebaseSyncPreviewCollection[];
+  generatedAt: string;
+}
+
+export interface FirebaseSyncCollectionResult {
+  collection: string;
+  label: string;
+  attempted: number;
+  written: number;
+  failed: number;
+  verifiedReadable: boolean;
+  errors: string[];
+}
+
+export interface FirebaseSyncExecutionReport {
+  ok: boolean;
+  executedAt: string;
+  executedAtHeure: string;
+  preSyncBackupFilename?: string;
+  preSyncBackupVerified: boolean;
+  totalAttempted: number;
+  totalWritten: number;
+  totalFailed: number;
+  collections: FirebaseSyncCollectionResult[];
+  errors: string[];
+  summaryMessage: string;
+}
+
 
 
 
