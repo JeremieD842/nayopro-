@@ -1950,24 +1950,15 @@ function createInitialState(): DatabaseState {
     sosAlerts: [],
     cvLogs: [],
     assistantMetrics: {
-      totalConversations: 14,
-      helpedCount: 11,
-      pendingDemandsCreated: 1,
-      voiceSearchCount: 3,
-      photoSearchCount: 1,
-      voiceRegisterCount: 2,
-      missingServiceRequests: [
-        {
-          id: 'ms-seed-1',
-          label: 'Frigoriste Split',
-          count: 2,
-          lastCommune: 'Lemba',
-          lastRequestedAt: new Date().toISOString(),
-          addedToCatalog: true,
-        },
-      ],
+      totalConversations: 0,
+      helpedCount: 0,
+      pendingDemandsCreated: 0,
+      voiceSearchCount: 0,
+      photoSearchCount: 0,
+      voiceRegisterCount: 0,
+      missingServiceRequests: [],
       uxFeedbackNotes: [],
-      lastUsedAt: new Date().toISOString(),
+      lastUsedAt: '',
     },
     subscriptionConfig: structuredClone(INITIAL_SUBSCRIPTION_CONFIG),
     siteSettings: {
@@ -2331,8 +2322,34 @@ function hydrateStateFromParsed(parsed: Partial<DatabaseState>): DatabaseState {
     }
   }
 
+  let cleanedFakeAssistantSeed = false;
+  if (nextState.assistantMetrics) {
+    const am = nextState.assistantMetrics;
+    const missing = Array.isArray(am.missingServiceRequests) ? am.missingServiceRequests : [];
+    const hasSeedItem = missing.some((item) => item && item.id === 'ms-seed-1');
+    if (hasSeedItem) {
+      am.missingServiceRequests = missing.filter((item) => item && item.id !== 'ms-seed-1');
+      if (
+        am.totalConversations === 14 &&
+        am.helpedCount === 11 &&
+        am.pendingDemandsCreated === 1 &&
+        am.voiceSearchCount === 3 &&
+        am.photoSearchCount === 1 &&
+        am.voiceRegisterCount === 2
+      ) {
+        am.totalConversations = 0;
+        am.helpedCount = 0;
+        am.pendingDemandsCreated = 0;
+        am.voiceSearchCount = 0;
+        am.photoSearchCount = 0;
+        am.voiceRegisterCount = 0;
+      }
+      cleanedFakeAssistantSeed = true;
+    }
+  }
+
   const syncedMatricules = syncMatriculesAndProvinces(nextState, false);
-  if (cleanedDemoBossPhones || reencryptedLegacy || needsAdminSync || missingAdmin || syncedProvidersGeo || syncedMatricules || needsToutEn1Collections || !parsed.siteSettings || !parsed.visitorStats || !Array.isArray(parsed.broadcasts) || !fs.existsSync(DB_BACKUP_PATH)) {
+  if (cleanedFakeAssistantSeed || cleanedDemoBossPhones || reencryptedLegacy || needsAdminSync || missingAdmin || syncedProvidersGeo || syncedMatricules || needsToutEn1Collections || !parsed.siteSettings || !parsed.visitorStats || !Array.isArray(parsed.broadcasts) || !fs.existsSync(DB_BACKUP_PATH)) {
     saveDatabase(nextState);
   }
   return nextState;

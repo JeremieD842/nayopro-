@@ -627,7 +627,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
         >
           <span>{t.deptsAndServicesTitle}</span>
           <span className="text-[#00C2A8] font-black">
-            {tx(lang, 'Voir les 20 départements →', 'Tala bitape 20 →', 'View all 20 →', 'Ona zote 20 →')}
+            {tx(
+              lang,
+              `Voir les ${departments.length} départements →`,
+              `Tala bitape ${departments.length} →`,
+              `View all ${departments.length} →`,
+              `Ona zote ${departments.length} →`
+            )}
           </span>
         </button>
       </section>

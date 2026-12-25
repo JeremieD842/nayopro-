@@ -109,7 +109,7 @@ export function getKycSubmissions(): KycSubmission[] {
   } catch {
     // fallback
   }
-  return DEFAULT_KYC_SEED;
+  return [];
 }
 
 export function saveKycSubmissions(list: KycSubmission[]): void {
@@ -251,7 +251,7 @@ export function getPaymentCaptures(): PaymentCapture[] {
   } catch {
     // fallback
   }
-  return DEFAULT_PAYMENTS_SEED;
+  return [];
 }
 
 export function savePaymentCaptures(list: PaymentCapture[]): void {
@@ -385,7 +385,7 @@ export function getVendorDebts(): VendorDebt[] {
   } catch {
     // fallback
   }
-  return syncVendorDebtsLiveState(DEFAULT_DEBTS_SEED);
+  return [];
 }
 
 export function saveVendorDebts(list: VendorDebt[]): void {
@@ -522,7 +522,7 @@ export function getNayoClaims(): NayoClaim[] {
   } catch {
     // fallback
   }
-  return DEFAULT_CLAIMS_SEED;
+  return [];
 }
 
 export function saveNayoClaims(list: NayoClaim[]): void {
@@ -958,7 +958,7 @@ export function getCielOuvertVendors(): CielOuvertVendorRecord[] {
   } catch {
     // fallback
   }
-  return DEFAULT_CIEL_OUVERT_VENDORS_SEED;
+  return [];
 }
 
 export function saveCielOuvertVendors(list: CielOuvertVendorRecord[]): void {
@@ -1168,7 +1168,7 @@ export function getAdminOrders(): AdminOrderRecord[] {
   } catch {
     // fallback
   }
-  return DEFAULT_ADMIN_ORDERS_SEED;
+  return [];
 }
 
 export function saveAdminOrders(list: AdminOrderRecord[]): void {

@@ -897,14 +897,17 @@ export function registerAdminRoutes(app: Express): void {
             `Hoje, os clientes pediram ${pendingMissing.length} serviço(s) em falta: ${pendingMissing.map((m) => `${m.label} (${m.count}x em ${m.lastCommune || 'RDC'})`).join(', ')}. Deseja adicionar estes serviços ao catálogo?`,
             `Hoy, los clientes solicitaron ${pendingMissing.length} servicio(s) faltante(s): ${pendingMissing.map((m) => `${m.label} (${m.count}x en ${m.lastCommune || 'RDC'})`).join(', ')}. ¿Deseas añadir estos servicios al catálogo?`
           )
-        : trRep(
-            "Aucun nouveau service manquant en attente aujourd'hui : les 20 départements couvrent toutes les recherches.",
-            "Mosala mosusu ya sika oyo ezangi ezali te lelo : bitape 20 ekoki mpo na boluki nyonso.",
-            'No new missing services pending today: all 20 departments cover every search.',
-            'Hakuna huduma mpya zinazokosekana leo: idara 20 zinakidhi mahitaji yote.',
-            'Nenhum novo serviço em falta hoje: os 20 departamentos cobrem todas as pesquisas.',
-            'No hay nuevos servicios faltantes hoy: los 20 departamentos cubren todas las búsquedas.'
-          )
+        : (() => {
+            const activeDeptCount = (db.departments || []).filter((d) => d.active).length;
+            return trRep(
+              `Aucun nouveau service manquant en attente aujourd'hui : les ${activeDeptCount} départements couvrent toutes les recherches.`,
+              `Mosala mosusu ya sika oyo ezangi ezali te lelo : bitape ${activeDeptCount} ekoki mpo na boluki nyonso.`,
+              `No new missing services pending today: all ${activeDeptCount} departments cover every search.`,
+              `Hakuna huduma mpya zinazokosekana leo: idara ${activeDeptCount} zinakidhi mahitaji yote.`,
+              `Nenhum novo serviço em falta hoje: os ${activeDeptCount} departamentos cobrem todas as pesquisas.`,
+              `No hay nuevos servicios faltantes hoy: los ${activeDeptCount} departamentos cubren todas las búsquedas.`
+            );
+          })()
       : trRep(
           `Rapport du jour : ${db.assistantMetrics?.helpedCount || 0} clients aidés, ${quotesAccepted} devis acceptés, ${pendingMissing.length} service(s) manquant(s) à valider, ${complaintsCount} plainte(s) ouverte(s), ${praisedExperts.length} expert(s) félicité(s).`,
           `Lapolo ya lelo : ba clients ${db.assistantMetrics?.helpedCount || 0} basungami, ba devis ${quotesAccepted} endimami, misala ${pendingMissing.length} ezangi, makambo ${complaintsCount} efungwami, ba experts ${praisedExperts.length} bapambolami.`,
