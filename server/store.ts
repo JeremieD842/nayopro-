@@ -4,6 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { BOSS_EMAIL, BOSS_UID, isBossEmail, isSamePhoneNumber } from '../shared/boss.ts';
 import {
+  isForbiddenDefaultDatabaseId,
+  isForbiddenFirebaseProjectId,
+} from '../shared/databaseProtectionRule23.ts';
+import {
   BRAND_INFO,
   INITIAL_ADMIN_LOGS,
   INITIAL_APPLICATIONS,
@@ -1229,10 +1233,14 @@ function readFirebaseClientConfigForStore(): { projectId: string; databaseId: st
       firestoreDatabaseId?: string;
       apiKey?: string;
     };
-    if (!parsed.projectId || !parsed.firestoreDatabaseId || !parsed.apiKey) return null;
+    const dbId = typeof parsed.firestoreDatabaseId === 'string' ? parsed.firestoreDatabaseId.trim() : '';
+    const projectId = typeof parsed.projectId === 'string' ? parsed.projectId.trim() : '';
+    if (!parsed.apiKey || isForbiddenFirebaseProjectId(projectId) || isForbiddenDefaultDatabaseId(dbId)) {
+      return null;
+    }
     return {
-      projectId: parsed.projectId,
-      databaseId: parsed.firestoreDatabaseId,
+      projectId,
+      databaseId: dbId,
       apiKey: parsed.apiKey,
     };
   } catch {

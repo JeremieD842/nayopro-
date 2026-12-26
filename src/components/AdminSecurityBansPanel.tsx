@@ -108,12 +108,21 @@ export const AdminSecurityBansPanel: React.FC<AdminSecurityBansPanelProps> = ({ 
     }
   };
 
+  const [confirmRestoreId, setConfirmRestoreId] = useState<string | null>(null);
+  const [confirmRestorePhrase, setConfirmRestorePhrase] = useState('');
+
   const handleRestoreBackup = async (id: string) => {
+    if (confirmRestorePhrase.trim().toUpperCase() !== 'CONFIRMER') {
+      setErrorMsg('Confirmation explicite du Boss requise : tapez CONFIRMER.');
+      return;
+    }
     setBusyAction(true);
     setErrorMsg(null);
     setFeedback(null);
     try {
-      const res = await api.adminRestoreBackup(id);
+      const res = await api.adminRestoreBackup(id, true, 'CONFIRMER');
+      setConfirmRestoreId(null);
+      setConfirmRestorePhrase('');
       setFeedback(`Sauvegarde restaurée (${res.restoredLabel || 'OK'}).`);
       await loadSecurity();
       onDataChanged?.();
@@ -338,14 +347,47 @@ export const AdminSecurityBansPanel: React.FC<AdminSecurityBansPanelProps> = ({ 
                       {new Date(bk.createdAt).toLocaleString('fr-FR')} · {bk.counts?.ads ?? 0} pubs · {bk.counts?.users ?? 0} membres
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    disabled={busyAction}
-                    onClick={() => void handleRestoreBackup(bk.id)}
-                    className="px-2.5 py-1.5 rounded-lg bg-[#FFC107] text-[#071A3E] font-black text-[11px] shrink-0"
-                  >
-                    Restaurer
-                  </button>
+                  {confirmRestoreId === bk.id ? (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <input
+                        type="text"
+                        value={confirmRestorePhrase}
+                        onChange={(e) => setConfirmRestorePhrase(e.target.value)}
+                        placeholder="CONFIRMER"
+                        className="px-2 py-1 rounded-lg border border-amber-400 text-[11px] font-mono w-24"
+                      />
+                      <button
+                        type="button"
+                        disabled={busyAction || confirmRestorePhrase.trim().toUpperCase() !== 'CONFIRMER'}
+                        onClick={() => void handleRestoreBackup(bk.id)}
+                        className="px-2.5 py-1.5 rounded-lg bg-amber-500 text-[#071A3E] font-black text-[11px] disabled:opacity-45"
+                      >
+                        Valider
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmRestoreId(null);
+                          setConfirmRestorePhrase('');
+                        }}
+                        className="px-2 py-1.5 rounded-lg bg-slate-200 text-slate-700 font-bold text-[11px]"
+                      >
+                        Annuler
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busyAction}
+                      onClick={() => {
+                        setConfirmRestoreId(bk.id);
+                        setConfirmRestorePhrase('');
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#FFC107] text-[#071A3E] font-black text-[11px] shrink-0"
+                    >
+                      Restaurer
+                    </button>
+                  )}
                 </div>
               ))}
             </div>

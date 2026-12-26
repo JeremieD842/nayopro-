@@ -2346,9 +2346,11 @@ export function registerAdminOpsRoutes(app: Express): void {
   });
 
   app.post('/api/admin/inactivity-cleanup', requireAuth, requireRole('ADMIN'), (req, res) => {
-    if (req.body?.confirmCleanup !== true) {
+    const confirmPhrase = String(req.body?.confirmPhrase || '').trim().toUpperCase();
+    if (req.body?.confirmCleanup !== true || confirmPhrase !== 'NETTOYER') {
       res.status(400).json({
-        error: 'Confirmation explicite du Boss requise avant tout nettoyage de comptes inactifs.',
+        error:
+          'Confirmation explicite du Boss requise (confirmCleanup: true et mot-clé NETTOYER) avant tout nettoyage de comptes inactifs.',
       });
       return;
     }
@@ -2488,8 +2490,12 @@ export function registerAdminOpsRoutes(app: Express): void {
   });
 
   app.post('/api/admin/data/import', requireAuth, requireRole('ADMIN'), (req, res) => {
-    if (req.body?.confirmImport !== true) {
-      res.status(400).json({ error: 'Confirmation administrateur requise avant restauration des données.' });
+    const confirmPhrase = String(req.body?.confirmPhrase || '').trim().toUpperCase();
+    if (req.body?.confirmImport !== true || confirmPhrase !== 'CONFIRMER') {
+      res.status(400).json({
+        error:
+          'Confirmation explicite du Boss requise (confirmImport: true et mot-clé CONFIRMER) avant restauration globale.',
+      });
       return;
     }
     const rawBackup = req.body?.backup;

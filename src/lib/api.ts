@@ -1586,7 +1586,7 @@ export const api = {
       '/api/admin/notifications/mark-read',
       { method: 'POST', body: JSON.stringify(id ? { id } : {}) }
     ),
-  adminRunInactivityCleanup: (confirmCleanup = false) =>
+  adminRunInactivityCleanup: (confirmCleanup = false, confirmPhrase = '') =>
     request<{
       result: { warned: number; cleaned: number };
       preCleanupBackup?: PlatformBackupRecord;
@@ -1596,7 +1596,7 @@ export const api = {
       logs: AdminLogEntry[];
     }>('/api/admin/inactivity-cleanup', {
       method: 'POST',
-      body: JSON.stringify({ confirmCleanup }),
+      body: JSON.stringify({ confirmCleanup, confirmPhrase }),
     }),
   adminDownloadTraceabilityHtml: async (): Promise<void> => {
     const headers = new Headers();
@@ -1951,10 +1951,10 @@ export const api = {
       counts: Record<string, number>;
       data: Record<string, unknown>;
     }>('/api/admin/data/export'),
-  adminImportData: (backup: Record<string, unknown>, confirmImport: boolean) =>
+  adminImportData: (backup: Record<string, unknown>, confirmImport: boolean, confirmPhrase = '') =>
     request<{ ok: boolean; counts: Record<string, number>; stats: PlatformStats }>(
       '/api/admin/data/import',
-      { method: 'POST', body: JSON.stringify({ backup, confirmImport }) }
+      { method: 'POST', body: JSON.stringify({ backup, confirmImport, confirmPhrase }) }
     ),
   adminGetSafeBackupSummary: () =>
     request<import('./safeBackupUtils.ts').SafeBackupSummary>('/api/admin/data/safe-backup/summary'),
@@ -2397,10 +2397,10 @@ export const api = {
       },
     };
   },
-  adminRestoreBackup: (backup: unknown) =>
+  adminRestoreBackup: (backup: unknown, confirmImport = false, confirmPhrase = '') =>
     request<{ ok: boolean; restoredLabel?: string }>('/api/admin/data/import', {
       method: 'POST',
-      body: JSON.stringify({ backup, confirmImport: true }),
+      body: JSON.stringify({ backup, confirmImport, confirmPhrase }),
     }),
   adminGetImpactStats: () =>
     request<BillboardImpactResponse>('/api/admin/impact-stats').catch(() => ({
@@ -2639,6 +2639,15 @@ export const api = {
     a.remove();
     URL.revokeObjectURL(url);
   },
+  adminGetRule23Audit: (probeLive = false) =>
+    request<import('../../server/databaseProtectionRule23.ts').Rule23ServerAuditReport>(
+      `/api/admin/rule23/audit${probeLive ? '?probeLive=1' : ''}`
+    ),
+  adminRunRule23TestRestore: () =>
+    request<import('../../server/databaseProtectionRule23.ts').Rule23IsolatedRestoreTestReport>(
+      '/api/admin/rule23/test-restore',
+      { method: 'POST' }
+    ),
   adminGetBossAlerts: () =>
     request<{
       ok: boolean;

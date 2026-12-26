@@ -55,6 +55,7 @@ export const AdminSecuritySettings: React.FC<AdminSecuritySettingsProps> = ({
 }) => {
   const { tr: siteTr } = useLanguage();
   const [confirmingCleanup, setConfirmingCleanup] = useState(false);
+  const [cleanupConfirmPhrase, setCleanupConfirmPhrase] = useState('');
   const {
     lang,
     data,
@@ -531,15 +532,23 @@ export const AdminSecuritySettings: React.FC<AdminSecuritySettingsProps> = ({
                         'Hifadhi nakala kwanza + safisha akaunti zisizotumika?'
                       )}
                     </span>
+                    <input
+                      type="text"
+                      value={cleanupConfirmPhrase}
+                      onChange={(e) => setCleanupConfirmPhrase(e.target.value)}
+                      placeholder="Taper NETTOYER"
+                      className="px-2 py-1 rounded-lg border border-amber-400 bg-white text-[#071A3E] text-[11px] font-mono w-32"
+                    />
                     <button
                       type="button"
-                      disabled={runningCleanup}
+                      disabled={runningCleanup || cleanupConfirmPhrase.trim().toUpperCase() !== 'NETTOYER'}
                       onClick={() => {
                         setRunningCleanup(true);
                         void api
-                          .adminRunInactivityCleanup(true)
+                          .adminRunInactivityCleanup(true, 'NETTOYER')
                           .then((r) => {
                             setConfirmingCleanup(false);
+                            setCleanupConfirmPhrase('');
                             setActionNotice(
                               tx(
                                 lang,
@@ -560,14 +569,17 @@ export const AdminSecuritySettings: React.FC<AdminSecuritySettingsProps> = ({
                           })
                           .finally(() => setRunningCleanup(false));
                       }}
-                      className="px-2.5 py-1 rounded-lg bg-amber-600 text-white text-[11px] font-extrabold disabled:opacity-60"
+                      className="px-2.5 py-1 rounded-lg bg-amber-600 text-white text-[11px] font-extrabold disabled:opacity-45"
                     >
                       {runningCleanup ? '...' : tx(lang, 'Confirmer', 'Ndima', 'Confirm', 'Thibitisha')}
                     </button>
                     <button
                       type="button"
                       disabled={runningCleanup}
-                      onClick={() => setConfirmingCleanup(false)}
+                      onClick={() => {
+                        setConfirmingCleanup(false);
+                        setCleanupConfirmPhrase('');
+                      }}
                       className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 text-[11px] font-bold"
                     >
                       {tx(lang, 'Annuler', 'Tika', 'Cancel', 'Ghairi')}

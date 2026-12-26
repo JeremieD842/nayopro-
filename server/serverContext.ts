@@ -6,6 +6,10 @@ import type { NextFunction, Request, Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
 import { BOSS_EMAIL, BOSS_UID, isBossEmail, isSamePhoneNumber } from '../shared/boss.ts';
 import {
+  isForbiddenDefaultDatabaseId,
+  isForbiddenFirebaseProjectId,
+} from '../shared/databaseProtectionRule23.ts';
+import {
   ADMIN_SUPPORT_PHONE,
   CLIENT_PREVIEW_USER_ID,
   DATA_DIR,
@@ -3596,10 +3600,14 @@ export function readServerFirebaseConfig(): { projectId: string; databaseId: str
       firestoreDatabaseId?: string;
       apiKey?: string;
     };
-    if (!parsed.projectId || !parsed.firestoreDatabaseId || !parsed.apiKey) return null;
+    const dbId = typeof parsed.firestoreDatabaseId === 'string' ? parsed.firestoreDatabaseId.trim() : '';
+    const projectId = typeof parsed.projectId === 'string' ? parsed.projectId.trim() : '';
+    if (!parsed.apiKey || isForbiddenFirebaseProjectId(projectId) || isForbiddenDefaultDatabaseId(dbId)) {
+      return null;
+    }
     return {
-      projectId: parsed.projectId,
-      databaseId: parsed.firestoreDatabaseId,
+      projectId,
+      databaseId: dbId,
       apiKey: parsed.apiKey,
     };
   } catch {

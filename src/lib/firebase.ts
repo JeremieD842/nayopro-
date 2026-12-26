@@ -29,17 +29,21 @@ import {
   isBossEmail,
   isBossUser,
 } from '../../shared/boss.ts';
+import {
+  assertAllowedFirebaseProjectId,
+  assertNonDefaultFirestoreDatabaseId,
+} from '../../shared/databaseProtectionRule23.ts';
 
 export const ADMIN_FOUNDER_EMAIL = BOSS_EMAIL;
 export const ADMIN_FOUNDER_UID = BOSS_UID;
 export { BOSS_EMAIL, BOSS_UID, isBossEmail, isBossUser };
 
+assertAllowedFirebaseProjectId(firebaseConfig.projectId, 'client/firebase.ts');
 export const firebaseApp = initializeApp(firebaseConfig);
-const configuredDatabaseId = (firebaseConfig.firestoreDatabaseId || '').trim();
-const dbTarget =
-  !configuredDatabaseId || configuredDatabaseId === '(default)'
-    ? undefined
-    : configuredDatabaseId;
+const dbTarget = assertNonDefaultFirestoreDatabaseId(
+  firebaseConfig.firestoreDatabaseId,
+  'client/firebase.ts'
+);
 
 function createFirestoreDb() {
   if (typeof window !== 'undefined') {
@@ -65,11 +69,11 @@ function createFirestoreDb() {
           dbTarget
         );
       } catch {
-        return dbTarget ? getFirestore(firebaseApp, dbTarget) : getFirestore(firebaseApp);
+        return getFirestore(firebaseApp, dbTarget);
       }
     }
   }
-  return dbTarget ? getFirestore(firebaseApp, dbTarget) : getFirestore(firebaseApp);
+  return getFirestore(firebaseApp, dbTarget);
 }
 
 export const firestoreDb = createFirestoreDb();

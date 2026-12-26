@@ -29,6 +29,7 @@ export const AdminExemplesPanel: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [clearPhrase, setClearPhrase] = useState('');
   const [feedback, setFeedback] = useState<{ text: string; ok: boolean } | null>(null);
   const [canWrite, setCanWrite] = useState(false);
 
@@ -92,11 +93,19 @@ export const AdminExemplesPanel: React.FC = () => {
   };
 
   const handleClearAll = async () => {
+    if (clearPhrase.trim().toUpperCase() !== 'SUPPRIMER EXEMPLES') {
+      setFeedback({
+        text: 'Tapez exactement "SUPPRIMER EXEMPLES" pour confirmer la suppression.',
+        ok: false,
+      });
+      return;
+    }
     setBusy(true);
     setConfirmClearAll(false);
+    setClearPhrase('');
     setFeedback(null);
     try {
-      const count = await supprimerTousExemples();
+      const count = await supprimerTousExemples('SUPPRIMER EXEMPLES');
       setFeedback({ text: `${count} exemple(s) supprimé(s).`, ok: true });
       await load();
     } catch (err) {
@@ -162,18 +171,28 @@ export const AdminExemplesPanel: React.FC = () => {
           )}
 
           {confirmClearAll && (
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <input
+                type="text"
+                value={clearPhrase}
+                onChange={(e) => setClearPhrase(e.target.value)}
+                placeholder="Taper SUPPRIMER EXEMPLES"
+                className="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-red-500/50 text-white text-xs w-48"
+              />
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || clearPhrase.trim().toUpperCase() !== 'SUPPRIMER EXEMPLES'}
                 onClick={() => void handleClearAll()}
-                className="px-3 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-black"
+                className="px-3 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-black disabled:opacity-40"
               >
                 Confirmer suppression
               </button>
               <button
                 type="button"
-                onClick={() => setConfirmClearAll(false)}
+                onClick={() => {
+                  setConfirmClearAll(false);
+                  setClearPhrase('');
+                }}
                 className="px-3 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold"
               >
                 Annuler

@@ -670,12 +670,16 @@ export function useAdminSecurityBoss(core: AdminCoreContext) {
     }
   };
 
-  const handleConfirmBackupImport = async () => {
+  const handleConfirmBackupImport = async (confirmPhrase = '') => {
     if (!pendingBackupImport) return;
+    if (confirmPhrase.trim().toUpperCase() !== 'CONFIRMER') {
+      setActionNotice('Tapez exactement "CONFIRMER" avant de lancer la restauration des données.');
+      return;
+    }
     setImportingBackup(true);
     setActionNotice(null);
     try {
-      const res = await api.adminImportData(pendingBackupImport.rawPayload, true);
+      const res = await api.adminImportData(pendingBackupImport.rawPayload, true, 'CONFIRMER');
       setPendingBackupImport(null);
       setActionNotice(
         tx(

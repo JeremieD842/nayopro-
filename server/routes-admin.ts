@@ -4,6 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Express } from 'express';
 import { BOSS_EMAIL, BOSS_UID, isBossEmail, isSamePhoneNumber } from '../shared/boss.ts';
+import {
+  RULE23_ALLOWED_NAMED_DATABASE_ID,
+  RULE23_ALLOWED_PROJECT_ID,
+  isForbiddenDefaultDatabaseId,
+  isForbiddenFirebaseProjectId,
+} from '../shared/databaseProtectionRule23.ts';
 import { isExpertVerifiedStrict } from '../src/data/kinshasaData.ts';
 import { searchAdminGlobalRecords } from '../src/lib/adminGlobalSearch.ts';
 import {
@@ -104,6 +110,10 @@ import {
   saveDatabase,
   type DatabaseState,
 } from './store.ts';
+import {
+  buildRule23ServerAuditReport,
+  runRule23IsolatedRestoreSelfTest,
+} from './databaseProtectionRule23.ts';
 import { normalizeKinshasaPhone } from '../src/lib/geo.ts';
 
 export function registerAdminRoutes(app: Express): void {
@@ -1075,8 +1085,10 @@ export function registerAdminRoutes(app: Express): void {
         firestoreDatabaseId?: string;
       };
       const projectId = String(raw.projectId || '').trim();
-      const databaseId = String(raw.firestoreDatabaseId || '(default)').trim() || '(default)';
-      if (!projectId) return null;
+      const databaseId = String(raw.firestoreDatabaseId || '').trim();
+      if (isForbiddenFirebaseProjectId(projectId) || isForbiddenDefaultDatabaseId(databaseId)) {
+        return null;
+      }
       cachedFsConfig = { projectId, databaseId };
       return cachedFsConfig;
     } catch {
@@ -1308,7 +1320,7 @@ export function registerAdminRoutes(app: Express): void {
 
     const db = getDb();
     let firebaseProjectId = '';
-    let firestoreDatabaseId = '(default)';
+    let firestoreDatabaseId = 'ai-studio-nayoprolexpertis-ba2067fa-7147-4126-907b-5b77b431921a';
 
     // 1. Session Boss serveur
     const bossUser = db.users.find((u) => u.id === req.authUser?.id && u.role === 'ADMIN' && !u.suspended);
@@ -1353,16 +1365,18 @@ export function registerAdminRoutes(app: Express): void {
         firestoreDatabaseId =
           typeof parsed.firestoreDatabaseId === 'string' && parsed.firestoreDatabaseId.trim()
             ? parsed.firestoreDatabaseId.trim()
-            : '(default)';
+            : '';
+        const isDefaultDb = isForbiddenDefaultDatabaseId(firestoreDatabaseId);
+        const isForbiddenProject = isForbiddenFirebaseProjectId(firebaseProjectId);
         const hasApiKey = typeof parsed.apiKey === 'string' && parsed.apiKey.trim().length > 10;
-        if (firebaseProjectId && hasApiKey) {
+        if (!isForbiddenProject && hasApiKey && !isDefaultDb) {
           checks.push({
             id: 'firebase_config_file',
             label: 'Configuration Firebase',
             category: 'CONNEXION',
             status: 'REUSSI',
             summary: `Projet ${firebaseProjectId} · Base ${firestoreDatabaseId}`,
-            detail: 'projectId, apiKey et firestoreDatabaseId présents.',
+            detail: `Projet officiel ${RULE23_ALLOWED_PROJECT_ID}, apiKey et base nommée (non-(default)) verrouillés.`,
             checkedAt,
           });
         } else {
@@ -1371,8 +1385,16 @@ export function registerAdminRoutes(app: Express): void {
             label: 'Configuration Firebase',
             category: 'CONNEXION',
             status: 'ECHEC',
-            summary: 'Configuration Firebase incomplète.',
-            reason: !firebaseProjectId ? 'projectId manquant' : 'apiKey manquante',
+            summary: isForbiddenProject
+              ? `Règle 23 : projet non autorisé détecté (${firebaseProjectId || 'vide'}).`
+              : isDefaultDb
+                ? 'Règle 23 : basculement vers (default) détecté / base nommée absente.'
+                : 'Configuration Firebase incomplète.',
+            reason: isForbiddenProject
+              ? `Seul le projet officiel ${RULE23_ALLOWED_PROJECT_ID} est autorisé par Règle 23.`
+              : isDefaultDb
+                ? 'Base (default) interdite par Règle 23.'
+                : 'apiKey manquante',
             checkedAt,
           });
         }
@@ -1575,20 +1597,20 @@ export function registerAdminRoutes(app: Express): void {
   app.get('/api/admin/control-center/sync-preview', requireAuth, requireRole('ADMIN'), (_req: AuthenticatedRequest, res) => {
     const db = getDb();
     let targetProjectId = 'non-configuré';
-    let targetDatabaseId = '(default)';
+    let targetDatabaseId: string = RULE23_ALLOWED_NAMED_DATABASE_ID;
     try {
       const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
       if (fs.existsSync(configPath)) {
         const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as Record<string, unknown>;
-        if (typeof parsed.projectId === 'string' && parsed.projectId.trim()) {
-          targetProjectId = parsed.projectId.trim();
+        if (!isForbiddenFirebaseProjectId(parsed.projectId)) {
+          targetProjectId = String(parsed.projectId).trim();
         }
-        if (typeof parsed.firestoreDatabaseId === 'string' && parsed.firestoreDatabaseId.trim()) {
-          targetDatabaseId = parsed.firestoreDatabaseId.trim();
+        if (!isForbiddenDefaultDatabaseId(parsed.firestoreDatabaseId)) {
+          targetDatabaseId = String(parsed.firestoreDatabaseId).trim();
         }
       }
     } catch {
-      // keep default
+      // keep named database default
     }
 
     const activeAds = resolveBillboardAds(db, false);
@@ -2572,6 +2594,36 @@ export function registerAdminRoutes(app: Express): void {
     } catch (err) {
       res.status(409).json({
         error: err instanceof Error ? err.message : 'Retour arrière du code impossible.',
+      });
+    }
+  });
+
+  // =========================================================================
+  // RÈGLE 23 — PROTECTION DE LA BASE (AUDIT IDENTITÉ, PHOTOGRAPHIE, TEST ISOLÉ)
+  // =========================================================================
+  app.get('/api/admin/rule23/audit', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res) => {
+    try {
+      const includeLiveProbes = String(req.query?.probeLive || '') === '1';
+      const report = await buildRule23ServerAuditReport({ includeLiveProbes });
+      res.json(report);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Erreur lors de l’audit Règle 23.',
+      });
+    }
+  });
+
+  app.post('/api/admin/rule23/test-restore', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    if (!req.authUser?.isBoss && req.authUser?.role !== 'ADMIN') {
+      res.status(403).json({ error: 'Accès réservé au Boss Administrateur.' });
+      return;
+    }
+    try {
+      const result = runRule23IsolatedRestoreSelfTest();
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Échec du test isolé TEST REGLE 23.',
       });
     }
   });

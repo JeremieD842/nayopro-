@@ -475,7 +475,7 @@ export const CMS_PHASE1_SECURITY_CASES: Phase1RuleCase[] = [
       status: 'DRAFT',
       visibility: 'PUBLIC',
       authorUid: FOUNDER_UID,
-      mediaUrls: ['https://firebasestorage.googleapis.com/v0/b/curious-creek-9drm3.firebasestorage.app/o/cms_public%2Fdemo.jpg'],
+      mediaUrls: ['https://firebasestorage.googleapis.com/v0/b/nayopro-gratuit.firebasestorage.app/o/cms_public%2Fdemo.jpg'],
       createdAt: '__SERVER_TIME__',
       updatedAt: '__SERVER_TIME__',
     },

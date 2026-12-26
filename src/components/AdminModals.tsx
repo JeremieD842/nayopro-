@@ -58,6 +58,7 @@ interface AdminModalsProps {
 export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, boss, ads }) => {
   const { lang, data, dossierModal, setDossierModal, runLocked, isLocked } = core;
   const [brokenPhotoUrls, setBrokenPhotoUrls] = React.useState<Record<string, boolean>>({});
+  const [importConfirmPhrase, setImportConfirmPhrase] = React.useState('');
 
   const {
     editingMember,
@@ -1926,7 +1927,13 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
                 <AlertTriangle className="w-5 h-5 text-amber-600" />
                 {tx(lang, "Confirmer l'importation des données", 'Ndima bokotisi ya ba données', 'Confirm Data Import', 'Thibitisha Uingizaji wa Data')}
               </h3>
-              <button type="button" onClick={() => setPendingBackupImport(null)}>
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingBackupImport(null);
+                  setImportConfirmPhrase('');
+                }}
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -1943,19 +1950,38 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
               <span>{tx(lang, 'Factures :', 'Ba Factures :', 'Invoices:', 'Ankara:')} {pendingBackupImport.summary.invoices}</span>
               <span>{tx(lang, 'Demandes :', 'Basenga :', 'Requests:', 'Maombi:')} {pendingBackupImport.summary.problemRequests}</span>
             </div>
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-bold text-[#071A3E]">
+                Tapez <span className="font-mono text-red-700">CONFIRMER</span> pour autoriser la restauration (sauvegarde auto préalable incluse) :
+              </label>
+              <input
+                type="text"
+                value={importConfirmPhrase}
+                onChange={(e) => setImportConfirmPhrase(e.target.value)}
+                placeholder="CONFIRMER"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono text-xs uppercase"
+              />
+            </div>
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setPendingBackupImport(null)}
+                onClick={() => {
+                  setPendingBackupImport(null);
+                  setImportConfirmPhrase('');
+                }}
                 className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold"
               >
                 {tx(lang, 'Annuler', 'Tika', 'Cancel', 'Ghairi')}
               </button>
               <button
                 type="button"
-                disabled={importingBackup}
-                onClick={() => void handleConfirmBackupImport()}
-                className="px-4 py-2 rounded-xl bg-[#00C2A8] text-[#071A3E] font-extrabold"
+                disabled={importingBackup || importConfirmPhrase.trim().toUpperCase() !== 'CONFIRMER'}
+                onClick={() => {
+                  const phrase = importConfirmPhrase;
+                  setImportConfirmPhrase('');
+                  void handleConfirmBackupImport(phrase);
+                }}
+                className="px-4 py-2 rounded-xl bg-[#00C2A8] text-[#071A3E] font-extrabold disabled:opacity-45"
               >
                 {importingBackup
                   ? tx(lang, 'Restauration...', 'Ezali kozongisa...', 'Restoring...', 'Inarejesha...')

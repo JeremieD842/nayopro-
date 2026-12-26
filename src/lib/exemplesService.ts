@@ -10,6 +10,7 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  ensureAdminFirebaseSession,
   firebaseAuth,
   firestoreDb,
   handleFirestoreError,
@@ -314,6 +315,7 @@ export async function chargerExemples(): Promise<{
 }
 
 export async function supprimerExemple(col: ExempleCollection, id: string): Promise<void> {
+  await ensureAdminFirebaseSession({ interactive: false });
   try {
     await deleteDoc(doc(firestoreDb, col, id));
   } catch (err) {
@@ -322,7 +324,13 @@ export async function supprimerExemple(col: ExempleCollection, id: string): Prom
   }
 }
 
-export async function supprimerTousExemples(): Promise<number> {
+export async function supprimerTousExemples(confirmPhrase?: string): Promise<number> {
+  await ensureAdminFirebaseSession({ interactive: false });
+  if (String(confirmPhrase || '').trim().toUpperCase() !== 'SUPPRIMER EXEMPLES') {
+    throw new Error(
+      'Confirmation explicite du Boss requise : saisissez "SUPPRIMER EXEMPLES" avant toute suppression groupée.'
+    );
+  }
   const snap = await fetchExemples();
   const all = [...snap.livres, ...snap.groupes, ...snap.publications];
   for (const item of all) {
