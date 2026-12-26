@@ -1486,9 +1486,24 @@ export async function updateBillboardAdOnline(
     }
   }
 
-  // Supprimer l'ancienne vidéo du stockage si elle a été remplacée ou retirée
-  if (existingVideoUrl && existingVideoUrl !== finalVideoUrl) {
-    await deleteStorageObjectsByUrls([existingVideoUrl]).catch(() => {});
+  // Règle 22 : ne JAMAIS supprimer automatiquement l'ancienne vidéo du stockage lors d'une modification — archiver sa référence
+  if (existingVideoUrl && existingVideoUrl !== finalVideoUrl && isFirebaseAdminSignedIn()) {
+    const archiveId = toValidId(`trash_replaced_${exactId}_${Date.now()}`, 'trash');
+    await setDoc(doc(firestoreDb, 'fichiers_corbeille', archiveId), {
+      id: archiveId,
+      fileName: existingVideoUrl.split('/').pop()?.split('?')[0]?.slice(0, 180) || `${exactId}-old-video.mp4`,
+      title: `Ancien média — ${String(updateFields.title || raw.title || exactId).slice(0, 120)}`,
+      originalSource: 'publicites',
+      originalDocId: exactId,
+      storageProvider: /^https:\/\/res\.cloudinary\.com\//i.test(existingVideoUrl) ? 'cloudinary' : 'firebase_storage',
+      storagePathOrUrl: existingVideoUrl.slice(0, 500),
+      isPrivate: false,
+      status: 'TRASHED',
+      reason: 'Ancien média archivé automatiquement lors du remplacement (aucune perte)',
+      trashedAt: new Date().toISOString(),
+      trashedBy: firebaseAuth.currentUser?.email || 'Admin',
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
   }
 
   await markCatalogSynced({ adsSynced: true }).catch(() => {});
@@ -1778,7 +1793,10 @@ function queuePendingFirestoreAdDelete(adId: string): void {
   }
 }
 
-async function performFirestoreAdCleanup(adId: string): Promise<void> {
+async function performFirestoreAdCleanup(
+  adId: string,
+  options: { permanentDestroyStorage?: boolean } = {}
+): Promise<void> {
   const exactId = (adId || '').trim();
   if (!exactId) return;
   const safeAdId = !exactId.includes('/') ? exactId : toValidId(adId, 'ad');
@@ -1799,9 +1817,37 @@ async function performFirestoreAdCleanup(adId: string): Promise<void> {
 
   const existingEntries = docsToInspect.filter((entry) => entry.snap && entry.snap.exists());
   const storageUrlsToCleanup = new Set<string>();
+  let primarySnapshot: Record<string, unknown> | null = null;
   for (const entry of existingEntries) {
-    const urls = collectStorageUrlsFromAdDoc(entry.snap?.data() as Record<string, unknown>);
+    const docData = entry.snap?.data() as Record<string, unknown> | undefined;
+    if (docData && !primarySnapshot) primarySnapshot = docData;
+    const urls = collectStorageUrlsFromAdDoc(docData);
     urls.forEach((u) => storageUrlsToCleanup.add(u));
+  }
+
+  // Règle 22 : si mise en corbeille (non définitif), conserver une copie dans fichiers_corbeille & préserver les fichiers médias
+  if (options.permanentDestroyStorage !== true && primarySnapshot && isFirebaseAdminSignedIn()) {
+    const urlsArr = Array.from(storageUrlsToCleanup);
+    const firstUrl = urlsArr[0] || '';
+    const trashDocId = toValidId(`trash_ad_${safeAdId}`, 'trash');
+    await setDoc(doc(firestoreDb, 'fichiers_corbeille', trashDocId), {
+      id: trashDocId,
+      fileName:
+        (firstUrl ? firstUrl.split('/').pop()?.split('?')[0] : '') ||
+        `${String(primarySnapshot.title || safeAdId).slice(0, 120)}.mp4`,
+      title: String(primarySnapshot.title || safeAdId).slice(0, 180),
+      originalSource: 'publicites',
+      originalDocId: safeAdId,
+      storageProvider: /^https:\/\/res\.cloudinary\.com\//i.test(firstUrl) ? 'cloudinary' : 'firebase_storage',
+      storagePathOrUrl: firstUrl.slice(0, 500),
+      secondaryUrls: urlsArr.slice(0, 12),
+      isPrivate: false,
+      status: 'TRASHED',
+      reason: 'Publicité mise en corbeille récupérable (médias conservés)',
+      trashedAt: new Date().toISOString(),
+      trashedBy: firebaseAuth.currentUser?.email || 'Admin',
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
   }
 
   for (const colName of targetCollections) {
@@ -1820,9 +1866,16 @@ async function performFirestoreAdCleanup(adId: string): Promise<void> {
     }
   }
 
-  await deleteStorageObjectsByUrls(Array.from(storageUrlsToCleanup)).catch(() => {});
+  // Règle 22 : les fichiers distants ne sont détruits QUE sur confirmation explicite de suppression définitive
+  if (options.permanentDestroyStorage === true) {
+    await deleteStorageObjectsByUrls(Array.from(storageUrlsToCleanup)).catch(() => {});
+  }
   await deleteAdChunksForCampaign(safeAdId).catch(() => {});
   await markCatalogSynced({ adsSynced: true }).catch(() => {});
+}
+
+export async function permanentlyDestroyTrashMediaUrls(urls: string[]): Promise<void> {
+  await deleteStorageObjectsByUrls(urls);
 }
 
 export async function flushPendingFirestoreAdDeletes(): Promise<void> {
@@ -3821,6 +3874,9 @@ export function subscribeAllProduitsMarcheOnline(
   limitCount = 500
 ): () => void {
   const safeLimit = Math.max(20, Math.min(500, limitCount || 500));
+  if (!isFirebaseAdminSignedIn()) {
+    return subscribeProduitsMarchePaginated(safeLimit, onUpdate);
+  }
   return subscribeFirestoreCollectionShared(
     COLLECTIONS.produits,
     { orderByField: 'createdAt', orderDirection: 'desc', limitCount: safeLimit },
@@ -3957,17 +4013,42 @@ export async function deleteCvOnline(cvId: string): Promise<void> {
 
 export async function fetchOnlineMaterials(adminMode = false): Promise<MaterialItem[]> {
   const path = COLLECTIONS.produits;
+  const canReadAll = adminMode && isFirebaseAdminSignedIn();
   try {
-    const q = adminMode
-      ? query(collection(firestoreDb, path))
-      : query(collection(firestoreDb, path), where('inStock', '==', true));
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => materialFromDoc(d.data() as Record<string, unknown>, d.id));
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (/permission/i.test(msg) || /insufficient/i.test(msg)) {
-      handleFirestoreError(err, OperationType.LIST, path);
+    if (canReadAll) {
+      const snap = await getDocs(query(collection(firestoreDb, path)));
+      return snap.docs.map((d) => materialFromDoc(d.data() as Record<string, unknown>, d.id));
     }
+    const qByStatut = query(
+      collection(firestoreDb, path),
+      where('inStock', '==', true),
+      where('visible', '==', true),
+      where('statut', '==', 'approuve')
+    );
+    const qByStatus = query(
+      collection(firestoreDb, path),
+      where('inStock', '==', true),
+      where('visible', '==', true),
+      where('status', '==', 'approuve')
+    );
+    const [statutSnap, statusSnap] = await Promise.all([
+      getDocs(qByStatut),
+      getDocs(qByStatus).catch(() => null),
+    ]);
+    const merged = new Map<string, MaterialItem>();
+    for (const d of statutSnap.docs) {
+      const item = materialFromDoc(d.data() as Record<string, unknown>, d.id);
+      merged.set(item.id, item);
+    }
+    if (statusSnap) {
+      for (const d of statusSnap.docs) {
+        if (!merged.has(d.id)) {
+          merged.set(d.id, materialFromDoc(d.data() as Record<string, unknown>, d.id));
+        }
+      }
+    }
+    return Array.from(merged.values()).filter(isMaterialPubliclyVisible);
+  } catch (err) {
     console.warn(`Firestore list ${path} notice:`, err);
     return [];
   }
@@ -6926,7 +7007,20 @@ export async function runRealFirebaseVerificationOnline(): Promise<ControlCenter
 
   for (const col of criticalCollections) {
     try {
-      const q = query(collection(firestoreDb, col.name), limit(5));
+      const q =
+        !fbIsBoss && col.name === COLLECTIONS.produits
+          ? query(
+              collection(firestoreDb, col.name),
+              where('inStock', '==', true),
+              where('visible', '==', true),
+              where('statut', '==', 'approuve'),
+              limit(5)
+            )
+          : !fbIsBoss && col.name === COLLECTIONS.publicites
+            ? query(collection(firestoreDb, col.name), where('status', '==', 'ACTIVE'), limit(5))
+            : !fbIsBoss && col.name === COLLECTIONS.experts
+              ? query(collection(firestoreDb, col.name), where('subscriptionStatus', '==', 'ACTIF'), limit(5))
+              : query(collection(firestoreDb, col.name), limit(5));
       const snap = await Promise.race([
         getDocsFromServer(q),
         new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 7000)),

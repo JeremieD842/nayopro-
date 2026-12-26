@@ -1461,6 +1461,40 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id"]
+    },
+    "FileMetadataRecord": {
+      "title": "FileMetadataRecord",
+      "description": "Rule 22 central file metadata registry tracking storage provider, visibility, owner, and trash lifecycle.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "category": { "type": "string", "maxLength": 64 },
+        "storageProvider": { "type": "string", "enum": ["firebase_storage", "cloudinary", "server_local", "bundled_asset", "inline_data", "external_url"] },
+        "storagePathOrUrl": { "type": "string", "maxLength": 1000 },
+        "visibility": { "type": "string", "enum": ["PUBLIC", "AUTHENTICATED", "ADMIN_ONLY"] },
+        "status": { "type": "string", "enum": ["ACTIF", "ARCHIVE", "CORBEILLE", "SUPPRIME_DEFINITIF"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fileName", "storageProvider", "visibility", "status"]
+    },
+    "FileTrashRecord": {
+      "title": "FileTrashRecord",
+      "description": "Rule 22 recoverable trash record preserving media references and document snapshots until explicit permanent deletion confirmation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 220 },
+        "originalSource": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "originalDocId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storageProvider": { "type": "string", "enum": ["firebase_storage", "cloudinary", "server_local", "bundled_asset", "inline_data", "external_url"] },
+        "storagePathOrUrl": { "type": "string", "maxLength": 1000 },
+        "isPrivate": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["TRASHED", "RESTORED"] },
+        "trashedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fileName", "title", "originalSource", "originalDocId", "status", "isPrivate"]
     }
   },
   "firestore": {
@@ -1735,6 +1769,14 @@
     "/points/{pointId}": {
       "schema": { "$ref": "#/entities/PointRecord" },
       "description": "Admin-only points records scanned during full backups."
+    },
+    "/fichiers_metadonnees/{fileId}": {
+      "schema": { "$ref": "#/entities/FileMetadataRecord" },
+      "description": "Rule 22 Admin-only file metadata inventory."
+    },
+    "/fichiers_corbeille/{trashId}": {
+      "schema": { "$ref": "#/entities/FileTrashRecord" },
+      "description": "Rule 22 Admin-only recoverable file trash records."
     }
   }
 }

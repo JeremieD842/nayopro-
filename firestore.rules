@@ -662,5 +662,37 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create, update, delete: if isValidId(id) && isAdmin();
     }
+
+    // Règle 22 — Métadonnées des fichiers : strictement Admin
+    match /fichiers_metadonnees/{id} {
+      allow get: if isValidId(id) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isValidId(id)
+        && isAdmin()
+        && !hasSecretAdFields(incoming())
+        && incoming().id == id
+        && incoming().fileName is string && incoming().fileName.size() >= 1 && incoming().fileName.size() <= 255
+        && incoming().storageProvider in ['firebase_storage', 'cloudinary', 'server_local', 'bundled_asset', 'inline_data', 'external_url']
+        && incoming().visibility in ['PUBLIC', 'AUTHENTICATED', 'ADMIN_ONLY']
+        && incoming().status in ['ACTIF', 'ARCHIVE', 'CORBEILLE', 'SUPPRIME_DEFINITIF'];
+      allow delete: if isValidId(id) && isAdmin();
+    }
+
+    // Règle 22 — Corbeille récupérable des fichiers et médias : strictement Admin
+    match /fichiers_corbeille/{id} {
+      allow get: if isValidId(id) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isValidId(id)
+        && isAdmin()
+        && !hasSecretAdFields(incoming())
+        && incoming().id == id
+        && incoming().fileName is string && incoming().fileName.size() >= 1 && incoming().fileName.size() <= 255
+        && incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 220
+        && incoming().originalSource is string && incoming().originalSource.size() >= 1 && incoming().originalSource.size() <= 64
+        && incoming().originalDocId is string && incoming().originalDocId.size() >= 1 && incoming().originalDocId.size() <= 128
+        && incoming().status in ['TRASHED', 'RESTORED']
+        && incoming().isPrivate is bool;
+      allow delete: if isValidId(id) && isAdmin();
+    }
   }
 }

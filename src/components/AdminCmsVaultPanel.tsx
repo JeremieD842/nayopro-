@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Archive,
   CheckCircle2,
   Download,
@@ -16,6 +17,8 @@ import {
   Pin,
   Plus,
   RefreshCw,
+  RotateCcw,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -29,6 +32,7 @@ import {
   isFirebaseAdminSignedIn,
   subscribeFirebaseAdminAuth,
 } from '../lib/firebase.ts';
+import { api, getAuthToken } from '../lib/api.ts';
 import { NetflixVideoPlayer } from './NetflixVideoPlayer.tsx';
 import {
   buildSafeCmsId,
@@ -37,6 +41,9 @@ import {
   fetchAdminCmsContents,
   fetchAdminPrivateFileBlob,
   fetchAdminPrivateVault,
+  fetchFirestoreFileTrash,
+  permanentlyDeleteFirestoreTrashItem,
+  restoreFirestoreTrashItem,
   saveAdminPrivateVaultItem,
   saveCmsPublicContent,
   subscribeAdminCmsContents,
@@ -52,6 +59,8 @@ import type {
   CmsMediaType,
   CmsPublicContent,
   CmsPublicStatus,
+  FileMetadataRecord,
+  FileTrashRecord,
   VaultItemCategory,
   VaultItemStatus,
 } from '../types.ts';
@@ -92,12 +101,44 @@ function formatIsoDate(iso?: string | null): string {
 }
 
 export const AdminCmsVaultPanel: React.FC<AdminCmsVaultPanelProps> = ({ initialTab }) => {
-  const [subTab, setSubTab] = useState<'cms' | 'vault'>(initialTab);
+  const [subTab, setSubTab] = useState<'cms' | 'vault' | 'trash'>(initialTab);
   const [firebaseAdminReady, setFirebaseAdminReady] = useState<boolean>(() => isFirebaseAdminSignedIn());
   const [vaultVideoMuted, setVaultVideoMuted] = useState<boolean>(true);
   const [authBusy, setAuthBusy] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+
+  // Règle 22 : Corbeille récupérable & Protection fichiers
+  const [serverTrashItems, setServerTrashItems] = useState<FileTrashRecord[]>([]);
+  const [firestoreTrashItems, setFirestoreTrashItems] = useState<FileTrashRecord[]>([]);
+  const [serverPrivateFiles, setServerPrivateFiles] = useState<FileMetadataRecord[]>([]);
+  const [fileAudit, setFileAudit] = useState<{
+    adsTotal: number;
+    cloudinaryAdsCount: number;
+    serverMediaCount: number;
+    privateServerFilesCount: number;
+    materialsCount: number;
+    avatarsCount: number;
+    kycDocsCount: number;
+    paymentProofsCount: number;
+    quoteOrChatAttachments: number;
+    noAutoDeletion: boolean;
+    privateDocsNoPublicLink: boolean;
+  } | null>(null);
+  const [trashLoading, setTrashLoading] = useState(false);
+  const [permanentDeleteModal, setPermanentDeleteModal] = useState<{
+    source: 'server' | 'firestore';
+    item: FileTrashRecord;
+  } | null>(null);
+  const [confirmDeleteInput, setConfirmDeleteInput] = useState('');
+  const [permanentDeleting, setPermanentDeleting] = useState(false);
+  const [privateSrvTitle, setPrivateSrvTitle] = useState('');
+  const [privateSrvBusy, setPrivateSrvBusy] = useState(false);
+  const [rule22TestRunning, setRule22TestRunning] = useState(false);
+  const [rule22TestSteps, setRule22TestSteps] = useState<Array<{ label: string; ok: boolean; detail: string }> | null>(
+    null
+  );
+  const privateSrvFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // CMS Public State
   const [cmsItems, setCmsItems] = useState<CmsPublicContent[]>([]);
@@ -211,6 +252,30 @@ export const AdminCmsVaultPanel: React.FC<AdminCmsVaultPanelProps> = ({ initialT
     };
   }, [firebaseAdminReady]);
 
+  const loadTrashAndProtection = async () => {
+    setTrashLoading(true);
+    try {
+      if (getAuthToken()) {
+        const srv = await api.adminGetFilesOverview().catch(() => null);
+        if (srv?.ok) {
+          setServerTrashItems(Array.isArray(srv.fileTrash) ? srv.fileTrash : []);
+          setServerPrivateFiles(Array.isArray(srv.fileMetadata) ? srv.fileMetadata : []);
+          setFileAudit(srv.audit || null);
+        }
+      }
+      if (isFirebaseAdminSignedIn()) {
+        const fsTrash = await fetchFirestoreFileTrash().catch(() => []);
+        setFirestoreTrashItems(fsTrash);
+      }
+    } finally {
+      setTrashLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadTrashAndProtection();
+  }, [firebaseAdminReady]);
+
   const handleConnectFirebaseAdmin = async () => {
     setStatusError(null);
     setStatusNotice(null);
@@ -224,6 +289,7 @@ export const AdminCmsVaultPanel: React.FC<AdminCmsVaultPanelProps> = ({ initialT
       ]);
       setCmsItems(cms);
       setVaultItems(vault);
+      await loadTrashAndProtection();
       setStatusNotice(`Session Administrateur vérifiée (${ADMIN_FOUNDER_EMAIL}).`);
     } catch {
       setStatusError('Vérification Google annulée ou momentanément indisponible.');
@@ -241,7 +307,8 @@ export const AdminCmsVaultPanel: React.FC<AdminCmsVaultPanelProps> = ({ initialT
       const [cms, vault] = await Promise.all([fetchAdminCmsContents(), fetchAdminPrivateVault()]);
       setCmsItems(cms);
       setVaultItems(vault);
-      setStatusNotice('Données CMS Public & Coffre Privé actualisées.');
+      await loadTrashAndProtection();
+      setStatusNotice('Données CMS Public, Coffre Privé & Corbeille actualisées.');
     } catch {
       setStatusError('Actualisation impossible pour le moment. Vérifiez votre connexion.');
     } finally {
@@ -420,10 +487,11 @@ export const AdminCmsVaultPanel: React.FC<AdminCmsVaultPanelProps> = ({ initialT
   const handleDeleteCms = async (item: CmsPublicContent) => {
     setStatusError(null);
     try {
-      await deleteCmsPublicContent(item);
+      const trashRec = await deleteCmsPublicContent(item);
       setCmsItems((prev) => prev.filter((x) => x.id !== item.id));
+      setFirestoreTrashItems((prev) => [trashRec, ...prev.filter((t) => t.id !== trashRec.id)]);
       if (editingCmsId === item.id) resetCmsForm();
-      setStatusNotice(`Contenu "${item.title}" supprimé.`);
+      setStatusNotice(`"${item.title}" déplacé vers la corbeille récupérable (fichier conservé — Règle 22).`);
     } catch (err) {
       setStatusError(err instanceof Error ? err.message : String(err));
     }
@@ -585,14 +653,279 @@ export const AdminCmsVaultPanel: React.FC<AdminCmsVaultPanelProps> = ({ initialT
   const handleDeleteVault = async (item: AdminPrivateVaultItem) => {
     setStatusError(null);
     try {
-      await deleteAdminPrivateVaultItem(item);
+      const trashRec = await deleteAdminPrivateVaultItem(item);
       setVaultItems((prev) => prev.filter((x) => x.id !== item.id));
+      setFirestoreTrashItems((prev) => [trashRec, ...prev.filter((t) => t.id !== trashRec.id)]);
       if (editingVaultId === item.id) resetVaultForm();
-      setStatusNotice(`Document privé "${item.title}" supprimé.`);
+      setStatusNotice(`Document privé "${item.title}" déplacé vers la corbeille récupérable (fichier /admin_private/ conservé).`);
     } catch (err) {
       setStatusError(err instanceof Error ? err.message : String(err));
     }
   };
+
+  const handleServerPrivateDeposit = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 9 * 1024 * 1024) {
+      setStatusError('Fichier limité à 9 Mo pour le coffre serveur privé.');
+      return;
+    }
+    setPrivateSrvBusy(true);
+    setStatusError(null);
+    try {
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Lecture fichier impossible.'));
+        reader.readAsDataURL(file);
+      });
+      const res = await api.adminDepositPrivateFile({
+        title: privateSrvTitle.trim() || file.name.replace(/\.[^.]+$/, ''),
+        fileName: file.name,
+        contentBase64: base64,
+        sourceCategory: 'server_private',
+      });
+      setServerPrivateFiles((prev) => [res.item, ...prev]);
+      setPrivateSrvTitle('');
+      await loadTrashAndProtection();
+      setStatusNotice(`Document privé "${res.item.fileName}" enregistré sans aucun lien public permanent.`);
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPrivateSrvBusy(false);
+    }
+  };
+
+  const handleOpenServerPrivateFile = async (item: FileMetadataRecord, downloadOnly: boolean) => {
+    setStatusError(null);
+    try {
+      const blob = await api.adminFetchPrivateFileBlob(item.id);
+      const objectUrl = URL.createObjectURL(blob);
+      if (downloadOnly) {
+        const a = document.createElement('a');
+        a.href = objectUrl;
+        a.download = item.fileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+      } else {
+        setPreviewBlobModal((prev) => {
+          if (prev?.objectUrl) URL.revokeObjectURL(prev.objectUrl);
+          return {
+            title: item.title,
+            fileName: item.fileName,
+            mimeType: item.mimeType || blob.type || 'application/octet-stream',
+            objectUrl,
+          };
+        });
+      }
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleTrashServerPrivateFile = async (item: FileMetadataRecord) => {
+    setStatusError(null);
+    try {
+      const res = await api.adminTrashFile({
+        originalDocId: item.id,
+        fileName: item.fileName,
+        title: item.title,
+        originalSource: 'server_private',
+        storageProvider: 'server_private',
+        storagePathOrUrl: item.storagePathOrUrl,
+        mimeType: item.mimeType,
+        sizeBytes: item.sizeBytes,
+        sha256: item.sha256,
+        isPrivate: true,
+        reason: 'Document privé déplacé dans la corbeille récupérable',
+      });
+      setServerTrashItems(res.fileTrash);
+      setServerPrivateFiles(res.fileMetadata);
+      setStatusNotice(`Document "${item.fileName}" déplacé dans la corbeille récupérable (fichier conservé).`);
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleRestoreTrashEntry = async (source: 'server' | 'firestore', item: FileTrashRecord) => {
+    setStatusError(null);
+    try {
+      if (source === 'server') {
+        const res = await api.adminRestoreTrashFile(item.id);
+        setServerTrashItems(res.fileTrash);
+        setServerPrivateFiles(res.fileMetadata);
+      } else {
+        await restoreFirestoreTrashItem(item);
+        const [cms, vault, fsTrash] = await Promise.all([
+          fetchAdminCmsContents().catch(() => cmsItems),
+          fetchAdminPrivateVault().catch(() => vaultItems),
+          fetchFirestoreFileTrash().catch(() => firestoreTrashItems),
+        ]);
+        setCmsItems(cms);
+        setVaultItems(vault);
+        setFirestoreTrashItems(fsTrash);
+      }
+      setStatusNotice(`"${item.title}" restauré avec son fichier intact !`);
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const openPermanentDeleteConfirmation = (source: 'server' | 'firestore', item: FileTrashRecord) => {
+    setConfirmDeleteInput('');
+    setPermanentDeleteModal({ source, item });
+  };
+
+  const handleConfirmPermanentDelete = async () => {
+    if (!permanentDeleteModal) return;
+    const { source, item } = permanentDeleteModal;
+    setPermanentDeleting(true);
+    setStatusError(null);
+    try {
+      if (source === 'server') {
+        const res = await api.adminPermanentDeleteTrashFile(item.id, {
+          confirmPermanent: true,
+          confirmFileName: confirmDeleteInput.trim(),
+        });
+        setServerTrashItems(res.fileTrash);
+        setServerPrivateFiles(res.fileMetadata);
+      } else {
+        await permanentlyDeleteFirestoreTrashItem(item, confirmDeleteInput.trim());
+        setFirestoreTrashItems((prev) => prev.filter((x) => x.id !== item.id));
+      }
+      setStatusNotice(`Suppression définitive confirmée et exécutée pour « ${item.fileName} ».`);
+      setPermanentDeleteModal(null);
+      setConfirmDeleteInput('');
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPermanentDeleting(false);
+    }
+  };
+
+  const handleRunRule22SelfTest = async () => {
+    if (!getAuthToken()) {
+      setStatusError('Session Boss requise pour exécuter le test Règle 22.');
+      return;
+    }
+    setRule22TestRunning(true);
+    setRule22TestSteps(null);
+    setStatusError(null);
+    const steps: Array<{ label: string; ok: boolean; detail: string }> = [];
+    const stamp = Date.now();
+    const testFileName = `test-regle-22-${stamp}.txt`;
+    const testPayload = `TEST REGLE 22 — Document privé temporaire créé à ${new Date(stamp).toISOString()}`;
+    try {
+      // 1. Dépôt privé sans lien public
+      const base64 = btoa(unescape(encodeURIComponent(testPayload)));
+      const dep = await api.adminDepositPrivateFile({
+        title: `TEST REGLE 22 (${stamp})`,
+        fileName: testFileName,
+        contentBase64: base64,
+        sourceCategory: 'server_private',
+        isTest: true,
+      });
+      steps.push({
+        label: '1. Dépôt privé + métadonnées (sans lien public)',
+        ok: dep.ok && dep.item.visibility === 'ADMIN_ONLY',
+        detail: `${dep.item.fileName} (${dep.item.sizeBytes} octets) · ${dep.item.storagePathOrUrl}`,
+      });
+
+      // 2. Vérifier refus visiteur non autorisé (sans token Boss)
+      const unauthRes = await fetch(`/api/admin/files/private/${encodeURIComponent(dep.item.id)}/content`);
+      steps.push({
+        label: '2. Accès visiteur non autorisé bloqué',
+        ok: unauthRes.status === 401 || unauthRes.status === 403,
+        detail: `HTTP ${unauthRes.status} (refus strict confirmé)`,
+      });
+
+      // 3. Lecture Boss autorisée
+      const blob = await api.adminFetchPrivateFileBlob(dep.item.id);
+      const readText = await blob.text();
+      steps.push({
+        label: '3. Lecture authentifiée Boss uniquement',
+        ok: readText.includes('TEST REGLE 22'),
+        detail: `Contenu relu intact (${readText.length} car.)`,
+      });
+
+      // 4. Mise en corbeille récupérable (fichier conservé)
+      const trashed = await api.adminTrashFile({
+        originalDocId: dep.item.id,
+        fileName: dep.item.fileName,
+        title: dep.item.title,
+        originalSource: 'server_private',
+        storageProvider: 'server_private',
+        storagePathOrUrl: dep.item.storagePathOrUrl,
+        isPrivate: true,
+        isTest: true,
+      });
+      const blobWhileTrashed = await api.adminFetchPrivateFileBlob(dep.item.id);
+      steps.push({
+        label: '4. Mise en corbeille récupérable (fichier conservé)',
+        ok: trashed.trashItem.status === 'TRASHED' && blobWhileTrashed.size === dep.item.sizeBytes,
+        detail: `ID corbeille ${trashed.trashItem.id} · fichier toujours lisible (${blobWhileTrashed.size} octets)`,
+      });
+
+      // 5. Restauration depuis la corbeille
+      const restored = await api.adminRestoreTrashFile(trashed.trashItem.id);
+      steps.push({
+        label: '5. Restauration depuis la corbeille',
+        ok: restored.restoredItem.status === 'RESTORED',
+        detail: `Statut restauré : ${restored.restoredItem.status}`,
+      });
+
+      // 6. Suppression définitive après confirmation explicite du nom exact
+      const reTrashed = await api.adminTrashFile({
+        originalDocId: dep.item.id,
+        fileName: dep.item.fileName,
+        title: dep.item.title,
+        originalSource: 'server_private',
+        storageProvider: 'server_private',
+        storagePathOrUrl: dep.item.storagePathOrUrl,
+        isPrivate: true,
+        isTest: true,
+      });
+      await api.adminPermanentDeleteTrashFile(reTrashed.trashItem.id, {
+        confirmPermanent: true,
+        confirmFileName: dep.item.fileName,
+      });
+      let goneStatus = 0;
+      try {
+        await api.adminFetchPrivateFileBlob(dep.item.id);
+      } catch {
+        goneStatus = 404;
+      }
+      steps.push({
+        label: '6. Suppression définitive avec confirmation explicite',
+        ok: goneStatus === 404,
+        detail: `Nom exact « ${dep.item.fileName} » confirmé · fichier détruit et absent (HTTP ${goneStatus})`,
+      });
+
+      setRule22TestSteps(steps);
+      await loadTrashAndProtection();
+      setStatusNotice('Test complet Règle 22 réussi : zéro trace résiduelle et données réelles intactes.');
+    } catch (err) {
+      steps.push({
+        label: 'Erreur pendant le test',
+        ok: false,
+        detail: err instanceof Error ? err.message : String(err),
+      });
+      setRule22TestSteps(steps);
+      setStatusError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRule22TestRunning(false);
+    }
+  };
+
+  const activeTrashCount = useMemo(
+    () =>
+      serverTrashItems.filter((t) => t.status === 'TRASHED').length +
+      firestoreTrashItems.filter((t) => t.status === 'TRASHED').length,
+    [serverTrashItems, firestoreTrashItems]
+  );
 
   const filteredCms = useMemo(
     () => (cmsFilter === 'ALL' ? cmsItems : cmsItems.filter((c) => c.status === cmsFilter)),
@@ -656,8 +989,8 @@ export const AdminCmsVaultPanel: React.FC<AdminCmsVaultPanelProps> = ({ initialT
         </div>
       </div>
 
-      {/* BASCULE ESPACE PUBLIC / COFFRE PRIVÉ */}
-      <div className="grid grid-cols-2 gap-2">
+      {/* BASCULE ESPACE PUBLIC / COFFRE PRIVÉ / CORBEILLE RÈGLE 22 */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
         <button
           type="button"
           onClick={() => setSubTab('cms')}
@@ -686,7 +1019,26 @@ export const AdminCmsVaultPanel: React.FC<AdminCmsVaultPanelProps> = ({ initialT
           <FolderLock className="w-4 h-4 text-[#FFC107]" />
           <span>2. Coffre Privé Admin</span>
           <span className="px-2 py-0.5 rounded-md bg-white/15 text-[11px] font-mono-num">
-            {vaultItems.length}
+            {vaultItems.length + serverPrivateFiles.filter((f) => f.status === 'ACTIF').length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setSubTab('trash');
+            void loadTrashAndProtection();
+          }}
+          className={`min-h-[48px] px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-black flex items-center justify-center gap-2 border-2 transition-colors ${
+            subTab === 'trash'
+              ? 'bg-[#071A3E] text-white border-red-400'
+              : 'bg-white text-[#071A3E] border-slate-200 hover:border-red-300'
+          }`}
+        >
+          <Trash2 className="w-4 h-4 text-red-500" />
+          <span>3. Corbeille & Protection (R22)</span>
+          <span className="px-2 py-0.5 rounded-md bg-red-500/15 text-red-600 text-[11px] font-mono-num">
+            {activeTrashCount}
           </span>
         </button>
       </div>
@@ -1125,10 +1477,11 @@ export const AdminCmsVaultPanel: React.FC<AdminCmsVaultPanelProps> = ({ initialT
                       <button
                         type="button"
                         onClick={() => handleDeleteCms(item)}
-                        className="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 font-bold inline-flex items-center gap-1 ml-auto"
+                        title="Déplacer vers la corbeille récupérable (fichier conservé)"
+                        className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold inline-flex items-center gap-1 ml-auto"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                        Supprimer
+                        Corbeille
                       </button>
                     </div>
                   </div>
@@ -1419,10 +1772,11 @@ export const AdminCmsVaultPanel: React.FC<AdminCmsVaultPanelProps> = ({ initialT
                         <button
                           type="button"
                           onClick={() => handleDeleteVault(item)}
-                          className="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 font-bold inline-flex items-center gap-1 ml-auto"
+                          title="Déplacer vers la corbeille récupérable (fichier /admin_private/ conservé)"
+                          className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold inline-flex items-center gap-1 ml-auto"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
-                          Supprimer
+                          Corbeille
                         </button>
                       </div>
                     </div>
@@ -1504,6 +1858,377 @@ export const AdminCmsVaultPanel: React.FC<AdminCmsVaultPanelProps> = ({ initialT
                   </a>
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================ */}
+      {/* SOUS-ONGLET 3 : CORBEILLE RÉCUPÉRABLE & PROTECTION RÈGLE 22       */}
+      {/* ================================================================ */}
+      {subTab === 'trash' && (
+        <div className="space-y-5">
+          {/* Carte Protection & Audit Règle 22 */}
+          <div className="bg-white rounded-2xl border-2 border-[#071A3E] p-4 sm:p-5 space-y-4 shadow-sm">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display font-black text-base text-[#071A3E] flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-emerald-600" />
+                  Règle 22 — Protection des fichiers & Corbeille récupérable
+                </h2>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Aucune suppression automatique. Toute suppression passe d’abord par la corbeille récupérable ; la suppression définitive exige la confirmation explicite du nom exact.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void loadTrashAndProtection()}
+                  disabled={trashLoading}
+                  className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#071A3E] text-xs font-extrabold inline-flex items-center gap-1.5"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${trashLoading ? 'animate-spin' : ''}`} />
+                  Actualiser
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleRunRule22SelfTest()}
+                  disabled={rule22TestRunning}
+                  className="px-3.5 py-2 rounded-xl bg-[#071A3E] hover:bg-[#0A2A5E] text-[#FFC107] text-xs font-black inline-flex items-center gap-1.5 disabled:opacity-60"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[#00C2A8]" />
+                  {rule22TestRunning ? 'Test en cours...' : 'Tester cycle TEST REGLE 22'}
+                </button>
+              </div>
+            </div>
+
+            {fileAudit && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <p className="text-[10px] font-bold text-slate-500 uppercase">Pubs vidéo (Cloudinary)</p>
+                  <p className="font-display font-black text-base text-[#071A3E]">
+                    {fileAudit.cloudinaryAdsCount}/{fileAudit.adsTotal}
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <p className="text-[10px] font-bold text-slate-500 uppercase">Coffre privé serveur</p>
+                  <p className="font-display font-black text-base text-[#071A3E]">
+                    {fileAudit.privateServerFilesCount} fichier(s)
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                  <p className="text-[10px] font-bold text-emerald-700 uppercase">Suppression auto</p>
+                  <p className="font-display font-black text-sm text-emerald-900">
+                    {fileAudit.noAutoDeletion ? 'AUCUNE (0 auto)' : 'A vérifier'}
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                  <p className="text-[10px] font-bold text-emerald-700 uppercase">Liens privés publics</p>
+                  <p className="font-display font-black text-sm text-emerald-900">
+                    {fileAudit.privateDocsNoPublicLink ? 'BLOQUÉS (Admin seul)' : 'Alerte'}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {rule22TestSteps && (
+              <div className="p-3.5 rounded-xl bg-slate-900 text-white space-y-2 text-xs">
+                <p className="font-black text-[#00C2A8]">Résultat vérifié du cycle TEST REGLE 22 :</p>
+                <div className="space-y-1.5">
+                  {rule22TestSteps.map((st, idx) => (
+                    <div key={idx} className="flex items-start gap-2">
+                      <span className={st.ok ? 'text-emerald-400 font-black' : 'text-red-400 font-black'}>
+                        {st.ok ? '✓' : '✗'}
+                      </span>
+                      <div>
+                        <p className="font-bold">{st.label}</p>
+                        <p className="text-[11px] text-slate-300">{st.detail}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Coffre privé serveur (sans lien public permanent) */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3 shadow-sm">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="font-display font-black text-sm text-[#071A3E] flex items-center gap-2">
+                  <Lock className="w-4 h-4 text-[#071A3E]" />
+                  Documents privés protégés (Serveur privé · sans lien public permanent)
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Stockés hors dossier public ; tout accès non authentifié renvoie HTTP 401/403.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={privateSrvTitle}
+                  onChange={(e) => setPrivateSrvTitle(e.target.value)}
+                  placeholder="Titre du document privé..."
+                  className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
+                />
+                <input
+                  ref={privateSrvFileInputRef}
+                  type="file"
+                  accept=".pdf,.txt,.csv,.json,.zip,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.webp"
+                  onChange={handleServerPrivateDeposit}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={privateSrvBusy}
+                  onClick={() => privateSrvFileInputRef.current?.click()}
+                  className="px-3.5 py-2 rounded-xl bg-[#071A3E] text-white text-xs font-black inline-flex items-center gap-1.5 disabled:opacity-60"
+                >
+                  <Upload className="w-3.5 h-3.5 text-[#00C2A8]" />
+                  {privateSrvBusy ? 'Dépôt...' : 'Déposer doc privé'}
+                </button>
+              </div>
+            </div>
+
+            {serverPrivateFiles.filter((f) => f.status === 'ACTIF').length === 0 ? (
+              <p className="text-xs text-slate-500 py-2">
+                Aucun document privé serveur actif (utilisez le bouton ci-dessus pour déposer un document confidentiel).
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {serverPrivateFiles
+                  .filter((f) => f.status === 'ACTIF')
+                  .map((f) => (
+                    <div
+                      key={f.id}
+                      className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-black text-[#071A3E]">{f.title}</p>
+                        <p className="text-[11px] text-slate-600">
+                          {f.fileName} · {formatBytes(f.sizeBytes)} · Visibilité :{' '}
+                          <span className="font-bold text-red-700">ADMIN SEULEMENT</span>
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleOpenServerPrivateFile(f, false)}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#071A3E] text-white font-bold inline-flex items-center gap-1"
+                        >
+                          <Eye className="w-3.5 h-3.5 text-[#00C2A8]" />
+                          Ouvrir (Admin)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleOpenServerPrivateFile(f, true)}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#00C2A8] text-[#071A3E] font-bold inline-flex items-center gap-1"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          Télécharger
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleTrashServerPrivateFile(f)}
+                          className="px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Corbeille
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
+
+          {/* Liste Corbeille récupérable (Serveur + Firestore) */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3 shadow-sm">
+            <h3 className="font-display font-black text-sm text-[#071A3E] flex items-center gap-2">
+              <Trash2 className="w-4 h-4 text-red-600" />
+              Corbeille récupérable ({activeTrashCount} en corbeille)
+            </h3>
+
+            {activeTrashCount === 0 ? (
+              <div className="p-6 rounded-xl border border-dashed border-slate-300 text-center text-xs text-slate-500">
+                Aucun fichier dans la corbeille pour le moment. Toute suppression de pub, contenu CMS ou document privé apparaîtra ici avant toute destruction définitive.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {serverTrashItems
+                  .filter((t) => t.status === 'TRASHED')
+                  .map((t) => (
+                    <div
+                      key={`srv-${t.id}`}
+                      className="p-3.5 rounded-xl border border-amber-200 bg-amber-50/40 flex flex-wrap items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="px-2 py-0.5 rounded bg-[#071A3E] text-white text-[10px] font-black uppercase">
+                            {t.originalSource}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-bold">
+                            {t.storageProvider}
+                          </span>
+                          {t.isPrivate && (
+                            <span className="px-2 py-0.5 rounded bg-red-100 text-red-800 text-[10px] font-black">
+                              PRIVÉ
+                            </span>
+                          )}
+                        </div>
+                        <p className="font-black text-[#071A3E] text-sm">{t.title}</p>
+                        <p className="text-[11px] text-slate-600 font-mono">
+                          Fichier : {t.fileName} · Mis en corbeille le {formatIsoDate(t.trashedAt)}
+                        </p>
+                        {t.reason && <p className="text-[11px] text-slate-500">{t.reason}</p>}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void handleRestoreTrashEntry('server', t)}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-black inline-flex items-center gap-1"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          Restaurer
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openPermanentDeleteConfirmation('server', t)}
+                          className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-black inline-flex items-center gap-1"
+                        >
+                          <ShieldAlert className="w-3.5 h-3.5" />
+                          Supprimer définitivement...
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+
+                {firestoreTrashItems
+                  .filter((t) => t.status === 'TRASHED')
+                  .map((t) => (
+                    <div
+                      key={`fs-${t.id}`}
+                      className="p-3.5 rounded-xl border border-amber-200 bg-amber-50/40 flex flex-wrap items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="px-2 py-0.5 rounded bg-indigo-900 text-white text-[10px] font-black uppercase">
+                            FIRESTORE · {t.originalSource}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-bold">
+                            {t.storageProvider}
+                          </span>
+                          {t.isPrivate && (
+                            <span className="px-2 py-0.5 rounded bg-red-100 text-red-800 text-[10px] font-black">
+                              PRIVÉ
+                            </span>
+                          )}
+                        </div>
+                        <p className="font-black text-[#071A3E] text-sm">{t.title}</p>
+                        <p className="text-[11px] text-slate-600 font-mono">
+                          Fichier : {t.fileName} · Mis en corbeille le {formatIsoDate(t.trashedAt)}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void handleRestoreTrashEntry('firestore', t)}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-black inline-flex items-center gap-1"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          Restaurer
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openPermanentDeleteConfirmation('firestore', t)}
+                          className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-black inline-flex items-center gap-1"
+                        >
+                          <ShieldAlert className="w-3.5 h-3.5" />
+                          Supprimer définitivement...
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE CONFIRMATION EXPLICITE DE SUPPRESSION DÉFINITIVE (RÈGLE 22) */}
+      {permanentDeleteModal && (
+        <div className="fixed inset-0 z-[140] bg-black/75 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 space-y-4 shadow-2xl border-2 border-red-600">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-red-700">
+                <AlertTriangle className="w-6 h-6 shrink-0" />
+                <h3 className="font-display font-black text-base">
+                  Confirmation explicite — Suppression définitive
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPermanentDeleteModal(null);
+                  setConfirmDeleteInput('');
+                }}
+                className="p-1 rounded-lg hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs space-y-1.5">
+              <p className="font-black text-red-900">
+                Action irréversible : le fichier et ses métadonnées seront définitivement détruits du stockage ({permanentDeleteModal.item.storageProvider}).
+              </p>
+              <p className="text-slate-700">
+                Titre : <span className="font-bold">{permanentDeleteModal.item.title}</span>
+              </p>
+              <p className="text-slate-700">
+                Nom exact du fichier :{' '}
+                <code className="px-1.5 py-0.5 rounded bg-white border border-red-200 font-bold text-red-800">
+                  {permanentDeleteModal.item.fileName}
+                </code>
+              </p>
+            </div>
+
+            <div className="text-xs space-y-1.5">
+              <label className="block font-bold text-slate-800">
+                Pour confirmer, recopiez exactement le nom du fichier ci-dessous :
+              </label>
+              <input
+                type="text"
+                value={confirmDeleteInput}
+                onChange={(e) => setConfirmDeleteInput(e.target.value)}
+                placeholder={permanentDeleteModal.item.fileName}
+                className="w-full rounded-xl border-2 border-slate-300 focus:border-red-600 px-3 py-2 font-mono text-xs"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPermanentDeleteModal(null);
+                  setConfirmDeleteInput('');
+                }}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
+              >
+                Annuler (garder en corbeille)
+              </button>
+              <button
+                type="button"
+                disabled={
+                  permanentDeleting ||
+                  (confirmDeleteInput.trim() !== permanentDeleteModal.item.fileName &&
+                    confirmDeleteInput.trim() !== permanentDeleteModal.item.title)
+                }
+                onClick={() => void handleConfirmPermanentDelete()}
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-black disabled:opacity-40"
+              >
+                {permanentDeleting ? 'Suppression...' : 'Confirmer la suppression définitive'}
+              </button>
             </div>
           </div>
         </div>

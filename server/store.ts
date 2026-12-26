@@ -103,6 +103,8 @@ import type {
   CommerceOrder,
   CommerceDispute,
   CommerceReview,
+  FileMetadataRecord,
+  FileTrashRecord,
 } from '../src/types.ts';
 
 export interface StoredPostAccessCode extends PostAccessCodeRecord {
@@ -252,6 +254,8 @@ export interface DatabaseState {
   commerceWallets?: Record<string, { balanceUsd: number; pendingWithdrawUsd: number; totalEarnedUsd: number; salesCount: number }>;
   sellerDisputeLosses?: Record<string, number>;
   nayoCommissionTotalUsd?: number;
+  fileMetadata?: FileMetadataRecord[];
+  fileTrash?: FileTrashRecord[];
 }
 
 export const INITIAL_STAFF_POSTS: StaffPostRecord[] = [
@@ -2436,6 +2440,8 @@ function createInitialState(): DatabaseState {
     commerceWallets: {},
     sellerDisputeLosses: {},
     nayoCommissionTotalUsd: 0,
+    fileMetadata: [],
+    fileTrash: [],
   };
   syncMatriculesAndProvinces(state, true);
   return state;
@@ -2725,6 +2731,8 @@ export function hydrateStateFromParsed(
       typeof parsed.nayoCommissionTotalUsd === 'number' && Number.isFinite(parsed.nayoCommissionTotalUsd)
         ? parsed.nayoCommissionTotalUsd
         : 0,
+    fileMetadata: Array.isArray(parsed.fileMetadata) ? parsed.fileMetadata : [],
+    fileTrash: Array.isArray(parsed.fileTrash) ? parsed.fileTrash : [],
   };
 
   let reencryptedLegacy = false;
@@ -3079,6 +3087,8 @@ const SAFE_MERGE_ARRAY_KEYS: ReadonlyArray<keyof DatabaseState> = [
   'commerceOrders',
   'commerceDisputes',
   'commerceReviews',
+  'fileMetadata',
+  'fileTrash',
 ];
 
 export function createPreRestoreSnapshot(): boolean {
@@ -3282,6 +3292,8 @@ export function createIsolatedPreviewState(): DatabaseState {
   clone.adminIpSecurity = undefined;
   clone.revokedAdminJtis = [];
   clone.blockedAttempts = [];
+  clone.fileMetadata = [];
+  clone.fileTrash = [];
   if (Array.isArray(clone.cielOuvertTables)) {
     clone.cielOuvertTables = clone.cielOuvertTables.map((t) => ({
       ...t,
@@ -3347,14 +3359,23 @@ export function sanitizeUserForAdmin(user: StoredUser): UserAccount {
 }
 
 export function sanitizePublicProvider(provider: ExpertProfile): ExpertProfile {
-  // Sécurité : on ne divulgue jamais l'email, l'avenue, la parcelle ou le vrai numéro WhatsApp publiquement
-  return {
+  // Sécurité Règle 22 : on ne divulgue jamais l'email, l'avenue, la parcelle, le téléphone,
+  // ni aucun document privé (pièce d'identité KYC, diplôme, vidéo de vérification) publiquement.
+  const safeCopy = {
     ...provider,
     verified: isExpertVerifiedStrict(provider),
     phone: '',
     email: '',
     hasContact: true,
+    idDocumentDataUrl: undefined,
+    regulatedCertDataUrl: undefined,
+    diplomaDocUrl: undefined,
+    verificationVideoDataUrl: undefined,
+    avenue: undefined,
+    parcelNumber: undefined,
+    address: undefined,
   };
+  return safeCopy;
 }
 
 export function sanitizePublicMaterial(material: MaterialItem): MaterialItem {

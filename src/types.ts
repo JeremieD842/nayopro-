@@ -2057,6 +2057,63 @@ export interface FirebaseSyncExecutionReport {
   summaryMessage: string;
 }
 
+export type FileVisibility = 'PUBLIC' | 'ADMIN_ONLY';
 
+export type FileStorageProvider =
+  | 'firebase_storage'
+  | 'cloudinary'
+  | 'server_media'
+  | 'server_private'
+  | 'inline_data';
 
+export type FileSourceCategory =
+  | 'cms_public'
+  | 'admin_private_vault'
+  | 'publicites'
+  | 'produits_marche'
+  | 'avatars'
+  | 'kyc_verification'
+  | 'paiements'
+  | 'pieces_jointes'
+  | 'server_private'
+  | 'autre';
 
+export interface FileMetadataRecord {
+  id: string;
+  title: string;
+  fileName: string;
+  sourceCategory: FileSourceCategory;
+  visibility: FileVisibility;
+  storageProvider: FileStorageProvider;
+  storagePathOrUrl: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256?: string;
+  status: 'ACTIF' | 'CORBEILLE';
+  ownerUserId?: string;
+  isTest?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FileTrashRecord {
+  id: string;
+  fileName: string;
+  title: string;
+  originalSource: FileSourceCategory;
+  originalDocId: string;
+  storageProvider: FileStorageProvider;
+  storagePathOrUrl?: string;
+  secondaryUrls?: string[];
+  mimeType?: string;
+  sizeBytes?: number;
+  sha256?: string;
+  isPrivate: boolean;
+  snapshotPayload?: Record<string, unknown>;
+  status: 'TRASHED' | 'RESTORED';
+  reason?: string;
+  trashedAt: string;
+  trashedBy: string;
+  restoredAt?: string;
+  isTest?: boolean;
+}

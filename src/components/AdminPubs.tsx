@@ -1692,9 +1692,10 @@ export const AdminPubs: React.FC<AdminPubsProps> = ({ core, ads, ops }) => {
                                 <button
                                   type="button"
                                   onClick={() => void handleDeleteAd(ad)}
-                                  className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white font-bold text-[11px]"
+                                  title="Déplacer la publicité vers la corbeille récupérable (média conservé)"
+                                  className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px]"
                                 >
-                                  [ Supprimer ]
+                                  [ Corbeille ]
                                 </button>
                               </div>
                             </td>

@@ -101,6 +101,10 @@ import type {
   CielOuvertProduct,
   CielOuvertScheduleConfig,
   CielOuvertTableRecord,
+  FileMetadataRecord,
+  FileSourceCategory,
+  FileStorageProvider,
+  FileTrashRecord,
 } from '../types.ts';
 
 export const ADMIN_SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 heures
@@ -3510,6 +3514,81 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  // RÈGLE 22 : Protection des fichiers, documents privés & corbeille récupérable
+  adminGetFilesOverview: () =>
+    request<{
+      ok: boolean;
+      fileTrash: FileTrashRecord[];
+      fileMetadata: FileMetadataRecord[];
+      audit: {
+        adsTotal: number;
+        cloudinaryAdsCount: number;
+        serverMediaCount: number;
+        privateServerFilesCount: number;
+        materialsCount: number;
+        avatarsCount: number;
+        kycDocsCount: number;
+        paymentProofsCount: number;
+        quoteOrChatAttachments: number;
+        noAutoDeletion: boolean;
+        privateDocsNoPublicLink: boolean;
+      };
+    }>('/api/admin/files/overview'),
+
+  adminDepositPrivateFile: (payload: {
+    title: string;
+    fileName: string;
+    contentBase64: string;
+    sourceCategory?: FileSourceCategory;
+    isTest?: boolean;
+  }) =>
+    request<{ ok: boolean; item: FileMetadataRecord }>('/api/admin/files/private-deposit', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  adminTrashFile: (payload: {
+    originalDocId: string;
+    fileName: string;
+    title?: string;
+    originalSource?: FileSourceCategory;
+    storageProvider?: FileStorageProvider;
+    storagePathOrUrl?: string;
+    mimeType?: string;
+    sizeBytes?: number;
+    sha256?: string;
+    isPrivate?: boolean;
+    reason?: string;
+    isTest?: boolean;
+  }) =>
+    request<{ ok: boolean; trashItem: FileTrashRecord; fileTrash: FileTrashRecord[]; fileMetadata: FileMetadataRecord[] }>(
+      '/api/admin/files/trash',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  adminRestoreTrashFile: (trashId: string) =>
+    request<{ ok: boolean; restoredItem: FileTrashRecord; fileTrash: FileTrashRecord[]; fileMetadata: FileMetadataRecord[] }>(
+      `/api/admin/files/trash/${encodeURIComponent(trashId)}/restore`,
+      { method: 'POST' }
+    ),
+
+  adminPermanentDeleteTrashFile: (trashId: string, payload: { confirmPermanent: true; confirmFileName: string }) =>
+    request<{ ok: boolean; permanentlyDeletedId: string; fileTrash: FileTrashRecord[]; fileMetadata: FileMetadataRecord[] }>(
+      `/api/admin/files/trash/${encodeURIComponent(trashId)}/permanent`,
+      { method: 'DELETE', body: JSON.stringify(payload) }
+    ),
+
+  adminFetchPrivateFileBlob: async (fileId: string): Promise<Blob> => {
+    const token = memoryClientPreviewToken || memoryAuthToken;
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(`/api/admin/files/private/${encodeURIComponent(fileId)}/content`, { headers });
+    if (!res.ok) {
+      throw new Error(`Accès refusé au document privé (${res.status}).`);
+    }
+    return await res.blob();
+  },
 };
 
 export type CodeSnapshotStateDto =

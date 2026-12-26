@@ -26,6 +26,7 @@ import type {
   CmsMediaType,
   CmsPublicContent,
   CmsPublicStatus,
+  FileTrashRecord,
   VaultItemCategory,
   VaultItemStatus,
 } from '../types.ts';
@@ -47,6 +48,8 @@ import {
 export const CMS_COLLECTIONS = {
   publicContents: 'cms_public_contents',
   privateVault: 'admin_private_vault',
+  fileTrash: 'fichiers_corbeille',
+  fileMetadata: 'fichiers_metadonnees',
 } as const;
 
 export const CMS_STORAGE_FOLDERS = {
@@ -522,19 +525,41 @@ export async function updateCmsContentStatus(
   }
 }
 
-export async function deleteCmsPublicContent(item: CmsPublicContent): Promise<void> {
-  await ensureAdminFirebaseSession();
+export async function deleteCmsPublicContent(item: CmsPublicContent): Promise<FileTrashRecord> {
+  const adminUser = await ensureAdminFirebaseSession();
   const docPath = `${CMS_COLLECTIONS.publicContents}/${item.id}`;
+  const trashId = buildSafeCmsId('trash_cms');
+  const firstStoragePath = item.storagePaths?.[0] || item.mediaUrls?.[0] || '';
+  const fileName =
+    (firstStoragePath ? firstStoragePath.split('/').pop()?.split('?')[0] : '') ||
+    `${item.title.slice(0, 120) || item.id}`;
+  const trashRecord: FileTrashRecord = {
+    id: trashId,
+    fileName,
+    title: item.title,
+    originalSource: 'cms_public',
+    originalDocId: item.id,
+    storageProvider: firstStoragePath.startsWith('cms_public/') ? 'firebase_storage' : 'inline_data',
+    storagePathOrUrl: firstStoragePath || undefined,
+    secondaryUrls: item.storagePaths && item.storagePaths.length > 0 ? item.storagePaths : item.mediaUrls,
+    isPrivate: false,
+    snapshotPayload: item as unknown as Record<string, unknown>,
+    status: 'TRASHED',
+    reason: 'Contenu CMS déplacé vers la corbeille récupérable (média conservé)',
+    trashedAt: new Date().toISOString(),
+    trashedBy: adminUser.email || adminUser.uid,
+  };
   try {
+    await setDoc(doc(firestoreDb, CMS_COLLECTIONS.fileTrash, trashId), {
+      ...trashRecord,
+      updatedAt: serverTimestamp(),
+    });
     await deleteDoc(doc(firestoreDb, CMS_COLLECTIONS.publicContents, item.id));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, docPath);
   }
-  for (const sp of item.storagePaths || []) {
-    if (sp.startsWith(`${CMS_STORAGE_FOLDERS.public}/`)) {
-      await deleteObject(ref(firebaseStorage, sp)).catch(() => {});
-    }
-  }
+  // Règle 22 : aucune suppression Storage automatique — le fichier reste intact pour restauration possible
+  return trashRecord;
 }
 
 // ---------------------------------------------------------------------------
@@ -792,15 +817,126 @@ export async function updateVaultItemStatus(
   }
 }
 
-export async function deleteAdminPrivateVaultItem(item: AdminPrivateVaultItem): Promise<void> {
-  await ensureAdminFirebaseSession();
+export async function deleteAdminPrivateVaultItem(item: AdminPrivateVaultItem): Promise<FileTrashRecord> {
+  const adminUser = await ensureAdminFirebaseSession();
   const docPath = `${CMS_COLLECTIONS.privateVault}/${item.id}`;
+  const trashId = buildSafeCmsId('trash_vault');
+  const trashRecord: FileTrashRecord = {
+    id: trashId,
+    fileName: item.fileName || item.title || item.id,
+    title: item.title,
+    originalSource: 'admin_private_vault',
+    originalDocId: item.id,
+    storageProvider: 'firebase_storage',
+    storagePathOrUrl: item.storagePath,
+    mimeType: item.mimeType,
+    sizeBytes: item.sizeBytes,
+    sha256: item.sha256,
+    isPrivate: true,
+    snapshotPayload: item as unknown as Record<string, unknown>,
+    status: 'TRASHED',
+    reason: 'Document privé déplacé dans la corbeille récupérable (fichier /admin_private/ conservé)',
+    trashedAt: new Date().toISOString(),
+    trashedBy: adminUser.email || adminUser.uid,
+  };
   try {
+    await setDoc(doc(firestoreDb, CMS_COLLECTIONS.fileTrash, trashId), {
+      ...trashRecord,
+      updatedAt: serverTimestamp(),
+    });
     await deleteDoc(doc(firestoreDb, CMS_COLLECTIONS.privateVault, item.id));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, docPath);
   }
-  if (item.storagePath && item.storagePath.startsWith(`${CMS_STORAGE_FOLDERS.private}/`)) {
-    await deleteObject(ref(firebaseStorage, item.storagePath)).catch(() => {});
-  }
+  // Règle 22 : le fichier privé dans /admin_private/ reste conservé tant qu'une suppression définitive n'est pas confirmée
+  return trashRecord;
 }
+
+export async function fetchFirestoreFileTrash(): Promise<FileTrashRecord[]> {
+  await ensureAdminFirebaseSession();
+  const q = query(collection(firestoreDb, CMS_COLLECTIONS.fileTrash), limit(200));
+  const snap = await getDocs(q);
+  return snap.docs
+    .map((d) => {
+      const data = d.data() || {};
+      return {
+        id: d.id,
+        fileName: String(data.fileName || d.id),
+        title: String(data.title || data.fileName || d.id),
+        originalSource: (data.originalSource || 'autre') as FileTrashRecord['originalSource'],
+        originalDocId: String(data.originalDocId || d.id),
+        storageProvider: (data.storageProvider || 'firebase_storage') as FileTrashRecord['storageProvider'],
+        storagePathOrUrl: typeof data.storagePathOrUrl === 'string' ? data.storagePathOrUrl : undefined,
+        secondaryUrls: Array.isArray(data.secondaryUrls) ? data.secondaryUrls.map(String) : undefined,
+        mimeType: typeof data.mimeType === 'string' ? data.mimeType : undefined,
+        sizeBytes: typeof data.sizeBytes === 'number' ? data.sizeBytes : undefined,
+        sha256: typeof data.sha256 === 'string' ? data.sha256 : undefined,
+        isPrivate: Boolean(data.isPrivate),
+        snapshotPayload:
+          data.snapshotPayload && typeof data.snapshotPayload === 'object'
+            ? (data.snapshotPayload as Record<string, unknown>)
+            : undefined,
+        status: data.status === 'RESTORED' ? 'RESTORED' : 'TRASHED',
+        reason: typeof data.reason === 'string' ? data.reason : undefined,
+        trashedAt: typeof data.trashedAt === 'string' ? data.trashedAt : new Date().toISOString(),
+        trashedBy: typeof data.trashedBy === 'string' ? data.trashedBy : 'Admin',
+        restoredAt: typeof data.restoredAt === 'string' ? data.restoredAt : undefined,
+      } satisfies FileTrashRecord;
+    })
+    .sort((a, b) => Date.parse(b.trashedAt) - Date.parse(a.trashedAt));
+}
+
+export async function restoreFirestoreTrashItem(item: FileTrashRecord): Promise<void> {
+  await ensureAdminFirebaseSession();
+  const snap = item.snapshotPayload;
+  if (item.originalSource === 'cms_public' && snap) {
+    await setDoc(doc(firestoreDb, CMS_COLLECTIONS.publicContents, item.originalDocId), {
+      ...snap,
+      id: item.originalDocId,
+      updatedAt: serverTimestamp(),
+    });
+  } else if (item.originalSource === 'admin_private_vault' && snap) {
+    await setDoc(doc(firestoreDb, CMS_COLLECTIONS.privateVault, item.originalDocId), {
+      ...snap,
+      id: item.originalDocId,
+      status: 'PRIVATE',
+      updatedAt: serverTimestamp(),
+    });
+  } else if (item.originalSource === 'publicites' && snap) {
+    await setDoc(doc(firestoreDb, 'publicites', item.originalDocId), {
+      ...snap,
+      id: item.originalDocId,
+      updatedAt: serverTimestamp(),
+    });
+  }
+  await updateDoc(doc(firestoreDb, CMS_COLLECTIONS.fileTrash, item.id), {
+    status: 'RESTORED',
+    restoredAt: new Date().toISOString(),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function permanentlyDeleteFirestoreTrashItem(
+  item: FileTrashRecord,
+  confirmedName: string
+): Promise<void> {
+  await ensureAdminFirebaseSession();
+  const cleanConfirm = confirmedName.trim();
+  if (!cleanConfirm || (cleanConfirm !== item.fileName && cleanConfirm !== item.title)) {
+    throw new Error(`Confirmation explicite requise : saisissez « ${item.fileName} » pour confirmer la suppression définitive.`);
+  }
+  const candidatePaths = [
+    ...(item.storagePathOrUrl ? [item.storagePathOrUrl] : []),
+    ...(Array.isArray(item.secondaryUrls) ? item.secondaryUrls : []),
+  ];
+  for (const sp of candidatePaths) {
+    if (
+      sp.startsWith(`${CMS_STORAGE_FOLDERS.public}/`) ||
+      sp.startsWith(`${CMS_STORAGE_FOLDERS.private}/`)
+    ) {
+      await deleteObject(ref(firebaseStorage, sp)).catch(() => {});
+    }
+  }
+  await deleteDoc(doc(firestoreDb, CMS_COLLECTIONS.fileTrash, item.id));
+}
+

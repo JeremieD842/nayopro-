@@ -2044,7 +2044,7 @@ export function useAdminAds(core: AdminCoreContext, nonAdminUsers: UserAccount[]
       if (editingAd?.id === ad.id) {
         closeEditingAd();
       }
-      setAdFormSuccess('Suppression réussie.');
+      setAdFormSuccess('Publicité déplacée dans la corbeille récupérable (fichier média conservé — Règle 22).');
       loadOverview(true);
       onDataChanged();
     } catch (err) {

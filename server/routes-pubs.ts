@@ -39,6 +39,10 @@ import type {
   AdPosition,
   BillboardAd,
   CurrencyCode,
+  FileMetadataRecord,
+  FileSourceCategory,
+  FileStorageProvider,
+  FileTrashRecord,
   FraudReasonCode,
   InvoiceRecord,
   MarketingPoster,
@@ -1980,7 +1984,36 @@ export function registerPubsRoutes(app: Express): void {
     });
   });
 
-  app.delete('/api/admin/ads/:id', requireAuth, requireRole('ADMIN'), (req, res) => {
+  const detectStorageProviderFromUrl = (rawUrl?: string): FileStorageProvider => {
+    const val = (rawUrl || '').trim();
+    if (/^https:\/\/res\.cloudinary\.com\//i.test(val)) return 'cloudinary';
+    if (
+      val.startsWith('https://firebasestorage.googleapis.com/') ||
+      val.startsWith('https://storage.googleapis.com/') ||
+      val.startsWith('gs://') ||
+      val.startsWith('admin_private/') ||
+      val.startsWith('cms_public/')
+    ) {
+      return 'firebase_storage';
+    }
+    if (val.startsWith('/media/')) return 'server_media';
+    if (val.startsWith('private://')) return 'server_private';
+    return 'inline_data';
+  };
+
+  const extractBasenameFromUrlOrTitle = (rawUrl: string | undefined, fallbackName: string): string => {
+    if (rawUrl) {
+      const clean = rawUrl.split('?')[0];
+      const parts = clean.split('/').filter(Boolean);
+      const last = parts[parts.length - 1];
+      if (last && !last.startsWith('data:')) {
+        return decodeURIComponent(last).slice(0, 180);
+      }
+    }
+    return fallbackName.slice(0, 180);
+  };
+
+  app.delete('/api/admin/ads/:id', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
     const db = getDb();
     const targetId = sanitizeText(req.params.id, 128);
     if (!Array.isArray(db.deletedBillboardAdIds)) {
@@ -1989,17 +2022,58 @@ export function registerPubsRoutes(app: Express): void {
     if (targetId && !db.deletedBillboardAdIds.includes(targetId)) {
       db.deletedBillboardAdIds.push(targetId);
     }
+    if (!Array.isArray(db.fileTrash)) db.fileTrash = [];
     const idx = db.billboardAds.findIndex((a) => a.id === targetId);
+    let trashedItem: FileTrashRecord | null = null;
     if (idx !== -1) {
       const [removed] = db.billboardAds.splice(idx, 1);
-      addAdminLog('Suppression Publicité Panneau', removed.title);
-      void cleanupAdSupabaseMedia(removed);
-      void cleanupAdCloudinaryMedia(removed);
+      const candidateUrls = [
+        removed.videoUrl,
+        removed.videoDataUrl,
+        removed.mediaUrl,
+        removed.imageUrl,
+        removed.photoDataUrl,
+        ...(Array.isArray(removed.imageUrls) ? removed.imageUrls : []),
+        ...(Array.isArray(removed.mediaItems)
+          ? removed.mediaItems.flatMap((m) => [m.mediaUrl, m.dataUrl]).filter(Boolean)
+          : []),
+      ].filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+      const primaryUrl = candidateUrls[0] || '';
+      const nowIso = new Date().toISOString();
+      // Règle 22 : aucune suppression physique immédiate — mise en corbeille récupérable
+      trashedItem = {
+        id: `trash-ad-${removed.id}-${Date.now()}`,
+        fileName: extractBasenameFromUrlOrTitle(primaryUrl, `${removed.title || removed.id}.mp4`),
+        title: removed.title || `Publicité ${removed.id}`,
+        originalSource: 'publicites',
+        originalDocId: removed.id,
+        storageProvider: detectStorageProviderFromUrl(primaryUrl),
+        storagePathOrUrl: primaryUrl || undefined,
+        secondaryUrls: Array.from(new Set(candidateUrls)).slice(0, 12),
+        mimeType: removed.mediaType === 'VIDEO' ? 'video/mp4' : 'image/jpeg',
+        isPrivate: false,
+        snapshotPayload: structuredClone(removed) as unknown as Record<string, unknown>,
+        status: 'TRASHED',
+        reason: 'Publicité déplacée dans la corbeille récupérable (média conservé)',
+        trashedAt: nowIso,
+        trashedBy: req.authUser?.email || 'Boss Admin',
+      };
+      db.fileTrash.unshift(trashedItem);
+      addAdminLog('Mise en corbeille Publicité Panneau (récupérable)', removed.title);
     } else if (targetId) {
-      addAdminLog('Suppression Publicité Panneau', targetId);
+      addAdminLog('Mise en corbeille Publicité Panneau', targetId);
     }
     saveDatabase();
-    res.json({ ok: true, deletedId: targetId, billboardAds: resolveBillboardAds(db, false), stats: computePlatformStats(), logs: db.adminLogs });
+    res.json({
+      ok: true,
+      deletedId: targetId,
+      trashedToCorbeille: true,
+      trashedItem,
+      billboardAds: resolveBillboardAds(db, false),
+      fileTrash: db.fileTrash,
+      stats: computePlatformStats(),
+      logs: db.adminLogs,
+    });
   });
 
   // GESTION DES PARTENAIRES DE CONFIANCE (BANDEROLE DÉFILANTE + CONTRATS + REMPLACEMENT 1 CLIC)
@@ -3185,5 +3259,357 @@ export function registerPubsRoutes(app: Express): void {
     } catch {
       res.status(404).end();
     }
+  });
+
+  // =========================================================================
+  // RÈGLE 22 — PROTECTION DES FICHIERS, COFFRE SERVEUR PRIVÉ & CORBEILLE RÉCUPÉRABLE
+  // =========================================================================
+  const PRIVATE_FILES_DIR = path.resolve(DATA_DIR, 'private_files');
+
+  const ensurePrivateFilesDir = () => {
+    if (!fs.existsSync(PRIVATE_FILES_DIR)) {
+      fs.mkdirSync(PRIVATE_FILES_DIR, { recursive: true });
+    }
+  };
+
+  const SAFE_PRIVATE_EXTS = new Set([
+    'txt', 'csv', 'json', 'pdf', 'png', 'jpg', 'jpeg', 'webp', 'mp4', 'mp3', 'doc', 'docx', 'xls', 'xlsx', 'zip',
+  ]);
+
+  const PRIVATE_MIME_MAP: Record<string, string> = {
+    txt: 'text/plain; charset=utf-8',
+    csv: 'text/csv; charset=utf-8',
+    json: 'application/json; charset=utf-8',
+    pdf: 'application/pdf',
+    png: 'image/png',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    webp: 'image/webp',
+    mp4: 'video/mp4',
+    mp3: 'audio/mpeg',
+    doc: 'application/msword',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xls: 'application/vnd.ms-excel',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    zip: 'application/zip',
+  };
+
+  app.get('/api/admin/files/overview', requireAuth, requireRole('ADMIN'), (_req: AuthenticatedRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    const db = getDb();
+    const fileTrash = Array.isArray(db.fileTrash) ? db.fileTrash : [];
+    const fileMetadata = Array.isArray(db.fileMetadata) ? db.fileMetadata : [];
+
+    let serverMediaCount = 0;
+    try {
+      if (fs.existsSync(BILLBOARD_MEDIA_DIR)) {
+        serverMediaCount = fs.readdirSync(BILLBOARD_MEDIA_DIR).filter((f) => !f.startsWith('.')).length;
+      }
+    } catch {}
+
+    let privateServerFilesCount = 0;
+    try {
+      if (fs.existsSync(PRIVATE_FILES_DIR)) {
+        privateServerFilesCount = fs.readdirSync(PRIVATE_FILES_DIR).filter((f) => !f.startsWith('.')).length;
+      }
+    } catch {}
+
+    const activeAds = resolveBillboardAds(db, false);
+    const cloudinaryAdsCount = activeAds.filter((a) =>
+      String(a.videoUrl || a.videoDataUrl || a.mediaUrl || '').includes('res.cloudinary.com')
+    ).length;
+    const kycDocsCount = (db.identityVerifications || []).length +
+      (db.providers || []).filter((p) => Boolean(p.idDocumentDataUrl || p.regulatedCertDataUrl)).length;
+    const paymentProofsCount = (db.payments || []).filter((p) => Boolean(p.proofDataUrl)).length;
+    const quoteOrChatAttachments =
+      (db.quotes || []).filter((q) => Array.isArray((q as unknown as { attachments?: unknown[] }).attachments) && (q as unknown as { attachments: unknown[] }).attachments.length > 0).length +
+      (db.conversations || []).filter((c) => (c.messages || []).some((m) => Boolean((m as unknown as { attachmentUrl?: string }).attachmentUrl))).length;
+
+    res.json({
+      ok: true,
+      fileTrash,
+      fileMetadata,
+      audit: {
+        adsTotal: activeAds.length,
+        cloudinaryAdsCount,
+        serverMediaCount,
+        privateServerFilesCount,
+        materialsCount: (db.materials || []).length,
+        avatarsCount: (db.users || []).filter((u) => Boolean(u.avatarDataUrl || u.companyLogoDataUrl)).length,
+        kycDocsCount,
+        paymentProofsCount,
+        quoteOrChatAttachments,
+        noAutoDeletion: true,
+        privateDocsNoPublicLink: true,
+      },
+    });
+  });
+
+  app.post('/api/admin/files/private-deposit', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    const title = sanitizeText(req.body?.title, 180);
+    const rawFileName = sanitizeText(req.body?.fileName, 160) || 'document-prive.txt';
+    const contentBase64 = typeof req.body?.contentBase64 === 'string' ? req.body.contentBase64.trim() : '';
+    const isTest = req.body?.isTest === true;
+    const rawCat = sanitizeText(req.body?.sourceCategory, 40);
+    const sourceCategory: FileSourceCategory =
+      rawCat === 'kyc_verification' || rawCat === 'paiements' || rawCat === 'admin_private_vault'
+        ? rawCat
+        : 'server_private';
+
+    if (!title || !contentBase64) {
+      res.status(400).json({ error: 'Titre et contenu du fichier privé requis.' });
+      return;
+    }
+
+    const base64Body = contentBase64.includes(',') ? contentBase64.split(',').pop() || '' : contentBase64;
+    const buffer = Buffer.from(base64Body, 'base64');
+    if (buffer.length <= 0 || buffer.length > 10 * 1024 * 1024) {
+      res.status(400).json({ error: 'Taille du fichier privé invalide (1 octet à 10 Mo).' });
+      return;
+    }
+
+    const extMatch = rawFileName.toLowerCase().match(/\.([a-z0-9]+)$/);
+    const ext = extMatch ? extMatch[1] : 'txt';
+    if (!SAFE_PRIVATE_EXTS.has(ext)) {
+      res.status(400).json({ error: `Extension .${ext} non autorisée dans le coffre privé.` });
+      return;
+    }
+
+    const mimeType = PRIVATE_MIME_MAP[ext] || 'application/octet-stream';
+    const fileId = `priv_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const safeDiskBase = rawFileName.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 90) || `doc.${ext}`;
+    const diskFileName = `${fileId}_${safeDiskBase}`;
+    ensurePrivateFilesDir();
+    const targetPath = path.resolve(PRIVATE_FILES_DIR, diskFileName);
+    if (!targetPath.startsWith(PRIVATE_FILES_DIR + path.sep)) {
+      res.status(400).json({ error: 'Chemin de stockage privé invalide.' });
+      return;
+    }
+
+    fs.writeFileSync(targetPath, buffer);
+    const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
+    const nowIso = new Date().toISOString();
+
+    const db = getDb();
+    if (!Array.isArray(db.fileMetadata)) db.fileMetadata = [];
+    const record: FileMetadataRecord = {
+      id: fileId,
+      title,
+      fileName: rawFileName,
+      sourceCategory,
+      visibility: 'ADMIN_ONLY',
+      storageProvider: 'server_private',
+      storagePathOrUrl: `private://${diskFileName}`,
+      mimeType,
+      sizeBytes: buffer.length,
+      sha256,
+      status: 'ACTIF',
+      ownerUserId: req.authUser?.id,
+      isTest,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    db.fileMetadata.unshift(record);
+    addAdminLog('Dépôt document privé (sans lien public)', `${title} (${rawFileName})`);
+    saveDatabase();
+
+    res.json({ ok: true, item: record });
+  });
+
+  app.get('/api/admin/files/private/:fileId/content', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    const fileId = sanitizeText(req.params.fileId, 128);
+    if (!fileId || !/^[a-zA-Z0-9_-]+$/.test(fileId)) {
+      res.status(400).json({ error: 'Identifiant fichier invalide.' });
+      return;
+    }
+    const db = getDb();
+    const meta = (db.fileMetadata || []).find((m) => m.id === fileId);
+    const trashMeta = !meta ? (db.fileTrash || []).find((t) => t.originalDocId === fileId) : undefined;
+    const rawRef = meta?.storagePathOrUrl || trashMeta?.storagePathOrUrl || '';
+    if (!rawRef.startsWith('private://')) {
+      res.status(404).json({ error: 'Document privé introuvable.' });
+      return;
+    }
+    const diskName = rawRef.slice('private://'.length).trim();
+    if (!diskName || diskName.includes('..') || diskName.includes('/') || diskName.includes('\\')) {
+      res.status(403).json({ error: 'Chemin privé interdit.' });
+      return;
+    }
+    const absPath = path.resolve(PRIVATE_FILES_DIR, diskName);
+    if (!absPath.startsWith(PRIVATE_FILES_DIR + path.sep) || !fs.existsSync(absPath)) {
+      res.status(404).json({ error: 'Fichier physique introuvable dans le coffre privé.' });
+      return;
+    }
+    const mimeType = meta?.mimeType || trashMeta?.mimeType || 'application/octet-stream';
+    const downloadName = (meta?.fileName || trashMeta?.fileName || 'document-prive').replace(/[^a-zA-Z0-9._-]/g, '_');
+    res.setHeader('Content-Type', mimeType);
+    res.setHeader('Content-Disposition', `inline; filename="${downloadName}"`);
+    fs.createReadStream(absPath).pipe(res);
+  });
+
+  app.post('/api/admin/files/trash', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    const db = getDb();
+    if (!Array.isArray(db.fileTrash)) db.fileTrash = [];
+    if (!Array.isArray(db.fileMetadata)) db.fileMetadata = [];
+
+    const originalDocId = sanitizeText(req.body?.originalDocId, 128);
+    const fileName = sanitizeText(req.body?.fileName, 200);
+    const title = sanitizeText(req.body?.title, 200) || fileName;
+    const reason = sanitizeText(req.body?.reason, 300) || 'Mise en corbeille récupérable par l’Admin';
+    const originalSource = (sanitizeText(req.body?.originalSource, 40) || 'server_private') as FileSourceCategory;
+    const isTest = req.body?.isTest === true;
+
+    if (!originalDocId || !fileName) {
+      res.status(400).json({ error: 'originalDocId et fileName requis pour la mise en corbeille.' });
+      return;
+    }
+
+    const metaItem = db.fileMetadata.find((m) => m.id === originalDocId);
+    if (metaItem) {
+      metaItem.status = 'CORBEILLE';
+      metaItem.updatedAt = new Date().toISOString();
+    }
+
+    const existingTrashed = db.fileTrash.find(
+      (t) => t.originalDocId === originalDocId && t.status === 'TRASHED'
+    );
+    if (existingTrashed) {
+      res.json({ ok: true, trashItem: existingTrashed, fileTrash: db.fileTrash, fileMetadata: db.fileMetadata });
+      return;
+    }
+
+    const trashItem: FileTrashRecord = {
+      id: `trash_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      fileName,
+      title,
+      originalSource,
+      originalDocId,
+      storageProvider:
+        (metaItem?.storageProvider || sanitizeText(req.body?.storageProvider, 30) || 'server_private') as FileStorageProvider,
+      storagePathOrUrl: metaItem?.storagePathOrUrl || sanitizeText(req.body?.storagePathOrUrl, 500) || undefined,
+      mimeType: metaItem?.mimeType || sanitizeText(req.body?.mimeType, 100) || undefined,
+      sizeBytes: metaItem?.sizeBytes ?? (Number(req.body?.sizeBytes) || undefined),
+      sha256: metaItem?.sha256 || sanitizeText(req.body?.sha256, 128) || undefined,
+      isPrivate: metaItem ? metaItem.visibility === 'ADMIN_ONLY' : Boolean(req.body?.isPrivate),
+      snapshotPayload: metaItem ? (structuredClone(metaItem) as unknown as Record<string, unknown>) : undefined,
+      status: 'TRASHED',
+      reason,
+      trashedAt: new Date().toISOString(),
+      trashedBy: req.authUser?.email || 'Boss Admin',
+      isTest,
+    };
+    db.fileTrash.unshift(trashItem);
+    addAdminLog('Mise en corbeille fichier (récupérable)', `${title} (${fileName})`);
+    saveDatabase();
+    res.json({ ok: true, trashItem, fileTrash: db.fileTrash, fileMetadata: db.fileMetadata });
+  });
+
+  app.post('/api/admin/files/trash/:trashId/restore', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    const trashId = sanitizeText(req.params.trashId, 128);
+    const db = getDb();
+    if (!Array.isArray(db.fileTrash)) db.fileTrash = [];
+    if (!Array.isArray(db.fileMetadata)) db.fileMetadata = [];
+
+    const item = db.fileTrash.find((t) => t.id === trashId);
+    if (!item) {
+      res.status(404).json({ error: 'Élément introuvable dans la corbeille.' });
+      return;
+    }
+
+    if (item.originalSource === 'publicites' && item.snapshotPayload) {
+      const adId = item.originalDocId;
+      if (Array.isArray(db.deletedBillboardAdIds)) {
+        db.deletedBillboardAdIds = db.deletedBillboardAdIds.filter((id) => id !== adId);
+      }
+      if (!db.billboardAds.some((a) => a.id === adId)) {
+        db.billboardAds.unshift(structuredClone(item.snapshotPayload) as unknown as BillboardAd);
+      }
+    }
+
+    const meta = db.fileMetadata.find((m) => m.id === item.originalDocId);
+    if (meta) {
+      meta.status = 'ACTIF';
+      meta.updatedAt = new Date().toISOString();
+    } else if (item.storageProvider === 'server_private' && item.snapshotPayload) {
+      const snap = item.snapshotPayload as unknown as FileMetadataRecord;
+      if (snap.id && snap.storagePathOrUrl) {
+        db.fileMetadata.unshift({ ...snap, status: 'ACTIF', updatedAt: new Date().toISOString() });
+      }
+    }
+
+    item.status = 'RESTORED';
+    item.restoredAt = new Date().toISOString();
+    addAdminLog('Restauration depuis corbeille fichiers', `${item.title} (${item.fileName})`);
+    saveDatabase();
+
+    res.json({
+      ok: true,
+      restoredItem: item,
+      fileTrash: db.fileTrash,
+      fileMetadata: db.fileMetadata,
+      billboardAds: resolveBillboardAds(db, false),
+    });
+  });
+
+  app.delete('/api/admin/files/trash/:trashId/permanent', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    const trashId = sanitizeText(req.params.trashId, 128);
+    const confirmPermanent = req.body?.confirmPermanent === true;
+    const confirmFileName = sanitizeText(req.body?.confirmFileName, 200);
+
+    const db = getDb();
+    if (!Array.isArray(db.fileTrash)) db.fileTrash = [];
+    if (!Array.isArray(db.fileMetadata)) db.fileMetadata = [];
+
+    const idx = db.fileTrash.findIndex((t) => t.id === trashId);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Élément introuvable dans la corbeille.' });
+      return;
+    }
+    const target = db.fileTrash[idx];
+
+    const matchesExactName =
+      confirmFileName.length > 0 &&
+      (confirmFileName === target.fileName || confirmFileName === target.title);
+    if (!confirmPermanent || !matchesExactName) {
+      res.status(400).json({
+        error: `Confirmation explicite requise : saisissez le nom exact « ${target.fileName} » pour supprimer définitivement.`,
+        expectedFileName: target.fileName,
+      });
+      return;
+    }
+
+    if (target.storageProvider === 'server_private' && target.storagePathOrUrl?.startsWith('private://')) {
+      const diskName = target.storagePathOrUrl.slice('private://'.length).trim();
+      if (diskName && !diskName.includes('..') && !diskName.includes('/') && !diskName.includes('\\')) {
+        const absPath = path.resolve(PRIVATE_FILES_DIR, diskName);
+        if (absPath.startsWith(PRIVATE_FILES_DIR + path.sep) && fs.existsSync(absPath)) {
+          await fs.promises.unlink(absPath).catch(() => {});
+        }
+      }
+    }
+
+    if (target.originalSource === 'publicites' && !target.isTest && target.snapshotPayload) {
+      const adSnap = target.snapshotPayload as unknown as BillboardAd;
+      await cleanupAdSupabaseMedia(adSnap).catch(() => {});
+      await cleanupAdCloudinaryMedia(adSnap).catch(() => {});
+    }
+
+    db.fileTrash = db.fileTrash.filter((t) => t.id !== trashId && t.originalDocId !== target.originalDocId);
+    db.fileMetadata = db.fileMetadata.filter((m) => m.id !== target.originalDocId);
+    addAdminLog('Suppression définitive fichier confirmée', `${target.title} (${target.fileName})`);
+    saveDatabase();
+
+    res.json({
+      ok: true,
+      permanentlyDeletedId: trashId,
+      fileTrash: db.fileTrash,
+      fileMetadata: db.fileMetadata,
+    });
   });
 }
