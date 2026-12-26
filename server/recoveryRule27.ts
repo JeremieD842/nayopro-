@@ -3,7 +3,34 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { getDb, resolveBillboardAds, getDefaultCielOuvertSchedule } from './store.ts';
-import { BACKUPS_DIR, listPlatformBackups, readVerifiedBackupFile } from './serverContext.ts';
+import {
+  BACKUPS_DIR,
+  type BackupsVaultDiagnostics,
+  getBackupsVaultDiagnostics,
+  getEffectiveBackupsDir,
+  listPlatformBackups,
+  readVerifiedBackupFile,
+} from './serverContext.ts';
+
+export interface Rule27LiveAdDetail {
+  id: string;
+  title: string;
+  status: string;
+  statut: string;
+  endAt: string | null;
+  isExpired: boolean;
+  hasVideo: boolean;
+  providerId: string;
+}
+
+export interface Rule27LiveAdsSummary {
+  totalBillboardAds: number;
+  activeAdsCount: number;
+  activeTvVideoAdsCount: number;
+  expiredCount: number;
+  pausedCount: number;
+  ads: Rule27LiveAdDetail[];
+}
 
 export interface Rule27CollectionDiff {
   collection: string;
@@ -66,6 +93,9 @@ export interface Rule27RecoveryTestReport {
     usersAfter: number;
     activeAdsBefore: number;
     activeAdsAfter: number;
+    totalBillboardAdsBefore: number;
+    totalBillboardAdsAfter: number;
+    activeAdsDetails: Rule27LiveAdDetail[];
     fileTrashBefore: number;
     fileTrashAfter: number;
     cielOuvertEnabledBefore: boolean;
@@ -177,13 +207,49 @@ export function computeRule27BackupDiff(
   };
 }
 
+function captureLiveAdsSummary(): Rule27LiveAdsSummary {
+  const db = getDb();
+  const resolved = resolveBillboardAds(db, false);
+  const now = Date.now();
+  const ads: Rule27LiveAdDetail[] = resolved.map((ad) => {
+    const endAt = typeof ad.endAt === 'string' && ad.endAt.trim() ? ad.endAt.trim() : null;
+    const isExpired = Boolean(endAt && Number.isFinite(Date.parse(endAt)) && Date.parse(endAt) <= now);
+    const hasVideo = Boolean(
+      ad.videoUrl ||
+        ad.videoDataUrl ||
+        (Array.isArray(ad.mediaItems) && ad.mediaItems.some((m) => m.type === 'VIDEO'))
+    );
+    return {
+      id: String(ad.id || ''),
+      title: String(ad.title || ad.providerName || ad.id || 'Sans titre'),
+      status: String(ad.status || ''),
+      statut: String(ad.statut || ''),
+      endAt,
+      isExpired,
+      hasVideo,
+      providerId: String(ad.providerId || ''),
+    };
+  });
+  const activeAds = ads.filter((a) => a.status === 'ACTIVE');
+  return {
+    totalBillboardAds: Array.isArray(db.billboardAds) ? db.billboardAds.length : 0,
+    activeAdsCount: activeAds.length,
+    activeTvVideoAdsCount: activeAds.filter((a) => a.hasVideo).length,
+    expiredCount: ads.filter((a) => a.status === 'EXPIRÉE' || a.isExpired).length,
+    pausedCount: ads.filter((a) => a.status === 'EN PAUSE').length,
+    ads,
+  };
+}
+
 function captureProdSnapshotCounts() {
   const db = getDb();
-  const activeAds = resolveBillboardAds(db, false);
+  const liveAdsSummary = captureLiveAdsSummary();
   const cielSchedule = db.cielOuvertSchedule || getDefaultCielOuvertSchedule();
   return {
     users: Array.isArray(db.users) ? db.users.length : 0,
-    activeAds: activeAds.filter((a) => a.status === 'ACTIVE').length,
+    activeAds: liveAdsSummary.activeAdsCount,
+    totalBillboardAds: liveAdsSummary.totalBillboardAds,
+    activeAdsDetails: liveAdsSummary.ads,
     fileTrash: Array.isArray(db.fileTrash) ? db.fileTrash.length : 0,
     cielOuvertEnabled: Boolean(cielSchedule?.enabled),
   };
@@ -193,6 +259,8 @@ export function buildRule27InventoryReport(): {
   ok: true;
   checkedAtIso: string;
   backupDirName: string;
+  diagnostics: BackupsVaultDiagnostics;
+  liveAdsSummary: Rule27LiveAdsSummary;
   recommendedFrequency: string;
   adminLaunchLocation: string;
   cloudStatus: {
@@ -207,9 +275,12 @@ export function buildRule27InventoryReport(): {
   };
   items: Rule27InventoryItem[];
 } {
+  const { dir: effectiveBackupsDir } = getEffectiveBackupsDir();
+  const diagnostics = getBackupsVaultDiagnostics();
+  const liveAdsSummary = captureLiveAdsSummary();
   const records = listPlatformBackups();
   const items: Rule27InventoryItem[] = records.map((rec) => {
-    const filePath = path.join(BACKUPS_DIR, path.basename(rec.filename));
+    const filePath = path.join(effectiveBackupsDir, path.basename(rec.filename));
     if (!fs.existsSync(filePath)) {
       return {
         filename: rec.filename,
@@ -273,7 +344,9 @@ export function buildRule27InventoryReport(): {
   return {
     ok: true,
     checkedAtIso: new Date().toISOString(),
-    backupDirName: path.basename(BACKUPS_DIR),
+    backupDirName: path.basename(effectiveBackupsDir || BACKUPS_DIR),
+    diagnostics,
+    liveAdsSummary,
     recommendedFrequency: '1 fois par semaine et systématiquement avant chaque publication ou migration majeure.',
     adminLaunchLocation: 'Bureau Admin → Sauvegardes → Panneau Règle 27 (Restauration & récupération)',
     cloudStatus: {
@@ -432,6 +505,9 @@ export function runRule27IsolatedRecoverySelfTest(): Rule27RecoveryTestReport {
       usersAfter: after.users,
       activeAdsBefore: before.activeAds,
       activeAdsAfter: after.activeAds,
+      totalBillboardAdsBefore: before.totalBillboardAds,
+      totalBillboardAdsAfter: after.totalBillboardAds,
+      activeAdsDetails: after.activeAdsDetails,
       fileTrashBefore: before.fileTrash,
       fileTrashAfter: after.fileTrash,
       cielOuvertEnabledBefore: before.cielOuvertEnabled,

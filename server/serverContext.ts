@@ -1971,6 +1971,122 @@ export function getKinshasaDateTimeParts(date = new Date()): { dateKey: string; 
   return { dateKey, hour, minute, stamp: `${dateKey}_${hour}${minute}${second}` };
 }
 
+const BACKUP_FILE_RE = /^nayopro-backup-[a-zA-Z0-9._-]+\.json$/;
+const WORKSPACE_FALLBACK_BACKUPS_DIR = path.resolve(process.cwd(), 'nayopro-backups-vault');
+
+export interface BackupsVaultDiagnostics {
+  primaryBackupsDir: string;
+  resolvedBackupsDir: string;
+  fallbackUsed: boolean;
+  dataDir: string;
+  cwd: string;
+  kService: string | null;
+  kRevision: string | null;
+  isServerlessRuntime: boolean;
+  dirExists: boolean;
+  dirReadable: boolean;
+  registryExists: boolean;
+  registryCount: number;
+  diskFileCount: number;
+  readError: string | null;
+}
+
+function inspectBackupsDir(dir: string): {
+  dirExists: boolean;
+  dirReadable: boolean;
+  diskFiles: string[];
+  registryExists: boolean;
+  registryEntries: PlatformBackupRecord[];
+  readError: string | null;
+} {
+  let dirExists = false;
+  try {
+    dirExists = fs.existsSync(dir);
+  } catch (err) {
+    return {
+      dirExists: false,
+      dirReadable: false,
+      diskFiles: [],
+      registryExists: false,
+      registryEntries: [],
+      readError: err instanceof Error ? err.message : 'Accès impossible au dossier coffre.',
+    };
+  }
+  if (!dirExists) {
+    return {
+      dirExists: false,
+      dirReadable: false,
+      diskFiles: [],
+      registryExists: false,
+      registryEntries: [],
+      readError: null,
+    };
+  }
+  let diskFiles: string[] = [];
+  let dirReadable = false;
+  let readError: string | null = null;
+  try {
+    diskFiles = fs.readdirSync(dir).filter((f) => BACKUP_FILE_RE.test(f));
+    dirReadable = true;
+  } catch (err) {
+    readError = err instanceof Error ? err.message : 'Lecture du coffre refusée.';
+  }
+  const regPath = path.resolve(dir, 'backup-registry.json');
+  let registryExists = false;
+  let registryEntries: PlatformBackupRecord[] = [];
+  try {
+    registryExists = fs.existsSync(regPath);
+    if (registryExists) {
+      const raw = fs.readFileSync(regPath, 'utf8');
+      const parsed = JSON.parse(raw);
+      registryEntries = Array.isArray(parsed) ? (parsed as PlatformBackupRecord[]) : [];
+    }
+  } catch (err) {
+    if (!readError) {
+      readError = err instanceof Error ? err.message : 'Lecture de backup-registry.json impossible.';
+    }
+  }
+  return { dirExists, dirReadable, diskFiles, registryExists, registryEntries, readError };
+}
+
+export function getEffectiveBackupsDir(): { dir: string; fallbackUsed: boolean } {
+  const primary = inspectBackupsDir(BACKUPS_DIR);
+  if (primary.diskFiles.length > 0 || primary.registryEntries.length > 0) {
+    return { dir: BACKUPS_DIR, fallbackUsed: false };
+  }
+  if (WORKSPACE_FALLBACK_BACKUPS_DIR !== BACKUPS_DIR) {
+    const fallback = inspectBackupsDir(WORKSPACE_FALLBACK_BACKUPS_DIR);
+    if (fallback.diskFiles.length > 0 || fallback.registryEntries.length > 0) {
+      return { dir: WORKSPACE_FALLBACK_BACKUPS_DIR, fallbackUsed: true };
+    }
+  }
+  return { dir: BACKUPS_DIR, fallbackUsed: false };
+}
+
+export function getBackupsVaultDiagnostics(): BackupsVaultDiagnostics {
+  const { dir, fallbackUsed } = getEffectiveBackupsDir();
+  const info = inspectBackupsDir(dir);
+  const isServerlessRuntime = Boolean(
+    process.env.VERCEL || process.env.NOW_REGION || process.env.AWS_LAMBDA_FUNCTION_NAME
+  );
+  return {
+    primaryBackupsDir: BACKUPS_DIR,
+    resolvedBackupsDir: dir,
+    fallbackUsed,
+    dataDir: DATA_DIR,
+    cwd: process.cwd(),
+    kService: process.env.K_SERVICE?.trim() || null,
+    kRevision: process.env.K_REVISION?.trim() || null,
+    isServerlessRuntime,
+    dirExists: info.dirExists,
+    dirReadable: info.dirReadable,
+    registryExists: info.registryExists,
+    registryCount: info.registryEntries.length,
+    diskFileCount: info.diskFiles.length,
+    readError: info.readError,
+  };
+}
+
 export function ensureBackupsDir(): void {
   if (!fs.existsSync(BACKUPS_DIR)) {
     fs.mkdirSync(BACKUPS_DIR, { recursive: true, mode: 0o700 });
@@ -1978,14 +2094,20 @@ export function ensureBackupsDir(): void {
 }
 
 export function resolveSafeBackupPath(filename: string): string | null {
-  if (typeof filename !== 'string' || !/^nayopro-backup-[a-zA-Z0-9._-]+\.json$/.test(filename) || filename.includes('..')) {
+  if (typeof filename !== 'string' || !BACKUP_FILE_RE.test(filename) || filename.includes('..')) {
     return null;
   }
-  ensureBackupsDir();
-  const resolved = path.resolve(BACKUPS_DIR, filename);
-  if (!resolved.startsWith(BACKUPS_DIR + path.sep)) return null;
-  if (!fs.existsSync(resolved)) return null;
-  return resolved;
+  const { dir } = getEffectiveBackupsDir();
+  for (const candidateDir of dir === BACKUPS_DIR ? [BACKUPS_DIR] : [dir, BACKUPS_DIR]) {
+    try {
+      const resolved = path.resolve(candidateDir, filename);
+      if (!resolved.startsWith(candidateDir + path.sep)) continue;
+      if (fs.existsSync(resolved)) return resolved;
+    } catch {
+      // Ignore unreadable candidate directory
+    }
+  }
+  return null;
 }
 
 const BACKUP_REGISTRY_FILE = path.resolve(BACKUPS_DIR, 'backup-registry.json');
@@ -1993,11 +2115,12 @@ const BACKUP_REGISTRY_MAX = 40;
 let lastAutoHistoryBackupMs = 0;
 let autoBackupInFlight = false;
 
-function readBackupRegistry(): PlatformBackupRecord[] {
+function readBackupRegistry(dirOverride?: string): PlatformBackupRecord[] {
   try {
-    ensureBackupsDir();
-    if (!fs.existsSync(BACKUP_REGISTRY_FILE)) return [];
-    const raw = fs.readFileSync(BACKUP_REGISTRY_FILE, 'utf8');
+    const targetDir = dirOverride || getEffectiveBackupsDir().dir;
+    const regFile = path.resolve(targetDir, 'backup-registry.json');
+    if (!fs.existsSync(regFile)) return [];
+    const raw = fs.readFileSync(regFile, 'utf8');
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as PlatformBackupRecord[]) : [];
   } catch {
@@ -2303,7 +2426,7 @@ export function readVerifiedBackupFile(filename: string): {
     const rawTrigger = String(meta.trigger || meta.reason || 'AUTO');
     const trig = describeBackupTrigger(rawTrigger);
     const sha256 = crypto.createHash('sha256').update(raw, 'utf8').digest('hex');
-    const registryMatch = readBackupRegistry().find((r) => r.filename === path.basename(safePath));
+    const registryMatch = readBackupRegistry(path.dirname(safePath)).find((r) => r.filename === path.basename(safePath));
     if (registryMatch?.sha256 && registryMatch.sha256 !== sha256) {
       return {
         ok: false,
@@ -2386,21 +2509,25 @@ export function triggerAutomaticBackup(
 }
 
 export function listPlatformBackups(): PlatformBackupRecord[] {
-  ensureBackupsDir();
-  const registry = readBackupRegistry();
+  const { dir: effectiveDir } = getEffectiveBackupsDir();
+  const inspected = inspectBackupsDir(effectiveDir);
+  const registry = inspected.registryEntries;
   const registryByName = new Map<string, PlatformBackupRecord>(
     registry.map((item) => [item.filename, item])
   );
 
-  const diskFilenames = fs
-    .readdirSync(BACKUPS_DIR)
-    .filter((f) => /^nayopro-backup-[a-zA-Z0-9._-]+\.json$/.test(f));
+  const diskFilenames = inspected.diskFiles;
 
   const combined = new Map<string, PlatformBackupRecord>();
 
   for (const f of diskFilenames) {
-    const fullPath = path.join(BACKUPS_DIR, f);
-    const stat = fs.statSync(fullPath);
+    const fullPath = path.join(effectiveDir, f);
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(fullPath);
+    } catch {
+      continue;
+    }
     const reg = registryByName.get(f);
     try {
       const raw = fs.readFileSync(fullPath, 'utf8');
