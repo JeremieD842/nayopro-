@@ -27,7 +27,7 @@ import {
   sanitizePaymentNumbers,
 } from '../lib/currencyMath.ts';
 import { api } from '../lib/api.ts';
-import { DEFAULT_PUB_ZONE_PRICING, recordPubActionOnline } from '../lib/firestoreSync.ts';
+import { DEFAULT_PUB_ZONE_PRICING, getLocallyDeletedAdIds, recordPubActionOnline } from '../lib/firestoreSync.ts';
 import { formatViewsCountFr } from '../lib/geoZone.ts';
 import { tx, useLanguage } from '../lib/i18n.tsx';
 import {
@@ -279,11 +279,18 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
     [playStandbyAudio, playingAudioSrc, stopStandbyAudio]
   );
 
+  const onExitRef = useRef(onExit);
+  onExitRef.current = onExit;
+  const onAdViewedRef = useRef(onAdViewed);
+  onAdViewedRef.current = onAdViewed;
+  const stopAllStandbyMediaRef = useRef(stopAllStandbyMedia);
+  stopAllStandbyMediaRef.current = stopAllStandbyMedia;
+
   const exitStandby = useCallback(() => {
-    stopAllStandbyMedia();
+    stopAllStandbyMediaRef.current();
     setStandbyActive(false);
-    onExit();
-  }, [onExit, stopAllStandbyMedia]);
+    onExitRef.current();
+  }, []);
 
   const featuredExpert = useMemo(() => {
     const active = (experts || []).filter((e) => e.subscriptionStatus === 'ACTIF');
@@ -301,13 +308,23 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
   }, [experts]);
 
   const activeBillboardAds = useMemo(() => {
+    const deletedIds = getLocallyDeletedAdIds();
     return (Array.isArray(billboardAds) ? billboardAds : [])
       .filter((ad) => {
-        if (!ad) return false;
+        if (!ad || !ad.id) return false;
+        if (deletedIds.has(ad.id)) return false;
+        const rawAny = ad as unknown as Record<string, unknown>;
+        if (rawAny.trashed === true || rawAny.deleted === true || rawAny.inTrash === true) {
+          return false;
+        }
         const st = String(ad.status || '').trim().toUpperCase();
         const rawStatut = String(ad.statut || '').trim().toUpperCase();
         if (
           rawStatut === 'INACTIF' ||
+          rawStatut === 'TRASHED' ||
+          st === 'TRASHED' ||
+          st === 'SUPPRIMÉE' ||
+          st === 'CORBEILLE' ||
           st === 'EN ATTENTE' ||
           st === 'EXPIRÉE' ||
           st === 'TERMINÉE' ||
@@ -398,11 +415,19 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
     return list;
   }, [activeBillboardAds, activePartners, featuredExpert]);
 
-  // Ouverture / Fermeture TV Veille
+  const slidesLengthRef = useRef(slides.length);
+  slidesLengthRef.current = slides.length;
+
+  useEffect(() => {
+    if (slides.length <= 0) return;
+    setSlideIndex((prev) => (prev >= slides.length ? prev % slides.length : prev));
+  }, [slides.length]);
+
+  // Ouverture / Fermeture TV Veille (ne se réinitialise jamais lors d'une mise à jour de vues ou playlist)
   useEffect(() => {
     if (!isOpen) {
       setStandbyActive(false);
-      stopAllStandbyMedia();
+      stopAllStandbyMediaRef.current();
       return;
     }
     setStandbyActive(true);
@@ -424,27 +449,31 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (Date.now() - openedAtRef.current < 180) return;
+      const totalSlides = slidesLengthRef.current;
       if (e.key === 'Escape') {
         e.preventDefault();
         exitStandby();
-      } else if (e.key === 'ArrowRight' && slides.length > 1) {
+      } else if (e.key === 'ArrowRight' && totalSlides > 1) {
         e.preventDefault();
-        stopAllStandbyMedia();
-        setSlideIndex((prev) => (prev + 1) % Math.max(1, slides.length));
-      } else if (e.key === 'ArrowLeft' && slides.length > 1) {
+        stopAllStandbyMediaRef.current();
+        setSlideIndex((prev) => computeNextSlideIndex(prev, totalSlides));
+      } else if (e.key === 'ArrowLeft' && totalSlides > 1) {
         e.preventDefault();
-        stopAllStandbyMedia();
-        setSlideIndex((prev) => Math.max(0, (prev % Math.max(1, slides.length)) - 1));
+        stopAllStandbyMediaRef.current();
+        setSlideIndex((prev) => {
+          const cur = ((prev % totalSlides) + totalSlides) % totalSlides;
+          return (cur - 1 + totalSlides) % totalSlides;
+        });
       }
     };
     window.addEventListener('keydown', onKeyDown);
 
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      stopAllStandbyMedia();
+      stopAllStandbyMediaRef.current();
       setStandbyActive(false);
     };
-  }, [isOpen, exitStandby, slides.length, stopAllStandbyMedia]);
+  }, [isOpen, exitStandby]);
 
   const safeSlideIndex = slides.length > 0 ? slideIndex % slides.length : 0;
   const currentSlide = slides.length > 0 ? slides[safeSlideIndex] : undefined;
@@ -547,13 +576,13 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
     const timer = window.setTimeout(() => {
       void tryRecordAdViewAfter3s(adId, targetAd).then((res) => {
         if (res.recorded) {
-          onAdViewed?.(adId, typeof res.nextViews === 'number' ? res.nextViews : baseViews + 1);
+          onAdViewedRef.current?.(adId, typeof res.nextViews === 'number' ? res.nextViews : baseViews + 1);
         }
       });
     }, 2200);
 
     return () => window.clearTimeout(timer);
-  }, [isOpen, currentSlide?.id, onAdViewed]);
+  }, [isOpen, currentSlide?.id]);
 
   if (!isOpen || !currentSlide) return null;
 
@@ -745,6 +774,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
                 <>
                   {activeSlideVideoUrl ? (
                     <NetflixVideoPlayer
+                      key={currentSlide.id}
                       src={activeSlideVideoUrl}
                       poster={posterUrl}
                       muted={!sonTVActive}

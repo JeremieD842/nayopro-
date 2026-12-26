@@ -1683,6 +1683,11 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     setInAdminClientMode(false);
   }, [savedAdminSession]);
 
+  const handleExitStandby = useCallback(() => {
+    lastActivityAtRef.current = Date.now();
+    setShowStandby(false);
+  }, []);
+
   const handleAdViewedCountUpdated = useCallback((adId: string, vuesTotales: number) => {
     setBillboardAds((prev) =>
       prev.map((a) =>
@@ -2096,10 +2101,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       {!isLocked && (
         <StandbyScreensaver
           isOpen={showStandby}
-          onExit={() => {
-            lastActivityAtRef.current = Date.now();
-            setShowStandby(false);
-          }}
+          onExit={handleExitStandby}
           onSelectExpert={(exp) => {
             lastActivityAtRef.current = Date.now();
             setShowStandby(false);
