@@ -2677,6 +2677,10 @@ export const api = {
       '/api/admin/rule27/test-recovery',
       { method: 'POST' }
     ),
+  adminGetRule28ControlCenter: () =>
+    request<import('../../server/controlCenterRule28.ts').Rule28ControlCenterReport>(
+      '/api/admin/rule28/control-center'
+    ),
   adminGetBossAlerts: () =>
     request<{
       ok: boolean;

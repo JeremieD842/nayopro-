@@ -42,6 +42,7 @@ import {
 import { AdminBibliothequePanel } from './AdminBibliothequePanel.tsx';
 import { AdminBossPowerPanel } from './AdminBossPowerPanel.tsx';
 import { AdminControlCenterPanel } from './AdminControlCenterPanel.tsx';
+import { AdminRule28ControlCenterPanel } from './AdminRule28ControlCenterPanel.tsx';
 import { AdminGlobalSearchPanel } from './admin/AdminGlobalSearchPanel.tsx';
 import {
   matchesTolerantQuery,
@@ -1747,6 +1748,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         syncReport={ops.firebaseSyncReport}
         onDismissSyncReport={() => ops.setFirebaseSyncReport(null)}
       />
+
+      {/* RÈGLE 28 — CENTRE DE CONTRÔLE ADMIN (MESURES RÉELLES, 9 CARTES) */}
+      <AdminRule28ControlCenterPanel />
 
       {/* BOUTON MARCHÉ CIEL OUVERT : [ ACTIVER / DÉSACTIVER ] — INTERRUPTEUR MAÎTRE BOSS */}
       <div

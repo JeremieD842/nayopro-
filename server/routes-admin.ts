@@ -10,6 +10,7 @@ import {
   isForbiddenDefaultDatabaseId,
   isForbiddenFirebaseProjectId,
 } from '../shared/databaseProtectionRule23.ts';
+import { buildRule28ControlCenterReport } from './controlCenterRule28.ts';
 import {
   buildRule27InventoryReport,
   computeRule27BackupDiff,
@@ -2704,6 +2705,20 @@ export function registerAdminRoutes(app: Express): void {
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Échec du test isolé TEST REGLE 27.',
+      });
+    }
+  });
+
+  // =========================================================================
+  // RÈGLE 28 — CENTRE DE CONTRÔLE ADMIN (MESURES RÉELLES, ZÉRO FAUX INDICATEUR)
+  // =========================================================================
+  app.get('/api/admin/rule28/control-center', requireAuth, requireRole('ADMIN'), async (_req, res) => {
+    try {
+      const report = await buildRule28ControlCenterReport();
+      res.json(report);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Erreur lors de la mesure du Centre de contrôle Règle 28.',
       });
     }
   });

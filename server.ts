@@ -5,6 +5,7 @@ import path from 'node:path';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { registerNayoProCoreRoutes } from './server/nayoproCoreRoutes.ts';
+import { recordServerRuntimeError } from './server/controlCenterRule28.ts';
 import { registerAdminOpsRoutes } from './server/routes-admin-ops.ts';
 import { registerAdminRoutes } from './server/routes-admin.ts';
 import { registerBibliothequeRoutes } from './server/routes-bibliotheque.ts';
@@ -347,6 +348,7 @@ export async function createApp(
   }
 
   app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+    recordServerRuntimeError(`HTTP ${req.method} ${req.path}`, err);
     console.error('Unhandled Express error:', req.method, req.path, err);
     if (res.headersSent) return;
     if (req.path.startsWith('/api')) {
@@ -373,7 +375,11 @@ async function startServer(): Promise<void> {
   });
 
   process.on('unhandledRejection', (reason) => {
+    recordServerRuntimeError('unhandledRejection', reason);
     console.error('[NAYOPRO] unhandledRejection:', reason);
+  });
+  process.on('uncaughtExceptionMonitor', (err) => {
+    recordServerRuntimeError('uncaughtException', err);
   });
 }
 
