@@ -60,11 +60,13 @@ function nowTimeLabel(isEn: boolean): string {
 interface NayoAssistantChatProps {
   onOpenAuth?: () => void;
   onOpenConditions?: () => void;
+  aboveBottomBar?: boolean;
 }
 
 export const NayoAssistantChat: React.FC<NayoAssistantChatProps> = ({
   onOpenAuth,
   onOpenConditions,
+  aboveBottomBar = false,
 }) => {
   const { lang } = useLanguage();
   const assistantLang = lang === 'en' ? 'en' : 'fr';
@@ -283,7 +285,9 @@ export const NayoAssistantChat: React.FC<NayoAssistantChatProps> = ({
           type="button"
           onClick={() => setOpen(true)}
           aria-label={isEn ? 'Open NAYOpro Assistant' : "Ouvrir l'Assistant NAYOpro"}
-          className="fixed bottom-20 right-3 sm:bottom-5 sm:right-5 z-[9990] group flex items-center gap-2.5 pl-1.5 pr-4 py-1.5 rounded-full bg-[#071A3E] text-white border-2 border-[#00C2A8] shadow-[0_10px_30px_rgba(10,140,166,0.45)] hover:bg-[#0A2557] hover:scale-[1.03] active:scale-95 transition-all cursor-pointer"
+          className={`fixed right-3 sm:right-5 z-[9990] group flex items-center gap-2.5 pl-1.5 pr-4 py-1.5 rounded-full bg-[#071A3E] text-white border-2 border-[#00C2A8] shadow-[0_10px_30px_rgba(10,140,166,0.45)] hover:bg-[#0A2557] hover:scale-[1.03] active:scale-95 transition-all cursor-pointer ${
+            aboveBottomBar ? 'bottom-20 sm:bottom-20' : 'bottom-20 sm:bottom-5'
+          }`}
         >
           <span className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-full shrink-0 overflow-hidden flex items-center justify-center bg-gradient-to-br from-[#0A8CA6] via-[#0A8CA6] to-[#1A1A1A] border border-white/80">
             <span
@@ -314,7 +318,9 @@ export const NayoAssistantChat: React.FC<NayoAssistantChatProps> = ({
       {open && (
         <div
           id="nayo-assistant-window"
-          className="fixed bottom-4 right-4 z-[9995] w-[calc(100vw-2rem)] max-w-[395px] h-[585px] max-h-[84vh] bg-white rounded-3xl shadow-[0_20px_60px_rgba(0,0,0,0.32)] border border-slate-200 flex flex-col overflow-hidden transition-all duration-300"
+          className={`fixed right-4 z-[9995] w-[calc(100vw-2rem)] max-w-[395px] h-[585px] max-h-[84vh] bg-white rounded-3xl shadow-[0_20px_60px_rgba(0,0,0,0.32)] border border-slate-200 flex flex-col overflow-hidden transition-all duration-300 ${
+            aboveBottomBar ? 'bottom-20' : 'bottom-4'
+          }`}
           role="dialog"
           aria-label={isEn ? 'NAYOpro Assistant' : 'Assistant NAYOpro'}
         >

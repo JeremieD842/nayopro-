@@ -2495,6 +2495,11 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
           activeTarget={adminEmbeddedPage || 'admin'}
           onSelect={(target) => setAdminEmbeddedPage(target === 'admin' ? null : target)}
         />
+        <NayoAssistantChat
+          aboveBottomBar
+          onOpenAuth={() => void handleEnterAdminClientMode({ tab: 'profile' })}
+          onOpenConditions={() => void handleEnterAdminClientMode({ tab: 'conditions' })}
+        />
         {sharedModals}
       </div>
     );
