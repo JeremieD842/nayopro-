@@ -3224,8 +3224,8 @@ export function notifyAdminClientEvent(
     read: false,
     channels: {
       inApp: true,
-      email: channelsCfg.emailConfigured ? 'failed' : 'not_configured',
-      whatsapp: channelsCfg.whatsappConfigured ? 'failed' : 'not_configured',
+      email: channelsCfg.emailConfigured ? 'pending' : 'not_configured',
+      whatsapp: channelsCfg.whatsappConfigured ? 'pending' : 'not_configured',
     },
     createdAt: new Date().toISOString(),
   };

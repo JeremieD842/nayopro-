@@ -1418,7 +1418,7 @@ export type AdminNotificationType =
   | 'CONTACT'
   | 'DEMANDE';
 
-export type AdminNotificationChannelStatus = 'sent' | 'not_configured' | 'failed';
+export type AdminNotificationChannelStatus = 'sent' | 'pending' | 'not_configured' | 'failed';
 
 export type AdminNotificationTargetMenu =
   | 'members'

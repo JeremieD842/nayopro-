@@ -1,5 +1,6 @@
 import type {
   BillboardAd,
+  ContactMessageRecord,
   ExpertProfile,
   InvoiceRecord,
   JobApplication,
@@ -33,6 +34,7 @@ export type AdminSearchTargetMenu =
   | 'ads'
   | 'machinery'
   | 'security'
+  | 'assistant'
   | 'dashboard';
 
 export interface AdminGlobalSearchResult {
@@ -71,6 +73,7 @@ export interface AdminSearchDataset {
   applications?: JobApplication[];
   problemRequests?: ProblemRequest[];
   waitingDemands?: WaitingDemand[];
+  contactMessages?: ContactMessageRecord[];
   payments?: SubscriptionPayment[];
   billboardAds?: BillboardAd[];
   machineryRentals?: MachineryRental[];
@@ -885,6 +888,43 @@ export function searchAdminGlobalRecords(
         { label: 'Quartier / Commune', value: [wd.commune, wd.province].filter(Boolean).join(' · ') || '—' },
         { label: 'Message', value: wd.query },
         { label: 'Statut', value: wd.status },
+      ],
+    });
+  }
+
+  for (const cm of dataset.contactMessages || []) {
+    if (!cm || !cm.id) continue;
+    pushUnique({
+      key: `contact:${cm.id}`,
+      id: cm.id,
+      kind: 'demande',
+      typeLabel: 'Contact',
+      subTypeLabel: 'Message direct',
+      name: cm.name || 'Contact NAYOpro',
+      reference: cm.messageNumber || cm.id,
+      secondaryReferences: [cm.id],
+      prefixAliases: ['NAYO-CT', 'CT'],
+      whatsapp: cm.phone || '',
+      extraPhones: [],
+      quartier: cm.commune || '',
+      commune: cm.commune || '',
+      province: 'Kinshasa',
+      subtitle: [cm.subject, cm.message].filter(Boolean).join(' · '),
+      extraText: [cm.subject || '', cm.message || '', cm.email || ''],
+      status: cm.status,
+      createdAt: cm.createdAt,
+      targetMenu: 'assistant',
+      userId: cm.clientUserId,
+      details: [
+        { label: 'Type', value: 'Message contact direct' },
+        { label: 'Référence', value: cm.messageNumber || cm.id },
+        { label: 'Client', value: cm.name },
+        ...(cm.phone ? [{ label: 'Téléphone / WhatsApp', value: cm.phone }] : []),
+        ...(cm.email ? [{ label: 'Email', value: cm.email }] : []),
+        { label: 'Objet', value: cm.subject },
+        { label: 'Commune', value: cm.commune || '—' },
+        { label: 'Message', value: cm.message },
+        { label: 'Statut', value: cm.status },
       ],
     });
   }

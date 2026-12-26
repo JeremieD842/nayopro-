@@ -2457,6 +2457,8 @@ function createInitialState(): DatabaseState {
 
 const DB_BACKUP_PATH = path.join(DATA_DIR, 'nayopro-db.backup.json');
 let dbWriteProtectedDueToCorruptFile = false;
+let lastDatabaseSaveError: { message: string; atIso: string } | null = null;
+let lastDatabaseSavedAt: string | null = null;
 
 export function isDbWriteProtected(): boolean {
   return dbWriteProtectedDueToCorruptFile;
@@ -3311,13 +3313,35 @@ export function createIsolatedPreviewState(): DatabaseState {
   return clone;
 }
 
-export function saveDatabase(state?: DatabaseState): void {
+export function getDatabasePersistenceHealth(): {
+  healthy: boolean;
+  writeProtected: boolean;
+  lastError: string | null;
+  lastErrorAt: string | null;
+  lastSavedAt: string | null;
+} {
+  return {
+    healthy: !dbWriteProtectedDueToCorruptFile && lastDatabaseSaveError === null,
+    writeProtected: dbWriteProtectedDueToCorruptFile,
+    lastError: dbWriteProtectedDueToCorruptFile
+      ? 'Base protégée en écriture suite à un fichier corrompu détecté au démarrage.'
+      : lastDatabaseSaveError?.message || null,
+    lastErrorAt: lastDatabaseSaveError?.atIso || null,
+    lastSavedAt: lastDatabaseSavedAt,
+  };
+}
+
+export function saveDatabase(state?: DatabaseState): boolean {
   if (previewStoreContext.getStore()) {
-    return;
+    return true;
   }
   if (dbWriteProtectedDueToCorruptFile) {
     console.warn('[PROTECTION DONNÉES] Écriture disque bloquée : un fichier de base corrompu a été détecté au démarrage. Restaurez une sauvegarde validée avant toute écriture.');
-    return;
+    lastDatabaseSaveError = {
+      message: 'Écriture disque bloquée (base protégée contre la corruption).',
+      atIso: new Date().toISOString(),
+    };
+    return false;
   }
   const target = state || db;
   try {
@@ -3331,8 +3355,14 @@ export function saveDatabase(state?: DatabaseState): void {
     const tmpBackupPath = `${DB_BACKUP_PATH}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     fs.writeFileSync(tmpBackupPath, serialized, 'utf8');
     fs.renameSync(tmpBackupPath, DB_BACKUP_PATH);
+    lastDatabaseSaveError = null;
+    lastDatabaseSavedAt = new Date().toISOString();
+    return true;
   } catch (err) {
+    const message = err instanceof Error ? err.message : 'Erreur inconnue d’écriture disque.';
+    lastDatabaseSaveError = { message, atIso: new Date().toISOString() };
     console.error('Erreur sauvegarde base locale:', err);
+    return false;
   }
 }
 

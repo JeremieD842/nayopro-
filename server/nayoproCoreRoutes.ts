@@ -5,6 +5,9 @@ import { addAdminLog, generateNextMatricule, getDb, hashPassword, saveDatabase }
 import { normalizeKinshasaPhone } from '../src/lib/geo.ts';
 import { isSamePhoneNumber } from '../shared/boss.ts';
 import type {
+  AdminNotificationItem,
+  AdminNotificationTargetMenu,
+  AdminNotificationType,
   ChatRemarqueClient,
   ChatSignalement,
   CommerceDispute,
@@ -12,6 +15,7 @@ import type {
   CommerceOrderStatus,
   CommerceProduct,
   CommerceReview,
+  TraceabilityEntry,
   UserRole,
 } from '../src/types.ts';
 
@@ -33,6 +37,35 @@ interface CoreRouteDeps {
   sanitizeText: (v: unknown, maxLen: number) => string;
   detectCountryHeader: (req: Request) => string;
   sendEmail?: (to: string, subject: string, html: string) => Promise<boolean>;
+  notifyAdminEvent?: (
+    state: DatabaseState,
+    opts: {
+      type: AdminNotificationType;
+      title: string;
+      summary: string;
+      clientName: string;
+      clientPhone?: string;
+      commune?: string;
+      refCode?: string;
+      targetMenu: AdminNotificationTargetMenu;
+      emailSubject?: string;
+      emailHtml?: string;
+      whatsappText?: string;
+    }
+  ) => AdminNotificationItem;
+  recordTrace?: (entry: {
+    category: TraceabilityEntry['category'];
+    actorUserId?: string;
+    actorName: string;
+    actorMatricule?: string;
+    actorPhone?: string;
+    targetName?: string;
+    targetMatricule?: string;
+    province?: string;
+    commune?: string;
+    summary: string;
+    refCode?: string;
+  }) => unknown;
 }
 
 interface CommerceKycRecord {
@@ -420,7 +453,17 @@ function detectFirstName(text: string): string | null {
 }
 
 export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): void {
-  const { requireAuth, optionalAuth, requireRole, getClientIp, sanitizeText, detectCountryHeader, sendEmail } = deps;
+  const {
+    requireAuth,
+    optionalAuth,
+    requireRole,
+    getClientIp,
+    sanitizeText,
+    detectCountryHeader,
+    sendEmail,
+    notifyAdminEvent,
+    recordTrace,
+  } = deps;
 
   // =========================================================================
   // PARTIE 1 : ASSISTANT CHAT NAYO.PRO + DOUBLE GARDIEN + 3 COUPS
@@ -800,7 +843,41 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
       sessionVersion: 1,
     };
     db.users.push(newUser);
-    saveDatabase(db);
+    if (recordTrace) {
+      recordTrace({
+        category: 'INSCRIPTION',
+        actorUserId: newUser.id,
+        actorName: newUser.name,
+        actorMatricule: newUser.matricule,
+        actorPhone: newUser.phone,
+        province: city,
+        commune: city,
+        summary: `Inscription Commerce ${roleRaw} (${matricule}) — ${email}.`,
+        refCode: matricule,
+      });
+    }
+    const createdNotif = notifyAdminEvent
+      ? notifyAdminEvent(db, {
+          type: 'INSCRIPTION',
+          title: `Nouvelle inscription Commerce ${roleRaw} (${matricule})`,
+          summary: `${newUser.name} (${country} / ${city}) a créé un compte ${roleRaw}.`,
+          clientName: newUser.name,
+          clientPhone: newUser.phone,
+          commune: city,
+          refCode: matricule,
+          targetMenu: 'members',
+        })
+      : null;
+    if (!saveDatabase(db)) {
+      db.users = db.users.filter((u) => u.id !== newUser.id);
+      if (createdNotif && Array.isArray(db.adminNotifications)) {
+        db.adminNotifications = db.adminNotifications.filter((n) => n.id !== createdNotif.id);
+      }
+      res.status(503).json({
+        error: "L'inscription n'a pas pu être enregistrée sur le serveur. Aucune donnée n'a été perdue en silence : réessayez.",
+      });
+      return;
+    }
 
     // Code 6 chiffres envoyé par Email uniquement (Sécurité Max : JAMAIS retourné ni affiché à l'écran)
     const otpCode = String(crypto.randomInt(100000, 999999));
@@ -1164,7 +1241,7 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
   });
 
   // PROMPT 4 : Commander + Payer Escrow (80% vendeur / 20% Nayo Pro bloqué)
-  app.post('/api/commerce/orders', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/commerce/orders', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     const db = getDb();
     ensureCommerceCollections(db);
     const buyer = db.users.find((u) => u.id === req.authUser!.id);
@@ -1219,13 +1296,14 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
       shippingAddress,
       status: 'PAYE',
       escrowStatus: 'LOCKED',
-      sellerNotifiedAt: isClientPreview ? undefined : nowIso,
+      sellerNotifiedAt: undefined,
       ...(isClientPreview ? { isTestOrder: true } : {}),
       createdAt: nowIso,
       updatedAt: nowIso,
     };
 
     db.commerceOrders!.unshift(order);
+    let sellerEmailSent = false;
     if (!isClientPreview) {
       addAdminLog(
         `COMMANDE ESCROW ${orderNumber} (${totalUsd}$)`,
@@ -1233,12 +1311,47 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
         buyer.name,
         getClientIp(req)
       );
-      saveDatabase(db);
+      if (recordTrace) {
+        recordTrace({
+          category: 'FACTURE',
+          actorUserId: buyer.id,
+          actorName: buyer.name,
+          actorMatricule: buyer.matricule || orderNumber,
+          actorPhone: buyer.phone,
+          targetName: product.sellerName,
+          commune: buyer.commune,
+          summary: `Commande Escrow ${orderNumber} : ${quantity}x ${product.name} (${totalUsd} $).`,
+          refCode: orderNumber,
+        });
+      }
+      const orderNotif = notifyAdminEvent
+        ? notifyAdminEvent(db, {
+            type: 'COMMANDE',
+            title: `Nouvelle commande Escrow ${orderNumber}`,
+            summary: `${buyer.name} — ${quantity}x ${product.name} (${totalUsd} $ · Vendeur : ${product.sellerName}).`,
+            clientName: buyer.name,
+            clientPhone: buyer.phone,
+            commune: buyer.commune,
+            refCode: orderNumber,
+            targetMenu: 'orders-market',
+          })
+        : null;
+      if (!saveDatabase(db)) {
+        db.commerceOrders = db.commerceOrders!.filter((o) => o.id !== order.id);
+        product.stock += quantity;
+        if (orderNotif && Array.isArray(db.adminNotifications)) {
+          db.adminNotifications = db.adminNotifications.filter((n) => n.id !== orderNotif.id);
+        }
+        res.status(503).json({
+          error: "La commande n'a pas pu être enregistrée sur le serveur. Aucun débit ni envoi simulé : réessayez.",
+        });
+        return;
+      }
 
-      // PROMPT 4 : Alerte Email réelle au vendeur ("Nouvelle commande, envoie dans 48h")
+      // Alerte Email RÉELLE au vendeur uniquement si Resend est configuré et retourne HTTP OK
       const sellerUser = db.users.find((u) => u.id === product.sellerId);
       if (sellerUser?.email && sendEmail) {
-        void sendEmail(
+        sellerEmailSent = await sendEmail(
           sellerUser.email,
           `Nouvelle commande ${orderNumber} — envoie dans 48h | NAYO.PRO`,
           `<div style="font-family:sans-serif;max-width:520px;margin:auto;padding:24px;border:1px solid #e2e8f0;border-radius:16px">
@@ -1249,16 +1362,23 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
             <p style="color:#b91c1c;font-weight:bold">Envoie le colis dans les 48h et renseigne le numéro de suivi sur Nayo Pro.</p>
           </div>`
         );
+        if (sellerEmailSent) {
+          order.sellerNotifiedAt = new Date().toISOString();
+          saveDatabase(db);
+        }
       }
     }
 
     res.status(201).json({
       ok: true,
       order,
+      sellerEmailSent,
       ...(isClientPreview ? { isTestOrder: true } : {}),
       message: isClientPreview
         ? `Commande TEST (${orderNumber}) simulée en mode Aperçu Client : aucun paiement réel débité, aucun email envoyé au vendeur.`
-        : `Paiement sécurisé confirmé ! ${totalUsd}$ est bloqué chez Nayo Pro. Le vendeur a reçu l'alerte : "Nouvelle commande, envoie dans 48h".`,
+        : sellerEmailSent
+          ? `Commande ${orderNumber} enregistrée (${totalUsd}$ bloqué) et alerte e-mail envoyée au vendeur.`
+          : `Commande ${orderNumber} enregistrée et visible dans l'Admin (${totalUsd}$ bloqué). Note : l'alerte e-mail au vendeur n'a pas été envoyée (service e-mail non configuré ou indisponible).`,
     });
   });
 

@@ -436,10 +436,20 @@ export const AdminStats: React.FC<AdminStatsProps> = ({
               </div>
             </div>
 
+            {data.persistenceHealth && !data.persistenceHealth.healthy && (
+              <div className="rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs text-red-900 font-bold">
+                Alerte sauvegarde serveur : {data.persistenceHealth.lastError || 'échec d’écriture disque détecté'}. Les nouveaux événements clients sont bloqués (HTTP 503) pour éviter toute perte silencieuse.
+              </div>
+            )}
+
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
               {[
                 { label: 'Inscriptions', count: nonAdminUsers.length, menuTarget: 'members' as const },
-                { label: 'Commandes', count: (data.materialOrders || []).length, menuTarget: 'orders-market' as const },
+                {
+                  label: 'Commandes',
+                  count: (data.materialOrders || []).length + (data.commerceOrders || []).length,
+                  menuTarget: 'orders-market' as const,
+                },
                 { label: 'Devis', count: (data.quotes || []).length, menuTarget: 'quotes' as const },
                 {
                   label: 'Réservations Engins',
@@ -521,6 +531,24 @@ export const AdminStats: React.FC<AdminStatsProps> = ({
                       </div>
                       <p className="font-bold text-[#071A3E] mt-1">{n.title}</p>
                       <p className="text-slate-600 text-[11px] line-clamp-1">{n.summary}</p>
+                      <p className="text-[10px] text-slate-500 mt-1 font-semibold">
+                        In-App : OK · Email :{' '}
+                        {n.channels?.email === 'sent'
+                          ? 'Envoyé'
+                          : n.channels?.email === 'pending'
+                            ? 'En cours'
+                            : n.channels?.email === 'failed'
+                              ? 'Échec'
+                              : 'Non configuré'}{' '}
+                        · WhatsApp :{' '}
+                        {n.channels?.whatsapp === 'sent'
+                          ? 'Envoyé'
+                          : n.channels?.whatsapp === 'pending'
+                            ? 'En cours'
+                            : n.channels?.whatsapp === 'failed'
+                              ? 'Échec'
+                              : 'Non configuré'}
+                      </p>
                     </button>
                   ))}
                 </div>

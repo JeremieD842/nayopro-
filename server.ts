@@ -21,6 +21,7 @@ import {
   detectCountryHeaderSync,
   getClientIp,
   isSecretAdminRequestPath,
+  notifyAdminClientEvent,
   optionalAuth,
   planetarySecurityMiddleware,
   requireAuth,
@@ -30,7 +31,7 @@ import {
   startDailyBackupScheduler,
   unblockBossOnStartup,
 } from './server/serverContext.ts';
-import { ensureAdminAccount, getDb } from './server/store.ts';
+import { ensureAdminAccount, getDb, recordTraceability } from './server/store.ts';
 
 export async function createApp(
   options: { includeFrontend?: boolean; httpServer?: http.Server } = {}
@@ -196,6 +197,8 @@ export async function createApp(
     sanitizeText,
     detectCountryHeader: detectCountryHeaderSync,
     sendEmail: sendResendEmail,
+    notifyAdminEvent: notifyAdminClientEvent,
+    recordTrace: recordTraceability,
   });
 
   // Modules applicatifs découpés (< 200 Ko par fichier)

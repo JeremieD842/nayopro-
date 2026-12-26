@@ -503,6 +503,14 @@ export interface AdminOverviewResponse {
   contactMessages?: ContactMessageRecord[];
   adminNotifications?: AdminNotificationItem[];
   notificationChannels?: AdminNotificationChannelsConfig;
+  commerceOrders?: Array<Record<string, unknown>>;
+  persistenceHealth?: {
+    healthy: boolean;
+    writeProtected: boolean;
+    lastError: string | null;
+    lastErrorAt: string | null;
+    lastSavedAt: string | null;
+  };
   registrationDrafts?: RegistrationDraft[];
   blockedPhones?: string[];
   adminPhone?: string;

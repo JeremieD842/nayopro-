@@ -1241,7 +1241,7 @@ export function registerUsersRoutes(app: Express): void {
       summary: `Inscription ${accountChoice} (${matricule}) — Conditions NAYOpro acceptées (${now})${whatsappVerified ? ' · WhatsApp vérifié' : ''}.`,
       refCode: matricule,
     });
-    notifyAdminClientEvent(db, {
+    const regNotif = notifyAdminClientEvent(db, {
       type: 'INSCRIPTION',
       title: `Nouvelle inscription ${accountChoice} (${matricule})`,
       summary: `${newUser.name} (${province} / ${commune}) vient de créer un compte ${accountChoice}.`,
@@ -1251,7 +1251,19 @@ export function registerUsersRoutes(app: Express): void {
       refCode: matricule,
       targetMenu: 'members',
     });
-    saveDatabase();
+    if (!saveDatabase()) {
+      db.users = db.users.filter((u) => u.id !== newUser.id);
+      if (provider) {
+        db.providers = db.providers.filter((p) => p.id !== provider.id);
+      }
+      if (Array.isArray(db.adminNotifications)) {
+        db.adminNotifications = db.adminNotifications.filter((n) => n.id !== regNotif.id);
+      }
+      res.status(503).json({
+        error: "L'inscription n'a pas pu être enregistrée sur le serveur. Aucune perte silencieuse : veuillez réessayer.",
+      });
+      return;
+    }
     triggerAutomaticBackup('AUTO_INSCRIPTION');
     await Promise.race([syncAuthLookupForUser(newUser).catch(() => {}), sleepMs(1200)]);
     clearAuthFailures(rateKey);

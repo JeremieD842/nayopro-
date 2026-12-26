@@ -245,7 +245,7 @@ export function registerCommerceRoutes(app: Express): void {
         summary: `Devis envoyé (${createdQuotes.length} prestataire(s)) : ${service} — ${urgency}.`,
         refCode: createdQuotes[0].quoteNumber,
       });
-      notifyAdminClientEvent(db, {
+      const quoteNotif = notifyAdminClientEvent(db, {
         type: 'DEVIS',
         title: `Nouveau devis ${createdQuotes[0].quoteNumber} (${urgency})`,
         summary: `${user.name} demande « ${service} » auprès de ${primaryProvider.name} (${commune}).`,
@@ -255,7 +255,20 @@ export function registerCommerceRoutes(app: Express): void {
         refCode: createdQuotes[0].quoteNumber,
         targetMenu: 'quotes',
       });
-      saveDatabase();
+      if (!saveDatabase()) {
+        const createdIds = new Set(createdQuotes.map((q) => q.id));
+        db.quotes = db.quotes.filter((q) => !createdIds.has(q.id));
+        for (const prov of targetProviders) {
+          prov.requestsCount = Math.max(0, prov.requestsCount - 1);
+        }
+        if (Array.isArray(db.adminNotifications)) {
+          db.adminNotifications = db.adminNotifications.filter((n) => n.id !== quoteNotif.id);
+        }
+        res.status(503).json({
+          error: "Le devis n'a pas pu être enregistré sur le serveur. Aucune perte silencieuse : veuillez réessayer.",
+        });
+        return;
+      }
     }
     res.status(201).json({
       quote: createdQuotes[0],
@@ -655,7 +668,7 @@ export function registerCommerceRoutes(app: Express): void {
       createdAt: new Date().toISOString(),
     };
     db.urgentBroadcasts.unshift(broadcast);
-    notifyAdminClientEvent(db, {
+    const demandNotif = notifyAdminClientEvent(db, {
       type: 'DEMANDE',
       title: `Nouvelle demande client : ${service}`,
       summary: `${userName} (${province} / ${commune}) : ${query.slice(0, 140)}`,
@@ -665,7 +678,18 @@ export function registerCommerceRoutes(app: Express): void {
       refCode: demand.id,
       targetMenu: 'assistant',
     });
-    saveDatabase();
+    if (!saveDatabase()) {
+      db.waitingDemands = db.waitingDemands.filter((d) => d.id !== demand.id);
+      db.urgentBroadcasts = db.urgentBroadcasts.filter((b) => b.id !== broadcast.id);
+      db.assistantMetrics.pendingDemandsCreated = Math.max(0, db.assistantMetrics.pendingDemandsCreated - 1);
+      if (Array.isArray(db.adminNotifications)) {
+        db.adminNotifications = db.adminNotifications.filter((n) => n.id !== demandNotif.id);
+      }
+      res.status(503).json({
+        error: "La demande n'a pas pu être enregistrée sur le serveur. Aucune perte silencieuse : veuillez réessayer.",
+      });
+      return;
+    }
     res.status(201).json({ demand, broadcast, pingedCount: targets.length });
   });
 
@@ -854,7 +878,7 @@ export function registerCommerceRoutes(app: Express): void {
         summary: `Commande Matériaux ${orderNumber} : ${quantity}x ${material.name} (${order.totalCdf.toLocaleString('fr-FR')} CDF).`,
         refCode: orderNumber,
       });
-      notifyAdminClientEvent(db, {
+      const orderNotif = notifyAdminClientEvent(db, {
         type: 'COMMANDE',
         title: `Nouvelle commande ${orderNumber}`,
         summary: `${quantity}x ${material.name} (${order.totalCdf.toLocaleString('fr-FR')} CDF) — ${province} / ${commune}`,
@@ -864,7 +888,16 @@ export function registerCommerceRoutes(app: Express): void {
         refCode: orderNumber,
         targetMenu: 'orders-market',
       });
-      saveDatabase();
+      if (!saveDatabase()) {
+        db.materialOrders = db.materialOrders.filter((o) => o.id !== order.id);
+        if (Array.isArray(db.adminNotifications)) {
+          db.adminNotifications = db.adminNotifications.filter((n) => n.id !== orderNotif.id);
+        }
+        res.status(503).json({
+          error: "La commande n'a pas pu être enregistrée sur le serveur. Aucune perte silencieuse : veuillez réessayer.",
+        });
+        return;
+      }
     }
     res.status(201).json({
       order,
@@ -969,7 +1002,7 @@ export function registerCommerceRoutes(app: Express): void {
       createdAt: nowIso,
     };
     addAdminLog('Demande Location Engin (En attente validation)', `${rentalNumber} · ${machine.name} (${startDate} -> ${endDate})`);
-    notifyAdminClientEvent(db, {
+    const rentNotif = notifyAdminClientEvent(db, {
       type: 'RESERVATION',
       title: `Réservation engin ${rentalNumber} (${machine.name})`,
       summary: `${clientName} demande du ${startDate} au ${endDate} (${totalDays} j · ${(totalDays * machine.pricePerDayCdf).toLocaleString('fr-FR')} CDF) à ${commune}.`,
@@ -979,7 +1012,16 @@ export function registerCommerceRoutes(app: Express): void {
       refCode: rentalNumber,
       targetMenu: 'machinery',
     });
-    saveDatabase();
+    if (!saveDatabase()) {
+      db.waitingDemands = db.waitingDemands.filter((d) => d.id !== demand.id);
+      if (Array.isArray(db.adminNotifications)) {
+        db.adminNotifications = db.adminNotifications.filter((n) => n.id !== rentNotif.id);
+      }
+      res.status(503).json({
+        error: "La réservation n'a pas pu être enregistrée sur le serveur. Aucune perte silencieuse : veuillez réessayer.",
+      });
+      return;
+    }
     res.status(201).json({ rental: rentalPreview, pendingApproval: true, demand, machinery: machine });
   });
 
@@ -1474,7 +1516,27 @@ export function registerCommerceRoutes(app: Express): void {
       createdAt: alert.createdAt,
     });
 
-    saveDatabase();
+    const sosNotif = notifyAdminClientEvent(db, {
+      type: 'DEMANDE',
+      title: `ALERTE SOS ${sosNumber} — ${user.name}`,
+      summary: `${reason} (${alert.commune})`,
+      clientName: user.name,
+      clientPhone: user.phone,
+      commune: alert.commune,
+      refCode: sosNumber,
+      targetMenu: 'demandes-photo',
+    });
+
+    if (!saveDatabase()) {
+      db.sosAlerts = db.sosAlerts.filter((s) => s.id !== alert.id);
+      if (Array.isArray(db.adminNotifications)) {
+        db.adminNotifications = db.adminNotifications.filter((n) => n.id !== sosNotif.id);
+      }
+      res.status(503).json({
+        error: "L'alerte SOS n'a pas pu être enregistrée sur le serveur. Contactez immédiatement les secours / le support.",
+      });
+      return;
+    }
     res.status(201).json({
       alert,
       whatsappShareText: `URGENCE SOS NAYOpro (${sosNumber}) — Je suis ${user.name} (${user.matricule || ''}) à ${alert.commune}${alert.quartier ? `, Q/${alert.quartier}` : ''}${alert.avenue ? `, Av. ${alert.avenue}` : ''}${alert.parcelNumber ? ` N°${alert.parcelNumber}` : ''}. Position exacte : ${mapsLink}${counterpartName ? `. En intervention avec ${counterpartName} (${counterpartMatricule || ''} · ${counterpartPhone || ''})` : ''}.`,

@@ -503,7 +503,7 @@ export function registerChatRoutes(app: Express): void {
       summary: `Photo Problème ${requestNumber} (${deptMatch.labelFr}) : ${description.slice(0, 120)}`,
       refCode: requestNumber,
     });
-    notifyAdminClientEvent(db, {
+    const probNotif = notifyAdminClientEvent(db, {
       type: 'DEMANDE',
       title: `Nouvelle Photo Problème ${requestNumber}`,
       summary: `${deptMatch.labelFr} (${province} / ${commune}) — ${description.slice(0, 140)}`,
@@ -515,7 +515,16 @@ export function registerChatRoutes(app: Express): void {
       emailSubject: `Nouvelle Photo Problème ${requestNumber} — ${deptMatch.labelFr} (${commune})`,
       emailHtml: `<p><strong>Demande ${escapeHtmlSafe(requestNumber)}</strong></p><p>Client : ${escapeHtmlSafe(clientName)} · WhatsApp : ${escapeHtmlSafe(whatsapp)}</p><p>Département : ${escapeHtmlSafe(deptMatch.labelFr)} · Commune : ${escapeHtmlSafe(commune)}</p><p>Problème : ${escapeHtmlSafe(description)}</p><p>Ouvrez l'espace Fondateur → Demandes / Photo Problème pour traiter.</p>`,
     });
-    saveDatabase();
+    if (!saveDatabase()) {
+      db.problemRequests = db.problemRequests.filter((p) => p.id !== item.id);
+      if (Array.isArray(db.adminNotifications)) {
+        db.adminNotifications = db.adminNotifications.filter((n) => n.id !== probNotif.id);
+      }
+      res.status(503).json({
+        error: "La demande photo n'a pas pu être enregistrée sur le serveur. Aucune perte silencieuse : veuillez réessayer.",
+      });
+      return;
+    }
 
     res.status(201).json({
       problemRequest: item,
@@ -577,7 +586,7 @@ export function registerChatRoutes(app: Express): void {
       summary: `Contact ${messageNumber} (${subject}) : ${record.message.slice(0, 140)}`,
       refCode: messageNumber,
     });
-    notifyAdminClientEvent(db, {
+    const ctNotif = notifyAdminClientEvent(db, {
       type: 'CONTACT',
       title: `Nouveau message Contact ${messageNumber} (${subject})`,
       summary: `${record.name} (${commune}) : ${record.message.slice(0, 160)}`,
@@ -587,7 +596,16 @@ export function registerChatRoutes(app: Express): void {
       refCode: messageNumber,
       targetMenu: 'assistant',
     });
-    saveDatabase();
+    if (!saveDatabase()) {
+      db.contactMessages = db.contactMessages.filter((c) => c.id !== record.id);
+      if (Array.isArray(db.adminNotifications)) {
+        db.adminNotifications = db.adminNotifications.filter((n) => n.id !== ctNotif.id);
+      }
+      res.status(503).json({
+        error: "Votre message n'a pas pu être enregistré sur le serveur. Aucune perte silencieuse : veuillez réessayer.",
+      });
+      return;
+    }
     res.status(201).json({ contactMessage: record });
   });
 
