@@ -88,12 +88,18 @@ export interface BackupRestorePreview {
   currentCounts: BackupCategoryCounts;
   backupCounts: BackupCategoryCounts;
   willCreatePreRestoreBackup: true;
+  sha256?: string;
+  integrityVerified?: boolean;
+  rule27Diff?: import('../../server/recoveryRule27.ts').Rule27DiffReport;
 }
 
 export interface BackupRestoreResult {
   ok: boolean;
   restoredFrom: string;
   preRestoreBackup: PlatformBackupRecord;
+  rollbackTargetFilename?: string;
+  canRollback?: boolean;
+  rule27Diff?: import('../../server/recoveryRule27.ts').Rule27DiffReport;
   beforeCounts: BackupCategoryCounts;
   afterCounts: BackupCategoryCounts;
   verified: boolean;

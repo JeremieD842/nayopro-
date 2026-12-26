@@ -2304,6 +2304,12 @@ export function readVerifiedBackupFile(filename: string): {
     const trig = describeBackupTrigger(rawTrigger);
     const sha256 = crypto.createHash('sha256').update(raw, 'utf8').digest('hex');
     const registryMatch = readBackupRegistry().find((r) => r.filename === path.basename(safePath));
+    if (registryMatch?.sha256 && registryMatch.sha256 !== sha256) {
+      return {
+        ok: false,
+        error: 'Intégrité compromise : empreinte SHA-256 différente du registre. Restauration bloquée (Règle 27).',
+      };
+    }
     const hasUsers = Array.isArray(cleanPayload.users);
     const record: PlatformBackupRecord = {
       id: path.basename(safePath),

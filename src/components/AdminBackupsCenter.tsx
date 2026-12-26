@@ -111,6 +111,7 @@ export const AdminBackupsCenter: React.FC<AdminBackupsCenterProps> = ({
 
   const [pendingRestore, setPendingRestore] = useState<PendingRestoreModalState | null>(null);
   const [confirmChecked, setConfirmChecked] = useState<boolean>(false);
+  const [confirmOverwriteNewer, setConfirmOverwriteNewer] = useState<boolean>(false);
   const [restoring, setRestoring] = useState<boolean>(false);
 
   const loadAllBackups = useCallback(async () => {
@@ -430,20 +431,25 @@ export const AdminBackupsCenter: React.FC<AdminBackupsCenterProps> = ({
 
   const handleConfirmRestore = async () => {
     if (!pendingRestore || !confirmChecked || restoring) return;
+    const hasNewer = Boolean(pendingRestore.preview.rule27Diff?.hasNewerData);
+    if (hasNewer && !confirmOverwriteNewer) return;
     setRestoring(true);
     setBanner(null);
     try {
       const result =
         pendingRestore.source === 'server'
-          ? await api.adminRestoreVaultBackup(pendingRestore.item.filename, true)
+          ? await api.adminRestoreVaultBackup(pendingRestore.item.filename, true, confirmOverwriteNewer)
           : await api.adminRestoreCloudBackup(
               pendingRestore.cloudPayload || {},
               pendingRestore.item.cloudDocId || pendingRestore.item.filename,
-              true
+              true,
+              confirmOverwriteNewer,
+              pendingRestore.preview.createdAt
             );
 
       setPendingRestore(null);
       setConfirmChecked(false);
+      setConfirmOverwriteNewer(false);
       setBanner({
         kind: result.verified ? 'ok' : 'warn',
         title: result.verified
@@ -1007,6 +1013,33 @@ export const AdminBackupsCenter: React.FC<AdminBackupsCenterProps> = ({
                 </table>
               </div>
 
+              {pendingRestore.preview.rule27Diff?.hasNewerData && (
+                <div className="bg-red-50 border-2 border-red-300 rounded-2xl p-3.5 space-y-2">
+                  <div className="text-xs font-black text-red-900 flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                    Règle 27 : {pendingRestore.preview.rule27Diff.newerRecordsTotal} donnée(s) plus récente(s) que cette sauvegarde
+                  </div>
+                  <ul className="text-[11px] text-red-900 space-y-0.5 list-disc pl-4">
+                    {pendingRestore.preview.rule27Diff.warnings.slice(0, 6).map((w) => (
+                      <li key={w}>{w}</li>
+                    ))}
+                  </ul>
+                  <label className="flex items-start gap-2.5 pt-1 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={confirmOverwriteNewer}
+                      onChange={(e) => setConfirmOverwriteNewer(e.target.checked)}
+                      disabled={restoring}
+                      className="mt-0.5 w-4 h-4 rounded border-red-400 text-red-700 focus:ring-red-600"
+                    />
+                    <span className="text-xs text-red-950 font-bold leading-snug">
+                      Je confirme explicitement vouloir remplacer ces données plus récentes (un snapshot de sécurité{' '}
+                      <code className="font-mono">PRE_RESTORE</code> sera créé et vérifié avant tout écrasement).
+                    </span>
+                  </label>
+                </div>
+              )}
+
               <label className="flex items-start gap-3 bg-amber-50 border border-amber-300 rounded-2xl p-3.5 cursor-pointer select-none">
                 <input
                   type="checkbox"
@@ -1021,13 +1054,13 @@ export const AdminBackupsCenter: React.FC<AdminBackupsCenterProps> = ({
                 </span>
               </label>
             </div>
-
             <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-3">
               <button
                 type="button"
                 onClick={() => {
                   setPendingRestore(null);
                   setConfirmChecked(false);
+                  setConfirmOverwriteNewer(false);
                 }}
                 disabled={restoring}
                 className="px-4 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs sm:text-sm font-bold hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
@@ -1037,7 +1070,11 @@ export const AdminBackupsCenter: React.FC<AdminBackupsCenterProps> = ({
               <button
                 type="button"
                 onClick={() => void handleConfirmRestore()}
-                disabled={!confirmChecked || restoring}
+                disabled={
+                  !confirmChecked ||
+                  (Boolean(pendingRestore.preview.rule27Diff?.hasNewerData) && !confirmOverwriteNewer) ||
+                  restoring
+                }
                 className="px-4 py-2 rounded-xl bg-[#0A2A5E] hover:bg-[#071A3E] text-white text-xs sm:text-sm font-black flex items-center gap-2 disabled:opacity-40 transition cursor-pointer"
               >
                 {restoring ? (

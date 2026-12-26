@@ -2583,24 +2583,36 @@ export const api = {
     request<{ ok: boolean; backup: PlatformBackupRecord; sanitizedPayload: Record<string, unknown> }>(
       `/api/admin/backups/${encodeURIComponent(filename)}/payload`
     ),
-  adminRestoreVaultBackup: (filename: string, confirmRestore: boolean) =>
+  adminRestoreVaultBackup: (
+    filename: string,
+    confirmRestore: boolean,
+    confirmOverwriteNewerData = false
+  ) =>
     request<BackupRestoreResult & { verificationNotes?: string[] }>(
       `/api/admin/backups/${encodeURIComponent(filename)}/restore`,
       {
         method: 'POST',
-        body: JSON.stringify({ confirmRestore }),
+        body: JSON.stringify({ confirmRestore, confirmOverwriteNewerData }),
       }
     ),
   adminRestoreCloudBackup: (
     payload: Record<string, unknown>,
     sourceLabel: string,
-    confirmRestore: boolean
+    confirmRestore: boolean,
+    confirmOverwriteNewerData = false,
+    backupCreatedAt = ''
   ) =>
     request<BackupRestoreResult & { verificationNotes?: string[] }>(
       '/api/admin/backups/restore-cloud',
       {
         method: 'POST',
-        body: JSON.stringify({ payload, sourceLabel, confirmRestore }),
+        body: JSON.stringify({
+          payload,
+          sourceLabel,
+          confirmRestore,
+          confirmOverwriteNewerData,
+          backupCreatedAt,
+        }),
       }
     ),
   adminInventoryMediaFiles: (candidateUrls: string[]) =>
@@ -2654,6 +2666,15 @@ export const api = {
   adminRunRule23TestRestore: () =>
     request<import('../../server/databaseProtectionRule23.ts').Rule23IsolatedRestoreTestReport>(
       '/api/admin/rule23/test-restore',
+      { method: 'POST' }
+    ),
+  adminGetRule27Inventory: () =>
+    request<ReturnType<typeof import('../../server/recoveryRule27.ts').buildRule27InventoryReport>>(
+      '/api/admin/rule27/inventory'
+    ),
+  adminRunRule27TestRecovery: () =>
+    request<import('../../server/recoveryRule27.ts').Rule27RecoveryTestReport>(
+      '/api/admin/rule27/test-recovery',
       { method: 'POST' }
     ),
   adminGetBossAlerts: () =>

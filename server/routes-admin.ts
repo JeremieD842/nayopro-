@@ -10,6 +10,11 @@ import {
   isForbiddenDefaultDatabaseId,
   isForbiddenFirebaseProjectId,
 } from '../shared/databaseProtectionRule23.ts';
+import {
+  buildRule27InventoryReport,
+  computeRule27BackupDiff,
+  runRule27IsolatedRecoverySelfTest,
+} from './recoveryRule27.ts';
 import { isExpertVerifiedStrict } from '../src/data/kinshasaData.ts';
 import { searchAdminGlobalRecords } from '../src/lib/adminGlobalSearch.ts';
 import {
@@ -281,6 +286,11 @@ export function registerAdminRoutes(app: Express): void {
       return;
     }
     const currentCounts = computeRule15BackupCounts(getDb() as unknown as Record<string, unknown>);
+    const rule27Diff = computeRule27BackupDiff(
+      getDb() as unknown as Record<string, unknown>,
+      loaded.sanitizedPayload || {},
+      loaded.record.createdAt
+    );
     res.json({
       ok: true,
       preview: {
@@ -293,9 +303,12 @@ export function registerAdminRoutes(app: Express): void {
         storageLayer: loaded.record.storageLayer,
         sizeBytes: loaded.record.sizeBytes,
         verified: loaded.record.verified,
+        sha256: loaded.record.sha256,
+        integrityVerified: loaded.record.verified,
         currentCounts,
         backupCounts: loaded.record.counts,
         willCreatePreRestoreBackup: true,
+        rule27Diff,
       },
     });
   });
@@ -348,6 +361,20 @@ export function registerAdminRoutes(app: Express): void {
       return;
     }
     try {
+      const rule27Diff = computeRule27BackupDiff(
+        getDb() as unknown as Record<string, unknown>,
+        candidate as unknown as Record<string, unknown>,
+        loaded.record.createdAt
+      );
+      if (rule27Diff.hasNewerData && req.body?.confirmOverwriteNewerData !== true) {
+        res.status(409).json({
+          error: `Règle 27 : ${rule27Diff.newerRecordsTotal} donnée(s) plus récente(s) que cette sauvegarde ont été détectées. Confirmez explicitement leur écrasement (confirmOverwriteNewerData: true) — un snapshot de sécurité PRE_RESTORE sera créé automatiquement.`,
+          code: 'RULE27_NEWER_DATA_DETECTED',
+          rule27Diff,
+        });
+        return;
+      }
+
       const beforeCounts = computeRule15BackupCounts(getDb() as unknown as Record<string, unknown>);
       const preRestore = createPlatformBackup('PRE_RESTORE');
       if (!preRestore.verified || preRestore.status !== 'reussie') {
@@ -365,7 +392,7 @@ export function registerAdminRoutes(app: Express): void {
 
       addAdminLog(
         'Restauration contrôlée effectuée',
-        `Restauré depuis ${loaded.record.filename} (sécurité préalable : ${preRestore.filename})`,
+        `Restauré depuis ${loaded.record.filename} (sécurité préalable : ${preRestore.filename} · données récentes détectées : ${rule27Diff.newerRecordsTotal})`,
         'Boss NAYO PRO',
         getClientIp(req)
       );
@@ -376,6 +403,9 @@ export function registerAdminRoutes(app: Express): void {
         ok: true,
         restoredFrom: loaded.record.filename,
         preRestoreBackup: preRecordOnly,
+        rollbackTargetFilename: preRecordOnly.filename,
+        canRollback: true,
+        rule27Diff,
         beforeCounts,
         afterCounts,
         verified: matchCheck.ok,
@@ -409,6 +439,22 @@ export function registerAdminRoutes(app: Express): void {
     }
 
     try {
+      const metaRaw = (rawPayload as Record<string, unknown>)._backupMeta as Record<string, unknown> | undefined;
+      const cloudCreatedAt = String(metaRaw?.createdAt || req.body?.backupCreatedAt || '');
+      const rule27Diff = computeRule27BackupDiff(
+        getDb() as unknown as Record<string, unknown>,
+        cleanPayload,
+        cloudCreatedAt
+      );
+      if (rule27Diff.hasNewerData && req.body?.confirmOverwriteNewerData !== true) {
+        res.status(409).json({
+          error: `Règle 27 : ${rule27Diff.newerRecordsTotal} donnée(s) plus récente(s) que cette sauvegarde Cloud ont été détectées. Confirmez explicitement leur écrasement (confirmOverwriteNewerData: true).`,
+          code: 'RULE27_NEWER_DATA_DETECTED',
+          rule27Diff,
+        });
+        return;
+      }
+
       const beforeCounts = computeRule15BackupCounts(getDb() as unknown as Record<string, unknown>);
       const preRestore = createPlatformBackup('PRE_RESTORE');
       if (!preRestore.verified || preRestore.status !== 'reussie') {
@@ -427,7 +473,7 @@ export function registerAdminRoutes(app: Express): void {
 
       addAdminLog(
         'Restauration contrôlée depuis Firestore',
-        `Restauré depuis ${sourceLabel} (sécurité préalable : ${preRestore.filename})`,
+        `Restauré depuis ${sourceLabel} (sécurité préalable : ${preRestore.filename} · données récentes détectées : ${rule27Diff.newerRecordsTotal})`,
         'Boss NAYO PRO',
         getClientIp(req)
       );
@@ -438,6 +484,9 @@ export function registerAdminRoutes(app: Express): void {
         ok: true,
         restoredFrom: sourceLabel,
         preRestoreBackup: preRecordOnly,
+        rollbackTargetFilename: preRecordOnly.filename,
+        canRollback: true,
+        rule27Diff,
         beforeCounts,
         afterCounts,
         verified: matchCheck.ok,
@@ -2628,6 +2677,33 @@ export function registerAdminRoutes(app: Express): void {
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Échec du test isolé TEST REGLE 23.',
+      });
+    }
+  });
+
+  // =========================================================================
+  // RÈGLE 27 — RESTAURATION, INTÉGRITÉ SHA-256 & EXERCICE ISOLÉ DE RÉCUPÉRATION
+  // =========================================================================
+  app.get('/api/admin/rule27/inventory', requireAuth, requireRole('ADMIN'), (_req, res) => {
+    try {
+      res.json(buildRule27InventoryReport());
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Erreur lors de l’inventaire Règle 27.',
+      });
+    }
+  });
+
+  app.post('/api/admin/rule27/test-recovery', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    if (!req.authUser?.isBoss && req.authUser?.role !== 'ADMIN') {
+      res.status(403).json({ error: 'Accès réservé au Boss Administrateur.' });
+      return;
+    }
+    try {
+      res.json(runRule27IsolatedRecoverySelfTest());
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Échec du test isolé TEST REGLE 27.',
       });
     }
   });

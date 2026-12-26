@@ -32,6 +32,7 @@ import { AdminAutoBackupRule20Panel } from './AdminAutoBackupRule20Panel.tsx';
 import { AdminBackupsCenter } from './AdminBackupsCenter.tsx';
 import { AdminCodeVersionsPanel } from './AdminCodeVersionsPanel.tsx';
 import { AdminRule23ProtectionPanel } from './AdminRule23ProtectionPanel.tsx';
+import { AdminRule27RecoveryPanel } from './AdminRule27RecoveryPanel.tsx';
 import { AdminSecurityBansPanel } from './AdminSecurityBansPanel.tsx';
 import { BossCompleteBackupPanel } from './BossCompleteBackupPanel.tsx';
 import { FounderAdminPanel, type AdminEmbeddedSitePage } from './FounderAdminPanel.tsx';
@@ -1933,6 +1934,7 @@ export const AdminStats: React.FC<AdminStatsProps> = ({
           />
           <AdminCodeVersionsPanel />
           <AdminRule23ProtectionPanel />
+          <AdminRule27RecoveryPanel />
           <BossCompleteBackupPanel />
         </div>
       )}
