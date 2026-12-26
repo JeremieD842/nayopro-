@@ -6904,13 +6904,13 @@ export async function runRealFirebaseVerificationOnline(): Promise<ControlCenter
 
   const checks: ControlCenterCheckItem[] = [];
   let firebaseProjectId = '';
-  let firestoreDatabaseId = '(default)';
+  let firestoreDatabaseId = 'NON_DEFINIE';
 
   // 1. Contrôles serveur réels (session Boss, config Firebase, firestore.rules, base serveur, stockage médias Cloudinary)
   try {
     const serverRes = await api.adminVerifyFirebaseServer();
     firebaseProjectId = serverRes.firebaseProjectId || '';
-    firestoreDatabaseId = serverRes.firestoreDatabaseId || '(default)';
+    firestoreDatabaseId = serverRes.firestoreDatabaseId || 'NON_DEFINIE';
     if (Array.isArray(serverRes.checks)) {
       checks.push(...serverRes.checks);
     }

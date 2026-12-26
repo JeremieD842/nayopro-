@@ -257,6 +257,23 @@ export async function createApp(
         },
         appType: 'spa',
       });
+      // Sécurité Règle 26 : bloquer l'accès HTTP direct aux dossiers/fichiers privés serveur avant Vite dev middleware
+      const BLOCKED_DEV_PATH_RE =
+        /^\/(?:data|server|backups|uploads|private_uploads)(?:\/|$)|^\/server\.ts$|^\/\.env|^\/(?:firestore|storage)\.rules$|^\/firebase-blueprint\.json$|^\/(?:package|tsconfig|vercel|VERSION_REGISTRY)(?:-lock)?\.json$|^\/bun\.lockb?$/i;
+      app.use((req, res, next) => {
+        let decodedPath = req.path;
+        try {
+          decodedPath = decodeURIComponent(req.path);
+        } catch {
+          res.status(400).type('text/plain').send('Requête invalide');
+          return;
+        }
+        if (BLOCKED_DEV_PATH_RE.test(decodedPath) || decodedPath.includes('..')) {
+          res.status(403).type('text/plain').send('Accès interdit');
+          return;
+        }
+        next();
+      });
       app.use(vite.middlewares);
     } else {
       const distDir = path.resolve(process.cwd(), 'dist');
