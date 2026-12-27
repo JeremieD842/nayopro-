@@ -141,8 +141,8 @@ service cloud.firestore {
     }
 
     // Paramètres & catalogues publics (lecture publique sans secrets, écriture Admin uniquement)
-    match /parametres/{id} { allow get: if isValidId(id); allow list: if isPublicSafeDoc(resource.data) || isAdmin(); allow create, update, delete: if isValidId(id) && isAdmin(); }
-    match /settings/{id} { allow get: if isValidId(id); allow list: if isPublicSafeDoc(resource.data) || isAdmin(); allow create, update, delete: if isValidId(id) && isAdmin(); }
+    match /parametres/{id} { allow get: if isValidId(id) && (isAdmin() || resource == null || isPublicSafeDoc(resource.data)); allow list: if isPublicSafeDoc(resource.data) || isAdmin(); allow create, update, delete: if isValidId(id) && isAdmin(); }
+    match /settings/{id} { allow get: if isValidId(id) && (isAdmin() || resource == null || isPublicSafeDoc(resource.data)); allow list: if isPublicSafeDoc(resource.data) || isAdmin(); allow create, update, delete: if isValidId(id) && isAdmin(); }
     match /broadcasts/{id} { allow get: if isValidId(id); allow list: if isPublicSafeDoc(resource.data) || isAdmin(); allow create, update, delete: if isValidId(id) && isAdmin(); }
     match /categories/{id} { allow get: if isValidId(id); allow list: if isPublicSafeDoc(resource.data) || isAdmin(); allow create, update, delete: if isValidId(id) && isAdmin(); }
     match /banners/{id} { allow get: if isValidId(id); allow list: if isPublicSafeDoc(resource.data) || isAdmin(); allow create, update, delete: if isValidId(id) && isAdmin(); }
