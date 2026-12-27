@@ -20,6 +20,7 @@ import {
 import { DRC_PROVINCES } from '../data/kinshasaData.ts';
 import { api, buildWhatsAppLink, uploadMediaToCloudinary } from '../lib/api.ts';
 import { AdminMergeTool } from './admin/AdminMergeTool.tsx';
+import { AdminSourcesDiagnostic } from './admin/AdminSourcesDiagnostic.tsx';
 import {
   ASSISTANT_REPORT_UPDATED_EVENT,
   getAssistantReportSummary,
@@ -805,6 +806,17 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
             )}
           </div>
 
+          <AdminSourcesDiagnostic
+            uiCounts={{
+              usersInState: (data.users || []).length,
+              nonAdminVisible: nonAdminUsers.length,
+              providersInState: (data.providers || []).length,
+              paymentsInState: (data.payments || []).length,
+              firestoreAbonnementsInState: (firestoreAbonnements || []).length,
+              firestorePaiementsRecusInState: (firestorePaiementsRecus || []).length,
+              firestoreReclamationsInState: (firestoreReclamations || []).length,
+            }}
+          />
           <AdminMergeTool onMerged={() => { core.loadOverview(); core.onDataChanged(); }} />
 
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">

@@ -1734,6 +1734,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ archiveId }),
     }),
+  adminGetSourcesDiagnostic: () =>
+    request<any>('/api/admin/diagnostics/sources'),
   adminUnblockTestAccount: (identifier: string) =>
     request<{
       ok: boolean;

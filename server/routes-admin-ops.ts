@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { Express } from 'express';
 import { BRAND_INFO } from '../src/data/kinshasaData.ts';
 import { normalizeKinshasaPhone } from '../src/lib/geo.ts';
@@ -60,12 +62,14 @@ import {
 } from './serverContext.ts';
 import {
   ADMIN_SUPPORT_PHONE,
+  DATA_DIR,
   addAdminLog,
   computePlatformStats,
   computeSecurityAlerts,
   decryptSecretCode,
   encryptSecretCode,
   generateNextMatricule,
+  getDatabasePersistenceHealth,
   getDb,
   getEffectiveFounderEmail,
   getMachineryExpiryAlerts,
@@ -3453,5 +3457,109 @@ export function registerAdminOpsRoutes(app: Express): void {
     addAdminLog('Restauration archive de fusion', `Archive ${archiveId} restaurée (${archive.matricules.join(', ')}).`);
     saveDatabase();
     res.json({ ok: true, archiveId, restoredAt: archive.restoredAt });
+  });
+
+  // DIAGNOSTIC EN LECTURE SEULE : cartographie réelle des sources serveur (aucune écriture, aucun secret)
+  app.get('/api/admin/diagnostics/sources', requireAuth, requireRole('ADMIN'), (_req, res) => {
+    const db = getDb();
+    const dbPath = path.join(DATA_DIR, 'nayopro-db.json');
+    let fileExists = false;
+    let fileSizeBytes = 0;
+    let fileMtimeIso: string | null = null;
+    try {
+      fileExists = fs.existsSync(dbPath);
+      if (fileExists) {
+        const st = fs.statSync(dbPath);
+        fileSizeBytes = st.size;
+        fileMtimeIso = st.mtime.toISOString();
+      }
+    } catch {
+      // ignore stat error
+    }
+    const persistence = getDatabasePersistenceHealth();
+    const users = Array.isArray(db.users) ? db.users : [];
+    const providers = Array.isArray(db.providers) ? db.providers : [];
+    const nonAdminActiveUsers = users.filter((u) => u.role !== 'ADMIN' && !u.inactiveCleanedAt && !u.archived && !u.mergedInto);
+    const archivedUsers = users.filter((u) => u.archived || u.mergedInto);
+    const archivedProviders = providers.filter((p) => p.archived || p.mergedInto);
+    const providerByCat: Record<string, number> = {};
+    for (const p of providers) {
+      const cat = String(p.accountCategory || 'INCONNU').toUpperCase();
+      providerByCat[cat] = (providerByCat[cat] || 0) + 1;
+    }
+
+    const targets = ['NAYO-CL-0003', 'NAYO-EX-0022', 'NAYO-EX-0023'];
+    const targetChecks = targets.map((target) => {
+      const shortKey = target.replace(/^NAYO-/, '');
+      const uHit = users.find((u) => {
+        const m = String(u.matricule || '').trim().toUpperCase();
+        return m === target || m.replace(/^NAYO-/, '') === shortKey;
+      });
+      const pHit = providers.find((p) => {
+        const m = String(p.matricule || '').trim().toUpperCase();
+        return m === target || m.replace(/^NAYO-/, '') === shortKey;
+      });
+      return {
+        matricule: target,
+        inUsers: Boolean(uHit),
+        userStatus: uHit?.subscriptionStatus || null,
+        userEndAt: uHit?.subscriptionEndAt || null,
+        inProviders: Boolean(pHit),
+        providerStatus: pHit?.subscriptionStatus || null,
+        providerEndAt: pHit?.subscriptionEndAt || null,
+      };
+    });
+
+    const userMatriculesSample = users
+      .map((u) => u.matricule || '')
+      .filter(Boolean);
+    const providerMatriculesSample = providers
+      .map((p) => p.matricule || '')
+      .filter(Boolean);
+
+    res.json({
+      checkedAt: new Date().toISOString(),
+      environment: {
+        dataDir: DATA_DIR,
+        dbPath,
+        dbFileExists: fileExists,
+        dbFileSizeKb: Math.round(fileSizeBytes / 1024),
+        dbFileMtimeIso: fileMtimeIso,
+        kService: process.env.K_SERVICE?.trim() || 'local',
+        kRevision: process.env.K_REVISION?.trim() || null,
+        explicitDataDirEnv: Boolean(process.env.NAYOPRO_DATA_DIR?.trim()),
+        isServerlessEnv: Boolean(process.env.VERCEL || process.env.NOW_REGION || process.env.AWS_LAMBDA_FUNCTION_NAME),
+        persistenceHealthy: persistence.healthy,
+        writeProtected: persistence.writeProtected,
+        lastSavedAt: persistence.lastSavedAt || null,
+        lastError: persistence.lastError || null,
+      },
+      counts: {
+        usersTotal: users.length,
+        usersNonAdminActive: nonAdminActiveUsers.length,
+        usersArchived: archivedUsers.length,
+        providersTotal: providers.length,
+        providersArchived: archivedProviders.length,
+        providersByCategory: providerByCat,
+        payments: (db.payments || []).length,
+        paiementsRecus: (db.paiementsRecus || []).length,
+        reclamations: (db.reclamations || []).length,
+        quotes: (db.quotes || []).length,
+        reviews: (db.reviews || []).length,
+        conversations: (db.conversations || []).length,
+        materials: (db.materials || []).length,
+        billboardAds: (db.billboardAds || []).length,
+        blockedAttempts: (db.blockedAttempts || []).length,
+        identityVerifications: (db.identityVerifications || []).length,
+        mergeArchives: (db.mergeArchives || []).length,
+      },
+      targetChecks,
+      samples: {
+        firstUserMatricules: userMatriculesSample.slice(0, 5),
+        lastUserMatricules: userMatriculesSample.slice(-5),
+        firstProviderMatricules: providerMatriculesSample.slice(0, 5),
+        lastProviderMatricules: providerMatriculesSample.slice(-5),
+      },
+    });
   });
 }
