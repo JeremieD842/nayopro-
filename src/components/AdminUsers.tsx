@@ -20,6 +20,7 @@ import {
 import { DRC_PROVINCES } from '../data/kinshasaData.ts';
 import { api, buildWhatsAppLink, uploadMediaToCloudinary } from '../lib/api.ts';
 import { AdminMergeTool } from './admin/AdminMergeTool.tsx';
+import { AdminReconciliationPhase1 } from './admin/AdminReconciliationPhase1.tsx';
 import { AdminSourcesDiagnostic } from './admin/AdminSourcesDiagnostic.tsx';
 import {
   ASSISTANT_REPORT_UPDATED_EVENT,
@@ -806,6 +807,7 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
             )}
           </div>
 
+          <AdminReconciliationPhase1 />
           <AdminSourcesDiagnostic
             uiCounts={{
               usersInState: (data.users || []).length,
