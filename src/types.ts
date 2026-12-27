@@ -194,6 +194,12 @@ export interface UserAccount {
   diplomaVerified?: boolean;
   companyLogoDataUrl?: string;
   linkedPersonId?: string;
+  roles?: string[];
+  secondaryMatricules?: string[];
+  mergedInto?: string;
+  mergedFrom?: string[];
+  archived?: boolean;
+  archivedAt?: string;
   subscriptionStatus?: SubscriptionStatus;
   subscriptionStartAt?: string | null;
   subscriptionEndAt?: string | null;
@@ -304,6 +310,12 @@ export interface ExpertProfile {
   subscriptionRejectionReason?: string;
   reminderSent2dAt?: string;
   reminderSent0dAt?: string;
+  mergedInto?: string;
+  mergedFrom?: string[];
+  secondaryMatricules?: string[];
+  archived?: boolean;
+  archivedAt?: string;
+  hidden?: boolean;
   createdAt: string;
 }
 

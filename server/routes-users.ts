@@ -19,6 +19,7 @@ import {
   allocateUniqueMatriculeOnline,
   encryptSecretCode,
   ensureAdminAccount,
+  findExistingLinkedProviderForClient,
   generateNextMatricule,
   getDb,
   getEffectiveFounderEmail,
@@ -1872,6 +1873,36 @@ export function registerUsersRoutes(app: Express): void {
   });
 
   // ÉTAPE 2 OBLIGATOIRE : Un Client inscrit peut devenir Expert, Vendeur Marché ou Entreprise
+  // POINT A + CONDITION 2 : vérifier si un profil Expert/Pro existe déjà pour cette personne
+  app.get('/api/client/existing-provider', requireAuth, (req: AuthenticatedRequest, res) => {
+    const db = getDb();
+    const user = db.users.find((u) => u.id === req.authUser!.id);
+    if (!user) {
+      res.status(404).json({ error: 'Compte introuvable.' });
+      return;
+    }
+    const targetCategory = sanitizeText(typeof req.query?.category === 'string' ? req.query.category : '', 20).toUpperCase() || undefined;
+    const found = findExistingLinkedProviderForClient(db, user, { targetCategory });
+    const roles = Array.from(
+      new Set([
+        'CLIENT',
+        ...(Array.isArray(user.roles) ? user.roles : []),
+        ...(found.match ? [found.match.accountCategory || 'EXPERT'] : []),
+      ])
+    );
+    res.json({
+      exists: Boolean(found.match),
+      matchReason: found.matchReason,
+      provider: found.match || null,
+      conflict: found.conflict,
+      conflictReason: found.conflictReason,
+      conflictingProvider: found.conflictingProvider
+        ? { id: found.conflictingProvider.id, matricule: found.conflictingProvider.matricule, name: found.conflictingProvider.name }
+        : null,
+      roles,
+    });
+  });
+
   app.post('/api/client/upgrade', requireAuth, requireRole('CLIENT'), async (req: AuthenticatedRequest, res) => {
     if (req.authUser?.isClientPreview) {
       res.status(403).json({ error: 'Action désactivée en mode Aperçu Client.' });
@@ -1950,6 +1981,48 @@ export function registerUsersRoutes(app: Express): void {
       res.status(400).json({ error: 'Photo trop lourde (max 10 Mo). Compressez ou choisissez une photo plus légère.' });
       return;
     }
+    // POINT A + CONDITION 2 : NE JAMAIS créer un nouveau matricule EX si la personne en a déjà un
+    const existingCheck = findExistingLinkedProviderForClient(db, user, {
+      targetName: displayName,
+      targetCategory: accountCategory,
+    });
+    if (existingCheck.match) {
+      const existing = existingCheck.match;
+      user.role = existing.accountType === 'ENTREPRISE' ? 'ENTREPRISE' : 'PRESTATAIRE';
+      user.providerId = existing.id;
+      user.companyId = existing.accountCategory === 'ENTREPRISE' ? existing.id : user.companyId;
+      if (!user.secondaryMatricules) user.secondaryMatricules = [];
+      if (user.matricule && user.matricule !== existing.matricule && !user.secondaryMatricules.includes(user.matricule)) {
+        user.secondaryMatricules.push(user.matricule);
+      }
+      user.roles = Array.from(new Set(['CLIENT', ...(Array.isArray(user.roles) ? user.roles : []), existing.accountCategory || accountCategory]));
+      syncLinkedClientExpertRecords(db, { userId: user.id, providerId: existing.id });
+      saveDatabase();
+      const token = signSessionToken(user.id, user.role, getUserSessionVersion(user));
+      res.status(200).json({
+        token,
+        user: sanitizeUser(user),
+        provider: existing,
+        reusedExisting: true,
+        matchReason: existingCheck.matchReason,
+        message: `Profil existant retrouvé (${existing.matricule || existing.id}) — bascule effectuée sans créer de doublon.`,
+      });
+      return;
+    }
+    if (existingCheck.conflict) {
+      addAdminLog(
+        'Conflit téléphone partagé (anti-doublon)',
+        `${user.name} (${user.matricule || user.id}) — ${existingCheck.conflictReason}`
+      );
+      saveDatabase();
+      res.status(409).json({
+        error: existingCheck.conflictReason || 'Ce numéro est déjà associé à un autre profil. Validation manuelle Administrateur requise.',
+        code: 'PHONE_SHARED_DIFFERENT_NAME',
+        conflictingMatricule: existingCheck.conflictingProvider?.matricule || null,
+      });
+      return;
+    }
+
     const matricule = await allocateUniqueMatriculeOnline(prefix, db);
     const providerId = `${
       accountCategory === 'ENTREPRISE' ? 'comp' : accountCategory === 'VENDEUR' ? 'ven' : 'exp'

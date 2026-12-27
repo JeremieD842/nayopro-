@@ -36,6 +36,7 @@ import {
   isExpertVerifiedStrict,
 } from '../data/kinshasaData.ts';
 import { api, buildWhatsAppLink } from '../lib/api.ts';
+import { resolveEffectiveSubscription } from '../lib/effectiveSubscription.ts';
 import {
   DEFAULT_PUB_ZONE_PRICING,
   fetchBroadcastsOnline,
@@ -1061,7 +1062,8 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
     );
   }
 
-  const isActive = provider.subscriptionStatus === 'ACTIF';
+  const effectiveSub = resolveEffectiveSubscription(currentUser, provider);
+  const isActive = effectiveSub.isActive;
   const canSellInMarket = provider.accountCategory === 'VENDEUR' || provider.accountCategory === 'ENTREPRISE';
   const isStrictVerified = isExpertVerifiedStrict(provider, currentUser);
   const isAvailableNow = provider.availability === 'Disponible' || Boolean(provider.dispoNow);
@@ -1069,8 +1071,8 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
     quotes.map((q) => (q.clientPhone || q.clientName || q.id).trim().toLowerCase())
   ).size;
   const daysRemaining =
-    isActive && provider.subscriptionEndAt
-      ? Math.max(0, Math.ceil((Date.parse(provider.subscriptionEndAt) - Date.now()) / 86400000))
+    isActive && effectiveSub.endAt
+      ? Math.max(0, Math.ceil((Date.parse(effectiveSub.endAt) - Date.now()) / 86400000))
       : 0;
   const communeOptions = DRC_PROVINCE_CITIES[locProvince] || DRC_PROVINCE_CITIES.Kinshasa;
   const dateLocale = lang === 'en' ? 'en-GB' : 'fr-FR';
@@ -1441,28 +1443,28 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
               ? tx(lang, 'Vendeur', 'Moteki', 'Seller', 'Muuzaji')
               : tx(lang, 'Expert', 'Expert', 'Expert', 'Mtaalamu')
         }
-        status={provider.subscriptionStatus}
+        status={effectiveSub.status}
         userName={provider.name}
       />
 
-      {/* Statut Abonnement (Point 13 & 16 verrouillés) */}
+      {/* Statut Abonnement (Point 13 & 16 verrouillés · Source unique Condition 3) */}
       {(() => {
-        const catCode = provider.subscriptionCategory || 'C';
+        const catCode = effectiveSub.category || provider.subscriptionCategory || 'C';
         const catLabel = catCode === 'A' ? 'A = 1S' : catCode === 'B' ? 'B = 15 JRS' : 'C = 1 MOIS';
-        const endDateExact = provider.subscriptionEndAt
-          ? formatDateTimeExactCongo(provider.subscriptionEndAt, lang).full
+        const endDateExact = effectiveSub.endAt
+          ? formatDateTimeExactCongo(effectiveSub.endAt, lang).full
           : '—';
-        const startDateExact = provider.subscriptionStartAt
-          ? formatDateTimeExactCongo(provider.subscriptionStartAt, lang).full
+        const startDateExact = effectiveSub.startAt
+          ? formatDateTimeExactCongo(effectiveSub.startAt, lang).full
           : '—';
-        const countdown = provider.subscriptionEndAt
-          ? computeRemainingCountdown(provider.subscriptionEndAt, lang)
+        const countdown = effectiveSub.endAt
+          ? computeRemainingCountdown(effectiveSub.endAt, lang)
           : { expired: false, days: 0, hours: 0, minutes: 0, totalHours: 0, text: '—' };
-        const hasPendingPayment = payments.some((p) => p.status === 'En attente');
+        const hasPendingPayment = !isActive && payments.some((p) => p.status === 'En attente');
         const isExpiredOrInactive =
-          provider.subscriptionStatus === 'EXPIRÉ' ||
-          provider.subscriptionStatus === 'INACTIF' ||
-          (isActive && Boolean(provider.subscriptionEndAt) && countdown.expired);
+          effectiveSub.status === 'EXPIRÉ' ||
+          effectiveSub.status === 'INACTIF' ||
+          (isActive && Boolean(effectiveSub.endAt) && countdown.expired);
         const exactStatusTitle = currentUser.suspended
           ? tx(lang, 'Compte Bloqué - Tentative de fraude', 'Compte Ekangami - Momekano ya kobuba', 'Account Blocked - Fraud attempt')
           : isActive && !countdown.expired

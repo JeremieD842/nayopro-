@@ -315,15 +315,25 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
   const [upCompanyLogoAuthResult, setUpCompanyLogoAuthResult] = useState<ProfilePhotoAuthenticityResult | null>(null);
   const [upConditionsAccepted, setUpConditionsAccepted] = useState(false);
   const [upExtraRoles, setUpExtraRoles] = useState<string[]>(() => {
-    if (!currentUser?.id || typeof localStorage === 'undefined') return ['CLIENT'];
+    const base = new Set<string>(['CLIENT']);
+    if (Array.isArray(currentUser?.roles)) {
+      for (const r of currentUser.roles) if (r) base.add(String(r).toUpperCase());
+    }
+    if (currentUser?.role === 'ENTREPRISE') base.add('ENTREPRISE');
+    if (!currentUser?.id || typeof localStorage === 'undefined') return Array.from(base);
     try {
       const saved = localStorage.getItem(`nayopro_user_roles_${currentUser.id}`);
-      const parsed = saved ? JSON.parse(saved) : ['CLIENT'];
-      return Array.isArray(parsed) && parsed.length > 0 ? parsed : ['CLIENT'];
+      const parsed = saved ? JSON.parse(saved) : [];
+      if (Array.isArray(parsed)) {
+        for (const r of parsed) if (r) base.add(String(r).toUpperCase());
+      }
+      return Array.from(base);
     } catch {
-      return ['CLIENT'];
+      return Array.from(base);
     }
   });
+  const [roleSwitchNotice, setRoleSwitchNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [roleSwitchChecking, setRoleSwitchChecking] = useState(false);
   const [activeProfileRole, setActiveProfileRole] = useState<string>('CLIENT');
   const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [gpsStatus, setGpsStatus] = useState<'idle' | 'loading' | 'ok' | 'error'>('idle');
@@ -1332,9 +1342,51 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                   <button
                     key={r}
                     type="button"
-                    onClick={() => {
+                    disabled={roleSwitchChecking}
+                    onClick={async () => {
+                      setRoleSwitchNotice(null);
+                      if (r === 'CLIENT') {
+                        setActiveProfileRole('CLIENT');
+                        setUpgradeMode(null);
+                        return;
+                      }
+                      // POINT A + CONDITION 2 : vérifier sur le serveur si un profil existe déjà AVANT d'ouvrir "Become an Expert"
+                      setRoleSwitchChecking(true);
+                      try {
+                        const check = await api.checkExistingProvider(r);
+                        if (Array.isArray(check?.roles) && check.roles.length > 0) {
+                          setUpExtraRoles(check.roles);
+                          try {
+                            localStorage.setItem(`nayopro_user_roles_${currentUser.id}`, JSON.stringify(check.roles));
+                          } catch {
+                            // ignore
+                          }
+                        }
+                        if (check?.exists && check.provider) {
+                          setActiveProfileRole(check.provider.accountCategory || r);
+                          setUpgradeMode(null);
+                          setRoleSwitchNotice({
+                            type: 'ok',
+                            text: `Profil ${check.provider.accountCategory || r} existant retrouvé (${check.provider.matricule || check.provider.id}) — bascule effectuée sans créer de doublon.`,
+                          });
+                          onDataChanged();
+                          return;
+                        }
+                        if (check?.conflict) {
+                          setUpgradeMode(null);
+                          setRoleSwitchNotice({
+                            type: 'err',
+                            text: check.conflictReason || 'Conflit détecté sur ce numéro : validation manuelle Administrateur requise.',
+                          });
+                          return;
+                        }
+                      } catch {
+                        // Si la vérification échoue hors-ligne, ne pas bloquer le formulaire local
+                      } finally {
+                        setRoleSwitchChecking(false);
+                      }
                       setActiveProfileRole(r);
-                      if (r !== 'CLIENT' && !upExtraRoles.includes(r)) {
+                      if (!upExtraRoles.includes(r)) {
                         setUpgradeMode(r === 'VENDEUR' ? 'seller' : r === 'FOURNISSEUR' ? 'supplier' : r === 'ENTREPRISE' ? 'company' : 'expert');
                         setUpName(r === 'EXPERT' ? currentUser.name : '');
                         setErrorMsg(null);
@@ -1343,7 +1395,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                         }, 60);
                       }
                     }}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition-colors ${
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition-colors disabled:opacity-60 ${
                       isSelected
                         ? 'bg-[#071A3E] text-[#FFC107]'
                         : isVerifiedRole
@@ -1356,6 +1408,11 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                 );
               })}
             </div>
+            {roleSwitchNotice && (
+              <p className={`w-full text-[11px] font-bold pt-1 ${roleSwitchNotice.type === 'ok' ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-600 dark:text-red-400'}`}>
+                {roleSwitchNotice.text}
+              </p>
+            )}
           </div>
 
           {currentUser.jobMatricule && (

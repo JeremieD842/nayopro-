@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { DRC_PROVINCES } from '../data/kinshasaData.ts';
 import { api, buildWhatsAppLink, uploadMediaToCloudinary } from '../lib/api.ts';
+import { AdminMergeTool } from './admin/AdminMergeTool.tsx';
 import {
   ASSISTANT_REPORT_UPDATED_EVENT,
   getAssistantReportSummary,
@@ -803,6 +804,8 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
               </div>
             )}
           </div>
+
+          <AdminMergeTool onMerged={() => { core.loadOverview(); core.onDataChanged(); }} />
 
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
             <div className="overflow-x-auto">

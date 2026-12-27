@@ -1707,6 +1707,33 @@ export const api = {
       `/api/admin/members/${encodeURIComponent(id)}/reset-code`,
       { method: 'POST', body: JSON.stringify({ newCode }) }
     ),
+  checkExistingProvider: (category?: string) =>
+    request<{
+      exists: boolean;
+      matchReason: string | null;
+      provider: ExpertProfile | null;
+      conflict: boolean;
+      conflictReason: string | null;
+      conflictingProvider: { id: string; matricule?: string; name: string } | null;
+      roles: string[];
+    }>(`/api/client/existing-provider${category ? `?category=${encodeURIComponent(category)}` : ''}`),
+  adminMergePreview: (matricules: string[]) =>
+    request<any>('/api/admin/members/merge-preview', {
+      method: 'POST',
+      body: JSON.stringify({ matricules }),
+    }),
+  adminMergeExecute: (matricules: string[], confirm: boolean) =>
+    request<any>('/api/admin/members/merge-execute', {
+      method: 'POST',
+      body: JSON.stringify({ matricules, confirm }),
+    }),
+  adminMergeArchives: () =>
+    request<{ archives: any[] }>('/api/admin/members/merge-archives'),
+  adminMergeRestore: (archiveId: string) =>
+    request<{ ok: boolean; archiveId: string; restoredAt: string }>('/api/admin/members/merge-restore', {
+      method: 'POST',
+      body: JSON.stringify({ archiveId }),
+    }),
   adminUnblockTestAccount: (identifier: string) =>
     request<{
       ok: boolean;

@@ -22,6 +22,7 @@ import type {
   CurrencyCode,
   EspacePost,
   EspacePostType,
+  ExpertProfile,
   FounderDurationKey,
   InvoiceRecord,
   MachineryItem,
@@ -55,6 +56,7 @@ import {
   requireRole,
   sanitizeText,
   triggerAutomaticBackup,
+  type AuthenticatedRequest,
 } from './serverContext.ts';
 import {
   ADMIN_SUPPORT_PHONE,
@@ -3044,5 +3046,412 @@ export function registerAdminOpsRoutes(app: Express): void {
       verification,
       stats: computePlatformStats(),
     });
+  });
+
+  // POINT C — Outil Admin de fusion sécurisée (CL-0003 + EX-0022 + EX-0023)
+  // CONDITION 1 : aperçu réel obligatoire, arrêt strict si une fiche manque, sauvegarde JSON,
+  // archivage réversible (0 suppression), et exécution idempotente.
+  const normalizeMatQuery = (raw: string) =>
+    String(raw || '').trim().toUpperCase().replace(/^NAYO-/, '');
+
+  const findRecordsByMatricule = (db: DatabaseState, rawMat: string) => {
+    const clean = String(rawMat || '').trim().toUpperCase();
+    const shortKey = normalizeMatQuery(clean);
+    const matchMat = (m?: string | null) => {
+      if (!m) return false;
+      const mu = m.trim().toUpperCase();
+      return mu === clean || normalizeMatQuery(mu) === shortKey;
+    };
+    const matchedUsers = (db.users || []).filter(
+      (u) => matchMat(u.matricule) || (Array.isArray(u.secondaryMatricules) && u.secondaryMatricules.some(matchMat))
+    );
+    const matchedProviders = (db.providers || []).filter((p) => matchMat(p.matricule));
+    return { matchedUsers, matchedProviders };
+  };
+
+  const countLinkedRecords = (db: DatabaseState, userIds: string[], providerIds: string[]) => {
+    const uSet = new Set(userIds.filter(Boolean));
+    const pSet = new Set(providerIds.filter(Boolean));
+    return {
+      payments: (db.payments || []).filter((x) => uSet.has(x.userId || '') || uSet.has(x.accountUserId || '') || pSet.has(x.providerId || '') || pSet.has(x.expertId || '')).length,
+      paiementsRecus: (db.paiementsRecus || []).filter((x) => pSet.has(x.expertId || '')).length,
+      reclamations: (db.reclamations || []).filter((x) => pSet.has(x.providerId || '')).length,
+      quotes: (db.quotes || []).filter((x) => pSet.has(x.providerId || '') || uSet.has(x.clientId || '')).length,
+      reviews: (db.reviews || []).filter((x) => pSet.has(x.providerId || '')).length,
+      messages: (db.conversations || []).filter((c) => pSet.has(c.partnerProviderId || '') || uSet.has(c.clientUserId || '') || uSet.has(c.partnerUserId || '')).reduce((acc, c) => acc + (Array.isArray(c.messages) ? c.messages.length : 1), 0),
+      materials: (db.materials || []).filter((m) => pSet.has(m.sellerId || '')).length,
+      billboardAds: (db.billboardAds || []).filter((a) => pSet.has(a.providerId || '')).length,
+      identityVerifications: (db.identityVerifications || []).filter((v) => uSet.has(v.userId || '') || pSet.has(v.providerId || '')).length,
+    };
+  };
+
+  const resolveMergePreviewPayload = (db: DatabaseState, rawMatricules: string[]) => {
+    const mats = rawMatricules
+      .map((m) => String(m || '').trim().toUpperCase())
+      .filter(Boolean);
+    const entries = mats.map((mat) => {
+      const { matchedUsers, matchedProviders } = findRecordsByMatricule(db, mat);
+      const primaryUser = matchedUsers[0] || null;
+      const primaryProvider = matchedProviders[0] || null;
+      const uIds = matchedUsers.map((u) => u.id);
+      const pIds = matchedProviders.map((p) => p.id);
+      const counts = countLinkedRecords(db, uIds, pIds);
+      const found = Boolean(primaryUser || primaryProvider);
+      return {
+        requestedMatricule: mat,
+        found,
+        user: primaryUser ? sanitizeUserForAdmin(primaryUser) : null,
+        provider: primaryProvider || null,
+        allUserIds: uIds,
+        allProviderIds: pIds,
+        linkedCounts: counts,
+        isArchived: Boolean(primaryProvider?.archived || primaryProvider?.mergedInto || primaryUser?.archived || primaryUser?.mergedInto),
+        mergedInto: primaryProvider?.mergedInto || primaryUser?.mergedInto || null,
+      };
+    });
+
+    const missingMatricules = entries.filter((e) => !e.found).map((e) => e.requestedMatricule);
+    const userMap = new Map<string, StoredUser>();
+    const provMap = new Map<string, ExpertProfile>();
+    for (const e of entries) {
+      if (e.user) {
+        const foundU = db.users.find((u) => u.id === e.user!.id);
+        if (foundU) userMap.set(foundU.id, foundU);
+      }
+      if (e.provider) {
+        const foundP = db.providers.find((p) => p.id === e.provider!.id);
+        if (foundP) provMap.set(foundP.id, foundP);
+      }
+    }
+    const allUsers = Array.from(userMap.values());
+    const allProviders = Array.from(provMap.values());
+
+    // Choisir le compte maître (CL si présent) et le provider maître (EX le plus ancien / non archivé)
+    const masterUser =
+      allUsers.find((u) => normalizeMatQuery(u.matricule || '').startsWith('CL-')) ||
+      allUsers[0] ||
+      null;
+    const masterProvider =
+      allProviders.find((p) => normalizeMatQuery(p.matricule || '') === 'EX-0022') ||
+      allProviders.find((p) => !p.archived && !p.mergedInto) ||
+      allProviders[0] ||
+      null;
+
+    // Condition 3 : Meilleur abonnement ACTIF avec date de fin la plus tardive
+    const nowMs = Date.now();
+    const parseEnd = (iso?: string | null) => {
+      if (!iso) return 0;
+      const ms = Date.parse(iso);
+      return Number.isFinite(ms) ? ms : 0;
+    };
+    const subCandidates = [
+      ...allProviders.map((p) => ({ status: p.subscriptionStatus, startAt: p.subscriptionStartAt || null, endAt: p.subscriptionEndAt || null, category: p.subscriptionCategory })),
+      ...allUsers.map((u) => ({ status: u.subscriptionStatus, startAt: u.subscriptionStartAt || null, endAt: u.subscriptionEndAt || null, category: u.subscriptionCategory })),
+    ];
+    const activeFuture = subCandidates
+      .filter((c) => c.status === 'ACTIF' && (parseEnd(c.endAt) === 0 || parseEnd(c.endAt) > nowMs))
+      .sort((a, b) => parseEnd(b.endAt) - parseEnd(a.endAt));
+    const chosenSub =
+      activeFuture[0] ||
+      subCandidates.sort((a, b) => parseEnd(b.endAt) - parseEnd(a.endAt))[0] ||
+      null;
+
+    const bestPhone =
+      allUsers.find((u) => u.phone && normalizePhoneDigits(u.phone).length >= 9)?.phone ||
+      allProviders.find((p) => p.phone && normalizePhoneDigits(p.phone).length >= 9)?.phone ||
+      '';
+    const bestEmail =
+      allUsers.find((u) => u.email && u.email.trim().includes('@'))?.email ||
+      allProviders.find((p) => p.email && p.email.trim().includes('@'))?.email ||
+      '';
+
+    const secondaryProviders = masterProvider ? allProviders.filter((p) => p.id !== masterProvider.id) : [];
+    const alreadyMerged =
+      missingMatricules.length === 0 &&
+      secondaryProviders.length > 0 &&
+      secondaryProviders.every((p) => p.archived && p.mergedInto === masterProvider?.id);
+
+    const backupSnapshot = {
+      exportedAt: new Date().toISOString(),
+      matricules: mats,
+      users: allUsers.map((u) => sanitizeUserForAdmin(u)),
+      providers: allProviders,
+      linkedCounts: countLinkedRecords(
+        db,
+        allUsers.map((u) => u.id),
+        allProviders.map((p) => p.id)
+      ),
+    };
+
+    return {
+      ok: missingMatricules.length === 0,
+      alreadyMerged,
+      error:
+        missingMatricules.length > 0
+          ? `Fusion bloquée : fiche(s) introuvable(s) dans la base de production : ${missingMatricules.join(', ')}. Aucune modification effectuée.`
+          : null,
+      matricules: mats,
+      missingMatricules,
+      entries,
+      proposedMaster: {
+        masterUserId: masterUser?.id || null,
+        masterUserMatricule: masterUser?.matricule || null,
+        masterProviderId: masterProvider?.id || null,
+        masterProviderMatricule: masterProvider?.matricule || null,
+        archivedProviderMatricules: secondaryProviders.map((p) => p.matricule || p.id),
+        phone: bestPhone,
+        email: bestEmail,
+        subscriptionStatus: chosenSub?.status || 'INACTIF',
+        subscriptionStartAt: chosenSub?.startAt || null,
+        subscriptionEndAt: chosenSub?.endAt || null,
+        roles: ['CLIENT', 'EXPERT'],
+      },
+      backupSnapshot,
+      archives: (db.mergeArchives || []).slice(0, 10),
+    };
+  };
+
+  app.post('/api/admin/members/merge-preview', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    const rawMats = Array.isArray(req.body?.matricules) && req.body.matricules.length > 0
+      ? req.body.matricules
+      : ['NAYO-CL-0003', 'NAYO-EX-0022', 'NAYO-EX-0023'];
+    const payload = resolveMergePreviewPayload(db, rawMats);
+    res.json(payload);
+  });
+
+  app.get('/api/admin/members/merge-archives', requireAuth, requireRole('ADMIN'), (_req, res) => {
+    const db = getDb();
+    res.json({
+      archives: (db.mergeArchives || []).map((a) => ({
+        id: a.id,
+        createdAt: a.createdAt,
+        createdBy: a.createdBy,
+        matricules: a.matricules,
+        masterUserId: a.masterUserId,
+        masterProviderId: a.masterProviderId,
+        archivedProviderIds: a.archivedProviderIds,
+        restoredAt: a.restoredAt || null,
+        linkedCounts: a.snapshot?.linkedCounts || {},
+      })),
+    });
+  });
+
+  app.post('/api/admin/members/merge-execute', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
+    const db = getDb();
+    if (req.body?.confirm !== true) {
+      res.status(400).json({ error: 'Confirmation explicite requise (confirm: true).' });
+      return;
+    }
+    const rawMats = Array.isArray(req.body?.matricules) && req.body.matricules.length > 0
+      ? req.body.matricules
+      : ['NAYO-CL-0003', 'NAYO-EX-0022', 'NAYO-EX-0023'];
+    const preview = resolveMergePreviewPayload(db, rawMats);
+    if (!preview.ok) {
+      res.status(400).json({ ok: false, error: preview.error, missingMatricules: preview.missingMatricules, preview });
+      return;
+    }
+    if (preview.alreadyMerged) {
+      res.json({
+        ok: true,
+        alreadyMerged: true,
+        message: 'Ces fiches sont déjà fusionnées (opération idempotente — aucune modification ni duplication).',
+        preview,
+      });
+      return;
+    }
+    const masterUserId = preview.proposedMaster.masterUserId;
+    const masterProviderId = preview.proposedMaster.masterProviderId;
+    const masterUser = db.users.find((u) => u.id === masterUserId);
+    const masterProvider = db.providers.find((p) => p.id === masterProviderId);
+    if (!masterUser || !masterProvider) {
+      res.status(400).json({ ok: false, error: 'Impossible de déterminer les fiches maîtres (CL + EX).' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const allUserIds = Array.from(new Set(preview.entries.flatMap((e) => e.allUserIds)));
+    const allProviderIds = Array.from(new Set(preview.entries.flatMap((e) => e.allProviderIds)));
+    const secondaryUserIds = allUserIds.filter((id) => id !== masterUser.id);
+    const secondaryProviderIds = allProviderIds.filter((id) => id !== masterProvider.id);
+
+    // Sauvegarde intégrale avant toute modification
+    if (!Array.isArray(db.mergeArchives)) db.mergeArchives = [];
+    const archiveId = `merge-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+    const archiveEntry = {
+      id: archiveId,
+      createdAt: nowIso,
+      createdBy: req.authUser?.id || 'ADMIN',
+      matricules: preview.matricules,
+      masterUserId: masterUser.id,
+      masterProviderId: masterProvider.id,
+      archivedProviderIds: secondaryProviderIds,
+      snapshot: {
+        users: structuredClone(db.users.filter((u) => allUserIds.includes(u.id))),
+        providers: structuredClone(db.providers.filter((p) => allProviderIds.includes(p.id))),
+        linkedCounts: preview.backupSnapshot.linkedCounts,
+      },
+    };
+    db.mergeArchives.unshift(archiveEntry);
+
+    const sharedPersonId = masterUser.linkedPersonId || masterProvider.linkedPersonId || `person-${masterUser.id}`;
+    const bestPhone = preview.proposedMaster.phone || masterUser.phone || masterProvider.phone || '';
+    const bestEmail = preview.proposedMaster.email || masterUser.email || masterProvider.email || '';
+    const bestStatus = preview.proposedMaster.subscriptionStatus;
+    const bestStartAt = preview.proposedMaster.subscriptionStartAt;
+    const bestEndAt = preview.proposedMaster.subscriptionEndAt;
+
+    const secondaryMats = Array.from(
+      new Set([
+        ...(Array.isArray(masterUser.secondaryMatricules) ? masterUser.secondaryMatricules : []),
+        ...db.users.filter((u) => secondaryUserIds.includes(u.id)).map((u) => u.matricule || '').filter(Boolean),
+        ...db.providers.filter((p) => secondaryProviderIds.includes(p.id)).map((p) => p.matricule || '').filter(Boolean),
+        ...(masterProvider.matricule && masterProvider.matricule !== masterUser.matricule ? [masterProvider.matricule] : []),
+      ])
+    );
+
+    // Mise à jour non destructive des fiches maîtres (CL + EX liés en 1 seule personne)
+    masterUser.linkedPersonId = sharedPersonId;
+    masterUser.providerId = masterProvider.id;
+    masterUser.roles = Array.from(new Set(['CLIENT', 'EXPERT', ...(Array.isArray(masterUser.roles) ? masterUser.roles : [])]));
+    masterUser.secondaryMatricules = secondaryMats;
+    if (bestPhone) masterUser.phone = bestPhone;
+    if (bestEmail) masterUser.email = bestEmail;
+    masterUser.subscriptionStatus = bestStatus;
+    masterUser.subscriptionStartAt = bestStartAt;
+    masterUser.subscriptionEndAt = bestEndAt;
+    masterUser.mergedFrom = Array.from(new Set([...(masterUser.mergedFrom || []), ...secondaryProviderIds, ...secondaryUserIds]));
+
+    masterProvider.userId = masterUser.id;
+    masterProvider.linkedPersonId = sharedPersonId;
+    if (bestPhone) {
+      masterProvider.phone = bestPhone;
+      masterProvider.whatsapp = bestPhone;
+    }
+    if (bestEmail) masterProvider.email = bestEmail;
+    masterProvider.subscriptionStatus = bestStatus;
+    masterProvider.subscriptionStartAt = bestStartAt;
+    masterProvider.subscriptionEndAt = bestEndAt;
+    if (bestStatus === 'ACTIF') masterProvider.verified = true;
+    masterProvider.mergedFrom = Array.from(
+      new Set([
+        ...(masterProvider.mergedFrom || []),
+        ...db.providers.filter((p) => secondaryProviderIds.includes(p.id)).map((p) => p.matricule || p.id),
+      ])
+    );
+    masterProvider.secondaryMatricules = secondaryMats;
+
+    // Archivage réversible (0 suppression définitive)
+    for (const secP of db.providers) {
+      if (secondaryProviderIds.includes(secP.id)) {
+        secP.archived = true;
+        secP.hidden = true;
+        secP.mergedInto = masterProvider.id;
+        secP.archivedAt = nowIso;
+        secP.linkedPersonId = sharedPersonId;
+      }
+    }
+    for (const secU of db.users) {
+      if (secondaryUserIds.includes(secU.id)) {
+        secU.archived = true;
+        secU.mergedInto = masterUser.id;
+        secU.archivedAt = nowIso;
+        secU.linkedPersonId = sharedPersonId;
+      }
+    }
+
+    // Rattachement de tout l'historique vers masterUser / masterProvider
+    const secUSet = new Set(secondaryUserIds);
+    const secPSet = new Set(secondaryProviderIds);
+    let relinkedCount = 0;
+    for (const pay of db.payments || []) {
+      if (secPSet.has(pay.providerId) || secPSet.has(pay.expertId || '') || secUSet.has(pay.userId || '') || secUSet.has(pay.accountUserId || '')) {
+        pay.providerId = masterProvider.id;
+        pay.expertId = masterProvider.id;
+        pay.userId = masterUser.id;
+        pay.accountUserId = masterUser.id;
+        relinkedCount += 1;
+      }
+    }
+    for (const pr of db.paiementsRecus || []) {
+      if (secPSet.has(pr.expertId || '')) {
+        pr.expertId = masterProvider.id;
+        relinkedCount += 1;
+      }
+    }
+    for (const rec of db.reclamations || []) {
+      if (secPSet.has(rec.providerId || '')) {
+        rec.providerId = masterProvider.id;
+        relinkedCount += 1;
+      }
+    }
+    for (const q of db.quotes || []) {
+      if (secPSet.has(q.providerId)) { q.providerId = masterProvider.id; relinkedCount += 1; }
+      if (secUSet.has(q.clientId || '')) { q.clientId = masterUser.id; relinkedCount += 1; }
+    }
+    for (const r of db.reviews || []) {
+      if (secPSet.has(r.providerId)) { r.providerId = masterProvider.id; relinkedCount += 1; }
+    }
+    for (const c of db.conversations || []) {
+      if (secPSet.has(c.partnerProviderId || '')) { c.partnerProviderId = masterProvider.id; relinkedCount += 1; }
+      if (secUSet.has(c.clientUserId || '')) { c.clientUserId = masterUser.id; relinkedCount += 1; }
+      if (secUSet.has(c.partnerUserId || '')) { c.partnerUserId = masterUser.id; relinkedCount += 1; }
+    }
+    for (const m of db.materials || []) {
+      if (secPSet.has(m.sellerId || '')) { m.sellerId = masterProvider.id; relinkedCount += 1; }
+    }
+    for (const ad of db.billboardAds || []) {
+      if (secPSet.has(ad.providerId || '')) { ad.providerId = masterProvider.id; relinkedCount += 1; }
+    }
+    for (const idv of db.identityVerifications || []) {
+      if (secPSet.has(idv.providerId || '')) { idv.providerId = masterProvider.id; relinkedCount += 1; }
+      if (secUSet.has(idv.userId || '')) { idv.userId = masterUser.id; relinkedCount += 1; }
+    }
+
+    addAdminLog(
+      'Fusion non destructive (CL/EX)',
+      `Maître : ${masterUser.matricule || masterUser.id} + ${masterProvider.matricule || masterProvider.id} · Archivé(s) : ${secondaryProviderIds.join(', ') || 'aucun'} · ${relinkedCount} enregistrement(s) rattaché(s) · Archive ${archiveId}`
+    );
+    saveDatabase();
+    triggerAutomaticBackup('AUTO_HISTORIQUE');
+
+    res.json({
+      ok: true,
+      alreadyMerged: false,
+      archiveId,
+      relinkedCount,
+      masterUser: sanitizeUserForAdmin(masterUser),
+      masterProvider,
+      archivedProviderIds: secondaryProviderIds,
+      archivedUserIds: secondaryUserIds,
+      backupSnapshot: preview.backupSnapshot,
+      preview: resolveMergePreviewPayload(db, rawMats),
+    });
+  });
+
+  app.post('/api/admin/members/merge-restore', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    const archiveId = sanitizeText(req.body?.archiveId, 128);
+    const archive = (db.mergeArchives || []).find((a) => a.id === archiveId);
+    if (!archive) {
+      res.status(404).json({ error: 'Archive de fusion introuvable.' });
+      return;
+    }
+    const snapUsers = archive.snapshot?.users || [];
+    const snapProvs = archive.snapshot?.providers || [];
+    for (const oldU of snapUsers) {
+      const idx = db.users.findIndex((u) => u.id === oldU.id);
+      if (idx >= 0) db.users[idx] = structuredClone(oldU);
+      else db.users.push(structuredClone(oldU));
+    }
+    for (const oldP of snapProvs) {
+      const idx = db.providers.findIndex((p) => p.id === oldP.id);
+      if (idx >= 0) db.providers[idx] = structuredClone(oldP);
+      else db.providers.push(structuredClone(oldP));
+    }
+    archive.restoredAt = new Date().toISOString();
+    addAdminLog('Restauration archive de fusion', `Archive ${archiveId} restaurée (${archive.matricules.join(', ')}).`);
+    saveDatabase();
+    res.json({ ok: true, archiveId, restoredAt: archive.restoredAt });
   });
 }

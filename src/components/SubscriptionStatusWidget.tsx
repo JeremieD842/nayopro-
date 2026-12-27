@@ -29,10 +29,12 @@ import {
   type SubscriptionInvoice,
   type SubscriptionPlanId,
 } from '../lib/subscriptionSystem.ts';
-import type { AccountCategory, UserAccount } from '../types.ts';
+import { resolveEffectiveSubscription } from '../lib/effectiveSubscription.ts';
+import type { AccountCategory, ExpertProfile, UserAccount } from '../types.ts';
 
 interface SubscriptionStatusWidgetProps {
   currentUser?: UserAccount | null;
+  currentProvider?: ExpertProfile | null;
   onRenewSubscription: (planId?: SubscriptionPlanId) => void;
   compact?: boolean;
   showInvoices?: boolean;
@@ -41,6 +43,7 @@ interface SubscriptionStatusWidgetProps {
 
 export const SubscriptionStatusWidget: React.FC<SubscriptionStatusWidgetProps> = ({
   currentUser,
+  currentProvider,
   onRenewSubscription,
   compact = false,
   showInvoices = false,
@@ -70,10 +73,28 @@ export const SubscriptionStatusWidget: React.FC<SubscriptionStatusWidgetProps> =
           ? 'VENDEUR'
           : 'EXPERT';
 
-  const activeSub = getUserSubscriptionForUser(currentUser);
+  const effectiveSub = resolveEffectiveSubscription(currentUser, currentProvider);
+  const localActiveSub = effectiveSub.localFallbackRecord || getUserSubscriptionForUser(currentUser);
+  const activeSub =
+    effectiveSub.status === 'ACTIF' || effectiveSub.status === 'EXPIRÉ'
+      ? {
+          id: localActiveSub?.id || `srv-${currentProvider?.id || currentUser?.id || 'sub'}`,
+          planId: (localActiveSub?.planId || (effectiveSub.category === 'A' ? '1S' : effectiveSub.category === 'B' ? '1S' : '1M')) as SubscriptionPlanId,
+          planLabel:
+            localActiveSub?.planLabel ||
+            (effectiveSub.category === 'A'
+              ? '1 Semaine (Cat. A)'
+              : effectiveSub.category === 'B'
+                ? '15 Jours (Cat. B)'
+                : '1 Mois (Cat. C)'),
+          amountCdf: localActiveSub?.amountCdf || 0,
+          activatedAt: effectiveSub.startAt || localActiveSub?.activatedAt || new Date().toISOString(),
+          expiresAt: effectiveSub.endAt || localActiveSub?.expiresAt || '',
+        }
+      : null;
   const pawapayCfg = getPawaPayConfig();
 
-  const pendingReq = currentUser
+  const pendingReq = !effectiveSub.isActive && currentUser
     ? getManualSubscriptionRequests().find((r) => {
         if (r.status !== 'EN ATTENTE DE VÉRIFICATION') return false;
         if (r.userId === currentUser.id) return true;
@@ -84,8 +105,8 @@ export const SubscriptionStatusWidget: React.FC<SubscriptionStatusWidgetProps> =
     : undefined;
 
   const invoices: SubscriptionInvoice[] = showInvoices ? getUserSubscriptionInvoices(currentUser) : [];
-  const remaining = activeSub ? computeExactRemaining(activeSub.expiresAt) : null;
-  const isExpiredOrBlocked = Boolean(activeSub && remaining?.expired);
+  const remaining = activeSub?.expiresAt ? computeExactRemaining(activeSub.expiresAt) : null;
+  const isExpiredOrBlocked = Boolean(effectiveSub.isExpired || (activeSub && activeSub.expiresAt && remaining?.expired));
 
   const handleCopyInvoice = (inv: SubscriptionInvoice) => {
     const text = formatInvoiceText(inv);
@@ -155,24 +176,26 @@ export const SubscriptionStatusWidget: React.FC<SubscriptionStatusWidgetProps> =
                       ABONNEMENT ACTIF · {activeSub.planLabel}
                     </span>
                   )}
-                  <span className="text-xs font-mono-num font-bold opacity-85">
-                    {formatSpaced(activeSub.amountCdf)} CDF
-                  </span>
+                  {activeSub.amountCdf > 0 && (
+                    <span className="text-xs font-mono-num font-bold opacity-85">
+                      {formatSpaced(activeSub.amountCdf)} CDF
+                    </span>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-xs font-mono-num">
                   <div className="rounded-xl bg-white/80 dark:bg-slate-900/70 px-3 py-1.5 border border-black/5">
                     <span className="block text-[10px] font-sans font-bold uppercase opacity-70">Activé le</span>
-                    <strong className="font-black">{formatExactSubDateTime(activeSub.activatedAt)}</strong>
+                    <strong className="font-black">{activeSub.activatedAt ? formatExactSubDateTime(activeSub.activatedAt) : '—'}</strong>
                   </div>
                   <div className="rounded-xl bg-white/80 dark:bg-slate-900/70 px-3 py-1.5 border border-black/5">
                     <span className="block text-[10px] font-sans font-bold uppercase opacity-70">Expire le</span>
-                    <strong className="font-black">{formatExactSubDateTime(activeSub.expiresAt)}</strong>
+                    <strong className="font-black">{activeSub.expiresAt ? formatExactSubDateTime(activeSub.expiresAt) : '—'}</strong>
                   </div>
                   <div className="rounded-xl bg-white/80 dark:bg-slate-900/70 px-3 py-1.5 border border-black/5">
                     <span className="block text-[10px] font-sans font-bold uppercase opacity-70">Temps restant</span>
                     <strong className={`font-black ${isExpiredOrBlocked ? 'text-red-600' : 'text-emerald-700 dark:text-emerald-300'}`}>
-                      {remaining?.label || 'Expiré'}
+                      {remaining?.label || (isExpiredOrBlocked ? 'Expiré' : 'Actif')}
                     </strong>
                   </div>
                 </div>

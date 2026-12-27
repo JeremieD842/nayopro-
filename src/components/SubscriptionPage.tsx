@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { BRAND_INFO } from '../data/kinshasaData.ts';
 import { api, buildWhatsAppLink } from '../lib/api.ts';
+import { resolveEffectiveSubscription } from '../lib/effectiveSubscription.ts';
 import { formatSpaced, resolveSubscriptionConfig, useCurrency } from '../lib/currency.tsx';
 import { PaymentLogo } from './PaymentLogo.tsx';
 import {
@@ -1050,7 +1051,12 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
     });
   };
 
-  // Point 16 : Les 5 Statuts Exacts du Compte
+  // Point 16 : Les 5 Statuts Exacts du Compte (Source unique Condition 3)
+  const effectiveSub = useMemo(
+    () => resolveEffectiveSubscription(currentUser, currentProvider),
+    [currentUser, currentProvider]
+  );
+
   const exactStatusInfo = useMemo(() => {
     if (!currentProvider && !currentUser) return null;
 
@@ -1067,15 +1073,23 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
       };
     }
 
-    if (currentProvider?.subscriptionStatus === 'ACTIF' && currentProvider.subscriptionEndAt) {
-      const endFormatted = formatDateTimeExactCongo(currentProvider.subscriptionEndAt, lang).full;
-      const countdown = computeRemainingCountdown(currentProvider.subscriptionEndAt, lang);
-      const catCode = currentProvider.subscriptionCategory || 'C';
+    if (effectiveSub.isActive) {
+      const endFormatted = effectiveSub.endAt
+        ? formatDateTimeExactCongo(effectiveSub.endAt, lang).full
+        : '—';
+      const countdown = effectiveSub.endAt
+        ? computeRemainingCountdown(effectiveSub.endAt, lang)
+        : { expired: false, days: 0, hours: 0, minutes: 0, totalHours: 0, text: '—' };
+      const catCode = effectiveSub.category || 'C';
       const catLabel = catCode === 'A' ? 'A = 1S' : catCode === 'B' ? 'B = 15 JRS' : 'C = 1 MOIS';
       return {
         tone: 'bg-emerald-50 border-emerald-300 text-emerald-950 dark:bg-emerald-950/40 dark:border-emerald-700 dark:text-emerald-200',
-        text: `Abonnement Validé - Catégorie ${catLabel} jusqu'au ${endFormatted} - Compte Actif`,
-        countdownText: `Ton abonnement Catégorie ${catLabel} finit le ${endFormatted} - Il te reste ${countdown.days} Jours et ${countdown.hours} Heures`,
+        text: effectiveSub.endAt
+          ? `Abonnement Validé - Catégorie ${catLabel} jusqu'au ${endFormatted} - Compte Actif`
+          : `Abonnement Validé - Catégorie ${catLabel} - Compte Actif`,
+        countdownText: effectiveSub.endAt
+          ? `Ton abonnement Catégorie ${catLabel} finit le ${endFormatted} - Il te reste ${countdown.days} Jours et ${countdown.hours} Heures`
+          : undefined,
         isActive: true,
         daysRemaining: countdown.days,
         hoursRemaining: countdown.hours,
@@ -1085,7 +1099,7 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
     }
 
     const hasPendingProof =
-      (currentProvider?.subscriptionStatus === 'EN ATTENTE' || !currentProvider?.subscriptionStatus) &&
+      effectiveSub.status === 'EN ATTENTE' &&
       existingPayments.some((p) => p.status === 'En attente');
     if (hasPendingProof) {
       return {
@@ -1100,10 +1114,7 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
       };
     }
 
-    if (
-      currentProvider?.subscriptionStatus === 'EXPIRÉ' ||
-      currentProvider?.subscriptionStatus === 'INACTIF'
-    ) {
+    if (effectiveSub.status === 'EXPIRÉ' || effectiveSub.status === 'INACTIF') {
       return {
         tone: 'bg-red-50 border-red-300 text-red-900 dark:bg-red-950/40 dark:border-red-700 dark:text-red-200',
         text: tx(
@@ -1192,6 +1203,7 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
       {/* WIDGET STATUT LIVE + 4 DURÉES EXACTES + FACTURES COPIABLES & PNG */}
       <SubscriptionStatusWidget
         currentUser={currentUser}
+        currentProvider={currentProvider}
         showInvoices
         contextLabel="Statut & Factures"
         onRenewSubscription={(planId) => {
@@ -1551,7 +1563,7 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
                   ? tx(lang, 'Vendeur', 'Motɛkisi', 'Seller')
                   : tx(lang, 'Expert', 'Mosalisi', 'Expert')
           }
-          status={currentProvider?.subscriptionStatus || 'EN ATTENTE'}
+          status={effectiveSub.status}
           userName={currentProvider?.name || currentUser?.name}
           compact
         />

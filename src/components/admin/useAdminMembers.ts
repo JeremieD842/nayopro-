@@ -1214,7 +1214,7 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
   };
 
   const nonAdminUsers = useMemo(
-    () => (data?.users || []).filter((u) => u.role !== 'ADMIN' && !u.inactiveCleanedAt),
+    () => (data?.users || []).filter((u) => u.role !== 'ADMIN' && !u.inactiveCleanedAt && !u.archived && !u.mergedInto),
     [data?.users]
   );
 
