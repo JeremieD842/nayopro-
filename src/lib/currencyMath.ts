@@ -399,10 +399,20 @@ export function findCategoryForAmount(
 export function normalizePhoneDigits(phone?: string | null): string {
   const digits = String(phone || '').replace(/[^\d]/g, '');
   if (!digits) return '';
+  if (digits.startsWith('00')) return normalizePhoneDigits(digits.slice(2));
   if (digits.startsWith('243')) return digits;
   if (digits.startsWith('0') && digits.length === 10) return `243${digits.slice(1)}`;
   if (digits.length === 9) return `243${digits}`;
   return digits;
+}
+
+export function isSameNormalizedPhone(a?: string | null, b?: string | null): boolean {
+  const na = normalizePhoneDigits(a);
+  const nb = normalizePhoneDigits(b);
+  if (!na || !nb || na.length < 8 || nb.length < 8) return false;
+  if (na === nb) return true;
+  if (na.length >= 9 && nb.length >= 9 && na.slice(-9) === nb.slice(-9)) return true;
+  return false;
 }
 
 export function normalizeRefKey(rawRef: string): string {

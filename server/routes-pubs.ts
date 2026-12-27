@@ -15,6 +15,7 @@ import {
   getSubscriptionPriceForCategory,
   matchesOfficialRecipient,
   normalizeRefKey,
+  normalizePhoneDigits,
   resolveSubscriptionConfig,
   validateOperatorReferenceFormat,
 } from '../src/lib/currencyMath.ts';
@@ -28,7 +29,9 @@ import {
   getPartnerExpiryAlerts,
   recordTraceability,
   resolveBillboardAds,
+  sanitizeUser,
   saveDatabase,
+  syncLinkedClientExpertRecords,
 } from './store.ts';
 import type {
   AdComment,
@@ -57,6 +60,7 @@ import type {
 import {
   type AuthenticatedRequest,
   blockUserAndRecordFraud,
+  checkPublicActionRateLimit,
   getClientFingerprint,
   isSafeAttachmentDataUrl,
   isSafeMediaDataUrl,
@@ -331,7 +335,31 @@ export function registerPubsRoutes(app: Express): void {
     }
     if (typeof req.body?.description === 'string') provider.description = sanitizeText(req.body.description, 800);
     if (typeof req.body?.priceLabel === 'string') provider.priceLabel = sanitizeText(req.body.priceLabel, 60);
-    if (typeof req.body?.phone === 'string') provider.phone = sanitizeText(req.body.phone, 40);
+    let updatedPhoneRaw: string | null = null;
+    if (typeof req.body?.phone === 'string') {
+      const rawPhone = sanitizeText(req.body.phone, 40);
+      const norm = normalizePhoneDigits(rawPhone);
+      const canonical = norm.length >= 9 ? `+${norm}` : rawPhone;
+      if (norm.length >= 9) {
+        const conflict = db.users.find(
+          (u) =>
+            u.id !== user?.id &&
+            u.role !== 'ADMIN' &&
+            !u.inactiveCleanedAt &&
+            (!user?.linkedPersonId || u.linkedPersonId !== user.linkedPersonId) &&
+            u.providerId !== provider.id &&
+            normalizePhoneDigits(u.phone).slice(-9) === norm.slice(-9)
+        );
+        if (conflict) {
+          res.status(409).json({ error: 'Ce numéro de téléphone est déjà attribué à un autre compte.' });
+          return;
+        }
+      }
+      provider.phone = canonical;
+      provider.whatsapp = canonical;
+      if (user) user.phone = canonical;
+      updatedPhoneRaw = canonical;
+    }
     if (typeof req.body?.province === 'string') {
       provider.province = sanitizeText(req.body.province, 60);
       if (user) user.province = provider.province;
@@ -352,8 +380,17 @@ export function registerPubsRoutes(app: Express): void {
     if (Array.isArray(req.body?.commercialOffers)) {
       provider.commercialOffers = req.body.commercialOffers.map((o: unknown) => sanitizeText(o, 200)).filter(Boolean).slice(0, 6);
     }
+    syncLinkedClientExpertRecords(db, {
+      userId: user?.id,
+      providerId: provider.id,
+      ...(updatedPhoneRaw !== null
+        ? updatedPhoneRaw
+          ? { forcePhone: updatedPhoneRaw }
+          : { clearPhone: true }
+        : {}),
+    });
     saveDatabase();
-    res.json({ provider });
+    res.json({ provider, ...(user ? { user: sanitizeUser(user) } : {}) });
   });
 
   app.patch('/api/provider/quotes/:id', requireAuth, requireRole('PRESTATAIRE', 'ENTREPRISE'), (req: AuthenticatedRequest, res) => {
@@ -447,24 +484,32 @@ export function registerPubsRoutes(app: Express): void {
     const durationDays = catMeta.durationDays;
 
     const expectedAmountCdf = getSubscriptionPriceForCategory(resolvedCfg, provider.accountCategory, null, categoryCode);
-    const paidAmountCdf = Math.round(Number(req.body?.paidAmountCdf));
-    const payerPhone = sanitizeText(req.body?.payerPhone, 40);
+    const submissionModeRaw = sanitizeText(req.body?.submissionMode, 20).toUpperCase();
+    const isManualRef = submissionModeRaw === 'MANUAL_REF';
+    const rawPaidAmt = req.body?.paidAmountCdf ?? req.body?.montant;
+    const paidAmountCdf = Number.isFinite(Number(rawPaidAmt)) && Number(rawPaidAmt) > 0
+      ? Math.round(Number(rawPaidAmt))
+      : isManualRef
+        ? expectedAmountCdf
+        : Math.round(Number(rawPaidAmt));
+    const payerPhone = sanitizeText(req.body?.telephonePaiement || req.body?.payerPhone, 40);
+    const telephoneInscription = sanitizeText(req.body?.telephoneInscription || user.phone || provider.phone, 40) || undefined;
     const recipientPhoneInput = sanitizeText(req.body?.recipientPhone, 40) || undefined;
     const recipientNameInput = sanitizeText(req.body?.recipientName, 120) || undefined;
-    const transactionRef = sanitizeText(req.body?.transactionRef, 80);
+    const transactionRef = sanitizeText(req.body?.referenceTransaction || req.body?.transactionRef, 80);
     const proofImageName = sanitizeText(req.body?.proofImageName, 120) || undefined;
-    const proofDataUrl = isSafeAttachmentDataUrl(req.body?.proofDataUrl);
+    const proofDataUrl = isSafeAttachmentDataUrl(req.body?.captureUrl || req.body?.proofDataUrl);
     const rawProofHash = sanitizeText(req.body?.proofHash, 128);
     const proofFileModifiedAt = Number(req.body?.proofFileModifiedAt);
     const screenshotWidth = Number(req.body?.screenshotWidth) || 0;
     const screenshotHeight = Number(req.body?.screenshotHeight) || 0;
 
-    if (!proofDataUrl) {
+    if (!isManualRef && !proofDataUrl) {
       res.status(400).json({ error: "Capture d'écran OBLIGATOIRE du SMS complet pour valider votre paiement." });
       return;
     }
     if (payerPhone.replace(/\D/g, '').length < 8) {
-      res.status(400).json({ error: 'Numéro Mobile Money du payeur requis.' });
+      res.status(400).json({ error: 'Numéro Mobile Money qui a payé requis (au moins 8 chiffres).' });
       return;
     }
     if (transactionRef.length < 3) {
@@ -472,15 +517,36 @@ export function registerPubsRoutes(app: Express): void {
       return;
     }
 
-    const serverProofHash = crypto.createHash('sha256').update(proofDataUrl).digest('hex');
+    // Anti-spam : max 5 soumissions par numéro / heure et max 10 par compte / heure
+    const normPayerForLimit = normalizePhoneDigits(payerPhone) || payerPhone.replace(/\D/g, '');
+    const phoneRate = checkPublicActionRateLimit(`sub-proof-phone:${normPayerForLimit}`, 5, 60 * 60 * 1000);
+    if (!phoneRate.allowed) {
+      res.status(429).json({
+        error: `Limite anti-spam atteinte (max 5 soumissions par numéro et par heure). Réessayez dans ${Math.ceil(phoneRate.retryAfterSec / 60)} min.`,
+        retryAfterSec: phoneRate.retryAfterSec,
+      });
+      return;
+    }
+    const userRate = checkPublicActionRateLimit(`sub-proof-user:${user.id}`, 10, 60 * 60 * 1000);
+    if (!userRate.allowed) {
+      res.status(429).json({
+        error: `Limite anti-spam atteinte pour votre compte. Réessayez dans ${Math.ceil(userRate.retryAfterSec / 60)} min.`,
+        retryAfterSec: userRate.retryAfterSec,
+      });
+      return;
+    }
+
+    const serverProofHash = proofDataUrl ? crypto.createHash('sha256').update(proofDataUrl).digest('hex') : undefined;
     const finalProofHash = rawProofHash || serverProofHash;
     const normRef = normalizeRefKey(transactionRef);
 
-    // C) CAPTURE COMPLÈTE & INTÉGRITÉ
+    // C) CAPTURE COMPLÈTE & INTÉGRITÉ (uniquement si mode capture d'écran)
     if (
-      (screenshotWidth > 0 && screenshotWidth < 220) ||
-      (screenshotHeight > 0 && screenshotHeight < 220) ||
-      proofDataUrl.length < 5000
+      !isManualRef &&
+      proofDataUrl &&
+      ((screenshotWidth > 0 && screenshotWidth < 220) ||
+        (screenshotHeight > 0 && screenshotHeight < 220) ||
+        proofDataUrl.length < 5000)
     ) {
       const attempt = blockUserAndRecordFraud(db, user, provider, {
         operator: operatorRaw,
@@ -498,9 +564,9 @@ export function registerPubsRoutes(app: Express): void {
       return;
     }
 
-    // 8. FORMAT DE RÉFÉRENCE SELON OPÉRATEUR (Vodacom DL156RYIX6L, Orange CI261127.1905.C24032, Airtel CI261201.1003.B28614)
+    // 8. FORMAT DE RÉFÉRENCE SELON OPÉRATEUR
     const refFormat = validateOperatorReferenceFormat(operatorRaw, transactionRef);
-    if (!refFormat.valid) {
+    if (!refFormat.valid && !isManualRef) {
       const attempt = blockUserAndRecordFraud(db, user, provider, {
         operator: operatorRaw,
         transactionRef: normRef,
@@ -516,9 +582,15 @@ export function registerPubsRoutes(app: Express): void {
       });
       return;
     }
+    if (!refFormat.valid && isManualRef && normRef.length < 5) {
+      res.status(400).json({
+        error: `Référence SMS trop courte ou invalide. ${refFormat.expectedHint}`,
+      });
+      return;
+    }
 
-    // C) DESTINATAIRE : Pour Vodacom (+243 82 13 38 794 / GADI EZRA), Pour Orange (+243 85 35 96 856 / Jérémie D.)
-    if (recipientPhoneInput || recipientNameInput) {
+    // C) DESTINATAIRE
+    if (!isManualRef && (recipientPhoneInput || recipientNameInput)) {
       const recipCheck = matchesOfficialRecipient(
         resolvedCfg.paymentNumbers,
         operatorRaw,
@@ -544,7 +616,7 @@ export function registerPubsRoutes(app: Express): void {
     }
 
     // D) DATE : Si trop vieille (> 7 jours) -> FACTURE EXPIRÉE + BLOQUE
-    if (Number.isFinite(proofFileModifiedAt) && proofFileModifiedAt > 0) {
+    if (!isManualRef && Number.isFinite(proofFileModifiedAt) && proofFileModifiedAt > 0) {
       const ageMs = Date.now() - proofFileModifiedAt;
       if (ageMs > 7 * 86400 * 1000) {
         const attempt = blockUserAndRecordFraud(db, user, provider, {
@@ -567,32 +639,39 @@ export function registerPubsRoutes(app: Express): void {
     // B) RÉFÉRENCE UNIQUE (1 SEULE UTILISATION À VIE) & CAPTURE UNIQUE
     const existingUsedPayment = db.payments.find(
       (p) =>
-        normalizeRefKey(p.transactionRef) === normRef ||
-        (finalProofHash && p.proofHash === finalProofHash) ||
-        (p.proofDataUrl && p.proofDataUrl === proofDataUrl)
+        normalizeRefKey(p.referenceTransaction || p.transactionRef) === normRef ||
+        (finalProofHash && p.proofHash && p.proofHash === finalProofHash) ||
+        (proofDataUrl && p.proofDataUrl && p.proofDataUrl === proofDataUrl)
     );
     if (existingUsedPayment) {
-      const usedName = existingUsedPayment.providerName || 'Membre NAYOpro';
+      const usedName = existingUsedPayment.nomExpert || existingUsedPayment.providerName || 'Membre NAYOpro';
       const usedDate = existingUsedPayment.createdAt ? existingUsedPayment.createdAt.slice(0, 10) : 'date antérieure';
       const fraudMsg = `RÉFÉRENCE DÉJÀ UTILISÉE par ${usedName} le ${usedDate} - TENTATIVE DE FRAUDE`;
-      const attempt = blockUserAndRecordFraud(db, user, provider, {
-        operator: operatorRaw,
-        transactionRef: normRef,
-        paidAmountCdf,
-        recipientPhone: recipientPhoneInput,
-        reasonCode: 'DUPLICATE_REF',
-        detail: fraudMsg,
-      });
-      res.status(403).json({
-        error: fraudMsg,
-        code: 'ACCOUNT_BLOCKED_FRAUD',
-        attempt,
-      });
+      if (!isManualRef) {
+        const attempt = blockUserAndRecordFraud(db, user, provider, {
+          operator: operatorRaw,
+          transactionRef: normRef,
+          paidAmountCdf,
+          recipientPhone: recipientPhoneInput,
+          reasonCode: 'DUPLICATE_REF',
+          detail: fraudMsg,
+        });
+        res.status(403).json({
+          error: fraudMsg,
+          code: 'ACCOUNT_BLOCKED_FRAUD',
+          attempt,
+        });
+      } else {
+        res.status(409).json({
+          error: fraudMsg,
+          code: 'DUPLICATE_REF',
+        });
+      }
       return;
     }
 
-    // A) MONTANT / CATÉGORIE : Compare le MONTANT avec le PRIX DE LA CATÉGORIE CHOISIE
-    if (!Number.isFinite(paidAmountCdf) || paidAmountCdf !== expectedAmountCdf) {
+    // A) MONTANT / CATÉGORIE
+    if (!isManualRef && (!Number.isFinite(paidAmountCdf) || paidAmountCdf !== expectedAmountCdf)) {
       const matchingOtherCategory = findCategoryForAmount(resolvedCfg, provider.accountCategory, paidAmountCdf);
       if (matchingOtherCategory) {
         const otherMeta = SUBSCRIPTION_CATEGORIES[matchingOtherCategory];
@@ -616,37 +695,58 @@ export function registerPubsRoutes(app: Express): void {
       return;
     }
 
-    const verificationSummary = `MONTANT CORRECT - ${catMeta.shortLabel} confirmée`;
+    const submittedAtIso = new Date().toISOString();
+    const normPayerDigits = normalizePhoneDigits(payerPhone);
+    const canonicalPayerPhone = normPayerDigits.length >= 9 ? `+${normPayerDigits}` : payerPhone;
+    const verificationSummary = isManualRef
+      ? `Référence SMS soumise (${catMeta.shortLabel}) — Payé depuis ${canonicalPayerPhone}`
+      : `MONTANT CORRECT - ${catMeta.shortLabel} confirmée`;
 
+    const requestedPaymentId = sanitizeText(req.body?.id, 100);
     const payment: SubscriptionPayment = {
-      id: `pay-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      id: requestedPaymentId && /^abo-|^pay-/.test(requestedPaymentId)
+        ? requestedPaymentId
+        : `pay-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
       providerId: provider.id,
+      expertId: provider.id,
       userId: user.id,
+      accountUserId: user.id,
+      matricule: provider.matricule || user.matricule,
       providerName: provider.name,
+      nomExpert: provider.name,
       accountType: provider.accountType,
       accountCategory: provider.accountCategory,
       categoryCode,
       categoryLabel: catMeta.fullLabel,
       durationDays,
       operator: operatorRaw,
-      amountCdf: expectedAmountCdf,
+      operateur: operatorRaw,
+      amountCdf: isManualRef ? paidAmountCdf : expectedAmountCdf,
+      montant: isManualRef ? paidAmountCdf : expectedAmountCdf,
       expectedAmountCdf,
       paidAmountCdf,
-      payerPhone,
+      payerPhone: canonicalPayerPhone,
+      telephonePaiement: canonicalPayerPhone,
+      telephoneInscription,
       recipientPhone: recipientPhoneInput,
       recipientName: recipientNameInput,
       currency,
-      paidAmount: expectedAmountCdf,
+      paidAmount: isManualRef ? paidAmountCdf : expectedAmountCdf,
       transactionRef: normRef,
+      referenceTransaction: normRef,
       proofImageName,
-      proofDataUrl,
+      proofDataUrl: proofDataUrl || undefined,
+      captureUrl: proofDataUrl || undefined,
       proofHash: finalProofHash,
       proofFileModifiedAt: Number.isFinite(proofFileModifiedAt) ? proofFileModifiedAt : undefined,
       verificationStatus: 'CORRECT',
       verificationCheckSummary: verificationSummary,
       status: 'En attente' as const,
+      statut: 'en_attente',
       receiptCode: `NAYO-REC-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 899)}`,
-      createdAt: new Date().toISOString(),
+      createdAt: submittedAtIso,
+      dateSoumission: submittedAtIso,
+      submissionMode: isManualRef ? 'MANUAL_REF' : 'SCREENSHOT',
     };
 
     provider.subscriptionRejectionReason = undefined;
@@ -655,12 +755,15 @@ export function registerPubsRoutes(app: Express): void {
       provider.subscriptionStatus = 'EN ATTENTE';
     }
     db.payments.unshift(payment);
+    syncLinkedClientExpertRecords(db, { userId: user.id, providerId: provider.id, forceSubscriptionFromProvider: true });
     saveDatabase();
     triggerAutomaticBackup('AUTO_PAIEMENT');
     res.status(201).json({
       payment,
       provider,
-      message: 'MONTANT CORRECT - En attente de validation Admin',
+      message: isManualRef
+        ? 'Référence enregistrée — En attente de validation Admin'
+        : 'MONTANT CORRECT - En attente de validation Admin',
     });
   });
 

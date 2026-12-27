@@ -2923,6 +2923,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                   }}
                   onOpenSos={() => handleOpenSos({ service: 'Espace NAYOPRO' })}
                   onDataChanged={() => void fetchBootstrap()}
+                  onUserUpdated={setCurrentUser}
                   onLogout={handleLogout}
                 />
               ) : (

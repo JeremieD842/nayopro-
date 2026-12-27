@@ -462,21 +462,27 @@ service cloud.firestore {
       return !hasSecretAdFields(data)
         && data.keys().hasAll(['id', 'providerId', 'providerName', 'operator', 'amountCdf', 'transactionRef', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'id', 'providerId', 'userId', 'providerName', 'accountType', 'accountCategory',
+          'id', 'providerId', 'userId', 'accountUserId', 'providerName', 'accountType', 'accountCategory',
           'categoryCode', 'categoryLabel', 'durationDays', 'operator', 'amountCdf',
           'expectedAmountCdf', 'paidAmountCdf', 'payerPhone', 'recipientPhone', 'recipientName',
           'currency', 'paidAmount', 'transactionRef', 'proofImageName', 'proofDataUrl',
           'proofHash', 'proofFileModifiedAt', 'verificationStatus', 'verificationCheckSummary',
-          'rejectionReason', 'status', 'receiptCode', 'createdAtIso', 'createdAt', 'updatedAt'
+          'rejectionReason', 'status', 'receiptCode', 'createdAtIso', 'createdAt', 'updatedAt',
+          'expertId', 'nomExpert', 'telephoneInscription', 'telephonePaiement', 'referenceTransaction',
+          'montant', 'operateur', 'captureUrl', 'statut', 'dateSoumission', 'matricule',
+          'screenshotWidth', 'screenshotHeight', 'conditionsAccepted', 'conditionsAcceptedAt',
+          'triageColor', 'triageScore', 'triageLabel', 'ocrSummary', 'matchedPaiementRecuId', 'submissionMode'
         ])
         && data.id == docId
-        && data.status == 'En attente'
+        && data.status in ['En attente', 'en_attente']
+        && (!('statut' in data) || data.statut == 'en_attente')
         && data.providerId is string && data.providerId.size() >= 1 && data.providerId.size() <= 128
         && data.providerName is string && data.providerName.size() >= 1 && data.providerName.size() <= 160
         && data.operator is string && data.operator.size() >= 2 && data.operator.size() <= 40
         && data.transactionRef is string && data.transactionRef.size() >= 3 && data.transactionRef.size() <= 80
         && data.amountCdf is int && data.amountCdf >= 100 && data.amountCdf <= 100000000
-        && (!('accountType' in data) || data.accountType in ['PRESTATAIRE', 'ENTREPRISE'])
+        && (!('accountUserId' in data) || (data.accountUserId is string && data.accountUserId.size() <= 128))
+        && (!('accountType' in data) || data.accountType in ['CLIENT', 'PRESTATAIRE', 'ENTREPRISE'])
         && (!('accountCategory' in data) || (data.accountCategory is string && data.accountCategory.size() <= 40))
         && (!('categoryCode' in data) || (data.categoryCode is string && data.categoryCode.size() <= 16))
         && (!('categoryLabel' in data) || (data.categoryLabel is string && data.categoryLabel.size() <= 64))
@@ -497,6 +503,26 @@ service cloud.firestore {
         && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300))
         && (!('receiptCode' in data) || (data.receiptCode is string && data.receiptCode.size() <= 64))
         && (!('createdAtIso' in data) || (data.createdAtIso is string && data.createdAtIso.size() <= 64))
+        && (!('expertId' in data) || (data.expertId is string && data.expertId.size() <= 128))
+        && (!('nomExpert' in data) || (data.nomExpert is string && data.nomExpert.size() <= 160))
+        && (!('telephoneInscription' in data) || (data.telephoneInscription is string && data.telephoneInscription.size() <= 40))
+        && (!('telephonePaiement' in data) || (data.telephonePaiement is string && data.telephonePaiement.size() <= 40))
+        && (!('referenceTransaction' in data) || (data.referenceTransaction is string && data.referenceTransaction.size() <= 80))
+        && (!('montant' in data) || (data.montant is number && data.montant >= 0 && data.montant <= 100000000))
+        && (!('operateur' in data) || (data.operateur is string && data.operateur.size() <= 40))
+        && (!('captureUrl' in data) || (data.captureUrl is string && data.captureUrl.size() <= 600000))
+        && (!('dateSoumission' in data) || (data.dateSoumission is string && data.dateSoumission.size() <= 64))
+        && (!('matricule' in data) || (data.matricule is string && data.matricule.size() <= 64))
+        && (!('screenshotWidth' in data) || data.screenshotWidth is number)
+        && (!('screenshotHeight' in data) || data.screenshotHeight is number)
+        && (!('conditionsAccepted' in data) || data.conditionsAccepted is bool)
+        && (!('conditionsAcceptedAt' in data) || (data.conditionsAcceptedAt is string && data.conditionsAcceptedAt.size() <= 64))
+        && (!('triageColor' in data) || data.triageColor in ['VERT', 'VERTE', 'ORANGE', 'ROUGE'])
+        && (!('triageScore' in data) || data.triageScore is number)
+        && (!('triageLabel' in data) || (data.triageLabel is string && data.triageLabel.size() <= 120))
+        && (!('ocrSummary' in data) || (data.ocrSummary is string && data.ocrSummary.size() <= 400))
+        && (!('matchedPaiementRecuId' in data) || (data.matchedPaiementRecuId is string && data.matchedPaiementRecuId.size() <= 128))
+        && (!('submissionMode' in data) || data.submissionMode in ['SCREENSHOT', 'MANUAL_REF'])
         && data.createdAt == request.time
         && data.updatedAt == request.time;
     }
@@ -582,7 +608,18 @@ service cloud.firestore {
     }
     match /abonnements/{id} {
       allow get, list: if isAdmin();
-      allow create: if isValidId(id) && (isAdmin() || (isSignedIn() && isValidSubmissionOwnerIfPresent(incoming()) && isValidAbonnementCreate(incoming(), id)));
+      allow create: if isValidId(id) && (
+        isAdmin()
+        || (
+          isValidSubmissionOwnerIfPresent(incoming())
+          && isValidAbonnementCreate(incoming(), id)
+          && (
+            isSignedIn()
+            || (('telephonePaiement' in incoming() && incoming().telephonePaiement is string && incoming().telephonePaiement.size() >= 8 && incoming().telephonePaiement.size() <= 40)
+              || ('payerPhone' in incoming() && incoming().payerPhone is string && incoming().payerPhone.size() >= 8 && incoming().payerPhone.size() <= 40))
+          )
+        )
+      );
       allow update, delete: if isValidId(id) && isAdmin();
     }
     match /references_utilisees/{id} {

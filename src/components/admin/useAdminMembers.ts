@@ -14,6 +14,7 @@ import {
   deleteUserCompletelyOnline,
   formatHeureCongo,
   publishProviderAndSubscriberOnline,
+  savePaiementRecuOnline,
   syncTestAccountInFirestoreOnline,
   updateAbonnementDecisionOnline,
   uploadBillboardMediaToStorage,
@@ -120,6 +121,7 @@ export function useAdminMembers(core: AdminCoreContext) {
   const [payAmountInput, setPayAmountInput] = useState('25000');
   const [payCurrencyInput, setPayCurrencyInput] = useState<'CDF' | 'USD' | 'EUR'>('CDF');
   const [payRefInput, setPayRefInput] = useState('');
+  const [payPayerPhoneInput, setPayPayerPhoneInput] = useState('');
   const [payDateInput, setPayDateInput] = useState(() => new Date().toISOString().slice(0, 10));
   const [payProofName, setPayProofName] = useState('');
   const [payProofDataUrl, setPayProofDataUrl] = useState('');
@@ -204,18 +206,36 @@ export function useAdminMembers(core: AdminCoreContext) {
     setPayBusy(true);
     setActionNotice(null);
     try {
-      await api.adminValidatePayment(paymentModalUser.id, {
+      const effectivePayerPhone = payPayerPhoneInput.trim() || paymentModalUser.phone || undefined;
+      const res = await api.adminValidatePayment(paymentModalUser.id, {
         operator: payOpInput,
         amountCdf: Math.max(1000, Number(payAmountInput) || 25000),
         currency: payCurrencyInput,
         transactionRef: payRefInput.trim() || undefined,
+        payerPhone: effectivePayerPhone,
+        telephonePaiement: effectivePayerPhone,
         proofImageName: payProofName || undefined,
         proofDataUrl: payProofDataUrl || undefined,
         paidAt: payDateInput ? new Date(payDateInput).toISOString() : undefined,
       });
-      setActionNotice(tx(lang, `Paiement validé et reçu émis pour ${paymentModalUser.name}.`, `Futi endimami mpe reçu ebimi mpo na ${paymentModalUser.name}.`, `Payment validated and receipt issued for ${paymentModalUser.name}.`, `Malipo yamethibitishwa kwa ${paymentModalUser.name}.`));
+      if (res?.paiementRecu) {
+        await savePaiementRecuOnline(res.paiementRecu).catch(() => {});
+      }
+      const nowIso = new Date().toISOString();
+      const updatedIds = Array.isArray(res?.updatedAbonnementIds) ? res.updatedAbonnementIds : [];
+      for (const aboId of updatedIds) {
+        await updateAbonnementDecisionOnline(aboId, {
+          status: 'Validé',
+          statut: 'valide',
+          verificationStatus: 'CORRECT',
+          validatedAt: nowIso,
+          matchedPaiementRecuId: res?.paiementRecu?.id,
+        }).catch(() => {});
+      }
+      setActionNotice(tx(lang, `Paiement validé, trace paiements_recus enregistrée et reçu émis pour ${paymentModalUser.name}.`, `Futi endimami mpe reçu ebimi mpo na ${paymentModalUser.name}.`, `Payment validated and receipt issued for ${paymentModalUser.name}.`, `Malipo yamethibitishwa kwa ${paymentModalUser.name}.`));
       setPaymentModalUser(null);
       setPayRefInput('');
+      setPayPayerPhoneInput('');
       setPayProofName('');
       setPayProofDataUrl('');
       loadOverview();
@@ -961,12 +981,43 @@ export function useAdminMembers(core: AdminCoreContext) {
         const expiresAtIso = new Date(nowMs + durationDays * 86400 * 1000).toISOString();
 
         const res = await api.adminPaymentDecision(pay.id, decision, reason).catch(() => null);
+        const fallbackTrace =
+          decision === 'VALIDER'
+            ? res?.paiementRecu || {
+                id: `pr-val-${pay.id}`,
+                operator: pay.operateur || pay.operator || 'M-Pesa',
+                operateur: pay.operateur || pay.operator || 'M-Pesa',
+                transactionRef: pay.referenceTransaction || pay.transactionRef || '',
+                referenceTransaction: pay.referenceTransaction || pay.transactionRef || '',
+                reference: pay.referenceTransaction || pay.transactionRef || '',
+                amountCdf: Number(pay.montant ?? pay.amountCdf) || 0,
+                montant: Number(pay.montant ?? pay.amountCdf) || 0,
+                senderPhone: pay.telephonePaiement || pay.payerPhone,
+                numeroPayeur: pay.telephonePaiement || pay.payerPhone,
+                telephonePaiement: pay.telephonePaiement || pay.payerPhone,
+                telephoneInscription: pay.telephoneInscription,
+                senderName: pay.nomExpert || pay.providerName,
+                nomExpert: pay.nomExpert || pay.providerName,
+                expertId: pay.expertId || pay.providerId,
+                abonnementId: pay.id,
+                matchedAbonnementId: pay.id,
+                receivedAtIso: validatedAtIso,
+                dateValidation: validatedAtIso,
+                source: 'validation_manuelle_admin' as const,
+                createdAt: validatedAtIso,
+              }
+            : null;
+        if (fallbackTrace) {
+          await savePaiementRecuOnline(fallbackTrace).catch(() => {});
+        }
         await updateAbonnementDecisionOnline(pay.id, {
           status: decision === 'VALIDER' ? 'Validé' : 'Rejeté',
+          statut: decision === 'VALIDER' ? 'valide' : 'refuse',
           verificationStatus: decision === 'VALIDER' ? 'CORRECT' : 'REJETÉE',
           rejectionReason: reason,
           validatedAt: decision === 'VALIDER' ? validatedAtIso : undefined,
           expiresAt: decision === 'VALIDER' ? expiresAtIso : undefined,
+          matchedPaiementRecuId: fallbackTrace?.id,
         }).catch(() => {});
 
         const targetProvider =
@@ -984,7 +1035,17 @@ export function useAdminMembers(core: AdminCoreContext) {
           await publishProviderAndSubscriberOnline(updatedProvider, { requireGoogleAuth: isFirebaseAdminSignedIn() }).catch(() => {});
         }
         if (res) {
-          setData((prev) => (prev ? { ...prev, payments: res.payments, stats: res.stats, logs: res.logs } : prev));
+          setData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  payments: res.payments,
+                  ...(Array.isArray(res.paiementsRecus) ? { paiementsRecus: res.paiementsRecus } : {}),
+                  stats: res.stats,
+                  logs: res.logs,
+                }
+              : prev
+          );
         }
         setCapturePreviewPayment(null);
         setCaptureZoomed(false);
@@ -1297,6 +1358,8 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
     setPayCurrencyInput,
     payRefInput,
     setPayRefInput,
+    payPayerPhoneInput,
+    setPayPayerPhoneInput,
     payDateInput,
     setPayDateInput,
     payProofName,

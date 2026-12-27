@@ -90,6 +90,8 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
     payAmountInput,
     payRefInput,
     setPayRefInput,
+    payPayerPhoneInput,
+    setPayPayerPhoneInput,
     payDateInput,
     setPayDateInput,
     payProofName,
@@ -1443,6 +1445,19 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
                 className="rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
               />
             </div>
+            <input
+              type="tel"
+              value={payPayerPhoneInput}
+              onChange={(e) => setPayPayerPhoneInput(e.target.value)}
+              placeholder={tx(
+                lang,
+                `Numéro Mobile Money qui a payé (défaut : ${paymentModalUser.phone || 'non renseigné'})`,
+                `Nimero Mobile Money efuti (${paymentModalUser.phone || '-'})`,
+                `Mobile Money number that paid (default: ${paymentModalUser.phone || 'none'})`,
+                `Namba ya Mobile Money iliyolipa (${paymentModalUser.phone || '-'})`
+              )}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono-num"
+            />
             <input
               type="text"
               value={payRefInput}

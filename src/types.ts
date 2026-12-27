@@ -193,6 +193,11 @@ export interface UserAccount {
   diplomaDocUrl?: string;
   diplomaVerified?: boolean;
   companyLogoDataUrl?: string;
+  linkedPersonId?: string;
+  subscriptionStatus?: SubscriptionStatus;
+  subscriptionStartAt?: string | null;
+  subscriptionEndAt?: string | null;
+  subscriptionCategory?: SubscriptionCategoryCode;
 }
 
 export interface IndustrialSubcategory {
@@ -235,6 +240,7 @@ export interface ExpertProfile {
   accountType: 'PRESTATAIRE' | 'ENTREPRISE';
   accountCategory: AccountCategory;
   matricule?: string;
+  linkedPersonId?: string;
   name: string;
   profession: string;
   departmentId: string;
@@ -636,6 +642,18 @@ export interface SubscriptionPayment {
   screenshotWidth?: number;
   screenshotHeight?: number;
   matchedPaiementRecuId?: string;
+  expertId?: string;
+  nomExpert?: string;
+  telephoneInscription?: string;
+  telephonePaiement?: string;
+  referenceTransaction?: string;
+  montant?: number;
+  operateur?: string;
+  captureUrl?: string;
+  statut?: 'en_attente' | 'valide' | 'refuse' | 'expire';
+  dateSoumission?: string;
+  accountUserId?: string;
+  submissionMode?: 'SCREENSHOT' | 'MANUAL_REF';
 }
 
 export type FraudReasonCode =
@@ -1493,7 +1511,7 @@ export interface PaiementRecu {
   recipientPhone?: string;
   receivedAtIso: string;
   rawSmsText?: string;
-  source: 'SMS_WEBHOOK' | 'MANUAL';
+  source: 'SMS_WEBHOOK' | 'MANUAL' | 'ADMIN_MANUAL' | 'validation_manuelle_admin';
   createdAt: string;
   montant?: number;
   operateur?: string;
@@ -1503,6 +1521,13 @@ export interface PaiementRecu {
   heure?: string;
   rawMessage?: string;
   matchedAbonnementId?: string;
+  telephonePaiement?: string;
+  telephoneInscription?: string;
+  referenceTransaction?: string;
+  expertId?: string;
+  nomExpert?: string;
+  abonnementId?: string;
+  dateValidation?: string;
 }
 
 export type ReclamationVerdict = 'VERTE' | 'ROUGE' | 'ORANGE' | 'VRAI' | 'FAUX';

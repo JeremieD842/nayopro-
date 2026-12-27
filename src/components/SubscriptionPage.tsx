@@ -27,6 +27,7 @@ import {
   formatDateTimeExactCongo,
   getCategoryPriceForProfile,
   matchesOfficialRecipient,
+  normalizePhoneDigits,
   normalizeRefKey,
   resolvePaymentNumbers,
   sanitizePaymentNumbers,
@@ -294,7 +295,7 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
     }
   };
 
-  const handleManualSmsSubmit = (e: React.FormEvent) => {
+  const handleManualSmsSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setManualRefNotice(null);
     if (!currentUser) {
@@ -305,11 +306,17 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
       setManualRefNotice({ type: 'err', text: 'Veuillez entrer votre Nom complet.' });
       return;
     }
-    if (payerPhone.replace(/\D/g, '').length < 8) {
-      setManualRefNotice({ type: 'err', text: 'Veuillez entrer votre numéro Mobile Money valide.' });
+    const cleanPayPhone = payerPhone.trim();
+    const normPayPhone = normalizePhoneDigits(cleanPayPhone);
+    if (normPayPhone.length < 8) {
+      setManualRefNotice({
+        type: 'err',
+        text: 'Veuillez entrer le numéro Mobile Money QUI A PAYÉ (obligatoire, au moins 8 chiffres).',
+      });
       return;
     }
-    if (manualSmsRefInput.trim().length < 4) {
+    const cleanRef = normalizeRefKey(manualSmsRefInput.trim()) || manualSmsRefInput.trim().toUpperCase();
+    if (cleanRef.length < 4) {
       setManualRefNotice({
         type: 'err',
         text: 'Collez le Code de référence SMS reçu après votre transfert Mobile Money.',
@@ -317,26 +324,135 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
       return;
     }
 
+    const nowIso = new Date().toISOString();
+    const aboId = `abo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const receiptCode = `NAYO-SUB-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 899)}`;
+    const expertId = currentProvider?.id || currentUser.providerId || currentUser.id;
+    const nomExpert = currentProvider?.name || currentUser.name || payerFullName.trim();
+    const telephoneInscription = currentUser.phone || currentProvider?.phone || '';
+    const telephonePaiement = normPayPhone.length >= 9 ? `+${normPayPhone}` : cleanPayPhone;
+    const durationDays =
+      selectedPlanId === '1J' ? 1 : selectedPlanId === '4J' ? 4 : selectedPlanId === '1S' ? 7 : 30;
+    const mappedCategoryCode: SubscriptionCategoryCode =
+      durationDays <= 7 ? 'A' : durationDays <= 15 ? 'B' : 'C';
+
     setManualRefBusy(true);
-    window.setTimeout(() => {
+    try {
+      let fsOk = false;
+      let fsErrMsg = '';
+      try {
+        await createAbonnementOnline({
+          id: aboId,
+          providerId: expertId,
+          expertId,
+          userId: currentUser.id,
+          accountUserId: currentUser.id,
+          matricule: currentProvider?.matricule || currentUser.matricule,
+          providerName: nomExpert,
+          nomExpert,
+          accountType: currentUser.role === 'ENTREPRISE' ? 'ENTREPRISE' : 'PRESTATAIRE',
+          accountCategory: effAccountCategory,
+          categoryCode: mappedCategoryCode,
+          categoryLabel: selectedPlan.label,
+          durationDays,
+          operator,
+          operateur: operator,
+          amountCdf: selectedPlanPriceCdf,
+          montant: selectedPlanPriceCdf,
+          expectedAmountCdf: selectedPlanPriceCdf,
+          paidAmountCdf: selectedPlanPriceCdf,
+          payerPhone: telephonePaiement,
+          telephonePaiement,
+          telephoneInscription: telephoneInscription || undefined,
+          recipientPhone: recipientPhone.trim() || undefined,
+          recipientName: recipientName.trim() || undefined,
+          currency: 'CDF',
+          transactionRef: cleanRef,
+          referenceTransaction: cleanRef,
+          proofDataUrl: proofDataUrl || undefined,
+          captureUrl: proofDataUrl || undefined,
+          verificationStatus: 'CORRECT',
+          verificationCheckSummary: `Référence SMS soumise (${selectedPlan.shortLabel}) — Tél payeur : ${telephonePaiement}`,
+          status: 'En attente',
+          statut: 'en_attente',
+          receiptCode,
+          createdAt: nowIso,
+          dateSoumission: nowIso,
+          submissionMode: 'MANUAL_REF',
+        });
+        fsOk = true;
+      } catch (fsErr) {
+        fsErrMsg = fsErr instanceof Error ? fsErr.message : String(fsErr);
+      }
+
+      let apiOk = false;
+      let apiErrMsg = '';
+      let apiRes: { payment?: SubscriptionPayment; provider?: ExpertProfile } | null = null;
+      try {
+        apiRes = await api.submitSubscriptionProof({
+          id: aboId,
+          currency: 'CDF',
+          operator,
+          paidAmountCdf: selectedPlanPriceCdf,
+          montant: selectedPlanPriceCdf,
+          payerPhone: telephonePaiement,
+          telephonePaiement,
+          telephoneInscription: telephoneInscription || undefined,
+          recipientPhone: recipientPhone.trim() || undefined,
+          recipientName: recipientName.trim() || undefined,
+          transactionRef: cleanRef,
+          referenceTransaction: cleanRef,
+          captureUrl: proofDataUrl || undefined,
+          proofDataUrl: proofDataUrl || undefined,
+          proofImageName: proofImageName || undefined,
+          categoryCode: mappedCategoryCode,
+          categoryLabel: selectedPlan.label,
+          durationDays,
+          submissionMode: 'MANUAL_REF',
+        });
+        apiOk = true;
+      } catch (apiErr) {
+        apiErrMsg = apiErr instanceof Error ? apiErr.message : String(apiErr);
+      }
+
+      if (!fsOk) {
+        setManualRefNotice({
+          type: 'err',
+          text: apiOk
+            ? `Référence enregistrée sur le serveur mais ÉCHEC Firestore : ${fsErrMsg}. Transmettez ce message à l'Administrateur.`
+            : `Échec de l'envoi de votre référence — Firestore : ${fsErrMsg}${apiErrMsg ? ` | Serveur : ${apiErrMsg}` : ''}`,
+        });
+        return;
+      }
+
       submitManualSubscriptionRequest({
         userId: currentUser.id,
-        userName: payerFullName.trim(),
-        userPhone: payerPhone.trim(),
+        userName: nomExpert,
+        userPhone: telephonePaiement,
         accountCategory: effAccountCategory,
         planId: selectedPlanId,
         operator,
-        smsReference: manualSmsRefInput.trim(),
+        smsReference: cleanRef,
         screenshotUrl: proofDataUrl,
         amountCdf: selectedPlanPriceCdf,
       });
-      setManualRefBusy(false);
       setManualSmsRefInput('');
       setManualRefNotice({
         type: 'ok',
-        text: `Statut : EN ATTENTE DE VÉRIFICATION — Votre référence SMS a bien été envoyée à l'Administrateur. Dès qu'il clique sur ACTIVER, votre ${selectedPlan.label} démarre et votre Facture officielle est générée.`,
+        text: apiOk
+          ? `Preuve enregistrée (${aboId}) — Réf : ${cleanRef} | Payé depuis : ${telephonePaiement}. Statut : EN ATTENTE DE VÉRIFICATION Admin.`
+          : `Enregistré dans Firestore (${aboId}) — Réf : ${cleanRef} | Payé depuis : ${telephonePaiement}. (Synchro serveur en attente : ${apiErrMsg})`,
       });
-    }, 350);
+      if (apiRes?.payment) {
+        const submittedPayment = apiRes.payment;
+        setExistingPayments((prev) => [submittedPayment, ...prev]);
+      }
+      if (apiRes?.provider) {
+        onProofSubmitted(apiRes.provider);
+      }
+    } finally {
+      setManualRefBusy(false);
+    }
   };
 
   // Update expected amount when category changes
@@ -813,29 +929,46 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
         const aboId = `abo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         const receiptCode = `NAYO-SUB-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 899)}`;
 
-        // Point 15 : Écriture Firestore OBLIGATOIRE EN PREMIER
+        const expertId = currentProvider?.id || currentUser?.providerId || currentUser?.id || '';
+        const nomExpert = currentProvider?.name || currentUser?.name || 'Membre NAYOPRO';
+        const telephoneInscription = currentUser?.phone || currentProvider?.phone || '';
+        const normPayDigits = normalizePhoneDigits(payerPhone.trim());
+        const telephonePaiement = normPayDigits.length >= 9 ? `+${normPayDigits}` : payerPhone.trim();
+        const cleanTxRef = normalizeRefKey(transactionRef.trim()) || transactionRef.trim().toUpperCase();
+
+        // Point 15 : Écriture Firestore OBLIGATOIRE EN PREMIER (erreur réelle affichée si échec)
         try {
           await createAbonnementOnline({
             id: aboId,
             userId: currentUser?.id || '',
-            providerId: currentProvider?.id || currentUser?.id || '',
-            providerName: currentProvider?.name || currentUser?.name || 'Membre NAYOPRO',
+            accountUserId: currentUser?.id || '',
+            providerId: expertId,
+            expertId,
+            matricule: currentProvider?.matricule || currentUser?.matricule,
+            providerName: nomExpert,
+            nomExpert,
             accountType: currentUser?.role === 'ENTREPRISE' ? 'ENTREPRISE' : 'PRESTATAIRE',
             accountCategory: effAccountCategory,
             categoryCode: selectedCategoryCode,
             categoryLabel: catMeta.shortLabel,
             durationDays: catMeta.durationDays,
             operator,
+            operateur: operator,
             amountCdf: paidAmountCdf,
+            montant: paidAmountCdf,
             expectedAmountCdf,
             paidAmountCdf,
-            payerPhone: payerPhone.trim(),
+            payerPhone: telephonePaiement,
+            telephonePaiement,
+            telephoneInscription: telephoneInscription || undefined,
             recipientPhone: recipientPhone.trim(),
             recipientName: recipientName.trim(),
             currency: 'CDF',
-            transactionRef: transactionRef.trim(),
+            transactionRef: cleanTxRef,
+            referenceTransaction: cleanTxRef,
             proofImageName,
             proofDataUrl,
+            captureUrl: proofDataUrl,
             proofHash,
             proofFileModifiedAt,
             screenshotWidth: screenshotDims?.width,
@@ -850,30 +983,44 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
             verificationStatus: 'CORRECT',
             verificationCheckSummary: `MONTANT CORRECT (${formatSpaced(paidAmountCdf)} CDF) · Catégorie ${selectedCategoryCode}`,
             status: 'En attente',
+            statut: 'en_attente',
             receiptCode,
             createdAt: nowIso,
+            dateSoumission: nowIso,
+            submissionMode: 'SCREENSHOT',
           });
-        } catch {
-          // Point 15 : Ne jamais afficher "Envoyé" si l'écriture Firestore échoue
-          setErrorMsg('Erreur de connexion - Réessaie');
+        } catch (fsErr) {
+          // Ne jamais afficher "Envoyé" si l'écriture Firestore échoue — afficher l'erreur réelle
+          setErrorMsg(
+            fsErr instanceof Error
+              ? fsErr.message
+              : `Échec écriture Firestore : ${String(fsErr)}`
+          );
           return;
         }
 
         // Send to Express Backend to update local server state & admin dashboard
         const res = await api.submitSubscriptionProof({
+          id: aboId,
           currency: 'CDF',
           operator,
           paidAmountCdf,
-          payerPhone: payerPhone.trim(),
+          montant: paidAmountCdf,
+          payerPhone: telephonePaiement,
+          telephonePaiement,
+          telephoneInscription: telephoneInscription || undefined,
           recipientPhone: recipientPhone.trim(),
           recipientName: recipientName.trim(),
-          transactionRef: transactionRef.trim(),
+          transactionRef: cleanTxRef,
+          referenceTransaction: cleanTxRef,
           proofImageName,
           proofDataUrl,
+          captureUrl: proofDataUrl,
           proofHash,
           proofFileModifiedAt,
           screenshotWidth: screenshotDims?.width,
           screenshotHeight: screenshotDims?.height,
+          submissionMode: 'SCREENSHOT',
           conditionsAccepted: true,
           conditionsAcceptedAt: nowIso,
           categoryCode: selectedCategoryCode,
@@ -1283,6 +1430,25 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
 
               {/* Formulaire Référence SMS Manuel */}
               <form onSubmit={handleManualSmsSubmit} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-black text-[#071A3E] dark:text-white mb-1.5">
+                    Numéro Mobile Money qui a payé ({operator}) *
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    value={payerPhone}
+                    onChange={(e) => setPayerPhone(e.target.value)}
+                    placeholder="Ex. +243 81 000 0000 (même si différent du numéro du compte)"
+                    className="w-full rounded-xl border-2 border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 dark:text-white px-4 py-2.5 text-sm font-mono-num font-bold"
+                  />
+                  {(currentUser?.phone || currentProvider?.phone) && (
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Téléphone d&apos;inscription : <strong className="font-mono-num">{currentUser?.phone || currentProvider?.phone}</strong>
+                    </p>
+                  )}
+                </div>
+
                 <div>
                   <label className="block text-xs font-black text-[#071A3E] dark:text-white mb-1.5">
                     Collez votre Code de référence SMS ({operator}) *

@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../lib/api.ts';
 import { formatSpaced } from '../../lib/currency.tsx';
-import { formatDateTimeExactCongo, normalizeRefKey } from '../../lib/currencyMath.ts';
+import {
+  formatDateTimeExactCongo,
+  isSameNormalizedPhone,
+  normalizePhoneDigits,
+  normalizeRefKey,
+} from '../../lib/currencyMath.ts';
 import { isFirebaseAdminSignedIn } from '../../lib/firebase.ts';
 import {
   lookupReferenceOnline,
@@ -426,32 +431,145 @@ export function useAdminSecurityBoss(core: AdminCoreContext) {
     setReclamationProofPreview(null);
     try {
       const srv = await api.adminSearchReclamation(q).catch(() => null);
+      const qLower = q.toLowerCase();
       const normRef = normalizeRefKey(q);
-      const digits = q.replace(/\D/g, '');
-      const shortDigits = digits.slice(-8);
-      const matchPhone = (p?: string) => {
-        if (!p || shortDigits.length < 6) return false;
-        const d = p.replace(/\D/g, '');
-        return d.includes(shortDigits) || shortDigits.includes(d.slice(-8));
+      const normPhoneQ = normalizePhoneDigits(q);
+      const hasPhoneQuery = normPhoneQ.length >= 8;
+
+      const matchReasonsById: Record<string, string[]> = { ...(srv?.matchReasonsById || {}) };
+      const addReason = (id: string, reason: string) => {
+        if (!id) return;
+        if (!matchReasonsById[id]) matchReasonsById[id] = [];
+        if (!matchReasonsById[id].includes(reason)) matchReasonsById[id].push(reason);
       };
+
+      const matchedUser =
+        srv?.matchedUser ||
+        data?.users?.find(
+          (u) =>
+            (hasPhoneQuery && isSameNormalizedPhone(u.phone, q)) ||
+            (u.matricule && normalizeRefKey(u.matricule) === normRef) ||
+            u.id === q ||
+            (qLower.length >= 3 && u.name.toLowerCase().includes(qLower))
+        ) ||
+        null;
+
+      const matchedProvider =
+        srv?.matchedProvider ||
+        data?.providers?.find(
+          (p) =>
+            (matchedUser?.providerId && p.id === matchedUser.providerId) ||
+            (matchedUser && p.userId === matchedUser.id) ||
+            (matchedUser?.linkedPersonId && p.linkedPersonId === matchedUser.linkedPersonId) ||
+            (hasPhoneQuery && isSameNormalizedPhone(p.phone, q)) ||
+            (p.matricule && normalizeRefKey(p.matricule) === normRef) ||
+            p.id === q ||
+            (qLower.length >= 3 && p.name.toLowerCase().includes(qLower))
+        ) ||
+        null;
+
+      const knownPhones = [matchedUser?.phone, matchedProvider?.phone, hasPhoneQuery ? q : ''].filter(
+        (ph): ph is string => Boolean(ph && normalizePhoneDigits(ph).length >= 8)
+      );
 
       const abosMap = new Map<string, SubscriptionPayment>();
       for (const a of [...(srv?.leftAbonnements || []), ...firestoreAbonnements, ...(data?.payments || [])]) {
-        const isHit =
-          (normRef.length >= 4 && normalizeRefKey(a.transactionRef).includes(normRef)) ||
-          matchPhone(a.payerPhone) ||
-          (a.providerName || '').toLowerCase().includes(q.toLowerCase());
-        if (isHit || (srv?.leftAbonnements || []).some((x: any) => x.id === a.id)) {
+        const aRef = normalizeRefKey(a.referenceTransaction || a.transactionRef || '');
+        const fromSrv = (srv?.leftAbonnements || []).some((x: SubscriptionPayment) => x.id === a.id);
+        let isHit = fromSrv;
+        if (normRef.length >= 4 && aRef && (aRef === normRef || aRef.includes(normRef))) {
+          addReason(a.id, `Référence : ${a.referenceTransaction || a.transactionRef}`);
+          isHit = true;
+        }
+        if (hasPhoneQuery && (isSameNormalizedPhone(a.telephonePaiement, q) || isSameNormalizedPhone(a.payerPhone, q))) {
+          addReason(a.id, `Tél. paiement : ${a.telephonePaiement || a.payerPhone}`);
+          isHit = true;
+        }
+        if (hasPhoneQuery && isSameNormalizedPhone(a.telephoneInscription, q)) {
+          addReason(a.id, `Tél. inscription : ${a.telephoneInscription}`);
+          isHit = true;
+        }
+        if (matchedProvider && (a.providerId === matchedProvider.id || a.expertId === matchedProvider.id)) {
+          addReason(a.id, `Expert : ${matchedProvider.matricule || matchedProvider.name}`);
+          isHit = true;
+        }
+        if (matchedUser && (a.userId === matchedUser.id || a.accountUserId === matchedUser.id)) {
+          addReason(a.id, `Compte : ${matchedUser.matricule || matchedUser.name}`);
+          isHit = true;
+        }
+        if (
+          knownPhones.some(
+            (kp) =>
+              isSameNormalizedPhone(a.telephoneInscription, kp) ||
+              isSameNormalizedPhone(a.telephonePaiement, kp) ||
+              isSameNormalizedPhone(a.payerPhone, kp)
+          )
+        ) {
+          if (!isHit) addReason(a.id, 'Téléphone associé au profil');
+          isHit = true;
+        }
+        if (qLower.length >= 3 && (a.nomExpert || a.providerName || '').toLowerCase().includes(qLower)) {
+          if (!isHit) addReason(a.id, `Nom : ${a.nomExpert || a.providerName}`);
+          isHit = true;
+        }
+        if (isHit) {
           abosMap.set(a.id, a);
         }
       }
 
+      const leftAbonnements = Array.from(abosMap.values());
+      const aboRefs = leftAbonnements
+        .map((a) => normalizeRefKey(a.referenceTransaction || a.transactionRef || ''))
+        .filter((r) => r.length >= 4);
+      const aboIds = new Set(leftAbonnements.map((a) => a.id));
+
       const smsMap = new Map<string, PaiementRecu>();
       for (const s of [...(srv?.rightPaiementsRecus || []), ...firestorePaiementsRecus, ...(data?.paiementsRecus || [])]) {
-        const isHit =
-          (normRef.length >= 4 && normalizeRefKey(s.reference || s.transactionRef || '').includes(normRef)) ||
-          matchPhone(s.numeroPayeur || s.senderPhone);
-        if (isHit || (srv?.rightPaiementsRecus || []).some((x: any) => x.id === s.id)) {
+        const sRef = normalizeRefKey(s.referenceTransaction || s.reference || s.transactionRef || '');
+        const fromSrv = (srv?.rightPaiementsRecus || []).some((x: PaiementRecu) => x.id === s.id);
+        let isHit = fromSrv;
+        if (normRef.length >= 4 && sRef && (sRef === normRef || sRef.includes(normRef))) {
+          addReason(s.id, `Référence : ${s.referenceTransaction || s.reference || s.transactionRef}`);
+          isHit = true;
+        }
+        if (
+          hasPhoneQuery &&
+          (isSameNormalizedPhone(s.telephonePaiement, q) ||
+            isSameNormalizedPhone(s.numeroPayeur, q) ||
+            isSameNormalizedPhone(s.senderPhone, q))
+        ) {
+          addReason(s.id, `Tél. paiement : ${s.telephonePaiement || s.numeroPayeur || s.senderPhone}`);
+          isHit = true;
+        }
+        if (hasPhoneQuery && isSameNormalizedPhone(s.telephoneInscription, q)) {
+          addReason(s.id, `Tél. inscription : ${s.telephoneInscription}`);
+          isHit = true;
+        }
+        if (sRef && aboRefs.includes(sRef)) {
+          addReason(s.id, `Correspond à la référence soumise (${sRef})`);
+          isHit = true;
+        }
+        if ((s.abonnementId && aboIds.has(s.abonnementId)) || (s.matchedAbonnementId && aboIds.has(s.matchedAbonnementId))) {
+          addReason(s.id, "Lié à l'abonnement soumis");
+          isHit = true;
+        }
+        if (matchedProvider && s.expertId === matchedProvider.id) {
+          addReason(s.id, `Expert : ${matchedProvider.matricule || matchedProvider.name}`);
+          isHit = true;
+        }
+        if (
+          knownPhones.some(
+            (kp) =>
+              isSameNormalizedPhone(s.telephonePaiement, kp) ||
+              isSameNormalizedPhone(s.numeroPayeur, kp) ||
+              isSameNormalizedPhone(s.senderPhone, kp) ||
+              isSameNormalizedPhone(s.telephoneInscription, kp)
+          )
+        ) {
+          if (!isHit) addReason(s.id, 'Téléphone associé au profil');
+          isHit = true;
+        }
+        if (isHit) {
           smsMap.set(s.id, s);
         }
       }
@@ -460,42 +578,58 @@ export function useAdminSecurityBoss(core: AdminCoreContext) {
       for (const b of [...(srv?.blockedAttempts || []), ...firestoreBlockedAttempts, ...(data?.blockedAttempts || [])]) {
         const isHit =
           (normRef.length >= 4 && normalizeRefKey(b.transactionRef).includes(normRef)) ||
-          matchPhone(b.userPhone);
-        if (isHit || (srv?.blockedAttempts || []).some((x: any) => x.id === b.id)) {
+          (hasPhoneQuery && isSameNormalizedPhone(b.userPhone, q)) ||
+          (matchedUser && b.userId === matchedUser.id);
+        if (isHit || (srv?.blockedAttempts || []).some((x: BlockedAttemptRecord) => x.id === b.id)) {
           blkMap.set(b.id, b);
         }
       }
 
-      const leftAbonnements = Array.from(abosMap.values());
       const rightPaiementsRecus = Array.from(smsMap.values());
       const blockedAttempts = Array.from(blkMap.values());
 
       const exactSmsMatch =
         srv?.exactSmsMatch ||
-        rightPaiementsRecus.find((sms) =>
-          leftAbonnements.some(
-            (abo) =>
-              normalizeRefKey(abo.transactionRef) === normalizeRefKey(sms.reference || sms.transactionRef || '') &&
-              Math.abs((abo.paidAmountCdf ?? abo.amountCdf) - (sms.montant ?? sms.amountCdf ?? 0)) <= 5
-          )
-        ) ||
-        (rightPaiementsRecus.length > 0 && blockedAttempts.length === 0 ? rightPaiementsRecus[0] : null);
+        rightPaiementsRecus.find((sms) => {
+          const sRef = normalizeRefKey(sms.referenceTransaction || sms.reference || sms.transactionRef || '');
+          return (normRef.length >= 4 && sRef === normRef) || (sRef && aboRefs.includes(sRef));
+        }) ||
+        rightPaiementsRecus[0] ||
+        null;
 
-      const suggestedVerdict: ReclamationVerdict = exactSmsMatch ? 'VRAI' : 'FAUX';
+      const hasValidatedAbo = leftAbonnements.some((a) => a.status === 'Validé' || a.statut === 'valide');
+      const suggestedVerdict: ReclamationVerdict =
+        rightPaiementsRecus.length > 0 || hasValidatedAbo
+          ? 'VRAI'
+          : leftAbonnements.length > 0
+            ? 'ORANGE'
+            : 'FAUX';
+
+      const verdictLabel =
+        suggestedVerdict === 'VRAI'
+          ? "🟢 C'EST VRAI - PAIEMENT CONFIRMÉ"
+          : suggestedVerdict === 'ORANGE'
+            ? '🟠 PREUVE SOUMISE - EN ATTENTE DE VALIDATION'
+            : "🔴 C'EST FAUX - AUCUNE PREUVE";
+
       setReclamationResult({
         query: q,
         leftAbonnements,
         rightPaiementsRecus,
         blockedAttempts,
-        matchedUser: srv?.matchedUser || null,
-        matchedProvider: srv?.matchedProvider || null,
+        matchedUser,
+        matchedProvider,
         suggestedVerdict,
         exactSmsMatch,
+        matchReasonsById,
+        verdictLabel,
       });
       setReclamationNotes(
         suggestedVerdict === 'VRAI'
-          ? `Paiement confirmé dans paiements_recus (Réf ${exactSmsMatch?.reference}, ${formatSpaced(exactSmsMatch?.montant || 0)} CDF).`
-          : `Aucune preuve de paiement reçue dans paiements_recus pour « ${q} ».`
+          ? `Paiement confirmé (${exactSmsMatch?.referenceTransaction || exactSmsMatch?.reference || exactSmsMatch?.transactionRef || 'validation_manuelle_admin'}, ${formatSpaced(exactSmsMatch?.montant || exactSmsMatch?.amountCdf || 0)} CDF).`
+          : suggestedVerdict === 'ORANGE'
+            ? `${leftAbonnements.length} soumission(s) trouvée(s) dans abonnements — en attente de confirmation dans paiements_recus.`
+            : `Aucune preuve de paiement trouvée pour « ${q} » ni dans abonnements ni dans paiements_recus.`
       );
     } finally {
       setReclamationBusy(false);

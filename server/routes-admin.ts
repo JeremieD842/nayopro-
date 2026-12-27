@@ -115,6 +115,7 @@ import {
   sanitizeUser,
   sanitizeUserForAdmin,
   saveDatabase,
+  syncLinkedClientExpertRecords,
   type DatabaseState,
 } from './store.ts';
 import {
@@ -1252,6 +1253,8 @@ export function registerAdminRoutes(app: Express): void {
         partnerExpiryAlerts: getPartnerExpiryAlerts(db),
         machineryExpiryAlerts: getMachineryExpiryAlerts(db),
         payments: Array.isArray(db.payments) ? db.payments : [],
+        paiementsRecus: Array.isArray(db.paiementsRecus) ? db.paiementsRecus : [],
+        reclamations: Array.isArray(db.reclamations) ? db.reclamations : [],
         quotes: Array.isArray(db.quotes) ? db.quotes : [],
         jobs: Array.isArray(db.jobs) ? db.jobs : [],
         applications: Array.isArray(db.applications) ? db.applications : [],
@@ -2083,7 +2086,8 @@ export function registerAdminRoutes(app: Express): void {
     }
 
     const repairedSyncedPhotos = repairMemberPhotos(db);
-    if (addedUsers > 0 || addedProviders > 0 || repairedSyncedPhotos.repairedCount > 0) {
+    const linkedSync = syncLinkedClientExpertRecords(db);
+    if (addedUsers > 0 || addedProviders > 0 || repairedSyncedPhotos.repairedCount > 0 || linkedSync.changed) {
       saveDatabase();
     }
     res.json({

@@ -34,7 +34,7 @@ import {
   SUSPECT_KEYWORDS,
   isExpertVerifiedStrict,
 } from '../src/data/kinshasaData.ts';
-import { DEFAULT_EXCHANGE_RATES, WORLD_CURRENCIES, convertFromCdf } from '../src/lib/currencyMath.ts';
+import { DEFAULT_EXCHANGE_RATES, WORLD_CURRENCIES, convertFromCdf, normalizePhoneDigits } from '../src/lib/currencyMath.ts';
 import { resolveAdVisualImage } from '../src/lib/mediaUpload.ts';
 import {
   computeSafeBackupSummary,
@@ -66,6 +66,7 @@ import type {
   MarketingPoster,
   MaterialItem,
   MaterialOrder,
+  PaiementRecu,
   PartnerItem,
   PartnerStatus,
   PaymentNumberEntry,
@@ -73,6 +74,7 @@ import type {
   PortfolioEntry,
   ProblemRequest,
   QuoteRequest,
+  ReclamationRecord,
   RegistrationDraft,
   ReportItem,
   Review,
@@ -179,6 +181,8 @@ export interface DatabaseState {
   reviews: Review[];
   reports: ReportItem[];
   payments: SubscriptionPayment[];
+  paiementsRecus: PaiementRecu[];
+  reclamations: ReclamationRecord[];
   jobs: JobOffer[];
   applications: JobApplication[];
   portfolio: PortfolioEntry[];
@@ -2364,6 +2368,8 @@ function createInitialState(): DatabaseState {
     reviews: structuredClone(INITIAL_REVIEWS),
     reports: structuredClone(INITIAL_REPORTS),
     payments: structuredClone(INITIAL_PAYMENTS),
+    paiementsRecus: [],
+    reclamations: [],
     jobs: structuredClone(INITIAL_JOBS),
     applications: structuredClone(INITIAL_APPLICATIONS),
     portfolio: structuredClone(INITIAL_PORTFOLIO),
@@ -2620,6 +2626,8 @@ export function hydrateStateFromParsed(
     reviews: Array.isArray(parsed.reviews) ? parsed.reviews : hasRealExistingData ? [] : initial.reviews,
     reports: Array.isArray(parsed.reports) ? parsed.reports : hasRealExistingData ? [] : initial.reports,
     payments: Array.isArray(parsed.payments) ? parsed.payments : hasRealExistingData ? [] : initial.payments,
+    paiementsRecus: Array.isArray(parsed.paiementsRecus) ? parsed.paiementsRecus : [],
+    reclamations: Array.isArray(parsed.reclamations) ? parsed.reclamations : [],
     jobs: Array.isArray(parsed.jobs) ? parsed.jobs : hasRealExistingData ? [] : initial.jobs,
     applications: Array.isArray(parsed.applications) ? parsed.applications : hasRealExistingData ? [] : initial.applications,
     portfolio: Array.isArray(parsed.portfolio) ? parsed.portfolio : hasRealExistingData ? [] : initial.portfolio,
@@ -2829,6 +2837,7 @@ export function hydrateStateFromParsed(
   }
 
   const syncedMatricules = syncMatriculesAndProvinces(nextState, false);
+  const syncedLinkedClEx = syncLinkedClientExpertRecords(nextState).changed;
   if (
     !options?.dryRun &&
     (cleanedFakeAssistantSeed ||
@@ -2838,6 +2847,7 @@ export function hydrateStateFromParsed(
       missingAdmin ||
       syncedProvidersGeo ||
       syncedMatricules ||
+      syncedLinkedClEx ||
       needsToutEn1Collections ||
       !parsed.siteSettings ||
       !parsed.visitorStats ||
@@ -2847,6 +2857,238 @@ export function hydrateStateFromParsed(
     saveDatabase(nextState);
   }
   return nextState;
+}
+
+/**
+ * DÉFAUT 5 — Unifie et synchronise de façon bidirectionnelle les doublons CL / EX
+ * appartenant à la même personne (sans jamais supprimer un enregistrement réel).
+ */
+export function syncLinkedClientExpertRecords(
+  db: DatabaseState,
+  seed?: { userId?: string; providerId?: string; forcePhone?: string; clearPhone?: boolean; forceSubscriptionFromProvider?: boolean }
+): { changed: boolean; linkedPairs: number } {
+  const users = Array.isArray(db.users) ? db.users : [];
+  const providers = Array.isArray(db.providers) ? db.providers : [];
+  const normEmail = (e?: string | null) => String(e || '').trim().toLowerCase();
+  const normPhone = (p?: string | null) => {
+    const n = normalizePhoneDigits(p);
+    return n.length >= 9 ? n.slice(-9) : '';
+  };
+
+  let changed = false;
+  let linkedPairs = 0;
+
+  // Regrouper par personne logique (union-find léger sur users + providers)
+  const nodes: Array<{ kind: 'U' | 'P'; idx: number }> = [];
+  const parent: number[] = [];
+  const find = (i: number): number => {
+    while (parent[i] !== i) {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
+    }
+    return i;
+  };
+  const union = (a: number, b: number) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[rb] = ra;
+  };
+
+  const userNodeById = new Map<string, number>();
+  const provNodeById = new Map<string, number>();
+  const byEmail = new Map<string, number>();
+  const byPhone = new Map<string, number>();
+  const byLinkedPerson = new Map<string, number>();
+
+  for (let i = 0; i < users.length; i += 1) {
+    const u = users[i];
+    if (!u || u.role === 'ADMIN' || u.inactiveCleanedAt) continue;
+    const nodeIdx = nodes.length;
+    nodes.push({ kind: 'U', idx: i });
+    parent.push(nodeIdx);
+    userNodeById.set(u.id, nodeIdx);
+    if (u.linkedPersonId) {
+      const prev = byLinkedPerson.get(u.linkedPersonId);
+      if (prev !== undefined) union(prev, nodeIdx);
+      else byLinkedPerson.set(u.linkedPersonId, nodeIdx);
+    }
+    const em = normEmail(u.email);
+    if (em && em.length >= 5) {
+      const prev = byEmail.get(em);
+      if (prev !== undefined) union(prev, nodeIdx);
+      else byEmail.set(em, nodeIdx);
+    }
+    const ph = normPhone(u.phone);
+    if (ph) {
+      const prev = byPhone.get(ph);
+      if (prev !== undefined) union(prev, nodeIdx);
+      else byPhone.set(ph, nodeIdx);
+    }
+  }
+
+  for (let i = 0; i < providers.length; i += 1) {
+    const p = providers[i];
+    if (!p) continue;
+    const nodeIdx = nodes.length;
+    nodes.push({ kind: 'P', idx: i });
+    parent.push(nodeIdx);
+    provNodeById.set(p.id, nodeIdx);
+    if (p.linkedPersonId) {
+      const prev = byLinkedPerson.get(p.linkedPersonId);
+      if (prev !== undefined) union(prev, nodeIdx);
+      else byLinkedPerson.set(p.linkedPersonId, nodeIdx);
+    }
+    if (p.userId) {
+      const un = userNodeById.get(p.userId);
+      if (un !== undefined) union(un, nodeIdx);
+    }
+    const em = normEmail(p.email);
+    if (em && em.length >= 5) {
+      const prev = byEmail.get(em);
+      if (prev !== undefined) union(prev, nodeIdx);
+      else byEmail.set(em, nodeIdx);
+    }
+    const ph = normPhone(p.phone);
+    if (ph) {
+      const prev = byPhone.get(ph);
+      if (prev !== undefined) union(prev, nodeIdx);
+      else byPhone.set(ph, nodeIdx);
+    }
+  }
+
+  for (const u of users) {
+    if (!u || u.role === 'ADMIN' || !u.providerId) continue;
+    const un = userNodeById.get(u.id);
+    const pn = provNodeById.get(u.providerId);
+    if (un !== undefined && pn !== undefined) union(un, pn);
+  }
+
+  const groups = new Map<number, Array<{ kind: 'U' | 'P'; idx: number }>>();
+  for (let i = 0; i < nodes.length; i += 1) {
+    const r = find(i);
+    const list = groups.get(r) || [];
+    list.push(nodes[i]);
+    groups.set(r, list);
+  }
+
+  const subRank = (s?: string | null) =>
+    s === 'ACTIF' ? 4 : s === 'EN ATTENTE' ? 3 : s === 'EXPIRÉ' ? 2 : s === 'INACTIF' ? 1 : 0;
+
+  for (const members of groups.values()) {
+    const gUsers = members.filter((m) => m.kind === 'U').map((m) => users[m.idx]);
+    const gProvs = members.filter((m) => m.kind === 'P').map((m) => providers[m.idx]);
+    if (gUsers.length === 0 || gProvs.length === 0) continue;
+    if (gUsers.length + gProvs.length < 2) continue;
+    linkedPairs += 1;
+
+    const isSeedGroup = Boolean(
+      (seed?.userId && gUsers.some((u) => u.id === seed.userId)) ||
+      (seed?.providerId && gProvs.some((p) => p.id === seed.providerId))
+    );
+
+    const existingPersonId =
+      gUsers.find((u) => u.linkedPersonId)?.linkedPersonId ||
+      gProvs.find((p) => p.linkedPersonId)?.linkedPersonId ||
+      `person-${gUsers[0].id}`;
+
+    // Téléphone canonique partagé
+    let sharedPhone = '';
+    if (isSeedGroup && seed?.clearPhone) {
+      sharedPhone = '';
+    } else if (isSeedGroup && typeof seed?.forcePhone === 'string' && seed.forcePhone.trim()) {
+      sharedPhone = seed.forcePhone.trim();
+    } else {
+      sharedPhone =
+        gUsers.find((u) => u.phone && normPhone(u.phone))?.phone ||
+        gProvs.find((p) => p.phone && normPhone(p.phone))?.phone ||
+        gUsers.find((u) => u.phone)?.phone ||
+        gProvs.find((p) => p.phone)?.phone ||
+        '';
+    }
+
+    // Statut et dates d'abonnement partagés (priorité à l'état ACTIF le plus récent, ou au provider seed)
+    let bestProv = gProvs[0];
+    if (isSeedGroup && seed?.forceSubscriptionFromProvider && seed?.providerId) {
+      bestProv = gProvs.find((p) => p.id === seed.providerId) || bestProv;
+    } else {
+      for (const p of gProvs) {
+        const rP = subRank(p.subscriptionStatus);
+        const rB = subRank(bestProv.subscriptionStatus);
+        if (rP > rB) {
+          bestProv = p;
+        } else if (rP === rB) {
+          const endP = p.subscriptionEndAt ? Date.parse(p.subscriptionEndAt) || 0 : 0;
+          const endB = bestProv.subscriptionEndAt ? Date.parse(bestProv.subscriptionEndAt) || 0 : 0;
+          if (endP > endB) bestProv = p;
+        }
+      }
+    }
+
+    for (const u of gUsers) {
+      if (u.linkedPersonId !== existingPersonId) {
+        u.linkedPersonId = existingPersonId;
+        changed = true;
+      }
+      if (!u.providerId && bestProv?.id) {
+        u.providerId = bestProv.id;
+        changed = true;
+      }
+      if (isSeedGroup && (seed?.clearPhone || (typeof seed?.forcePhone === 'string' && seed.forcePhone.trim()))) {
+        if (u.phone !== sharedPhone) {
+          u.phone = sharedPhone;
+          changed = true;
+        }
+      } else if (!u.phone && sharedPhone) {
+        u.phone = sharedPhone;
+        changed = true;
+      }
+      if (bestProv) {
+        if (u.subscriptionStatus !== bestProv.subscriptionStatus) {
+          u.subscriptionStatus = bestProv.subscriptionStatus;
+          changed = true;
+        }
+        if ((u.subscriptionStartAt || null) !== (bestProv.subscriptionStartAt || null)) {
+          u.subscriptionStartAt = bestProv.subscriptionStartAt || null;
+          changed = true;
+        }
+        if ((u.subscriptionEndAt || null) !== (bestProv.subscriptionEndAt || null)) {
+          u.subscriptionEndAt = bestProv.subscriptionEndAt || null;
+          changed = true;
+        }
+        if (bestProv.subscriptionCategory && u.subscriptionCategory !== bestProv.subscriptionCategory) {
+          u.subscriptionCategory = bestProv.subscriptionCategory;
+          changed = true;
+        }
+      }
+    }
+
+    for (const p of gProvs) {
+      if (p.linkedPersonId !== existingPersonId) {
+        p.linkedPersonId = existingPersonId;
+        changed = true;
+      }
+      if (isSeedGroup && (seed?.clearPhone || (typeof seed?.forcePhone === 'string' && seed.forcePhone.trim()))) {
+        if (p.phone !== sharedPhone) {
+          p.phone = sharedPhone;
+          p.whatsapp = sharedPhone;
+          changed = true;
+        }
+      } else if (!p.phone && sharedPhone) {
+        p.phone = sharedPhone;
+        p.whatsapp = sharedPhone;
+        changed = true;
+      }
+      if (bestProv && p.id !== bestProv.id && (isSeedGroup || p.subscriptionStatus !== bestProv.subscriptionStatus)) {
+        p.subscriptionStatus = bestProv.subscriptionStatus;
+        p.subscriptionStartAt = bestProv.subscriptionStartAt || null;
+        p.subscriptionEndAt = bestProv.subscriptionEndAt || null;
+        if (bestProv.subscriptionCategory) p.subscriptionCategory = bestProv.subscriptionCategory;
+        changed = true;
+      }
+    }
+  }
+
+  return { changed, linkedPairs };
 }
 
 function tryRecoverFromVaultBackups(): DatabaseState | null {

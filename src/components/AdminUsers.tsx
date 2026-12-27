@@ -2035,9 +2035,19 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
                               {tx(lang, 'Sur capture :', 'Na fɔtɔ :', 'On screenshot:')} <strong>{formatSpaced(paidAmt)} CDF</strong>
                             </p>
                             <p className="text-slate-700 font-mono-num">
-                              {tx(lang, 'Référence :', 'Referansi :', 'Ref:')} <strong>{pay.transactionRef}</strong> ·{' '}
-                              {tx(lang, 'Tél Mobile Money :', 'Tél Mobile Money :', 'Mobile Money:')} <strong>{pay.payerPhone || '-'}</strong>
+                              {tx(lang, 'Référence :', 'Referansi :', 'Ref:')} <strong>{pay.referenceTransaction || pay.transactionRef}</strong> ·{' '}
+                              {tx(lang, 'Tél. paiement :', 'Tél. paiement :', 'Payment phone:')} <strong>{pay.telephonePaiement || pay.payerPhone || '-'}</strong>
                             </p>
+                            {pay.telephoneInscription && (
+                              <p className="text-[11px] text-slate-600 font-mono-num">
+                                Tél. inscription : <strong>{pay.telephoneInscription}</strong>
+                                {pay.telephonePaiement && pay.telephoneInscription !== pay.telephonePaiement && (
+                                  <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-bold text-[10px]">
+                                    Autre numéro
+                                  </span>
+                                )}
+                              </p>
+                            )}
                             {/* Badge Tri automatique Section 19 + CGU Section 18 */}
                             <div className="flex flex-wrap items-center gap-1.5 pt-1">
                               <span
@@ -2328,20 +2338,25 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
                   {/* Bannière Verdict Automatique */}
                   <div
                     className={`rounded-2xl border-2 p-4 text-xs flex flex-wrap items-center justify-between gap-3 ${
-                      reclamationResult.suggestedVerdict === 'VRAI'
+                      reclamationResult.suggestedVerdict === 'VRAI' || reclamationResult.suggestedVerdict === 'VERTE'
                         ? 'bg-emerald-50 border-emerald-500 text-emerald-950'
-                        : 'bg-red-50 border-red-500 text-red-950'
+                        : reclamationResult.suggestedVerdict === 'ORANGE'
+                          ? 'bg-amber-50 border-amber-500 text-amber-950'
+                          : 'bg-red-50 border-red-500 text-red-950'
                     }`}
                   >
                     <div>
                       <p className="font-display font-black text-sm">
-                        {reclamationResult.suggestedVerdict === 'VRAI'
-                          ? "🟢 C'EST VRAI - PAIEMENT CONFIRMÉ"
-                          : "🔴 C'EST FAUX - AUCUNE PREUVE"}
+                        {reclamationResult.verdictLabel ||
+                          (reclamationResult.suggestedVerdict === 'VRAI' || reclamationResult.suggestedVerdict === 'VERTE'
+                            ? "🟢 C'EST VRAI - PAIEMENT CONFIRMÉ"
+                            : reclamationResult.suggestedVerdict === 'ORANGE'
+                              ? '🟠 PREUVE SOUMISE - EN ATTENTE DE VALIDATION'
+                              : "🔴 C'EST FAUX - AUCUNE PREUVE")}
                       </p>
                       <p className="text-[11px] mt-0.5">
                         Recherche : <strong>{reclamationResult.query}</strong> · {reclamationResult.leftAbonnements.length} abonnement(s) soumis ·{' '}
-                        {reclamationResult.rightPaiementsRecus.length} SMS officiel(s) reçu(s) · {reclamationResult.blockedAttempts.length} tentative(s) bloquée(s)
+                        {reclamationResult.rightPaiementsRecus.length} preuve(s) dans paiements_recus · {reclamationResult.blockedAttempts.length} tentative(s) bloquée(s)
                       </p>
                     </div>
                   </div>
@@ -2356,55 +2371,90 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
                       {reclamationResult.leftAbonnements.length === 0 ? (
                         <p className="text-slate-500">Aucune capture d&apos;abonnement trouvée pour cette recherche.</p>
                       ) : (
-                        reclamationResult.leftAbonnements.map((abo) => (
-                          <div key={abo.id} className="bg-white rounded-xl border border-slate-200 p-3 space-y-1.5">
-                            <p className="font-black text-[#071A3E]">
-                              {abo.providerName} · {abo.operator} · {formatSpaced(abo.paidAmountCdf ?? abo.amountCdf)} CDF
-                            </p>
-                            <p className="font-mono-num text-[11px]">
-                              Réf : <strong>{abo.transactionRef}</strong> · Tél : <strong>{abo.payerPhone || '-'}</strong> · Statut :{' '}
-                              <strong>{abo.status}</strong>
-                            </p>
-                            <p className="text-[11px] text-slate-600">{abo.triageLabel || abo.ocrSummary || ''}</p>
-                            {abo.proofDataUrl && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setCapturePreviewPayment(abo);
-                                  setCaptureZoomed(false);
-                                }}
-                                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#071A3E] text-white font-bold text-[11px]"
-                              >
-                                <ZoomIn className="w-3.5 h-3.5 text-[#00C2A8]" />
-                                Voir / Zoomer Capture
-                              </button>
-                            )}
-                          </div>
-                        ))
+                        reclamationResult.leftAbonnements.map((abo) => {
+                          const reasons = reclamationResult.matchReasonsById?.[abo.id] || [];
+                          return (
+                            <div key={abo.id} className="bg-white rounded-xl border border-slate-200 p-3 space-y-1.5">
+                              <p className="font-black text-[#071A3E]">
+                                {abo.nomExpert || abo.providerName} · {abo.operateur || abo.operator} · {formatSpaced(abo.montant ?? abo.paidAmountCdf ?? abo.amountCdf)} CDF
+                              </p>
+                              <p className="font-mono-num text-[11px]">
+                                Réf : <strong>{abo.referenceTransaction || abo.transactionRef}</strong> · Statut :{' '}
+                                <strong>{abo.statut || abo.status}</strong>
+                              </p>
+                              <p className="font-mono-num text-[11px] text-slate-700">
+                                Tél. paiement : <strong>{abo.telephonePaiement || abo.payerPhone || '-'}</strong>
+                                {abo.telephoneInscription ? ` · Tél. inscription : ${abo.telephoneInscription}` : ''}
+                              </p>
+                              {reasons.length > 0 && (
+                                <div className="flex flex-wrap gap-1 pt-0.5">
+                                  {reasons.map((r) => (
+                                    <span key={r} className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 text-[10px] font-bold">
+                                      ✓ {r}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                              <p className="text-[11px] text-slate-600">{abo.triageLabel || abo.ocrSummary || ''}</p>
+                              {(abo.captureUrl || abo.proofDataUrl) && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCapturePreviewPayment(abo);
+                                    setCaptureZoomed(false);
+                                  }}
+                                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#071A3E] text-white font-bold text-[11px]"
+                                >
+                                  <ZoomIn className="w-3.5 h-3.5 text-[#00C2A8]" />
+                                  Voir / Zoomer Capture
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })
                       )}
                     </div>
 
-                    {/* COLONNE DROITE : paiements_recus (SMS Android) + tentatives bloquées */}
+                    {/* COLONNE DROITE : paiements_recus (SMS Android + validation manuelle admin) + tentatives bloquées */}
                     <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-2.5">
                       <h4 className="font-display font-black text-sm text-[#071A3E]">
-                        COLONNE DROITE · SMS Officiels Reçus (paiements_recus)
+                        COLONNE DROITE · Paiements Confirmés (paiements_recus)
                       </h4>
                       {reclamationResult.rightPaiementsRecus.length === 0 ? (
                         <p className="text-red-700 font-bold">
-                          Aucun SMS officiel Mobile Money trouvé dans paiements_recus pour ce numéro ou cette référence.
+                          Aucune preuve confirmée trouvée dans paiements_recus pour ce numéro ou cette référence.
                         </p>
                       ) : (
-                        reclamationResult.rightPaiementsRecus.map((sms) => (
-                          <div key={sms.id} className="bg-emerald-50 rounded-xl border border-emerald-300 p-3 space-y-1">
-                            <p className="font-black text-emerald-950">
-                              🟢 {formatSpaced(sms.montant ?? sms.amountCdf ?? 0)} CDF · {sms.operateur || sms.operator} · Réf : {sms.reference || sms.transactionRef}
-                            </p>
-                            <p className="font-mono-num text-[11px] text-emerald-900">
-                              Payeur : {sms.numeroPayeur || sms.senderPhone || '-'} · Date : {sms.date} {sms.heure} ({sms.source})
-                            </p>
-                            {sms.rawMessage && <p className="text-[10px] text-emerald-800">{sms.rawMessage}</p>}
-                          </div>
-                        ))
+                        reclamationResult.rightPaiementsRecus.map((sms) => {
+                          const reasons = reclamationResult.matchReasonsById?.[sms.id] || [];
+                          return (
+                            <div key={sms.id} className="bg-emerald-50 rounded-xl border border-emerald-300 p-3 space-y-1">
+                              <p className="font-black text-emerald-950">
+                                🟢 {formatSpaced(sms.montant ?? sms.amountCdf ?? 0)} CDF · {sms.operateur || sms.operator} · Réf : {sms.referenceTransaction || sms.reference || sms.transactionRef || '-'}
+                              </p>
+                              <p className="font-mono-num text-[11px] text-emerald-900">
+                                Tél. paiement : <strong>{sms.telephonePaiement || sms.numeroPayeur || sms.senderPhone || '-'}</strong> · Source : <strong>{sms.source}</strong>
+                              </p>
+                              {sms.dateValidation && (
+                                <p className="text-[10px] text-emerald-800 font-mono-num">
+                                  Validé le : {formatDateTimeExactCongo(sms.dateValidation, lang).full}
+                                </p>
+                              )}
+                              {reasons.length > 0 && (
+                                <div className="flex flex-wrap gap-1 pt-0.5">
+                                  {reasons.map((r) => (
+                                    <span key={r} className="px-1.5 py-0.5 rounded bg-emerald-200 text-emerald-950 text-[10px] font-bold">
+                                      ✓ {r}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                              {(sms.rawMessage || sms.rawSmsText) && (
+                                <p className="text-[10px] text-emerald-800">{sms.rawMessage || sms.rawSmsText}</p>
+                              )}
+                            </div>
+                          );
+                        })
                       )}
                       {reclamationResult.blockedAttempts.length > 0 && (
                         <div className="pt-2 space-y-1.5">
@@ -2609,20 +2659,27 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
                       <div key={sms.id} className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 flex items-center justify-between gap-2">
                         <div>
                           <p className="font-black text-[#071A3E] font-mono-num">
-                            {formatSpaced(sms.montant ?? sms.amountCdf ?? 0)} CDF · {sms.operateur || sms.operator} · Réf {sms.reference || sms.transactionRef}
+                            {formatSpaced(sms.montant ?? sms.amountCdf ?? 0)} CDF · {sms.operateur || sms.operator} · Réf {sms.referenceTransaction || sms.reference || sms.transactionRef || '-'}
                           </p>
-                          <p className="text-[10px] text-slate-500">
-                            Payeur : {sms.numeroPayeur || '-'} · {sms.date} {sms.heure}
+                          <p className="text-[10px] text-slate-600 font-mono-num">
+                            Payeur : {sms.telephonePaiement || sms.numeroPayeur || sms.senderPhone || '-'} · Source : <strong>{sms.source}</strong>
+                            {sms.dateValidation ? ` · ${formatDateTimeExactCongo(sms.dateValidation, lang).full}` : sms.date ? ` · ${sms.date} ${sms.heure || ''}` : ''}
                           </p>
                         </div>
                         <span
-                          className={`px-2 py-0.5 rounded font-black text-[10px] ${
-                            sms.matchedAbonnementId
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-slate-200 text-slate-700'
+                          className={`px-2 py-0.5 rounded font-black text-[10px] shrink-0 ${
+                            sms.source === 'validation_manuelle_admin'
+                              ? 'bg-sky-100 text-sky-900'
+                              : sms.matchedAbonnementId || sms.abonnementId
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-slate-200 text-slate-700'
                           }`}
                         >
-                          {sms.matchedAbonnementId ? '🟢 Croisé' : 'Libre'}
+                          {sms.source === 'validation_manuelle_admin'
+                            ? 'Admin validé'
+                            : sms.matchedAbonnementId || sms.abonnementId
+                              ? '🟢 Croisé'
+                              : 'Libre'}
                         </span>
                       </div>
                     ))}

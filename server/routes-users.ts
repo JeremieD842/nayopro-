@@ -4,7 +4,7 @@ import type { Express, Request, Response } from 'express';
 import { BOSS_EMAIL, BOSS_UID, isBossEmail, isSamePhoneNumber, normalizeBossEmail } from '../shared/boss.ts';
 import { inferContinentFromCountry, shouldShowBillboardAdForZone } from '../src/lib/geoZone.ts';
 import { BRAND_INFO } from '../src/data/kinshasaData.ts';
-import { extractCdfFromLabel, resolveSubscriptionConfig } from '../src/lib/currencyMath.ts';
+import { extractCdfFromLabel, normalizePhoneDigits, resolveSubscriptionConfig } from '../src/lib/currencyMath.ts';
 import {
   estimateDrivingMinutes,
   getCommuneCoords,
@@ -31,6 +31,7 @@ import {
   sanitizePublicProvider,
   sanitizeUser,
   saveDatabase,
+  syncLinkedClientExpertRecords,
   timingSafeEqualSecret,
   verifyPassword,
   type MatriculePrefix,
@@ -1822,8 +1823,52 @@ export function registerUsersRoutes(app: Express): void {
         }
       }
     }
+    let updatedPhoneRaw: string | null = null;
+    if (typeof req.body?.phone === 'string') {
+      const rawPhone = sanitizeText(req.body.phone, 40);
+      const norm = normalizePhoneDigits(rawPhone);
+      const canonical = norm.length >= 9 ? `+${norm}` : rawPhone;
+      if (rawPhone && norm.length < 8) {
+        res.status(400).json({ error: 'Numéro de téléphone invalide (au moins 8 chiffres).' });
+        return;
+      }
+      if (norm.length >= 9) {
+        const conflict = db.users.find(
+          (u) =>
+            u.id !== user.id &&
+            u.role !== 'ADMIN' &&
+            !u.inactiveCleanedAt &&
+            (!user.linkedPersonId || u.linkedPersonId !== user.linkedPersonId) &&
+            (!user.providerId || u.providerId !== user.providerId) &&
+            normalizePhoneDigits(u.phone).slice(-9) === norm.slice(-9)
+        );
+        if (conflict) {
+          res.status(409).json({ error: 'Ce numéro de téléphone est déjà attribué à un autre compte.' });
+          return;
+        }
+      }
+      user.phone = canonical;
+      updatedPhoneRaw = canonical;
+      if (user.providerId) {
+        const prov = db.providers.find((p) => p.id === user.providerId);
+        if (prov) {
+          prov.phone = canonical;
+          prov.whatsapp = canonical;
+        }
+      }
+    }
+    syncLinkedClientExpertRecords(db, {
+      userId: user.id,
+      providerId: user.providerId,
+      ...(updatedPhoneRaw !== null
+        ? updatedPhoneRaw
+          ? { forcePhone: updatedPhoneRaw }
+          : { clearPhone: true }
+        : {}),
+    });
+    const linkedProvider = user.providerId ? db.providers.find((p) => p.id === user.providerId) || null : null;
     saveDatabase();
-    res.json({ user: sanitizeUser(user) });
+    res.json({ user: sanitizeUser(user), ...(linkedProvider ? { provider: linkedProvider } : {}) });
   });
 
   // ÉTAPE 2 OBLIGATOIRE : Un Client inscrit peut devenir Expert, Vendeur Marché ou Entreprise

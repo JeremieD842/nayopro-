@@ -63,6 +63,7 @@ import {
   saveVendeurOnline,
   subscribeBlockedCountriesOnline,
   syncUserAvatarInFirestoreOnline,
+  syncUserPhoneEverywhereOnline,
   type BroadcastMessageRecord,
 } from '../lib/firestoreSync.ts';
 import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/formValidation.ts';
@@ -213,9 +214,16 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
   const [uploadingClientAvatar, setUploadingClientAvatar] = useState(false);
   const [clientAvatarError, setClientAvatarError] = useState<string | null>(null);
   const [clientAvatarSuccess, setClientAvatarSuccess] = useState<string | null>(null);
+  const [profilePhoneInput, setProfilePhoneInput] = useState<string>(currentUser?.phone || '');
+  const [profilePhoneSaving, setProfilePhoneSaving] = useState(false);
+  const [profilePhoneNotice, setProfilePhoneNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [selectedCountryCode, setSelectedCountryCode] = useState(DEFAULT_COUNTRY_CODE);
   const [blockedCountryCodes, setBlockedCountryCodes] = useState<string[]>([]);
   const [phone, setPhone] = useState('');
+
+  React.useEffect(() => {
+    setProfilePhoneInput(currentUser?.phone || '');
+  }, [currentUser?.id, currentUser?.phone]);
   const [regEmail, setRegEmail] = useState('');
 
   const [province, setProvince] = useState('Kinshasa');
@@ -1233,6 +1241,80 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             status="ACTIF"
             userName={currentUser.name}
           />
+
+          {/* Téléphone / Mobile Money toujours visible et modifiable */}
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setProfilePhoneNotice(null);
+              const cleaned = profilePhoneInput.trim();
+              if (cleaned && cleaned.replace(/\D/g, '').length < 8) {
+                setProfilePhoneNotice({ type: 'err', text: 'Veuillez saisir au moins 8 chiffres.' });
+                return;
+              }
+              setProfilePhoneSaving(true);
+              try {
+                const res = await api.updateClientProfile({ phone: cleaned });
+                if (res?.user) {
+                  onUserUpdated?.(res.user);
+                  await syncUserPhoneEverywhereOnline({
+                    userId: res.user.id,
+                    providerId: res.provider?.id || res.user.providerId,
+                    accountCategory: res.provider?.accountCategory,
+                    phone: res.user.phone || cleaned,
+                  }).catch(() => {});
+                  setProfilePhoneInput(res.user.phone || '');
+                }
+                setProfilePhoneNotice({
+                  type: 'ok',
+                  text: cleaned
+                    ? 'Numéro enregistré et synchronisé sur tous vos profils.'
+                    : 'Numéro mis à jour.',
+                });
+                onDataChanged();
+              } catch (err) {
+                setProfilePhoneNotice({
+                  type: 'err',
+                  text: err instanceof Error ? err.message : 'Erreur lors de la mise à jour du numéro.',
+                });
+              } finally {
+                setProfilePhoneSaving(false);
+              }
+            }}
+            className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 space-y-2.5"
+          >
+            <label className="block text-xs font-extrabold text-[#071A3E] dark:text-white">
+              {tx(lang, 'Téléphone / Mobile Money', 'Téléphone / Mobile Money', 'Phone / Mobile Money', 'Simu / Mobile Money')}
+            </label>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="tel"
+                value={profilePhoneInput}
+                onChange={(e) => setProfilePhoneInput(e.target.value)}
+                placeholder="+243 81 000 0000"
+                className="flex-1 h-10 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 dark:text-white px-3 text-xs font-mono-num font-bold"
+              />
+              <button
+                type="submit"
+                disabled={profilePhoneSaving}
+                className="h-10 px-4 rounded-xl bg-[#071A3E] hover:bg-[#0A2A5E] text-[#FFC107] text-xs font-extrabold shrink-0 disabled:opacity-60"
+              >
+                {profilePhoneSaving
+                  ? tx(lang, 'Enregistrement...', 'Ezali kobomba...', 'Saving...', 'Inahifadhi...')
+                  : tx(lang, 'Enregistrer le numéro', 'Bomba nimero', 'Save number', 'Hifadhi namba')}
+              </button>
+            </div>
+            {!currentUser.phone && !profilePhoneNotice && (
+              <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                Aucun numéro enregistré pour ce compte. Ajoutez votre numéro Mobile Money ci-dessus.
+              </p>
+            )}
+            {profilePhoneNotice && (
+              <p className={`text-[11px] font-bold ${profilePhoneNotice.type === 'ok' ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-600 dark:text-red-400'}`}>
+                {profilePhoneNotice.text}
+              </p>
+            )}
+          </form>
 
           {/* BASCULE MULTI-RÔLES EN 1 CLIC (1 SEUL COMPTE) */}
           <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">

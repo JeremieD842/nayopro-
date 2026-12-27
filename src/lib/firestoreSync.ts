@@ -4129,6 +4129,50 @@ export async function syncUserAvatarInFirestoreOnline(
   ]);
 }
 
+export async function syncUserPhoneEverywhereOnline(params: {
+  userId?: string;
+  providerId?: string;
+  accountCategory?: string;
+  phone: string;
+}): Promise<{ synced: boolean; error?: string }> {
+  const cleanPhone = String(params.phone || '').trim().slice(0, 40);
+  const userId = String(params.userId || '').trim();
+  const providerId = String(params.providerId || '').trim();
+  if (!userId && !providerId) return { synced: false };
+  const patch: Record<string, unknown> = {
+    phone: cleanPhone,
+    whatsapp: cleanPhone,
+    updatedAt: serverTimestamp(),
+  };
+  const ops: Promise<unknown>[] = [];
+  if (userId) {
+    ops.push(setDoc(doc(firestoreDb, 'users', userId), patch, { merge: true }));
+    ops.push(setDoc(doc(firestoreDb, COLLECTIONS.utilisateurs, toValidId(userId, 'usr')), patch, { merge: true }));
+  }
+  if (providerId) {
+    const cat = String(params.accountCategory || '').toUpperCase();
+    const colName =
+      cat === 'ENTREPRISE'
+        ? COLLECTIONS.entreprises
+        : cat === 'VENDEUR'
+          ? COLLECTIONS.vendeurs
+          : cat === 'FOURNISSEUR'
+            ? COLLECTIONS.fournisseurs
+            : COLLECTIONS.experts;
+    ops.push(setDoc(doc(firestoreDb, colName, toValidId(providerId, 'prv')), patch, { merge: true }));
+  }
+  const results = await Promise.allSettled(ops);
+  const anyOk = results.some((r) => r.status === 'fulfilled');
+  const firstErr = results.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined;
+  if (!anyOk && firstErr) {
+    return {
+      synced: false,
+      error: firstErr.reason instanceof Error ? firstErr.reason.message : String(firstErr.reason),
+    };
+  }
+  return { synced: anyOk };
+}
+
 export async function saveVendeurOnline(input: {
   id: string;
   userId?: string;
@@ -6446,132 +6490,217 @@ function abonnementFromDoc(d: Record<string, unknown>, id: string): Subscription
   const catCode = (d.categoryCode === 'A' || d.categoryCode === 'B' || d.categoryCode === 'C')
     ? (d.categoryCode as SubscriptionCategoryCode)
     : 'C';
+  const rawStatut = d.statut ? String(d.statut) : '';
+  const rawStatus = d.status ? String(d.status) : '';
+  const resolvedStatus: SubscriptionPayment['status'] =
+    rawStatus === 'Validé' || rawStatut === 'valide'
+      ? 'Validé'
+      : rawStatus === 'Rejeté' || rawStatut === 'refuse'
+        ? 'Rejeté'
+        : rawStatus === 'Expiré' || rawStatut === 'expire'
+          ? 'Expiré'
+          : 'En attente';
+  const resolvedStatut: NonNullable<SubscriptionPayment['statut']> =
+    resolvedStatus === 'Validé'
+      ? 'valide'
+      : resolvedStatus === 'Rejeté'
+        ? 'refuse'
+        : resolvedStatus === 'Expiré'
+          ? 'expire'
+          : 'en_attente';
+  const refTx = String(d.referenceTransaction || d.transactionRef || '');
+  const telPay = d.telephonePaiement ? String(d.telephonePaiement) : d.payerPhone ? String(d.payerPhone) : undefined;
+  const telIns = d.telephoneInscription ? String(d.telephoneInscription) : undefined;
+  const expId = String(d.expertId || d.providerId || '');
+  const expName = String(d.nomExpert || d.providerName || '');
+  const amt = Number(d.montant ?? d.amountCdf) || 0;
+  const op = String(d.operateur || d.operator || 'M-Pesa') as SubscriptionPayment['operator'];
+  const capUrl = d.captureUrl ? String(d.captureUrl) : d.proofDataUrl ? String(d.proofDataUrl) : undefined;
+  const subDate =
+    typeof d.dateSoumission === 'string' && d.dateSoumission
+      ? d.dateSoumission
+      : typeof d.createdAtIso === 'string'
+        ? d.createdAtIso
+        : timestampToIso(d.createdAt);
   return {
     id,
-    providerId: String(d.providerId || ''),
+    providerId: expId,
+    expertId: expId || undefined,
     userId: d.userId ? String(d.userId) : undefined,
-    providerName: String(d.providerName || ''),
+    accountUserId: d.accountUserId ? String(d.accountUserId) : undefined,
+    matricule: d.matricule ? String(d.matricule) : undefined,
+    providerName: expName,
+    nomExpert: expName || undefined,
     accountType: (d.accountType as SubscriptionPayment['accountType']) || 'PRESTATAIRE',
     accountCategory: (d.accountCategory as SubscriptionPayment['accountCategory']) || 'EXPERT',
     categoryCode: catCode,
     categoryLabel: d.categoryLabel ? String(d.categoryLabel) : undefined,
     durationDays: typeof d.durationDays === 'number' ? d.durationDays : (catCode === 'A' ? 7 : catCode === 'B' ? 15 : 30),
-    operator: (d.operator as SubscriptionPayment['operator']) || 'M-Pesa',
-    amountCdf: Number(d.amountCdf) || 0,
+    operator: op,
+    operateur: op,
+    amountCdf: amt,
+    montant: amt,
     expectedAmountCdf: typeof d.expectedAmountCdf === 'number' ? d.expectedAmountCdf : undefined,
-    paidAmountCdf: Number(d.paidAmountCdf) || 0,
-    payerPhone: d.payerPhone ? String(d.payerPhone) : undefined,
+    paidAmountCdf: Number(d.paidAmountCdf ?? amt) || 0,
+    payerPhone: telPay,
+    telephonePaiement: telPay,
+    telephoneInscription: telIns,
     recipientPhone: d.recipientPhone ? String(d.recipientPhone) : undefined,
     recipientName: d.recipientName ? String(d.recipientName) : undefined,
     currency: (d.currency as SubscriptionPayment['currency']) || 'CDF',
     paidAmount: typeof d.paidAmount === 'number' ? d.paidAmount : undefined,
-    transactionRef: String(d.transactionRef || ''),
+    transactionRef: refTx,
+    referenceTransaction: refTx || undefined,
     proofImageName: d.proofImageName ? String(d.proofImageName) : undefined,
-    proofDataUrl: d.proofDataUrl ? String(d.proofDataUrl) : undefined,
+    proofDataUrl: capUrl,
+    captureUrl: capUrl,
     proofHash: d.proofHash ? String(d.proofHash) : undefined,
     proofFileModifiedAt: typeof d.proofFileModifiedAt === 'number' ? d.proofFileModifiedAt : undefined,
     verificationStatus: (d.verificationStatus as SubscriptionPayment['verificationStatus']) || undefined,
     verificationCheckSummary: d.verificationCheckSummary ? String(d.verificationCheckSummary) : undefined,
     rejectionReason: d.rejectionReason ? String(d.rejectionReason) : undefined,
-    status: (d.status as SubscriptionPayment['status']) || 'En attente',
+    status: resolvedStatus,
+    statut: resolvedStatut,
     receiptCode: d.receiptCode ? String(d.receiptCode) : '',
     validatedAt: d.validatedAt ? String(d.validatedAt) : undefined,
     expiresAt: d.expiresAt ? String(d.expiresAt) : undefined,
-    createdAt: typeof d.createdAtIso === 'string' ? d.createdAtIso : timestampToIso(d.createdAt),
+    createdAt: subDate,
+    dateSoumission: subDate,
+    triageColor: d.triageColor as SubscriptionPayment['triageColor'],
+    triageScore: typeof d.triageScore === 'number' ? d.triageScore : undefined,
+    triageLabel: d.triageLabel ? String(d.triageLabel) : undefined,
+    ocrSummary: d.ocrSummary ? String(d.ocrSummary) : undefined,
+    matchedPaiementRecuId: d.matchedPaiementRecuId ? String(d.matchedPaiementRecuId) : undefined,
+    submissionMode: d.submissionMode as SubscriptionPayment['submissionMode'],
   };
 }
 
 export async function createAbonnementOnline(
   payment: SubscriptionPayment,
   options: { adminDirectValidate?: boolean } = {}
-): Promise<void> {
+): Promise<{ id: string }> {
   if (options.adminDirectValidate) {
     const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
-    if (!hasFsAdmin) return;
+    if (!hasFsAdmin) return { id: toValidId(payment.id, 'abo') };
   }
   const safeId = toValidId(payment.id, 'abo');
-  const normalizedRef = normalizeRefKey(payment.transactionRef).slice(0, 80);
+  const rawRef = payment.referenceTransaction || payment.transactionRef || '';
+  const normalizedRef = normalizeRefKey(rawRef).slice(0, 80);
   if (normalizedRef.length < 3) {
     throw new Error('Référence de transaction invalide (minimum 3 caractères).');
   }
+  const fbUser = firebaseAuth.currentUser;
   const refKey = toValidId(normalizedRef, 'ref');
-  const existingCheck = await checkReferenceUsedOnline(normalizedRef);
-  if (existingCheck.used) {
-    throw new Error(
-      `REF_ALREADY_USED:${existingCheck.subscriberName || 'Membre'}:${existingCheck.usedAtIso || ''}`
-    );
+  if (fbUser) {
+    const existingCheck = await checkReferenceUsedOnline(normalizedRef);
+    if (existingCheck.used) {
+      throw new Error(
+        `REF_ALREADY_USED:${existingCheck.subscriberName || 'Membre'}:${existingCheck.usedAtIso || ''}`
+      );
+    }
   }
 
-  const safeProofUrl = await shrinkImageDataUrlIfNeeded(payment.proofDataUrl, 450_000);
-  const createdAtIso = payment.createdAt || new Date().toISOString();
+  const safeProofUrl = await shrinkImageDataUrlIfNeeded(payment.captureUrl || payment.proofDataUrl, 450_000);
+  const createdAtIso = payment.dateSoumission || payment.createdAt || new Date().toISOString();
   const effStatus: SubscriptionPayment['status'] =
     options.adminDirectValidate && payment.status === 'Validé' ? 'Validé' : 'En attente';
+  const effStatut: 'en_attente' | 'valide' = effStatus === 'Validé' ? 'valide' : 'en_attente';
+  const expertId = String(payment.expertId || payment.providerId || payment.accountUserId || payment.userId || '').slice(0, 128);
+  const nomExpert = String(payment.nomExpert || payment.providerName || 'Membre').slice(0, 160);
+  const telPaiement = String(payment.telephonePaiement || payment.payerPhone || '').trim().slice(0, 40);
+  const telInscription = String(payment.telephoneInscription || '').trim().slice(0, 40);
+  const amountVal = Math.max(100, Math.round(Number(payment.montant ?? payment.amountCdf) || 3000));
+  const opVal = String(payment.operateur || payment.operator || 'M-Pesa').slice(0, 40);
+  const appUserId = String(payment.accountUserId || payment.userId || '').trim().slice(0, 128);
 
-  // Écriture atomique en lot : réservation references_utilisees + création abonnements
-  const batch = writeBatch(firestoreDb);
-  const refDoc = doc(firestoreDb, COLLECTIONS.referencesUtilisees, refKey);
+  const aboPayload = stripUndefined({
+    id: safeId,
+    providerId: expertId || 'unknown',
+    expertId: expertId || 'unknown',
+    userId: fbUser ? fbUser.uid : undefined,
+    accountUserId: appUserId || undefined,
+    matricule: payment.matricule ? String(payment.matricule).slice(0, 64) : undefined,
+    providerName: nomExpert,
+    nomExpert,
+    accountType: payment.accountType || 'PRESTATAIRE',
+    accountCategory: payment.accountCategory || 'EXPERT',
+    categoryCode: payment.categoryCode || 'C',
+    categoryLabel: payment.categoryLabel ? String(payment.categoryLabel).slice(0, 64) : undefined,
+    durationDays: typeof payment.durationDays === 'number' ? payment.durationDays : undefined,
+    operator: opVal,
+    operateur: opVal,
+    amountCdf: amountVal,
+    montant: amountVal,
+    expectedAmountCdf: typeof payment.expectedAmountCdf === 'number' ? Math.round(payment.expectedAmountCdf) : undefined,
+    paidAmountCdf: Math.max(0, Math.round(Number(payment.paidAmountCdf ?? amountVal) || 0)),
+    payerPhone: telPaiement || undefined,
+    telephonePaiement: telPaiement || undefined,
+    telephoneInscription: telInscription || undefined,
+    recipientPhone: payment.recipientPhone ? String(payment.recipientPhone).slice(0, 40) : undefined,
+    recipientName: payment.recipientName ? String(payment.recipientName).slice(0, 160) : undefined,
+    currency: 'CDF',
+    paidAmount: typeof payment.paidAmount === 'number' ? Math.round(payment.paidAmount) : undefined,
+    transactionRef: normalizedRef,
+    referenceTransaction: normalizedRef,
+    proofImageName: payment.proofImageName ? String(payment.proofImageName).slice(0, 140) : undefined,
+    proofDataUrl: safeProofUrl || undefined,
+    captureUrl: safeProofUrl || undefined,
+    proofHash: payment.proofHash ? String(payment.proofHash).slice(0, 128) : undefined,
+    proofFileModifiedAt: typeof payment.proofFileModifiedAt === 'number' ? payment.proofFileModifiedAt : undefined,
+    verificationStatus: payment.verificationStatus || 'CORRECT',
+    verificationCheckSummary: payment.verificationCheckSummary
+      ? String(payment.verificationCheckSummary).slice(0, 300)
+      : undefined,
+    rejectionReason: payment.rejectionReason ? String(payment.rejectionReason).slice(0, 300) : undefined,
+    status: effStatus,
+    statut: effStatut,
+    receiptCode: payment.receiptCode ? String(payment.receiptCode).slice(0, 64) : undefined,
+    validatedAt: effStatus === 'Validé' && payment.validatedAt ? String(payment.validatedAt).slice(0, 64) : undefined,
+    expiresAt: effStatus === 'Validé' && payment.expiresAt ? String(payment.expiresAt).slice(0, 64) : undefined,
+    submissionMode: payment.submissionMode || (safeProofUrl ? 'SCREENSHOT' : 'MANUAL_REF'),
+    conditionsAccepted: typeof payment.conditionsAccepted === 'boolean' ? payment.conditionsAccepted : undefined,
+    conditionsAcceptedAt: payment.conditionsAcceptedAt ? String(payment.conditionsAcceptedAt).slice(0, 64) : undefined,
+    triageColor: payment.triageColor || undefined,
+    triageScore: typeof payment.triageScore === 'number' ? payment.triageScore : undefined,
+    triageLabel: payment.triageLabel ? String(payment.triageLabel).slice(0, 120) : undefined,
+    ocrSummary: payment.ocrSummary ? String(payment.ocrSummary).slice(0, 400) : undefined,
+    screenshotWidth: typeof payment.screenshotWidth === 'number' ? payment.screenshotWidth : undefined,
+    screenshotHeight: typeof payment.screenshotHeight === 'number' ? payment.screenshotHeight : undefined,
+    createdAtIso: createdAtIso.slice(0, 64),
+    dateSoumission: createdAtIso.slice(0, 64),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
   const aboDoc = doc(firestoreDb, COLLECTIONS.abonnements, safeId);
-
-  batch.set(
-    refDoc,
-    stripUndefined({
-      id: refKey,
-      normalizedRef,
-      operator: String(payment.operator || 'M-Pesa').slice(0, 40),
-      subscriberName: String(payment.providerName || 'Membre').slice(0, 160),
-      categoryCode: payment.categoryCode || 'C',
-      amountCdf: Math.max(0, Math.round(Number(payment.paidAmountCdf) || Number(payment.amountCdf) || 0)),
-      usedAtIso: createdAtIso.slice(0, 64),
-      abonnementId: safeId,
-      createdAt: serverTimestamp(),
-    })
-  );
-
-  batch.set(
-    aboDoc,
-    stripUndefined({
-      id: safeId,
-      providerId: String(payment.providerId || '').slice(0, 128),
-      userId: payment.userId ? String(payment.userId).slice(0, 128) : undefined,
-      providerName: String(payment.providerName || 'Membre').slice(0, 160),
-      accountType: payment.accountType || 'PRESTATAIRE',
-      accountCategory: payment.accountCategory || 'EXPERT',
-      categoryCode: payment.categoryCode || 'C',
-      categoryLabel: payment.categoryLabel ? String(payment.categoryLabel).slice(0, 64) : undefined,
-      durationDays: typeof payment.durationDays === 'number' ? payment.durationDays : undefined,
-      operator: String(payment.operator || 'M-Pesa').slice(0, 40),
-      amountCdf: Math.max(100, Math.round(Number(payment.amountCdf) || 3000)),
-      expectedAmountCdf: typeof payment.expectedAmountCdf === 'number' ? Math.round(payment.expectedAmountCdf) : undefined,
-      paidAmountCdf: Math.max(0, Math.round(Number(payment.paidAmountCdf) || 0)),
-      payerPhone: payment.payerPhone ? String(payment.payerPhone).slice(0, 40) : undefined,
-      recipientPhone: payment.recipientPhone ? String(payment.recipientPhone).slice(0, 40) : undefined,
-      recipientName: payment.recipientName ? String(payment.recipientName).slice(0, 160) : undefined,
-      currency: 'CDF',
-      paidAmount: typeof payment.paidAmount === 'number' ? Math.round(payment.paidAmount) : undefined,
-      transactionRef: normalizedRef,
-      proofImageName: payment.proofImageName ? String(payment.proofImageName).slice(0, 140) : undefined,
-      proofDataUrl: safeProofUrl,
-      proofHash: payment.proofHash ? String(payment.proofHash).slice(0, 128) : undefined,
-      proofFileModifiedAt: typeof payment.proofFileModifiedAt === 'number' ? payment.proofFileModifiedAt : undefined,
-      verificationStatus: payment.verificationStatus || 'CORRECT',
-      verificationCheckSummary: payment.verificationCheckSummary
-        ? String(payment.verificationCheckSummary).slice(0, 300)
-        : undefined,
-      rejectionReason: payment.rejectionReason ? String(payment.rejectionReason).slice(0, 300) : undefined,
-      status: effStatus,
-      receiptCode: payment.receiptCode ? String(payment.receiptCode).slice(0, 64) : undefined,
-      validatedAt: effStatus === 'Validé' && payment.validatedAt ? String(payment.validatedAt).slice(0, 64) : undefined,
-      expiresAt: effStatus === 'Validé' && payment.expiresAt ? String(payment.expiresAt).slice(0, 64) : undefined,
-      createdAtIso: createdAtIso.slice(0, 64),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    })
-  );
-
   try {
-    await batch.commit();
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, `${COLLECTIONS.abonnements}/${safeId}`);
+    if (fbUser) {
+      const batch = writeBatch(firestoreDb);
+      const refDoc = doc(firestoreDb, COLLECTIONS.referencesUtilisees, refKey);
+      batch.set(
+        refDoc,
+        stripUndefined({
+          id: refKey,
+          normalizedRef,
+          operator: opVal,
+          subscriberName: nomExpert,
+          categoryCode: payment.categoryCode || 'C',
+          amountCdf: Math.max(0, Math.round(Number(payment.paidAmountCdf ?? amountVal) || 0)),
+          usedAtIso: createdAtIso.slice(0, 64),
+          abonnementId: safeId,
+          createdAt: serverTimestamp(),
+        })
+      );
+      batch.set(aboDoc, aboPayload);
+      await batch.commit();
+    } else {
+      await setDoc(aboDoc, aboPayload);
+    }
+    return { id: safeId };
+  } catch (err: any) {
+    const code = err?.code ? `[${err.code}] ` : '';
+    const msg = err?.message || String(err);
+    throw new Error(`Échec écriture Firestore abonnements/${safeId} : ${code}${msg}`);
   }
 }
 
@@ -6579,12 +6708,14 @@ export async function updateAbonnementDecisionOnline(
   aboId: string,
   patch: {
     status: 'Validé' | 'Rejeté' | 'Expiré';
+    statut?: 'valide' | 'refuse' | 'expire';
     verificationStatus?: 'CORRECT' | 'REJETÉE';
     verificationCheckSummary?: string;
     rejectionReason?: string;
     validatedAt?: string;
     expiresAt?: string;
     triageColor?: string;
+    matchedPaiementRecuId?: string;
     [key: string]: any;
   }
 ): Promise<void> {
@@ -6592,6 +6723,9 @@ export async function updateAbonnementDecisionOnline(
   if (!hasFsAdmin) return;
   const safeId = toValidId(aboId, 'abo');
   const docRef = doc(firestoreDb, COLLECTIONS.abonnements, safeId);
+  const derivedStatut =
+    patch.statut ||
+    (patch.status === 'Validé' ? 'valide' : patch.status === 'Rejeté' ? 'refuse' : 'expire');
   try {
     const snap = await getDoc(docRef);
     if (!snap.exists()) return;
@@ -6599,6 +6733,7 @@ export async function updateAbonnementDecisionOnline(
       docRef,
       stripUndefined({
         ...patch,
+        statut: derivedStatut,
         updatedAt: serverTimestamp(),
       })
     );
@@ -6739,28 +6874,54 @@ export async function markBlockedAttemptReviewedOnline(attemptId: string): Promi
   }
 }
 
+function paiementRecuFromDoc(data: Record<string, unknown>, id: string): PaiementRecu {
+  const refTx = String(data.referenceTransaction || data.transactionRef || data.reference || '');
+  const amt = Number(data.montant ?? data.amountCdf) || 0;
+  const op = String(data.operateur || data.operator || 'M-Pesa');
+  const payPhone = data.telephonePaiement
+    ? String(data.telephonePaiement)
+    : data.numeroPayeur
+      ? String(data.numeroPayeur)
+      : data.senderPhone
+        ? String(data.senderPhone)
+        : undefined;
+  const insPhone = data.telephoneInscription ? String(data.telephoneInscription) : undefined;
+  const created = data.createdAt ? timestampToIso(data.createdAt) : new Date().toISOString();
+  return {
+    id,
+    operator: op,
+    operateur: op,
+    transactionRef: refTx,
+    referenceTransaction: refTx || undefined,
+    reference: refTx || undefined,
+    amountCdf: amt,
+    montant: amt,
+    senderPhone: payPhone,
+    numeroPayeur: payPhone,
+    telephonePaiement: payPhone,
+    telephoneInscription: insPhone,
+    senderName: data.senderName ? String(data.senderName) : data.nomExpert ? String(data.nomExpert) : undefined,
+    nomExpert: data.nomExpert ? String(data.nomExpert) : undefined,
+    expertId: data.expertId ? String(data.expertId) : undefined,
+    abonnementId: data.abonnementId ? String(data.abonnementId) : data.matchedAbonnementId ? String(data.matchedAbonnementId) : undefined,
+    matchedAbonnementId: data.matchedAbonnementId ? String(data.matchedAbonnementId) : data.abonnementId ? String(data.abonnementId) : undefined,
+    recipientPhone: data.recipientPhone ? String(data.recipientPhone) : undefined,
+    receivedAtIso: String(data.receivedAtIso || data.dateValidation || created),
+    dateValidation: data.dateValidation ? String(data.dateValidation) : undefined,
+    rawSmsText: data.rawSmsText ? String(data.rawSmsText) : data.rawMessage ? String(data.rawMessage) : undefined,
+    rawMessage: data.rawMessage ? String(data.rawMessage) : undefined,
+    source: (data.source as PaiementRecu['source']) || 'SMS_WEBHOOK',
+    createdAt: created,
+  };
+}
+
 export async function fetchPaiementsRecusOnline(): Promise<PaiementRecu[]> {
   const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
   if (!hasFsAdmin) return [];
   try {
     const snap = await getDocs(collection(firestoreDb, COLLECTIONS.paiementsRecus));
     return snap.docs
-      .map((d) => {
-        const data = d.data() as Record<string, unknown>;
-        return {
-          id: d.id,
-          operator: String(data.operator || 'M-Pesa'),
-          transactionRef: String(data.transactionRef || ''),
-          amountCdf: Number(data.amountCdf) || 0,
-          senderPhone: data.senderPhone ? String(data.senderPhone) : undefined,
-          senderName: data.senderName ? String(data.senderName) : undefined,
-          recipientPhone: data.recipientPhone ? String(data.recipientPhone) : undefined,
-          receivedAtIso: String(data.receivedAtIso || timestampToIso(data.createdAt)),
-          rawSmsText: data.rawSmsText ? String(data.rawSmsText) : undefined,
-          source: (data.source as any) || 'SMS_WEBHOOK',
-          createdAt: timestampToIso(data.createdAt),
-        };
-      })
+      .map((d) => paiementRecuFromDoc(d.data() as Record<string, unknown>, d.id))
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -6778,19 +6939,7 @@ export function subscribePaiementsRecusOnline(onList: (items: PaiementRecu[]) =>
     { limitCount: 250 },
     (payload) => {
       const list = payload.docs
-        .map((data) => ({
-          id: data.id,
-          operator: String(data.operator || 'M-Pesa'),
-          transactionRef: String(data.transactionRef || ''),
-          amountCdf: Number(data.amountCdf) || 0,
-          senderPhone: data.senderPhone ? String(data.senderPhone) : undefined,
-          senderName: data.senderName ? String(data.senderName) : undefined,
-          recipientPhone: data.recipientPhone ? String(data.recipientPhone) : undefined,
-          receivedAtIso: String(data.receivedAtIso || timestampToIso(data.createdAt)),
-          rawSmsText: data.rawSmsText ? String(data.rawSmsText) : undefined,
-          source: (data.source as any) || 'SMS_WEBHOOK',
-          createdAt: timestampToIso(data.createdAt),
-        }))
+        .map((data) => paiementRecuFromDoc(data, data.id))
         .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
       onList(list);
     },
@@ -6802,10 +6951,26 @@ export function subscribePaiementsRecusOnline(onList: (items: PaiementRecu[]) =>
 
 export async function savePaiementRecuOnline(item: PaiementRecu): Promise<void> {
   const safeId = toValidId(item.id, 'sms');
-  await createPublicDocWithServerTimestamps(COLLECTIONS.paiementsRecus, safeId, {
+  const nowIso = new Date().toISOString();
+  const refTx = item.referenceTransaction || item.transactionRef || item.reference || '';
+  const payPhone = item.telephonePaiement || item.numeroPayeur || item.senderPhone || undefined;
+  const amt = Number(item.montant ?? item.amountCdf) || 0;
+  const op = item.operateur || item.operator || 'M-Pesa';
+  await upsertDocWithServerTimestamps(COLLECTIONS.paiementsRecus, safeId, {
     ...item,
     id: safeId,
-    receivedAtIso: item.receivedAtIso || new Date().toISOString(),
+    operator: op,
+    operateur: op,
+    transactionRef: refTx,
+    referenceTransaction: refTx || undefined,
+    reference: refTx || undefined,
+    amountCdf: amt,
+    montant: amt,
+    senderPhone: payPhone,
+    numeroPayeur: payPhone,
+    telephonePaiement: payPhone,
+    receivedAtIso: item.receivedAtIso || item.dateValidation || nowIso,
+    dateValidation: item.dateValidation || (item.source === 'validation_manuelle_admin' ? nowIso : undefined),
   });
 }
 

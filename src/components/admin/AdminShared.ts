@@ -210,6 +210,8 @@ export interface ReclamationResultState {
   matchedProvider: ExpertProfile | null;
   suggestedVerdict: ReclamationVerdict;
   exactSmsMatch: PaiementRecu | null;
+  matchReasonsById?: Record<string, string[]>;
+  verdictLabel?: string;
 }
 
 export interface BackupMetaState {

@@ -720,7 +720,7 @@ export const api = {
       { method: 'POST' }
     ),
   updateClientProfile: (payload: Record<string, unknown>) =>
-    request<{ user: UserAccount }>('/api/client/profile', { method: 'PATCH', body: JSON.stringify(payload) }),
+    request<{ user: UserAccount; provider?: ExpertProfile }>('/api/client/profile', { method: 'PATCH', body: JSON.stringify(payload) }),
   login: (identifier: string, password: string) =>
     request<AuthResponse>('/api/auth/login', { method: 'POST', body: JSON.stringify({ identifier, password }) }),
   demoSession: (
@@ -1061,7 +1061,7 @@ export const api = {
       body: JSON.stringify({ availability }),
     }),
   updateProviderProfile: (payload: Record<string, unknown>) =>
-    request<{ provider: ExpertProfile }>('/api/provider/profile', { method: 'PATCH', body: JSON.stringify(payload) }),
+    request<{ provider: ExpertProfile; user?: UserAccount }>('/api/provider/profile', { method: 'PATCH', body: JSON.stringify(payload) }),
   updateQuoteStatus: (id: string, status: 'Acceptée' | 'Terminée' | 'Refusée', revenueCdf?: number) =>
     request<{ quote: QuoteRequest; provider: ExpertProfile }>(`/api/provider/quotes/${id}`, {
       method: 'PATCH',
@@ -1399,7 +1399,9 @@ export const api = {
   adminPaymentDecision: (paymentId: string, decision: 'VALIDER' | 'REFUSER', reason?: string) =>
     request<{
       payment: SubscriptionPayment;
+      paiementRecu?: PaiementRecu | null;
       payments: SubscriptionPayment[];
+      paiementsRecus?: PaiementRecu[];
       provider: ExpertProfile | null;
       stats: PlatformStats;
       logs: AdminLogEntry[];
@@ -1663,12 +1665,22 @@ export const api = {
       amountCdf: number;
       currency?: string;
       transactionRef?: string;
+      payerPhone?: string;
+      telephonePaiement?: string;
       proofDataUrl?: string;
       proofImageName?: string;
       paidAt?: string;
     }
   ) =>
-    request<{ payment: SubscriptionPayment; payments: SubscriptionPayment[]; stats: PlatformStats; logs: AdminLogEntry[] }>(
+    request<{
+      payment: SubscriptionPayment;
+      paiementRecu?: PaiementRecu;
+      updatedAbonnementIds?: string[];
+      payments: SubscriptionPayment[];
+      paiementsRecus?: PaiementRecu[];
+      stats: PlatformStats;
+      logs: AdminLogEntry[];
+    }>(
       `/api/admin/members/${encodeURIComponent(id)}/validate-payment`,
       { method: 'POST', body: JSON.stringify(payload) }
     ),

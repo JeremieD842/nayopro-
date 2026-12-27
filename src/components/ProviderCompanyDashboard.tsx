@@ -43,6 +43,7 @@ import {
   formatHeureCongo,
   publishBillboardAdOnline,
   publishMaterialOnline,
+  syncUserPhoneEverywhereOnline,
   uploadUserMediaToStorage,
   type BroadcastMessageRecord,
 } from '../lib/firestoreSync.ts';
@@ -117,6 +118,7 @@ interface ProviderCompanyDashboardProps {
   onOpenConversations?: () => void;
   onOpenSos?: () => void;
   onDataChanged: () => void;
+  onUserUpdated?: (user: UserAccount) => void;
   onLogout: () => void;
   globalMessage?: { title: string; subtitle: string; enabled: boolean };
 }
@@ -130,6 +132,7 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
   onOpenConversations,
   onOpenSos,
   onDataChanged,
+  onUserUpdated,
   onLogout,
   globalMessage,
 }) => {
@@ -274,6 +277,7 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
   const [locProvince, setLocProvince] = useState(currentUser.province || 'Kinshasa');
   const [locCommune, setLocCommune] = useState(currentUser.commune || 'Gombe');
   const [locQuartier, setLocQuartier] = useState('');
+  const [locPhone, setLocPhone] = useState(currentUser.phone || '');
   const [locGpsMsg, setLocGpsMsg] = useState<string | null>(null);
 
   const loadDashboard = () => {
@@ -286,6 +290,7 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
         setProdProvince(res.provider.province || currentUser.province || 'Kinshasa');
         setProdCommune(res.provider.commune || 'Gombe');
         setLocQuartier(res.provider.quartier || '');
+        setLocPhone(res.provider.phone || currentUser.phone || '');
         setDispoCommune(res.provider.currentCommune || res.provider.commune || 'Gombe');
         setDispoProfession(res.provider.profession || '');
         setDispoCanTravel(res.provider.canTravel !== false);
@@ -420,23 +425,43 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
 
   const handleSaveLocation = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanPhone = locPhone.trim();
+    if (cleanPhone && cleanPhone.replace(/\D/g, '').length < 8) {
+      setLocGpsMsg('Veuillez saisir un numéro Mobile Money valide (au moins 8 chiffres).');
+      return;
+    }
     await runLocked('prov-save-loc', async () => {
-      const res = await api.updateProviderProfile({
-        province: locProvince,
-        commune: locCommune,
-        quartier: locQuartier,
-      });
-      setProvider(res.provider);
-      setLocGpsMsg(
-        tx(
-          lang,
-          'Province, Ville/Commune et Quartier enregistrés.',
-          'Province, Engumba/Commune mpe Quartier ebombami.',
-          'Province, City/Commune and Neighborhood saved.',
-          'Mkoa, Mji/Kata na Mtaa vimehifadhiwa.'
-        )
-      );
-      onDataChanged();
+      try {
+        const res = await api.updateProviderProfile({
+          province: locProvince,
+          commune: locCommune,
+          quartier: locQuartier,
+          phone: cleanPhone,
+        });
+        setProvider(res.provider);
+        setLocPhone(res.provider.phone || cleanPhone);
+        if (res.user) {
+          onUserUpdated?.(res.user);
+        }
+        await syncUserPhoneEverywhereOnline({
+          userId: currentUser.id,
+          providerId: res.provider.id,
+          accountCategory: res.provider.accountCategory,
+          phone: res.provider.phone || cleanPhone,
+        }).catch(() => {});
+        setLocGpsMsg(
+          tx(
+            lang,
+            'Coordonnées, Téléphone / Mobile Money et Localisation enregistrés et synchronisés.',
+            'Nimero mpe esika ebombami.',
+            'Phone, Mobile Money and Location saved and synced.',
+            'Simu na eneo vimehifadhiwa.'
+          )
+        );
+        onDataChanged();
+      } catch (err) {
+        setLocGpsMsg(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde.');
+      }
     });
   };
 
@@ -1757,7 +1782,7 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
           </button>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-4 gap-3 items-end">
+        <div className="grid grid-cols-1 lg:grid-cols-5 gap-3 items-end">
           <div className="lg:col-span-2">
             <DrcLocationFields
               province={locProvince}
@@ -1779,6 +1804,18 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
               className="w-full h-10 rounded-xl border border-slate-300 px-3 text-xs"
             />
           </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              {tx(lang, 'Téléphone / Mobile Money', 'Téléphone / Mobile Money', 'Phone / Mobile Money', 'Simu / Mobile Money')}
+            </label>
+            <input
+              type="tel"
+              value={locPhone}
+              onChange={(e) => setLocPhone(e.target.value)}
+              placeholder="+243 81 000 0000"
+              className="w-full h-10 rounded-xl border border-slate-300 px-3 text-xs font-mono-num font-bold"
+            />
+          </div>
           <button
             type="submit"
             disabled={isLocked('prov-save-loc')}
@@ -1786,11 +1823,16 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
           >
             <BusyLabel
               busy={isLocked('prov-save-loc')}
-              label={tx(lang, 'Enregistrer Quartier', 'Bomba Quartier', 'Save Neighborhood', 'Hifadhi Mtaa')}
+              label={tx(lang, 'Enregistrer Coordonnées', 'Bomba', 'Save Details', 'Hifadhi')}
               loadingText={tx(lang, 'Enregistrement...', 'Ezali kobomba...', 'Saving...', 'Inahifadhi...')}
             />
           </button>
         </div>
+        {!locPhone.trim() && (
+          <p className="text-[11px] font-semibold text-amber-700">
+            Aucun numéro de téléphone enregistré sur ce profil. Ajoutez votre numéro Mobile Money ci-dessus.
+          </p>
+        )}
       </form>
 
       {/* PUBLICITÉ PANNEAU PREMIUM (1 / 7 / 30 JOURS) */}

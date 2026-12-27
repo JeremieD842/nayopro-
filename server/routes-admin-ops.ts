@@ -7,6 +7,8 @@ import {
   convertFromCdf,
   formatDateTimeExactCongo,
   getSubscriptionPriceForCategory,
+  isSameNormalizedPhone,
+  normalizePhoneDigits,
   normalizeRefKey,
   resolveSubscriptionConfig,
   sanitizePaymentNumbers,
@@ -27,8 +29,11 @@ import type {
   MaterialItem,
   MaterialOrderStatus,
   MaterialVisualKey,
+  PaiementRecu,
   PaymentOperator,
   QuoteRequest,
+  ReclamationRecord,
+  ReclamationVerdict,
   SubscriptionCategoryCode,
   SubscriptionPayment,
   UserRole,
@@ -72,6 +77,7 @@ import {
   sanitizeUser,
   sanitizeUserForAdmin,
   saveDatabase,
+  syncLinkedClientExpertRecords,
   type DatabaseState,
   type StoredUser,
 } from './store.ts';
@@ -451,6 +457,11 @@ export function registerAdminOpsRoutes(app: Express): void {
       summary: `${verb} compte ${user.matricule || user.name} — durée ${label} (jusqu'au ${endIso.slice(0, 10)}).`,
       refCode: user.matricule,
     });
+    syncLinkedClientExpertRecords(db, {
+      userId: user.id,
+      providerId: provider?.id,
+      forceSubscriptionFromProvider: true,
+    });
     saveDatabase();
     res.json({
       user: sanitizeUserForAdmin(user),
@@ -472,43 +483,116 @@ export function registerAdminOpsRoutes(app: Express): void {
     const amountCdf = Math.max(0, Math.round(Number(req.body?.amountCdf) || db.subscriptionConfig.monthlyPriceCdf || 25000));
     const currencyRaw = sanitizeText(req.body?.currency, 10).toUpperCase();
     const currency: CurrencyCode = currencyRaw === 'USD' ? 'USD' : currencyRaw === 'EUR' ? 'EUR' : 'CDF';
-    const transactionRef = sanitizeText(req.body?.transactionRef, 80) || `ADMIN-VAL-${Date.now().toString().slice(-6)}`;
+    const rawPayerPhone = sanitizeText(req.body?.telephonePaiement || req.body?.payerPhone, 40);
+    const normPayer = normalizePhoneDigits(rawPayerPhone);
+    const telephonePaiement = normPayer.length >= 9 ? `+${normPayer}` : rawPayerPhone || undefined;
+    const telephoneInscription = sanitizeText(user.phone || provider?.phone, 40) || undefined;
+    const transactionRef = sanitizeText(req.body?.referenceTransaction || req.body?.transactionRef, 80) || `ADMIN-VAL-${Date.now().toString().slice(-6)}`;
+    const normTxRef = normalizeRefKey(transactionRef);
     const proofImageName = sanitizeText(req.body?.proofImageName, 120) || undefined;
     const proofDataUrl = isSafeAttachmentDataUrl(req.body?.proofDataUrl);
     const nowIso = new Date().toISOString();
 
+    const updatedAbonnementIds: string[] = [];
     for (const p of db.payments) {
-      if ((provider && p.providerId === provider.id) && p.status === 'En attente') {
+      const matchesMember =
+        (provider && (p.providerId === provider.id || p.expertId === provider.id)) ||
+        p.userId === user.id ||
+        p.accountUserId === user.id ||
+        (telephoneInscription &&
+          (isSameNormalizedPhone(p.telephoneInscription, telephoneInscription) ||
+            isSameNormalizedPhone(p.payerPhone, telephoneInscription) ||
+            isSameNormalizedPhone(p.telephonePaiement, telephoneInscription)));
+      if (matchesMember && (p.status === 'En attente' || p.statut === 'en_attente')) {
         p.status = 'Validé';
+        p.statut = 'valide';
         p.validatedAt = nowIso;
+        if (telephonePaiement && !p.telephonePaiement) {
+          p.telephonePaiement = telephonePaiement;
+          p.payerPhone = telephonePaiement;
+        }
+        updatedAbonnementIds.push(p.id);
       }
     }
 
+    const paymentId = `pay-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
     const payment: SubscriptionPayment = {
-      id: `pay-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      id: paymentId,
       providerId: provider?.id || user.id,
+      expertId: provider?.id || user.id,
+      userId: user.id,
+      accountUserId: user.id,
+      matricule: provider?.matricule || user.matricule,
       providerName: provider?.name || user.name,
+      nomExpert: provider?.name || user.name,
       accountType: user.role === 'ENTREPRISE' ? 'ENTREPRISE' : user.role === 'PRESTATAIRE' ? 'PRESTATAIRE' : 'CLIENT',
       accountCategory: (provider?.accountCategory || 'EXPERT') as AccountCategory,
       operator: operatorRaw,
+      operateur: operatorRaw,
       amountCdf,
+      montant: amountCdf,
       currency,
       paidAmount: convertFromCdf(amountCdf, currency, db.exchangeRates),
-      transactionRef,
+      payerPhone: telephonePaiement,
+      telephonePaiement,
+      telephoneInscription,
+      transactionRef: normTxRef || transactionRef,
+      referenceTransaction: normTxRef || transactionRef,
       proofImageName,
       proofDataUrl,
+      captureUrl: proofDataUrl,
       status: 'Validé' as const,
+      statut: 'valide',
       receiptCode: `NAYO-REC-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 899)}`,
       createdAt: sanitizeText(req.body?.paidAt, 40) || nowIso,
+      dateSoumission: sanitizeText(req.body?.paidAt, 40) || nowIso,
       validatedAt: nowIso,
     };
+
+    if (!Array.isArray(db.paiementsRecus)) db.paiementsRecus = [];
+    const effectiveRef = normTxRef || transactionRef;
+    const paiementRecu: PaiementRecu = {
+      id: `pr-admin-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      operator: operatorRaw,
+      operateur: operatorRaw,
+      transactionRef: effectiveRef,
+      referenceTransaction: effectiveRef,
+      reference: effectiveRef,
+      amountCdf,
+      montant: amountCdf,
+      senderPhone: telephonePaiement,
+      numeroPayeur: telephonePaiement,
+      telephonePaiement,
+      telephoneInscription,
+      senderName: provider?.name || user.name,
+      nomExpert: provider?.name || user.name,
+      expertId: provider?.id || user.id,
+      abonnementId: updatedAbonnementIds[0] || payment.id,
+      matchedAbonnementId: updatedAbonnementIds[0] || payment.id,
+      receivedAtIso: nowIso,
+      dateValidation: nowIso,
+      source: 'validation_manuelle_admin',
+      createdAt: nowIso,
+      rawSmsText: `Validation manuelle admin pour ${provider?.name || user.name} — Réf: ${effectiveRef} — Tél payeur: ${telephonePaiement || 'non précisé'}`,
+    };
+    payment.matchedPaiementRecuId = paiementRecu.id;
     db.payments.unshift(payment);
-    addAdminLog('Validation Paiement Administrateur', `${user.name} — ${operatorRaw} (${amountCdf.toLocaleString('fr-FR')} CDF)`);
+    db.paiementsRecus.unshift(paiementRecu);
+
+    syncLinkedClientExpertRecords(db, {
+      userId: user.id,
+      providerId: provider?.id,
+      forceSubscriptionFromProvider: true,
+    });
+    addAdminLog('Validation Paiement Administrateur', `${user.name} — ${operatorRaw} (${amountCdf.toLocaleString('fr-FR')} CDF) [Réf: ${effectiveRef}]`);
     saveDatabase();
     triggerAutomaticBackup('AUTO_PAIEMENT');
     res.status(201).json({
       payment,
+      paiementRecu,
+      updatedAbonnementIds,
       payments: db.payments,
+      paiementsRecus: db.paiementsRecus,
       stats: computePlatformStats(),
       logs: db.adminLogs,
     });
@@ -516,6 +600,7 @@ export function registerAdminOpsRoutes(app: Express): void {
 
   app.post('/api/admin/payments/:id/decision', requireAuth, requireRole('ADMIN'), (req, res) => {
     const db = getDb();
+    if (!Array.isArray(db.paiementsRecus)) db.paiementsRecus = [];
     const payment = db.payments.find((p) => p.id === req.params.id);
     if (!payment) {
       res.status(404).json({ error: 'Paiement / capture introuvable.' });
@@ -523,11 +608,13 @@ export function registerAdminOpsRoutes(app: Express): void {
     }
     const decision = sanitizeText(req.body?.decision, 20).toUpperCase() === 'REFUSER' ? 'REFUSER' : 'VALIDER';
     const reason = sanitizeText(req.body?.reason, 220) || 'Capture non conforme ou illisible.';
-    const provider = db.providers.find((p) => p.id === payment.providerId) || null;
+    const provider = db.providers.find((p) => p.id === payment.providerId || p.id === payment.expertId) || null;
     const nowIso = new Date().toISOString();
+    let paiementRecu: PaiementRecu | null = null;
 
     if (decision === 'VALIDER') {
       payment.status = 'Validé';
+      payment.statut = 'valide';
       payment.validatedAt = nowIso;
       payment.rejectionReason = undefined;
       payment.verificationStatus = 'CORRECT';
@@ -549,6 +636,51 @@ export function registerAdminOpsRoutes(app: Express): void {
         provider.verified = true;
         provider.dispoNow = true;
       }
+
+      const effectiveRef = normalizeRefKey(payment.referenceTransaction || payment.transactionRef) || payment.transactionRef;
+      const existingTrace = db.paiementsRecus.find(
+        (pr) =>
+          pr.abonnementId === payment.id ||
+          pr.matchedAbonnementId === payment.id ||
+          (effectiveRef && normalizeRefKey(pr.referenceTransaction || pr.transactionRef) === effectiveRef)
+      );
+      if (!existingTrace) {
+        paiementRecu = {
+          id: `pr-val-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+          operator: payment.operateur || payment.operator || 'M-Pesa',
+          operateur: payment.operateur || payment.operator || 'M-Pesa',
+          transactionRef: effectiveRef,
+          referenceTransaction: effectiveRef,
+          reference: effectiveRef,
+          amountCdf: Number(payment.montant ?? payment.amountCdf) || 0,
+          montant: Number(payment.montant ?? payment.amountCdf) || 0,
+          senderPhone: payment.telephonePaiement || payment.payerPhone,
+          numeroPayeur: payment.telephonePaiement || payment.payerPhone,
+          telephonePaiement: payment.telephonePaiement || payment.payerPhone,
+          telephoneInscription: payment.telephoneInscription || provider?.phone,
+          senderName: payment.nomExpert || payment.providerName,
+          nomExpert: payment.nomExpert || payment.providerName,
+          expertId: payment.expertId || payment.providerId,
+          abonnementId: payment.id,
+          matchedAbonnementId: payment.id,
+          receivedAtIso: nowIso,
+          dateValidation: nowIso,
+          source: 'validation_manuelle_admin',
+          createdAt: nowIso,
+          rawSmsText: `Validation manuelle admin (capture ${payment.id}) — Réf: ${effectiveRef} — Tél payeur: ${payment.telephonePaiement || payment.payerPhone || 'non précisé'}`,
+        };
+        db.paiementsRecus.unshift(paiementRecu);
+        payment.matchedPaiementRecuId = paiementRecu.id;
+      } else {
+        paiementRecu = existingTrace;
+        payment.matchedPaiementRecuId = existingTrace.id;
+      }
+
+      syncLinkedClientExpertRecords(db, {
+        userId: payment.accountUserId || payment.userId || provider?.userId,
+        providerId: provider?.id,
+        forceSubscriptionFromProvider: true,
+      });
       addAdminLog(
         'Validation Capture Abonnement (1 clic)',
         `${payment.providerName} — ${payment.amountCdf.toLocaleString('fr-FR')} CDF [${catMeta.shortLabel}] (Réf: ${payment.transactionRef})`
@@ -559,11 +691,12 @@ export function registerAdminOpsRoutes(app: Express): void {
         actorMatricule: 'ADMIN-NAYO',
         targetName: payment.providerName,
         targetMatricule: provider?.matricule,
-        summary: `Capture validée en 1 clic (${payment.amountCdf} CDF, ${catMeta.shortLabel}, Réf ${payment.transactionRef}) — profil ACTIF à la seconde près jusqu'au ${formatDateTimeExactCongo(endIso)}.`,
+        summary: `Capture validée en 1 clic (${payment.amountCdf} CDF, ${catMeta.shortLabel}, Réf ${payment.transactionRef}) — profil ACTIF jusqu'au ${formatDateTimeExactCongo(endIso)}.`,
         refCode: payment.receiptCode,
       });
     } else {
       payment.status = 'Rejeté';
+      payment.statut = 'refuse';
       payment.rejectionReason = reason;
       payment.verificationStatus = 'REJETÉE';
       if (provider && provider.subscriptionStatus !== 'ACTIF') {
@@ -586,11 +719,290 @@ export function registerAdminOpsRoutes(app: Express): void {
     triggerAutomaticBackup('AUTO_PAIEMENT');
     res.json({
       payment,
+      paiementRecu,
       payments: db.payments,
+      paiementsRecus: db.paiementsRecus,
       provider,
       stats: computePlatformStats(),
       logs: db.adminLogs,
     });
+  });
+
+  // DÉFAUT 3 — [VÉRIFIER UNE RÉCLAMATION] Recherche unifiée par référence, téléphone payeur ou téléphone inscription
+  app.get('/api/admin/reclamations/search', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    const rawQ = sanitizeText(typeof req.query?.q === 'string' ? req.query.q : '', 120);
+    if (!rawQ) {
+      res.status(400).json({ error: 'Saisissez une référence, un numéro payeur ou un numéro d’inscription.' });
+      return;
+    }
+    const qLower = rawQ.toLowerCase();
+    const qRef = normalizeRefKey(rawQ);
+    const qPhone = normalizePhoneDigits(rawQ);
+    const hasPhoneQuery = qPhone.length >= 8;
+
+    const matchedUser =
+      db.users.find(
+        (u) =>
+          (hasPhoneQuery && isSameNormalizedPhone(u.phone, rawQ)) ||
+          (u.matricule && normalizeRefKey(u.matricule) === qRef) ||
+          u.id === rawQ ||
+          (qLower.length >= 3 && u.name.toLowerCase().includes(qLower))
+      ) || null;
+
+    const matchedProvider =
+      db.providers.find(
+        (p) =>
+          (matchedUser?.providerId && p.id === matchedUser.providerId) ||
+          (matchedUser && p.userId === matchedUser.id) ||
+          (matchedUser?.linkedPersonId && p.linkedPersonId === matchedUser.linkedPersonId) ||
+          (hasPhoneQuery && isSameNormalizedPhone(p.phone, rawQ)) ||
+          (p.matricule && normalizeRefKey(p.matricule) === qRef) ||
+          p.id === rawQ ||
+          (qLower.length >= 3 && p.name.toLowerCase().includes(qLower))
+      ) || null;
+
+    const knownPhones = [
+      matchedUser?.phone,
+      matchedProvider?.phone,
+      hasPhoneQuery ? rawQ : '',
+    ].filter((ph): ph is string => Boolean(ph && normalizePhoneDigits(ph).length >= 8));
+
+    const matchReasonsById: Record<string, string[]> = {};
+    const addReason = (id: string, reason: string) => {
+      if (!matchReasonsById[id]) matchReasonsById[id] = [];
+      if (!matchReasonsById[id].includes(reason)) matchReasonsById[id].push(reason);
+    };
+
+    const leftAbonnements = (db.payments || []).filter((a) => {
+      const aRef = normalizeRefKey(a.referenceTransaction || a.transactionRef);
+      let matched = false;
+      if (qRef.length >= 4 && aRef && (aRef === qRef || aRef.includes(qRef))) {
+        addReason(a.id, `Référence : ${a.referenceTransaction || a.transactionRef}`);
+        matched = true;
+      }
+      if (hasPhoneQuery && (isSameNormalizedPhone(a.telephonePaiement, rawQ) || isSameNormalizedPhone(a.payerPhone, rawQ))) {
+        addReason(a.id, `Tél. paiement : ${a.telephonePaiement || a.payerPhone}`);
+        matched = true;
+      }
+      if (hasPhoneQuery && isSameNormalizedPhone(a.telephoneInscription, rawQ)) {
+        addReason(a.id, `Tél. inscription : ${a.telephoneInscription}`);
+        matched = true;
+      }
+      if (matchedProvider && (a.providerId === matchedProvider.id || a.expertId === matchedProvider.id)) {
+        addReason(a.id, `Expert : ${matchedProvider.matricule || matchedProvider.name}`);
+        matched = true;
+      }
+      if (matchedUser && (a.userId === matchedUser.id || a.accountUserId === matchedUser.id)) {
+        addReason(a.id, `Compte : ${matchedUser.matricule || matchedUser.name}`);
+        matched = true;
+      }
+      if (!matched && knownPhones.some((kp) => isSameNormalizedPhone(a.telephoneInscription, kp) || isSameNormalizedPhone(a.telephonePaiement, kp) || isSameNormalizedPhone(a.payerPhone, kp))) {
+        addReason(a.id, 'Téléphone associé au profil');
+        matched = true;
+      }
+      if (!matched && qLower.length >= 3 && (a.nomExpert || a.providerName || '').toLowerCase().includes(qLower)) {
+        addReason(a.id, `Nom : ${a.nomExpert || a.providerName}`);
+        matched = true;
+      }
+      return matched;
+    });
+
+    const aboRefs = leftAbonnements
+      .map((a) => normalizeRefKey(a.referenceTransaction || a.transactionRef))
+      .filter((r) => r.length >= 4);
+    const aboIds = new Set(leftAbonnements.map((a) => a.id));
+
+    const rightPaiementsRecus = (db.paiementsRecus || []).filter((s) => {
+      const sRef = normalizeRefKey(s.referenceTransaction || s.transactionRef || s.reference || '');
+      let matched = false;
+      if (qRef.length >= 4 && sRef && (sRef === qRef || sRef.includes(qRef))) {
+        addReason(s.id, `Référence : ${s.referenceTransaction || s.transactionRef || s.reference}`);
+        matched = true;
+      }
+      if (hasPhoneQuery && (isSameNormalizedPhone(s.telephonePaiement, rawQ) || isSameNormalizedPhone(s.numeroPayeur, rawQ) || isSameNormalizedPhone(s.senderPhone, rawQ))) {
+        addReason(s.id, `Tél. paiement : ${s.telephonePaiement || s.numeroPayeur || s.senderPhone}`);
+        matched = true;
+      }
+      if (hasPhoneQuery && isSameNormalizedPhone(s.telephoneInscription, rawQ)) {
+        addReason(s.id, `Tél. inscription : ${s.telephoneInscription}`);
+        matched = true;
+      }
+      if (sRef && aboRefs.includes(sRef)) {
+        addReason(s.id, `Correspond à la référence soumise (${sRef})`);
+        matched = true;
+      }
+      if ((s.abonnementId && aboIds.has(s.abonnementId)) || (s.matchedAbonnementId && aboIds.has(s.matchedAbonnementId))) {
+        addReason(s.id, 'Lié à l’abonnement soumis');
+        matched = true;
+      }
+      if (matchedProvider && s.expertId === matchedProvider.id) {
+        addReason(s.id, `Expert : ${matchedProvider.matricule || matchedProvider.name}`);
+        matched = true;
+      }
+      if (!matched && knownPhones.some((kp) => isSameNormalizedPhone(s.telephonePaiement, kp) || isSameNormalizedPhone(s.numeroPayeur, kp) || isSameNormalizedPhone(s.senderPhone, kp) || isSameNormalizedPhone(s.telephoneInscription, kp))) {
+        addReason(s.id, 'Téléphone associé au profil');
+        matched = true;
+      }
+      return matched;
+    });
+
+    const blockedAttempts = (db.blockedAttempts || []).filter((b) => {
+      const bRef = normalizeRefKey(b.transactionRef);
+      return (
+        (qRef.length >= 4 && bRef && (bRef === qRef || bRef.includes(qRef))) ||
+        (hasPhoneQuery && isSameNormalizedPhone(b.userPhone, rawQ)) ||
+        (matchedUser && b.userId === matchedUser.id)
+      );
+    });
+
+    const exactSmsMatch =
+      rightPaiementsRecus.find((s) => {
+        const sRef = normalizeRefKey(s.referenceTransaction || s.transactionRef || s.reference || '');
+        return (qRef.length >= 4 && sRef === qRef) || (sRef && aboRefs.includes(sRef));
+      }) ||
+      rightPaiementsRecus[0] ||
+      null;
+
+    const hasValidatedAbo = leftAbonnements.some((a) => a.status === 'Validé' || a.statut === 'valide');
+    const suggestedVerdict: ReclamationVerdict =
+      rightPaiementsRecus.length > 0 || hasValidatedAbo
+        ? 'VRAI'
+        : leftAbonnements.length > 0
+          ? 'ORANGE'
+          : 'FAUX';
+
+    res.json({
+      query: rawQ,
+      leftAbonnements,
+      rightPaiementsRecus,
+      blockedAttempts,
+      matchedUser: matchedUser ? sanitizeUserForAdmin(matchedUser) : null,
+      matchedProvider,
+      matchReasonsById,
+      suggestedVerdict,
+      exactSmsMatch,
+    });
+  });
+
+  app.post('/api/admin/reclamations', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    if (!Array.isArray(db.reclamations)) db.reclamations = [];
+    if (!Array.isArray(db.paiementsRecus)) db.paiementsRecus = [];
+    const nowIso = new Date().toISOString();
+    const verdictRaw = sanitizeText(req.body?.verdict, 20).toUpperCase();
+    const verdict: ReclamationVerdict =
+      verdictRaw === 'VRAI' || verdictRaw === 'VERTE'
+        ? 'VRAI'
+        : verdictRaw === 'ORANGE'
+          ? 'ORANGE'
+          : 'FAUX';
+    const providerId = sanitizeText(req.body?.providerId, 128);
+    const providerName = sanitizeText(req.body?.providerName, 160) || 'Membre';
+    const providerPhone = sanitizeText(req.body?.providerPhone, 40) || undefined;
+    const transactionRef = normalizeRefKey(sanitizeText(req.body?.transactionRef, 80)) || sanitizeText(req.body?.transactionRef, 80);
+    const operator = sanitizeText(req.body?.operator, 40) || 'M-Pesa';
+    const amountCdf = Math.max(0, Math.round(Number(req.body?.amountCdf) || 0));
+    const approveAccount = Boolean(req.body?.approveAccount);
+
+    const reclamation: ReclamationRecord = {
+      id: `rec-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      providerId,
+      providerName,
+      providerPhone,
+      transactionRef,
+      operator,
+      amountCdf,
+      submissionDate: nowIso,
+      verdict,
+      adminVerdictNote: sanitizeText(req.body?.adminVerdictNote, 400) || undefined,
+      reviewed: true,
+      approved: approveAccount && verdict === 'VRAI',
+      searchQuery: sanitizeText(req.body?.searchQuery, 120) || undefined,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    db.reclamations.unshift(reclamation);
+
+    let provider = db.providers.find((p) => p.id === providerId) || null;
+    if (approveAccount && verdict === 'VRAI' && provider) {
+      const endIso = new Date(Date.now() + 30 * 86400000).toISOString();
+      provider.subscriptionStatus = 'ACTIF';
+      provider.subscriptionStartAt = nowIso;
+      provider.subscriptionEndAt = endIso;
+      provider.verified = true;
+      syncLinkedClientExpertRecords(db, {
+        userId: provider.userId,
+        providerId: provider.id,
+        forceSubscriptionFromProvider: true,
+      });
+    }
+
+    addAdminLog('Verdict Réclamation', `${providerName} — ${verdict} (${transactionRef || 'sans réf'})`);
+    saveDatabase();
+    res.status(201).json({ reclamation, provider, reclamations: db.reclamations });
+  });
+
+  app.post('/api/admin/paiements-recus', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    if (!Array.isArray(db.paiementsRecus)) db.paiementsRecus = [];
+    const nowIso = new Date().toISOString();
+    const rawMessage = sanitizeText(req.body?.rawMessage || req.body?.rawSmsText, 1000);
+    const operator = sanitizeText(req.body?.operator || req.body?.operateur, 40) || 'M-Pesa';
+    const rawRef = sanitizeText(req.body?.referenceTransaction || req.body?.transactionRef || req.body?.reference, 80);
+    const extractedRef =
+      rawRef ||
+      (rawMessage.match(/\b([A-Z]{2}\d{6}\.\d{4}\.[A-Z]\d{4,6}|[A-Z0-9]{9,14})\b/i)?.[1] || '');
+    const normRef = normalizeRefKey(extractedRef);
+    const rawAmount = Number(req.body?.amountCdf ?? req.body?.montant);
+    const extractedAmount =
+      Number.isFinite(rawAmount) && rawAmount > 0
+        ? Math.round(rawAmount)
+        : Number((rawMessage.match(/(\d[\d\s.,]{2,10})\s*(?:CDF|FC)/i)?.[1] || '0').replace(/[^\d]/g, '')) || 0;
+    const rawPhone = sanitizeText(
+      req.body?.telephonePaiement || req.body?.senderPhone || req.body?.numeroPayeur,
+      40
+    );
+    const normPhone = normalizePhoneDigits(rawPhone);
+    const telephonePaiement = normPhone.length >= 9 ? `+${normPhone}` : rawPhone || undefined;
+
+    const matchedAbo = db.payments.find(
+      (a) =>
+        (normRef && normalizeRefKey(a.referenceTransaction || a.transactionRef) === normRef) ||
+        (normPhone.length >= 9 &&
+          (isSameNormalizedPhone(a.telephonePaiement, telephonePaiement) ||
+            isSameNormalizedPhone(a.payerPhone, telephonePaiement)))
+    );
+
+    const paiementRecu: PaiementRecu = {
+      id: `pr-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      operator,
+      operateur: operator,
+      transactionRef: normRef || extractedRef,
+      referenceTransaction: normRef || extractedRef,
+      reference: normRef || extractedRef,
+      amountCdf: extractedAmount,
+      montant: extractedAmount,
+      senderPhone: telephonePaiement,
+      numeroPayeur: telephonePaiement,
+      telephonePaiement,
+      telephoneInscription: matchedAbo?.telephoneInscription,
+      senderName: sanitizeText(req.body?.senderName, 120) || matchedAbo?.nomExpert || matchedAbo?.providerName,
+      nomExpert: matchedAbo?.nomExpert || matchedAbo?.providerName,
+      expertId: matchedAbo?.expertId || matchedAbo?.providerId,
+      abonnementId: matchedAbo?.id,
+      matchedAbonnementId: matchedAbo?.id,
+      receivedAtIso: nowIso,
+      dateValidation: nowIso,
+      rawSmsText: rawMessage || undefined,
+      rawMessage: rawMessage || undefined,
+      source: 'ADMIN_MANUAL',
+      createdAt: nowIso,
+    };
+    db.paiementsRecus.unshift(paiementRecu);
+    addAdminLog('Ajout SMS / Paiement Reçu', `${operator} — ${extractedAmount} CDF (Réf: ${normRef || 'N/A'})`);
+    saveDatabase();
+    res.status(201).json({ paiementRecu, paiementsRecus: db.paiementsRecus });
   });
 
   // OUTIL ADMIN : VÉRIFIER UNE RÉFÉRENCE (Point 10)
