@@ -300,19 +300,11 @@ service cloud.firestore {
     }
 
     // Index d'authentification haché (aucune donnée personnelle : ni nom, ni téléphone, ni e-mail, ni code en clair)
+    // Création réservée Admin uniquement (plus aucune création libre publique). Lecture get par ID SHA-256 exact uniquement (nécessaire au parcours de connexion cross-conteneur sans Admin SDK).
     match /auth_lookup/{lookupId} {
-      allow get: if isValidId(lookupId);
+      allow get: if isValidId(lookupId) && lookupId.matches('^(em|ph|mt)_[a-f0-9]{48}$');
       allow list: if false;
-      allow create: if isValidId(lookupId) && (
-        isAdmin() || (
-          !hasSecretAdFields(incoming())
-          && incoming().keys().hasOnly(['id', 'userId', 'matricule', 'role', 'province', 'commune', 'suspended', 'secretHash', 'passwordHash', 'createdAt', 'updatedAt'])
-          && incoming().userId is string && incoming().userId.size() >= 1 && incoming().userId.size() <= 128
-          && incoming().matricule is string && incoming().matricule.size() >= 1 && incoming().matricule.size() <= 60
-          && incoming().role in ['CLIENT', 'PRESTATAIRE', 'ENTREPRISE']
-        )
-      );
-      allow update, delete: if isValidId(lookupId) && isAdmin();
+      allow create, update, delete: if isValidId(lookupId) && isAdmin();
     }
 
     // Signalements & Remarques clients : création connectée, lecture / gestion Admin uniquement
@@ -334,35 +326,263 @@ service cloud.firestore {
       allow create, update, delete: if isValidId(id) && isAdmin();
     }
 
-    // Collections sensibles / soumissions (création connectée, lecture/gestion Admin uniquement)
+    // Helpers de validation stricte pour les 8 collections de soumission (Règle 31)
+    function isValidSubmissionOwnerIfPresent(data) {
+      return !('userId' in data) || (isSignedIn() && data.userId is string && data.userId == request.auth.uid);
+    }
+
+    function isValidDemandeCreate(data, docId) {
+      return !hasSecretAdFields(data)
+        && data.keys().hasAll(['id', 'requestType', 'clientName', 'commune', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'userId', 'requestType', 'clientName', 'clientPhone', 'providerId', 'providerName',
+          'serviceLabel', 'commune', 'destinationText', 'estimatedPriceCdf', 'etaMinutes',
+          'gpsLat', 'gpsLng', 'details', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.id == docId
+        && data.requestType in ['DEVIS', 'COURSE', 'SERVICE', 'MATERIAUX']
+        && data.status == 'EN_ATTENTE'
+        && data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 140
+        && data.commune is string && data.commune.size() >= 1 && data.commune.size() <= 80
+        && (!('clientPhone' in data) || (data.clientPhone is string && data.clientPhone.size() <= 40))
+        && (!('providerId' in data) || (data.providerId is string && data.providerId.size() <= 128))
+        && (!('providerName' in data) || (data.providerName is string && data.providerName.size() <= 160))
+        && (!('serviceLabel' in data) || (data.serviceLabel is string && data.serviceLabel.size() <= 180))
+        && (!('destinationText' in data) || (data.destinationText is string && data.destinationText.size() <= 240))
+        && (!('details' in data) || (data.details is string && data.details.size() <= 1200))
+        && (!('estimatedPriceCdf' in data) || (data.estimatedPriceCdf is number && data.estimatedPriceCdf >= 0 && data.estimatedPriceCdf <= 1000000000))
+        && (!('etaMinutes' in data) || (data.etaMinutes is number && data.etaMinutes >= 0 && data.etaMinutes <= 10000))
+        && (!('gpsLat' in data) || (data.gpsLat is number && data.gpsLat >= -90 && data.gpsLat <= 90))
+        && (!('gpsLng' in data) || (data.gpsLng is number && data.gpsLng >= -180 && data.gpsLng <= 180))
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidVendeurCreate(data, docId) {
+      return !hasSecretAdFields(data)
+        && data.keys().hasAll(['id', 'name', 'commune', 'subscriptionStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'userId', 'matricule', 'name', 'phone', 'shopName', 'specialty',
+          'commune', 'quartier', 'deliveryToday', 'avatarDataUrl', 'subscriptionStatus',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == docId
+        && data.subscriptionStatus == 'EN ATTENTE'
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.commune is string && data.commune.size() >= 1 && data.commune.size() <= 80
+        && (!('matricule' in data) || (data.matricule is string && data.matricule.size() <= 60))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && (!('shopName' in data) || (data.shopName is string && data.shopName.size() <= 160))
+        && (!('specialty' in data) || (data.specialty is string && data.specialty.size() <= 160))
+        && (!('quartier' in data) || (data.quartier is string && data.quartier.size() <= 100))
+        && (!('deliveryToday' in data) || data.deliveryToday is bool)
+        && (!('avatarDataUrl' in data) || (data.avatarDataUrl is string && data.avatarDataUrl.size() <= 550000))
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidFournisseurCreate(data, docId) {
+      return !hasSecretAdFields(data)
+        && data.keys().hasAll(['id', 'name', 'commune', 'subscriptionStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'userId', 'matricule', 'name', 'phone', 'companyName', 'supplyDomain',
+          'commune', 'stockQuantityLabel', 'deliveryToday', 'avatarDataUrl',
+          'companyLogoDataUrl', 'subscriptionStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.id == docId
+        && data.subscriptionStatus == 'EN ATTENTE'
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.commune is string && data.commune.size() >= 1 && data.commune.size() <= 80
+        && (!('matricule' in data) || (data.matricule is string && data.matricule.size() <= 60))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && (!('companyName' in data) || (data.companyName is string && data.companyName.size() <= 160))
+        && (!('supplyDomain' in data) || (data.supplyDomain is string && data.supplyDomain.size() <= 160))
+        && (!('stockQuantityLabel' in data) || (data.stockQuantityLabel is string && data.stockQuantityLabel.size() <= 120))
+        && (!('deliveryToday' in data) || data.deliveryToday is bool)
+        && (!('avatarDataUrl' in data) || (data.avatarDataUrl is string && data.avatarDataUrl.size() <= 550000))
+        && (!('companyLogoDataUrl' in data) || (data.companyLogoDataUrl is string && data.companyLogoDataUrl.size() <= 550000))
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidCandidatEmploiCreate(data, docId) {
+      return !hasSecretAdFields(data)
+        && data.keys().hasAll(['id', 'jobOfferId', 'fullName', 'phone', 'email', 'commune', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'userId', 'jobOfferId', 'jobTitle', 'fullName', 'phone', 'email',
+          'commune', 'desiredTrade', 'experience', 'motivation', 'cvFileName',
+          'cvDataUrl', 'passportPhotoDataUrl', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.id == docId
+        && data.status == 'NOUVEAU'
+        && data.jobOfferId is string && data.jobOfferId.size() >= 1 && data.jobOfferId.size() <= 128
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 160
+        && data.phone is string && data.phone.size() >= 4 && data.phone.size() <= 40
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.commune is string && data.commune.size() >= 1 && data.commune.size() <= 80
+        && (!('jobTitle' in data) || (data.jobTitle is string && data.jobTitle.size() <= 160))
+        && (!('desiredTrade' in data) || (data.desiredTrade is string && data.desiredTrade.size() <= 140))
+        && (!('experience' in data) || (data.experience is string && data.experience.size() <= 160))
+        && (!('motivation' in data) || (data.motivation is string && data.motivation.size() <= 1200))
+        && (!('cvFileName' in data) || (data.cvFileName is string && data.cvFileName.size() <= 160))
+        && (!('cvDataUrl' in data) || (data.cvDataUrl is string && data.cvDataUrl.size() <= 550000))
+        && (!('passportPhotoDataUrl' in data) || (data.passportPhotoDataUrl is string && data.passportPhotoDataUrl.size() <= 550000))
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAlerteSosCreate(data, docId) {
+      return !hasSecretAdFields(data)
+        && data.keys().hasAll(['id', 'reporterName', 'accountType', 'commune', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'userId', 'reporterId', 'reporterName', 'reporterPhone', 'reporterMatricule',
+          'accountType', 'commune', 'quartier', 'avenue', 'gpsLat', 'gpsLng',
+          'mapsUrl', 'orderId', 'note', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.id == docId
+        && data.status == 'NOUVEAU'
+        && data.accountType in ['CLIENT', 'PRESTATAIRE', 'ENTREPRISE', 'VISITEUR']
+        && data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 160
+        && data.commune is string && data.commune.size() >= 1 && data.commune.size() <= 80
+        && (!('reporterId' in data) || (data.reporterId is string && data.reporterId.size() <= 128))
+        && (!('reporterPhone' in data) || (data.reporterPhone is string && data.reporterPhone.size() <= 40))
+        && (!('reporterMatricule' in data) || (data.reporterMatricule is string && data.reporterMatricule.size() <= 60))
+        && (!('quartier' in data) || (data.quartier is string && data.quartier.size() <= 100))
+        && (!('avenue' in data) || (data.avenue is string && data.avenue.size() <= 140))
+        && (!('gpsLat' in data) || (data.gpsLat is number && data.gpsLat >= -90 && data.gpsLat <= 90))
+        && (!('gpsLng' in data) || (data.gpsLng is number && data.gpsLng >= -180 && data.gpsLng <= 180))
+        && (!('mapsUrl' in data) || (data.mapsUrl is string && data.mapsUrl.size() <= 300))
+        && (!('orderId' in data) || (data.orderId is string && data.orderId.size() <= 128))
+        && (!('note' in data) || (data.note is string && data.note.size() <= 600))
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAbonnementCreate(data, docId) {
+      return !hasSecretAdFields(data)
+        && data.keys().hasAll(['id', 'providerId', 'providerName', 'operator', 'amountCdf', 'transactionRef', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'providerId', 'userId', 'providerName', 'accountType', 'accountCategory',
+          'categoryCode', 'categoryLabel', 'durationDays', 'operator', 'amountCdf',
+          'expectedAmountCdf', 'paidAmountCdf', 'payerPhone', 'recipientPhone', 'recipientName',
+          'currency', 'paidAmount', 'transactionRef', 'proofImageName', 'proofDataUrl',
+          'proofHash', 'proofFileModifiedAt', 'verificationStatus', 'verificationCheckSummary',
+          'rejectionReason', 'status', 'receiptCode', 'createdAtIso', 'createdAt', 'updatedAt'
+        ])
+        && data.id == docId
+        && data.status == 'En attente'
+        && data.providerId is string && data.providerId.size() >= 1 && data.providerId.size() <= 128
+        && data.providerName is string && data.providerName.size() >= 1 && data.providerName.size() <= 160
+        && data.operator is string && data.operator.size() >= 2 && data.operator.size() <= 40
+        && data.transactionRef is string && data.transactionRef.size() >= 3 && data.transactionRef.size() <= 80
+        && data.amountCdf is int && data.amountCdf >= 100 && data.amountCdf <= 100000000
+        && (!('accountType' in data) || data.accountType in ['PRESTATAIRE', 'ENTREPRISE'])
+        && (!('accountCategory' in data) || (data.accountCategory is string && data.accountCategory.size() <= 40))
+        && (!('categoryCode' in data) || (data.categoryCode is string && data.categoryCode.size() <= 16))
+        && (!('categoryLabel' in data) || (data.categoryLabel is string && data.categoryLabel.size() <= 64))
+        && (!('durationDays' in data) || (data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 3660))
+        && (!('expectedAmountCdf' in data) || (data.expectedAmountCdf is int && data.expectedAmountCdf >= 0 && data.expectedAmountCdf <= 100000000))
+        && (!('paidAmountCdf' in data) || (data.paidAmountCdf is int && data.paidAmountCdf >= 0 && data.paidAmountCdf <= 100000000))
+        && (!('payerPhone' in data) || (data.payerPhone is string && data.payerPhone.size() <= 40))
+        && (!('recipientPhone' in data) || (data.recipientPhone is string && data.recipientPhone.size() <= 40))
+        && (!('recipientName' in data) || (data.recipientName is string && data.recipientName.size() <= 160))
+        && (!('currency' in data) || data.currency in ['CDF', 'USD'])
+        && (!('paidAmount' in data) || (data.paidAmount is int && data.paidAmount >= 0 && data.paidAmount <= 100000000))
+        && (!('proofImageName' in data) || (data.proofImageName is string && data.proofImageName.size() <= 140))
+        && (!('proofDataUrl' in data) || (data.proofDataUrl is string && data.proofDataUrl.size() <= 600000))
+        && (!('proofHash' in data) || (data.proofHash is string && data.proofHash.size() <= 128))
+        && (!('proofFileModifiedAt' in data) || data.proofFileModifiedAt is number)
+        && (!('verificationStatus' in data) || data.verificationStatus in ['CORRECT', 'REJETÉE'])
+        && (!('verificationCheckSummary' in data) || (data.verificationCheckSummary is string && data.verificationCheckSummary.size() <= 300))
+        && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300))
+        && (!('receiptCode' in data) || (data.receiptCode is string && data.receiptCode.size() <= 64))
+        && (!('createdAtIso' in data) || (data.createdAtIso is string && data.createdAtIso.size() <= 64))
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidTentativeBloqueeCreate(data, docId) {
+      return !hasSecretAdFields(data)
+        && data.keys().hasAll(['id', 'userName', 'accountCategory', 'operator', 'reasonCode', 'detail', 'reviewed', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'userId', 'userName', 'userPhone', 'accountCategory', 'operator',
+          'transactionRef', 'paidAmountCdf', 'recipientPhone', 'reasonCode', 'detail',
+          'reviewed', 'createdAtIso', 'createdAt', 'updatedAt'
+        ])
+        && data.id == docId
+        && data.reviewed == false
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 160
+        && data.accountCategory is string && data.accountCategory.size() >= 1 && data.accountCategory.size() <= 40
+        && data.operator is string && data.operator.size() >= 1 && data.operator.size() <= 40
+        && data.reasonCode is string && data.reasonCode.size() >= 2 && data.reasonCode.size() <= 60
+        && data.detail is string && data.detail.size() >= 1 && data.detail.size() <= 600
+        && (!('userPhone' in data) || (data.userPhone is string && data.userPhone.size() <= 40))
+        && (!('transactionRef' in data) || (data.transactionRef is string && data.transactionRef.size() <= 80))
+        && (!('paidAmountCdf' in data) || (data.paidAmountCdf is int && data.paidAmountCdf >= 0 && data.paidAmountCdf <= 100000000))
+        && (!('recipientPhone' in data) || (data.recipientPhone is string && data.recipientPhone.size() <= 40))
+        && (!('createdAtIso' in data) || (data.createdAtIso is string && data.createdAtIso.size() <= 64))
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidVerifIdentiteCreate(data, docId) {
+      return !hasSecretAdFields(data)
+        && data.keys().hasAll(['id', 'fullName', 'phone', 'accountType', 'province', 'commune', 'idDocType', 'idDocPhotoUrl', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'userId', 'providerId', 'matricule', 'fullName', 'phone', 'email',
+          'accountType', 'province', 'commune', 'addressExact', 'idDocType', 'idDocPhotoUrl',
+          'diplomaDocUrl', 'diplomaAutoVerified', 'authenticity', 'status', 'submittedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == docId
+        && data.status == 'EN_ATTENTE'
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 160
+        && data.phone is string && data.phone.size() >= 4 && data.phone.size() <= 40
+        && data.accountType in ['EXPERT', 'VENDEUR', 'FOURNISSEUR', 'ENTREPRISE', 'EMPLOYE']
+        && data.province is string && data.province.size() >= 1 && data.province.size() <= 80
+        && data.commune is string && data.commune.size() >= 1 && data.commune.size() <= 80
+        && data.idDocType is string && data.idDocType.size() >= 1 && data.idDocType.size() <= 60
+        && data.idDocPhotoUrl is string && data.idDocPhotoUrl.size() >= 10 && data.idDocPhotoUrl.size() <= 550000
+        && (!('providerId' in data) || (data.providerId is string && data.providerId.size() <= 128))
+        && (!('matricule' in data) || (data.matricule is string && data.matricule.size() <= 60))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && (!('addressExact' in data) || (data.addressExact is string && data.addressExact.size() <= 240))
+        && (!('diplomaDocUrl' in data) || (data.diplomaDocUrl is string && data.diplomaDocUrl.size() <= 550000))
+        && (!('diplomaAutoVerified' in data) || data.diplomaAutoVerified is bool)
+        && (!('submittedAt' in data) || (data.submittedAt is string && data.submittedAt.size() <= 64))
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    // Collections sensibles / soumissions (userId == request.auth.uid si présent, sinon schéma public contrôlé & borné; lecture/gestion Admin uniquement)
     match /demandes/{id} {
       allow get, list: if isAdmin();
-      allow create: if isSignedIn() && isValidId(id);
+      allow create: if isValidId(id) && (isAdmin() || (isValidSubmissionOwnerIfPresent(incoming()) && isValidDemandeCreate(incoming(), id)));
       allow update, delete: if isValidId(id) && isAdmin();
     }
     match /vendeurs/{id} {
       allow get, list: if isAdmin();
-      allow create: if isSignedIn() && isValidId(id);
+      allow create: if isValidId(id) && (isAdmin() || (isValidSubmissionOwnerIfPresent(incoming()) && isValidVendeurCreate(incoming(), id)));
       allow update, delete: if isValidId(id) && isAdmin();
     }
     match /fournisseurs/{id} {
       allow get, list: if isAdmin();
-      allow create: if isSignedIn() && isValidId(id);
+      allow create: if isValidId(id) && (isAdmin() || (isValidSubmissionOwnerIfPresent(incoming()) && isValidFournisseurCreate(incoming(), id)));
       allow update, delete: if isValidId(id) && isAdmin();
     }
     match /candidats_emploi/{id} {
       allow get, list: if isAdmin();
-      allow create: if isSignedIn() && isValidId(id);
+      allow create: if isValidId(id) && (isAdmin() || (isValidSubmissionOwnerIfPresent(incoming()) && isValidCandidatEmploiCreate(incoming(), id)));
       allow update, delete: if isValidId(id) && isAdmin();
     }
     match /alertes_sos/{id} {
       allow get, list: if isAdmin();
-      allow create: if isSignedIn() && isValidId(id);
+      allow create: if isValidId(id) && (isAdmin() || (isValidSubmissionOwnerIfPresent(incoming()) && isValidAlerteSosCreate(incoming(), id)));
       allow update, delete: if isValidId(id) && isAdmin();
     }
     match /abonnements/{id} {
       allow get, list: if isAdmin();
-      allow create: if isSignedIn() && isValidId(id);
+      allow create: if isValidId(id) && (isAdmin() || (isSignedIn() && isValidSubmissionOwnerIfPresent(incoming()) && isValidAbonnementCreate(incoming(), id)));
       allow update, delete: if isValidId(id) && isAdmin();
     }
     match /references_utilisees/{id} {
@@ -374,12 +594,12 @@ service cloud.firestore {
     }
     match /tentatives_bloquees/{id} {
       allow get, list: if isAdmin();
-      allow create: if isSignedIn() && isValidId(id);
+      allow create: if isValidId(id) && (isAdmin() || (isValidSubmissionOwnerIfPresent(incoming()) && isValidTentativeBloqueeCreate(incoming(), id)));
       allow update, delete: if isValidId(id) && isAdmin();
     }
     match /verifications_identite/{id} {
       allow get, list: if isAdmin();
-      allow create: if isSignedIn() && isValidId(id);
+      allow create: if isValidId(id) && (isAdmin() || (isSignedIn() && isValidSubmissionOwnerIfPresent(incoming()) && isValidVerifIdentiteCreate(incoming(), id)));
       allow update, delete: if isValidId(id) && isAdmin();
     }
 

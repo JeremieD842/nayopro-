@@ -428,10 +428,11 @@ export function getCodeVersioningEnvironment(): CodeVersioningEnvironmentInfo {
 
 export function renderRegistryMarkdown(registry: CodeVersionRegistry): string {
   const lines: string[] = [
-    '# VERSIONS_CODE.md — Registre Officiel des Versions NAYOpro (Règle 19)',
+    '# VERSIONS_CODE.md — Registre Officiel des Versions NAYOpro (Règle 19 à Règle 31)',
     '',
     '> **Accès & Sécurité** : Document de suivi du code réservé au Boss. **Aucun secret, clé API, jeton ou mot de passe n’y figure.**',
-    '> **Protection des données (Règle 18 + Règle 19)** : Un retour arrière du code ne touche jamais `data/`, `nayopro-backups-vault/`, Firestore ni Cloudinary. Les comptes, publications, paiements et historiques récents survivent intégralement.',
+    '> **Protection des données (Règle 18 + Règle 19 + Règle 30)** : Un retour arrière du code ne touche jamais `data/`, `nayopro-backups-vault/`, Firestore ni Cloudinary. Les comptes, publications, paiements et historiques récents survivent intégralement.',
+    '> **Constitution NAYOpro** : Texte complet de la Constitution détenu par le Boss, à intégrer quand il le fournira. Les entrées ci-dessous contiennent uniquement les résumés techniques réels issus de l’audit du code, sans texte normatif inventé.',
     '',
     `- **Dernière mise à jour** : ${registry.updatedAt}`,
     `- **Dernière version stable identifiée** : \`${registry.currentStableVersionId || 'aucune'}\``,
@@ -455,13 +456,25 @@ export function renderRegistryMarkdown(registry: CodeVersionRegistry): string {
       v.filesAffected.length > 0
         ? v.filesAffected.map((f) => `\`${f}\``).join(', ')
         : 'inconnu';
-    const snapCell = v.snapshotAvailable ? `Oui (${v.fileCount} fichiers)` : 'Non (historique antérieur)';
+    const snapCell = v.snapshotAvailable
+      ? `Oui (${v.fileCount} fichiers · SHA-256 ${v.manifestSha256 ? v.manifestSha256.slice(0, 12) : 'n/a'})`
+      : 'Non (absent sur disque / historique antérieur)';
     lines.push(
       `| \`${v.versionId}\` — ${v.label} | ${v.createdAt} | **${v.status}** | ${v.rulesIncluded} | ${snapCell} | ${filesCell} |`
     );
   }
 
-  lines.push('');
+  lines.push('', '## Résumés techniques vérifiés (sans texte normatif inventé)', '');
+  for (const v of registry.versions) {
+    lines.push(`### \`${v.versionId}\` (${v.createdAt} · **${v.status}**)`);
+    lines.push(`- **Périmètre** : ${v.rulesIncluded}`);
+    lines.push(`- **Résumé technique** : ${v.summary || 'aucun'}`);
+    if (v.notes) {
+      lines.push(`- **Note** : ${v.notes}`);
+    }
+    lines.push('');
+  }
+
   return lines.join('\n');
 }
 

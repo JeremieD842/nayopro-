@@ -1752,7 +1752,7 @@
     },
     "/auth_lookup/{lookupId}": {
       "schema": { "$ref": "#/entities/AuthLookup" },
-      "description": "Hashed identifier lookup records (no PII) for login by email, phone, or matricule."
+      "description": "Hashed identifier lookup records (no PII). Admin-only create/update/delete; get allowed only by exact 48-hex SHA-256 ID for login lookup; list disabled."
     },
     "/sauvegardes_admin/{backupId}": {
       "schema": { "$ref": "#/entities/SauvegardeAdmin" },
