@@ -2,15 +2,36 @@
 import crypto from 'node:crypto';
 import type { Express, Request, Response } from 'express';
 import { getDb, saveDatabase } from './store.ts';
-import { requireAuth, requireRole } from './serverContext.ts';
+import {
+  type AuthenticatedRequest,
+  optionalAuth,
+  requireAuth,
+  requireRole,
+  sanitizeText,
+} from './serverContext.ts';
+
+function sanitizePublicBook(book: Record<string, any>) {
+  const {
+    authorEmail: _ae,
+    authorPhone: _ap,
+    authorUserId: _au,
+    handwrittenSignatureData: _sig,
+    _seenViewKeys: _seen,
+    adminComment: _ac,
+    ...publicFields
+  } = book;
+  return publicFields;
+}
 
 export function registerBibliothequeRoutes(app: Express): void {
-  // 1. Liste publique des livres validés (STATUT === 'APPROVED')
-  app.get('/api/bibliotheque/books', (req: Request, res: Response) => {
+  // 1. Liste publique des livres validés (STATUT === 'APPROVED'), sans email/téléphone/signature privés
+  app.get('/api/bibliotheque/books', (_req: Request, res: Response) => {
     try {
       const db = getDb();
       if (!db.bibliothequeLivres) db.bibliothequeLivres = [];
-      const approved = db.bibliothequeLivres.filter((b) => b.status === 'APPROVED');
+      const approved = db.bibliothequeLivres
+        .filter((b) => b.status === 'APPROVED')
+        .map((b) => sanitizePublicBook(b as Record<string, any>));
       res.json(approved);
     } catch (err) {
       console.error('Erreur GET /api/bibliotheque/books:', err);
@@ -19,7 +40,7 @@ export function registerBibliothequeRoutes(app: Express): void {
   });
 
   // 2. Dépôt de livre par un auteur (avec prix CDF/USD, département, sous-service, signature manuscrite)
-  app.post('/api/bibliotheque/books', (req: Request, res: Response) => {
+  app.post('/api/bibliotheque/books', optionalAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
       const {
         title,
@@ -59,30 +80,31 @@ export function registerBibliothequeRoutes(app: Express): void {
 
       const newBook = {
         id: `book-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
-        title: String(title).trim(),
-        subtitle: subtitle ? String(subtitle).trim() : '',
-        authorName: String(authorName).trim(),
-        publisher: publisher ? String(publisher).trim() : '',
-        coverUrl: coverUrl ? String(coverUrl).trim() : '',
-        summary: String(summary).trim(),
-        language: String(language).trim(),
-        category: String(category).trim(),
-        departmentId: departmentId ? String(departmentId).trim() : 'general',
-        subServiceId: subServiceId ? String(subServiceId).trim() : 'general',
-        priceCdf: Number(priceCdf) || 0,
-        priceUsd: Number(priceUsd) || 0,
-        publicationDate: publicationDate ? String(publicationDate).trim() : dateStr,
-        keywords: Array.isArray(keywords) ? keywords : [],
+        title: sanitizeText(title, 200),
+        subtitle: subtitle ? sanitizeText(subtitle, 240) : '',
+        authorName: sanitizeText(authorName, 160),
+        publisher: publisher ? sanitizeText(publisher, 160) : '',
+        coverUrl: coverUrl ? sanitizeText(coverUrl, 600) : '',
+        summary: sanitizeText(summary, 2500),
+        language: sanitizeText(language, 20),
+        category: sanitizeText(category, 100),
+        departmentId: departmentId ? sanitizeText(departmentId, 60) : 'general',
+        subServiceId: subServiceId ? sanitizeText(subServiceId, 100) : 'general',
+        priceCdf: Math.max(0, Number(priceCdf) || 0),
+        priceUsd: Math.max(0, Number(priceUsd) || 0),
+        publicationDate: publicationDate ? sanitizeText(publicationDate, 40) : dateStr,
+        keywords: Array.isArray(keywords) ? keywords.map((k) => sanitizeText(k, 40)).filter(Boolean).slice(0, 20) : [],
         rightsDeclaration: Boolean(rightsDeclaration),
-        handwrittenSignatureData: String(handwrittenSignatureData),
+        handwrittenSignatureData: String(handwrittenSignatureData).slice(0, 300_000),
         signatureMeta: {
           date: dateStr,
           time: timeStr,
           versionDeclaration: 'V2.0-NAYOPRO-BIB',
           uniqueReference: uniqueRef,
         },
-        authorEmail: authorEmail ? String(authorEmail).trim() : '',
-        authorPhone: authorPhone ? String(authorPhone).trim() : '',
+        authorUserId: req.authUser?.id || '',
+        authorEmail: authorEmail ? sanitizeText(authorEmail, 160) : '',
+        authorPhone: authorPhone ? sanitizeText(authorPhone, 40) : '',
         status: 'PENDING' as const, // Aucun livre visible sans validation Admin
         createdAt: nowIso,
         updatedAt: nowIso,
@@ -153,12 +175,12 @@ export function registerBibliothequeRoutes(app: Express): void {
     }
   });
 
-  // 5. Achat de livre / Ajout à Mes Livres (CDF / USD)
-  app.post('/api/bibliotheque/buy', (req: Request, res: Response) => {
+  // 5. Achat de livre / Ajout à Mes Livres (CDF / USD) — strictement authentifié et rattaché au compte connecté
+  app.post('/api/bibliotheque/buy', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
       const { bookId, userEmail, currency, amount } = req.body || {};
-      if (!bookId || !userEmail) {
-        res.status(400).json({ error: 'Paramètres d’achat incomplets.' });
+      if (!bookId) {
+        res.status(400).json({ error: 'Identifiant du livre manquant.' });
         return;
       }
 
@@ -166,18 +188,37 @@ export function registerBibliothequeRoutes(app: Express): void {
       if (!db.bibliothequeAchats) db.bibliothequeAchats = [];
       if (!db.bibliothequeLivres) db.bibliothequeLivres = [];
 
-      const book = db.bibliothequeLivres.find((b) => b.id === bookId);
-      if (!book) {
-        res.status(404).json({ error: 'Ouvrage introuvable.' });
+      const caller = db.users.find((u) => u.id === req.authUser!.id);
+      if (!caller) {
+        res.status(404).json({ error: 'Compte utilisateur introuvable.' });
+        return;
+      }
+      const callerEmail = (caller.email || req.authUser?.email || '').trim().toLowerCase();
+      const requestedEmail = typeof userEmail === 'string' ? userEmail.trim().toLowerCase() : '';
+      if (
+        requestedEmail &&
+        req.authUser!.role !== 'ADMIN' &&
+        callerEmail &&
+        requestedEmail !== callerEmail
+      ) {
+        res.status(403).json({ error: 'Accès refusé : impossible d’acheter au nom d’un autre compte.' });
         return;
       }
 
+      const book = db.bibliothequeLivres.find((b) => b.id === bookId && b.status === 'APPROVED');
+      if (!book) {
+        res.status(404).json({ error: 'Ouvrage introuvable ou non validé.' });
+        return;
+      }
+
+      const purchaseEmail = callerEmail || requestedEmail || caller.phone || caller.id;
       const purchaseRecord = {
         id: `purch-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
         bookId,
-        userEmail: String(userEmail).trim(),
-        currency: currency || 'USD',
-        amount: Number(amount) || book.priceUsd || 0,
+        userId: caller.id,
+        userEmail: purchaseEmail,
+        currency: sanitizeText(currency, 10) || 'USD',
+        amount: Math.max(0, Number(amount) || book.priceUsd || 0),
         purchasedAt: new Date().toISOString(),
       };
 
@@ -191,18 +232,43 @@ export function registerBibliothequeRoutes(app: Express): void {
     }
   });
 
-  // 6. Mes Livres (Ouvrages achetés par l'utilisateur ou déposés)
-  app.get('/api/bibliotheque/my-books', (req: Request, res: Response) => {
+  // 6. Mes Livres (Ouvrages achetés par l'utilisateur connecté ou déposés par lui — strictement propriétaire ou Admin)
+  app.get('/api/bibliotheque/my-books', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
-      const email = req.query.email ? String(req.query.email).trim() : '';
       const db = getDb();
       if (!db.bibliothequeAchats) db.bibliothequeAchats = [];
       if (!db.bibliothequeLivres) db.bibliothequeLivres = [];
 
-      const userPurchases = db.bibliothequeAchats.filter((p) => p.userEmail.toLowerCase() === email.toLowerCase());
-      const purchasedBookIds = userPurchases.map((p) => p.bookId);
+      const caller = db.users.find((u) => u.id === req.authUser!.id);
+      if (!caller) {
+        res.status(404).json({ error: 'Compte utilisateur introuvable.' });
+        return;
+      }
+      const isAdmin = req.authUser!.role === 'ADMIN';
+      const callerEmail = (caller.email || req.authUser?.email || '').trim().toLowerCase();
+      const queryEmail = typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase() : '';
 
-      const myBooks = db.bibliothequeLivres.filter((b) => purchasedBookIds.includes(b.id) || (email && b.authorEmail.toLowerCase() === email.toLowerCase()));
+      if (!isAdmin && queryEmail && (!callerEmail || queryEmail !== callerEmail)) {
+        res.status(403).json({ error: 'Accès refusé aux ouvrages d’un autre utilisateur.' });
+        return;
+      }
+
+      const targetEmail = isAdmin && queryEmail ? queryEmail : callerEmail;
+      const userPurchases = db.bibliothequeAchats.filter(
+        (p) =>
+          p.userId === caller.id ||
+          (targetEmail && String(p.userEmail || '').trim().toLowerCase() === targetEmail)
+      );
+      const purchasedBookIds = new Set(userPurchases.map((p) => p.bookId));
+
+      const myBooks = db.bibliothequeLivres
+        .filter(
+          (b) =>
+            purchasedBookIds.has(b.id) ||
+            (b as { authorUserId?: string }).authorUserId === caller.id ||
+            (targetEmail && String(b.authorEmail || '').trim().toLowerCase() === targetEmail)
+        )
+        .map((b) => sanitizePublicBook(b as Record<string, any>));
 
       res.json(myBooks);
     } catch (err) {
@@ -220,7 +286,10 @@ export function registerBibliothequeRoutes(app: Express): void {
       const approved = db.bibliothequeLivres.filter((b) => b.status === 'APPROVED');
 
       // Recommandations intelligentes basées sur catégorie ou mots-clés
-      const recommended = approved.filter((b) => !currentCategory || b.category === currentCategory || (userInterests && b.summary.toLowerCase().includes(String(userInterests).toLowerCase()))).slice(0, 5);
+      const recommended = approved
+        .filter((b) => !currentCategory || b.category === currentCategory || (userInterests && b.summary.toLowerCase().includes(String(userInterests).toLowerCase())))
+        .slice(0, 5)
+        .map((b) => sanitizePublicBook(b as Record<string, any>));
 
       res.json({
         recommendations: recommended,
@@ -350,9 +419,9 @@ export function registerBibliothequeRoutes(app: Express): void {
       }
       const db = getDb();
       if (!db.bibliothequeLivres) db.bibliothequeLivres = [];
-      const book = db.bibliothequeLivres.find((b) => b.id === bookId);
+      const book = db.bibliothequeLivres.find((b) => b.id === bookId && b.status === 'APPROVED');
       if (!book) {
-        res.status(404).json({ error: 'Livre introuvable.' });
+        res.status(404).json({ error: 'Livre introuvable ou non publié.' });
         return;
       }
       const cleanUser = String(userId).trim().toLowerCase();

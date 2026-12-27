@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { BookMarked, BookOpen, ShieldCheck, ShoppingBag } from 'lucide-react';
+import { getAuthToken } from '../lib/api.ts';
 
 interface BookItem {
   id: string;
@@ -29,12 +30,24 @@ export const MesLivres: React.FC<MesLivresProps> = ({ userEmail, onReadBook }) =
   }, [userEmail]);
 
   const fetchMyBooks = async () => {
+    const token = getAuthToken();
+    if (!token) {
+      setMyBooks([]);
+      setLoading(false);
+      return;
+    }
     try {
       setLoading(true);
-      const res = await fetch(`/api/bibliotheque/my-books?email=${encodeURIComponent(userEmail)}`);
+      const res = await fetch(`/api/bibliotheque/my-books?email=${encodeURIComponent(userEmail)}`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
       if (res.ok) {
         const data = await res.json();
         setMyBooks(data);
+      } else {
+        setMyBooks([]);
       }
     } catch (err) {
       console.error('Erreur chargement mes livres:', err);

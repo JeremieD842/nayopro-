@@ -11,6 +11,7 @@ import {
   mergePreserveRealOnEmptyOrError,
 } from '../lib/publicationsResilience.ts';
 import { formatDecimalFr, formatSpaced, useCurrency } from '../lib/currency.tsx';
+import { getAuthToken } from '../lib/api.ts';
 
 interface BookItem {
   id: string;
@@ -52,7 +53,7 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
   onOpenMarket,
   onOpenEspaceNayo,
   isAdmin = false,
-  currentUserEmail = 'client.apercu@nayopro.local',
+  currentUserEmail = '',
 }) => {
   const { rates } = useCurrency();
   const [books, setBooks] = useState<BookItem[]>([]);
@@ -180,10 +181,18 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
   };
 
   const handleBuyBook = async (book: BookItem) => {
+    const token = getAuthToken();
+    if (!token) {
+      setLoadErrorNotice('Veuillez vous connecter à votre compte NAYOpro pour acquérir cet ouvrage.');
+      return;
+    }
     try {
       const res = await fetch('/api/bibliotheque/buy', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify({
           bookId: book.id,
           userEmail: currentUserEmail,
@@ -193,10 +202,11 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
       });
       const data = await res.json();
       if (res.ok) {
+        setLoadErrorNotice(null);
         alert(data.message || 'Ouvrage acquis avec succès ! Retrouvez-le dans "Mes Livres".');
         setActiveTab('mes_livres');
       } else {
-        alert(data.error || 'Erreur lors de l’achat.');
+        setLoadErrorNotice(data.error || 'Erreur lors de l’achat.');
       }
     } catch (err) {
       console.error('Erreur achat:', err);

@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { UserCheck, ShieldCheck, PenTool, CheckCircle, AlertCircle, RefreshCw } from 'lucide-react';
 import { INITIAL_DEPARTMENTS } from '../data/kinshasaData.ts';
 import { useCurrency } from '../lib/currency.tsx';
+import { getAuthToken } from '../lib/api.ts';
 
 interface EspaceAuteurProps {
   onSubmitted?: () => void;
@@ -135,9 +136,13 @@ export const EspaceAuteur: React.FC<EspaceAuteurProps> = ({ onSubmitted }) => {
         authorPhone,
       };
 
+      const token = getAuthToken();
       const res = await fetch('/api/bibliotheque/books', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify(payload),
       });
 

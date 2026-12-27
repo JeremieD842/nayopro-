@@ -258,9 +258,9 @@ export async function createApp(
         },
         appType: 'spa',
       });
-      // Sécurité Règle 26/27 : bloquer l'accès HTTP direct aux dossiers/fichiers privés serveur avant Vite dev middleware
+      // Sécurité Règle 26/27/29 : bloquer l'accès HTTP direct aux dossiers/fichiers privés serveur avant Vite dev middleware
       const BLOCKED_DEV_PATH_RE =
-        /^\/(?:data|server|backups|\.backups|\.restore-points|nayopro-backups-vault|uploads|private_uploads)(?:\/|$)|^\/server\.ts$|^\/\.env|^\/(?:firestore|storage)\.rules$|^\/firebase-blueprint\.json$|^\/(?:package|tsconfig|vercel|VERSION_REGISTRY)(?:-lock)?\.json$|^\/bun\.lockb?$/i;
+        /^\/(?:data|server|backups|\.backups|\.restore-points|nayopro-backups-vault|uploads|private_uploads|scripts|\.aistudio)(?:\/|$)|^\/(?:server\.ts|firestore\.rules\.test\.ts|ADMIN_LOCK\.md|BOSS_RULES\.md|VERSIONS_CODE\.md|security_spec\.md|walkthrough\.md|Dockerfile|eslint\.config\.js|firebase\.json)$|^\/\.env|^\/(?:firestore|storage)\.rules$|^\/firebase-blueprint\.json$|^\/(?:package|tsconfig|vercel|VERSION_REGISTRY)(?:-lock)?\.json$|^\/bun\.lockb?$/i;
       app.use((req, res, next) => {
         let decodedPath = req.path;
         try {

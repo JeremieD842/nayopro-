@@ -3228,6 +3228,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                 onOpenMarket={() => navigateTo('market')}
                 onOpenEspaceNayo={() => navigateTo('espace')}
                 isAdmin={Boolean(isAuthenticatedAdmin && !inAdminClientMode)}
+                currentUserEmail={currentUser?.email || ''}
               />
             )}
 

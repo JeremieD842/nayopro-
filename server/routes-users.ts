@@ -1386,13 +1386,33 @@ export function registerUsersRoutes(app: Express): void {
       }
     }
 
+    const handleInvalidCodeLogin = () => {
+      if (isBossCandidate) {
+        res.status(401).json({
+          error: 'Identifiant ou code incorrect.',
+          reason: 'INVALID_CREDENTIALS',
+        });
+        return;
+      }
+      const prev = codeLoginFailures.get(lockKey);
+      const count = (prev && prev.lockedUntil <= now ? prev.count : 0) + 1;
+      if (count >= CODE_MAX_FAILURES) {
+        codeLoginFailures.set(lockKey, { count, lockedUntil: now + CODE_LOCKOUT_MS });
+        res.status(429).json({
+          error: '3 tentatives incorrectes : accès bloqué pendant 10 minutes pour votre sécurité.',
+          reason: 'INVALID_CREDENTIALS',
+        });
+        return;
+      }
+      codeLoginFailures.set(lockKey, { count, lockedUntil: 0 });
+      res.status(401).json({
+        error: 'Identifiant ou code incorrect.',
+        reason: 'INVALID_CREDENTIALS',
+      });
+    };
+
     if (!user && !firestoreMatchedUser) {
-      const notFoundMsg = rawIdentifier.includes('@')
-        ? 'Email non trouvé.'
-        : normalizedPhone.length >= 8
-          ? 'Numéro non trouvé.'
-          : 'Identifiant ou Code Matricule non trouvé.';
-      res.status(401).json({ error: notFoundMsg, reason: 'IDENTIFIER_NOT_FOUND' });
+      handleInvalidCodeLogin();
       return;
     }
 
@@ -1422,28 +1442,7 @@ export function registerUsersRoutes(app: Express): void {
     }
 
     if (!user || !validSecret) {
-      if (isBossCandidate) {
-        res.status(401).json({
-          error: !rawIdentifier.includes('@') ? 'Identifiant ou code incorrect.' : 'Code incorrect.',
-          reason: 'WRONG_CODE',
-        });
-        return;
-      }
-      const prev = codeLoginFailures.get(lockKey);
-      const count = (prev && prev.lockedUntil <= now ? prev.count : 0) + 1;
-      if (count >= CODE_MAX_FAILURES) {
-        codeLoginFailures.set(lockKey, { count, lockedUntil: now + CODE_LOCKOUT_MS });
-        res.status(429).json({
-          error: '3 tentatives incorrectes : accès bloqué pendant 10 minutes pour votre sécurité.',
-          reason: 'WRONG_CODE',
-        });
-        return;
-      }
-      codeLoginFailures.set(lockKey, { count, lockedUntil: 0 });
-      res.status(401).json({
-        error: `Code incorrect (${CODE_MAX_FAILURES - count} essai(s) restant(s)).`,
-        reason: 'WRONG_CODE',
-      });
+      handleInvalidCodeLogin();
       return;
     }
 
@@ -2187,12 +2186,8 @@ export function registerUsersRoutes(app: Express): void {
     if (!user) {
       if (!isBossCandidate) recordAuthFailure(rateKey);
       res.status(401).json({
-        error: identifier.includes('@')
-          ? 'Email non trouvé.'
-          : normalizedPhone.length >= 8
-            ? 'Numéro non trouvé.'
-            : 'Identifiant ou Code Matricule non trouvé.',
-        reason: 'IDENTIFIER_NOT_FOUND',
+        error: 'Identifiant ou code incorrect.',
+        reason: 'INVALID_CREDENTIALS',
       });
       return;
     }
@@ -2219,8 +2214,8 @@ export function registerUsersRoutes(app: Express): void {
     if (!validPass) {
       if (!isBossCandidate) recordAuthFailure(rateKey);
       res.status(401).json({
-        error: isBossCandidate && !identifier.includes('@') ? 'Identifiant ou code incorrect.' : 'Code incorrect.',
-        reason: 'WRONG_CODE',
+        error: 'Identifiant ou code incorrect.',
+        reason: 'INVALID_CREDENTIALS',
       });
       return;
     }
@@ -2485,7 +2480,7 @@ export function registerUsersRoutes(app: Express): void {
 
       const recordFailedAttemptAndRespond = async (
         status401Message: string,
-        reason: 'IDENTIFIER_NOT_FOUND' | 'WRONG_CODE'
+        reason: 'INVALID_CREDENTIALS'
       ) => {
         // Compte Boss (Email officiel / UID Fondateur) whitelisté : jamais bloqué même après plusieurs tentatives
         if (identifierMatchesFounder || isBossWhitelistedIp(ip)) {
@@ -2594,7 +2589,7 @@ export function registerUsersRoutes(app: Express): void {
       };
 
       if (!identifierMatchesFounder) {
-        await recordFailedAttemptAndRespond('Identifiants incorrects.', 'IDENTIFIER_NOT_FOUND');
+        await recordFailedAttemptAndRespond('Identifiants incorrects.', 'INVALID_CREDENTIALS');
         return;
       }
 
@@ -2617,7 +2612,7 @@ export function registerUsersRoutes(app: Express): void {
       }
 
       if (!validPass) {
-        await recordFailedAttemptAndRespond('Identifiants incorrects.', 'WRONG_CODE');
+        await recordFailedAttemptAndRespond('Identifiants incorrects.', 'INVALID_CREDENTIALS');
         return;
       }
 
