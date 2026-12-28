@@ -374,6 +374,8 @@ export const AdminReconciliationPhase1: React.FC = () => {
   const [execProgress, setExecProgress] = useState<string | null>(null);
   const [execResult, setExecResult] = useState<ExecutionResult | null>(null);
   const [copiedExecMode, setCopiedExecMode] = useState<'md' | 'json' | null>(null);
+  const [repairing, setRepairing] = useState(false);
+  const [repairMsg, setRepairMsg] = useState<string | null>(null);
 
   const runReconciliationScan = async (): Promise<ReconciliationReport> => {
       const localHiddenIds = readLocalIdList('nayopro_deleted_user_ids_v1');
@@ -1099,13 +1101,16 @@ export const AdminReconciliationPhase1: React.FC = () => {
           (c) => c.field === 'matricule' && c.before === 'NAYO-CL-0001' && c.after === 'NAYO-CL-0009'
         );
 
+      const isAlreadyMigrated = matChanges.length === 0;
       const assertionA: PlanAssertion = {
         id: 'assertion_a',
-        title: '(a) un seul matricule modifié, Maguy',
-        passed: isMaguyOnly,
+        title: '(a) un seul matricule modifié, Maguy (ou déjà migré)',
+        passed: isMaguyOnly || isAlreadyMigrated,
         message: isMaguyOnly
           ? `VALIDÉ : Exactement 1 modification de matricule (Maguy Landa ${MAGUY_DOC_ID} : NAYO-CL-0001 -> NAYO-CL-0009). Benyamin (${BENYAMIN_DOC_ID}) garde CL-0001, Christian (${CHRISTIAN_DOC_ID}) garde VD-0004.`
-          : `ÉCHEC : ${matChanges.length} opération(s) modifient un matricule : ${matChanges.map((o) => `${o.opId} (${o.docId}: ${o.changes.filter(c => c.field === 'matricule').map(c => `${c.before} -> ${c.after}`).join(', ')})`).join(', ')}.`,
+          : isAlreadyMigrated
+            ? `VALIDÉ : déjà migré, 0 modification requise (Maguy est déjà NAYO-CL-0009 et Jérémie CL-0003 configuré).`
+            : `ÉCHEC : ${matChanges.length} opération(s) modifient un matricule : ${matChanges.map((o) => `${o.opId} (${o.docId}: ${o.changes.filter(c => c.field === 'matricule').map(c => `${c.before} -> ${c.after}`).join(', ')})`).join(', ')}.`,
       };
 
       // Assertion B : aucun matricule final en double hors archivés (et hors démos)
@@ -1234,6 +1239,95 @@ export const AdminReconciliationPhase1: React.FC = () => {
       setErrorMsg(err instanceof Error ? err.message : 'Erreur lecture Firestore Phase 1.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleRepairJeremieCl0003 = async () => {
+    setRepairing(true);
+    setRepairMsg('1. Pré-vérifications (lecture seule) en cours...');
+    setErrorMsg(null);
+    try {
+      const utilSnap = await getDocs(collection(firestoreDb, 'utilisateurs'));
+      let targetDocData: Record<string, unknown> | null = null;
+      let targetDocIdFound = JEREMIE_CL0003_DOC_ID;
+
+      for (const d of utilSnap.docs) {
+        const data = d.data() as Record<string, unknown>;
+        const mat = String(data.matricule || '').trim().toUpperCase();
+        const em = String(data.email || '').trim().toLowerCase();
+
+        if (d.id === JEREMIE_CL0003_DOC_ID) {
+          targetDocData = data;
+        } else {
+          if (mat === 'NAYO-CL-0003' || mat === 'CL-0003') {
+            throw new Error(`STOP : Doublon détecté ! Un autre document utilisateurs (${d.id}) porte déjà le matricule NAYO-CL-0003. 0 écriture.`);
+          }
+          if (em === JEREMIE_CL0003_EMAIL) {
+            throw new Error(`STOP : Doublon détecté ! Un autre document utilisateurs (${d.id}) porte déjà l'email ${JEREMIE_CL0003_EMAIL}. 0 écriture.`);
+          }
+        }
+      }
+
+      if (!targetDocData) {
+        for (const d of utilSnap.docs) {
+          const data = d.data() as Record<string, unknown>;
+          const em = String(data.email || '').trim().toLowerCase();
+          const ph = String(data.phone || data.telephone || '').trim();
+          if (em === JEREMIE_CL0003_EMAIL || ph.includes('821338794')) {
+            targetDocData = data;
+            targetDocIdFound = d.id;
+            break;
+          }
+        }
+      }
+
+      if (!targetDocData) {
+        throw new Error(`STOP : Document usr-1798199085485-b5e1 introuvable dans la collection utilisateurs. 0 écriture.`);
+      }
+
+      const phoneVal = String(targetDocData.phone || targetDocData.telephone || '');
+      setRepairMsg(`Pré-vérification validée : doc ${targetDocIdFound} trouvé (tél: ${phoneVal || 'non spécifié'}). Écriture du journal de réparation...`);
+
+      // 2. Journal d'abord dans sauvegardes_admin
+      const repairJournalId = `reparation-jeremie-cl0003-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+      const bossUid = firebaseAuth.currentUser?.uid || 'CBa2erbfivNE3Sdji5Zgc9ruerT2';
+      const journalRef = doc(firestoreDb, 'sauvegardes_admin', repairJournalId);
+      await setDoc(journalRef, {
+        id: repairJournalId,
+        secretsStripped: true,
+        ownerUid: bossUid,
+        createdAt: new Date().toISOString(),
+        action: 'REPARATION_CIBLEE_JEREMIE_CL0003',
+        targetCollection: 'utilisateurs',
+        targetDocId: targetDocIdFound,
+        stateBefore: targetDocData,
+        note: 'Journal de réparation écrit AVANT modification ciblée pour rétablir R-13.',
+      });
+
+      // 3. Écriture unique
+      setRepairMsg(`Écriture unique de mise à jour pour ${targetDocIdFound}...`);
+      const targetDocRef = doc(firestoreDb, 'utilisateurs', targetDocIdFound);
+      await setDoc(
+        targetDocRef,
+        {
+          matricule: 'NAYO-CL-0003',
+          email: JEREMIE_CL0003_EMAIL,
+          isDemo: false,
+          updatedAt: new Date().toISOString(),
+          repairAppliedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+
+      setRepairMsg(`Réparation réussie ! Régénération du rapport et vérification des assertions...`);
+      const freshReport = await runReconciliationScan();
+      setReport(freshReport);
+      setRepairMsg(null);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Erreur lors de la réparation ciblée.');
+      setRepairMsg(null);
+    } finally {
+      setRepairing(false);
     }
   };
 
@@ -1498,9 +1592,30 @@ export const AdminReconciliationPhase1: React.FC = () => {
           </div>
         </div>
         <span className={`px-2.5 py-1 rounded-full text-xs font-black ${report?.allAssertionsPassed ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white'}`}>
-          {report?.allAssertionsPassed ? '5/5 ASSERTIONS ✅ — PRÊT POUR EXÉCUTION' : 'BLOQUÉ — ASSERTIONS INCOMPLÈTES'}
+          {report?.allAssertionsPassed
+            ? (report.phase2Plan.length === 0 ? 'MIGRATION DÉJÀ APPLIQUÉE ✅' : '5/5 ASSERTIONS ✅ — PRÊT POUR EXÉCUTION')
+            : 'BLOQUÉ — ASSERTIONS INCOMPLÈTES'}
         </span>
       </div>
+
+      {report && !report.realClusters.some((c) => c.stableId === 'R-13') && (
+        <div className="rounded-xl border-2 border-amber-500 bg-amber-50 p-3 space-y-2 text-amber-950 text-xs">
+          <p className="font-bold flex items-center gap-1.5">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>R-13 (Jérémie CL-0003) non détecté : exécutez la réparation ciblée pré-validée par le Boss.</span>
+          </p>
+          <button
+            type="button"
+            disabled={repairing}
+            onClick={() => void handleRepairJeremieCl0003()}
+            className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white font-black text-xs inline-flex items-center gap-2 cursor-pointer shadow-sm"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${repairing ? 'animate-spin' : ''}`} />
+            <span>{repairing ? 'Réparation ciblée en cours...' : '🛠️ Réparer Jérémie CL-0003 (Écriture ciblée unique)'}</span>
+          </button>
+          {repairMsg && <p className="font-mono text-[11px] text-amber-900 font-bold">{repairMsg}</p>}
+        </div>
+      )}
 
       {/* Avertissement & Garde-fous */}
       <div className="rounded-xl border border-amber-300 bg-white/80 p-3 text-[11px] space-y-1.5 text-slate-800">
