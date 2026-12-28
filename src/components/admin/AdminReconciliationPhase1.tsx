@@ -359,7 +359,7 @@ interface ExecutionResult {
   success: boolean;
 }
 
-type ViewTab = 'ASSERTIONS' | 'TABLEAU' | 'PLAN' | 'EXECUTION' | 'CL0002' | 'DETAILS' | 'DEMO';
+type ViewTab = 'ASSERTIONS' | 'TABLEAU' | 'PLAN' | 'CL0002' | 'DETAILS' | 'DEMO';
 
 export const AdminReconciliationPhase1: React.FC = () => {
   const [open, setOpen] = useState(false);
@@ -1359,7 +1359,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
       setReport(postReport);
       setExecProgress(null);
       setConfirmText('');
-      setTab('EXECUTION');
+      setTab('PLAN');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Erreur pendant l'exécution de la Phase 2.");
       setExecProgress(null);
@@ -1757,7 +1757,6 @@ export const AdminReconciliationPhase1: React.FC = () => {
                 {([
                   ['TABLEAU', `Tableau R-01–R-${String(report.summary.realAccounts).padStart(2, '0')}`],
                   ['PLAN', `Plan d’écriture Phase 2 (${report.phase2Plan.length} ops)`],
-                  ['EXECUTION', '⚡ Exécuter Phase 2'],
                   ['CL0002', 'Mystère NAYO-CL-0002'],
                   ['DETAILS', 'Horodatages & docs bruts'],
                   ['DEMO', `DEMO_SEED (${report.demoClusters.length})`],
@@ -1964,9 +1963,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
                 </div>
               )}
 
-              {tab === 'EXECUTION' && renderExecutionPanel()}
-
-              {/* Zone d'exécution toujours visible en bas du rapport */}
+              {/* Zone d'exécution unique toujours visible en bas du rapport */}
               <div className="pt-4 border-t-2 border-amber-300">
                 {renderExecutionPanel()}
               </div>
