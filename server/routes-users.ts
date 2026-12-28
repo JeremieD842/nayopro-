@@ -120,6 +120,7 @@ import {
   checkAuthLookupPhoneOwner,
   replaceUserPhAuthLookup,
   syncAuthLookupForUser,
+  writePendingPhoneFixToFirestore,
   triggerAutomaticBackup,
   unblockBossEverywhere,
   verifiedWhatsappTokens,
@@ -2008,6 +2009,7 @@ export function registerUsersRoutes(app: Express): void {
     if (!Array.isArray(db.pendingPhoneFixes)) db.pendingPhoneFixes = [];
     db.pendingPhoneFixes = db.pendingPhoneFixes.filter((item) => item.userId !== user.id);
 
+    let durableQueueStatus: { ok: boolean; status: string } | null = null;
     if (fsSync.ok) {
       // Firestore synchronisé immédiatement : la correction est réellement effective
       user.phone = phoneCheck.canonical;
@@ -2024,11 +2026,29 @@ export function registerUsersRoutes(app: Express): void {
         forcePhone: phoneCheck.canonical,
       });
     } else if (fsSync.newPhLookupId) {
-      // Firestore refuse l'écriture sans session Admin : on ne prétend PAS que le numéro est actif.
-      // On place la demande en file d'attente Admin (APPLIQUER).
+      // Persistance durable dans Firestore (collection admin-only corrections_telephone_attente)
+      const fixId = `pfix-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+      durableQueueStatus = await writePendingPhoneFixToFirestore({
+        id: fixId,
+        userId: user.id,
+        matricule: user.matricule || 'NAYO-CL',
+        oldPhLookupId: fsSync.oldPhLookupId,
+        newPhLookupId: fsSync.newPhLookupId,
+        oldDigitsLength: oldDigitsLen,
+        newDigitsLength: phoneCheck.normalized.length,
+        newPhoneCanonical: phoneCheck.canonical,
+      });
+      if (!durableQueueStatus.ok) {
+        res.status(503).json({
+          error: 'Service temporairement indisponible pour enregistrer la demande. Réessayez dans quelques instants.',
+          queueStatus: durableQueueStatus.status,
+        });
+        return;
+      }
+      // On ne prétend PAS que le numéro est actif avant l'APPLIQUER Admin
       user.pendingPhoneFix = true;
       db.pendingPhoneFixes.unshift({
-        id: `pfix-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+        id: fixId,
         userId: user.id,
         matricule: user.matricule || 'NAYO-CL',
         oldPhLookupId: fsSync.oldPhLookupId,
@@ -2040,7 +2060,7 @@ export function registerUsersRoutes(app: Express): void {
         accountCategory: linkedProvider?.accountCategory,
         requestedAt: nowIso,
         firestoreSynced: false,
-        firestoreStatus: fsSync.status,
+        firestoreStatus: durableQueueStatus.status,
       });
       if (db.pendingPhoneFixes.length > 200) {
         db.pendingPhoneFixes = db.pendingPhoneFixes.slice(0, 200);
@@ -2049,7 +2069,7 @@ export function registerUsersRoutes(app: Express): void {
 
     addAdminLog(
       fsSync.ok ? 'Correction Téléphone Incomplet' : 'Demande Correction Téléphone (en attente)',
-      `${user.matricule || user.id} (${maskPhoneForDisplay(oldPhone)} → ${maskPhoneForDisplay(phoneCheck.canonical)}) · auth_lookup=${fsSync.status}`
+      `${user.matricule || user.id} (${maskPhoneForDisplay(oldPhone)} → ${maskPhoneForDisplay(phoneCheck.canonical)}) · auth_lookup=${fsSync.status}${durableQueueStatus ? ` · queue=${durableQueueStatus.status}` : ''}`
     );
     recordTraceability({
       category: 'MODERATION',
@@ -2066,6 +2086,7 @@ export function registerUsersRoutes(app: Express): void {
       user: sanitizeUser(user),
       provider: linkedProvider,
       firestoreLookupSync: fsSync,
+      durableQueue: durableQueueStatus,
       pendingAdminSync: !fsSync.ok,
     });
   });

@@ -4021,6 +4021,87 @@ export async function replaceUserPhAuthLookup(params: {
   return { ok: true, status: 'OK', oldPhLookupId, newPhLookupId, deletedOld, createdNew };
 }
 
+/**
+ * Persiste durablement une demande de correction téléphone dans la collection Firestore
+ * admin-only `corrections_telephone_attente` via REST `:commit` (REQUEST_TIME serveur,
+ * aucun champ libre, aucun log de numéro en clair).
+ */
+export async function writePendingPhoneFixToFirestore(params: {
+  id: string;
+  userId: string;
+  matricule: string;
+  oldPhLookupId: string | null;
+  newPhLookupId: string;
+  oldDigitsLength: number;
+  newDigitsLength: number;
+  newPhoneCanonical: string;
+}): Promise<{ ok: boolean; status: string }> {
+  const fbCfg = readServerFirebaseConfig();
+  if (!fbCfg) {
+    return { ok: false, status: 'FIREBASE_CONFIG_MISSING' };
+  }
+  const safeMatricule = /^NAYO-[A-Z0-9\-]{2,40}$/.test(params.matricule)
+    ? params.matricule
+    : 'NAYO-CL';
+  const safeOldPh = params.oldPhLookupId && /^ph_[a-f0-9]{48}$/.test(params.oldPhLookupId)
+    ? params.oldPhLookupId
+    : '';
+  const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbCfg.projectId)}/databases/${encodeURIComponent(fbCfg.databaseId)}/documents:commit?key=${encodeURIComponent(fbCfg.apiKey)}`;
+  const docName = `projects/${fbCfg.projectId}/databases/${fbCfg.databaseId}/documents/corrections_telephone_attente/${params.id}`;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4000);
+  try {
+    const res = await fetch(commitUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        writes: [
+          {
+            update: {
+              name: docName,
+              fields: {
+                id: { stringValue: params.id },
+                userId: { stringValue: params.userId },
+                matricule: { stringValue: safeMatricule },
+                oldPhLookupId: { stringValue: safeOldPh },
+                newPhLookupId: { stringValue: params.newPhLookupId },
+                oldDigitsLength: { integerValue: String(Math.max(0, Math.min(20, Math.round(params.oldDigitsLength)))) },
+                newDigitsLength: { integerValue: String(Math.round(params.newDigitsLength)) },
+                newPhoneCanonical: { stringValue: params.newPhoneCanonical },
+                status: { stringValue: 'EN_ATTENTE' },
+              },
+            },
+            currentDocument: { exists: false },
+            updateTransforms: [
+              { fieldPath: 'requestedAt', setToServerValue: 'REQUEST_TIME' },
+            ],
+          },
+        ],
+      }),
+    });
+    if (res.ok) {
+      return { ok: true, status: 'FIRESTORE_QUEUED' };
+    }
+    let errStatus = `HTTP_${res.status}`;
+    try {
+      const errJson = (await res.json()) as { error?: { status?: string } };
+      if (errJson?.error?.status) errStatus = `${errStatus}_${errJson.error.status}`;
+    } catch {
+      // ignore non-json error body
+    }
+    console.warn(`[corrections_telephone_attente] Écriture refusée userId=${params.userId}: ${errStatus}`);
+    return { ok: false, status: errStatus };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'NETWORK_ERROR';
+    console.warn(`[corrections_telephone_attente] Erreur réseau userId=${params.userId}: ${msg}`);
+    return { ok: false, status: 'NETWORK_ERROR' };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 const FIREBASE_CERT_URL =
   'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
 let cachedFirebaseCerts: { certs: Record<string, string>; expiresAtMs: number } | null = null;

@@ -18,7 +18,14 @@ import { normalizePhoneDigits } from '../../lib/currencyMath.ts';
 import { canonicalMatriculeForLookupClient, hashAuthLookupIdClient } from '../../lib/firestoreSync.ts';
 import { normalizeKinshasaPhone } from '../../lib/geo.ts';
 import { api } from '../../lib/api.ts';
-import { classifyPhoneForAudit } from '../../../shared/phoneValidation.ts';
+import { classifyPhoneForAudit, maskPhoneForDisplay } from '../../../shared/phoneValidation.ts';
+import {
+  fetchPendingPhoneFixesFromFirestore,
+  markPendingPhoneFixResolvedInFirestore,
+  PENDING_PHONE_FIXES_COLLECTION,
+  PENDING_PHONE_FIXES_UPDATED_EVENT,
+  type FirestorePendingPhoneFix,
+} from '../../lib/pendingPhoneFixesFirestore.ts';
 
 type FlagCode =
   | 'CONFLIT_STATUT'
@@ -548,23 +555,10 @@ export const AdminReconciliationPhase1: React.FC = () => {
   const [deduplicatingUpperMt, setDeduplicatingUpperMt] = useState(false);
   const [dedupMsg, setDedupMsg] = useState<string | null>(null);
   const [dedupErr, setDedupErr] = useState<string | null>(null);
-  const [pendingPhoneFixes, setPendingPhoneFixes] = useState<Array<{
-    id: string;
-    userId: string;
-    matricule: string;
-    oldPhLookupId: string | null;
-    newPhLookupId: string;
-    oldDigitsLength: number;
-    newDigitsLength: number;
-    newPhoneCanonical: string;
-    providerId?: string;
-    accountCategory?: string;
-    requestedAt: string;
-    firestoreSynced: boolean;
-    firestoreStatus?: string;
-  }>>([]);
+  const [pendingPhoneFixes, setPendingPhoneFixes] = useState<FirestorePendingPhoneFix[]>([]);
   const [phoneFixConfirmText, setPhoneFixConfirmText] = useState('');
   const [applyingPhoneFixes, setApplyingPhoneFixes] = useState(false);
+  const [loadingPendingFixes, setLoadingPendingFixes] = useState(false);
   const [phoneFixAdminMsg, setPhoneFixAdminMsg] = useState<string | null>(null);
   const [phoneFixAdminErr, setPhoneFixAdminErr] = useState<string | null>(null);
   const [tagConfirmText, setTagConfirmText] = useState('');
@@ -573,18 +567,31 @@ export const AdminReconciliationPhase1: React.FC = () => {
   const [tagStatusErr, setTagStatusErr] = useState<string | null>(null);
 
   const loadPendingPhoneFixes = async () => {
+    setLoadingPendingFixes(true);
     try {
-      const res = await api.adminGetPendingPhoneFixes();
-      if (res?.ok && Array.isArray(res.items)) {
-        setPendingPhoneFixes(res.items);
-      }
+      const items = await fetchPendingPhoneFixesFromFirestore();
+      setPendingPhoneFixes(items);
     } catch {
-      // ignore if server unreachable or session expired
+      // ignore if Firebase Admin session not signed in yet
+    } finally {
+      setLoadingPendingFixes(false);
     }
   };
 
   React.useEffect(() => {
     void loadPendingPhoneFixes();
+    const onRefresh = () => void loadPendingPhoneFixes();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void loadPendingPhoneFixes();
+    };
+    window.addEventListener('focus', onRefresh);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener(PENDING_PHONE_FIXES_UPDATED_EVENT, onRefresh);
+    return () => {
+      window.removeEventListener('focus', onRefresh);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener(PENDING_PHONE_FIXES_UPDATED_EVENT, onRefresh);
+    };
   }, []);
 
   const handleApplyPendingPhoneFixes = async () => {
@@ -627,18 +634,30 @@ export const AdminReconciliationPhase1: React.FC = () => {
       const errors: string[] = [];
       for (const item of pendingPhoneFixes) {
         try {
+          // 0. Idempotence : revérifier en direct si la correction n'a pas déjà été marquée RESOLUE (double clic sans dégât)
+          const correctionRef = doc(firestoreDb, PENDING_PHONE_FIXES_COLLECTION, item.id);
+          const correctionSnap = await getDoc(correctionRef);
+          if (!correctionSnap.exists() || String(correctionSnap.data()?.status || '').toUpperCase() === 'RESOLUE') {
+            continue;
+          }
+
           // 1. Vérifier que le nouveau ph_ n'appartient pas à un autre compte
           const newRef = doc(firestoreDb, 'auth_lookup', item.newPhLookupId);
           const newSnap = await getDoc(newRef);
+          let newSnapOwnedData: Record<string, unknown> | null = null;
           if (newSnap.exists()) {
-            const existingUid = String(newSnap.data()?.userId || '').trim();
+            const d = newSnap.data() as Record<string, unknown>;
+            const existingUid = String(d.userId || '').trim();
             if (existingUid && existingUid !== item.userId) {
               errors.push(`${item.matricule}: nouveau ph_ déjà occupé par ${existingUid}`);
               continue;
             }
+            if (existingUid === item.userId) {
+              newSnapOwnedData = d;
+            }
           }
 
-          // 2. Récupérer les hash uniquement en RAM depuis l'ancien ph_ ou le mt_ canon (jamais affichés/journalisés)
+          // 2. Récupérer les hash uniquement en RAM depuis l'ancien ph_, le mt_ canon, ou le newPh déjà créé (jamais affichés/journalisés)
           let sourceData: Record<string, unknown> | null = null;
           let oldSnapExistsOwned = false;
           if (item.oldPhLookupId && item.oldPhLookupId !== item.newPhLookupId) {
@@ -666,12 +685,15 @@ export const AdminReconciliationPhase1: React.FC = () => {
               }
             }
           }
+          if (!sourceData && newSnapOwnedData) {
+            sourceData = newSnapOwnedData;
+          }
           if (!sourceData) {
             errors.push(`${item.matricule}: impossible de lire l'index source (ph_/mt_) pour copier les hash.`);
             continue;
           }
 
-          // 3. Créer le nouveau ph_ canonique sans toucher aux hash ni clés em_ / mt_
+          // 3. Créer/mettre à jour le nouveau ph_ canonique sans toucher aux hash ni clés em_ / mt_
           await setDoc(newRef, {
             id: item.newPhLookupId,
             userId: item.userId,
@@ -724,6 +746,14 @@ export const AdminReconciliationPhase1: React.FC = () => {
             setDoc(doc(firestoreDb, 'utilisateurs', item.userId), phonePatch, { merge: true }),
           ]);
 
+          // 6. Marquer la correction RESOLUE dans Firestore (source de vérité durable)
+          await markPendingPhoneFixResolvedInFirestore({
+            id: item.id,
+            resolvedBy: user.uid,
+            resolvedAt: nowIso,
+          });
+
+          // Best-effort : synchroniser aussi l'éventuel cache serveur local du conteneur courant
           await api.adminMarkPendingPhoneFixResolved(item.id).catch(() => {});
           appliedCount += 1;
         } catch (itemErr) {
@@ -743,11 +773,11 @@ export const AdminReconciliationPhase1: React.FC = () => {
       );
       setPhoneFixConfirmText('');
       await loadPendingPhoneFixes();
-      window.dispatchEvent(new Event('nayopro:pending-phone-fixes-updated'));
+      window.dispatchEvent(new Event(PENDING_PHONE_FIXES_UPDATED_EVENT));
       if (errors.length > 0) {
         setPhoneFixAdminErr(`${appliedCount} appliqué(s), ${errors.length} erreur(s) : ${errors.join(' · ')}`);
       } else {
-        setPhoneFixAdminMsg(`✅ ${appliedCount} correction(s) téléphone appliquée(s) dans Firestore (ph_ + users/utilisateurs + flag phoneStatus=OK sur mt_ canon).`);
+        setPhoneFixAdminMsg(`✅ ${appliedCount} correction(s) téléphone appliquée(s) dans Firestore et marquée(s) RESOLUE.`);
       }
       const freshReport = await runReconciliationScan();
       setReport(freshReport);
@@ -4580,47 +4610,64 @@ export const AdminReconciliationPhase1: React.FC = () => {
                       </div>
                     )}
 
-                    {/* File des corrections téléphone soumises par les membres en attente d'écriture Firestore Admin */}
-                    {pendingPhoneFixes.length > 0 && (
-                      <div id="reconciliation-phone-fix" className="border-t border-amber-300 bg-amber-50/70 p-3 space-y-2">
+                    {/* File durable Firestore des corrections téléphone soumises par les membres */}
+                    <div id="reconciliation-phone-fix" className="border-t border-amber-300 bg-amber-50/70 p-3 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <p className="text-[11px] font-black text-amber-950">
-                          Corrections téléphone confirmées par les membres en attente de sync Firestore ({pendingPhoneFixes.length})
+                          Corrections téléphone en attente — Firestore <code>{PENDING_PHONE_FIXES_COLLECTION}</code> ({pendingPhoneFixes.length})
                         </p>
-                        <p className="text-[10.5px] text-amber-900">
-                          Supprime uniquement l’ancien <code>ph_</code> anormal, crée le nouveau <code>ph_</code>, et met à jour <code>users</code> + <code>utilisateurs</code> (index <code>em_</code> et <code>mt_</code> intacts, journal <code>sauvegardes_admin</code> préalable).
-                        </p>
-                        <ul className="text-[10px] font-mono-num text-amber-950 space-y-0.5">
-                          {pendingPhoneFixes.map((it) => (
-                            <li key={it.id}>
-                              • <strong>{it.matricule}</strong> ({it.oldDigitsLength} → {it.newDigitsLength} chiffres · userId <code>{it.userId}</code>)
-                            </li>
-                          ))}
-                        </ul>
-                        <div className="flex flex-wrap items-center gap-2 pt-1">
-                          <input
-                            type="text"
-                            value={phoneFixConfirmText}
-                            onChange={(e) => setPhoneFixConfirmText(e.target.value)}
-                            placeholder="Tapez APPLIQUER"
-                            className="h-8 px-2.5 rounded-lg border border-amber-400 bg-white text-[11px] font-mono-num"
-                          />
-                          <button
-                            type="button"
-                            disabled={applyingPhoneFixes}
-                            onClick={() => void handleApplyPendingPhoneFixes()}
-                            className="h-8 px-3 rounded-lg bg-[#071A3E] text-[#FFC107] text-[11px] font-black disabled:opacity-60"
-                          >
-                            {applyingPhoneFixes ? 'Synchronisation...' : 'Appliquer dans Firestore'}
-                          </button>
-                        </div>
-                        {phoneFixAdminMsg && (
-                          <p className="text-[11px] font-bold text-emerald-800">{phoneFixAdminMsg}</p>
-                        )}
-                        {phoneFixAdminErr && (
-                          <p className="text-[11px] font-bold text-red-700">{phoneFixAdminErr}</p>
-                        )}
+                        <button
+                          type="button"
+                          disabled={loadingPendingFixes}
+                          onClick={() => void loadPendingPhoneFixes()}
+                          className="h-7 px-2.5 rounded-lg border border-amber-400 bg-white text-amber-950 text-[10.5px] font-black inline-flex items-center gap-1 hover:bg-amber-100 disabled:opacity-60"
+                        >
+                          <RefreshCw className={`w-3 h-3 ${loadingPendingFixes ? 'animate-spin' : ''}`} />
+                          <span>ACTUALISER</span>
+                        </button>
                       </div>
-                    )}
+                      {pendingPhoneFixes.length === 0 ? (
+                        <p className="text-[10.5px] text-amber-900">
+                          Aucune correction <code>EN_ATTENTE</code> dans Firestore.
+                        </p>
+                      ) : (
+                        <>
+                          <p className="text-[10.5px] text-amber-900">
+                            Numéro masqué uniquement (jamais affiché en clair). Remplace l’ancien <code>ph_</code>, met à jour <code>users</code> + <code>utilisateurs</code> + <code>phoneStatus=OK</code>, puis marque <code>RESOLUE</code> (idempotent, journal <code>sauvegardes_admin</code> préalable).
+                          </p>
+                          <ul className="text-[10px] font-mono-num text-amber-950 space-y-0.5">
+                            {pendingPhoneFixes.map((it) => (
+                              <li key={it.id}>
+                                • <strong>{it.matricule}</strong> ({it.oldDigitsLength} → {it.newDigitsLength} chiffres · {maskPhoneForDisplay(it.newPhoneCanonical)} · userId <code>{it.userId}</code>)
+                              </li>
+                            ))}
+                          </ul>
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <input
+                              type="text"
+                              value={phoneFixConfirmText}
+                              onChange={(e) => setPhoneFixConfirmText(e.target.value)}
+                              placeholder="Tapez APPLIQUER"
+                              className="h-8 px-2.5 rounded-lg border border-amber-400 bg-white text-[11px] font-mono-num"
+                            />
+                            <button
+                              type="button"
+                              disabled={applyingPhoneFixes}
+                              onClick={() => void handleApplyPendingPhoneFixes()}
+                              className="h-8 px-3 rounded-lg bg-[#071A3E] text-[#FFC107] text-[11px] font-black disabled:opacity-60"
+                            >
+                              {applyingPhoneFixes ? 'Synchronisation...' : 'Appliquer dans Firestore'}
+                            </button>
+                          </div>
+                        </>
+                      )}
+                      {phoneFixAdminMsg && (
+                        <p className="text-[11px] font-bold text-emerald-800">{phoneFixAdminMsg}</p>
+                      )}
+                      {phoneFixAdminErr && (
+                        <p className="text-[11px] font-bold text-red-700">{phoneFixAdminErr}</p>
+                      )}
+                    </div>
                   </div>
                 </div>
                 );

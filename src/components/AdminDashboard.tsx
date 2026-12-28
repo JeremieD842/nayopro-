@@ -79,6 +79,10 @@ import {
   waitForFirebaseAuthReady,
 } from '../lib/firebase.ts';
 import {
+  fetchPendingPhoneFixesFromFirestore,
+  PENDING_PHONE_FIXES_UPDATED_EVENT,
+} from '../lib/pendingPhoneFixesFirestore.ts';
+import {
   APP_SITE_VERSION,
   DEFAULT_PUB_ZONE_PRICING,
   DEFAULT_VEILLE_SECONDS,
@@ -226,25 +230,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const membersListReady = overviewLoaded && (!firebaseAdminConnected ? authCheckDone : firestoreUsersLoaded);
 
   useEffect(() => {
-    if (!serverVerifiedAdmin) return;
+    if (!serverVerifiedAdmin || !firebaseAdminConnected) {
+      setPendingPhoneFixCount(0);
+      return;
+    }
     let active = true;
     const refreshPendingFixes = () => {
-      api
-        .adminGetPendingPhoneFixes()
-        .then((res) => {
-          if (active && res?.ok && Array.isArray(res.items)) {
-            setPendingPhoneFixCount(res.items.length);
-          }
+      fetchPendingPhoneFixesFromFirestore()
+        .then((items) => {
+          if (active) setPendingPhoneFixCount(items.length);
         })
         .catch(() => {});
     };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refreshPendingFixes();
+    };
     refreshPendingFixes();
-    window.addEventListener('nayopro:pending-phone-fixes-updated', refreshPendingFixes);
+    window.addEventListener('focus', refreshPendingFixes);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener(PENDING_PHONE_FIXES_UPDATED_EVENT, refreshPendingFixes);
     return () => {
       active = false;
-      window.removeEventListener('nayopro:pending-phone-fixes-updated', refreshPendingFixes);
+      window.removeEventListener('focus', refreshPendingFixes);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener(PENDING_PHONE_FIXES_UPDATED_EVENT, refreshPendingFixes);
     };
-  }, [serverVerifiedAdmin]);
+  }, [serverVerifiedAdmin, firebaseAdminConnected]);
 
   const notifySuccess = (msg: string) => {
     setActionError(null);
@@ -2005,18 +2016,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setMenu('members');
-              setTimeout(() => {
-                document.getElementById('reconciliation-phone-fix')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-              }, 200);
-            }}
-            className="h-9 px-3.5 rounded-xl bg-[#071A3E] text-[#FFC107] text-xs font-black whitespace-nowrap shrink-0 hover:opacity-95"
-          >
-            Ouvrir Réconciliation
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new Event(PENDING_PHONE_FIXES_UPDATED_EVENT))}
+              className="h-9 px-3 rounded-xl border border-amber-400 bg-white text-amber-950 text-xs font-black whitespace-nowrap hover:bg-amber-100 inline-flex items-center gap-1"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>ACTUALISER</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMenu('members');
+                setTimeout(() => {
+                  document.getElementById('reconciliation-phone-fix')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }, 200);
+              }}
+              className="h-9 px-3.5 rounded-xl bg-[#071A3E] text-[#FFC107] text-xs font-black whitespace-nowrap hover:opacity-95"
+            >
+              Ouvrir Réconciliation
+            </button>
+          </div>
         </div>
       )}
 

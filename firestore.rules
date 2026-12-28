@@ -951,5 +951,46 @@ service cloud.firestore {
         && incoming().isPrivate is bool;
       allow delete: if isValidId(id) && isAdmin();
     }
+
+    // File durable des corrections téléphone incomplètes (+243) :
+    // - Lecture, liste, modification (RESOLUE) et suppression : Admin uniquement.
+    // - Création : strictement bornée (aucun champ libre, status EN_ATTENTE, format +243 strict, request.time obligatoire).
+    // - Note architecture NAYOpro : les membres n'ayant pas de compte Firebase Auth (userId usr-...),
+    //   la validation JWT serveur a lieu avant l'écriture REST. Si un appelant est connecté Firebase Auth,
+    //   il doit être Admin ou correspondre exactement à incoming().userId.
+    function isValidCorrectionTelephoneCreate(data, docId) {
+      return !hasSecretAdFields(data)
+        && data.keys().hasAll([
+          'id', 'userId', 'matricule', 'oldPhLookupId', 'newPhLookupId',
+          'oldDigitsLength', 'newDigitsLength', 'newPhoneCanonical', 'status', 'requestedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'matricule', 'oldPhLookupId', 'newPhLookupId',
+          'oldDigitsLength', 'newDigitsLength', 'newPhoneCanonical', 'status', 'requestedAt'
+        ])
+        && data.id == docId
+        && data.status == 'EN_ATTENTE'
+        && data.userId is string && data.userId.matches('^[a-zA-Z0-9_\\-]{4,128}$')
+        && (!isSignedIn() || isAdmin() || data.userId == request.auth.uid)
+        && data.matricule is string && data.matricule.size() >= 7 && data.matricule.size() <= 45 && data.matricule.matches('^NAYO-[A-Z0-9\\-]+$')
+        && data.oldPhLookupId is string && (data.oldPhLookupId == '' || data.oldPhLookupId.matches('^ph_[a-f0-9]{48}$'))
+        && data.newPhLookupId is string && data.newPhLookupId.matches('^ph_[a-f0-9]{48}$')
+        && data.oldDigitsLength is int && data.oldDigitsLength >= 0 && data.oldDigitsLength <= 20
+        && data.newDigitsLength is int && data.newDigitsLength == 12
+        && data.newPhoneCanonical is string && data.newPhoneCanonical.matches('^\\+243[89][0-9]{8}$')
+        && data.requestedAt == request.time;
+    }
+
+    match /corrections_telephone_attente/{id} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(id) && (isAdmin() || isValidCorrectionTelephoneCreate(incoming(), id));
+      allow update: if isValidId(id)
+        && isAdmin()
+        && !hasSecretAdFields(incoming())
+        && incoming().status in ['EN_ATTENTE', 'RESOLUE']
+        && incoming().userId == existing().userId
+        && incoming().newPhLookupId == existing().newPhLookupId;
+      allow delete: if isValidId(id) && isAdmin();
+    }
   }
 }

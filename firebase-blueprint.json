@@ -1495,6 +1495,26 @@
         "trashedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "fileName", "title", "originalSource", "originalDocId", "status", "isPrivate"]
+    },
+    "CorrectionTelephoneAttente": {
+      "title": "CorrectionTelephoneAttente",
+      "description": "Durable Admin-only queue of member phone-number corrections submitted after incomplete +243 phone detection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "matricule": { "type": "string", "minLength": 7, "maxLength": 45, "pattern": "^NAYO-[A-Z0-9\\-]+$" },
+        "oldPhLookupId": { "type": "string", "maxLength": 51 },
+        "newPhLookupId": { "type": "string", "minLength": 51, "maxLength": 51, "pattern": "^ph_[a-f0-9]{48}$" },
+        "oldDigitsLength": { "type": "integer" },
+        "newDigitsLength": { "type": "integer" },
+        "newPhoneCanonical": { "type": "string", "minLength": 13, "maxLength": 13, "pattern": "^\\+243[89]\\d{8}$" },
+        "status": { "type": "string", "enum": ["EN_ATTENTE", "RESOLUE"] },
+        "requestedAt": { "type": "string", "format": "date-time" },
+        "resolvedAt": { "type": "string", "format": "date-time" },
+        "resolvedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "userId", "matricule", "oldPhLookupId", "newPhLookupId", "oldDigitsLength", "newDigitsLength", "newPhoneCanonical", "status", "requestedAt"]
     }
   },
   "firestore": {
@@ -1777,6 +1797,10 @@
     "/fichiers_corbeille/{trashId}": {
       "schema": { "$ref": "#/entities/FileTrashRecord" },
       "description": "Rule 22 Admin-only recoverable file trash records."
+    },
+    "/corrections_telephone_attente/{correctionId}": {
+      "schema": { "$ref": "#/entities/CorrectionTelephoneAttente" },
+      "description": "Durable queue of incomplete +243 phone corrections. Strict schema-bounded create (no free fields, status EN_ATTENTE, server timestamp); read/list/update/delete strictly Admin-only."
     }
   }
 }
