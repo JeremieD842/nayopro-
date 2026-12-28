@@ -3269,7 +3269,7 @@ export async function cleanBossPhoneFromDemoFirestoreDocs(): Promise<number> {
   return updatedDocs;
 }
 
-async function hashAuthLookupIdClient(
+export async function hashAuthLookupIdClient(
   prefix: 'em' | 'ph' | 'mt',
   normalizedValue: string
 ): Promise<string | null> {
@@ -3288,7 +3288,7 @@ async function hashAuthLookupIdClient(
   }
 }
 
-function canonicalMatriculeForLookupClient(code?: string | null): { upper: string; canon: string } {
+export function canonicalMatriculeForLookupClient(code?: string | null): { upper: string; canon: string } {
   const upper = String(code || '')
     .replace(/[\u200B-\u200D\uFEFF]/g, '')
     .replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/g, '-')

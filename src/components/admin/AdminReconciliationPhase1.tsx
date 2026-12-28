@@ -15,6 +15,8 @@ import {
 import { collection, deleteDoc, doc, getDoc, getDocs, setDoc, writeBatch } from 'firebase/firestore';
 import { firebaseAuth, firestoreDb } from '../../lib/firebase.ts';
 import { normalizePhoneDigits } from '../../lib/currencyMath.ts';
+import { canonicalMatriculeForLookupClient, hashAuthLookupIdClient } from '../../lib/firestoreSync.ts';
+import { normalizeKinshasaPhone } from '../../lib/geo.ts';
 
 type FlagCode =
   | 'CONFLIT_STATUT'
@@ -149,6 +151,59 @@ interface AuthLookupOrphanDoc {
   updatedAt: string;
 }
 
+type AuthLookupKeyType = 'mt' | 'em' | 'ph';
+
+interface AuthLookupCheckedDoc {
+  docId: string;
+  keyType: AuthLookupKeyType;
+  sourceLabels: string[];
+  clSeq: number | null;
+  inMargin: boolean;
+  userId: string;
+  matricule: string;
+  role: string;
+  province: string;
+  commune: string;
+  suspended: boolean;
+  createdAt: string;
+  updatedAt: string;
+  matchedCollections: string[];
+  status: 'SAIN' | 'ORPHELIN';
+}
+
+interface AuthLookupClHole {
+  seq: number;
+  matricule: string;
+  checkedLookupIds: string[];
+}
+
+interface AuthLookupMissingAccount {
+  stableId: string;
+  displayName: string;
+  canonicalDoc: string;
+  matricule: string;
+  email: string;
+  phone: string;
+  proposedStatus: string;
+  checkedKeysCount: number;
+}
+
+interface AuthLookupAuditReport {
+  readOnly: true;
+  clCounterCurrent: number;
+  clRangeMax: number;
+  marginSize: number;
+  totalKeysChecked: number;
+  totalDocsFound: number;
+  sains: AuthLookupCheckedDoc[];
+  orphelins: AuthLookupCheckedDoc[];
+  trousCl: AuthLookupClHole[];
+  marginFoundCl: Array<{ seq: number; matricule: string; docId: string; userId: string }>;
+  comptesSansAuthLookup: AuthLookupMissingAccount[];
+  errors: string[];
+  honestLimitation: string;
+}
+
 interface Cl0002SearchResult {
   found: boolean;
   hits: Array<{
@@ -178,6 +233,7 @@ interface ReconciliationReport {
   localHiddenIds: string[];
   pendingLocalDeleteIds: string[];
   cl0002Search: Cl0002SearchResult;
+  authLookupAudit: AuthLookupAuditReport;
   realClusters: PersonCluster[];
   demoClusters: PersonCluster[];
   assertions: PlanAssertion[];
@@ -396,7 +452,7 @@ interface ExecutionResult {
   success: boolean;
 }
 
-type ViewTab = 'ASSERTIONS' | 'TABLEAU' | 'PLAN' | 'CL0002' | 'DETAILS' | 'DEMO';
+type ViewTab = 'ASSERTIONS' | 'TABLEAU' | 'PLAN' | 'CL0002' | 'AUTH_LOOKUP' | 'DETAILS' | 'DEMO';
 
 export const AdminReconciliationPhase1: React.FC = () => {
   const [open, setOpen] = useState(false);
@@ -1449,6 +1505,308 @@ export const AdminReconciliationPhase1: React.FC = () => {
         ]);
       }
 
+      // Audit auth_lookup ciblé en lecture seule par getDoc (0 écriture, allow list: if false inchangé, aucun secretHash/passwordHash lu ou exposé)
+      let maxClInDocs = 0;
+      const userCollectionsById = new Map<string, Set<string>>();
+      const addUserCollectionPresence = (idVal: string, col: string) => {
+        const clean = idVal.trim();
+        if (!clean) return;
+        const set = userCollectionsById.get(clean) || new Set<string>();
+        set.add(col);
+        userCollectionsById.set(clean, set);
+      };
+      const extractClNumber = (rawMat: string): number => {
+        const m = /^(?:NAYO-)?CL-0*(\d+)$/i.exec(rawMat.trim());
+        return m ? Number(m[1]) : 0;
+      };
+
+      for (const d of allDocs) {
+        if (d.collection !== 'utilisateurs' && d.collection !== 'users') continue;
+        addUserCollectionPresence(d.docId, d.collection);
+        if (d.userId) addUserCollectionPresence(d.userId, d.collection);
+        const raw = rawDocMap[`${d.collection}/${d.docId}`];
+        const rawId = typeof raw?.id === 'string' ? raw.id.trim() : '';
+        if (rawId) addUserCollectionPresence(rawId, d.collection);
+        const n1 = extractClNumber(d.matricule);
+        if (n1 > maxClInDocs) maxClInDocs = n1;
+        const jobMat = typeof raw?.jobMatricule === 'string' ? raw.jobMatricule : '';
+        const n2 = extractClNumber(jobMat);
+        if (n2 > maxClInDocs) maxClInDocs = n2;
+      }
+
+      const marginSize = 5;
+      const clCounterCurrent = Math.max(matriculeCounterCl ?? 0, maxClInDocs);
+      const clRangeMax = clCounterCurrent + marginSize;
+
+      interface LookupCandidateMeta {
+        docId: string;
+        keyType: AuthLookupKeyType;
+        sourceLabels: Set<string>;
+        clSeq: number | null;
+        inMargin: boolean;
+      }
+      const candidateMetaMap = new Map<string, LookupCandidateMeta>();
+      const registerCandidate = (
+        lookupId: string | null,
+        keyType: AuthLookupKeyType,
+        sourceLabel: string,
+        clSeq: number | null = null,
+        inMargin = false
+      ): string | null => {
+        if (!lookupId) return null;
+        const existing = candidateMetaMap.get(lookupId);
+        if (existing) {
+          existing.sourceLabels.add(sourceLabel);
+          if (existing.clSeq === null && clSeq !== null) existing.clSeq = clSeq;
+          if (!inMargin) existing.inMargin = false;
+        } else {
+          candidateMetaMap.set(lookupId, {
+            docId: lookupId,
+            keyType,
+            sourceLabels: new Set([sourceLabel]),
+            clSeq,
+            inMargin,
+          });
+        }
+        return lookupId;
+      };
+
+      const clSeqCandidateIds = new Map<number, string[]>();
+      for (let seq = 1; seq <= clRangeMax; seq += 1) {
+        const padded = `NAYO-CL-${String(seq).padStart(4, '0')}`;
+        const { upper, canon } = canonicalMatriculeForLookupClient(padded);
+        const inMargin = seq > clCounterCurrent;
+        const idsForSeq: string[] = [];
+        if (canon) {
+          const hCanon = await hashAuthLookupIdClient('mt', canon);
+          if (hCanon) {
+            registerCandidate(hCanon, 'mt', `${padded} (canon)`, seq, inMargin);
+            idsForSeq.push(hCanon);
+          }
+        }
+        if (upper && upper !== canon) {
+          const hUpper = await hashAuthLookupIdClient('mt', upper);
+          if (hUpper) {
+            registerCandidate(hUpper, 'mt', `${padded} (upper)`, seq, inMargin);
+            idsForSeq.push(hUpper);
+          }
+        }
+        clSeqCandidateIds.set(seq, Array.from(new Set(idsForSeq)));
+      }
+
+      const collectLookupIdsForDoc = async (raw: Record<string, unknown> | undefined, d?: RawPersonDoc): Promise<string[]> => {
+        const out: string[] = [];
+        const rawEmail = String(raw?.email || d?.email || '').trim().toLowerCase();
+        if (rawEmail && rawEmail.includes('@')) {
+          const hEm = await hashAuthLookupIdClient('em', rawEmail);
+          if (hEm) {
+            registerCandidate(hEm, 'em', `email:${rawEmail}`);
+            out.push(hEm);
+          }
+        }
+        const phoneCandidates = [
+          d?.phoneRaw || '',
+          typeof raw?.phone === 'string' ? raw.phone : '',
+          typeof raw?.telephone === 'string' ? raw.telephone : '',
+          typeof raw?.whatsapp === 'string' ? raw.whatsapp : '',
+        ];
+        for (const pRaw of phoneCandidates) {
+          const cleanP = String(pRaw || '').trim();
+          if (!cleanP) continue;
+          const normPh = normalizeKinshasaPhone(cleanP.replace(/\s+/g, ''));
+          if (normPh.length >= 8 && normPh !== '243000000000' && normPh !== '000000000') {
+            const hPh = await hashAuthLookupIdClient('ph', normPh);
+            if (hPh) {
+              registerCandidate(hPh, 'ph', `tel:+${normPh}`);
+              out.push(hPh);
+            }
+          }
+        }
+        const matCandidates = [
+          d?.matricule || '',
+          typeof raw?.matricule === 'string' ? raw.matricule : '',
+          typeof raw?.jobMatricule === 'string' ? raw.jobMatricule : '',
+        ];
+        for (const mRaw of matCandidates) {
+          const { upper, canon } = canonicalMatriculeForLookupClient(mRaw);
+          if (canon) {
+            const hCanon = await hashAuthLookupIdClient('mt', canon);
+            if (hCanon) {
+              registerCandidate(hCanon, 'mt', `mat:${canon}`);
+              out.push(hCanon);
+            }
+            if (canon.startsWith('NAYO-ENT-')) {
+              const alias = canon.replace('NAYO-ENT-', 'NAYO-EN-');
+              const hAlias = await hashAuthLookupIdClient('mt', alias);
+              if (hAlias) {
+                registerCandidate(hAlias, 'mt', `mat:${alias}`);
+                out.push(hAlias);
+              }
+            } else if (canon.startsWith('NAYO-EN-')) {
+              const alias = canon.replace('NAYO-EN-', 'NAYO-ENT-');
+              const hAlias = await hashAuthLookupIdClient('mt', alias);
+              if (hAlias) {
+                registerCandidate(hAlias, 'mt', `mat:${alias}`);
+                out.push(hAlias);
+              }
+            }
+          }
+          if (upper && upper !== canon) {
+            const hUpper = await hashAuthLookupIdClient('mt', upper);
+            if (hUpper) {
+              registerCandidate(hUpper, 'mt', `mat:${upper}`);
+              out.push(hUpper);
+            }
+          }
+        }
+        return Array.from(new Set(out));
+      };
+
+      const clusterLookupIdsMap = new Map<string, Set<string>>();
+      for (const d of allDocs) {
+        if (d.collection !== 'utilisateurs' && d.collection !== 'users') continue;
+        const raw = rawDocMap[`${d.collection}/${d.docId}`];
+        await collectLookupIdsForDoc(raw, d);
+      }
+
+      for (const c of realClusters) {
+        const keySet = new Set<string>();
+        for (const d of c.docs) {
+          if (d.collection !== 'utilisateurs' && d.collection !== 'users') continue;
+          const raw = rawDocMap[`${d.collection}/${d.docId}`];
+          const ids = await collectLookupIdsForDoc(raw, d);
+          for (const id of ids) keySet.add(id);
+        }
+        const propIds = await collectLookupIdsForDoc({
+          email: c.proposal.proposedEmail.includes('@') ? c.proposal.proposedEmail : '',
+          phone: c.proposal.proposedPhone !== '—' ? c.proposal.proposedPhone : '',
+          matricule: c.proposal.proposedMatricule.startsWith('NAYO-') ? c.proposal.proposedMatricule : '',
+        });
+        for (const id of propIds) keySet.add(id);
+        clusterLookupIdsMap.set(c.stableId, keySet);
+      }
+
+      const allCandidateIds = Array.from(candidateMetaMap.keys());
+      const foundAuthLookupMap = new Map<string, AuthLookupCheckedDoc>();
+      const foundUserIdsInAuthLookup = new Set<string>();
+      const authLookupAuditErrors: string[] = [];
+
+      const BATCH_READ_SIZE = 20;
+      for (let i = 0; i < allCandidateIds.length; i += BATCH_READ_SIZE) {
+        const slice = allCandidateIds.slice(i, i + BATCH_READ_SIZE);
+        await Promise.all(
+          slice.map(async (lookupId) => {
+            try {
+              const snap = await getDoc(doc(firestoreDb, 'auth_lookup', lookupId));
+              if (!snap.exists()) return;
+              const raw = snap.data() as Record<string, unknown>;
+              // STRICT : ne jamais lire, copier ni stocker secretHash ou passwordHash
+              const uid = String(raw.userId || '').trim();
+              const matchedCollections = Array.from(userCollectionsById.get(uid) || []).sort();
+              const meta = candidateMetaMap.get(lookupId)!;
+              if (uid) foundUserIdsInAuthLookup.add(uid);
+              foundAuthLookupMap.set(lookupId, {
+                docId: snap.id,
+                keyType: meta.keyType,
+                sourceLabels: Array.from(meta.sourceLabels),
+                clSeq: meta.clSeq,
+                inMargin: meta.inMargin,
+                userId: uid || '—',
+                matricule: String(raw.matricule || '—'),
+                role: String(raw.role || '—'),
+                province: String(raw.province || '—'),
+                commune: String(raw.commune || '—'),
+                suspended: Boolean(raw.suspended),
+                createdAt: toIsoStringSafe(raw.createdAt),
+                updatedAt: toIsoStringSafe(raw.updatedAt),
+                matchedCollections,
+                status: matchedCollections.length > 0 ? 'SAIN' : 'ORPHELIN',
+              });
+            } catch (err) {
+              const e = err as { code?: string; message?: string };
+              authLookupAuditErrors.push(
+                `auth_lookup/${lookupId}: ${e?.code || 'error'} — ${e?.message || String(err)}`
+              );
+            }
+          })
+        );
+      }
+
+      const foundCheckedDocs = Array.from(foundAuthLookupMap.values()).sort(
+        (a, b) => a.keyType.localeCompare(b.keyType) || a.matricule.localeCompare(b.matricule) || a.docId.localeCompare(b.docId)
+      );
+      const authLookupSains = foundCheckedDocs.filter((d) => d.status === 'SAIN');
+      const authLookupOrphelins = foundCheckedDocs.filter((d) => d.status === 'ORPHELIN');
+
+      const trousCl: AuthLookupClHole[] = [];
+      const marginFoundCl: Array<{ seq: number; matricule: string; docId: string; userId: string }> = [];
+      for (let seq = 1; seq <= clRangeMax; seq += 1) {
+        const padded = `NAYO-CL-${String(seq).padStart(4, '0')}`;
+        const idsForSeq = clSeqCandidateIds.get(seq) || [];
+        const matchedDocsForSeq = idsForSeq
+          .map((id) => foundAuthLookupMap.get(id))
+          .filter((v): v is AuthLookupCheckedDoc => Boolean(v));
+        if (seq <= clCounterCurrent) {
+          if (matchedDocsForSeq.length === 0) {
+            trousCl.push({
+              seq,
+              matricule: padded,
+              checkedLookupIds: idsForSeq,
+            });
+          }
+        } else if (matchedDocsForSeq.length > 0) {
+          for (const md of matchedDocsForSeq) {
+            marginFoundCl.push({
+              seq,
+              matricule: padded,
+              docId: md.docId,
+              userId: md.userId,
+            });
+          }
+        }
+      }
+
+      const comptesSansAuthLookup: AuthLookupMissingAccount[] = [];
+      for (const c of realClusters) {
+        if (c.isFounderAdmin || c.isDemoSeed || c.proposal.proposedStatus === 'ARCHIVÉ') continue;
+        const candidateIds = Array.from(clusterLookupIdsMap.get(c.stableId) || []);
+        const hasAnyCandidateFound = candidateIds.some((id) => foundAuthLookupMap.has(id));
+        const hasUserIdMatchFound = c.docs.some(
+          (d) =>
+            (d.collection === 'utilisateurs' || d.collection === 'users') &&
+            (foundUserIdsInAuthLookup.has(d.docId) || (d.userId && foundUserIdsInAuthLookup.has(d.userId)))
+        );
+        if (!hasAnyCandidateFound && !hasUserIdMatchFound) {
+          comptesSansAuthLookup.push({
+            stableId: c.stableId,
+            displayName: c.primaryName,
+            canonicalDoc: c.proposal.canonicalDoc,
+            matricule: c.proposal.proposedMatricule,
+            email: c.proposal.proposedEmail,
+            phone: c.proposal.proposedPhone,
+            proposedStatus: c.proposal.proposedStatus,
+            checkedKeysCount: candidateIds.length,
+          });
+        }
+      }
+
+      const authLookupAudit: AuthLookupAuditReport = {
+        readOnly: true,
+        clCounterCurrent,
+        clRangeMax,
+        marginSize,
+        totalKeysChecked: allCandidateIds.length,
+        totalDocsFound: foundCheckedDocs.length,
+        sains: authLookupSains,
+        orphelins: authLookupOrphelins,
+        trousCl,
+        marginFoundCl,
+        comptesSansAuthLookup,
+        errors: authLookupAuditErrors,
+        honestLimitation:
+          "Limite connue (règle firestore.rules allow list: if false inchangée pour protéger les hash) : les anciens index em_ et ph_ de comptes déjà supprimés dont on ne connaît plus l'email ni le téléphone restent indétectables par cette méthode ciblée.",
+      };
+
       return {
         generatedAt: archiveStamp,
         readOnly: true,
@@ -1467,6 +1825,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
           matriculeCounterUpdatedAt,
           errors: cl0002Errors,
         },
+        authLookupAudit,
         realClusters,
         demoClusters,
         assertions,
@@ -1907,6 +2266,11 @@ export const AdminReconciliationPhase1: React.FC = () => {
             .join('\n')
         : '- **auth_lookup CL-0002** : 0 index orphelin actif.',
       '',
+      '## Audit auth_lookup ciblé (lecture seule — 0 écriture, sans hash)',
+      `- Clés vérifiées (CL-0001 à CL-${String(r.authLookupAudit.clRangeMax).padStart(4, '0')} + em_/ph_/mt_ actuels) : ${r.authLookupAudit.totalKeysChecked} (${r.authLookupAudit.totalDocsFound} index existants)`,
+      `- Sains : ${r.authLookupAudit.sains.length} | Orphelins : ${r.authLookupAudit.orphelins.length} | Trous CL (1..${r.authLookupAudit.clCounterCurrent}) : ${r.authLookupAudit.trousCl.length} | Comptes actifs sans auth_lookup : ${r.authLookupAudit.comptesSansAuthLookup.length}`,
+      `- ${r.authLookupAudit.honestLimitation}`,
+      '',
       `## Tableau nominatif corrigé (${r.realClusters.length} comptes réels)`,
       '| ID | Nom | Fiche canonique | Docs pro attachés | À archiver | Statut final | Matricule final | Tél / Email | Date fin retrouvée | Décision Boss |',
       '|---|---|---|---|---|---|---|---|---|---|',
@@ -2299,6 +2663,10 @@ export const AdminReconciliationPhase1: React.FC = () => {
                       ? `Mystère NAYO-CL-0002 (${report.cl0002Search.authLookupOrphans.length} orphelin${report.cl0002Search.authLookupOrphans.length > 1 ? 's' : ''})`
                       : 'Mystère NAYO-CL-0002 ✅',
                   ],
+                  [
+                    'AUTH_LOOKUP',
+                    `Audit auth_lookup (${report.authLookupAudit.sains.length} sains · ${report.authLookupAudit.orphelins.length} orph. · ${report.authLookupAudit.comptesSansAuthLookup.length} sans index)`,
+                  ],
                   ['DETAILS', 'Horodatages & docs bruts'],
                   ['DEMO', `DEMO_SEED (${report.demoClusters.length})`],
                 ] as Array<[ViewTab, string]>).map(([k, label]) => (
@@ -2574,6 +2942,217 @@ export const AdminReconciliationPhase1: React.FC = () => {
                       </table>
                     </div>
                   ))}
+                </div>
+              )}
+
+              {tab === 'AUTH_LOOKUP' && (
+                <div className="rounded-2xl border border-slate-300 bg-white p-4 space-y-4 text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="font-black text-[#071A3E] text-sm">
+                        Audit auth_lookup par getDoc ciblés (lecture seule — 0 écriture, 0 suppression)
+                      </p>
+                      <p className="text-[10px] text-slate-600 font-mono-num">
+                        Plage matricules testée : CL-0001 à CL-{String(report.authLookupAudit.clRangeMax).padStart(4, '0')} (compteur CL : {report.authLookupAudit.clCounterCurrent} + {report.authLookupAudit.marginSize} de marge) + index em_ / ph_ / mt_ des comptes actuels (utilisateurs &amp; users).
+                      </p>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-full bg-slate-100 border border-slate-300 font-mono-num text-[10px] font-black text-slate-800">
+                      {report.authLookupAudit.totalKeysChecked} clés testées · {report.authLookupAudit.totalDocsFound} index trouvés
+                    </span>
+                  </div>
+
+                  {/* Résumé KPI */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono-num text-[11px]">
+                    <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-2.5 text-emerald-950">
+                      <p className="text-[10px] font-bold uppercase text-emerald-800">Index sains</p>
+                      <p className="text-lg font-black">{report.authLookupAudit.sains.length}</p>
+                      <p className="text-[10px]">userId présent en base</p>
+                    </div>
+                    <div className={`rounded-xl border p-2.5 ${report.authLookupAudit.orphelins.length > 0 ? 'border-red-300 bg-red-50 text-red-950' : 'border-emerald-300 bg-emerald-50 text-emerald-950'}`}>
+                      <p className="text-[10px] font-bold uppercase">Index orphelins</p>
+                      <p className="text-lg font-black">{report.authLookupAudit.orphelins.length}</p>
+                      <p className="text-[10px]">userId absent utilisateurs/users</p>
+                    </div>
+                    <div className="rounded-xl border border-slate-300 bg-slate-50 p-2.5 text-slate-900">
+                      <p className="text-[10px] font-bold uppercase text-slate-600">Trous CL (1..{report.authLookupAudit.clCounterCurrent})</p>
+                      <p className="text-lg font-black">{report.authLookupAudit.trousCl.length}</p>
+                      <p className="text-[10px]">matricules sans index mt_</p>
+                    </div>
+                    <div className={`rounded-xl border p-2.5 ${report.authLookupAudit.comptesSansAuthLookup.length > 0 ? 'border-amber-300 bg-amber-50 text-amber-950' : 'border-emerald-300 bg-emerald-50 text-emerald-950'}`}>
+                      <p className="text-[10px] font-bold uppercase">Comptes sans index</p>
+                      <p className="text-lg font-black">{report.authLookupAudit.comptesSansAuthLookup.length}</p>
+                      <p className="text-[10px]">alerte connexion potentielle</p>
+                    </div>
+                  </div>
+
+                  {/* Limite honnête */}
+                  <div className="rounded-xl border border-sky-300 bg-sky-50 p-3 text-sky-950 text-[10px] space-y-1">
+                    <p className="font-black">Sécurité &amp; limite transparente de la méthode ciblée :</p>
+                    <p>
+                      La règle <code>firestore.rules</code> (<code>allow list: if false</code> sur <code>auth_lookup</code>) reste strictement inchangée, et aucun <code>secretHash</code> ni <code>passwordHash</code> n’est lu ou affiché.
+                    </p>
+                    <p className="font-bold">
+                      {report.authLookupAudit.honestLimitation}
+                    </p>
+                  </div>
+
+                  {report.authLookupAudit.errors.length > 0 && (
+                    <div className="rounded-xl border border-red-300 bg-red-50 p-2.5 text-[10px] font-mono-num text-red-900 space-y-1">
+                      <p className="font-black">Erreurs de lecture ciblée :</p>
+                      {report.authLookupAudit.errors.map((errStr) => (
+                        <p key={errStr}>{errStr}</p>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* 1. Index Orphelins */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+                    <p className="font-black text-[#071A3E]">
+                      1. Index orphelins ({report.authLookupAudit.orphelins.length})
+                    </p>
+                    {report.authLookupAudit.orphelins.length === 0 ? (
+                      <p className="text-emerald-800 font-bold">
+                        ✅ 0 index orphelin détecté parmi les matricules CL-0001..CL-{String(report.authLookupAudit.clRangeMax).padStart(4, '0')} et les identifiants connus.
+                      </p>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-[10px] font-mono-num border-collapse">
+                          <thead>
+                            <tr className="bg-red-100 text-red-950 border-b border-red-200">
+                              <th className="py-1 px-2">auth_lookup ID</th>
+                              <th className="py-1 px-2">Type</th>
+                              <th className="py-1 px-2">userId (absent)</th>
+                              <th className="py-1 px-2">Matricule</th>
+                              <th className="py-1 px-2">Rôle / Zone</th>
+                              <th className="py-1 px-2">Créé / MàJ</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {report.authLookupAudit.orphelins.map((o) => (
+                              <tr key={o.docId} className="border-b border-red-100 bg-white">
+                                <td className="py-1 px-2 font-bold text-red-900">{o.docId}</td>
+                                <td className="py-1 px-2 uppercase">{o.keyType}</td>
+                                <td className="py-1 px-2 font-bold">{o.userId}</td>
+                                <td className="py-1 px-2">{o.matricule}</td>
+                                <td className="py-1 px-2">{o.role} · {o.province}/{o.commune}</td>
+                                <td className="py-1 px-2">{fmtShortIso(o.createdAt)} / {fmtShortIso(o.updatedAt)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 2. Comptes actifs sans auth_lookup (Alerte connexion) */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+                    <p className="font-black text-[#071A3E]">
+                      2. Comptes réels actifs sans auth_lookup détecté — Alerte connexion ({report.authLookupAudit.comptesSansAuthLookup.length})
+                    </p>
+                    {report.authLookupAudit.comptesSansAuthLookup.length === 0 ? (
+                      <p className="text-emerald-800 font-bold">
+                        ✅ Tous les comptes réels non archivés (hors Admin fondateur) disposent d’au moins un index auth_lookup actif.
+                      </p>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-[10px] font-mono-num border-collapse">
+                          <thead>
+                            <tr className="bg-amber-100 text-amber-950 border-b border-amber-200">
+                              <th className="py-1 px-2">ID</th>
+                              <th className="py-1 px-2">Nom</th>
+                              <th className="py-1 px-2">Doc canonique</th>
+                              <th className="py-1 px-2">Matricule</th>
+                              <th className="py-1 px-2">Email / Tél</th>
+                              <th className="py-1 px-2">Statut</th>
+                              <th className="py-1 px-2">Clés testées</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {report.authLookupAudit.comptesSansAuthLookup.map((acc) => (
+                              <tr key={acc.stableId} className="border-b border-amber-100 bg-white">
+                                <td className="py-1 px-2 font-black text-[#071A3E]">{acc.stableId}</td>
+                                <td className="py-1 px-2 font-bold">{acc.displayName}</td>
+                                <td className="py-1 px-2">{acc.canonicalDoc}</td>
+                                <td className="py-1 px-2 font-bold text-amber-900">{acc.matricule}</td>
+                                <td className="py-1 px-2">{acc.email} · {acc.phone}</td>
+                                <td className="py-1 px-2 font-bold">{acc.proposedStatus}</td>
+                                <td className="py-1 px-2">{acc.checkedKeysCount}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 3. Trous de séquence CL */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+                    <p className="font-black text-[#071A3E]">
+                      3. Trous CL-0001 à CL-{String(report.authLookupAudit.clCounterCurrent).padStart(4, '0')} sans index mt_ ({report.authLookupAudit.trousCl.length})
+                    </p>
+                    <p className="text-[10px] text-slate-600">
+                      Normal si le compte a été supprimé puis purgé, ou créé après durcissement des règles sans réindexation auth_lookup.
+                    </p>
+                    {report.authLookupAudit.trousCl.length === 0 ? (
+                      <p className="text-emerald-800 font-bold">✅ Aucun trou détecté sur CL-0001..CL-{String(report.authLookupAudit.clCounterCurrent).padStart(4, '0')}.</p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5 font-mono-num text-[10px]">
+                        {report.authLookupAudit.trousCl.map((hole) => (
+                          <span
+                            key={hole.matricule}
+                            className="px-2 py-0.5 rounded border border-slate-300 bg-white font-bold text-slate-800"
+                          >
+                            {hole.matricule}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {report.authLookupAudit.marginFoundCl.length > 0 && (
+                      <div className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-[10px] font-mono-num text-amber-950">
+                        <span className="font-black">Index détecté(s) dans la marge +{report.authLookupAudit.marginSize} (au-delà du compteur CL) : </span>
+                        {report.authLookupAudit.marginFoundCl.map((m) => `${m.matricule} (${m.docId} → ${m.userId})`).join(' · ')}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 4. Index Sains */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+                    <p className="font-black text-[#071A3E]">
+                      4. Index sains ({report.authLookupAudit.sains.length}) — hash secretHash/passwordHash jamais lus ni affichés
+                    </p>
+                    {report.authLookupAudit.sains.length === 0 ? (
+                      <p className="text-slate-600 font-bold">Aucun index auth_lookup trouvé pour les clés ciblées.</p>
+                    ) : (
+                      <div className="overflow-x-auto max-h-[360px] overflow-y-auto">
+                        <table className="w-full text-left text-[10px] font-mono-num border-collapse">
+                          <thead>
+                            <tr className="bg-emerald-100 text-emerald-950 border-b border-emerald-200 sticky top-0">
+                              <th className="py-1 px-2">auth_lookup ID</th>
+                              <th className="py-1 px-2">Type</th>
+                              <th className="py-1 px-2">userId</th>
+                              <th className="py-1 px-2">Collections présentes</th>
+                              <th className="py-1 px-2">Matricule</th>
+                              <th className="py-1 px-2">Rôle</th>
+                              <th className="py-1 px-2">MàJ</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {report.authLookupAudit.sains.map((s) => (
+                              <tr key={s.docId} className="border-b border-slate-100 bg-white">
+                                <td className="py-1 px-2 font-bold text-[#071A3E]">{s.docId}</td>
+                                <td className="py-1 px-2 uppercase">{s.keyType}</td>
+                                <td className="py-1 px-2 font-bold">{s.userId}</td>
+                                <td className="py-1 px-2 text-emerald-800 font-bold">{s.matchedCollections.join(', ')}</td>
+                                <td className="py-1 px-2 font-bold">{s.matricule}</td>
+                                <td className="py-1 px-2">{s.role}{s.suspended ? ' (SUSPENDU)' : ''}</td>
+                                <td className="py-1 px-2">{fmtShortIso(s.updatedAt || s.createdAt)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 
