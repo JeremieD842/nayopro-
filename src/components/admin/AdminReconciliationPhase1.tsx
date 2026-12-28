@@ -1590,11 +1590,11 @@ export const AdminReconciliationPhase1: React.FC = () => {
         </span>
       </div>
 
-      {report && !report.realClusters.some((c) => c.stableId === 'R-13') && (
+      {report && !report.assertions.find((a) => a.id === 'assertion_d')?.passed && (
         <div className="rounded-xl border-2 border-amber-500 bg-amber-50 p-3 space-y-2 text-amber-950 text-xs">
           <p className="font-bold flex items-center gap-1.5">
             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-            <span>R-13 (Jérémie CL-0003) non détecté : exécutez la réparation ciblée pré-validée par le Boss.</span>
+            <span>R-13 (Jérémie CL-0003) non détecté : exécutez la réparation ciblée miroir pré-validée par le Boss.</span>
           </p>
           <button
             type="button"
@@ -1603,7 +1603,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
             className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white font-black text-xs inline-flex items-center gap-2 cursor-pointer shadow-sm"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${repairing ? 'animate-spin' : ''}`} />
-            <span>{repairing ? 'Réparation ciblée en cours...' : '🛠️ Réparer Jérémie CL-0003 (Écriture ciblée unique)'}</span>
+            <span>{repairing ? 'Synchronisation miroir en cours...' : '🛠️ Synchroniser miroir Jérémie CL-0003 (utilisateurs + users)'}</span>
           </button>
           {repairMsg && <p className="font-mono text-[11px] text-amber-900 font-bold">{repairMsg}</p>}
         </div>
@@ -1632,21 +1632,23 @@ export const AdminReconciliationPhase1: React.FC = () => {
           </label>
           <input
             type="text"
-            disabled={executing || !report?.allAssertionsPassed}
+            disabled={executing || !report?.allAssertionsPassed || report?.phase2Plan.length === 0}
             value={confirmText}
             onChange={(e) => setConfirmText(e.target.value)}
-            placeholder="Tapez EXECUTER pour confirmer"
-            className="w-full px-3.5 py-2 rounded-xl border-2 border-slate-300 focus:border-red-500 font-mono font-bold text-xs bg-white text-slate-900 placeholder:text-slate-400"
+            placeholder={report?.phase2Plan.length === 0 ? 'Migration déjà appliquée (0 opération)' : 'Tapez EXECUTER pour confirmer'}
+            className="w-full px-3.5 py-2 rounded-xl border-2 border-slate-300 focus:border-red-500 font-mono font-bold text-xs bg-white text-slate-900 placeholder:text-slate-400 disabled:opacity-60"
           />
         </div>
 
         <button
           type="button"
-          disabled={confirmText.trim().toUpperCase() !== 'EXECUTER' || !report?.allAssertionsPassed || executing}
+          disabled={confirmText.trim().toUpperCase() !== 'EXECUTER' || !report?.allAssertionsPassed || report?.phase2Plan.length === 0 || executing}
           onClick={() => void executePhase2Migration()}
           className="px-5 py-3 rounded-xl bg-red-600 hover:bg-red-700 disabled:bg-slate-300 text-white font-black text-xs inline-flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed shadow-md transition-all sm:self-end"
         >
-          {executing ? (
+          {report?.phase2Plan.length === 0 ? (
+            <span>Rien à exécuter, migration déjà appliquée</span>
+          ) : executing ? (
             <>
               <RefreshCw className="w-4 h-4 animate-spin" />
               <span>Exécution en cours...</span>
@@ -1661,7 +1663,14 @@ export const AdminReconciliationPhase1: React.FC = () => {
       </div>
 
       {/* Explication claire si le bouton est désactivé */}
-      {(!report?.allAssertionsPassed || confirmText.trim().toUpperCase() !== 'EXECUTER') && !execResult && (
+      {report?.allAssertionsPassed && report?.phase2Plan.length === 0 && !execResult && (
+        <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-[11px] font-bold text-emerald-950 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+          <span>✅ Migration déjà appliquée : toutes les assertions (5/5) sont validées et 0 opération reste à effectuer.</span>
+        </div>
+      )}
+
+      {(!report?.allAssertionsPassed || confirmText.trim().toUpperCase() !== 'EXECUTER') && !execResult && report?.phase2Plan.length !== 0 && (
         <div className="rounded-xl border border-amber-300 bg-amber-100/80 px-3 py-2 text-[11px] font-bold text-amber-950 flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
           <span>
