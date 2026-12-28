@@ -3087,6 +3087,8 @@ export interface PendingFirestoreUserDeleteItem {
   phone?: string;
   email?: string;
   providerId?: string;
+  matricule?: string;
+  jobMatricule?: string;
 }
 
 export function getLocallyDeletedUserIds(): Set<string> {
@@ -3161,6 +3163,8 @@ function queuePendingFirestoreUserDelete(item: PendingFirestoreUserDeleteItem): 
     phone: item.phone?.trim() || undefined,
     email: item.email?.trim().toLowerCase() || undefined,
     providerId: item.providerId?.trim() || undefined,
+    matricule: item.matricule?.trim() || undefined,
+    jobMatricule: item.jobMatricule?.trim() || undefined,
   });
   savePendingFirestoreUserDeletes(current);
 }
@@ -3265,6 +3269,38 @@ export async function cleanBossPhoneFromDemoFirestoreDocs(): Promise<number> {
   return updatedDocs;
 }
 
+async function hashAuthLookupIdClient(
+  prefix: 'em' | 'ph' | 'mt',
+  normalizedValue: string
+): Promise<string | null> {
+  if (!normalizedValue) return null;
+  if (typeof globalThis === 'undefined' || !globalThis.crypto?.subtle) return null;
+  try {
+    const encoded = new TextEncoder().encode(`nayopro-lookup:${prefix}:${normalizedValue}`);
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', encoded);
+    const hex = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('')
+      .slice(0, 48);
+    return `${prefix}_${hex}`;
+  } catch {
+    return null;
+  }
+}
+
+function canonicalMatriculeForLookupClient(code?: string | null): { upper: string; canon: string } {
+  const upper = String(code || '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/g, '-')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '');
+  if (!upper) return { upper: '', canon: '' };
+  const match = /^(?:NAYO-)?([A-Z]{2,5})-0*(\d+)$/.exec(upper);
+  const canon = match ? `NAYO-${match[1]}-${Number(match[2])}` : upper;
+  return { upper, canon };
+}
+
 async function performFirestoreUserCleanup(item: PendingFirestoreUserDeleteItem): Promise<number> {
   const exactId = (item.id || '').trim();
   if (!exactId) return 0;
@@ -3277,14 +3313,48 @@ async function performFirestoreUserCleanup(item: PendingFirestoreUserDeleteItem)
     throw new Error('Impossible de supprimer le compte Administrateur NAYOpro.');
   }
 
+  const deletedUserIds = new Set<string>([safeId]);
+  if (exactId && !exactId.includes('/')) deletedUserIds.add(exactId);
+  const lookupEmails = new Set<string>();
+  const lookupPhones = new Set<string>();
+  const lookupMatricules = new Set<string>();
+
+  if (cleanEmail && cleanEmail.includes('@')) lookupEmails.add(cleanEmail);
+  if (item.phone) lookupPhones.add(item.phone);
+  if (item.matricule) lookupMatricules.add(item.matricule);
+  if (item.jobMatricule) lookupMatricules.add(item.jobMatricule);
+
+  const collectLookupSeedsFromDoc = (data: Record<string, unknown> | undefined, docId: string) => {
+    if (docId) deletedUserIds.add(docId);
+    if (!data) return;
+    const rawId = typeof data.id === 'string' ? data.id.trim() : '';
+    const rawUserId = typeof data.userId === 'string' ? data.userId.trim() : '';
+    if (rawId) deletedUserIds.add(rawId);
+    if (rawUserId) deletedUserIds.add(rawUserId);
+    const docEmail = typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
+    if (docEmail && docEmail.includes('@')) lookupEmails.add(docEmail);
+    for (const pField of ['phone', 'telephone', 'whatsapp'] as const) {
+      const val = typeof data[pField] === 'string' ? data[pField].trim() : '';
+      if (val) lookupPhones.add(val);
+    }
+    for (const mField of ['matricule', 'jobMatricule'] as const) {
+      const val = typeof data[mField] === 'string' ? data[mField].trim() : '';
+      if (val) lookupMatricules.add(val);
+    }
+  };
+
   let deletedCount = 0;
   const deleteIfNotAdmin = async (colName: string, docId: string): Promise<boolean> => {
     if (!docId || docId.includes('/')) return false;
     const refDoc = doc(firestoreDb, colName, docId);
     try {
       const snap = await getDoc(refDoc).catch(() => null);
-      if (snap?.exists() && isProtectedAdminFirestoreDoc(snap.data() as Record<string, unknown>, docId)) {
-        return false;
+      if (snap?.exists()) {
+        const data = snap.data() as Record<string, unknown>;
+        if (isProtectedAdminFirestoreDoc(data, docId)) {
+          return false;
+        }
+        collectLookupSeedsFromDoc(data, docId);
       }
       await deleteDoc(refDoc);
       markUserIdLocallyDeleted(docId);
@@ -3332,7 +3402,9 @@ async function performFirestoreUserCleanup(item: PendingFirestoreUserDeleteItem)
           for (const d of snap.docs) {
             const pathKey = `${target.col}/${d.id}`;
             if (deletedDocPaths.has(pathKey)) continue;
-            if (isProtectedAdminFirestoreDoc(d.data() as Record<string, unknown>, d.id)) continue;
+            const dData = d.data() as Record<string, unknown>;
+            if (isProtectedAdminFirestoreDoc(dData, d.id)) continue;
+            collectLookupSeedsFromDoc(dData, d.id);
             await deleteDoc(d.ref);
             deletedDocPaths.add(pathKey);
             markUserIdLocallyDeleted(d.id);
@@ -3368,18 +3440,71 @@ async function performFirestoreUserCleanup(item: PendingFirestoreUserDeleteItem)
   ];
   for (const colName of linkedCols) {
     for (const lid of candidateLinkedIds) {
-      await deleteDoc(doc(firestoreDb, colName, lid)).catch(() => {});
+      const lRef = doc(firestoreDb, colName, lid);
+      const lSnap = await getDoc(lRef).catch(() => null);
+      if (lSnap?.exists()) {
+        collectLookupSeedsFromDoc(lSnap.data() as Record<string, unknown>, lSnap.id);
+      }
+      await deleteDoc(lRef).catch(() => {});
       markUserIdLocallyDeleted(lid);
     }
     try {
       const byUserSnap = await getDocs(query(collection(firestoreDb, colName), where('userId', '==', safeId)));
       for (const d of byUserSnap.docs) {
+        collectLookupSeedsFromDoc(d.data() as Record<string, unknown>, d.id);
         await deleteDoc(d.ref).catch(() => {});
         markUserIdLocallyDeleted(d.id);
         deletedCount += 1;
       }
     } catch {
       // ignore if userId field not indexed/present
+    }
+  }
+
+  // 4. Delete all `auth_lookup` index entries belonging to the deleted userId(s)
+  const candidateLookupIds = new Set<string>();
+  for (const em of lookupEmails) {
+    const id = await hashAuthLookupIdClient('em', em.trim().toLowerCase());
+    if (id) candidateLookupIds.add(id);
+  }
+  for (const ph of lookupPhones) {
+    const norm = normalizeKinshasaPhone(ph.replace(/\s+/g, ''));
+    if (norm.length >= 8) {
+      const id = await hashAuthLookupIdClient('ph', norm);
+      if (id) candidateLookupIds.add(id);
+    }
+  }
+  for (const mat of lookupMatricules) {
+    const { upper, canon } = canonicalMatriculeForLookupClient(mat);
+    if (canon) {
+      const id = await hashAuthLookupIdClient('mt', canon);
+      if (id) candidateLookupIds.add(id);
+      if (canon.startsWith('NAYO-ENT-')) {
+        const aliasId = await hashAuthLookupIdClient('mt', canon.replace('NAYO-ENT-', 'NAYO-EN-'));
+        if (aliasId) candidateLookupIds.add(aliasId);
+      } else if (canon.startsWith('NAYO-EN-')) {
+        const aliasId = await hashAuthLookupIdClient('mt', canon.replace('NAYO-EN-', 'NAYO-ENT-'));
+        if (aliasId) candidateLookupIds.add(aliasId);
+      }
+    }
+    if (upper && upper !== canon) {
+      const id = await hashAuthLookupIdClient('mt', upper);
+      if (id) candidateLookupIds.add(id);
+    }
+  }
+
+  for (const lookupId of candidateLookupIds) {
+    try {
+      const lookupRef = doc(firestoreDb, 'auth_lookup', lookupId);
+      const lookupSnap = await getDoc(lookupRef).catch(() => null);
+      if (!lookupSnap?.exists()) continue;
+      const ownerUid = String(lookupSnap.data()?.userId || '').trim();
+      if (!ownerUid || deletedUserIds.has(ownerUid)) {
+        await deleteDoc(lookupRef);
+        deletedCount += 1;
+      }
+    } catch {
+      // ignore individual auth_lookup deletion hiccup
     }
   }
 

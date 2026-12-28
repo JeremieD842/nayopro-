@@ -12,7 +12,7 @@ import {
   Users,
   Zap,
 } from 'lucide-react';
-import { collection, doc, getDocs, setDoc, writeBatch } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, getDocs, setDoc, writeBatch } from 'firebase/firestore';
 import { firebaseAuth, firestoreDb } from '../../lib/firebase.ts';
 import { normalizePhoneDigits } from '../../lib/currencyMath.ts';
 
@@ -137,6 +137,18 @@ interface PersonCluster {
   proposal: NominativeProposal;
 }
 
+interface AuthLookupOrphanDoc {
+  docId: string;
+  userId: string;
+  matricule: string;
+  role: string;
+  province: string;
+  commune: string;
+  suspended: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 interface Cl0002SearchResult {
   found: boolean;
   hits: Array<{
@@ -149,6 +161,11 @@ interface Cl0002SearchResult {
     status: string;
     createdAt: string;
   }>;
+  authLookupOrphans: AuthLookupOrphanDoc[];
+  targetUserPresentInUtilisateurs: boolean;
+  targetUserPresentInUsers: boolean;
+  matriculeCounterCl: number | null;
+  matriculeCounterUpdatedAt: string;
   errors: string[];
 }
 
@@ -196,6 +213,12 @@ const SCAN_COLLECTIONS = [
 ];
 
 const EXTRA_CL0002_COLLECTIONS = ['abonnements', 'paiements_recus', 'reclamations'];
+
+const CL0002_ORPHAN_USER_ID = 'usr-1798198696176-0f6d';
+const CL0002_ORPHAN_AUTH_LOOKUP_IDS = [
+  'mt_8dd23354e5f4032261cf7628819c9b3055d345980de9cd58',
+  'mt_578b7106188d3a3451387457987e5b6d6823802ca9a1a9d4',
+] as const;
 
 const DEMO_MAT_EXACT = new Set([
   'NAYO-EX-0001', 'NAYO-EX-0002', 'NAYO-EX-0003', 'NAYO-EX-0004', 'NAYO-EX-0005',
@@ -390,6 +413,10 @@ export const AdminReconciliationPhase1: React.FC = () => {
   const [copiedExecMode, setCopiedExecMode] = useState<'md' | 'json' | null>(null);
   const [repairing, setRepairing] = useState(false);
   const [repairMsg, setRepairMsg] = useState<string | null>(null);
+  const [purgeConfirmText, setPurgeConfirmText] = useState('');
+  const [purgingOrphans, setPurgingOrphans] = useState(false);
+  const [purgeStatusMsg, setPurgeStatusMsg] = useState<string | null>(null);
+  const [purgeErrorMsg, setPurgeErrorMsg] = useState<string | null>(null);
 
   const runReconciliationScan = async (): Promise<ReconciliationReport> => {
       const localHiddenIds = readLocalIdList('nayopro_deleted_user_ids_v1');
@@ -550,6 +577,56 @@ export const AdminReconciliationPhase1: React.FC = () => {
           collectionCounts[colName] = { ok: false, count: 0, error: msg };
           cl0002Errors.push(msg);
         }
+      }
+
+      // Contrôle strict en lecture seule des 2 index auth_lookup orphelins NAYO-CL-0002 (SANS secretHash ni passwordHash) et du compteur CL
+      const authLookupOrphans: AuthLookupOrphanDoc[] = [];
+      for (const lookupId of CL0002_ORPHAN_AUTH_LOOKUP_IDS) {
+        try {
+          const snap = await getDoc(doc(firestoreDb, 'auth_lookup', lookupId));
+          if (snap.exists()) {
+            const raw = snap.data() as Record<string, unknown>;
+            authLookupOrphans.push({
+              docId: snap.id,
+              userId: String(raw.userId || '—'),
+              matricule: String(raw.matricule || '—'),
+              role: String(raw.role || '—'),
+              province: String(raw.province || '—'),
+              commune: String(raw.commune || '—'),
+              suspended: Boolean(raw.suspended),
+              createdAt: toIsoStringSafe(raw.createdAt),
+              updatedAt: toIsoStringSafe(raw.updatedAt),
+            });
+          }
+        } catch (err) {
+          const e = err as { code?: string; message?: string };
+          cl0002Errors.push(`auth_lookup/${lookupId}: ${e?.code || 'error'} — ${e?.message || String(err)}`);
+        }
+      }
+
+      const targetUserPresentInUtilisateurs = allDocs.some(
+        (d) =>
+          d.collection === 'utilisateurs' &&
+          (d.docId === CL0002_ORPHAN_USER_ID || d.userId === CL0002_ORPHAN_USER_ID)
+      );
+      const targetUserPresentInUsers = allDocs.some(
+        (d) =>
+          d.collection === 'users' &&
+          (d.docId === CL0002_ORPHAN_USER_ID || d.userId === CL0002_ORPHAN_USER_ID)
+      );
+
+      let matriculeCounterCl: number | null = null;
+      let matriculeCounterUpdatedAt = '';
+      try {
+        const mcSnap = await getDoc(doc(firestoreDb, 'system_meta', 'matricule_counters'));
+        if (mcSnap.exists()) {
+          const mcData = mcSnap.data() as Record<string, unknown>;
+          const rawCl = Number(mcData.CL);
+          if (Number.isFinite(rawCl)) matriculeCounterCl = rawCl;
+          matriculeCounterUpdatedAt = toIsoStringSafe(mcData.updatedAt);
+        }
+      } catch {
+        // ignore counter read error
       }
 
       // Union-Find STRICT : ID / userId / providerId / linkedPersonId / email non vide / tél réel + MÊME nom / matricule unique non-demo
@@ -1380,7 +1457,16 @@ export const AdminReconciliationPhase1: React.FC = () => {
         totalDocsScanned: allDocs.length,
         localHiddenIds,
         pendingLocalDeleteIds,
-        cl0002Search: { found: cl0002Hits.length > 0, hits: cl0002Hits, errors: cl0002Errors },
+        cl0002Search: {
+          found: cl0002Hits.length > 0,
+          hits: cl0002Hits,
+          authLookupOrphans,
+          targetUserPresentInUtilisateurs,
+          targetUserPresentInUsers,
+          matriculeCounterCl,
+          matriculeCounterUpdatedAt,
+          errors: cl0002Errors,
+        },
         realClusters,
         demoClusters,
         assertions,
@@ -1490,6 +1576,141 @@ export const AdminReconciliationPhase1: React.FC = () => {
       setRepairMsg(null);
     } finally {
       setRepairing(false);
+    }
+  };
+
+  const handlePurgeCl0002AuthLookupOrphans = async () => {
+    setPurgeErrorMsg(null);
+    setPurgeStatusMsg(null);
+    if (purgeConfirmText.trim().toUpperCase() !== 'PURGER') {
+      setPurgeErrorMsg('Confirmation requise : tapez exactement PURGER en majuscules avant de lancer la purge.');
+      return;
+    }
+
+    const bossUid = firebaseAuth.currentUser?.uid;
+    if (!bossUid) {
+      setPurgeErrorMsg('Session Firebase Admin requise pour exécuter cette purge.');
+      return;
+    }
+
+    setPurgingOrphans(true);
+    try {
+      // 1. Revérification EN DIRECT que usr-1798198696176-0f6d est absent de utilisateurs ET users (aucun matricule actif)
+      const [directUtilSnap, directUsersSnap, allUtilSnap, allUsersSnap] = await Promise.all([
+        getDoc(doc(firestoreDb, 'utilisateurs', CL0002_ORPHAN_USER_ID)),
+        getDoc(doc(firestoreDb, 'users', CL0002_ORPHAN_USER_ID)),
+        getDocs(collection(firestoreDb, 'utilisateurs')),
+        getDocs(collection(firestoreDb, 'users')),
+      ]);
+
+      const matchInCollection = (docs: typeof allUtilSnap.docs) =>
+        docs.find((d) => {
+          const raw = d.data() as Record<string, unknown>;
+          const mat = String(raw.matricule || '').trim().toUpperCase();
+          const uid = String(raw.id || raw.userId || '').trim();
+          return d.id === CL0002_ORPHAN_USER_ID || uid === CL0002_ORPHAN_USER_ID || mat === 'NAYO-CL-0002' || mat === 'CL-0002';
+        });
+
+      const utilHit = directUtilSnap.exists() ? directUtilSnap : matchInCollection(allUtilSnap.docs);
+      const usersHit = directUsersSnap.exists() ? directUsersSnap : matchInCollection(allUsersSnap.docs);
+
+      if (utilHit || usersHit) {
+        const whereFound = [
+          utilHit ? `utilisateurs/${utilHit.id}` : null,
+          usersHit ? `users/${usersHit.id}` : null,
+        ]
+          .filter(Boolean)
+          .join(' et ');
+        setPurgeErrorMsg(
+          `ANNULÉ — Compte encore présent en direct dans ${whereFound}. Aucune suppression effectuée dans auth_lookup.`
+        );
+        return;
+      }
+
+      // 2. Lecture en direct des 2 index auth_lookup (SANS jamais copier ni exposer secretHash / passwordHash)
+      const foundLookupDocs: AuthLookupOrphanDoc[] = [];
+      for (const lookupId of CL0002_ORPHAN_AUTH_LOOKUP_IDS) {
+        const snap = await getDoc(doc(firestoreDb, 'auth_lookup', lookupId));
+        if (snap.exists()) {
+          const raw = snap.data() as Record<string, unknown>;
+          foundLookupDocs.push({
+            docId: snap.id,
+            userId: String(raw.userId || CL0002_ORPHAN_USER_ID),
+            matricule: String(raw.matricule || 'NAYO-CL-0002'),
+            role: String(raw.role || 'CLIENT'),
+            province: String(raw.province || '—'),
+            commune: String(raw.commune || '—'),
+            suspended: Boolean(raw.suspended),
+            createdAt: toIsoStringSafe(raw.createdAt),
+            updatedAt: toIsoStringSafe(raw.updatedAt),
+          });
+        }
+      }
+
+      if (foundLookupDocs.length === 0) {
+        setPurgeStatusMsg('Les 2 index auth_lookup orphelins sont déjà absents (0 suppression nécessaire).');
+        setPurgeConfirmText('');
+        const freshReport = await runReconciliationScan();
+        setReport(freshReport);
+        return;
+      }
+
+      // 3. Écriture du journal dans sauvegardes_admin AVANT suppression (SANS secretHash ni passwordHash)
+      const nowIso = new Date().toISOString();
+      const journalId = `purge-auth-lookup-cl0002-${nowIso.replace(/[:.]/g, '-')}`;
+      const journalRef = doc(firestoreDb, 'sauvegardes_admin', journalId);
+      await setDoc(journalRef, {
+        id: journalId,
+        secretsStripped: true,
+        ownerUid: bossUid,
+        createdAt: nowIso,
+        action: 'PURGE_AUTH_LOOKUP_ORPHELINS_CL0002',
+        status: 'IN_PROGRESS',
+        targetUserId: CL0002_ORPHAN_USER_ID,
+        matricule: 'NAYO-CL-0002',
+        verifiedAbsentInUtilisateurs: true,
+        verifiedAbsentInUsers: true,
+        deletedLookupDocs: foundLookupDocs.map((d) => ({
+          docId: d.docId,
+          userId: d.userId,
+          matricule: d.matricule,
+          role: d.role,
+          province: d.province,
+          commune: d.commune,
+          suspended: d.suspended,
+          createdAt: d.createdAt,
+          updatedAt: d.updatedAt,
+        })),
+        note: 'Purge ciblée des 2 index auth_lookup orphelins pour usr-1798198696176-0f6d (NAYO-CL-0002), hash exclus.',
+      });
+
+      // 4. Suppression des 2 documents auth_lookup orphelins (compteur CL et matricules inchangés)
+      for (const d of foundLookupDocs) {
+        await deleteDoc(doc(firestoreDb, 'auth_lookup', d.docId));
+      }
+
+      await setDoc(
+        journalRef,
+        {
+          completedAt: new Date().toISOString(),
+          status: 'COMPLETED_SUCCESSFULLY',
+          deletedCount: foundLookupDocs.length,
+        },
+        { merge: true }
+      );
+
+      setPurgeConfirmText('');
+      setPurgeStatusMsg(
+        `✅ Purge réussie : ${foundLookupDocs.length} index auth_lookup supprimés (journal sauvegardes_admin/${journalId}).`
+      );
+      const freshReport = await runReconciliationScan();
+      setReport(freshReport);
+    } catch (err) {
+      setPurgeErrorMsg(
+        err instanceof Error ? err.message : 'Erreur lors de la purge des index auth_lookup CL-0002.'
+      );
+    } finally {
+      setPurgingOrphans(false);
     }
   };
 
@@ -1676,7 +1897,15 @@ export const AdminReconciliationPhase1: React.FC = () => {
       '## Mystère NAYO-CL-0002',
       r.cl0002Search.found
         ? r.cl0002Search.hits.map((h) => `- **TROUVÉ** : \`${h.collection}/${h.docId}\` | ${h.name} | ${h.matricule} | ${h.email} | ${h.phone} | ${h.status} | createdAt ${fmtShortIso(h.createdAt)}`).join('\n')
-        : '- **INTROUVABLE** dans toutes les 10 collections scannées (`utilisateurs`, `users`, `experts`, `abonnes`, `entreprises`, `vendeurs`, `fournisseurs`, `abonnements`, `paiements_recus`, `reclamations`). Jamais émis ou supprimé antérieurement.',
+        : '- **INTROUVABLE** dans toutes les 10 collections scannées (`utilisateurs`, `users`, `experts`, `abonnes`, `entreprises`, `vendeurs`, `fournisseurs`, `abonnements`, `paiements_recus`, `reclamations`).',
+      r.cl0002Search.authLookupOrphans.length > 0
+        ? r.cl0002Search.authLookupOrphans
+            .map(
+              (o) =>
+                `- **INDEX ORPHELIN** : \`auth_lookup/${o.docId}\` | userId \`${o.userId}\` | ${o.matricule} | ${o.role} | ${o.province}/${o.commune} | createdAt ${fmtShortIso(o.createdAt)} (hash masqués)`
+            )
+            .join('\n')
+        : '- **auth_lookup CL-0002** : 0 index orphelin actif.',
       '',
       `## Tableau nominatif corrigé (${r.realClusters.length} comptes réels)`,
       '| ID | Nom | Fiche canonique | Docs pro attachés | À archiver | Statut final | Matricule final | Tél / Email | Date fin retrouvée | Décision Boss |',
@@ -2064,7 +2293,12 @@ export const AdminReconciliationPhase1: React.FC = () => {
                 {([
                   ['TABLEAU', `Tableau R-01–R-${String(report.summary.realAccounts).padStart(2, '0')}`],
                   ['PLAN', isAllAssertionsPassed ? `Plan d’écriture Phase 2 (${report.phase2Plan.length} ops)` : 'Plan d’écriture Phase 2 (BLOQUÉ)'],
-                  ['CL0002', 'Mystère NAYO-CL-0002'],
+                  [
+                    'CL0002',
+                    report.cl0002Search.authLookupOrphans.length > 0
+                      ? `Mystère NAYO-CL-0002 (${report.cl0002Search.authLookupOrphans.length} orphelin${report.cl0002Search.authLookupOrphans.length > 1 ? 's' : ''})`
+                      : 'Mystère NAYO-CL-0002 ✅',
+                  ],
                   ['DETAILS', 'Horodatages & docs bruts'],
                   ['DEMO', `DEMO_SEED (${report.demoClusters.length})`],
                 ] as Array<[ViewTab, string]>).map(([k, label]) => (
@@ -2203,18 +2437,102 @@ export const AdminReconciliationPhase1: React.FC = () => {
               )}
 
               {tab === 'CL0002' && (
-                <div className="rounded-2xl border border-slate-300 bg-white p-4 space-y-2 text-[11px]">
-                  <p className="font-black text-[#071A3E]">Recherche exhaustive de NAYO-CL-0002 / CL-0002</p>
+                <div className="rounded-2xl border border-slate-300 bg-white p-4 space-y-3 text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-black text-[#071A3E]">
+                      Diagnostic complet NAYO-CL-0002 / auth_lookup ({CL0002_ORPHAN_USER_ID})
+                    </p>
+                    {report.cl0002Search.matriculeCounterCl !== null && (
+                      <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-300 font-mono-num text-[10px] font-bold text-slate-800">
+                        Compteur CL : {report.cl0002Search.matriculeCounterCl}
+                        {report.cl0002Search.matriculeCounterUpdatedAt
+                          ? ` (${fmtShortIso(report.cl0002Search.matriculeCounterUpdatedAt)})`
+                          : ''}
+                      </span>
+                    )}
+                  </div>
+
                   {report.cl0002Search.hits.length === 0 ? (
                     <p className="font-bold text-slate-700">
-                      Aucun document contenant « CL-0002 » n’a été trouvé dans les 10 collections scannées (utilisateurs, users, experts, abonnes, entreprises, vendeurs, fournisseurs, abonnements, paiements_recus, reclamations). Matricule jamais émis ou déjà absent antérieurement.
+                      0 document portant « CL-0002 » dans les 10 collections principales (utilisateurs, users, experts, abonnes, entreprises, vendeurs, fournisseurs, abonnements, paiements_recus, reclamations).
                     </p>
                   ) : (
                     report.cl0002Search.hits.map((h) => (
-                      <p key={`${h.collection}-${h.docId}`} className="font-mono-num">
+                      <p key={`${h.collection}-${h.docId}`} className="font-mono-num text-amber-900 font-bold">
                         <strong>{h.collection}/{h.docId}</strong> · {h.matricule} · {h.name} · {h.email} · {h.phone} · {h.status} · {fmtShortIso(h.createdAt)}
                       </p>
                     ))
+                  )}
+
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-extrabold text-[#071A3E]">
+                        Index auth_lookup ciblés ({report.cl0002Search.authLookupOrphans.length}/2 détecté{report.cl0002Search.authLookupOrphans.length > 1 ? 's' : ''})
+                      </p>
+                      <span className="font-mono-num text-[10px] font-bold text-slate-600">
+                        utilisateurs/{CL0002_ORPHAN_USER_ID} : {report.cl0002Search.targetUserPresentInUtilisateurs ? 'PRÉSENT' : 'ABSENT'} · users/{CL0002_ORPHAN_USER_ID} : {report.cl0002Search.targetUserPresentInUsers ? 'PRÉSENT' : 'ABSENT'}
+                      </span>
+                    </div>
+
+                    {report.cl0002Search.authLookupOrphans.length === 0 ? (
+                      <p className="font-bold text-emerald-800">
+                        ✅ Aucun index auth_lookup orphelin actif pour NAYO-CL-0002 (0 trace restante, compteur CL inchangé).
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {report.cl0002Search.authLookupOrphans.map((o) => (
+                          <div
+                            key={o.docId}
+                            className="rounded-lg border border-amber-300 bg-amber-50 p-2 font-mono-num text-[10px] text-amber-950 space-y-0.5"
+                          >
+                            <p className="font-black">auth_lookup/{o.docId}</p>
+                            <p>
+                              userId: <strong>{o.userId}</strong> · matricule: <strong>{o.matricule}</strong> · role: {o.role} · {o.province}/{o.commune} · suspended: {String(o.suspended)}
+                            </p>
+                            <p className="text-slate-700">
+                              createdAt: {fmtShortIso(o.createdAt)} · updatedAt: {fmtShortIso(o.updatedAt)} · (hash d’authentification non affichés)
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {purgeStatusMsg && (
+                    <div className="rounded-xl border border-emerald-400 bg-emerald-50 p-3 text-emerald-950 font-bold">
+                      {purgeStatusMsg}
+                    </div>
+                  )}
+                  {purgeErrorMsg && (
+                    <div className="rounded-xl border-2 border-red-500 bg-red-50 p-3 text-red-900 font-bold">
+                      {purgeErrorMsg}
+                    </div>
+                  )}
+
+                  {report.cl0002Search.authLookupOrphans.length > 0 && (
+                    <div className="rounded-xl border-2 border-amber-400 bg-amber-50/70 p-3 space-y-2">
+                      <p className="font-extrabold text-amber-950">
+                        Action Admin sécurisée : revérifie en direct l’absence de {CL0002_ORPHAN_USER_ID} dans utilisateurs & users, journalise dans sauvegardes_admin (sans hash), puis supprime les {report.cl0002Search.authLookupOrphans.length} index orphelins.
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          value={purgeConfirmText}
+                          onChange={(e) => setPurgeConfirmText(e.target.value)}
+                          placeholder="Tapez PURGER pour confirmer"
+                          disabled={purgingOrphans}
+                          className="rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-mono-num font-bold text-[#071A3E] focus:outline-none focus:ring-2 focus:ring-amber-500"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handlePurgeCl0002AuthLookupOrphans()}
+                          disabled={purgingOrphans || purgeConfirmText.trim().toUpperCase() !== 'PURGER'}
+                          className="px-3.5 py-1.5 rounded-lg bg-red-700 text-white font-extrabold text-xs hover:bg-red-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          {purgingOrphans ? 'Vérification & purge...' : 'Purger les 2 index orphelins'}
+                        </button>
+                      </div>
+                    </div>
                   )}
                 </div>
               )}
