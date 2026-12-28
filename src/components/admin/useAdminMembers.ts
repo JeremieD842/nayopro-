@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { validateStrictPhone } from '../../../shared/phoneValidation.ts';
 import { isExpertVerifiedStrict } from '../../data/kinshasaData.ts';
 import { api, type AdminMemberDossierResponse } from '../../lib/api.ts';
 import { formatSpaced } from '../../lib/currency.tsx';
@@ -916,13 +917,18 @@ export function useAdminMembers(core: AdminCoreContext) {
   const handleSaveMemberEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingMember || savingMemberEdit) return;
+    const editPhoneCheck = validateStrictPhone(editingMember.phone, { required: false });
+    if (!editPhoneCheck.ok) {
+      setActionError(editPhoneCheck.error || 'Numéro incomplet : 9 chiffres après +243, ex. +243 89 000 00 19');
+      return;
+    }
     setSavingMemberEdit(true);
     setActionError(null);
     try {
       const parsedPrice = editingMember.priceCdf.trim() ? Number(editingMember.priceCdf) : null;
       const res = await api.adminUpdateUser(editingMember.userId, {
         name: editingMember.name.trim(),
-        phone: editingMember.phone.trim(),
+        phone: editPhoneCheck.canonical,
         email: editingMember.email.trim(),
         province: editingMember.province.trim() || 'Kinshasa',
         commune: editingMember.commune.trim() || 'Gombe',
@@ -1079,8 +1085,13 @@ export function useAdminMembers(core: AdminCoreContext) {
 
   const handleCreateAndActivateMember = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!createMemName.trim() || createMemPhone.trim().length < 8) {
+    if (!createMemName.trim()) {
       setActionNotice(tx(lang, 'Nom et téléphone requis.', 'Kombo mpe nimero esengeli.', 'Name and phone required.'));
+      return;
+    }
+    const createPhoneCheck = validateStrictPhone(createMemPhone, { required: true });
+    if (!createPhoneCheck.ok) {
+      setActionNotice(createPhoneCheck.error || 'Numéro incomplet : 9 chiffres après +243, ex. +243 89 000 00 19');
       return;
     }
     setCreatingMember(true);
@@ -1091,7 +1102,7 @@ export function useAdminMembers(core: AdminCoreContext) {
         getCategoryPriceForProfile(data?.subscriptionConfig, createMemAccountCat, createMemCatCode);
       const res = await api.adminCreateAndActivateMember({
         name: createMemName.trim(),
-        phone: createMemPhone.trim(),
+        phone: createPhoneCheck.canonical,
         role: createMemRole,
         accountCategory: createMemAccountCat,
         profession: createMemProfession.trim() || createMemAccountCat,

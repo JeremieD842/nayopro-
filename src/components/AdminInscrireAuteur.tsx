@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { addDoc, collection, getDocs, limit, query, Timestamp } from 'firebase/firestore';
 import { CheckCircle2, Globe, Mail, Phone, UserPlus, Users, AlertCircle } from 'lucide-react';
 import { getAuthToken } from '../lib/api.ts';
+import { validateStrictPhone } from '../../shared/phoneValidation.ts';
 import {
   firestoreDb,
   handleFirestoreError,
@@ -126,6 +127,12 @@ export const AdminInscrireAuteur: React.FC = () => {
       setMsgAuteur('Adresse email invalide.');
       return;
     }
+    const telCheck = validateStrictPhone(cleanTel, { required: false });
+    if (!telCheck.ok) {
+      setMsgType('error');
+      setMsgAuteur(telCheck.error || 'Numéro incomplet : 9 chiffres après +243, ex. +243 89 000 00 19');
+      return;
+    }
 
     setSubmitting(true);
     setMsgAuteur('');
@@ -134,7 +141,7 @@ export const AdminInscrireAuteur: React.FC = () => {
     const payload = {
       nom: cleanNom,
       email: cleanEmail,
-      telephone: cleanTel,
+      telephone: telCheck.canonical || cleanTel,
       pays: cleanPays,
       role: 'auteur' as const,
       statut: 'actif' as const,

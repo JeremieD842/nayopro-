@@ -2,6 +2,7 @@
 import crypto from 'node:crypto';
 import type { Express, Request, Response } from 'express';
 import { BOSS_EMAIL, BOSS_UID, isBossEmail, isSamePhoneNumber, normalizeBossEmail } from '../shared/boss.ts';
+import { validateStrictPhone } from '../shared/phoneValidation.ts';
 import { inferContinentFromCountry, shouldShowBillboardAdForZone } from '../src/lib/geoZone.ts';
 import { BRAND_INFO } from '../src/data/kinshasaData.ts';
 import { extractCdfFromLabel, normalizePhoneDigits, resolveSubscriptionConfig } from '../src/lib/currencyMath.ts';
@@ -887,8 +888,17 @@ export function registerUsersRoutes(app: Express): void {
       });
       return;
     }
-    const normalizedPhone = phone ? normalizeKinshasaPhone(phone) : '';
-    const hasValidPhone = normalizedPhone.length >= 8;
+    const phoneCheck = validateStrictPhone(phone, {
+      required: false,
+      countryCode: typeof req.body?.countryCode === 'string' ? req.body.countryCode : undefined,
+      dialCode: typeof req.body?.dialCode === 'string' ? req.body.dialCode : undefined,
+    });
+    if (phone && !phoneCheck.ok) {
+      res.status(400).json({ error: phoneCheck.error });
+      return;
+    }
+    const normalizedPhone = phoneCheck.ok ? phoneCheck.normalized : '';
+    const hasValidPhone = Boolean(phone && phoneCheck.ok);
     const founderPhone = getEffectiveFounderPhone(db);
     const isProtectedAdminPhone = Boolean(
       hasValidPhone &&
@@ -902,11 +912,7 @@ export function registerUsersRoutes(app: Express): void {
       });
       return;
     }
-    const canonicalPhone = hasValidPhone
-      ? normalizedPhone.length >= 9
-        ? `+${normalizedPhone}`
-        : phone
-      : '';
+    const canonicalPhone = hasValidPhone ? phoneCheck.canonical : '';
     const hasValidEmail = Boolean(email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
     const province = sanitizeText(req.body?.province, 60) || 'Kinshasa';
     const commune = sanitizeText(req.body?.commune, 60) || 'Gombe';
@@ -1836,12 +1842,17 @@ export function registerUsersRoutes(app: Express): void {
     let updatedPhoneRaw: string | null = null;
     if (typeof req.body?.phone === 'string') {
       const rawPhone = sanitizeText(req.body.phone, 40);
-      const norm = normalizePhoneDigits(rawPhone);
-      const canonical = norm.length >= 9 ? `+${norm}` : rawPhone;
-      if (rawPhone && norm.length < 8) {
-        res.status(400).json({ error: 'Numéro de téléphone invalide (au moins 8 chiffres).' });
+      const phoneCheck = validateStrictPhone(rawPhone, {
+        required: false,
+        countryCode: typeof req.body?.countryCode === 'string' ? req.body.countryCode : undefined,
+        dialCode: typeof req.body?.dialCode === 'string' ? req.body.dialCode : undefined,
+      });
+      if (!phoneCheck.ok) {
+        res.status(400).json({ error: phoneCheck.error });
         return;
       }
+      const norm = phoneCheck.normalized;
+      const canonical = phoneCheck.canonical;
       if (norm.length >= 9) {
         const conflict = db.users.find(
           (u) =>

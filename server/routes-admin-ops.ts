@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { Express } from 'express';
 import { BRAND_INFO } from '../src/data/kinshasaData.ts';
 import { normalizeKinshasaPhone } from '../src/lib/geo.ts';
+import { validateStrictPhone } from '../shared/phoneValidation.ts';
 import {
   SUBSCRIPTION_CATEGORIES,
   convertFromCdf,
@@ -1069,7 +1070,16 @@ export function registerAdminOpsRoutes(app: Express): void {
     const db = getDb();
     const name = sanitizeText(req.body?.name, 100);
     const phone = sanitizeText(req.body?.phone, 40);
-    const normPhone = normalizeKinshasaPhone(phone);
+    const phoneCheck = validateStrictPhone(phone, {
+      required: true,
+      countryCode: typeof req.body?.countryCode === 'string' ? req.body.countryCode : undefined,
+      dialCode: typeof req.body?.dialCode === 'string' ? req.body.dialCode : undefined,
+    });
+    if (!phoneCheck.ok) {
+      res.status(400).json({ error: phoneCheck.error });
+      return;
+    }
+    const normPhone = phoneCheck.normalized;
     const roleRaw = sanitizeText(req.body?.role, 30).toUpperCase();
     const role: UserRole = roleRaw === 'ENTREPRISE' ? 'ENTREPRISE' : 'PRESTATAIRE';
     const accountCatRaw = sanitizeText(req.body?.accountCategory, 30).toUpperCase();
@@ -1091,7 +1101,7 @@ export function registerAdminOpsRoutes(app: Express): void {
       : getSubscriptionPriceForCategory(resolvedConfig, accountCategory, null, catCode);
     const transactionRef = sanitizeText(req.body?.transactionRef, 100) || `ADMIN-ACT-${Date.now().toString(36).toUpperCase()}`;
 
-    if (!name || normPhone.length < 8) {
+    if (!name) {
       res.status(400).json({ error: 'Nom et numéro de téléphone valides requis.' });
       return;
     }
@@ -1108,7 +1118,7 @@ export function registerAdminOpsRoutes(app: Express): void {
             ? 'VD'
             : 'EX';
 
-    const canonicalPhone = normPhone.length >= 9 ? `+${normPhone}` : phone;
+    const canonicalPhone = phoneCheck.canonical;
     let targetUser = db.users.find(
       (u) => !u.inactiveCleanedAt && u.role !== 'ADMIN' && normalizeKinshasaPhone(u.phone) === normPhone
     );
@@ -2330,8 +2340,20 @@ export function registerAdminOpsRoutes(app: Express): void {
     if (typeof req.body?.name === 'string' && sanitizeText(req.body.name, 100)) {
       user.name = sanitizeText(req.body.name, 100);
     }
-    if (typeof req.body?.phone === 'string' && sanitizeText(req.body.phone, 40)) {
-      user.phone = sanitizeText(req.body.phone, 40);
+    if (typeof req.body?.phone === 'string') {
+      const rawAdminPhone = sanitizeText(req.body.phone, 40);
+      if (rawAdminPhone) {
+        const phoneCheck = validateStrictPhone(rawAdminPhone, {
+          required: false,
+          countryCode: typeof req.body?.countryCode === 'string' ? req.body.countryCode : undefined,
+          dialCode: typeof req.body?.dialCode === 'string' ? req.body.dialCode : undefined,
+        });
+        if (!phoneCheck.ok) {
+          res.status(400).json({ error: phoneCheck.error });
+          return;
+        }
+        user.phone = phoneCheck.canonical;
+      }
     }
     if (typeof req.body?.email === 'string') {
       user.email = sanitizeText(req.body.email, 120);

@@ -6,6 +6,7 @@ import {
 import { api, setAuthToken, type AuthResponse } from './api.ts';
 import { firestoreDb } from './firebase.ts';
 import { normalizeKinshasaPhone } from './geo.ts';
+import { validateStrictPhone } from '../../shared/phoneValidation.ts';
 import type {
   AccountCategory,
   DocumentAuthenticityResult,
@@ -79,13 +80,11 @@ export async function registerUserWithWhatsappThenFirestore(
   input: WhatsappRegistrationInput
 ): Promise<AuthResponse & { userId: string }> {
   const cleanName = input.name.trim();
-  const rawPhoneClean = (input.phone || '').trim().replace(/\s+/g, '');
-  const normPhoneDigits = rawPhoneClean ? normalizeKinshasaPhone(rawPhoneClean) : '';
-  const cleanPhone = rawPhoneClean
-    ? normPhoneDigits.length >= 9
-      ? `+${normPhoneDigits}`
-      : rawPhoneClean
-    : '';
+  const rawPhoneInput = (input.phone || '').trim();
+  const phoneCheck = rawPhoneInput
+    ? validateStrictPhone(rawPhoneInput, { required: false, countryCode: input.countryCode })
+    : { ok: true, normalized: '', canonical: '', isRdc: false, isNonRdc: false };
+  const cleanPhone = rawPhoneInput ? (phoneCheck.ok ? phoneCheck.canonical : rawPhoneInput) : '';
   const cleanEmail = (input.email || '').trim().toLowerCase();
   const cleanSecretCode = input.secretCode.trim();
   const cleanProvince = (input.province || 'Kinshasa').trim();
@@ -95,14 +94,14 @@ export async function registerUserWithWhatsappThenFirestore(
     throw new Error('Veuillez saisir votre nom complet (min. 2 caractères).');
   }
 
-  const hasPhoneInput = cleanPhone.length > 0;
+  const hasPhoneInput = rawPhoneInput.length > 0;
   const hasEmailInput = cleanEmail.length > 0;
 
   if (!hasPhoneInput && !hasEmailInput) {
     throw new Error('Veuillez entrer votre téléphone ou votre e-mail');
   }
-  if (hasPhoneInput && cleanPhone.replace(/\D/g, '').length < 8) {
-    throw new Error('Veuillez saisir un numéro WhatsApp valide.');
+  if (hasPhoneInput && !phoneCheck.ok) {
+    throw new Error(phoneCheck.error || 'Numéro incomplet : 9 chiffres après +243, ex. +243 89 000 00 19');
   }
   if (hasEmailInput && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     throw new Error('Veuillez saisir une adresse e-mail valide.');
@@ -182,6 +181,7 @@ export async function registerUserWithWhatsappThenFirestore(
       name: cleanName,
       phone: cleanPhone || undefined,
       email: cleanEmail || undefined,
+      countryCode: hasPhoneInput ? input.countryCode : undefined,
       province: cleanProvince,
       commune: cleanCommune,
       quartier: input.quartier?.trim() || undefined,

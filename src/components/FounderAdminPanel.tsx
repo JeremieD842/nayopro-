@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { validateStrictPhone } from '../../shared/phoneValidation.ts';
 import {
   AlertTriangle,
   Ban,
@@ -1221,8 +1222,16 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
 
   const handleSubmitInscrire = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inscrireName.trim() || inscrirePhone.trim().length < 6) {
+    if (!inscrireName.trim()) {
       setFeedbackMsg({ text: 'Veuillez renseigner au moins le Nom et le Téléphone.', isError: true });
+      return;
+    }
+    const inscrirePhoneCheck = validateStrictPhone(inscrirePhone, { required: true });
+    if (!inscrirePhoneCheck.ok) {
+      setFeedbackMsg({
+        text: inscrirePhoneCheck.error || 'Numéro incomplet : 9 chiffres après +243, ex. +243 89 000 00 19',
+        isError: true,
+      });
       return;
     }
     setInscrireBusy(true);
@@ -1234,7 +1243,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
         id,
         roleType: inscrireRole,
         name: inscrireName.trim(),
-        phone: inscrirePhone.trim(),
+        phone: inscrirePhoneCheck.canonical,
         email: inscrireEmail.trim() || undefined,
         category: inscrireCategory.trim() || inscrireRole,
         province: inscrireProvince,
@@ -1646,59 +1655,82 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
         setFeedbackMsg({ text: `Vendeur Ciel Ouvert « ${editorTarget.data.name} » enregistré.` });
       } else if (editorTarget.kind === 'account') {
         const acc = editorTarget.data;
-        setAdminAccounts(upsertAdminRegisteredAccount(acc));
+        const accPhoneCheck = validateStrictPhone(acc.phone, { required: false });
+        if (!accPhoneCheck.ok) {
+          setFeedbackMsg({
+            text: accPhoneCheck.error || 'Numéro incomplet : 9 chiffres après +243, ex. +243 89 000 00 19',
+            isError: true,
+          });
+          setSavingEditor(false);
+          return;
+        }
+        const safeAcc = accPhoneCheck.canonical ? { ...acc, phone: accPhoneCheck.canonical } : acc;
+        setAdminAccounts(upsertAdminRegisteredAccount(safeAcc));
         setKycList(getKycSubmissions());
-        if (!editorTarget.isNew && users.some((u) => u.id === acc.id)) {
+        if (!editorTarget.isNew && users.some((u) => u.id === safeAcc.id)) {
           await api
-            .adminUpdateUser(acc.id, {
-              name: acc.name,
-              phone: acc.phone,
-              email: acc.email,
-              province: acc.province,
-              commune: acc.commune,
-              accountCategory: acc.roleType,
-              suspended: acc.status === 'BLOQUÉ' || acc.status === 'ANNULÉ',
-              subscriptionStatus: acc.status === 'ACTIF' ? 'ACTIF' : acc.status === 'EN ATTENTE' ? 'EN ATTENTE' : 'INACTIF',
+            .adminUpdateUser(safeAcc.id, {
+              name: safeAcc.name,
+              phone: safeAcc.phone,
+              email: safeAcc.email,
+              province: safeAcc.province,
+              commune: safeAcc.commune,
+              accountCategory: safeAcc.roleType,
+              suspended: safeAcc.status === 'BLOQUÉ' || safeAcc.status === 'ANNULÉ',
+              subscriptionStatus: safeAcc.status === 'ACTIF' ? 'ACTIF' : safeAcc.status === 'EN ATTENTE' ? 'EN ATTENTE' : 'INACTIF',
             })
             .catch(() => {});
         }
-        setFeedbackMsg({ text: `Fiche ${acc.roleType} « ${acc.name} » enregistrée.` });
+        setFeedbackMsg({ text: `Fiche ${safeAcc.roleType} « ${safeAcc.name} » enregistrée.` });
       } else if (editorTarget.kind === 'expert') {
         const exp = editorTarget.data;
-        await publishProviderAndSubscriberOnline(exp, { requireGoogleAuth: false }).catch(async () => {
+        const expPhoneRaw = exp.whatsapp || exp.phone || '';
+        const expPhoneCheck = validateStrictPhone(expPhoneRaw, { required: false });
+        if (!expPhoneCheck.ok) {
+          setFeedbackMsg({
+            text: expPhoneCheck.error || 'Numéro incomplet : 9 chiffres après +243, ex. +243 89 000 00 19',
+            isError: true,
+          });
+          setSavingEditor(false);
+          return;
+        }
+        const safeExp = expPhoneCheck.canonical
+          ? { ...exp, phone: expPhoneCheck.canonical, whatsapp: expPhoneCheck.canonical }
+          : exp;
+        await publishProviderAndSubscriberOnline(safeExp, { requireGoogleAuth: false }).catch(async () => {
           await publishExpertDirectOnline({
-            nom: exp.name,
-            domaine: exp.profession,
-            whatsapp: exp.whatsapp || exp.phone || '',
+            nom: safeExp.name,
+            domaine: safeExp.profession,
+            whatsapp: safeExp.whatsapp || safeExp.phone || '',
             ville: exp.commune,
             prix: exp.priceCdf ?? null,
             priceLabel: exp.priceLabel,
             description: exp.description,
           }).catch(() => {});
         });
-        if (exp.userId && users.some((u) => u.id === exp.userId)) {
+        if (safeExp.userId && users.some((u) => u.id === safeExp.userId)) {
           await api
-            .adminUpdateUser(exp.userId, {
-              name: exp.name,
-              phone: exp.whatsapp || exp.phone,
-              province: exp.province,
-              commune: exp.commune,
-              profession: exp.profession,
-              priceCdf: exp.priceCdf ?? null,
-              priceLabel: exp.priceLabel,
-              description: exp.description,
-              avatarDataUrl: exp.avatarDataUrl,
-              verificationVideoDataUrl: exp.verificationVideoDataUrl,
-              subscriptionStatus: exp.subscriptionStatus,
-              verified: exp.verified,
+            .adminUpdateUser(safeExp.userId, {
+              name: safeExp.name,
+              phone: safeExp.whatsapp || safeExp.phone,
+              province: safeExp.province,
+              commune: safeExp.commune,
+              profession: safeExp.profession,
+              priceCdf: safeExp.priceCdf ?? null,
+              priceLabel: safeExp.priceLabel,
+              description: safeExp.description,
+              avatarDataUrl: safeExp.avatarDataUrl,
+              verificationVideoDataUrl: safeExp.verificationVideoDataUrl,
+              subscriptionStatus: safeExp.subscriptionStatus,
+              verified: safeExp.verified,
             })
             .catch(() => {});
         }
         setExperts((prev) => {
-          const exists = prev.some((p) => p.id === exp.id);
-          return exists ? prev.map((p) => (p.id === exp.id ? exp : p)) : [exp, ...prev];
+          const exists = prev.some((p) => p.id === safeExp.id);
+          return exists ? prev.map((p) => (p.id === safeExp.id ? safeExp : p)) : [safeExp, ...prev];
         });
-        setFeedbackMsg({ text: `Expert « ${exp.name} » mis à jour en direct.` });
+        setFeedbackMsg({ text: `Expert « ${safeExp.name} » mis à jour en direct.` });
       } else if (editorTarget.kind === 'product') {
         const mat = editorTarget.data;
         await publishMaterialOnline(mat, { requireGoogleAuth: false }).catch(() => {});

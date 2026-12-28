@@ -5,6 +5,7 @@ import path from 'node:path';
 import express from 'express';
 import type { Express, Response } from 'express';
 import { inferContinentFromCountry, normalizeSecretAdZone } from '../src/lib/geoZone.ts';
+import { validateStrictPhone } from '../shared/phoneValidation.ts';
 import { AD_PRICING } from '../src/data/kinshasaData.ts';
 import {
   SUBSCRIPTION_CATEGORIES,
@@ -338,8 +339,17 @@ export function registerPubsRoutes(app: Express): void {
     let updatedPhoneRaw: string | null = null;
     if (typeof req.body?.phone === 'string') {
       const rawPhone = sanitizeText(req.body.phone, 40);
-      const norm = normalizePhoneDigits(rawPhone);
-      const canonical = norm.length >= 9 ? `+${norm}` : rawPhone;
+      const phoneCheck = validateStrictPhone(rawPhone, {
+        required: false,
+        countryCode: typeof req.body?.countryCode === 'string' ? req.body.countryCode : undefined,
+        dialCode: typeof req.body?.dialCode === 'string' ? req.body.dialCode : undefined,
+      });
+      if (!phoneCheck.ok) {
+        res.status(400).json({ error: phoneCheck.error });
+        return;
+      }
+      const norm = phoneCheck.normalized;
+      const canonical = phoneCheck.canonical;
       if (norm.length >= 9) {
         const conflict = db.users.find(
           (u) =>

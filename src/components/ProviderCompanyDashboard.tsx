@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { validateStrictPhone } from '../../shared/phoneValidation.ts';
 import {
   AlertTriangle,
   BadgeCheck,
@@ -427,17 +428,19 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
   const handleSaveLocation = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanPhone = locPhone.trim();
-    if (cleanPhone && cleanPhone.replace(/\D/g, '').length < 8) {
-      setLocGpsMsg('Veuillez saisir un numéro Mobile Money valide (au moins 8 chiffres).');
+    const phoneCheck = validateStrictPhone(cleanPhone, { required: false });
+    if (!phoneCheck.ok) {
+      setLocGpsMsg(phoneCheck.error || 'Numéro incomplet : 9 chiffres après +243, ex. +243 89 000 00 19');
       return;
     }
+    const canonicalPhone = phoneCheck.canonical;
     await runLocked('prov-save-loc', async () => {
       try {
         const res = await api.updateProviderProfile({
           province: locProvince,
           commune: locCommune,
           quartier: locQuartier,
-          phone: cleanPhone,
+          phone: canonicalPhone,
         });
         setProvider(res.provider);
         setLocPhone(res.provider.phone || cleanPhone);

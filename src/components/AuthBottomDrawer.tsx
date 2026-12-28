@@ -18,6 +18,7 @@ import {
 } from '../lib/authRegistration.ts';
 import { saveUtilisateurOnline } from '../lib/firestoreSync.ts';
 import { normalizeKinshasaPhone } from '../lib/geo.ts';
+import { validateStrictPhone } from '../../shared/phoneValidation.ts';
 import { tx, useLanguage } from '../lib/i18n.tsx';
 import { Boss2faStepPanel, type Boss2faChallengeState } from './Boss2faStepPanel.tsx';
 import type { ExpertProfile, UserAccount } from '../types.ts';
@@ -95,10 +96,14 @@ export const AuthBottomDrawer: React.FC<AuthBottomDrawerProps> = ({
       return;
     }
 
-    const formattedPhone = hasPhone ? normalizePhone(phone) : '';
-    if (hasPhone && formattedPhone.replace(/\D/g, '').length < 9) {
-      setErrorMsg('Numéro de téléphone invalide (ex: +243 812 345 678).');
-      return;
+    let formattedPhone = '';
+    if (hasPhone) {
+      const phoneCheck = validateStrictPhone(phone, { required: true, countryCode: 'CD' });
+      if (!phoneCheck.ok) {
+        setErrorMsg(phoneCheck.error || 'Numéro incomplet : 9 chiffres après +243, ex. +243 89 000 00 19');
+        return;
+      }
+      formattedPhone = phoneCheck.canonical;
     }
     if (hasEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       setErrorMsg('Adresse e-mail invalide.');

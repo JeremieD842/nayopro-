@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { validateStrictPhone } from '../../shared/phoneValidation.ts';
 import {
   Award,
   AlertTriangle,
@@ -1258,20 +1259,25 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
               e.preventDefault();
               setProfilePhoneNotice(null);
               const cleaned = profilePhoneInput.trim();
-              if (cleaned && cleaned.replace(/\D/g, '').length < 8) {
-                setProfilePhoneNotice({ type: 'err', text: 'Veuillez saisir au moins 8 chiffres.' });
+              const phoneCheck = validateStrictPhone(cleaned, { required: false });
+              if (!phoneCheck.ok) {
+                setProfilePhoneNotice({
+                  type: 'err',
+                  text: phoneCheck.error || 'Numéro incomplet : 9 chiffres après +243, ex. +243 89 000 00 19',
+                });
                 return;
               }
+              const canonicalToSave = phoneCheck.canonical;
               setProfilePhoneSaving(true);
               try {
-                const res = await api.updateClientProfile({ phone: cleaned });
+                const res = await api.updateClientProfile({ phone: canonicalToSave });
                 if (res?.user) {
                   onUserUpdated?.(res.user);
                   await syncUserPhoneEverywhereOnline({
                     userId: res.user.id,
                     providerId: res.provider?.id || res.user.providerId,
                     accountCategory: res.provider?.accountCategory,
-                    phone: res.user.phone || cleaned,
+                    phone: res.user.phone || canonicalToSave,
                   }).catch(() => {});
                   setProfilePhoneInput(res.user.phone || '');
                 }
@@ -2380,7 +2386,14 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
       const rawEmail = regEmail.trim().toLowerCase();
       const hasPhoneInput = rawPhone.length > 0;
       const hasEmailInput = rawEmail.length > 0;
-      const formattedPhone = hasPhoneInput ? buildInternationalWhatsappPhone(selectedCountry.dialCode, rawPhone) : '';
+      const rawPhoneCheck = hasPhoneInput
+        ? validateStrictPhone(rawPhone, {
+            required: true,
+            countryCode: selectedCountry.code,
+            dialCode: selectedCountry.dialCode,
+          })
+        : null;
+      const formattedPhone = rawPhoneCheck?.ok ? rawPhoneCheck.canonical : '';
 
       if (!hasPhoneInput && !hasEmailInput) {
         const missingContactMsg = tx(
@@ -2394,8 +2407,9 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
         nextErrs.regEmail = missingContactMsg;
         if (!firstId) firstId = 'reg-phone';
       } else {
-        if (hasPhoneInput && formattedPhone.replace(/\D/g, '').length < 8) {
-          nextErrs.regPhone = tx(lang, 'Veuillez saisir un numéro WhatsApp valide.', 'Koma nimero ya WhatsApp ya solo.', 'Please enter a valid WhatsApp number.', 'Tafadhali weka namba sahihi ya WhatsApp.');
+        if (hasPhoneInput && rawPhoneCheck && !rawPhoneCheck.ok) {
+          nextErrs.regPhone =
+            rawPhoneCheck.error || 'Numéro incomplet : 9 chiffres après +243, ex. +243 89 000 00 19';
           if (!firstId) firstId = 'reg-phone';
         }
         if (hasEmailInput && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {

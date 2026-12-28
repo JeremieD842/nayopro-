@@ -17,6 +17,7 @@ import { ensureFreshFirebaseAdminToken, firebaseAuth, firestoreDb } from '../../
 import { normalizePhoneDigits } from '../../lib/currencyMath.ts';
 import { canonicalMatriculeForLookupClient, hashAuthLookupIdClient } from '../../lib/firestoreSync.ts';
 import { normalizeKinshasaPhone } from '../../lib/geo.ts';
+import { classifyPhoneForAudit } from '../../../shared/phoneValidation.ts';
 
 type FlagCode =
   | 'CONFLIT_STATUT'
@@ -254,6 +255,12 @@ interface AuthLookupAuditReport {
   comptesSansAuthLookup: AuthLookupMissingAccount[];
   upperDuplicates: AuthLookupUpperDuplicate[];
   latestRegenJournal: AuthLookupRegenJournalSummary | null;
+  phoneAudit: {
+    abnormal243: Array<{ matricule: string; digitsLength: number }>;
+    validRdcCount: number;
+    nonRdcCount: number;
+    emptyPhoneCount: number;
+  };
   errors: string[];
   honestLimitation: string;
 }
@@ -2080,6 +2087,41 @@ export const AdminReconciliationPhase1: React.FC = () => {
         );
       }
 
+      const abnormal243: Array<{ matricule: string; digitsLength: number }> = [];
+      let validRdcCount = 0;
+      let nonRdcCount = 0;
+      let emptyPhoneCount = 0;
+      const seenPhoneAuditMatricules = new Set<string>();
+      for (const c of realClusters) {
+        if (c.isDemoSeed || c.proposal.proposedStatus === 'ARCHIVÉ') continue;
+        const primaryDoc =
+          c.docs.find((d) => d.collection === 'utilisateurs') ||
+          c.docs.find((d) => d.collection === 'users') ||
+          c.docs[0];
+        const rawPrimary = primaryDoc ? rawDocMap[`${primaryDoc.collection}/${primaryDoc.docId}`] : undefined;
+        const rawPhoneCandidate = String(
+          rawPrimary?.phone || rawPrimary?.telephone || rawPrimary?.whatsapp || primaryDoc?.phoneRaw || ''
+        ).trim();
+        const matriculeLabel =
+          (c.proposal.proposedMatricule && c.proposal.proposedMatricule !== '—'
+            ? c.proposal.proposedMatricule
+            : primaryDoc?.matricule) || '(sans matricule)';
+        const dedupKey = `${c.stableId}:${matriculeLabel}`;
+        if (seenPhoneAuditMatricules.has(dedupKey)) continue;
+        seenPhoneAuditMatricules.add(dedupKey);
+        const auditRes = classifyPhoneForAudit(rawPhoneCandidate);
+        if (auditRes.classification === 'ABNORMAL_243') {
+          abnormal243.push({ matricule: matriculeLabel, digitsLength: auditRes.digitsLength });
+        } else if (auditRes.classification === 'VALID_RDC') {
+          validRdcCount += 1;
+        } else if (auditRes.classification === 'NON_RDC') {
+          nonRdcCount += 1;
+        } else {
+          emptyPhoneCount += 1;
+        }
+      }
+      abnormal243.sort((a, b) => a.matricule.localeCompare(b.matricule));
+
       const authLookupAudit: AuthLookupAuditReport = {
         readOnly: true,
         clCounterCurrent,
@@ -2094,6 +2136,12 @@ export const AdminReconciliationPhase1: React.FC = () => {
         comptesSansAuthLookup,
         upperDuplicates,
         latestRegenJournal,
+        phoneAudit: {
+          abnormal243,
+          validRdcCount,
+          nonRdcCount,
+          emptyPhoneCount,
+        },
         errors: authLookupAuditErrors,
         honestLimitation:
           "Limite connue (règle firestore.rules allow list: if false inchangée pour protéger les hash) : les anciens index em_ et ph_ de comptes déjà supprimés dont on ne connaît plus l'email ni le téléphone restent indétectables par cette méthode ciblée.",
@@ -4155,6 +4203,47 @@ export const AdminReconciliationPhase1: React.FC = () => {
                             ))}
                           </div>
                         )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 7. Audit lecture seule téléphones RDC (+243) — matricule et longueur seulement, 0 modification */}
+                  <div className="rounded-xl border border-slate-300 bg-white overflow-hidden">
+                    <div className="px-3 py-2 bg-slate-100 text-slate-900 font-extrabold text-[11px] flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        7. Audit téléphones RDC (lecture seule) : {report.authLookupAudit.phoneAudit.abnormal243.length} anomalie(s) 243 · {report.authLookupAudit.phoneAudit.nonRdcCount} non-RDC
+                      </span>
+                      <span className="font-mono-num text-[10px] text-slate-600">
+                        Valides RDC: {report.authLookupAudit.phoneAudit.validRdcCount} · Sans tél: {report.authLookupAudit.phoneAudit.emptyPhoneCount} · 0 modification
+                      </span>
+                    </div>
+                    {report.authLookupAudit.phoneAudit.abnormal243.length === 0 ? (
+                      <p className="p-3 text-[11px] text-emerald-800 font-bold">
+                        Aucun membre actif avec un numéro 243 de longueur anormale ou invalide.
+                      </p>
+                    ) : (
+                      <div className="p-3 space-y-2">
+                        <p className="text-[10.5px] text-slate-700">
+                          Affichage strictement minimal : <strong>matricule et longueur normalisée uniquement</strong> (aucun numéro affiché, aucune écriture).
+                        </p>
+                        <div className="overflow-x-auto rounded-lg border border-amber-200">
+                          <table className="w-full text-[10.5px] font-mono-num">
+                            <thead className="bg-amber-50 text-amber-950">
+                              <tr>
+                                <th className="text-left px-2.5 py-1.5 font-extrabold">Matricule</th>
+                                <th className="text-left px-2.5 py-1.5 font-extrabold">Longueur normalisée</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-amber-100">
+                              {report.authLookupAudit.phoneAudit.abnormal243.map((row) => (
+                                <tr key={`${row.matricule}-${row.digitsLength}`}>
+                                  <td className="px-2.5 py-1.5 font-bold text-slate-900">{row.matricule}</td>
+                                  <td className="px-2.5 py-1.5 text-amber-900">{row.digitsLength} chiffres (attendu : 12)</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
                       </div>
                     )}
                   </div>

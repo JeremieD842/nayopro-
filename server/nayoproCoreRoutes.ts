@@ -4,6 +4,7 @@ import type { DatabaseState, StoredUser } from './store.ts';
 import { addAdminLog, generateNextMatricule, getDb, hashPassword, saveDatabase } from './store.ts';
 import { normalizeKinshasaPhone } from '../src/lib/geo.ts';
 import { isSamePhoneNumber } from '../shared/boss.ts';
+import { validateStrictPhone } from '../shared/phoneValidation.ts';
 import type {
   AdminNotificationItem,
   AdminNotificationTargetMenu,
@@ -785,8 +786,13 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
       res.status(400).json({ error: 'Adresse Email invalide.' });
       return;
     }
-    if (phoneDigits.length < 8) {
-      res.status(400).json({ error: 'Numéro WhatsApp invalide.' });
+    const phoneCheck = validateStrictPhone(phone, {
+      required: true,
+      countryCode: typeof req.body?.countryCode === 'string' ? req.body.countryCode : undefined,
+      dialCode: typeof req.body?.dialCode === 'string' ? req.body.dialCode : undefined,
+    });
+    if (!phoneCheck.ok) {
+      res.status(400).json({ error: phoneCheck.error });
       return;
     }
     if (password.length < 8 || !/\d/.test(password)) {
@@ -816,7 +822,7 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
       return;
     }
 
-    const canonicalPhone = normCommercePhone.length >= 9 ? `+${normCommercePhone}` : phoneDigits.length >= 9 ? `+${phoneDigits}` : phone;
+    const canonicalPhone = phoneCheck.canonical;
     const userId = `usr-com-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
     const matriculePrefix =
       roleRaw === 'VENDEUR' ? 'VD' : roleRaw === 'FOURNISSEUR' ? 'FO' : roleRaw === 'ENTREPRISE' ? 'EN' : 'EX';
