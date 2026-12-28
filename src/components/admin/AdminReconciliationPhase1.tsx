@@ -13,7 +13,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { collection, deleteDoc, doc, getDoc, getDocs, setDoc, writeBatch } from 'firebase/firestore';
-import { firebaseAuth, firestoreDb } from '../../lib/firebase.ts';
+import { ensureFreshFirebaseAdminToken, firebaseAuth, firestoreDb } from '../../lib/firebase.ts';
 import { normalizePhoneDigits } from '../../lib/currencyMath.ts';
 import { canonicalMatriculeForLookupClient, hashAuthLookupIdClient } from '../../lib/firestoreSync.ts';
 import { normalizeKinshasaPhone } from '../../lib/geo.ts';
@@ -181,11 +181,36 @@ interface AuthLookupMissingAccount {
   stableId: string;
   displayName: string;
   canonicalDoc: string;
+  primaryUserId: string;
+  usersDocId: string | null;
+  hasUsersDoc: boolean;
+  hasCodeSecretInUsers: boolean;
+  role: 'CLIENT' | 'PRESTATAIRE' | 'ENTREPRISE';
+  province: string;
+  commune: string;
+  suspended: boolean;
+  createdAt: string;
   matricule: string;
   email: string;
   phone: string;
   proposedStatus: string;
   checkedKeysCount: number;
+  targetLookupIds: string[];
+}
+
+interface AuthLookupUpperDuplicate {
+  upperDocId: string;
+  canonDocId: string;
+  matricule: string;
+  canonMatricule: string;
+  userId: string;
+  role: string;
+  province: string;
+  commune: string;
+  suspended: boolean;
+  createdAt: string;
+  updatedAt: string;
+  canonExistsForSameUser: boolean;
 }
 
 interface AuthLookupAuditReport {
@@ -200,6 +225,7 @@ interface AuthLookupAuditReport {
   trousCl: AuthLookupClHole[];
   marginFoundCl: Array<{ seq: number; matricule: string; docId: string; userId: string }>;
   comptesSansAuthLookup: AuthLookupMissingAccount[];
+  upperDuplicates: AuthLookupUpperDuplicate[];
   errors: string[];
   honestLimitation: string;
 }
@@ -473,6 +499,18 @@ export const AdminReconciliationPhase1: React.FC = () => {
   const [purgingOrphans, setPurgingOrphans] = useState(false);
   const [purgeStatusMsg, setPurgeStatusMsg] = useState<string | null>(null);
   const [purgeErrorMsg, setPurgeErrorMsg] = useState<string | null>(null);
+  const [purgeAllOrphansConfirmText, setPurgeAllOrphansConfirmText] = useState('');
+  const [purgingAllOrphans, setPurgingAllOrphans] = useState(false);
+  const [purgeAllOrphansMsg, setPurgeAllOrphansMsg] = useState<string | null>(null);
+  const [purgeAllOrphansErr, setPurgeAllOrphansErr] = useState<string | null>(null);
+  const [regenConfirmText, setRegenConfirmText] = useState('');
+  const [regeneratingAuthLookup, setRegeneratingAuthLookup] = useState(false);
+  const [regenMsg, setRegenMsg] = useState<string | null>(null);
+  const [regenErr, setRegenErr] = useState<string | null>(null);
+  const [dedupConfirmText, setDedupConfirmText] = useState('');
+  const [deduplicatingUpperMt, setDeduplicatingUpperMt] = useState(false);
+  const [dedupMsg, setDedupMsg] = useState<string | null>(null);
+  const [dedupErr, setDedupErr] = useState<string | null>(null);
 
   const runReconciliationScan = async (): Promise<ReconciliationReport> => {
       const localHiddenIds = readLocalIdList('nayopro_deleted_user_ids_v1');
@@ -1544,6 +1582,9 @@ export const AdminReconciliationPhase1: React.FC = () => {
         sourceLabels: Set<string>;
         clSeq: number | null;
         inMargin: boolean;
+        mtVariant: 'canon' | 'upper' | null;
+        canonPartnerId: string | null;
+        canonMatriculeLabel: string | null;
       }
       const candidateMetaMap = new Map<string, LookupCandidateMeta>();
       const registerCandidate = (
@@ -1551,14 +1592,32 @@ export const AdminReconciliationPhase1: React.FC = () => {
         keyType: AuthLookupKeyType,
         sourceLabel: string,
         clSeq: number | null = null,
-        inMargin = false
+        inMargin = false,
+        variantMeta?: {
+          mtVariant?: 'canon' | 'upper' | null;
+          canonPartnerId?: string | null;
+          canonMatriculeLabel?: string | null;
+        }
       ): string | null => {
         if (!lookupId) return null;
+        const incomingVariant = variantMeta?.mtVariant ?? null;
         const existing = candidateMetaMap.get(lookupId);
         if (existing) {
           existing.sourceLabels.add(sourceLabel);
           if (existing.clSeq === null && clSeq !== null) existing.clSeq = clSeq;
           if (!inMargin) existing.inMargin = false;
+          if (incomingVariant === 'canon') {
+            existing.mtVariant = 'canon';
+            existing.canonPartnerId = null;
+          } else if (incomingVariant === 'upper' && existing.mtVariant !== 'canon') {
+            existing.mtVariant = 'upper';
+            if (!existing.canonPartnerId && variantMeta?.canonPartnerId) {
+              existing.canonPartnerId = variantMeta.canonPartnerId;
+            }
+            if (!existing.canonMatriculeLabel && variantMeta?.canonMatriculeLabel) {
+              existing.canonMatriculeLabel = variantMeta.canonMatriculeLabel;
+            }
+          }
         } else {
           candidateMetaMap.set(lookupId, {
             docId: lookupId,
@@ -1566,6 +1625,9 @@ export const AdminReconciliationPhase1: React.FC = () => {
             sourceLabels: new Set([sourceLabel]),
             clSeq,
             inMargin,
+            mtVariant: incomingVariant,
+            canonPartnerId: variantMeta?.canonPartnerId ?? null,
+            canonMatriculeLabel: variantMeta?.canonMatriculeLabel ?? null,
           });
         }
         return lookupId;
@@ -1577,31 +1639,44 @@ export const AdminReconciliationPhase1: React.FC = () => {
         const { upper, canon } = canonicalMatriculeForLookupClient(padded);
         const inMargin = seq > clCounterCurrent;
         const idsForSeq: string[] = [];
+        let hCanon: string | null = null;
         if (canon) {
-          const hCanon = await hashAuthLookupIdClient('mt', canon);
+          hCanon = await hashAuthLookupIdClient('mt', canon);
           if (hCanon) {
-            registerCandidate(hCanon, 'mt', `${padded} (canon)`, seq, inMargin);
+            registerCandidate(hCanon, 'mt', `${padded} (canon)`, seq, inMargin, {
+              mtVariant: 'canon',
+              canonMatriculeLabel: canon,
+            });
             idsForSeq.push(hCanon);
           }
         }
         if (upper && upper !== canon) {
           const hUpper = await hashAuthLookupIdClient('mt', upper);
           if (hUpper) {
-            registerCandidate(hUpper, 'mt', `${padded} (upper)`, seq, inMargin);
+            registerCandidate(hUpper, 'mt', `${padded} (upper)`, seq, inMargin, {
+              mtVariant: 'upper',
+              canonPartnerId: hCanon,
+              canonMatriculeLabel: canon || null,
+            });
             idsForSeq.push(hUpper);
           }
         }
         clSeqCandidateIds.set(seq, Array.from(new Set(idsForSeq)));
       }
 
-      const collectLookupIdsForDoc = async (raw: Record<string, unknown> | undefined, d?: RawPersonDoc): Promise<string[]> => {
-        const out: string[] = [];
+      const collectLookupIdsForDoc = async (
+        raw: Record<string, unknown> | undefined,
+        d?: RawPersonDoc
+      ): Promise<{ allIds: string[]; canonicalTargetIds: string[] }> => {
+        const allOut: string[] = [];
+        const targetOut: string[] = [];
         const rawEmail = String(raw?.email || d?.email || '').trim().toLowerCase();
         if (rawEmail && rawEmail.includes('@')) {
           const hEm = await hashAuthLookupIdClient('em', rawEmail);
           if (hEm) {
             registerCandidate(hEm, 'em', `email:${rawEmail}`);
-            out.push(hEm);
+            allOut.push(hEm);
+            targetOut.push(hEm);
           }
         }
         const phoneCandidates = [
@@ -1618,7 +1693,8 @@ export const AdminReconciliationPhase1: React.FC = () => {
             const hPh = await hashAuthLookupIdClient('ph', normPh);
             if (hPh) {
               registerCandidate(hPh, 'ph', `tel:+${normPh}`);
-              out.push(hPh);
+              allOut.push(hPh);
+              targetOut.push(hPh);
             }
           }
         }
@@ -1628,41 +1704,62 @@ export const AdminReconciliationPhase1: React.FC = () => {
           typeof raw?.jobMatricule === 'string' ? raw.jobMatricule : '',
         ];
         for (const mRaw of matCandidates) {
-          const { upper, canon } = canonicalMatriculeForLookupClient(mRaw);
+          const trimmedMat = String(mRaw || '').trim();
+          if (!trimmedMat || !/^(?:NAYO-)?[A-Z]{2,5}-0*\d+$/i.test(trimmedMat)) continue;
+          const { upper, canon } = canonicalMatriculeForLookupClient(trimmedMat);
+          let hCanon: string | null = null;
           if (canon) {
-            const hCanon = await hashAuthLookupIdClient('mt', canon);
+            hCanon = await hashAuthLookupIdClient('mt', canon);
             if (hCanon) {
-              registerCandidate(hCanon, 'mt', `mat:${canon}`);
-              out.push(hCanon);
+              registerCandidate(hCanon, 'mt', `mat:${canon}`, null, false, {
+                mtVariant: 'canon',
+                canonMatriculeLabel: canon,
+              });
+              allOut.push(hCanon);
+              targetOut.push(hCanon);
             }
             if (canon.startsWith('NAYO-ENT-')) {
               const alias = canon.replace('NAYO-ENT-', 'NAYO-EN-');
               const hAlias = await hashAuthLookupIdClient('mt', alias);
               if (hAlias) {
-                registerCandidate(hAlias, 'mt', `mat:${alias}`);
-                out.push(hAlias);
+                registerCandidate(hAlias, 'mt', `mat:${alias}`, null, false, {
+                  mtVariant: 'canon',
+                  canonMatriculeLabel: alias,
+                });
+                allOut.push(hAlias);
               }
             } else if (canon.startsWith('NAYO-EN-')) {
               const alias = canon.replace('NAYO-EN-', 'NAYO-ENT-');
               const hAlias = await hashAuthLookupIdClient('mt', alias);
               if (hAlias) {
-                registerCandidate(hAlias, 'mt', `mat:${alias}`);
-                out.push(hAlias);
+                registerCandidate(hAlias, 'mt', `mat:${alias}`, null, false, {
+                  mtVariant: 'canon',
+                  canonMatriculeLabel: alias,
+                });
+                allOut.push(hAlias);
               }
             }
           }
           if (upper && upper !== canon) {
             const hUpper = await hashAuthLookupIdClient('mt', upper);
             if (hUpper) {
-              registerCandidate(hUpper, 'mt', `mat:${upper}`);
-              out.push(hUpper);
+              registerCandidate(hUpper, 'mt', `mat:${upper}`, null, false, {
+                mtVariant: 'upper',
+                canonPartnerId: hCanon,
+                canonMatriculeLabel: canon || null,
+              });
+              allOut.push(hUpper);
             }
           }
         }
-        return Array.from(new Set(out));
+        return {
+          allIds: Array.from(new Set(allOut)),
+          canonicalTargetIds: Array.from(new Set(targetOut)),
+        };
       };
 
       const clusterLookupIdsMap = new Map<string, Set<string>>();
+      const clusterTargetLookupIdsMap = new Map<string, Set<string>>();
       for (const d of allDocs) {
         if (d.collection !== 'utilisateurs' && d.collection !== 'users') continue;
         const raw = rawDocMap[`${d.collection}/${d.docId}`];
@@ -1671,19 +1768,23 @@ export const AdminReconciliationPhase1: React.FC = () => {
 
       for (const c of realClusters) {
         const keySet = new Set<string>();
+        const targetKeySet = new Set<string>();
         for (const d of c.docs) {
           if (d.collection !== 'utilisateurs' && d.collection !== 'users') continue;
           const raw = rawDocMap[`${d.collection}/${d.docId}`];
-          const ids = await collectLookupIdsForDoc(raw, d);
-          for (const id of ids) keySet.add(id);
+          const resIds = await collectLookupIdsForDoc(raw, d);
+          for (const id of resIds.allIds) keySet.add(id);
+          for (const id of resIds.canonicalTargetIds) targetKeySet.add(id);
         }
         const propIds = await collectLookupIdsForDoc({
           email: c.proposal.proposedEmail.includes('@') ? c.proposal.proposedEmail : '',
           phone: c.proposal.proposedPhone !== '—' ? c.proposal.proposedPhone : '',
           matricule: c.proposal.proposedMatricule.startsWith('NAYO-') ? c.proposal.proposedMatricule : '',
         });
-        for (const id of propIds) keySet.add(id);
+        for (const id of propIds.allIds) keySet.add(id);
+        for (const id of propIds.canonicalTargetIds) targetKeySet.add(id);
         clusterLookupIdsMap.set(c.stableId, keySet);
+        clusterTargetLookupIdsMap.set(c.stableId, targetKeySet);
       }
 
       const allCandidateIds = Array.from(candidateMetaMap.keys());
@@ -1737,6 +1838,28 @@ export const AdminReconciliationPhase1: React.FC = () => {
       );
       const authLookupSains = foundCheckedDocs.filter((d) => d.status === 'SAIN');
       const authLookupOrphelins = foundCheckedDocs.filter((d) => d.status === 'ORPHELIN');
+      const upperDuplicates: AuthLookupUpperDuplicate[] = [];
+      for (const d of authLookupSains) {
+        if (d.keyType !== 'mt') continue;
+        const meta = candidateMetaMap.get(d.docId);
+        if (!meta || meta.mtVariant !== 'upper') continue;
+        const canonDocId = meta.canonPartnerId || '';
+        const canonMatch = canonDocId ? foundAuthLookupMap.get(canonDocId) : undefined;
+        upperDuplicates.push({
+          upperDocId: d.docId,
+          canonDocId,
+          matricule: d.matricule,
+          canonMatricule: meta.canonMatriculeLabel || canonicalMatriculeForLookupClient(d.matricule).canon || d.matricule,
+          userId: d.userId,
+          role: d.role,
+          province: d.province,
+          commune: d.commune,
+          suspended: d.suspended,
+          createdAt: d.createdAt,
+          updatedAt: d.updatedAt,
+          canonExistsForSameUser: Boolean(canonMatch && canonMatch.userId === d.userId),
+        });
+      }
 
       const trousCl: AuthLookupClHole[] = [];
       const marginFoundCl: Array<{ seq: number; matricule: string; docId: string; userId: string }> = [];
@@ -1777,15 +1900,58 @@ export const AdminReconciliationPhase1: React.FC = () => {
             (foundUserIdsInAuthLookup.has(d.docId) || (d.userId && foundUserIdsInAuthLookup.has(d.userId)))
         );
         if (!hasAnyCandidateFound && !hasUserIdMatchFound) {
+          const primaryUserDoc =
+            c.docs.find((d) => d.collection === 'utilisateurs') ||
+            c.docs.find((d) => d.collection === 'users') ||
+            c.docs[0];
+          const rawPrimary = rawDocMap[`${primaryUserDoc.collection}/${primaryUserDoc.docId}`];
+          const primaryUserId = String(rawPrimary?.id || primaryUserDoc.userId || primaryUserDoc.docId).trim();
+          const matchedUsersDoc = c.docs.find((d) => d.collection === 'users');
+          const usersDocId = matchedUsersDoc
+            ? matchedUsersDoc.docId
+            : rawDocMap[`users/${primaryUserId}`]
+              ? primaryUserId
+              : null;
+          const rawUsersData = usersDocId ? rawDocMap[`users/${usersDocId}`] : undefined;
+          const rawCodeCheck = typeof rawUsersData?.codeSecret === 'string' ? rawUsersData.codeSecret.trim() : '';
+          const hasCodeSecretInUsers = rawCodeCheck.length >= 4;
+          const rawRoleUpper = String(rawPrimary?.role || primaryUserDoc.role || '').trim().toUpperCase();
+          const resolvedRole: 'CLIENT' | 'PRESTATAIRE' | 'ENTREPRISE' =
+            rawRoleUpper === 'ENTREPRISE' || c.proposal.attachedProDocs.some((p) => p.startsWith('entreprises/'))
+              ? 'ENTREPRISE'
+              : rawRoleUpper === 'PRESTATAIRE' ||
+                  c.proposal.attachedProDocs.some((p) =>
+                    p.startsWith('experts/') || p.startsWith('vendeurs/') || p.startsWith('fournisseurs/')
+                  )
+                ? 'PRESTATAIRE'
+                : 'CLIENT';
+          const resolvedProvince = String(rawPrimary?.province || rawUsersData?.province || 'Kinshasa').trim() || 'Kinshasa';
+          const resolvedCommune = String(rawPrimary?.commune || rawUsersData?.commune || 'Gombe').trim() || 'Gombe';
+          const resolvedCreatedAt =
+            toIsoStringSafe(rawPrimary?.createdAt) ||
+            toIsoStringSafe(rawUsersData?.createdAt) ||
+            primaryUserDoc.createdAt ||
+            new Date().toISOString();
+
           comptesSansAuthLookup.push({
             stableId: c.stableId,
             displayName: c.primaryName,
             canonicalDoc: c.proposal.canonicalDoc,
+            primaryUserId,
+            usersDocId,
+            hasUsersDoc: Boolean(rawUsersData),
+            hasCodeSecretInUsers,
+            role: resolvedRole,
+            province: resolvedProvince,
+            commune: resolvedCommune,
+            suspended: Boolean(rawPrimary?.suspended || c.proposal.proposedStatus === 'SUSPENDU'),
+            createdAt: resolvedCreatedAt,
             matricule: c.proposal.proposedMatricule,
             email: c.proposal.proposedEmail,
             phone: c.proposal.proposedPhone,
             proposedStatus: c.proposal.proposedStatus,
             checkedKeysCount: candidateIds.length,
+            targetLookupIds: Array.from(clusterTargetLookupIdsMap.get(c.stableId) || []),
           });
         }
       }
@@ -1802,6 +1968,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
         trousCl,
         marginFoundCl,
         comptesSansAuthLookup,
+        upperDuplicates,
         errors: authLookupAuditErrors,
         honestLimitation:
           "Limite connue (règle firestore.rules allow list: if false inchangée pour protéger les hash) : les anciens index em_ et ph_ de comptes déjà supprimés dont on ne connaît plus l'email ni le téléphone restent indétectables par cette méthode ciblée.",
@@ -2073,6 +2240,435 @@ export const AdminReconciliationPhase1: React.FC = () => {
     }
   };
 
+  const handlePurgeAllAuthLookupOrphans = async () => {
+    setPurgeAllOrphansErr(null);
+    setPurgeAllOrphansMsg(null);
+    if (!report || report.authLookupAudit.orphelins.length === 0) {
+      setPurgeAllOrphansMsg('Aucun index auth_lookup orphelin à purger.');
+      return;
+    }
+    if (purgeAllOrphansConfirmText.trim().toUpperCase() !== 'PURGER') {
+      setPurgeAllOrphansErr('Confirmation requise : tapez exactement PURGER en majuscules.');
+      return;
+    }
+
+    setPurgingAllOrphans(true);
+    try {
+      const { user } = await ensureFreshFirebaseAdminToken({ interactive: true });
+
+      // 1. Revérification EN DIRECT que chaque userId est absent de utilisateurs ET users
+      const [allUtilSnap, allUsersSnap] = await Promise.all([
+        getDocs(collection(firestoreDb, 'utilisateurs')),
+        getDocs(collection(firestoreDb, 'users')),
+      ]);
+      const liveUserIds = new Set<string>();
+      for (const snap of [allUtilSnap, allUsersSnap]) {
+        for (const d of snap.docs) {
+          liveUserIds.add(d.id);
+          const raw = d.data() as Record<string, unknown>;
+          const idField = typeof raw.id === 'string' ? raw.id.trim() : '';
+          const uidField = typeof raw.userId === 'string' ? raw.userId.trim() : '';
+          if (idField) liveUserIds.add(idField);
+          if (uidField) liveUserIds.add(uidField);
+        }
+      }
+
+      const verifiedToDelete: AuthLookupOrphanDoc[] = [];
+      const skippedActiveMatches: string[] = [];
+      for (const candidate of report.authLookupAudit.orphelins) {
+        const snap = await getDoc(doc(firestoreDb, 'auth_lookup', candidate.docId));
+        if (!snap.exists()) continue;
+        const raw = snap.data() as Record<string, unknown>;
+        // STRICT : ne jamais lire, copier ni exposer secretHash / passwordHash
+        const liveUid = String(raw.userId || '').trim();
+        if (!liveUid || liveUserIds.has(liveUid)) {
+          skippedActiveMatches.push(`${candidate.docId} (userId=${liveUid || 'vide'})`);
+          continue;
+        }
+        verifiedToDelete.push({
+          docId: snap.id,
+          userId: liveUid,
+          matricule: String(raw.matricule || candidate.matricule || '—'),
+          role: String(raw.role || candidate.role || 'CLIENT'),
+          province: String(raw.province || candidate.province || '—'),
+          commune: String(raw.commune || candidate.commune || '—'),
+          suspended: Boolean(raw.suspended),
+          createdAt: toIsoStringSafe(raw.createdAt),
+          updatedAt: toIsoStringSafe(raw.updatedAt),
+        });
+      }
+
+      if (verifiedToDelete.length === 0) {
+        setPurgeAllOrphansConfirmText('');
+        setPurgeAllOrphansErr(
+          skippedActiveMatches.length > 0
+            ? `ANNULÉ — Compte(s) actif(s) détecté(s) en direct : ${skippedActiveMatches.join(', ')}. 0 suppression effectuée.`
+            : 'Aucun index orphelin actif restant en direct.'
+        );
+        return;
+      }
+
+      // 2. Journal dans sauvegardes_admin AVANT toute suppression (0 hash, 0 codeSecret)
+      const nowIso = new Date().toISOString();
+      const journalId = `purge-auth-lookup-orphelins-${nowIso.replace(/[:.]/g, '-')}`;
+      const journalRef = doc(firestoreDb, 'sauvegardes_admin', journalId);
+      await setDoc(journalRef, {
+        id: journalId,
+        secretsStripped: true,
+        ownerUid: user.uid,
+        createdAt: nowIso,
+        action: 'PURGE_ALL_AUTH_LOOKUP_ORPHELINS',
+        status: 'IN_PROGRESS',
+        verifiedAbsentInUtilisateurs: true,
+        verifiedAbsentInUsers: true,
+        deletedCountPlanned: verifiedToDelete.length,
+        skippedActiveCount: skippedActiveMatches.length,
+        deletedLookupDocs: verifiedToDelete,
+        note: 'Purge journalisée des index auth_lookup orphelins après revérification en direct dans utilisateurs & users (hash exclus).',
+      });
+
+      // 3. Suppression des index orphelins vérifiés (compteur CL et matricules inchangés)
+      for (const item of verifiedToDelete) {
+        await deleteDoc(doc(firestoreDb, 'auth_lookup', item.docId));
+      }
+
+      await setDoc(
+        journalRef,
+        {
+          completedAt: new Date().toISOString(),
+          status: 'COMPLETED_SUCCESSFULLY',
+          deletedCount: verifiedToDelete.length,
+        },
+        { merge: true }
+      );
+
+      setPurgeAllOrphansConfirmText('');
+      setPurgeAllOrphansMsg(
+        `✅ Purge réussie : ${verifiedToDelete.length} index auth_lookup orphelin(s) supprimé(s) (journal sauvegardes_admin/${journalId})${skippedActiveMatches.length > 0 ? ` — ${skippedActiveMatches.length} ignoré(s) car compte actif trouvé` : ''}.`
+      );
+      const freshReport = await runReconciliationScan();
+      setReport(freshReport);
+    } catch (err) {
+      setPurgeAllOrphansErr(
+        err instanceof Error ? err.message : 'Erreur lors de la purge des index auth_lookup orphelins.'
+      );
+    } finally {
+      setPurgingAllOrphans(false);
+    }
+  };
+
+  const handleRegenerateMissingAuthLookup = async () => {
+    setRegenErr(null);
+    setRegenMsg(null);
+    if (!report) return;
+
+    const regenerable = report.authLookupAudit.comptesSansAuthLookup.filter(
+      (a) => a.hasCodeSecretInUsers && a.usersDocId && a.targetLookupIds.length > 0
+    );
+    if (regenerable.length === 0) {
+      setRegenMsg('Aucun compte sans index ne dispose d’un codeSecret exploitable dans users/.');
+      return;
+    }
+    if (regenConfirmText.trim().toUpperCase() !== 'REGENERER') {
+      setRegenErr('Confirmation requise : tapez exactement REGENERER en majuscules.');
+      return;
+    }
+
+    setRegeneratingAuthLookup(true);
+    // Variables locales uniquement en RAM — jamais stockées dans state, logs ni sauvegardes_admin
+    const liveCodesMap = new Map<string, string>();
+    const hashesByUserId = new Map<string, { secretHash: string; passwordHash: string }>();
+
+    try {
+      const { user, idToken } = await ensureFreshFirebaseAdminToken({ interactive: true });
+
+      const readyAccounts: AuthLookupMissingAccount[] = [];
+      const skippedMissingLiveCode: string[] = [];
+
+      // 1. Lecture à la volée du codeSecret depuis users/{usersDocId} en RAM uniquement
+      for (const acc of regenerable) {
+        if (!acc.usersDocId) {
+          skippedMissingLiveCode.push(acc.stableId);
+          continue;
+        }
+        const userSnap = await getDoc(doc(firestoreDb, 'users', acc.usersDocId));
+        if (!userSnap.exists()) {
+          skippedMissingLiveCode.push(`${acc.stableId} (users absent)`);
+          continue;
+        }
+        const raw = userSnap.data() as Record<string, unknown>;
+        const liveCode = typeof raw.codeSecret === 'string' ? raw.codeSecret.trim() : '';
+        if (liveCode.length < 4 || liveCode.length > 64) {
+          skippedMissingLiveCode.push(`${acc.stableId} (sans codeSecret valide)`);
+          continue;
+        }
+        liveCodesMap.set(acc.primaryUserId, liveCode);
+        readyAccounts.push(acc);
+      }
+
+      if (readyAccounts.length === 0) {
+        setRegenErr(
+          `Aucun compte éligible en direct (sans codeSecret valide dans users/ : ${skippedMissingLiveCode.join(', ')}). Aucun code inventé.`
+        );
+        return;
+      }
+
+      // 2. Calcul scrypt côté serveur réservé exclusivement à l'UID Boss (lots max 50)
+      for (let i = 0; i < readyAccounts.length; i += 50) {
+        const chunk = readyAccounts.slice(i, i + 50);
+        const items = chunk.map((acc) => ({
+          userId: acc.primaryUserId,
+          codeSecret: liveCodesMap.get(acc.primaryUserId) || '',
+        }));
+        const res = await fetch('/api/admin/auth-lookup/hash-scrypt', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+            'X-Firebase-Id-Token': idToken,
+          },
+          body: JSON.stringify({ items }),
+        });
+        const payload = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          error?: string;
+          hashes?: Array<{ userId: string; secretHash: string; passwordHash: string }>;
+        };
+        if (!res.ok || !Array.isArray(payload.hashes)) {
+          throw new Error(payload.error || `Échec calcul scrypt serveur (HTTP ${res.status}).`);
+        }
+        for (const h of payload.hashes) {
+          if (h.userId && h.secretHash && h.passwordHash) {
+            hashesByUserId.set(h.userId, { secretHash: h.secretHash, passwordHash: h.passwordHash });
+          }
+        }
+      }
+      liveCodesMap.clear();
+
+      // 3. Journal dans sauvegardes_admin AVANT écriture dans auth_lookup (0 codeSecret, 0 hash)
+      const nowIso = new Date().toISOString();
+      const journalId = `regen-auth-lookup-${nowIso.replace(/[:.]/g, '-')}`;
+      const journalRef = doc(firestoreDb, 'sauvegardes_admin', journalId);
+      await setDoc(journalRef, {
+        id: journalId,
+        secretsStripped: true,
+        ownerUid: user.uid,
+        createdAt: nowIso,
+        action: 'REGENERATE_MISSING_AUTH_LOOKUP',
+        status: 'IN_PROGRESS',
+        accountsCount: readyAccounts.length,
+        skippedWithoutCodeSecret: skippedMissingLiveCode,
+        accounts: readyAccounts.map((a) => ({
+          stableId: a.stableId,
+          userId: a.primaryUserId,
+          canonicalDoc: a.canonicalDoc,
+          matricule: a.matricule,
+          targetLookupIds: a.targetLookupIds,
+        })),
+        note: 'Régénération ciblée des index auth_lookup manquants (em_, ph_, 1 seul mt_ canon), sans codeSecret ni hash dans le journal.',
+      });
+
+      // 4. Écriture ciblée des index manquants (sans écraser un autre compte actif)
+      let writtenDocsCount = 0;
+      const skippedCollisions: string[] = [];
+      for (const acc of readyAccounts) {
+        const hashes = hashesByUserId.get(acc.primaryUserId);
+        if (!hashes) continue;
+        const safeMatricule = acc.matricule.startsWith('NAYO-') ? acc.matricule : 'NAYO-CL';
+        for (const lookupId of acc.targetLookupIds) {
+          const targetRef = doc(firestoreDb, 'auth_lookup', lookupId);
+          const existingSnap = await getDoc(targetRef);
+          if (existingSnap.exists()) {
+            const existingUid = String(existingSnap.data()?.userId || '').trim();
+            if (existingUid && existingUid !== acc.primaryUserId) {
+              const [otherUtil, otherUsers] = await Promise.all([
+                getDoc(doc(firestoreDb, 'utilisateurs', existingUid)),
+                getDoc(doc(firestoreDb, 'users', existingUid)),
+              ]);
+              if (otherUtil.exists() || otherUsers.exists()) {
+                skippedCollisions.push(`${lookupId} (déjà détenu par ${existingUid})`);
+                continue;
+              }
+            }
+          }
+          await setDoc(targetRef, {
+            id: lookupId,
+            userId: acc.primaryUserId,
+            matricule: safeMatricule,
+            role: acc.role,
+            province: acc.province,
+            commune: acc.commune,
+            suspended: acc.suspended,
+            secretHash: hashes.secretHash,
+            passwordHash: hashes.passwordHash,
+            createdAt: acc.createdAt || nowIso,
+            updatedAt: nowIso,
+          });
+          writtenDocsCount += 1;
+        }
+      }
+      hashesByUserId.clear();
+
+      await setDoc(
+        journalRef,
+        {
+          completedAt: new Date().toISOString(),
+          status: 'COMPLETED_SUCCESSFULLY',
+          writtenDocsCount,
+          skippedCollisions,
+        },
+        { merge: true }
+      );
+
+      setRegenConfirmText('');
+      setRegenMsg(
+        `✅ Régénération réussie : ${writtenDocsCount} index auth_lookup créés pour ${readyAccounts.length} compte(s) (journal sauvegardes_admin/${journalId})${skippedCollisions.length > 0 ? ` — ${skippedCollisions.length} collision(s) protégée(s)` : ''}.`
+      );
+      const freshReport = await runReconciliationScan();
+      setReport(freshReport);
+    } catch (err) {
+      setRegenErr(
+        err instanceof Error ? err.message : 'Erreur lors de la régénération des index auth_lookup manquants.'
+      );
+    } finally {
+      liveCodesMap.clear();
+      hashesByUserId.clear();
+      setRegeneratingAuthLookup(false);
+    }
+  };
+
+  const handleDeduplicateUpperMt = async () => {
+    setDedupErr(null);
+    setDedupMsg(null);
+    if (!report || report.authLookupAudit.upperDuplicates.length === 0) {
+      setDedupMsg('Aucun doublon mt_ upper à supprimer.');
+      return;
+    }
+    if (dedupConfirmText.trim().toUpperCase() !== 'DEDOUBLONNER') {
+      setDedupErr('Confirmation requise : tapez exactement DEDOUBLONNER en majuscules.');
+      return;
+    }
+
+    setDeduplicatingUpperMt(true);
+    try {
+      const { user } = await ensureFreshFirebaseAdminToken({ interactive: true });
+      const nowIso = new Date().toISOString();
+
+      const verifiedToRemove: AuthLookupUpperDuplicate[] = [];
+      const promotedCanonIds: string[] = [];
+      const skippedMismatches: string[] = [];
+
+      for (const item of report.authLookupAudit.upperDuplicates) {
+        if (!item.canonDocId) {
+          skippedMismatches.push(`${item.upperDocId} (canonDocId introuvable)`);
+          continue;
+        }
+        const [upperSnap, canonSnap] = await Promise.all([
+          getDoc(doc(firestoreDb, 'auth_lookup', item.upperDocId)),
+          getDoc(doc(firestoreDb, 'auth_lookup', item.canonDocId)),
+        ]);
+        if (!upperSnap.exists()) continue;
+
+        const upperRaw = upperSnap.data() as Record<string, unknown>;
+        const upperUid = String(upperRaw.userId || '').trim();
+        if (!upperUid) {
+          skippedMismatches.push(`${item.upperDocId} (userId vide)`);
+          continue;
+        }
+
+        if (canonSnap.exists()) {
+          const canonUid = String(canonSnap.data()?.userId || '').trim();
+          if (canonUid !== upperUid) {
+            skippedMismatches.push(`${item.upperDocId} (canon détenu par ${canonUid || 'inconnu'} ≠ ${upperUid})`);
+            continue;
+          }
+        } else {
+          // Garantir l'existence de l'index mt_ canon avant toute suppression du mt_ upper (en RAM uniquement)
+          await setDoc(doc(firestoreDb, 'auth_lookup', item.canonDocId), {
+            id: item.canonDocId,
+            userId: upperUid,
+            matricule: String(upperRaw.matricule || item.matricule || 'NAYO-CL'),
+            role: String(upperRaw.role || item.role || 'CLIENT'),
+            province: String(upperRaw.province || item.province || 'Kinshasa'),
+            commune: String(upperRaw.commune || item.commune || 'Gombe'),
+            suspended: Boolean(upperRaw.suspended),
+            secretHash: typeof upperRaw.secretHash === 'string' ? upperRaw.secretHash : '',
+            passwordHash: typeof upperRaw.passwordHash === 'string' ? upperRaw.passwordHash : '',
+            createdAt: toIsoStringSafe(upperRaw.createdAt) || nowIso,
+            updatedAt: nowIso,
+          });
+          promotedCanonIds.push(item.canonDocId);
+        }
+
+        verifiedToRemove.push(item);
+      }
+
+      if (verifiedToRemove.length === 0) {
+        setDedupErr(
+          skippedMismatches.length > 0
+            ? `ANNULÉ — Vérification canon échouée : ${skippedMismatches.join(', ')}. 0 suppression.`
+            : 'Aucun doublon mt_ upper présent en direct.'
+        );
+        return;
+      }
+
+      // Journal dans sauvegardes_admin AVANT suppression (0 hash, 0 codeSecret)
+      const journalId = `dedup-auth-lookup-mt-upper-${nowIso.replace(/[:.]/g, '-')}`;
+      const journalRef = doc(firestoreDb, 'sauvegardes_admin', journalId);
+      await setDoc(journalRef, {
+        id: journalId,
+        secretsStripped: true,
+        ownerUid: user.uid,
+        createdAt: nowIso,
+        action: 'DEDUPLICATE_AUTH_LOOKUP_MT_UPPER',
+        status: 'IN_PROGRESS',
+        removedCountPlanned: verifiedToRemove.length,
+        promotedCanonIds,
+        skippedMismatches,
+        removedUpperDocs: verifiedToRemove.map((d) => ({
+          upperDocId: d.upperDocId,
+          canonDocId: d.canonDocId,
+          userId: d.userId,
+          matricule: d.matricule,
+          canonMatricule: d.canonMatricule,
+          role: d.role,
+          province: d.province,
+          commune: d.commune,
+          createdAt: d.createdAt,
+          updatedAt: d.updatedAt,
+        })),
+        note: 'Suppression journalisée des doublons mt_ upper après vérification de l’index mt_ canon correspondant (hash exclus).',
+      });
+
+      for (const item of verifiedToRemove) {
+        await deleteDoc(doc(firestoreDb, 'auth_lookup', item.upperDocId));
+      }
+
+      await setDoc(
+        journalRef,
+        {
+          completedAt: new Date().toISOString(),
+          status: 'COMPLETED_SUCCESSFULLY',
+          deletedCount: verifiedToRemove.length,
+        },
+        { merge: true }
+      );
+
+      setDedupConfirmText('');
+      setDedupMsg(
+        `✅ Dédoublonnage réussi : ${verifiedToRemove.length} doublon(s) mt_ upper supprimé(s) (1 seul mt_ canon conservé par matricule — journal sauvegardes_admin/${journalId}).`
+      );
+      const freshReport = await runReconciliationScan();
+      setReport(freshReport);
+    } catch (err) {
+      setDedupErr(
+        err instanceof Error ? err.message : 'Erreur lors du dédoublonnage des index mt_ upper.'
+      );
+    } finally {
+      setDeduplicatingUpperMt(false);
+    }
+  };
+
   const executePhase2Migration = async () => {
     if (confirmText.trim().toUpperCase() !== 'EXECUTER') {
       alert("Veuillez taper EXECUTER en majuscules pour confirmer l'exécution.");
@@ -2266,9 +2862,9 @@ export const AdminReconciliationPhase1: React.FC = () => {
             .join('\n')
         : '- **auth_lookup CL-0002** : 0 index orphelin actif.',
       '',
-      '## Audit auth_lookup ciblé (lecture seule — 0 écriture, sans hash)',
+      '## Audit auth_lookup ciblé (sans hash ni codeSecret)',
       `- Clés vérifiées (CL-0001 à CL-${String(r.authLookupAudit.clRangeMax).padStart(4, '0')} + em_/ph_/mt_ actuels) : ${r.authLookupAudit.totalKeysChecked} (${r.authLookupAudit.totalDocsFound} index existants)`,
-      `- Sains : ${r.authLookupAudit.sains.length} | Orphelins : ${r.authLookupAudit.orphelins.length} | Trous CL (1..${r.authLookupAudit.clCounterCurrent}) : ${r.authLookupAudit.trousCl.length} | Comptes actifs sans auth_lookup : ${r.authLookupAudit.comptesSansAuthLookup.length}`,
+      `- Sains : ${r.authLookupAudit.sains.length} | Orphelins : ${r.authLookupAudit.orphelins.length} | Doublons mt_ upper : ${r.authLookupAudit.upperDuplicates.length} | Trous CL (1..${r.authLookupAudit.clCounterCurrent}) : ${r.authLookupAudit.trousCl.length} | Comptes actifs sans auth_lookup : ${r.authLookupAudit.comptesSansAuthLookup.length}`,
       `- ${r.authLookupAudit.honestLimitation}`,
       '',
       `## Tableau nominatif corrigé (${r.realClusters.length} comptes réels)`,
@@ -2665,7 +3261,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
                   ],
                   [
                     'AUTH_LOOKUP',
-                    `Audit auth_lookup (${report.authLookupAudit.sains.length} sains · ${report.authLookupAudit.orphelins.length} orph. · ${report.authLookupAudit.comptesSansAuthLookup.length} sans index)`,
+                    `Audit auth_lookup (${report.authLookupAudit.sains.length} sains · ${report.authLookupAudit.orphelins.length} orph. · ${report.authLookupAudit.comptesSansAuthLookup.length} sans index · ${report.authLookupAudit.upperDuplicates.length} doublons)`,
                   ],
                   ['DETAILS', 'Horodatages & docs bruts'],
                   ['DEMO', `DEMO_SEED (${report.demoClusters.length})`],
@@ -2945,12 +3541,19 @@ export const AdminReconciliationPhase1: React.FC = () => {
                 </div>
               )}
 
-              {tab === 'AUTH_LOOKUP' && (
+              {tab === 'AUTH_LOOKUP' && (() => {
+                const regenerableMissing = report.authLookupAudit.comptesSansAuthLookup.filter(
+                  (a) => a.hasCodeSecretInUsers && a.usersDocId && a.targetLookupIds.length > 0
+                );
+                const manualResetMissing = report.authLookupAudit.comptesSansAuthLookup.filter(
+                  (a) => !a.hasCodeSecretInUsers || !a.usersDocId || a.targetLookupIds.length === 0
+                );
+                return (
                 <div className="rounded-2xl border border-slate-300 bg-white p-4 space-y-4 text-[11px]">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <p className="font-black text-[#071A3E] text-sm">
-                        Audit auth_lookup par getDoc ciblés (lecture seule — 0 écriture, 0 suppression)
+                        Audit &amp; Réparation auth_lookup (Option C — getDoc ciblés, 0 codeSecret/hash affiché)
                       </p>
                       <p className="text-[10px] text-slate-600 font-mono-num">
                         Plage matricules testée : CL-0001 à CL-{String(report.authLookupAudit.clRangeMax).padStart(4, '0')} (compteur CL : {report.authLookupAudit.clCounterCurrent} + {report.authLookupAudit.marginSize} de marge) + index em_ / ph_ / mt_ des comptes actuels (utilisateurs &amp; users).
@@ -2962,7 +3565,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
                   </div>
 
                   {/* Résumé KPI */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono-num text-[11px]">
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 font-mono-num text-[11px]">
                     <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-2.5 text-emerald-950">
                       <p className="text-[10px] font-bold uppercase text-emerald-800">Index sains</p>
                       <p className="text-lg font-black">{report.authLookupAudit.sains.length}</p>
@@ -2973,23 +3576,28 @@ export const AdminReconciliationPhase1: React.FC = () => {
                       <p className="text-lg font-black">{report.authLookupAudit.orphelins.length}</p>
                       <p className="text-[10px]">userId absent utilisateurs/users</p>
                     </div>
+                    <div className={`rounded-xl border p-2.5 ${report.authLookupAudit.comptesSansAuthLookup.length > 0 ? 'border-amber-300 bg-amber-50 text-amber-950' : 'border-emerald-300 bg-emerald-50 text-emerald-950'}`}>
+                      <p className="text-[10px] font-bold uppercase">Comptes sans index</p>
+                      <p className="text-lg font-black">{report.authLookupAudit.comptesSansAuthLookup.length}</p>
+                      <p className="text-[10px]">{regenerableMissing.length} régén. · {manualResetMissing.length} sans code</p>
+                    </div>
+                    <div className={`rounded-xl border p-2.5 ${report.authLookupAudit.upperDuplicates.length > 0 ? 'border-amber-300 bg-amber-50 text-amber-950' : 'border-emerald-300 bg-emerald-50 text-emerald-950'}`}>
+                      <p className="text-[10px] font-bold uppercase">Doublons mt_ upper</p>
+                      <p className="text-lg font-black">{report.authLookupAudit.upperDuplicates.length}</p>
+                      <p className="text-[10px]">1 seul mt_ canon requis</p>
+                    </div>
                     <div className="rounded-xl border border-slate-300 bg-slate-50 p-2.5 text-slate-900">
                       <p className="text-[10px] font-bold uppercase text-slate-600">Trous CL (1..{report.authLookupAudit.clCounterCurrent})</p>
                       <p className="text-lg font-black">{report.authLookupAudit.trousCl.length}</p>
                       <p className="text-[10px]">matricules sans index mt_</p>
                     </div>
-                    <div className={`rounded-xl border p-2.5 ${report.authLookupAudit.comptesSansAuthLookup.length > 0 ? 'border-amber-300 bg-amber-50 text-amber-950' : 'border-emerald-300 bg-emerald-50 text-emerald-950'}`}>
-                      <p className="text-[10px] font-bold uppercase">Comptes sans index</p>
-                      <p className="text-lg font-black">{report.authLookupAudit.comptesSansAuthLookup.length}</p>
-                      <p className="text-[10px]">alerte connexion potentielle</p>
-                    </div>
                   </div>
 
-                  {/* Limite honnête */}
+                  {/* Sécurité & ordre recommandé */}
                   <div className="rounded-xl border border-sky-300 bg-sky-50 p-3 text-sky-950 text-[10px] space-y-1">
-                    <p className="font-black">Sécurité &amp; limite transparente de la méthode ciblée :</p>
+                    <p className="font-black">Sécurité Option C &amp; limite transparente :</p>
                     <p>
-                      La règle <code>firestore.rules</code> (<code>allow list: if false</code> sur <code>auth_lookup</code>) reste strictement inchangée, et aucun <code>secretHash</code> ni <code>passwordHash</code> n’est lu ou affiché.
+                      <code>firestore.rules</code> sur <code>auth_lookup</code> reste strictement inchangé (<code>create/update/delete</code> Admin uniquement, <code>allow list: if false</code>). Le calcul <code>scrypt</code> passe par le serveur authentifié UID Boss, en mémoire/HTTPS uniquement : aucun <code>codeSecret</code>, <code>secretHash</code> ni <code>passwordHash</code> n’est affiché, stocké ou journalisé.
                     </p>
                     <p className="font-bold">
                       {report.authLookupAudit.honestLimitation}
@@ -3005,93 +3613,289 @@ export const AdminReconciliationPhase1: React.FC = () => {
                     </div>
                   )}
 
-                  {/* 1. Index Orphelins */}
+                  {/* 1. Index Orphelins + bouton PURGER */}
                   <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
                     <p className="font-black text-[#071A3E]">
                       1. Index orphelins ({report.authLookupAudit.orphelins.length})
                     </p>
+                    {purgeAllOrphansMsg && (
+                      <div className="rounded-lg border border-emerald-400 bg-emerald-50 p-2.5 text-emerald-950 font-bold">
+                        {purgeAllOrphansMsg}
+                      </div>
+                    )}
+                    {purgeAllOrphansErr && (
+                      <div className="rounded-lg border-2 border-red-500 bg-red-50 p-2.5 text-red-900 font-bold">
+                        {purgeAllOrphansErr}
+                      </div>
+                    )}
                     {report.authLookupAudit.orphelins.length === 0 ? (
                       <p className="text-emerald-800 font-bold">
                         ✅ 0 index orphelin détecté parmi les matricules CL-0001..CL-{String(report.authLookupAudit.clRangeMax).padStart(4, '0')} et les identifiants connus.
                       </p>
                     ) : (
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left text-[10px] font-mono-num border-collapse">
-                          <thead>
-                            <tr className="bg-red-100 text-red-950 border-b border-red-200">
-                              <th className="py-1 px-2">auth_lookup ID</th>
-                              <th className="py-1 px-2">Type</th>
-                              <th className="py-1 px-2">userId (absent)</th>
-                              <th className="py-1 px-2">Matricule</th>
-                              <th className="py-1 px-2">Rôle / Zone</th>
-                              <th className="py-1 px-2">Créé / MàJ</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {report.authLookupAudit.orphelins.map((o) => (
-                              <tr key={o.docId} className="border-b border-red-100 bg-white">
-                                <td className="py-1 px-2 font-bold text-red-900">{o.docId}</td>
-                                <td className="py-1 px-2 uppercase">{o.keyType}</td>
-                                <td className="py-1 px-2 font-bold">{o.userId}</td>
-                                <td className="py-1 px-2">{o.matricule}</td>
-                                <td className="py-1 px-2">{o.role} · {o.province}/{o.commune}</td>
-                                <td className="py-1 px-2">{fmtShortIso(o.createdAt)} / {fmtShortIso(o.updatedAt)}</td>
+                      <>
+                        <div className="overflow-x-auto max-h-[260px] overflow-y-auto">
+                          <table className="w-full text-left text-[10px] font-mono-num border-collapse">
+                            <thead>
+                              <tr className="bg-red-100 text-red-950 border-b border-red-200 sticky top-0">
+                                <th className="py-1 px-2">auth_lookup ID</th>
+                                <th className="py-1 px-2">Type</th>
+                                <th className="py-1 px-2">userId (absent)</th>
+                                <th className="py-1 px-2">Matricule</th>
+                                <th className="py-1 px-2">Rôle / Zone</th>
+                                <th className="py-1 px-2">Créé / MàJ</th>
                               </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
+                            </thead>
+                            <tbody>
+                              {report.authLookupAudit.orphelins.map((o) => (
+                                <tr key={o.docId} className="border-b border-red-100 bg-white">
+                                  <td className="py-1 px-2 font-bold text-red-900">{o.docId}</td>
+                                  <td className="py-1 px-2 uppercase">{o.keyType}</td>
+                                  <td className="py-1 px-2 font-bold">{o.userId}</td>
+                                  <td className="py-1 px-2">{o.matricule}</td>
+                                  <td className="py-1 px-2">{o.role} · {o.province}/{o.commune}</td>
+                                  <td className="py-1 px-2">{fmtShortIso(o.createdAt)} / {fmtShortIso(o.updatedAt)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                        <div className="rounded-lg border-2 border-red-300 bg-red-50/70 p-3 space-y-2">
+                          <p className="font-extrabold text-red-950 text-[10.5px]">
+                            Étape 1 — Purge sécurisée : revérifie en direct l’absence de chaque userId dans utilisateurs &amp; users, journalise dans sauvegardes_admin (0 hash), puis supprime ces {report.authLookupAudit.orphelins.length} index orphelins.
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              value={purgeAllOrphansConfirmText}
+                              onChange={(e) => setPurgeAllOrphansConfirmText(e.target.value)}
+                              placeholder="Tapez PURGER"
+                              disabled={purgingAllOrphans}
+                              className="rounded-lg border border-red-400 bg-white px-3 py-1.5 text-xs font-mono-num font-bold text-[#071A3E] focus:outline-none focus:ring-2 focus:ring-red-500"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void handlePurgeAllAuthLookupOrphans()}
+                              disabled={purgingAllOrphans || purgeAllOrphansConfirmText.trim().toUpperCase() !== 'PURGER'}
+                              className="px-3.5 py-1.5 rounded-lg bg-red-700 text-white font-extrabold text-xs hover:bg-red-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                            >
+                              {purgingAllOrphans
+                                ? 'Revérification & purge...'
+                                : `Purger les ${report.authLookupAudit.orphelins.length} index orphelins`}
+                            </button>
+                          </div>
+                        </div>
+                      </>
                     )}
                   </div>
 
-                  {/* 2. Comptes actifs sans auth_lookup (Alerte connexion) */}
-                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+                  {/* 2. Comptes actifs sans auth_lookup + bouton REGENERER */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-3">
                     <p className="font-black text-[#071A3E]">
-                      2. Comptes réels actifs sans auth_lookup détecté — Alerte connexion ({report.authLookupAudit.comptesSansAuthLookup.length})
+                      2. Comptes réels actifs sans auth_lookup détecté ({report.authLookupAudit.comptesSansAuthLookup.length})
                     </p>
+                    {regenMsg && (
+                      <div className="rounded-lg border border-emerald-400 bg-emerald-50 p-2.5 text-emerald-950 font-bold">
+                        {regenMsg}
+                      </div>
+                    )}
+                    {regenErr && (
+                      <div className="rounded-lg border-2 border-red-500 bg-red-50 p-2.5 text-red-900 font-bold">
+                        {regenErr}
+                      </div>
+                    )}
+
                     {report.authLookupAudit.comptesSansAuthLookup.length === 0 ? (
                       <p className="text-emerald-800 font-bold">
                         ✅ Tous les comptes réels non archivés (hors Admin fondateur) disposent d’au moins un index auth_lookup actif.
                       </p>
                     ) : (
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left text-[10px] font-mono-num border-collapse">
-                          <thead>
-                            <tr className="bg-amber-100 text-amber-950 border-b border-amber-200">
-                              <th className="py-1 px-2">ID</th>
-                              <th className="py-1 px-2">Nom</th>
-                              <th className="py-1 px-2">Doc canonique</th>
-                              <th className="py-1 px-2">Matricule</th>
-                              <th className="py-1 px-2">Email / Tél</th>
-                              <th className="py-1 px-2">Statut</th>
-                              <th className="py-1 px-2">Clés testées</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {report.authLookupAudit.comptesSansAuthLookup.map((acc) => (
-                              <tr key={acc.stableId} className="border-b border-amber-100 bg-white">
-                                <td className="py-1 px-2 font-black text-[#071A3E]">{acc.stableId}</td>
-                                <td className="py-1 px-2 font-bold">{acc.displayName}</td>
-                                <td className="py-1 px-2">{acc.canonicalDoc}</td>
-                                <td className="py-1 px-2 font-bold text-amber-900">{acc.matricule}</td>
-                                <td className="py-1 px-2">{acc.email} · {acc.phone}</td>
-                                <td className="py-1 px-2 font-bold">{acc.proposedStatus}</td>
-                                <td className="py-1 px-2">{acc.checkedKeysCount}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
+                      <>
+                        {/* 2a. Régénérables automatiquement via users/{id}.codeSecret (en RAM uniquement) */}
+                        <div className="space-y-2">
+                          <p className="font-bold text-amber-950 text-[10.5px]">
+                            2a. Éligibles à la régénération automatique (codeSecret présent dans <code>users/</code> — jamais affiché) : {regenerableMissing.length}
+                          </p>
+                          {regenerableMissing.length === 0 ? (
+                            <p className="text-slate-600 text-[10px]">Aucun compte sans index ne dispose d’un codeSecret dans users/.</p>
+                          ) : (
+                            <>
+                              <div className="overflow-x-auto">
+                                <table className="w-full text-left text-[10px] font-mono-num border-collapse">
+                                  <thead>
+                                    <tr className="bg-amber-100 text-amber-950 border-b border-amber-200">
+                                      <th className="py-1 px-2">ID</th>
+                                      <th className="py-1 px-2">Nom</th>
+                                      <th className="py-1 px-2">Doc canonique</th>
+                                      <th className="py-1 px-2">Matricule</th>
+                                      <th className="py-1 px-2">Email / Tél</th>
+                                      <th className="py-1 px-2">Index canon à créer</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {regenerableMissing.map((acc) => (
+                                      <tr key={acc.stableId} className="border-b border-amber-100 bg-white">
+                                        <td className="py-1 px-2 font-black text-[#071A3E]">{acc.stableId}</td>
+                                        <td className="py-1 px-2 font-bold">{acc.displayName}</td>
+                                        <td className="py-1 px-2">{acc.canonicalDoc}</td>
+                                        <td className="py-1 px-2 font-bold text-amber-900">{acc.matricule}</td>
+                                        <td className="py-1 px-2">{acc.email} · {acc.phone}</td>
+                                        <td className="py-1 px-2 font-bold text-emerald-800">{acc.targetLookupIds.length} clé(s) (em/ph/1 mt_ canon)</td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                              <div className="rounded-lg border-2 border-amber-400 bg-amber-50/70 p-3 space-y-2">
+                                <p className="font-extrabold text-amber-950 text-[10.5px]">
+                                  Étape 2 — Régénération sécurisée (UID Boss requis côté serveur) : calcule les hash scrypt en RAM/HTTPS sans jamais exposer codeSecret, journalise dans sauvegardes_admin (0 secret), puis écrit les index manquants (em_, ph_, 1 seul mt_ canon).
+                                </p>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <input
+                                    type="text"
+                                    value={regenConfirmText}
+                                    onChange={(e) => setRegenConfirmText(e.target.value)}
+                                    placeholder="Tapez REGENERER"
+                                    disabled={regeneratingAuthLookup}
+                                    className="rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-mono-num font-bold text-[#071A3E] focus:outline-none focus:ring-2 focus:ring-amber-500"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleRegenerateMissingAuthLookup()}
+                                    disabled={regeneratingAuthLookup || regenConfirmText.trim().toUpperCase() !== 'REGENERER'}
+                                    className="px-3.5 py-1.5 rounded-lg bg-[#071A3E] text-[#FFC107] font-extrabold text-xs hover:bg-[#0c2758] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                                  >
+                                    {regeneratingAuthLookup
+                                      ? 'Calcul scrypt Boss & écriture...'
+                                      : `Régénérer les ${regenerableMissing.length} accès manquants`}
+                                  </button>
+                                </div>
+                              </div>
+                            </>
+                          )}
+                        </div>
+
+                        {/* 2b. Sans codeSecret dans users/ : aucun code inventé, réinitialisation Admin manuelle */}
+                        {manualResetMissing.length > 0 && (
+                          <div className="rounded-lg border-2 border-purple-300 bg-purple-50/70 p-3 space-y-2">
+                            <p className="font-black text-purple-950 text-[10.5px]">
+                              2b. Comptes sans <code>codeSecret</code> dans <code>users/</code> ({manualResetMissing.length}) — Aucun code inventé (réinitialisation Admin manuelle requise) :
+                            </p>
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-left text-[10px] font-mono-num border-collapse">
+                                <thead>
+                                  <tr className="bg-purple-100 text-purple-950 border-b border-purple-200">
+                                    <th className="py-1 px-2">ID</th>
+                                    <th className="py-1 px-2">Nom</th>
+                                    <th className="py-1 px-2">Doc canonique</th>
+                                    <th className="py-1 px-2">Matricule</th>
+                                    <th className="py-1 px-2">Email / Tél</th>
+                                    <th className="py-1 px-2">Action requise</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {manualResetMissing.map((acc) => (
+                                    <tr key={acc.stableId} className="border-b border-purple-100 bg-white">
+                                      <td className="py-1 px-2 font-black text-[#071A3E]">{acc.stableId}</td>
+                                      <td className="py-1 px-2 font-bold">{acc.displayName}</td>
+                                      <td className="py-1 px-2">{acc.canonicalDoc}</td>
+                                      <td className="py-1 px-2 font-bold">{acc.matricule}</td>
+                                      <td className="py-1 px-2">{acc.email} · {acc.phone}</td>
+                                      <td className="py-1 px-2 font-bold text-purple-900">
+                                        {!acc.hasUsersDoc ? 'Doc users/ absent — Réinitialiser Code Admin' : 'codeSecret absent — Réinitialiser Code Admin'}
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
 
-                  {/* 3. Trous de séquence CL */}
+                  {/* 3. Doublons mt_ upper + bouton DEDOUBLONNER */}
                   <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
                     <p className="font-black text-[#071A3E]">
-                      3. Trous CL-0001 à CL-{String(report.authLookupAudit.clCounterCurrent).padStart(4, '0')} sans index mt_ ({report.authLookupAudit.trousCl.length})
+                      3. Doublons <code>mt_</code> non canoniques (<code>upper</code>) ({report.authLookupAudit.upperDuplicates.length})
+                    </p>
+                    {dedupMsg && (
+                      <div className="rounded-lg border border-emerald-400 bg-emerald-50 p-2.5 text-emerald-950 font-bold">
+                        {dedupMsg}
+                      </div>
+                    )}
+                    {dedupErr && (
+                      <div className="rounded-lg border-2 border-red-500 bg-red-50 p-2.5 text-red-900 font-bold">
+                        {dedupErr}
+                      </div>
+                    )}
+                    {report.authLookupAudit.upperDuplicates.length === 0 ? (
+                      <p className="text-emerald-800 font-bold">
+                        ✅ Aucun doublon <code>mt_ upper</code> actif : 1 seul index <code>mt_</code> canonique par matricule.
+                      </p>
+                    ) : (
+                      <>
+                        <div className="overflow-x-auto max-h-[240px] overflow-y-auto">
+                          <table className="w-full text-left text-[10px] font-mono-num border-collapse">
+                            <thead>
+                              <tr className="bg-amber-100 text-amber-950 border-b border-amber-200 sticky top-0">
+                                <th className="py-1 px-2">mt_ upper (à supprimer)</th>
+                                <th className="py-1 px-2">mt_ canon (conservé)</th>
+                                <th className="py-1 px-2">userId</th>
+                                <th className="py-1 px-2">Matricule</th>
+                                <th className="py-1 px-2">Canon présent</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {report.authLookupAudit.upperDuplicates.map((dup) => (
+                                <tr key={dup.upperDocId} className="border-b border-amber-100 bg-white">
+                                  <td className="py-1 px-2 font-bold text-amber-900">{dup.upperDocId}</td>
+                                  <td className="py-1 px-2 font-bold text-emerald-800">{dup.canonDocId || '—'}</td>
+                                  <td className="py-1 px-2 font-bold">{dup.userId}</td>
+                                  <td className="py-1 px-2">{dup.matricule} → {dup.canonMatricule}</td>
+                                  <td className="py-1 px-2 font-bold">{dup.canonExistsForSameUser ? 'OUI ✅' : 'À promouvoir avant suppression'}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                        <div className="rounded-lg border-2 border-amber-400 bg-amber-50/70 p-3 space-y-2">
+                          <p className="font-extrabold text-amber-950 text-[10.5px]">
+                            Étape 3 — Dédoublonnage sécurisé : vérifie (ou promeut) l’index <code>mt_ canon</code> pour le même userId, journalise dans sauvegardes_admin (0 hash), puis supprime les {report.authLookupAudit.upperDuplicates.length} doublons <code>mt_ upper</code>.
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              value={dedupConfirmText}
+                              onChange={(e) => setDedupConfirmText(e.target.value)}
+                              placeholder="Tapez DEDOUBLONNER"
+                              disabled={deduplicatingUpperMt}
+                              className="rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-mono-num font-bold text-[#071A3E] focus:outline-none focus:ring-2 focus:ring-amber-500"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void handleDeduplicateUpperMt()}
+                              disabled={deduplicatingUpperMt || dedupConfirmText.trim().toUpperCase() !== 'DEDOUBLONNER'}
+                              className="px-3.5 py-1.5 rounded-lg bg-amber-700 text-white font-extrabold text-xs hover:bg-amber-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                            >
+                              {deduplicatingUpperMt
+                                ? 'Vérification & dédoublonnage...'
+                                : `Supprimer les ${report.authLookupAudit.upperDuplicates.length} doublons mt_ upper`}
+                            </button>
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  {/* 4. Trous de séquence CL */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+                    <p className="font-black text-[#071A3E]">
+                      4. Trous CL-0001 à CL-{String(report.authLookupAudit.clCounterCurrent).padStart(4, '0')} sans index mt_ ({report.authLookupAudit.trousCl.length})
                     </p>
                     <p className="text-[10px] text-slate-600">
-                      Normal si le compte a été supprimé puis purgé, ou créé après durcissement des règles sans réindexation auth_lookup.
+                      Normal si le compte a été supprimé puis purgé, ou créé après durcissement des règles avant régénération auth_lookup.
                     </p>
                     {report.authLookupAudit.trousCl.length === 0 ? (
                       <p className="text-emerald-800 font-bold">✅ Aucun trou détecté sur CL-0001..CL-{String(report.authLookupAudit.clCounterCurrent).padStart(4, '0')}.</p>
@@ -3115,10 +3919,10 @@ export const AdminReconciliationPhase1: React.FC = () => {
                     )}
                   </div>
 
-                  {/* 4. Index Sains */}
+                  {/* 5. Index Sains */}
                   <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
                     <p className="font-black text-[#071A3E]">
-                      4. Index sains ({report.authLookupAudit.sains.length}) — hash secretHash/passwordHash jamais lus ni affichés
+                      5. Index sains ({report.authLookupAudit.sains.length}) — hash secretHash/passwordHash jamais lus ni affichés
                     </p>
                     {report.authLookupAudit.sains.length === 0 ? (
                       <p className="text-slate-600 font-bold">Aucun index auth_lookup trouvé pour les clés ciblées.</p>
@@ -3154,7 +3958,8 @@ export const AdminReconciliationPhase1: React.FC = () => {
                     )}
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
               {tab === 'DEMO' && (
                 <div className="rounded-2xl border border-sky-300 bg-sky-50/70 p-3 text-[11px] text-sky-950 space-y-1.5">

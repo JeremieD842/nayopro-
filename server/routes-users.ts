@@ -1267,7 +1267,12 @@ export function registerUsersRoutes(app: Express): void {
       return;
     }
     triggerAutomaticBackup('AUTO_INSCRIPTION');
-    await Promise.race([syncAuthLookupForUser(newUser).catch(() => {}), sleepMs(1200)]);
+    await Promise.race([
+      syncAuthLookupForUser(newUser).catch((err) => {
+        console.warn(`[auth_lookup] Échec sync inscription userId=${newUser.id}:`, err instanceof Error ? err.message : String(err));
+      }),
+      sleepMs(1200),
+    ]);
     clearAuthFailures(rateKey);
     if (hasValidPhone || hasValidEmail) {
       clearCodeLoginFailuresForUser({
@@ -1470,7 +1475,9 @@ export function registerUsersRoutes(app: Express): void {
     user.lastActiveAt = new Date().toISOString();
     user.warned55At = null;
     saveDatabase();
-    void syncAuthLookupForUser(user).catch(() => {});
+    void syncAuthLookupForUser(user).catch((err) => {
+      console.warn(`[auth_lookup] Échec sync login userId=${user.id}:`, err instanceof Error ? err.message : String(err));
+    });
 
     if (isBossCandidate) {
       const challengePayload = await createAndSendBoss2faChallenge(req, db, {
@@ -1567,7 +1574,9 @@ export function registerUsersRoutes(app: Express): void {
       }
     }
     saveDatabase();
-    void syncAuthLookupForUser(user).catch(() => {});
+    void syncAuthLookupForUser(user).catch((err) => {
+      console.warn(`[auth_lookup] Échec sync reset userId=${user.id}:`, err instanceof Error ? err.message : String(err));
+    });
 
     res.json({
       ok: true,
@@ -2188,7 +2197,12 @@ export function registerUsersRoutes(app: Express): void {
     else if (accountCategory === 'ENTREPRISE' && upgradeAvatarUrl) user.companyLogoDataUrl = upgradeAvatarUrl;
 
     saveDatabase();
-    await Promise.race([syncAuthLookupForUser(user).catch(() => {}), sleepMs(1000)]);
+    await Promise.race([
+      syncAuthLookupForUser(user).catch((err) => {
+        console.warn(`[auth_lookup] Échec sync upgrade userId=${user.id}:`, err instanceof Error ? err.message : String(err));
+      }),
+      sleepMs(1000),
+    ]);
     const token = signSessionToken(user.id, user.role, getUserSessionVersion(user));
     res.status(201).json({
       token,

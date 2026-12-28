@@ -3806,10 +3806,8 @@ export async function syncAuthLookupForUser(user: StoredUser): Promise<void> {
   }
   const addMatriculeLookup = (mat?: string) => {
     if (!mat) return;
-    const upper = normalizeCodeLoginId(mat);
     const canon = canonicalMatriculeCompareKey(mat);
     if (canon) lookupKeys.push(hashLookupKey('mt', canon));
-    if (upper && upper !== canon) lookupKeys.push(hashLookupKey('mt', upper));
   };
   addMatriculeLookup(user.matricule);
   addMatriculeLookup(user.jobMatricule);
@@ -3838,19 +3836,143 @@ export async function syncAuthLookupForUser(user: StoredUser): Promise<void> {
           createdAt: { stringValue: user.createdAt || nowIso },
           updatedAt: { stringValue: nowIso },
         };
-        await fetch(`${baseUrl}?documentId=${encodeURIComponent(lookupId)}&key=${encodeURIComponent(fbCfg.apiKey)}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({ fields }),
-        });
-      } catch {
-        // non-blocking index write
+        const res = await fetch(
+          `${baseUrl}?documentId=${encodeURIComponent(lookupId)}&key=${encodeURIComponent(fbCfg.apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({ fields }),
+          }
+        );
+        if (!res.ok) {
+          let errStatus = `HTTP ${res.status}`;
+          try {
+            const errJson = (await res.json()) as { error?: { status?: string; message?: string } };
+            if (errJson?.error?.status) errStatus += ` (${errJson.error.status})`;
+          } catch {
+            // ignore non-json error body
+          }
+          console.warn(
+            `[auth_lookup] Écriture index refusée pour userId=${user.id} (${lookupId}): ${errStatus}`
+          );
+        }
+      } catch (err) {
+        console.warn(
+          `[auth_lookup] Erreur écriture index pour userId=${user.id} (${lookupId}):`,
+          err instanceof Error ? err.message : String(err)
+        );
       } finally {
         clearTimeout(timeout);
       }
     })
   );
+}
+
+const FIREBASE_CERT_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+let cachedFirebaseCerts: { certs: Record<string, string>; expiresAtMs: number } | null = null;
+
+async function getFirebasePublicCerts(forceRefresh = false): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (!forceRefresh && cachedFirebaseCerts && cachedFirebaseCerts.expiresAtMs > now) {
+    return cachedFirebaseCerts.certs;
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(FIREBASE_CERT_URL, { signal: controller.signal });
+    if (!res.ok) {
+      throw new Error(`Impossible de charger les certificats Firebase (HTTP ${res.status}).`);
+    }
+    const certs = (await res.json()) as Record<string, string>;
+    const cc = res.headers.get('cache-control') || '';
+    const maxAgeMatch = /max-age=(\d+)/i.exec(cc);
+    const ttlMs = maxAgeMatch ? Math.max(60, Number(maxAgeMatch[1])) * 1000 : 3600 * 1000;
+    cachedFirebaseCerts = { certs, expiresAtMs: now + ttlMs };
+    return certs;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function decodeBase64UrlJson<T>(segment: string): T {
+  const normalized = segment.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+  return JSON.parse(Buffer.from(padded, 'base64').toString('utf8')) as T;
+}
+
+export async function verifyFirebaseIdTokenStrict(
+  rawToken: string
+): Promise<{ uid: string; email: string }> {
+  const token = String(rawToken || '').trim();
+  const parts = token.split('.');
+  if (parts.length !== 3) {
+    throw new Error('Format de jeton Firebase invalide.');
+  }
+  const [headerB64, payloadB64, sigB64] = parts;
+  const header = decodeBase64UrlJson<{ alg?: string; kid?: string }>(headerB64);
+  if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
+    throw new Error('En-tête JWT Firebase non conforme.');
+  }
+  const payload = decodeBase64UrlJson<{
+    aud?: string;
+    iss?: string;
+    sub?: string;
+    exp?: number;
+    iat?: number;
+    auth_time?: number;
+    email?: string;
+  }>(payloadB64);
+
+  const fbCfg = readServerFirebaseConfig();
+  if (!fbCfg?.projectId) {
+    throw new Error('Configuration projet Firebase serveur manquante.');
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (payload.aud !== fbCfg.projectId) {
+    throw new Error('Audience Firebase invalide.');
+  }
+  if (payload.iss !== `https://securetoken.google.com/${fbCfg.projectId}`) {
+    throw new Error('Émetteur Firebase invalide.');
+  }
+  if (typeof payload.sub !== 'string' || payload.sub.length === 0 || payload.sub.length > 128) {
+    throw new Error('UID Firebase invalide.');
+  }
+  if (typeof payload.exp !== 'number' || payload.exp <= nowSec) {
+    throw new Error('Jeton Firebase expiré.');
+  }
+  if (typeof payload.iat !== 'number' || payload.iat > nowSec + 300) {
+    throw new Error('Horodatage iat Firebase invalide.');
+  }
+  if (typeof payload.auth_time !== 'number' || payload.auth_time > nowSec + 300) {
+    throw new Error('Horodatage auth_time Firebase invalide.');
+  }
+
+  let certs = await getFirebasePublicCerts(false);
+  let certPem = certs[header.kid];
+  if (!certPem) {
+    certs = await getFirebasePublicCerts(true);
+    certPem = certs[header.kid];
+  }
+  if (!certPem) {
+    throw new Error('Clé publique Firebase inconnue.');
+  }
+
+  const sigNorm = sigB64.replace(/-/g, '+').replace(/_/g, '/');
+  const sigBuf = Buffer.from(sigNorm + '='.repeat((4 - (sigNorm.length % 4)) % 4), 'base64');
+  const verified = crypto
+    .createVerify('RSA-SHA256')
+    .update(`${headerB64}.${payloadB64}`)
+    .verify(certPem, sigBuf);
+  if (!verified) {
+    throw new Error('Signature du jeton Firebase invalide.');
+  }
+
+  return {
+    uid: payload.sub,
+    email: typeof payload.email === 'string' ? payload.email : '',
+  };
 }
 
 export async function lookupFirestoreUserForLogin(rawIdentifier: string): Promise<{

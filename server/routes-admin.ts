@@ -72,6 +72,7 @@ import {
   signSessionToken,
   syncAuthLookupForUser,
   verifyAllServerBackupsReal,
+  verifyFirebaseIdTokenStrict,
   unblockBossEverywhere,
   whitelistBossIp,
 } from './serverContext.ts';
@@ -1211,7 +1212,11 @@ export function registerAdminRoutes(app: Express): void {
       saveDatabase(db);
       for (const r of repairs) {
         const u = db.users.find((x) => x.id === r.userId);
-        if (u) void syncAuthLookupForUser(u).catch(() => {});
+        if (u) {
+          void syncAuthLookupForUser(u).catch((err) => {
+            console.warn(`[auth_lookup] Échec sync réparation userId=${u.id}:`, err instanceof Error ? err.message : String(err));
+          });
+        }
       }
     }
     res.json({
@@ -2725,5 +2730,69 @@ export function registerAdminRoutes(app: Express): void {
         error: err instanceof Error ? err.message : 'Erreur lors de la mesure du Centre de contrôle Règle 28.',
       });
     }
+  });
+
+  // Calcul scrypt réservé exclusivement au Boss Firebase (UID CBa2erbfivNE3Sdji5Zgc9ruerT2)
+  // Le codeSecret transite uniquement en mémoire et HTTPS : jamais journalisé ni conservé côté serveur.
+  app.post('/api/admin/auth-lookup/hash-scrypt', async (req, res) => {
+    const headerTokenRaw = req.headers['x-firebase-id-token'];
+    const authHeader = req.headers.authorization;
+    const rawFirebaseToken =
+      typeof headerTokenRaw === 'string' && headerTokenRaw.trim()
+        ? headerTokenRaw.trim()
+        : authHeader && authHeader.startsWith('Bearer ')
+          ? authHeader.slice(7).trim()
+          : '';
+
+    if (!rawFirebaseToken) {
+      res.status(401).json({ error: 'Jeton Firebase ID requis.' });
+      return;
+    }
+
+    let verified: { uid: string; email: string };
+    try {
+      verified = await verifyFirebaseIdTokenStrict(rawFirebaseToken);
+    } catch {
+      res.status(401).json({ error: 'Jeton Firebase invalide ou expiré.' });
+      return;
+    }
+
+    if (verified.uid !== BOSS_UID) {
+      res.status(403).json({
+        error: 'Accès refusé : UID Boss CBa2erbfivNE3Sdji5Zgc9ruerT2 requis.',
+      });
+      return;
+    }
+
+    const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+    if (rawItems.length === 0 || rawItems.length > 50) {
+      res.status(400).json({ error: 'Liste d’éléments à hacher invalide (1 à 50 éléments).' });
+      return;
+    }
+
+    const results: Array<{ userId: string; secretHash: string; passwordHash: string }> = [];
+    for (const entry of rawItems) {
+      const userId =
+        entry && typeof entry === 'object' && typeof (entry as { userId?: unknown }).userId === 'string'
+          ? (entry as { userId: string }).userId.trim()
+          : '';
+      const rawCode =
+        entry && typeof entry === 'object' && typeof (entry as { codeSecret?: unknown }).codeSecret === 'string'
+          ? (entry as { codeSecret: string }).codeSecret.trim()
+          : '';
+      if (!userId || userId.length > 128 || rawCode.length < 4 || rawCode.length > 64) {
+        res.status(400).json({ error: 'Paramètres userId/codeSecret invalides.' });
+        return;
+      }
+      const computedHash = hashPassword(rawCode);
+      results.push({
+        userId,
+        secretHash: computedHash,
+        passwordHash: computedHash,
+      });
+    }
+
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.json({ ok: true, hashes: results });
   });
 }
