@@ -70,7 +70,7 @@ interface Phase2WriteOp {
 }
 
 interface PlanAssertion {
-  id: 'assertion_a' | 'assertion_b' | 'assertion_c' | 'assertion_d';
+  id: 'assertion_a' | 'assertion_b' | 'assertion_c' | 'assertion_d' | 'assertion_e';
   title: string;
   passed: boolean;
   message: string;
@@ -205,6 +205,8 @@ const DEMO_ID_PREFIXES = [
 // Identification stricte par docId exact ou critère univoque (jamais de loose match par nom de famille)
 const BENYAMIN_DOC_ID = 'usr-1798144669809-fb92';
 const CHRISTIAN_DOC_ID = 'usr-1798182590145-2348';
+const MAGUY_DOC_ID = 'usr-1798189894754-9fc5';
+const JEREMIE_CL0003_DOC_ID = 'usr-1798199085485-b5e1';
 const FOUNDER_ADMIN_DOC_ID = 'usr-admin-owner';
 
 const JEREMIE_OFFICIAL_PHONE = '+243821338794';
@@ -291,14 +293,21 @@ const extractDateFields = (raw: Record<string, unknown>) => {
   return { fields, bestEndAt: '', bestEndField: '' };
 };
 
-const isExplicitRealJeremieCl0003 = (mat: string, email: string): boolean =>
+const isExplicitRealJeremieCl0003 = (docId: string, mat: string, email: string): boolean =>
+  docId === JEREMIE_CL0003_DOC_ID ||
   mat.toUpperCase() === 'NAYO-CL-0003' ||
   mat.toUpperCase() === 'CL-0003' ||
   email.toLowerCase() === JEREMIE_CL0003_EMAIL;
 
 const detectDemoSeed = (docId: string, mat: string, email: string, name: string): { isDemo: boolean; reasons: string[] } => {
-  // Décision Boss n°2 : NAYO-CL-0003 / jeremiedimbele45@gmail.com est un COMPTE RÉEL, jamais DEMO_SEED
-  if (isExplicitRealJeremieCl0003(mat, email)) {
+  // Les comptes réels confirmés ne sont jamais DEMO_SEED
+  if (
+    docId === BENYAMIN_DOC_ID ||
+    docId === CHRISTIAN_DOC_ID ||
+    docId === MAGUY_DOC_ID ||
+    docId === FOUNDER_ADMIN_DOC_ID ||
+    isExplicitRealJeremieCl0003(docId, mat, email)
+  ) {
     return { isDemo: false, reasons: [] };
   }
   const reasons: string[] = [];
@@ -485,6 +494,16 @@ export const AdminReconciliationPhase1: React.FC = () => {
       };
 
       allDocs.forEach((docItem, idx) => {
+        // Les documents de démo sont isolés et ne se lient JAMAIS par matricule ou téléphone aux comptes réels
+        if (docItem.isDemoSeed) {
+          if (docItem.docId) linkByKey(`demo_id:${docItem.docId}`, idx);
+          if (docItem.userId) linkByKey(`demo_id:${docItem.userId}`, idx);
+          if (docItem.providerId) linkByKey(`demo_id:${docItem.providerId}`, idx);
+          if (docItem.email && docItem.email.includes('@')) linkByKey(`demo_em:${docItem.email}`, idx);
+          return;
+        }
+
+        // Pour les comptes RÉELS uniquement :
         if (docItem.docId) linkByKey(`id:${docItem.docId}`, idx);
         if (docItem.userId) linkByKey(`id:${docItem.userId}`, idx);
         if (docItem.providerId) linkByKey(`id:${docItem.providerId}`, idx);
@@ -493,13 +512,11 @@ export const AdminReconciliationPhase1: React.FC = () => {
         if (docItem.phoneNorm9 && docItem.nameNorm) {
           linkByKey(`phn:${docItem.phoneNorm9}|${docItem.nameNorm}`, idx);
         }
-        // Rattachement par matricule UNIQUEMENT pour les matricules pros/clients non-collidés et non-démos
-        // (ex: NAYO-VD-0004 pour Christian rattache son utilisateurs et ses éventuels docs vendeurs/experts)
+        // Rattachement par matricule UNIQUEMENT pour les réels et matricules non-collidés
         if (
           docItem.matricule &&
           docItem.matricule !== 'NAYO-CL-0001' &&
-          docItem.matricule !== 'CL-0001' &&
-          !DEMO_MAT_EXACT.has(docItem.matricule)
+          docItem.matricule !== 'CL-0001'
         ) {
           linkByKey(`mat:${docItem.matricule}`, idx);
         }
@@ -547,21 +564,14 @@ export const AdminReconciliationPhase1: React.FC = () => {
           docs.some((d) => d.isLocallyHidden) ||
           phones.some((ph) => ph.endsWith('853596656'));
 
-        // Benyamin : identifié par son docId exact usr-1798144669809-fb92 (ou Benyamin sans Christian)
-        const isBenyamin =
-          docs.some((d) => d.docId === BENYAMIN_DOC_ID) ||
-          (nameLower.includes('benyamin') && !nameLower.includes('christian'));
+        // Benyamin : identifié strictement par son docId littéral usr-1798144669809-fb92 (zéro logique par nom)
+        const isBenyamin = docs.some((d) => d.docId === BENYAMIN_DOC_ID);
 
-        // Christian : identifié par son docId exact usr-1798182590145-2348 ou matricule NAYO-VD-0004
-        const isChristian =
-          docs.some((d) => d.docId === CHRISTIAN_DOC_ID) ||
-          matricules.includes('NAYO-VD-0004') ||
-          (nameLower.includes('christian') && !nameLower.includes('benyamin'));
+        // Christian : identifié strictement par son docId littéral usr-1798182590145-2348 (zéro logique par nom)
+        const isChristian = docs.some((d) => d.docId === CHRISTIAN_DOC_ID);
 
-        // Maguy Landa : porteuse NAYO-CL-0001
-        const isMaguy =
-          (nameLower.includes('maguy') || nameLower.includes('landa')) &&
-          matricules.includes('NAYO-CL-0001');
+        // Maguy Landa : identifiée strictement par son docId littéral usr-1798189894754-9fc5 (zéro logique par nom)
+        const isMaguy = docs.some((d) => d.docId === MAGUY_DOC_ID);
 
         // Décision Boss : CL-0003 est RÉEL, jamais DEMO_SEED
         const isDemoSeed =
@@ -652,7 +662,8 @@ export const AdminReconciliationPhase1: React.FC = () => {
       };
 
       const finalizeRealCluster = (c: (typeof orderedRealDrafts)[number], idx: number): PersonCluster => {
-        const stableId = c.isJeremieCl0003 ? 'R-13' : `R-${String(idx + 1).padStart(2, '0')}`;
+        // Numérotation séquentielle unique APRÈS constitution de la liste finale des réels
+        const stableId = `R-${String(idx + 1).padStart(2, '0')}`;
         const canonUserDoc =
           c.docs.find((d) => d.collection === 'utilisateurs') ||
           c.docs.find((d) => d.collection === 'users') ||
@@ -662,6 +673,18 @@ export const AdminReconciliationPhase1: React.FC = () => {
         const attachedProDocs = c.docs
           .filter((d) => ['vendeurs', 'experts', 'abonnes', 'entreprises', 'fournisseurs'].includes(d.collection))
           .map((d) => `${d.collection}/${d.docId}`);
+
+        if (c.isChristian) {
+          const proMatches = allDocs.filter(
+            (d) =>
+              (d.docId === CHRISTIAN_DOC_ID || d.userId === CHRISTIAN_DOC_ID || d.matricule === 'NAYO-VD-0004') &&
+              ['vendeurs', 'experts', 'abonnes', 'entreprises', 'fournisseurs'].includes(d.collection)
+          );
+          for (const pm of proMatches) {
+            const pth = `${pm.collection}/${pm.docId}`;
+            if (!attachedProDocs.includes(pth)) attachedProDocs.push(pth);
+          }
+        }
 
         const legacyUsersDocs = c.docs.filter((d) => d.collection === 'users');
 
@@ -1048,51 +1071,52 @@ export const AdminReconciliationPhase1: React.FC = () => {
         };
       });
 
-      // 4 ASSERTIONS AUTOMATIQUES STRICTES
+      // 5 ASSERTIONS AUTOMATIQUES STRICTES
       const matChanges = phase2Plan.filter((op) =>
         op.changes.some((c) => c.field === 'matricule' && c.before !== c.after)
       );
       const isMaguyOnly =
         matChanges.length === 1 &&
+        matChanges[0].docId === MAGUY_DOC_ID &&
         matChanges[0].changes.some(
           (c) => c.field === 'matricule' && c.before === 'NAYO-CL-0001' && c.after === 'NAYO-CL-0009'
         );
 
       const assertionA: PlanAssertion = {
         id: 'assertion_a',
-        title: '(a) Un seul matricule modifié dans tout le plan : Maguy CL-0001 -> CL-0009',
+        title: '(a) un seul matricule modifié, Maguy',
         passed: isMaguyOnly,
         message: isMaguyOnly
-          ? 'VALIDÉ : Exactement 1 modification de matricule (Maguy Landa NAYO-CL-0001 -> NAYO-CL-0009). Benyamin garde CL-0001, Christian garde VD-0004, CL-0003 garde CL-0003.'
-          : `ÉCHEC : ${matChanges.length} opération(s) modifient un matricule : ${matChanges.map((o) => `${o.opId} (${o.docId})`).join(', ')}.`,
+          ? `VALIDÉ : Exactement 1 modification de matricule (Maguy Landa ${MAGUY_DOC_ID} : NAYO-CL-0001 -> NAYO-CL-0009). Benyamin (${BENYAMIN_DOC_ID}) garde CL-0001, Christian (${CHRISTIAN_DOC_ID}) garde VD-0004.`
+          : `ÉCHEC : ${matChanges.length} opération(s) modifient un matricule : ${matChanges.map((o) => `${o.opId} (${o.docId}: ${o.changes.filter(c => c.field === 'matricule').map(c => `${c.before} -> ${c.after}`).join(', ')})`).join(', ')}.`,
       };
 
-      // Assertion B : aucun matricule final en double parmi les comptes non archivés
-      const nonArchivedMats = realClusters
-        .filter((c) => c.proposal.proposedStatus !== 'ARCHIVÉ' && c.proposal.proposedMatricule.startsWith('NAYO-'))
+      // Assertion B : aucun matricule final en double hors archivés (et hors démos)
+      const nonArchivedNonDemoMats = realClusters
+        .filter((c) => !c.isDemoSeed && c.proposal.proposedStatus !== 'ARCHIVÉ' && c.proposal.proposedMatricule.startsWith('NAYO-'))
         .map((c) => c.proposal.proposedMatricule);
       const matCounts = new Map<string, number>();
-      for (const m of nonArchivedMats) matCounts.set(m, (matCounts.get(m) || 0) + 1);
+      for (const m of nonArchivedNonDemoMats) matCounts.set(m, (matCounts.get(m) || 0) + 1);
       const duplicateMats = Array.from(matCounts.entries())
         .filter(([, count]) => count > 1)
         .map(([m, c]) => `${m} (${c}x)`);
       const assertionB: PlanAssertion = {
         id: 'assertion_b',
-        title: '(b) Aucun matricule final en double parmi les comptes non archivés',
+        title: '(b) aucun matricule final en double hors archivés',
         passed: duplicateMats.length === 0,
         message:
           duplicateMats.length === 0
-            ? `VALIDÉ : Tous les matricules actifs sont strictement uniques (${Array.from(new Set(nonArchivedMats)).join(', ')}).`
+            ? `VALIDÉ : Tous les matricules finaux des comptes réels non archivés sont strictement uniques (${Array.from(new Set(nonArchivedNonDemoMats)).join(', ')}).`
             : `ÉCHEC : Doublons détectés : ${duplicateMats.join(', ')}.`,
       };
 
-      // Assertion C : aucun compte réel marqué isDemo
+      // Assertion C : aucun réel isDemo
       const realDemoOps = phase2Plan.filter(
         (op) => op.clusterId.startsWith('R-') && op.changes.some((c) => c.field === 'isDemo' && c.after === true)
       );
       const assertionC: PlanAssertion = {
         id: 'assertion_c',
-        title: '(c) Aucun compte réel marqué isDemo',
+        title: '(c) aucun réel isDemo',
         passed: realDemoOps.length === 0,
         message:
           realDemoOps.length === 0
@@ -1100,22 +1124,40 @@ export const AdminReconciliationPhase1: React.FC = () => {
             : `ÉCHEC : ${realDemoOps.length} opération(s) tentent de marquer un compte réel en démo : ${realDemoOps.map((o) => o.opId).join(', ')}.`,
       };
 
-      // Assertion D : CL-0003 présent en R-13 avec date 2027-01-03
+      // Assertion D : CL-0003 en R-13 date 2027-01-03 et docId usr-1798199085485-b5e1
       const r13 = realClusters.find((c) => c.stableId === 'R-13');
-      const r13Ok =
-        r13 !== undefined &&
-        r13.proposal.proposedMatricule === 'NAYO-CL-0003' &&
-        r13.proposal.foundEndAt.includes('2027-01-03');
+      const r13HasDoc = Boolean(r13 && r13.docs.some((d) => d.docId === JEREMIE_CL0003_DOC_ID));
+      const r13MatOk = Boolean(r13 && (r13.proposal.proposedMatricule === 'NAYO-CL-0003' || r13.matricules.includes('NAYO-CL-0003')));
+      const r13DateOk = Boolean(r13 && r13.proposal.foundEndAt.includes('2027-01-03'));
+      const r13Ok = r13HasDoc && r13MatOk && r13DateOk;
       const assertionD: PlanAssertion = {
         id: 'assertion_d',
-        title: '(d) CL-0003 présent en R-13 avec date 2027-01-03',
+        title: '(d) CL-0003 en R-13 date 2027-01-03',
         passed: r13Ok,
         message: r13Ok
-          ? `VALIDÉ : R-13 Jérémie DIMBELE présent avec matricule NAYO-CL-0003, statut ACTIF, date 2027-01-03, téléphone officiel ${JEREMIE_OFFICIAL_PHONE}.`
-          : `ÉCHEC : R-13 absent ou incorrect (trouvé: ${r13?.proposal?.proposedMatricule || 'absent'}, date: ${r13?.proposal?.foundEndAt || 'introuvable'}).`,
+          ? `VALIDÉ : R-13 Jérémie DIMBELE présent avec docId ${JEREMIE_CL0003_DOC_ID}, matricule NAYO-CL-0003, statut ACTIF, date 2027-01-03, téléphone officiel ${JEREMIE_OFFICIAL_PHONE}.`
+          : `ÉCHEC : R-13 absent ou non conforme (docId ${JEREMIE_CL0003_DOC_ID}: ${r13HasDoc}, matricule: ${r13?.proposal?.proposedMatricule || 'absent'}, date: ${r13?.proposal?.foundEndAt || 'introuvable'}).`,
       };
 
-      const assertions = [assertionA, assertionB, assertionC, assertionD];
+      // Assertion E : exactement 13 réels et 27 démos, IDs R- uniques
+      const realCountOk = realClusters.length === 13;
+      const demoCountOk = demoClusters.length === 27;
+      const rIds = realClusters.map((c) => c.stableId);
+      const uniqueRIds = new Set(rIds);
+      const rIdsUnique =
+        uniqueRIds.size === 13 &&
+        realClusters.every((c, i) => c.stableId === `R-${String(i + 1).padStart(2, '0')}`);
+      const assertionEOk = realCountOk && demoCountOk && rIdsUnique;
+      const assertionE: PlanAssertion = {
+        id: 'assertion_e',
+        title: '(e) exactement 13 réels et 27 démos, IDs R- uniques',
+        passed: assertionEOk,
+        message: assertionEOk
+          ? `VALIDÉ : Exactement 13 comptes réels (R-01 à R-13 strictement uniques et séquentiels) et 27 démos (DEMO-01 à DEMO-27, dont EX-0014 Bokungu).`
+          : `ÉCHEC : Réels: ${realClusters.length}/13, Démos: ${demoClusters.length}/27, IDs R- uniques: ${rIdsUnique} (${rIds.join(', ')}).`,
+      };
+
+      const assertions = [assertionA, assertionB, assertionC, assertionD, assertionE];
       const allAssertionsPassed = assertions.every((a) => a.passed);
 
       const journalDocId = `migration-phase2-${archiveStamp.replace(/[:.]/g, '-')}`;
@@ -1173,8 +1215,8 @@ export const AdminReconciliationPhase1: React.FC = () => {
     const lines: string[] = [
       `# Tableau corrigé R-01 à R-13 + Plan d'écriture Phase 2 (${r.generatedAt}) — 0 ÉCRITURE`,
       '',
-      '## Assertions automatiques de sécurité (4/4)',
-      ...r.assertions.map((a) => `- [${a.passed ? 'X' : ' '}] **${a.title}** : ${a.message}`),
+      '## Assertions de sécurité',
+      ...r.assertions.map((a) => `- ${a.passed ? '✅' : '❌'} **${a.title}** : ${a.message}`),
       '',
       '## Mystère NAYO-CL-0002',
       r.cl0002Search.found
@@ -1186,12 +1228,13 @@ export const AdminReconciliationPhase1: React.FC = () => {
       '|---|---|---|---|---|---|---|---|---|---|',
       ...r.realClusters.map((c) => {
         const p = c.proposal;
-        return `| ${p.stableId} | ${p.displayName} | ${p.canonicalDoc} | ${p.attachedProDocs.join(', ') || 'aucun'} | ${p.archiveDocs.join(', ') || '—'} | ${p.proposedStatus} | ${p.proposedMatricule} | ${p.proposedPhone} / ${p.proposedEmail} | ${p.foundEndAt} | ${p.bossDecision} |`;
+        const attachedStr = p.attachedProDocs && p.attachedProDocs.length > 0 ? p.attachedProDocs.join(', ') : 'aucun (0 document dans experts/abonnes/vendeurs)';
+        return `| ${p.stableId} | ${p.displayName} | ${p.canonicalDoc} | ${attachedStr} | ${p.archiveDocs.join(', ') || '—'} | ${p.proposedStatus} | ${p.proposedMatricule} | ${p.proposedPhone} / ${p.proposedEmail} | ${p.foundEndAt} | ${p.bossDecision} |`;
       }),
       '',
       r.allAssertionsPassed
         ? `## Plan d'écriture Phase 2 document par document (${r.phase2Plan.length} opérations — SIMULATION, 0 écriture)`
-        : '## Plan d’écriture : BLOQUÉ (échec des assertions de sécurité)',
+        : `## Plan d’écriture : BLOQUÉ (échec des assertions de sécurité)\n\nERREUR BLOQUANTE : ${r.assertions.filter((a) => !a.passed).map((a) => a.message).join(' ; ')}`,
       ...(r.allAssertionsPassed
         ? [
             '| Op | Action | Collection/DocID | Compte | Modifications (avant -> après) |',
@@ -1322,7 +1365,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
                     ) : (
                       <ShieldAlert className="w-5 h-5 text-red-700" />
                     )}
-                    Assertions automatiques de sécurité ({report.assertions.filter((a) => a.passed).length}/4 validées)
+                    Assertions automatiques de sécurité ({report.assertions.filter((a) => a.passed).length}/5 validées)
                   </span>
                   <span
                     className={`px-2.5 py-0.5 rounded-full font-black text-[10px] ${
