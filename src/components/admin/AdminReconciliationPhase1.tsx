@@ -1244,52 +1244,40 @@ export const AdminReconciliationPhase1: React.FC = () => {
 
   const handleRepairJeremieCl0003 = async () => {
     setRepairing(true);
-    setRepairMsg('1. Pré-vérifications (lecture seule) en cours...');
+    setRepairMsg('1. Lecture des deux documents miroir (utilisateurs & users)...');
     setErrorMsg(null);
     try {
-      const utilSnap = await getDocs(collection(firestoreDb, 'utilisateurs'));
-      let targetDocData: Record<string, unknown> | null = null;
-      let targetDocIdFound = JEREMIE_CL0003_DOC_ID;
+      const [utilSnap, usersSnap] = await Promise.all([
+        getDocs(collection(firestoreDb, 'utilisateurs')),
+        getDocs(collection(firestoreDb, 'users')).catch(() => ({ docs: [] } as any)),
+      ]);
+
+      let utilData: Record<string, unknown> | null = null;
+      let usersData: Record<string, unknown> | null = null;
 
       for (const d of utilSnap.docs) {
-        const data = d.data() as Record<string, unknown>;
-        const mat = String(data.matricule || '').trim().toUpperCase();
-        const em = String(data.email || '').trim().toLowerCase();
-
         if (d.id === JEREMIE_CL0003_DOC_ID) {
-          targetDocData = data;
+          utilData = d.data() as Record<string, unknown>;
         } else {
+          const mat = String(d.data().matricule || '').trim().toUpperCase();
+          const em = String(d.data().email || '').trim().toLowerCase();
           if (mat === 'NAYO-CL-0003' || mat === 'CL-0003') {
-            throw new Error(`STOP : Doublon détecté ! Un autre document utilisateurs (${d.id}) porte déjà le matricule NAYO-CL-0003. 0 écriture.`);
+            throw new Error(`STOP : Doublon détecté ! Un autre document utilisateurs (${d.id}) porte déjà le matricule NAYO-CL-0003.`);
           }
           if (em === JEREMIE_CL0003_EMAIL) {
-            throw new Error(`STOP : Doublon détecté ! Un autre document utilisateurs (${d.id}) porte déjà l'email ${JEREMIE_CL0003_EMAIL}. 0 écriture.`);
+            throw new Error(`STOP : Doublon détecté ! Un autre document utilisateurs (${d.id}) porte déjà l'email ${JEREMIE_CL0003_EMAIL}.`);
           }
         }
       }
 
-      if (!targetDocData) {
-        for (const d of utilSnap.docs) {
-          const data = d.data() as Record<string, unknown>;
-          const em = String(data.email || '').trim().toLowerCase();
-          const ph = String(data.phone || data.telephone || '').trim();
-          if (em === JEREMIE_CL0003_EMAIL || ph.includes('821338794')) {
-            targetDocData = data;
-            targetDocIdFound = d.id;
-            break;
-          }
+      for (const d of usersSnap.docs || []) {
+        if (d.id === JEREMIE_CL0003_DOC_ID) {
+          usersData = d.data() as Record<string, unknown>;
         }
       }
 
-      if (!targetDocData) {
-        throw new Error(`STOP : Document usr-1798199085485-b5e1 introuvable dans la collection utilisateurs. 0 écriture.`);
-      }
-
-      const phoneVal = String(targetDocData.phone || targetDocData.telephone || '');
-      setRepairMsg(`Pré-vérification validée : doc ${targetDocIdFound} trouvé (tél: ${phoneVal || 'non spécifié'}). Écriture du journal de réparation...`);
-
-      // 2. Journal d'abord dans sauvegardes_admin
-      const repairJournalId = `reparation-jeremie-cl0003-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+      setRepairMsg('2. Journal d’abord dans sauvegardes_admin...');
+      const repairJournalId = `reparation-miroir-jeremie-cl0003-${new Date().toISOString().replace(/[:.]/g, '-')}`;
       const bossUid = firebaseAuth.currentUser?.uid || 'CBa2erbfivNE3Sdji5Zgc9ruerT2';
       const journalRef = doc(firestoreDb, 'sauvegardes_admin', repairJournalId);
       await setDoc(journalRef, {
@@ -1297,34 +1285,38 @@ export const AdminReconciliationPhase1: React.FC = () => {
         secretsStripped: true,
         ownerUid: bossUid,
         createdAt: new Date().toISOString(),
-        action: 'REPARATION_CIBLEE_JEREMIE_CL0003',
-        targetCollection: 'utilisateurs',
-        targetDocId: targetDocIdFound,
-        stateBefore: targetDocData,
-        note: 'Journal de réparation écrit AVANT modification ciblée pour rétablir R-13.',
+        action: 'REPARATION_MIROIR_UTILISATEURS_ET_USERS',
+        utilisateursStateBefore: utilData || null,
+        usersStateBefore: usersData || null,
+        note: 'Journal miroir écrit AVANT synchronisation ciblée sur utilisateurs et users pour usr-1798199085485-b5e1.',
       });
 
-      // 3. Écriture unique
-      setRepairMsg(`Écriture unique de mise à jour pour ${targetDocIdFound}...`);
-      const targetDocRef = doc(firestoreDb, 'utilisateurs', targetDocIdFound);
-      await setDoc(
-        targetDocRef,
-        {
-          matricule: 'NAYO-CL-0003',
-          email: JEREMIE_CL0003_EMAIL,
-          isDemo: false,
-          updatedAt: new Date().toISOString(),
-          repairAppliedAt: new Date().toISOString(),
-        },
-        { merge: true }
-      );
+      setRepairMsg('3. Écriture ciblée sur les deux documents miroir...');
+      const targetPayload = {
+        matricule: 'NAYO-CL-0003',
+        email: JEREMIE_CL0003_EMAIL,
+        isDemo: false,
+        phone: JEREMIE_OFFICIAL_PHONE,
+        whatsapp: JEREMIE_OFFICIAL_PHONE,
+        status: 'ACTIF',
+        subscriptionStatus: 'ACTIF',
+        subscriptionEndAt: '2027-01-03T23:59:59.000Z',
+        endAt: '2027-01-03T23:59:59.000Z',
+        updatedAt: new Date().toISOString(),
+        repairAppliedAt: new Date().toISOString(),
+      };
 
-      setRepairMsg(`Réparation réussie ! Régénération du rapport et vérification des assertions...`);
+      const batch = writeBatch(firestoreDb);
+      batch.set(doc(firestoreDb, 'utilisateurs', JEREMIE_CL0003_DOC_ID), targetPayload, { merge: true });
+      batch.set(doc(firestoreDb, 'users', JEREMIE_CL0003_DOC_ID), targetPayload, { merge: true });
+      await batch.commit();
+
+      setRepairMsg('4. Réparation miroir réussie ! Régénération du rapport...');
       const freshReport = await runReconciliationScan();
       setReport(freshReport);
       setRepairMsg(null);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Erreur lors de la réparation ciblée.');
+      setErrorMsg(err instanceof Error ? err.message : 'Erreur lors de la synchronisation miroir de Jérémie.');
       setRepairMsg(null);
     } finally {
       setRepairing(false);
