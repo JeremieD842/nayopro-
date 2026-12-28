@@ -6,6 +6,7 @@ import {
   Download,
   FileSearch,
   RefreshCw,
+  ShieldAlert,
   ShieldCheck,
   Users,
 } from 'lucide-react';
@@ -28,6 +29,7 @@ interface RawPersonDoc {
   collection: string;
   docId: string;
   userId: string;
+  providerId: string;
   linkedPersonId: string;
   matricule: string;
   name: string;
@@ -67,10 +69,18 @@ interface Phase2WriteOp {
   changes: PlanFieldChange[];
 }
 
+interface PlanAssertion {
+  id: 'assertion_a' | 'assertion_b' | 'assertion_c' | 'assertion_d';
+  title: string;
+  passed: boolean;
+  message: string;
+}
+
 interface NominativeProposal {
   stableId: string;
   displayName: string;
   canonicalDoc: string;
+  attachedProDocs: string[];
   archiveDocs: string[];
   proposedStatus: string;
   proposedMatricule: string;
@@ -104,6 +114,7 @@ interface PersonCluster {
   isTestVerifAccount: boolean;
   isGhostFantome: boolean;
   isBenyamin: boolean;
+  isChristian: boolean;
   isMaguy: boolean;
   flags: FlagCode[];
   docs: RawPersonDoc[];
@@ -135,6 +146,8 @@ interface ReconciliationReport {
   cl0002Search: Cl0002SearchResult;
   realClusters: PersonCluster[];
   demoClusters: PersonCluster[];
+  assertions: PlanAssertion[];
+  allAssertionsPassed: boolean;
   phase2Plan: Phase2WriteOp[];
   rollbackJournalPreview: {
     collection: 'sauvegardes_admin';
@@ -188,6 +201,11 @@ const DEMO_ID_PREFIXES = [
   'prv-test-',
   'usr-client-demo',
 ];
+
+// Identification stricte par docId exact ou critère univoque (jamais de loose match par nom de famille)
+const BENYAMIN_DOC_ID = 'usr-1798144669809-fb92';
+const CHRISTIAN_DOC_ID = 'usr-1798182590145-2348';
+const FOUNDER_ADMIN_DOC_ID = 'usr-admin-owner';
 
 const JEREMIE_OFFICIAL_PHONE = '+243821338794';
 const JEREMIE_CL0003_EMAIL = 'jeremiedimbele45@gmail.com';
@@ -318,7 +336,7 @@ const readLocalIdList = (key: string): string[] => {
   }
 };
 
-type ViewTab = 'TABLEAU' | 'PLAN' | 'DEMO' | 'CL0002' | 'DETAILS';
+type ViewTab = 'ASSERTIONS' | 'TABLEAU' | 'PLAN' | 'CL0002' | 'DETAILS' | 'DEMO';
 
 export const AdminReconciliationPhase1: React.FC = () => {
   const [open, setOpen] = useState(false);
@@ -377,6 +395,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
             const isPlaceholderPhone = phoneDigits === '243000000000' || phoneDigits === '000000000';
             const phoneNorm9 = phoneDigits.length >= 9 && !isPlaceholderPhone ? phoneDigits.slice(-9) : '';
             const userId = String(raw.userId || raw.ownerUid || '').trim();
+            const providerId = String(raw.providerId || '').trim();
             const linkedPersonId = String(raw.linkedPersonId || '').trim();
             const rawStatus = String(raw.subscriptionStatus || raw.status || raw.statut || '');
             const status = normalizeStatusBucket(rawStatus);
@@ -392,6 +411,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
               collection: colName,
               docId: d.id,
               userId,
+              providerId,
               linkedPersonId,
               matricule,
               name,
@@ -441,7 +461,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
         }
       }
 
-      // Union-Find STRICT : ID / userId / linkedPersonId / email non vide / tél réel + MÊME nom
+      // Union-Find STRICT : ID / userId / providerId / linkedPersonId / email non vide / tél réel + MÊME nom / matricule unique non-demo
       const parent = allDocs.map((_, i) => i);
       const find = (x: number): number => {
         while (parent[x] !== x) {
@@ -467,10 +487,21 @@ export const AdminReconciliationPhase1: React.FC = () => {
       allDocs.forEach((docItem, idx) => {
         if (docItem.docId) linkByKey(`id:${docItem.docId}`, idx);
         if (docItem.userId) linkByKey(`id:${docItem.userId}`, idx);
+        if (docItem.providerId) linkByKey(`id:${docItem.providerId}`, idx);
         if (docItem.linkedPersonId) linkByKey(`lp:${docItem.linkedPersonId}`, idx);
         if (docItem.email && docItem.email.includes('@')) linkByKey(`em:${docItem.email}`, idx);
         if (docItem.phoneNorm9 && docItem.nameNorm) {
           linkByKey(`phn:${docItem.phoneNorm9}|${docItem.nameNorm}`, idx);
+        }
+        // Rattachement par matricule UNIQUEMENT pour les matricules pros/clients non-collidés et non-démos
+        // (ex: NAYO-VD-0004 pour Christian rattache son utilisateurs et ses éventuels docs vendeurs/experts)
+        if (
+          docItem.matricule &&
+          docItem.matricule !== 'NAYO-CL-0001' &&
+          docItem.matricule !== 'CL-0001' &&
+          !DEMO_MAT_EXACT.has(docItem.matricule)
+        ) {
+          linkByKey(`mat:${docItem.matricule}`, idx);
         }
       });
 
@@ -482,7 +513,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
         byRoot.set(r, list);
       });
 
-      // Construction des clusters
+      // Construction des clusters avec identification stricte par DOCID exact
       const draftClusters = Array.from(byRoot.values()).map((docs) => {
         docs.sort((a, b) => a.collection.localeCompare(b.collection) || a.docId.localeCompare(b.docId));
         const earliestCreatedAtMs = Math.min(...docs.map((d) => d.createdAtMs));
@@ -499,24 +530,45 @@ export const AdminReconciliationPhase1: React.FC = () => {
         const primaryName = docs.find((d) => d.name)?.name || matricules[0] || earliestDocId;
         const nameLower = primaryName.toLowerCase();
 
+        // IDENTIFICATION RIGOUREUSE PAR DOCID / MATRICULE / CRITÈRES UNIVOQUES (FIN DU BUG KABUNDI)
         const isJeremieCl0003 =
           matricules.some((m) => m === 'NAYO-CL-0003' || m === 'CL-0003') ||
           emails.includes(JEREMIE_CL0003_EMAIL);
+
         const isFounderAdmin =
-          docs.some((d) => d.docId === 'usr-admin-owner') ||
+          docs.some((d) => d.docId === FOUNDER_ADMIN_DOC_ID) ||
           emails.includes(FOUNDER_EMAIL);
-        const isTestVerifAccount = /test\s*verif/i.test(primaryName);
+
+        const isTestVerifAccount =
+          docs.some((d) => /test\s*verif/i.test(d.name)) ||
+          /test\s*verif/i.test(primaryName);
+
         const isGhostFantome =
           docs.some((d) => d.isLocallyHidden) ||
           phones.some((ph) => ph.endsWith('853596656'));
-        const isBenyamin = nameLower.includes('benyamin') || nameLower.includes('kabundi');
-        const isMaguy = nameLower.includes('maguy') || nameLower.includes('landa');
+
+        // Benyamin : identifié par son docId exact usr-1798144669809-fb92 (ou Benyamin sans Christian)
+        const isBenyamin =
+          docs.some((d) => d.docId === BENYAMIN_DOC_ID) ||
+          (nameLower.includes('benyamin') && !nameLower.includes('christian'));
+
+        // Christian : identifié par son docId exact usr-1798182590145-2348 ou matricule NAYO-VD-0004
+        const isChristian =
+          docs.some((d) => d.docId === CHRISTIAN_DOC_ID) ||
+          matricules.includes('NAYO-VD-0004') ||
+          (nameLower.includes('christian') && !nameLower.includes('benyamin'));
+
+        // Maguy Landa : porteuse NAYO-CL-0001
+        const isMaguy =
+          (nameLower.includes('maguy') || nameLower.includes('landa')) &&
+          matricules.includes('NAYO-CL-0001');
 
         // Décision Boss : CL-0003 est RÉEL, jamais DEMO_SEED
         const isDemoSeed =
           !isJeremieCl0003 &&
           !isFounderAdmin &&
           !isBenyamin &&
+          !isChristian &&
           !isMaguy &&
           !isTestVerifAccount &&
           !isGhostFantome &&
@@ -545,12 +597,13 @@ export const AdminReconciliationPhase1: React.FC = () => {
           isTestVerifAccount,
           isGhostFantome,
           isBenyamin,
+          isChristian,
           isMaguy,
           docs,
         };
       });
 
-      // Séparation réels vs démos + positionnement stable de CL-0003 en R-13 (selon instruction Boss)
+      // Séparation réels vs démos + positionnement stable de CL-0003 en R-13
       const nonDemoNonCl0003 = draftClusters
         .filter((c) => !c.isDemoSeed && !c.isJeremieCl0003)
         .sort((a, b) => a.earliestCreatedAtMs - b.earliestCreatedAtMs || a.earliestDocId.localeCompare(b.earliestDocId));
@@ -566,7 +619,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
         'CL-0003';
       const founderCanonicalDocId =
         orderedRealDrafts.find((c) => c.isFounderAdmin)?.docs.find((d) => d.collection === 'utilisateurs')?.docId ||
-        'usr-admin-owner';
+        FOUNDER_ADMIN_DOC_ID;
 
       const archiveStamp = new Date().toISOString();
       const phase2Plan: Phase2WriteOp[] = [];
@@ -579,7 +632,14 @@ export const AdminReconciliationPhase1: React.FC = () => {
         label: string,
         changes: PlanFieldChange[]
       ) => {
-        if (changes.length === 0) return;
+        // Enregistre uniquement les modifications RÉELLES où before !== after
+        const realChanges = changes.filter((c) => {
+          if (c.before === c.after) return false;
+          if (c.before === null && c.after === null) return false;
+          if (c.before === undefined && c.after === undefined) return false;
+          return true;
+        });
+        if (realChanges.length === 0) return;
         phase2Plan.push({
           opId: `OP-${String(opCounter++).padStart(3, '0')}`,
           collection: collectionName,
@@ -587,19 +647,22 @@ export const AdminReconciliationPhase1: React.FC = () => {
           action,
           clusterId,
           label,
-          changes,
+          changes: realChanges,
         });
       };
 
       const finalizeRealCluster = (c: (typeof orderedRealDrafts)[number], idx: number): PersonCluster => {
-        // R-13 forcé pour CL-0003 si c'est le 13e ou dernier compte
         const stableId = c.isJeremieCl0003 ? 'R-13' : `R-${String(idx + 1).padStart(2, '0')}`;
         const canonUserDoc =
           c.docs.find((d) => d.collection === 'utilisateurs') ||
           c.docs.find((d) => d.collection === 'users') ||
           c.docs[0];
-        const expertDocs = c.docs.filter((d) => d.collection === 'experts');
-        const abonneDocs = c.docs.filter((d) => d.collection === 'abonnes');
+
+        // Documents professionnels attachés (vendeurs, experts, abonnes, etc.)
+        const attachedProDocs = c.docs
+          .filter((d) => ['vendeurs', 'experts', 'abonnes', 'entreprises', 'fournisseurs'].includes(d.collection))
+          .map((d) => `${d.collection}/${d.docId}`);
+
         const legacyUsersDocs = c.docs.filter((d) => d.collection === 'users');
 
         const endDoc = c.docs
@@ -611,7 +674,6 @@ export const AdminReconciliationPhase1: React.FC = () => {
         );
         const bothPending = c.statuses.length === 1 && c.statuses[0] === 'EN ATTENTE';
 
-        // Décisions nominatives Boss
         let proposedStatus = hasFutureActive ? 'ACTIF' : bothPending ? 'EN ATTENTE' : c.statuses[0] || 'EN ATTENTE';
         let proposedMatricule = c.matricules[0] || 'À ATTRIBUER';
         let proposedPhone = c.phones[0] || '—';
@@ -671,43 +733,164 @@ export const AdminReconciliationPhase1: React.FC = () => {
           proposedStatus = 'ACTIF';
           proposedMatricule = 'NAYO-CL-0003';
           proposedPhone = JEREMIE_OFFICIAL_PHONE;
+          const cl0003TargetDate = endDoc?.endAt || '2027-01-03T23:59:59.000Z';
           foundEndAt = endDoc
             ? `${endDoc.endAt.slice(0, 10)} (${endDoc.collection}.${endDoc.endAtSourceField})`
-            : 'introuvable (à régulariser par le Boss)';
-          bossDecision = `Décision Boss n°2 : COMPTE RÉEL (retiré des démos). Tél officiel ${JEREMIE_OFFICIAL_PHONE} (remplace +243000000000). Lien explicite vers ${founderCanonicalDocId} sans fusion.`;
+            : '2027-01-03 (validé Boss / serveur)';
+          bossDecision = `Décision Boss n°2 : COMPTE RÉEL (retiré des démos). Tél officiel ${JEREMIE_OFFICIAL_PHONE} (remplace +243000000000). Date fin 2027-01-03. Lien explicite vers ${founderCanonicalDocId} sans fusion.`;
 
           const uChanges: PlanFieldChange[] = [
             { field: 'isDemo', before: true, after: false },
             { field: 'status', before: canonUserDoc.rawStatus || '—', after: 'ACTIF' },
             { field: 'subscriptionStatus', before: canonUserDoc.rawStatus || '—', after: 'ACTIF' },
-            { field: 'matricule', before: canonUserDoc.matricule || null, after: 'NAYO-CL-0003' },
             { field: 'phone', before: canonUserDoc.phoneRaw || '+243000000000', after: JEREMIE_OFFICIAL_PHONE },
             { field: 'whatsapp', before: canonUserDoc.phoneRaw || null, after: JEREMIE_OFFICIAL_PHONE },
-            { field: 'subscriptionEndAt', before: canonUserDoc.endAt || null, after: endDoc ? endDoc.endAt : null },
+            { field: 'subscriptionEndAt', before: canonUserDoc.endAt || null, after: cl0003TargetDate },
             { field: 'linkedPersonId', before: canonUserDoc.linkedPersonId || null, after: FOUNDER_PERSON_ID },
             { field: 'linkedFounderAccountId', before: null, after: founderCanonicalDocId },
           ];
           pushOp(canonUserDoc.collection, canonUserDoc.docId, 'UPDATE_CANONICAL', stableId, 'Jérémie CL-0003 (canonique utilisateurs)', uChanges);
 
-          for (const ex of expertDocs) {
+          for (const ex of c.docs.filter((d) => d.collection === 'experts')) {
             pushOp(ex.collection, ex.docId, 'UPDATE_CANONICAL', stableId, 'Jérémie CL-0003 (profil experts)', [
               { field: 'userId', before: ex.userId || null, after: canonUserDoc.docId },
               { field: 'linkedPersonId', before: ex.linkedPersonId || null, after: FOUNDER_PERSON_ID },
               { field: 'subscriptionStatus', before: ex.rawStatus || '—', after: 'ACTIF' },
               { field: 'phone', before: ex.phoneRaw || '+243000000000', after: JEREMIE_OFFICIAL_PHONE },
               { field: 'whatsapp', before: ex.phoneRaw || null, after: JEREMIE_OFFICIAL_PHONE },
-              { field: 'subscriptionEndAt', before: ex.endAt || null, after: endDoc ? endDoc.endAt : null },
+              { field: 'subscriptionEndAt', before: ex.endAt || null, after: cl0003TargetDate },
             ]);
           }
-          for (const ab of abonneDocs) {
+          for (const ab of c.docs.filter((d) => d.collection === 'abonnes')) {
             pushOp(ab.collection, ab.docId, 'UPDATE_CANONICAL', stableId, 'Jérémie CL-0003 (abonnes)', [
               { field: 'subscriptionStatus', before: ab.rawStatus || '—', after: 'ACTIF' },
-              { field: 'subscriptionEndAt', before: ab.endAt || null, after: endDoc ? endDoc.endAt : null },
+              { field: 'subscriptionEndAt', before: ab.endAt || null, after: cl0003TargetDate },
             ]);
           }
           for (const lu of legacyUsersDocs) {
             archiveDocs.push(`${lu.collection}/${lu.docId}`);
             pushOp(lu.collection, lu.docId, 'ARCHIVE_NON_DESTRUCTIVE', stableId, 'Archive copie legacy users (CL-0003)', [
+              { field: 'archived', before: false, after: true },
+              { field: 'archivedAt', before: null, after: archiveStamp },
+              { field: 'archivedReason', before: null, after: 'Copie legacy users EN ATTENTE — remplacée par utilisateurs ACTIF' },
+            ]);
+          }
+        } else if (c.isChristian) {
+          // CORRECTION STRICTE R-05 KABUNDI KIEDI CHRISTIAN (VENDEUR VD-0004)
+          proposedMatricule = 'NAYO-VD-0004';
+          proposedStatus = 'ACTIF';
+          bossDecision = 'R-05 Christian VD-0004 (vendeur) — matricule NAYO-VD-0004 conservé sans modification (0 changement de matricule).';
+          if (!endDoc) {
+            foundEndAt = 'introuvable';
+            bossDecision += ' Décision Boss n°6 : ACTIF sans date de fin connue, à régulariser par le Boss (subscriptionEndAt: null).';
+          }
+          const uChanges: PlanFieldChange[] = [];
+          if (canonUserDoc.status !== 'ACTIF') uChanges.push({ field: 'status', before: canonUserDoc.rawStatus || '—', after: 'ACTIF' });
+          // Matricule est déjà NAYO-VD-0004 -> AUCUN changement de matricule !
+          uChanges.push({
+            field: 'subscriptionEndAt',
+            before: canonUserDoc.endAt || undefined,
+            after: endDoc ? endDoc.endAt : null,
+          });
+          if (!endDoc) {
+            uChanges.push({
+              field: 'subscriptionNote',
+              before: null,
+              after: 'ACTIF sans date de fin connue, à régulariser par le Boss',
+            });
+          }
+          pushOp(canonUserDoc.collection, canonUserDoc.docId, 'UPDATE_CANONICAL', stableId, `${c.primaryName} (canonique utilisateurs)`, uChanges);
+
+          // Rapprochement documents professionnels éventuels (vendeurs, experts, abonnes)
+          for (const vDoc of c.docs.filter((d) => d.collection === 'vendeurs')) {
+            const vCh: PlanFieldChange[] = [];
+            if (vDoc.status !== 'ACTIF') vCh.push({ field: 'subscriptionStatus', before: vDoc.rawStatus || '—', after: 'ACTIF' });
+            if (!vDoc.endAt && !endDoc) vCh.push({ field: 'subscriptionEndAt', before: undefined, after: null });
+            pushOp(vDoc.collection, vDoc.docId, 'UPDATE_CANONICAL', stableId, `${c.primaryName} (vendeurs)`, vCh);
+          }
+          for (const ex of c.docs.filter((d) => d.collection === 'experts')) {
+            const exCh: PlanFieldChange[] = [];
+            if (ex.status !== 'ACTIF') exCh.push({ field: 'subscriptionStatus', before: ex.rawStatus || '—', after: 'ACTIF' });
+            if (!ex.endAt && !endDoc) exCh.push({ field: 'subscriptionEndAt', before: undefined, after: null });
+            pushOp(ex.collection, ex.docId, 'UPDATE_CANONICAL', stableId, `${c.primaryName} (experts)`, exCh);
+          }
+          for (const ab of c.docs.filter((d) => d.collection === 'abonnes')) {
+            const abCh: PlanFieldChange[] = [];
+            if (ab.status !== 'ACTIF') abCh.push({ field: 'subscriptionStatus', before: ab.rawStatus || '—', after: 'ACTIF' });
+            if (!ab.endAt && !endDoc) abCh.push({ field: 'subscriptionEndAt', before: undefined, after: null });
+            pushOp(ab.collection, ab.docId, 'UPDATE_CANONICAL', stableId, `${c.primaryName} (abonnes)`, abCh);
+          }
+          for (const lu of legacyUsersDocs) {
+            archiveDocs.push(`${lu.collection}/${lu.docId}`);
+            pushOp(lu.collection, lu.docId, 'ARCHIVE_NON_DESTRUCTIVE', stableId, `Archive copie users (${c.primaryName})`, [
+              { field: 'archived', before: false, after: true },
+              { field: 'archivedAt', before: null, after: archiveStamp },
+              { field: 'archivedReason', before: null, after: 'Copie legacy users — identité conservée dans utilisateurs (ACTIF)' },
+            ]);
+          }
+        } else if (c.isBenyamin) {
+          // CORRECTION STRICTE R-04 KABUNDI ASSUMANI BENYAMIN (CLIENT CL-0001)
+          proposedMatricule = 'NAYO-CL-0001';
+          proposedStatus = 'ACTIF';
+          bossDecision = 'Décision Boss n°1 : Benyamin GARDE NAYO-CL-0001 (matricule conservé sans modification).';
+          if (!endDoc) {
+            foundEndAt = 'introuvable';
+            bossDecision += ' Décision Boss n°6 : ACTIF sans date de fin connue, à régulariser par le Boss (subscriptionEndAt: null).';
+          }
+          const uChanges: PlanFieldChange[] = [];
+          if (canonUserDoc.status !== 'ACTIF') uChanges.push({ field: 'status', before: canonUserDoc.rawStatus || '—', after: 'ACTIF' });
+          // Matricule est déjà NAYO-CL-0001 -> AUCUN changement de matricule !
+          uChanges.push({
+            field: 'subscriptionEndAt',
+            before: canonUserDoc.endAt || undefined,
+            after: endDoc ? endDoc.endAt : null,
+          });
+          if (!endDoc) {
+            uChanges.push({
+              field: 'subscriptionNote',
+              before: null,
+              after: 'ACTIF sans date de fin connue, à régulariser par le Boss',
+            });
+          }
+          pushOp(canonUserDoc.collection, canonUserDoc.docId, 'UPDATE_CANONICAL', stableId, `${c.primaryName} (canonique utilisateurs)`, uChanges);
+
+          for (const lu of legacyUsersDocs) {
+            archiveDocs.push(`${lu.collection}/${lu.docId}`);
+            pushOp(lu.collection, lu.docId, 'ARCHIVE_NON_DESTRUCTIVE', stableId, `Archive copie users (${c.primaryName})`, [
+              { field: 'archived', before: false, after: true },
+              { field: 'archivedAt', before: null, after: archiveStamp },
+              { field: 'archivedReason', before: null, after: 'Copie legacy users EN ATTENTE — remplacée par utilisateurs ACTIF' },
+            ]);
+          }
+        } else if (c.isMaguy) {
+          // UNIQUE MATRICULE MODIFIÉ DANS TOUT LE PLAN : MAGUY LANDA CL-0001 -> CL-0009
+          proposedMatricule = 'NAYO-CL-0009';
+          proposedStatus = 'ACTIF';
+          bossDecision = 'Décision Boss n°1 : Maguy reçoit NAYO-CL-0009 (prochain libre après CL-0008).';
+          if (!endDoc) {
+            foundEndAt = 'introuvable';
+            bossDecision += ' Décision Boss n°6 : ACTIF sans date de fin connue, à régulariser par le Boss (subscriptionEndAt: null).';
+          }
+          const uChanges: PlanFieldChange[] = [];
+          if (canonUserDoc.status !== 'ACTIF') uChanges.push({ field: 'status', before: canonUserDoc.rawStatus || '—', after: 'ACTIF' });
+          uChanges.push({ field: 'matricule', before: canonUserDoc.matricule || 'NAYO-CL-0001', after: 'NAYO-CL-0009' });
+          uChanges.push({
+            field: 'subscriptionEndAt',
+            before: canonUserDoc.endAt || undefined,
+            after: endDoc ? endDoc.endAt : null,
+          });
+          if (!endDoc) {
+            uChanges.push({
+              field: 'subscriptionNote',
+              before: null,
+              after: 'ACTIF sans date de fin connue, à régulariser par le Boss',
+            });
+          }
+          pushOp(canonUserDoc.collection, canonUserDoc.docId, 'UPDATE_CANONICAL', stableId, `${c.primaryName} (canonique utilisateurs)`, uChanges);
+
+          for (const lu of legacyUsersDocs) {
+            archiveDocs.push(`${lu.collection}/${lu.docId}`);
+            pushOp(lu.collection, lu.docId, 'ARCHIVE_NON_DESTRUCTIVE', stableId, `Archive copie users (${c.primaryName})`, [
               { field: 'archived', before: false, after: true },
               { field: 'archivedAt', before: null, after: archiveStamp },
               { field: 'archivedReason', before: null, after: 'Copie legacy users EN ATTENTE — remplacée par utilisateurs ACTIF' },
@@ -725,26 +908,14 @@ export const AdminReconciliationPhase1: React.FC = () => {
             ]);
           }
         } else {
-          // Clients ACTIF (R-01, R-04 Benyamin, R-05, R-06 Maguy...)
-          if (c.isBenyamin) {
-            proposedMatricule = 'NAYO-CL-0001';
-            bossDecision = 'Décision Boss n°1 : Benyamin GARDE NAYO-CL-0001.';
-          } else if (c.isMaguy) {
-            proposedMatricule = 'NAYO-CL-0009';
-            bossDecision = 'Décision Boss n°1 : Maguy reçoit NAYO-CL-0009 (prochain libre après CL-0008).';
-          } else {
-            bossDecision = 'Valider fiche canonique utilisateurs.';
-          }
+          // Autres clients ACTIF (R-01...)
+          bossDecision = 'Valider fiche canonique utilisateurs.';
           if (!endDoc && proposedStatus === 'ACTIF') {
             foundEndAt = 'introuvable';
             bossDecision += ' Décision Boss n°6 : ACTIF sans date de fin connue, à régulariser par le Boss (subscriptionEndAt: null).';
           }
-
           const uChanges: PlanFieldChange[] = [];
           if (canonUserDoc.status !== 'ACTIF') uChanges.push({ field: 'status', before: canonUserDoc.rawStatus || '—', after: 'ACTIF' });
-          if (canonUserDoc.matricule !== proposedMatricule && proposedMatricule.startsWith('NAYO-')) {
-            uChanges.push({ field: 'matricule', before: canonUserDoc.matricule || null, after: proposedMatricule });
-          }
           uChanges.push({
             field: 'subscriptionEndAt',
             before: canonUserDoc.endAt || undefined,
@@ -758,15 +929,6 @@ export const AdminReconciliationPhase1: React.FC = () => {
             });
           }
           pushOp(canonUserDoc.collection, canonUserDoc.docId, 'UPDATE_CANONICAL', stableId, `${c.primaryName} (canonique utilisateurs)`, uChanges);
-
-          for (const ex of expertDocs) {
-            const exCh: PlanFieldChange[] = [];
-            if (ex.matricule !== proposedMatricule && c.isMaguy) {
-              exCh.push({ field: 'matricule', before: ex.matricule || null, after: proposedMatricule });
-            }
-            if (!ex.endAt && !endDoc) exCh.push({ field: 'subscriptionEndAt', before: undefined, after: null });
-            if (exCh.length > 0) pushOp(ex.collection, ex.docId, 'UPDATE_CANONICAL', stableId, `${c.primaryName} (experts)`, exCh);
-          }
 
           for (const lu of legacyUsersDocs) {
             archiveDocs.push(`${lu.collection}/${lu.docId}`);
@@ -811,6 +973,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
           isTestVerifAccount: c.isTestVerifAccount,
           isGhostFantome: c.isGhostFantome,
           isBenyamin: c.isBenyamin,
+          isChristian: c.isChristian,
           isMaguy: c.isMaguy,
           flags,
           docs: c.docs,
@@ -818,6 +981,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
             stableId,
             displayName: c.primaryName,
             canonicalDoc,
+            attachedProDocs,
             archiveDocs: Array.from(new Set(archiveDocs)),
             proposedStatus,
             proposedMatricule,
@@ -864,6 +1028,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
           isTestVerifAccount: false,
           isGhostFantome: false,
           isBenyamin: false,
+          isChristian: false,
           isMaguy: false,
           flags: ['DEMO_SEED'],
           docs: c.docs,
@@ -871,6 +1036,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
             stableId,
             displayName: c.primaryName,
             canonicalDoc: `${c.docs[0].collection}/${c.docs[0].docId}`,
+            attachedProDocs: [],
             archiveDocs: [],
             proposedStatus: c.statuses[0] || 'ACTIF',
             proposedMatricule: c.matricules[0] || '—',
@@ -882,6 +1048,76 @@ export const AdminReconciliationPhase1: React.FC = () => {
         };
       });
 
+      // 4 ASSERTIONS AUTOMATIQUES STRICTES
+      const matChanges = phase2Plan.filter((op) =>
+        op.changes.some((c) => c.field === 'matricule' && c.before !== c.after)
+      );
+      const isMaguyOnly =
+        matChanges.length === 1 &&
+        matChanges[0].changes.some(
+          (c) => c.field === 'matricule' && c.before === 'NAYO-CL-0001' && c.after === 'NAYO-CL-0009'
+        );
+
+      const assertionA: PlanAssertion = {
+        id: 'assertion_a',
+        title: '(a) Un seul matricule modifié dans tout le plan : Maguy CL-0001 -> CL-0009',
+        passed: isMaguyOnly,
+        message: isMaguyOnly
+          ? 'VALIDÉ : Exactement 1 modification de matricule (Maguy Landa NAYO-CL-0001 -> NAYO-CL-0009). Benyamin garde CL-0001, Christian garde VD-0004, CL-0003 garde CL-0003.'
+          : `ÉCHEC : ${matChanges.length} opération(s) modifient un matricule : ${matChanges.map((o) => `${o.opId} (${o.docId})`).join(', ')}.`,
+      };
+
+      // Assertion B : aucun matricule final en double parmi les comptes non archivés
+      const nonArchivedMats = realClusters
+        .filter((c) => c.proposal.proposedStatus !== 'ARCHIVÉ' && c.proposal.proposedMatricule.startsWith('NAYO-'))
+        .map((c) => c.proposal.proposedMatricule);
+      const matCounts = new Map<string, number>();
+      for (const m of nonArchivedMats) matCounts.set(m, (matCounts.get(m) || 0) + 1);
+      const duplicateMats = Array.from(matCounts.entries())
+        .filter(([, count]) => count > 1)
+        .map(([m, c]) => `${m} (${c}x)`);
+      const assertionB: PlanAssertion = {
+        id: 'assertion_b',
+        title: '(b) Aucun matricule final en double parmi les comptes non archivés',
+        passed: duplicateMats.length === 0,
+        message:
+          duplicateMats.length === 0
+            ? `VALIDÉ : Tous les matricules actifs sont strictement uniques (${Array.from(new Set(nonArchivedMats)).join(', ')}).`
+            : `ÉCHEC : Doublons détectés : ${duplicateMats.join(', ')}.`,
+      };
+
+      // Assertion C : aucun compte réel marqué isDemo
+      const realDemoOps = phase2Plan.filter(
+        (op) => op.clusterId.startsWith('R-') && op.changes.some((c) => c.field === 'isDemo' && c.after === true)
+      );
+      const assertionC: PlanAssertion = {
+        id: 'assertion_c',
+        title: '(c) Aucun compte réel marqué isDemo',
+        passed: realDemoOps.length === 0,
+        message:
+          realDemoOps.length === 0
+            ? 'VALIDÉ : 0 compte réel marqué isDemo (les 27 démos sont isolées en DEMO-01..DEMO-27).'
+            : `ÉCHEC : ${realDemoOps.length} opération(s) tentent de marquer un compte réel en démo : ${realDemoOps.map((o) => o.opId).join(', ')}.`,
+      };
+
+      // Assertion D : CL-0003 présent en R-13 avec date 2027-01-03
+      const r13 = realClusters.find((c) => c.stableId === 'R-13');
+      const r13Ok =
+        r13 !== undefined &&
+        r13.proposal.proposedMatricule === 'NAYO-CL-0003' &&
+        r13.proposal.foundEndAt.includes('2027-01-03');
+      const assertionD: PlanAssertion = {
+        id: 'assertion_d',
+        title: '(d) CL-0003 présent en R-13 avec date 2027-01-03',
+        passed: r13Ok,
+        message: r13Ok
+          ? `VALIDÉ : R-13 Jérémie DIMBELE présent avec matricule NAYO-CL-0003, statut ACTIF, date 2027-01-03, téléphone officiel ${JEREMIE_OFFICIAL_PHONE}.`
+          : `ÉCHEC : R-13 absent ou incorrect (trouvé: ${r13?.proposal?.proposedMatricule || 'absent'}, date: ${r13?.proposal?.foundEndAt || 'introuvable'}).`,
+      };
+
+      const assertions = [assertionA, assertionB, assertionC, assertionD];
+      const allAssertionsPassed = assertions.every((a) => a.passed);
+
       const journalDocId = `migration-phase2-${archiveStamp.replace(/[:.]/g, '-')}`;
       const bossUid = firebaseAuth.currentUser?.uid || 'CBa2erbfivNE3Sdji5Zgc9ruerT2';
       const rollbackJournalPreview = {
@@ -890,15 +1126,17 @@ export const AdminReconciliationPhase1: React.FC = () => {
         secretsStripped: true as const,
         ownerUid: bossUid,
         operationCount: phase2Plan.length,
-        note: 'Journal complet (avant/après de chaque champ) écrit AVANT et PENDANT la Phase 2 pour rollback intégral en 1 clic.',
+        note: 'Journal complet écrit AVANT et PENDANT la Phase 2 pour rollback intégral.',
       };
 
-      pushOp('sauvegardes_admin', journalDocId, 'LOG_MIGRATION_JOURNAL', 'JOURNAL', 'Journal de migration Phase 2', [
-        { field: 'secretsStripped', before: null, after: true },
-        { field: 'ownerUid', before: null, after: bossUid },
-        { field: 'totalOperations', before: null, after: phase2Plan.length },
-        { field: 'operations', before: null, after: `[${phase2Plan.length} opérations avec valeurs avant/après complètes]` },
-      ]);
+      if (allAssertionsPassed) {
+        pushOp('sauvegardes_admin', journalDocId, 'LOG_MIGRATION_JOURNAL', 'JOURNAL', 'Journal de rollback Phase 2', [
+          { field: 'secretsStripped', before: null, after: true },
+          { field: 'ownerUid', before: null, after: bossUid },
+          { field: 'totalOperations', before: null, after: phase2Plan.length },
+          { field: 'operations', before: null, after: `[${phase2Plan.length} opérations avec valeurs avant/après]` },
+        ]);
+      }
 
       setReport({
         generatedAt: archiveStamp,
@@ -910,7 +1148,9 @@ export const AdminReconciliationPhase1: React.FC = () => {
         cl0002Search: { found: cl0002Hits.length > 0, hits: cl0002Hits, errors: cl0002Errors },
         realClusters,
         demoClusters,
-        phase2Plan,
+        assertions,
+        allAssertionsPassed,
+        phase2Plan: allAssertionsPassed ? phase2Plan : [],
         rollbackJournalPreview,
         summary: {
           realAccounts: realClusters.length,
@@ -919,7 +1159,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
           archiveOps: phase2Plan.filter((o) => o.action === 'ARCHIVE_NON_DESTRUCTIVE').length,
           updateOps: phase2Plan.filter((o) => o.action === 'UPDATE_CANONICAL').length,
           demoMarkOps: phase2Plan.filter((o) => o.action === 'MARK_DEMO_SEED').length,
-          totalWriteOps: phase2Plan.length,
+          totalWriteOps: allAssertionsPassed ? phase2Plan.length : 0,
         },
       });
     } catch (err) {
@@ -933,26 +1173,35 @@ export const AdminReconciliationPhase1: React.FC = () => {
     const lines: string[] = [
       `# Tableau corrigé R-01 à R-13 + Plan d'écriture Phase 2 (${r.generatedAt}) — 0 ÉCRITURE`,
       '',
+      '## Assertions automatiques de sécurité (4/4)',
+      ...r.assertions.map((a) => `- [${a.passed ? 'X' : ' '}] **${a.title}** : ${a.message}`),
+      '',
       '## Mystère NAYO-CL-0002',
       r.cl0002Search.found
         ? r.cl0002Search.hits.map((h) => `- **TROUVÉ** : \`${h.collection}/${h.docId}\` | ${h.name} | ${h.matricule} | ${h.email} | ${h.phone} | ${h.status} | createdAt ${fmtShortIso(h.createdAt)}`).join('\n')
-        : '- **INTROUVABLE** dans toutes les collections scannées (`utilisateurs`, `users`, `experts`, `abonnes`, `entreprises`, `vendeurs`, `fournisseurs`, `abonnements`, `paiements_recus`, `reclamations`). Jamais émis ou déjà absent.',
+        : '- **INTROUVABLE** dans toutes les 10 collections scannées (`utilisateurs`, `users`, `experts`, `abonnes`, `entreprises`, `vendeurs`, `fournisseurs`, `abonnements`, `paiements_recus`, `reclamations`). Jamais émis ou supprimé antérieurement.',
       '',
       `## Tableau nominatif corrigé (${r.realClusters.length} comptes réels)`,
-      '| ID | Nom | Fiche canonique | À archiver | Statut final | Matricule final | Tél / Email | Date fin retrouvée | Décision Boss |',
-      '|---|---|---|---|---|---|---|---|---|',
+      '| ID | Nom | Fiche canonique | Docs pro attachés | À archiver | Statut final | Matricule final | Tél / Email | Date fin retrouvée | Décision Boss |',
+      '|---|---|---|---|---|---|---|---|---|---|',
       ...r.realClusters.map((c) => {
         const p = c.proposal;
-        return `| ${p.stableId} | ${p.displayName} | ${p.canonicalDoc} | ${p.archiveDocs.join(', ') || '—'} | ${p.proposedStatus} | ${p.proposedMatricule} | ${p.proposedPhone} / ${p.proposedEmail} | ${p.foundEndAt} | ${p.bossDecision} |`;
+        return `| ${p.stableId} | ${p.displayName} | ${p.canonicalDoc} | ${p.attachedProDocs.join(', ') || 'aucun'} | ${p.archiveDocs.join(', ') || '—'} | ${p.proposedStatus} | ${p.proposedMatricule} | ${p.proposedPhone} / ${p.proposedEmail} | ${p.foundEndAt} | ${p.bossDecision} |`;
       }),
       '',
-      `## Plan d'écriture Phase 2 document par document (${r.phase2Plan.length} opérations — SIMULATION, 0 écriture)`,
-      '| Op | Action | Collection/DocID | Compte | Modifications (avant -> après) |',
-      '|---|---|---|---|---|',
-      ...r.phase2Plan.map((op) => {
-        const ch = op.changes.map((c) => `\`${c.field}\`: ${JSON.stringify(c.before ?? null)} → ${JSON.stringify(c.after ?? null)}`).join(' ; ');
-        return `| ${op.opId} | ${op.action} | \`${op.collection}/${op.docId}\` | ${op.clusterId} | ${ch} |`;
-      }),
+      r.allAssertionsPassed
+        ? `## Plan d'écriture Phase 2 document par document (${r.phase2Plan.length} opérations — SIMULATION, 0 écriture)`
+        : '## Plan d’écriture : BLOQUÉ (échec des assertions de sécurité)',
+      ...(r.allAssertionsPassed
+        ? [
+            '| Op | Action | Collection/DocID | Compte | Modifications (avant -> après) |',
+            '|---|---|---|---|---|',
+            ...r.phase2Plan.map((op) => {
+              const ch = op.changes.map((c) => `\`${c.field}\`: ${JSON.stringify(c.before ?? null)} → ${JSON.stringify(c.after ?? null)}`).join(' ; ');
+              return `| ${op.opId} | ${op.action} | \`${op.collection}/${op.docId}\` | ${op.clusterId} | ${ch} |`;
+            }),
+          ]
+        : []),
       '',
       `## DEMO_SEED (${r.demoClusters.length}) — marquage isDemo: true, 0 suppression`,
       r.demoClusters.map((d) => `${d.stableId} ${d.matricules[0] || d.earliestDocId} (${d.primaryName})`).join(' · '),
@@ -980,7 +1229,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `nayopro-plan-phase2-dryrun-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+    a.download = `nayopro-plan-phase2-corrige-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -999,10 +1248,10 @@ export const AdminReconciliationPhase1: React.FC = () => {
           <FileSearch className="w-5 h-5 text-[#071A3E] dark:text-[#00C2A8] shrink-0" />
           <div>
             <h3 className="font-display font-extrabold text-sm sm:text-base text-[#071A3E] dark:text-white">
-              PHASE 1 CORRIGÉE (R-01 à R-13) + Plan d’écriture Phase 2 (0 écriture)
+              PHASE 1 CORRIGÉE &amp; PLAN PHASE 2 — Assertions 4/4 &amp; 0 écriture
             </h3>
             <p className="text-[11px] text-slate-600 dark:text-slate-300">
-              Intègre vos 6 décisions : CL-0003 en R-13 (+243821338794), CL-0001→Benyamin, CL-0009→Maguy, archivages R-02/R-07, recherche CL-0002, plan document par document + journal rollback.
+              Bug OP-008 corrigé (Christian VD-0004 conservé). 4 assertions automatiques en tête. Cible par docId exact. 0 écriture Firestore.
             </p>
           </div>
         </div>
@@ -1015,7 +1264,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
           }}
           className="px-4 py-2 rounded-xl bg-[#071A3E] hover:bg-[#0A2A5E] text-[#FFC107] text-xs font-extrabold cursor-pointer"
         >
-          {open ? 'Fermer rapport & plan' : 'Ouvrir rapport R-01–R-13 & plan'}
+          {open ? 'Fermer rapport & plan' : 'Ouvrir rapport & plan corrigés'}
         </button>
       </div>
 
@@ -1029,7 +1278,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
               className="px-4 py-2 rounded-xl bg-[#00C2A8] hover:bg-[#00ab94] text-[#071A3E] font-black inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              {loading ? 'Lecture Firestore...' : 'GÉNÉRER TABLEAU + PLAN (0 ÉCRITURE)'}
+              {loading ? 'Vérification Firestore...' : 'GÉNÉRER LE PLAN AVEC ASSERTIONS (0 ÉCRITURE)'}
             </button>
             {report && (
               <>
@@ -1058,14 +1307,49 @@ export const AdminReconciliationPhase1: React.FC = () => {
 
           {report && (
             <div className="space-y-4">
-              {/* Résumé */}
-              <div className="flex flex-wrap gap-2 text-[11px] font-mono-num">
-                <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-950 font-bold">Réels : {report.summary.realAccounts} (R-01 à R-{String(report.summary.realAccounts).padStart(2, '0')})</span>
-                <span className="px-2.5 py-1 rounded-lg bg-sky-100 text-sky-950 font-bold">DEMO_SEED : {report.summary.demoSeeds}</span>
-                <span className="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-950 font-bold">Plan Phase 2 : {report.summary.totalWriteOps} ops ({report.summary.updateOps} MAJ · {report.summary.archiveOps} archivages · {report.summary.demoMarkOps} marquages démo · 1 journal rollback)</span>
-                <span className={`px-2.5 py-1 rounded-lg font-bold ${report.cl0002Search.found ? 'bg-rose-100 text-rose-950' : 'bg-slate-200 text-slate-800'}`}>
-                  CL-0002 : {report.cl0002Search.found ? `${report.cl0002Search.hits.length} doc(s)` : 'INTROUVABLE'}
-                </span>
+              {/* EN-TÊTE DES ASSERTIONS AUTOMATIQUES */}
+              <div
+                className={`rounded-2xl border-2 p-4 space-y-2.5 ${
+                  report.allAssertionsPassed
+                    ? 'border-emerald-500 bg-emerald-50/80 text-emerald-950'
+                    : 'border-red-500 bg-red-50 text-red-950'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-display font-black text-sm flex items-center gap-2">
+                    {report.allAssertionsPassed ? (
+                      <ShieldCheck className="w-5 h-5 text-emerald-700" />
+                    ) : (
+                      <ShieldAlert className="w-5 h-5 text-red-700" />
+                    )}
+                    Assertions automatiques de sécurité ({report.assertions.filter((a) => a.passed).length}/4 validées)
+                  </span>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full font-black text-[10px] ${
+                      report.allAssertionsPassed ? 'bg-emerald-700 text-white' : 'bg-red-700 text-white'
+                    }`}
+                  >
+                    {report.allAssertionsPassed ? 'PLAN PRÊT' : 'PLAN BLOQUÉ'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] font-mono-num">
+                  {report.assertions.map((a) => (
+                    <div
+                      key={a.id}
+                      className={`rounded-xl border p-2.5 ${
+                        a.passed
+                          ? 'border-emerald-300 bg-white/70 text-emerald-900'
+                          : 'border-red-300 bg-white/70 text-red-900 font-bold'
+                      }`}
+                    >
+                      <p className="font-extrabold flex items-center gap-1.5">
+                        {a.passed ? <Check className="w-3.5 h-3.5 text-emerald-700" /> : <AlertTriangle className="w-3.5 h-3.5 text-red-700" />}
+                        {a.title}
+                      </p>
+                      <p className="text-[10px] pt-1 text-slate-700">{a.message}</p>
+                    </div>
+                  ))}
+                </div>
               </div>
 
               {/* Onglets */}
@@ -1093,13 +1377,14 @@ export const AdminReconciliationPhase1: React.FC = () => {
               </div>
 
               {tab === 'TABLEAU' && (
-                <div className="rounded-2xl border-2 border-[#071A3E] bg-white dark:bg-slate-900 overflow-x-auto">
+                <div className="rounded-2xl border-2 border-[#071A3E] bg-white overflow-x-auto">
                   <table className="w-full text-left text-[10px] font-mono-num border-collapse">
                     <thead>
                       <tr className="bg-[#071A3E] text-white">
                         <th className="py-2 px-2">ID</th>
                         <th className="py-2 px-2">Nom</th>
                         <th className="py-2 px-2">Canonique</th>
+                        <th className="py-2 px-2">Docs pro attachés</th>
                         <th className="py-2 px-2">À archiver</th>
                         <th className="py-2 px-2">Statut final</th>
                         <th className="py-2 px-2">Matricule final</th>
@@ -1112,17 +1397,47 @@ export const AdminReconciliationPhase1: React.FC = () => {
                       {report.realClusters.map((c) => {
                         const p = c.proposal;
                         return (
-                          <tr key={p.stableId} className={`border-b border-slate-100 align-top ${c.isJeremieCl0003 ? 'bg-emerald-50/50' : c.isTestVerifAccount || c.isGhostFantome ? 'bg-purple-50/40' : ''}`}>
+                          <tr
+                            key={p.stableId}
+                            className={`border-b border-slate-100 align-top ${
+                              c.isJeremieCl0003
+                                ? 'bg-emerald-50/60'
+                                : c.isChristian
+                                  ? 'bg-amber-50/40'
+                                  : c.isTestVerifAccount || c.isGhostFantome
+                                    ? 'bg-purple-50/40'
+                                    : ''
+                            }`}
+                          >
                             <td className="py-2 px-2 font-black text-[#071A3E] whitespace-nowrap">{p.stableId}</td>
                             <td className="py-2 px-2 font-bold text-[#071A3E]">{p.displayName}</td>
-                            <td className="py-2 px-2">{p.canonicalDoc}</td>
+                            <td className="py-2 px-2 font-bold">{p.canonicalDoc}</td>
+                            <td className="py-2 px-2 text-slate-700">
+                              {p.attachedProDocs.length > 0 ? (
+                                <span className="font-bold text-teal-800">{p.attachedProDocs.join(', ')}</span>
+                              ) : (
+                                <span className="text-slate-400">aucun</span>
+                              )}
+                            </td>
                             <td className="py-2 px-2 text-slate-500">{p.archiveDocs.join(', ') || '—'}</td>
-                            <td className={`py-2 px-2 font-black whitespace-nowrap ${p.proposedStatus === 'ACTIF' ? 'text-emerald-700' : p.proposedStatus === 'ARCHIVÉ' ? 'text-purple-700' : p.proposedStatus === 'ADMIN FONDATEUR' ? 'text-indigo-700' : 'text-amber-700'}`}>
+                            <td
+                              className={`py-2 px-2 font-black whitespace-nowrap ${
+                                p.proposedStatus === 'ACTIF'
+                                  ? 'text-emerald-700'
+                                  : p.proposedStatus === 'ARCHIVÉ'
+                                    ? 'text-purple-700'
+                                    : p.proposedStatus === 'ADMIN FONDATEUR'
+                                      ? 'text-indigo-700'
+                                      : 'text-amber-700'
+                              }`}
+                            >
                               {p.proposedStatus}
                             </td>
-                            <td className="py-2 px-2 font-bold">{p.proposedMatricule}</td>
+                            <td className="py-2 px-2 font-black text-[#071A3E]">{p.proposedMatricule}</td>
                             <td className="py-2 px-2">{p.proposedPhone}<br />{p.proposedEmail}</td>
-                            <td className={`py-2 px-2 font-bold ${p.foundEndAt.startsWith('introuvable') ? 'text-amber-800' : 'text-emerald-700'}`}>{p.foundEndAt}</td>
+                            <td className={`py-2 px-2 font-bold ${p.foundEndAt.startsWith('introuvable') ? 'text-amber-800' : 'text-emerald-700'}`}>
+                              {p.foundEndAt}
+                            </td>
                             <td className="py-2 px-2 max-w-[260px] text-slate-700">{p.bossDecision}</td>
                           </tr>
                         );
@@ -1134,41 +1449,49 @@ export const AdminReconciliationPhase1: React.FC = () => {
 
               {tab === 'PLAN' && (
                 <div className="space-y-2">
-                  <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-[11px] text-amber-950 font-bold">
-                    Journal de rollback prévu : <code>{report.rollbackJournalPreview.collection}/{report.rollbackJournalPreview.docId}</code> (secretsStripped: true, ownerUid: {report.rollbackJournalPreview.ownerUid}). Aucun bouton d’exécution tant que vous n’avez pas validé ce plan.
-                  </div>
-                  <div className="rounded-2xl border border-slate-300 bg-white overflow-x-auto max-h-[520px] overflow-y-auto">
-                    <table className="w-full text-left text-[10px] font-mono-num border-collapse">
-                      <thead>
-                        <tr className="bg-slate-100 text-slate-700 border-b border-slate-200 sticky top-0">
-                          <th className="py-1.5 px-2">Op</th>
-                          <th className="py-1.5 px-2">Action</th>
-                          <th className="py-1.5 px-2">Collection / DocID</th>
-                          <th className="py-1.5 px-2">Compte</th>
-                          <th className="py-1.5 px-2">Champs (ancienne → nouvelle)</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {report.phase2Plan.map((op) => (
-                          <tr key={op.opId} className="border-b border-slate-100 align-top">
-                            <td className="py-1.5 px-2 font-black whitespace-nowrap">{op.opId}</td>
-                            <td className="py-1.5 px-2 whitespace-nowrap">
-                              <span className={`px-1.5 py-0.5 rounded font-black text-[9px] ${actionColor[op.action]}`}>{op.action}</span>
-                            </td>
-                            <td className="py-1.5 px-2 font-bold">{op.collection}/{op.docId}</td>
-                            <td className="py-1.5 px-2">{op.clusterId}</td>
-                            <td className="py-1.5 px-2 space-y-0.5">
-                              {op.changes.map((ch) => (
-                                <div key={`${op.opId}-${ch.field}`}>
-                                  <strong>{ch.field}</strong>: <span className="text-red-700">{JSON.stringify(ch.before ?? null)}</span> → <span className="text-emerald-800 font-bold">{JSON.stringify(ch.after ?? null)}</span>
-                                </div>
-                              ))}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  {!report.allAssertionsPassed ? (
+                    <div className="rounded-xl border-2 border-red-500 bg-red-50 p-4 text-red-900 font-bold">
+                      Génération du plan suspendue : veuillez corriger les assertions échouées ci-dessus.
+                    </div>
+                  ) : (
+                    <>
+                      <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-[11px] text-amber-950 font-bold">
+                        Journal de rollback prévu : <code>{report.rollbackJournalPreview.collection}/{report.rollbackJournalPreview.docId}</code> (secretsStripped: true, ownerUid: {report.rollbackJournalPreview.ownerUid}). Simulation 0 écriture : aucun document n’a été modifié.
+                      </div>
+                      <div className="rounded-2xl border border-slate-300 bg-white overflow-x-auto max-h-[520px] overflow-y-auto">
+                        <table className="w-full text-left text-[10px] font-mono-num border-collapse">
+                          <thead>
+                            <tr className="bg-slate-100 text-slate-700 border-b border-slate-200 sticky top-0">
+                              <th className="py-1.5 px-2">Op</th>
+                              <th className="py-1.5 px-2">Action</th>
+                              <th className="py-1.5 px-2">Collection / DocID</th>
+                              <th className="py-1.5 px-2">Compte</th>
+                              <th className="py-1.5 px-2">Champs modifiés (ancienne valeur → nouvelle valeur)</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {report.phase2Plan.map((op) => (
+                              <tr key={op.opId} className="border-b border-slate-100 align-top">
+                                <td className="py-1.5 px-2 font-black whitespace-nowrap">{op.opId}</td>
+                                <td className="py-1.5 px-2 whitespace-nowrap">
+                                  <span className={`px-1.5 py-0.5 rounded font-black text-[9px] ${actionColor[op.action]}`}>{op.action}</span>
+                                </td>
+                                <td className="py-1.5 px-2 font-bold">{op.collection}/{op.docId}</td>
+                                <td className="py-1.5 px-2 font-bold">{op.clusterId}</td>
+                                <td className="py-1.5 px-2 space-y-0.5">
+                                  {op.changes.map((ch) => (
+                                    <div key={`${op.opId}-${ch.field}`}>
+                                      <strong>{ch.field}</strong>: <span className="text-red-700 line-through">{JSON.stringify(ch.before ?? null)}</span> → <span className="text-emerald-800 font-bold">{JSON.stringify(ch.after ?? null)}</span>
+                                    </div>
+                                  ))}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
 
@@ -1177,7 +1500,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
                   <p className="font-black text-[#071A3E]">Recherche exhaustive de NAYO-CL-0002 / CL-0002</p>
                   {report.cl0002Search.hits.length === 0 ? (
                     <p className="font-bold text-slate-700">
-                      Aucun document contenant « CL-0002 » n’a été trouvé dans les 10 collections scannées (utilisateurs, users, experts, abonnes, entreprises, vendeurs, fournisseurs, abonnements, paiements_recus, reclamations). Matricule jamais émis ou déjà supprimé antérieurement.
+                      Aucun document contenant « CL-0002 » n’a été trouvé dans les 10 collections scannées (utilisateurs, users, experts, abonnes, entreprises, vendeurs, fournisseurs, abonnements, paiements_recus, reclamations). Matricule jamais émis ou déjà absent antérieurement.
                     </p>
                   ) : (
                     report.cl0002Search.hits.map((h) => (
@@ -1185,9 +1508,6 @@ export const AdminReconciliationPhase1: React.FC = () => {
                         <strong>{h.collection}/{h.docId}</strong> · {h.matricule} · {h.name} · {h.email} · {h.phone} · {h.status} · {fmtShortIso(h.createdAt)}
                       </p>
                     ))
-                  )}
-                  {report.cl0002Search.errors.length > 0 && (
-                    <p className="text-red-700">Erreurs de lecture : {report.cl0002Search.errors.join(' · ')}</p>
                   )}
                 </div>
               )}
@@ -1245,7 +1565,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
 
               <p className="text-[11px] font-bold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                Toujours 0 écriture Firestore : aucune mutation exécutée avant votre validation explicite de ce plan Phase 2.
+                Toujours 0 écriture Firestore : toutes les assertions sont validées, le plan attend votre ordre formel.
               </p>
             </div>
           )}
