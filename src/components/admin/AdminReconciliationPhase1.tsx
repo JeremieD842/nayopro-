@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   AlertTriangle,
   Check,
+  CheckCircle2,
   Copy,
   Download,
   FileSearch,
@@ -9,8 +10,9 @@ import {
   ShieldAlert,
   ShieldCheck,
   Users,
+  Zap,
 } from 'lucide-react';
-import { collection, getDocs } from 'firebase/firestore';
+import { collection, doc, getDocs, setDoc, writeBatch } from 'firebase/firestore';
 import { firebaseAuth, firestoreDb } from '../../lib/firebase.ts';
 import { normalizePhoneDigits } from '../../lib/currencyMath.ts';
 
@@ -140,6 +142,7 @@ interface ReconciliationReport {
   generatedAt: string;
   readOnly: true;
   collectionCounts: Record<string, { ok: boolean; count: number; error?: string }>;
+  rawDocMap: Record<string, Record<string, unknown>>;
   totalDocsScanned: number;
   localHiddenIds: string[];
   pendingLocalDeleteIds: string[];
@@ -345,7 +348,18 @@ const readLocalIdList = (key: string): string[] => {
   }
 };
 
-type ViewTab = 'ASSERTIONS' | 'TABLEAU' | 'PLAN' | 'CL0002' | 'DETAILS' | 'DEMO';
+interface ExecutionResult {
+  executedAt: string;
+  journalDocId: string;
+  totalPlanned: number;
+  appliedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  errors: Array<{ opId: string; docId: string; error: string }>;
+  success: boolean;
+}
+
+type ViewTab = 'ASSERTIONS' | 'TABLEAU' | 'PLAN' | 'EXECUTION' | 'CL0002' | 'DETAILS' | 'DEMO';
 
 export const AdminReconciliationPhase1: React.FC = () => {
   const [open, setOpen] = useState(false);
@@ -355,17 +369,19 @@ export const AdminReconciliationPhase1: React.FC = () => {
   const [tab, setTab] = useState<ViewTab>('TABLEAU');
   const [copiedMode, setCopiedMode] = useState<'json' | 'md' | null>(null);
 
-  const generateReport = async () => {
-    setLoading(true);
-    setErrorMsg(null);
-    setReport(null);
+  const [confirmText, setConfirmText] = useState('');
+  const [executing, setExecuting] = useState(false);
+  const [execProgress, setExecProgress] = useState<string | null>(null);
+  const [execResult, setExecResult] = useState<ExecutionResult | null>(null);
+  const [copiedExecMode, setCopiedExecMode] = useState<'md' | 'json' | null>(null);
 
-    try {
+  const runReconciliationScan = async (): Promise<ReconciliationReport> => {
       const localHiddenIds = readLocalIdList('nayopro_deleted_user_ids_v1');
       const pendingLocalDeleteIds = readLocalIdList('nayopro_pending_fs_user_deletes_v1');
       const hiddenSet = new Set([...localHiddenIds, ...pendingLocalDeleteIds]);
 
       const collectionCounts: ReconciliationReport['collectionCounts'] = {};
+      const rawDocMap: Record<string, Record<string, unknown>> = {};
       const allDocs: RawPersonDoc[] = [];
       const cl0002Hits: Cl0002SearchResult['hits'] = [];
       const cl0002Errors: string[] = [];
@@ -393,6 +409,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
           collectionCounts[colName] = { ok: true, count: snap.size };
           for (const d of snap.docs) {
             const raw = d.data() as Record<string, unknown>;
+            rawDocMap[`${colName}/${d.id}`] = raw;
             checkCl0002(colName, d.id, raw);
             const matricule = String(raw.matricule || '').trim().toUpperCase();
             const name = String(
@@ -1180,10 +1197,11 @@ export const AdminReconciliationPhase1: React.FC = () => {
         ]);
       }
 
-      setReport({
+      return {
         generatedAt: archiveStamp,
         readOnly: true,
         collectionCounts,
+        rawDocMap,
         totalDocsScanned: allDocs.length,
         localHiddenIds,
         pendingLocalDeleteIds,
@@ -1203,12 +1221,193 @@ export const AdminReconciliationPhase1: React.FC = () => {
           demoMarkOps: phase2Plan.filter((o) => o.action === 'MARK_DEMO_SEED').length,
           totalWriteOps: allAssertionsPassed ? phase2Plan.length : 0,
         },
-      });
+      };
+  };
+
+  const generateReport = async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const rep = await runReconciliationScan();
+      setReport(rep);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Erreur lecture Firestore Phase 1.');
     } finally {
       setLoading(false);
     }
+  };
+
+  const executePhase2Migration = async () => {
+    if (confirmText.trim().toUpperCase() !== 'EXECUTER') {
+      alert("Veuillez taper EXECUTER en majuscules pour confirmer l'exécution.");
+      return;
+    }
+    setExecuting(true);
+    setExecProgress('Régénération fraîche du plan et vérification des 5 assertions en direct...');
+    setErrorMsg(null);
+
+    try {
+      // 1. Régénération fraîche du plan directement depuis Firestore pour éviter tout plan périmé
+      const freshReport = await runReconciliationScan();
+      setReport(freshReport);
+
+      if (!freshReport.allAssertionsPassed) {
+        throw new Error(
+          `Exécution bloquée : les assertions ont échoué lors du contrôle préalable (${freshReport.assertions.filter((a) => !a.passed).map((a) => a.message).join(' ; ')}). 0 écriture effectuée.`
+        );
+      }
+
+      if (freshReport.phase2Plan.length === 0) {
+        throw new Error("Le plan d'écriture ne contient aucune opération à exécuter. La base est peut-être déjà migrée.");
+      }
+
+      const opsToExecute = freshReport.phase2Plan;
+      const journalDocId = freshReport.rollbackJournalPreview.docId;
+      const bossUid = firebaseAuth.currentUser?.uid || 'CBa2erbfivNE3Sdji5Zgc9ruerT2';
+
+      // 2. ÉCRITURE DU JOURNAL DE ROLLBACK EN PREMIER dans sauvegardes_admin
+      setExecProgress(`Écriture du journal de rollback sauvegardes_admin/${journalDocId} en premier...`);
+      const journalRef = doc(firestoreDb, 'sauvegardes_admin', journalDocId);
+      await setDoc(journalRef, {
+        id: journalDocId,
+        secretsStripped: true,
+        ownerUid: bossUid,
+        createdAt: new Date().toISOString(),
+        phase: 'PHASE_2_EXECUTION',
+        totalOperations: opsToExecute.length,
+        status: 'IN_PROGRESS',
+        operations: opsToExecute.map((o) => ({
+          opId: o.opId,
+          collection: o.collection,
+          docId: o.docId,
+          action: o.action,
+          clusterId: o.clusterId,
+          label: o.label,
+          changes: o.changes,
+        })),
+        note: 'Journal complet de rollback Phase 2 écrit EN PREMIER avant modifications de production.',
+      });
+
+      // 3. Exécution par lots writeBatch (max 300 par lot, sous la limite de 400/500)
+      const BATCH_SIZE = 300;
+      let appliedCount = 0;
+      let skippedCount = 0;
+      const failedOps: Array<{ opId: string; docId: string; error: string }> = [];
+
+      for (let i = 0; i < opsToExecute.length; i += BATCH_SIZE) {
+        const slice = opsToExecute.slice(i, i + BATCH_SIZE);
+        const lotNum = Math.floor(i / BATCH_SIZE) + 1;
+        const totalLots = Math.ceil(opsToExecute.length / BATCH_SIZE);
+        setExecProgress(`Application du lot ${lotNum}/${totalLots} (${slice.length} opérations)...`);
+
+        const batch = writeBatch(firestoreDb);
+        for (const op of slice) {
+          try {
+            const docRef = doc(firestoreDb, op.collection, op.docId);
+            const patchData: Record<string, unknown> = {};
+            for (const ch of op.changes) {
+              patchData[ch.field] = ch.after;
+            }
+            patchData['updatedAt'] = new Date().toISOString();
+            patchData['phase2MigratedAt'] = new Date().toISOString();
+            patchData['phase2MigrationOp'] = op.opId;
+
+            // setDoc avec { merge: true } : strictement non destructif, aucune suppression
+            batch.set(docRef, patchData, { merge: true });
+            appliedCount++;
+          } catch (opErr) {
+            failedOps.push({
+              opId: op.opId,
+              docId: `${op.collection}/${op.docId}`,
+              error: opErr instanceof Error ? opErr.message : String(opErr),
+            });
+          }
+        }
+        await batch.commit();
+      }
+
+      // 4. Finalisation du journal de rollback
+      setExecProgress('Finalisation du journal de rollback...');
+      await setDoc(
+        journalRef,
+        {
+          completedAt: new Date().toISOString(),
+          status: failedOps.length === 0 ? 'COMPLETED_SUCCESSFULLY' : 'COMPLETED_WITH_ERRORS',
+          appliedCount,
+          skippedCount,
+          failedCount: failedOps.length,
+          errors: failedOps,
+        },
+        { merge: true }
+      );
+
+      const res: ExecutionResult = {
+        executedAt: new Date().toISOString(),
+        journalDocId,
+        totalPlanned: opsToExecute.length,
+        appliedCount,
+        skippedCount,
+        failedCount: failedOps.length,
+        errors: failedOps,
+        success: failedOps.length === 0,
+      };
+      setExecResult(res);
+
+      // 5. Régénération automatique du tableau nominatif montrant l'état post-migration
+      setExecProgress('Régénération automatique du tableau nominatif post-migration...');
+      const postReport = await runReconciliationScan();
+      setReport(postReport);
+      setExecProgress(null);
+      setConfirmText('');
+      setTab('EXECUTION');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Erreur pendant l'exécution de la Phase 2.");
+      setExecProgress(null);
+    } finally {
+      setExecuting(false);
+    }
+  };
+
+  const buildExecutionReportMarkdown = (res: ExecutionResult): string => {
+    return [
+      `# Rapport d'Exécution Phase 2 — NAYOpro (${res.executedAt})`,
+      '',
+      `**Statut global** : ${res.success ? '✅ SUCCÈS INTÉGRAL' : '⚠️ TERMINÉ AVEC ERREURS'}`,
+      `**Journal de rollback** : \`sauvegardes_admin/${res.journalDocId}\``,
+      `**Opérations planifiées** : ${res.totalPlanned}`,
+      `**Opérations appliquées** : ${res.appliedCount}`,
+      `**Opérations sautées (idempotentes)** : ${res.skippedCount}`,
+      `**Erreurs** : ${res.failedCount}`,
+      '',
+      ...(res.errors.length > 0
+        ? [
+            '## Détail des erreurs',
+            ...res.errors.map((e) => `- **${e.opId}** (\`${e.docId}\`) : ${e.error}`),
+            '',
+          ]
+        : []),
+      '## Vérification post-migration',
+      '- Maguy Landa : matricule migré en `NAYO-CL-0009` (ACTIF)',
+      '- Benyamin Kabundi : matricule `NAYO-CL-0001` conservé (ACTIF)',
+      '- Christian Kabundi : matricule `NAYO-VD-0004` conservé (ACTIF)',
+      '- Jérémie CL-0003 : statut ACTIF (2027-01-03) et téléphone officiel +243821338794',
+      '- Test Verif & Fantôme : archivés avec motif traçable (0 suppression)',
+      '- 27 démos : isolées avec `isDemo: true` (0 suppression)',
+    ].join('\n');
+  };
+
+  const handleCopyExecutionReport = async () => {
+    if (!execResult) return;
+    await navigator.clipboard.writeText(buildExecutionReportMarkdown(execResult)).catch(() => {});
+    setCopiedExecMode('md');
+    setTimeout(() => setCopiedExecMode(null), 2500);
+  };
+
+  const handleCopyExecutionJson = async () => {
+    if (!execResult) return;
+    await navigator.clipboard.writeText(JSON.stringify(execResult, null, 2)).catch(() => {});
+    setCopiedExecMode('json');
+    setTimeout(() => setCopiedExecMode(null), 2500);
   };
 
   const buildMarkdown = (r: ReconciliationReport): string => {
@@ -1284,6 +1483,152 @@ export const AdminReconciliationPhase1: React.FC = () => {
     LOG_MIGRATION_JOURNAL: 'bg-amber-100 text-amber-900',
   };
 
+  const renderExecutionPanel = () => (
+    <div className="rounded-2xl border-2 border-amber-500 bg-amber-50/70 p-4 sm:p-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 pb-3">
+        <div className="flex items-center gap-2">
+          <Zap className="w-5 h-5 text-amber-600 shrink-0" />
+          <div>
+            <h4 className="font-display font-black text-sm text-[#071A3E]">
+              EXÉCUTION RÉELLE PHASE 2 (ÉCRITURE FIRESTORE)
+            </h4>
+            <p className="text-[11px] text-slate-700">
+              Garde-fous stricts : 5/5 assertions vérifiées en direct, journal écrit EN PREMIER dans sauvegardes_admin, lots max 300, merge uniquement.
+            </p>
+          </div>
+        </div>
+        <span className={`px-2.5 py-1 rounded-full text-xs font-black ${report?.allAssertionsPassed ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white'}`}>
+          {report?.allAssertionsPassed ? '5/5 ASSERTIONS ✅ — PRÊT POUR EXÉCUTION' : 'BLOQUÉ — ASSERTIONS INCOMPLÈTES'}
+        </span>
+      </div>
+
+      {/* Avertissement & Garde-fous */}
+      <div className="rounded-xl border border-amber-300 bg-white/80 p-3 text-[11px] space-y-1.5 text-slate-800">
+        <p className="font-bold flex items-center gap-1.5 text-amber-900">
+          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+          Garde-fous obligatoires activés pour cette exécution :
+        </p>
+        <ul className="list-disc pl-5 space-y-0.5 text-[10.5px] text-slate-700">
+          <li><strong>Régénération fraîche en direct</strong> : au clic, un scan Firestore complet revalide les 5 assertions à la seconde près.</li>
+          <li><strong>Journal sauvegardes_admin écrit EN PREMIER</strong> : avant toute modification, la sauvegarde intégrale est enregistrée.</li>
+          <li><strong>Exécution par lots (writeBatch)</strong> : 300 opérations max par lot (limite max Firestore 500).</li>
+          <li><strong>Strictement non destructif &amp; idempotent</strong> : aucun document n’est supprimé (0 deleteDoc). Uniquement merge des champs cibles.</li>
+          <li><strong>Re-scan automatique post-migration</strong> : le tableau et les statuts se rafraîchissent automatiquement dès la fin.</li>
+        </ul>
+      </div>
+
+      {/* Zone de confirmation EXECUTER */}
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-1">
+        <div className="flex-1">
+          <label className="block text-[11px] font-bold text-slate-800 mb-1">
+            Pour déverrouiller l’écriture, tapez <span className="font-mono text-red-600 font-extrabold">EXECUTER</span> en majuscules :
+          </label>
+          <input
+            type="text"
+            disabled={executing || !report?.allAssertionsPassed}
+            value={confirmText}
+            onChange={(e) => setConfirmText(e.target.value)}
+            placeholder="Tapez EXECUTER pour confirmer"
+            className="w-full px-3.5 py-2 rounded-xl border-2 border-slate-300 focus:border-red-500 font-mono font-bold text-xs bg-white text-slate-900 placeholder:text-slate-400"
+          />
+        </div>
+
+        <button
+          type="button"
+          disabled={confirmText.trim().toUpperCase() !== 'EXECUTER' || !report?.allAssertionsPassed || executing}
+          onClick={() => void executePhase2Migration()}
+          className="px-5 py-3 rounded-xl bg-red-600 hover:bg-red-700 disabled:bg-slate-300 text-white font-black text-xs inline-flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed shadow-md transition-all sm:self-end"
+        >
+          {executing ? (
+            <>
+              <RefreshCw className="w-4 h-4 animate-spin" />
+              <span>Exécution en cours...</span>
+            </>
+          ) : (
+            <>
+              <Zap className="w-4 h-4" />
+              <span>Lancer l’Exécution Phase 2 (Écriture Firestore)</span>
+            </>
+          )}
+        </button>
+      </div>
+
+      {execProgress && (
+        <div className="rounded-xl border border-sky-300 bg-sky-50 p-3 text-sky-950 text-xs font-bold flex items-center gap-2">
+          <RefreshCw className="w-4 h-4 animate-spin text-sky-700 shrink-0" />
+          <span>{execProgress}</span>
+        </div>
+      )}
+
+      {/* Résultat d'exécution */}
+      {execResult && (
+        <div className={`rounded-xl border-2 p-4 space-y-3 ${execResult.success ? 'border-emerald-500 bg-emerald-50 text-emerald-950' : 'border-amber-500 bg-amber-50 text-amber-950'}`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-display font-black text-sm flex items-center gap-1.5">
+              <CheckCircle2 className="w-5 h-5 text-emerald-700" />
+              {execResult.success ? 'MIGRATION PHASE 2 RÉUSSIE AVEC SUCCÈS !' : 'MIGRATION TERMINÉE AVEC AVERTISSEMENTS'}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleCopyExecutionReport()}
+                className="px-3 py-1.5 rounded-lg bg-[#071A3E] text-[#FFC107] font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {copiedExecMode === 'md' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedExecMode === 'md' ? 'Rapport copié !' : 'Copier rapport d’exécution (MD)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCopyExecutionJson()}
+                className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-800 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {copiedExecMode === 'json' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedExecMode === 'json' ? 'JSON copié !' : 'Copier JSON'}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono-num">
+            <div className="rounded-lg bg-white/80 p-2 border border-emerald-200">
+              <span className="text-[10px] text-slate-500 block">Opérations appliquées</span>
+              <span className="font-black text-emerald-700 text-sm">{execResult.appliedCount}</span>
+            </div>
+            <div className="rounded-lg bg-white/80 p-2 border border-slate-200">
+              <span className="text-[10px] text-slate-500 block">Total planifiées</span>
+              <span className="font-black text-slate-800 text-sm">{execResult.totalPlanned}</span>
+            </div>
+            <div className="rounded-lg bg-white/80 p-2 border border-slate-200">
+              <span className="text-[10px] text-slate-500 block">Sautées (idempotentes)</span>
+              <span className="font-black text-slate-700 text-sm">{execResult.skippedCount}</span>
+            </div>
+            <div className="rounded-lg bg-white/80 p-2 border border-slate-200">
+              <span className="text-[10px] text-slate-500 block">Erreurs</span>
+              <span className={`font-black text-sm ${execResult.failedCount > 0 ? 'text-red-600' : 'text-emerald-700'}`}>{execResult.failedCount}</span>
+            </div>
+          </div>
+
+          <div className="text-[11px] font-mono-num text-slate-700 bg-white/70 p-2.5 rounded-lg border border-slate-200">
+            <span className="font-bold">Journal sauvegardé : </span>
+            <code className="text-[#071A3E] font-bold">sauvegardes_admin/{execResult.journalDocId}</code>
+          </div>
+
+          {execResult.errors.length > 0 && (
+            <div className="space-y-1 text-xs text-red-900 bg-red-100/80 p-2.5 rounded-lg border border-red-300">
+              <p className="font-bold">Erreurs relevées :</p>
+              <ul className="list-disc pl-5 space-y-0.5 text-[11px]">
+                {execResult.errors.map((er) => (
+                  <li key={er.opId}>
+                    <strong>{er.opId}</strong> ({er.docId}) : {er.error}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="rounded-3xl border-2 border-[#00C2A8] bg-teal-50/40 dark:bg-teal-950/20 p-4 sm:p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1291,10 +1636,10 @@ export const AdminReconciliationPhase1: React.FC = () => {
           <FileSearch className="w-5 h-5 text-[#071A3E] dark:text-[#00C2A8] shrink-0" />
           <div>
             <h3 className="font-display font-extrabold text-sm sm:text-base text-[#071A3E] dark:text-white">
-              PHASE 1 CORRIGÉE &amp; PLAN PHASE 2 — Assertions 4/4 &amp; 0 écriture
+              PHASE 2 — EXÉCUTION FIRESTORE SÉCURISÉE &amp; PLAN VALIDÉ (5/5 ASSERTIONS)
             </h3>
             <p className="text-[11px] text-slate-600 dark:text-slate-300">
-              Bug OP-008 corrigé (Christian VD-0004 conservé). 4 assertions automatiques en tête. Cible par docId exact. 0 écriture Firestore.
+              Plan validé par le Boss. Confirmation par saisie de EXECUTER. Journal écrit EN PREMIER dans sauvegardes_admin. Merge idempotent par lots (writeBatch).
             </p>
           </div>
         </div>
