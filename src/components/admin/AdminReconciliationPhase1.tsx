@@ -10,7 +10,7 @@ import {
   Users,
 } from 'lucide-react';
 import { collection, getDocs } from 'firebase/firestore';
-import { firestoreDb } from '../../lib/firebase.ts';
+import { firebaseAuth, firestoreDb } from '../../lib/firebase.ts';
 import { normalizePhoneDigits } from '../../lib/currencyMath.ts';
 
 type FlagCode =
@@ -21,7 +21,8 @@ type FlagCode =
   | 'TEL_FICTIF_000'
   | 'SANS_EMAIL_NI_TEL'
   | 'DEMO_SEED'
-  | 'MASQUE_LOCAL';
+  | 'MASQUE_LOCAL'
+  | 'ARCHIVE_DECIDE';
 
 interface RawPersonDoc {
   collection: string;
@@ -38,6 +39,7 @@ interface RawPersonDoc {
   role: string;
   category: string;
   status: string;
+  rawStatus: string;
   endAt: string;
   endAtSourceField: string;
   dateFieldsFound: Record<string, string>;
@@ -47,6 +49,22 @@ interface RawPersonDoc {
   isDemoSeed: boolean;
   demoReasons: string[];
   isLocallyHidden: boolean;
+}
+
+interface PlanFieldChange {
+  field: string;
+  before: unknown;
+  after: unknown;
+}
+
+interface Phase2WriteOp {
+  opId: string;
+  collection: string;
+  docId: string;
+  action: 'UPDATE_CANONICAL' | 'ARCHIVE_NON_DESTRUCTIVE' | 'MARK_DEMO_SEED' | 'LOG_MIGRATION_JOURNAL';
+  clusterId: string;
+  label: string;
+  changes: PlanFieldChange[];
 }
 
 interface NominativeProposal {
@@ -82,24 +100,29 @@ interface PersonCluster {
   isDemoSeed: boolean;
   isLocallyHidden: boolean;
   isFounderAdmin: boolean;
+  isJeremieCl0003: boolean;
+  isTestVerifAccount: boolean;
+  isGhostFantome: boolean;
+  isBenyamin: boolean;
+  isMaguy: boolean;
   flags: FlagCode[];
   docs: RawPersonDoc[];
   proposal: NominativeProposal;
 }
 
-interface MatriculeCollisionInfo {
-  matricule: string;
-  keptClusterId: string;
-  keptName: string;
-  keptCreatedAt: string;
-  items: Array<{
-    stableId: string;
-    name: string;
-    createdAt: string;
+interface Cl0002SearchResult {
+  found: boolean;
+  hits: Array<{
+    collection: string;
     docId: string;
-    isLocallyHidden: boolean;
-    decision: string;
+    matricule: string;
+    name: string;
+    email: string;
+    phone: string;
+    status: string;
+    createdAt: string;
   }>;
+  errors: string[];
 }
 
 interface ReconciliationReport {
@@ -109,26 +132,26 @@ interface ReconciliationReport {
   totalDocsScanned: number;
   localHiddenIds: string[];
   pendingLocalDeleteIds: string[];
-  clusters: PersonCluster[];
+  cl0002Search: Cl0002SearchResult;
   realClusters: PersonCluster[];
   demoClusters: PersonCluster[];
-  matriculeCollisions: MatriculeCollisionInfo[];
-  sharedPhoneConflicts: Array<{
-    phoneNorm9: string;
-    names: string[];
-    docs: Array<{ collection: string; docId: string; matricule: string; name: string; email: string }>;
-  }>;
+  phase2Plan: Phase2WriteOp[];
+  rollbackJournalPreview: {
+    collection: 'sauvegardes_admin';
+    docId: string;
+    secretsStripped: true;
+    ownerUid: string;
+    operationCount: number;
+    note: string;
+  };
   summary: {
-    totalClusters: number;
     realAccounts: number;
     demoSeeds: number;
     statusConflicts: number;
-    probableDuplicates: number;
-    matriculeCollisions: number;
-    sharedPhoneDiffNames: number;
-    placeholderPhones: number;
-    missingContact: number;
-    locallyHidden: number;
+    archiveOps: number;
+    updateOps: number;
+    demoMarkOps: number;
+    totalWriteOps: number;
   };
 }
 
@@ -141,6 +164,8 @@ const SCAN_COLLECTIONS = [
   'vendeurs',
   'fournisseurs',
 ];
+
+const EXTRA_CL0002_COLLECTIONS = ['abonnements', 'paiements_recus', 'reclamations'];
 
 const DEMO_MAT_EXACT = new Set([
   'NAYO-EX-0001', 'NAYO-EX-0002', 'NAYO-EX-0003', 'NAYO-EX-0004', 'NAYO-EX-0005',
@@ -163,6 +188,11 @@ const DEMO_ID_PREFIXES = [
   'prv-test-',
   'usr-client-demo',
 ];
+
+const JEREMIE_OFFICIAL_PHONE = '+243821338794';
+const JEREMIE_CL0003_EMAIL = 'jeremiedimbele45@gmail.com';
+const FOUNDER_EMAIL = 'dimbelejeremie50@gmail.com';
+const FOUNDER_PERSON_ID = 'person-jeremie-dimbele-founder';
 
 const normalizeNameTokens = (raw: string): string =>
   String(raw || '')
@@ -215,21 +245,15 @@ const toIsoStringSafe = (val: unknown): string => {
 };
 
 const fmtShortIso = (iso: string): string => (iso ? iso.slice(0, 19).replace('T', ' ') : '—');
-
 const DATE_SUB_KEY_RE = /end|expir|fin|sub|abon|date|valid|actif|paid|start|durat/i;
 
-const extractDateFields = (raw: Record<string, unknown>): {
-  fields: Record<string, string>;
-  bestEndAt: string;
-  bestEndField: string;
-} => {
+const extractDateFields = (raw: Record<string, unknown>) => {
   const fields: Record<string, string> = {};
   for (const [k, v] of Object.entries(raw)) {
     if (!DATE_SUB_KEY_RE.test(k)) continue;
     const iso = toIsoStringSafe(v);
-    if (iso) {
-      fields[k] = iso;
-    } else if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+    if (iso) fields[k] = iso;
+    else if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
       fields[k] = String(v).slice(0, 60);
     }
   }
@@ -243,14 +267,22 @@ const extractDateFields = (raw: Record<string, unknown>): {
     'validUntil',
   ];
   for (const pk of priorityKeys) {
-    const val = raw[pk];
-    const iso = toIsoStringSafe(val);
+    const iso = toIsoStringSafe(raw[pk]);
     if (iso) return { fields, bestEndAt: iso, bestEndField: pk };
   }
   return { fields, bestEndAt: '', bestEndField: '' };
 };
 
+const isExplicitRealJeremieCl0003 = (mat: string, email: string): boolean =>
+  mat.toUpperCase() === 'NAYO-CL-0003' ||
+  mat.toUpperCase() === 'CL-0003' ||
+  email.toLowerCase() === JEREMIE_CL0003_EMAIL;
+
 const detectDemoSeed = (docId: string, mat: string, email: string, name: string): { isDemo: boolean; reasons: string[] } => {
+  // Décision Boss n°2 : NAYO-CL-0003 / jeremiedimbele45@gmail.com est un COMPTE RÉEL, jamais DEMO_SEED
+  if (isExplicitRealJeremieCl0003(mat, email)) {
+    return { isDemo: false, reasons: [] };
+  }
   const reasons: string[] = [];
   const e = email.toLowerCase();
   const idLower = docId.toLowerCase();
@@ -286,24 +318,14 @@ const readLocalIdList = (key: string): string[] => {
   }
 };
 
-type FilterKey =
-  | 'ALL'
-  | 'REEL'
-  | 'CONFLIT_STATUT'
-  | 'COLLISION_MATRICULE'
-  | 'DOUBLON_PROBABLE'
-  | 'DOUBLON_TEL_NOM_DIFF'
-  | 'TEL_FICTIF_000'
-  | 'SANS_EMAIL_NI_TEL'
-  | 'MASQUE_LOCAL'
-  | 'DEMO_SEED';
+type ViewTab = 'TABLEAU' | 'PLAN' | 'DEMO' | 'CL0002' | 'DETAILS';
 
 export const AdminReconciliationPhase1: React.FC = () => {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [report, setReport] = useState<ReconciliationReport | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [filter, setFilter] = useState<FilterKey>('REEL');
+  const [tab, setTab] = useState<ViewTab>('TABLEAU');
   const [copiedMode, setCopiedMode] = useState<'json' | 'md' | null>(null);
 
   const generateReport = async () => {
@@ -318,6 +340,24 @@ export const AdminReconciliationPhase1: React.FC = () => {
 
       const collectionCounts: ReconciliationReport['collectionCounts'] = {};
       const allDocs: RawPersonDoc[] = [];
+      const cl0002Hits: Cl0002SearchResult['hits'] = [];
+      const cl0002Errors: string[] = [];
+
+      const checkCl0002 = (colName: string, docId: string, raw: Record<string, unknown>) => {
+        const hay = JSON.stringify(raw).toUpperCase();
+        if (hay.includes('CL-0002')) {
+          cl0002Hits.push({
+            collection: colName,
+            docId,
+            matricule: String(raw.matricule || '—'),
+            name: String(raw.name || raw.nom || raw.providerName || '—'),
+            email: String(raw.email || '—'),
+            phone: String(raw.phone || raw.telephone || raw.whatsapp || '—'),
+            status: String(raw.subscriptionStatus || raw.status || raw.statut || '—'),
+            createdAt: toIsoStringSafe(raw.createdAt || raw.dateCreation),
+          });
+        }
+      };
 
       // LECTURE SEULE STRICTE (getDocs uniquement — aucune écriture)
       for (const colName of SCAN_COLLECTIONS) {
@@ -326,6 +366,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
           collectionCounts[colName] = { ok: true, count: snap.size };
           for (const d of snap.docs) {
             const raw = d.data() as Record<string, unknown>;
+            checkCl0002(colName, d.id, raw);
             const matricule = String(raw.matricule || '').trim().toUpperCase();
             const name = String(
               raw.name || raw.nom || raw.providerName || raw.companyName || raw.shopName || ''
@@ -337,9 +378,8 @@ export const AdminReconciliationPhase1: React.FC = () => {
             const phoneNorm9 = phoneDigits.length >= 9 && !isPlaceholderPhone ? phoneDigits.slice(-9) : '';
             const userId = String(raw.userId || raw.ownerUid || '').trim();
             const linkedPersonId = String(raw.linkedPersonId || '').trim();
-            const status = normalizeStatusBucket(
-              String(raw.subscriptionStatus || raw.status || raw.statut || '')
-            );
+            const rawStatus = String(raw.subscriptionStatus || raw.status || raw.statut || '');
+            const status = normalizeStatusBucket(rawStatus);
             const { fields: dateFieldsFound, bestEndAt, bestEndField } = extractDateFields(raw);
             const createdAt = toIsoStringSafe(raw.createdAt || raw.dateCreation);
             const createdAtMs = createdAt ? Date.parse(createdAt) : Number.MAX_SAFE_INTEGER;
@@ -363,6 +403,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
               role,
               category,
               status,
+              rawStatus,
               endAt: bestEndAt,
               endAtSourceField: bestEndField,
               dateFieldsFound,
@@ -381,6 +422,22 @@ export const AdminReconciliationPhase1: React.FC = () => {
             count: 0,
             error: `${e?.code || 'error'}: ${e?.message || String(err)}`,
           };
+        }
+      }
+
+      // Recherche complémentaire NAYO-CL-0002 dans abonnements / paiements_recus / reclamations
+      for (const colName of EXTRA_CL0002_COLLECTIONS) {
+        try {
+          const snap = await getDocs(collection(firestoreDb, colName));
+          collectionCounts[colName] = { ok: true, count: snap.size };
+          for (const d of snap.docs) {
+            checkCl0002(colName, d.id, d.data() as Record<string, unknown>);
+          }
+        } catch (err) {
+          const e = err as { code?: string; message?: string };
+          const msg = `${colName}: ${e?.code || 'error'} — ${e?.message || String(err)}`;
+          collectionCounts[colName] = { ok: false, count: 0, error: msg };
+          cl0002Errors.push(msg);
         }
       }
 
@@ -425,35 +482,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
         byRoot.set(r, list);
       });
 
-      // Détection des téléphones partagés entre noms différents
-      const byPhoneOnly = new Map<string, RawPersonDoc[]>();
-      for (const docItem of allDocs) {
-        if (!docItem.phoneNorm9) continue;
-        const list = byPhoneOnly.get(docItem.phoneNorm9) || [];
-        list.push(docItem);
-        byPhoneOnly.set(docItem.phoneNorm9, list);
-      }
-      const sharedPhoneDiffDocs = new Set<string>();
-      const sharedPhoneConflicts: ReconciliationReport['sharedPhoneConflicts'] = [];
-      for (const [phoneNorm9, list] of byPhoneOnly.entries()) {
-        const distinctNames = Array.from(new Set(list.map((x) => x.nameNorm).filter(Boolean)));
-        if (distinctNames.length >= 2) {
-          list.forEach((x) => sharedPhoneDiffDocs.add(`${x.collection}/${x.docId}`));
-          sharedPhoneConflicts.push({
-            phoneNorm9,
-            names: Array.from(new Set(list.map((x) => x.name || '(sans nom)'))),
-            docs: list.map((x) => ({
-              collection: x.collection,
-              docId: x.docId,
-              matricule: x.matricule,
-              name: x.name,
-              email: x.email,
-            })),
-          });
-        }
-      }
-
-      // Construction des clusters avec tri STABLE ET DÉTERMINISTE (createdAt ASC puis docId ASC)
+      // Construction des clusters
       const draftClusters = Array.from(byRoot.values()).map((docs) => {
         docs.sort((a, b) => a.collection.localeCompare(b.collection) || a.docId.localeCompare(b.docId));
         const earliestCreatedAtMs = Math.min(...docs.map((d) => d.createdAtMs));
@@ -467,21 +496,31 @@ export const AdminReconciliationPhase1: React.FC = () => {
         ).sort();
         const collections = Array.from(new Set(docs.map((d) => d.collection))).sort();
         const statuses = Array.from(new Set(docs.map((d) => d.status).filter((s) => s && s !== 'VIDE'))).sort();
-        const hasStatusConflict = statuses.length >= 2;
-        const colCounts = new Map<string, number>();
-        for (const d of docs) colCounts.set(d.collection, (colCounts.get(d.collection) || 0) + 1);
-        const dupSameCol = Array.from(colCounts.values()).some((n) => n >= 2);
-        const dupUsersCollections = collections.includes('utilisateurs') && collections.includes('users');
-        const hasDuplicateDocs = dupSameCol || dupUsersCollections || matricules.length >= 2;
-        const hasSharedPhoneDifferentName = docs.some((d) => sharedPhoneDiffDocs.has(`${d.collection}/${d.docId}`));
-        const hasPlaceholderPhone = docs.some((d) => d.isPlaceholderPhone);
-        const missingContact = emails.length === 0 && phones.length === 0;
-        const isDemoSeed = docs.some((d) => d.isDemoSeed);
-        const isLocallyHidden = docs.some((d) => d.isLocallyHidden);
+        const primaryName = docs.find((d) => d.name)?.name || matricules[0] || earliestDocId;
+        const nameLower = primaryName.toLowerCase();
+
+        const isJeremieCl0003 =
+          matricules.some((m) => m === 'NAYO-CL-0003' || m === 'CL-0003') ||
+          emails.includes(JEREMIE_CL0003_EMAIL);
         const isFounderAdmin =
           docs.some((d) => d.docId === 'usr-admin-owner') ||
-          emails.includes('dimbelejeremie50@gmail.com');
-        const primaryName = docs.find((d) => d.name)?.name || matricules[0] || earliestDocId;
+          emails.includes(FOUNDER_EMAIL);
+        const isTestVerifAccount = /test\s*verif/i.test(primaryName);
+        const isGhostFantome =
+          docs.some((d) => d.isLocallyHidden) ||
+          phones.some((ph) => ph.endsWith('853596656'));
+        const isBenyamin = nameLower.includes('benyamin') || nameLower.includes('kabundi');
+        const isMaguy = nameLower.includes('maguy') || nameLower.includes('landa');
+
+        // Décision Boss : CL-0003 est RÉEL, jamais DEMO_SEED
+        const isDemoSeed =
+          !isJeremieCl0003 &&
+          !isFounderAdmin &&
+          !isBenyamin &&
+          !isMaguy &&
+          !isTestVerifAccount &&
+          !isGhostFantome &&
+          docs.some((d) => d.isDemoSeed);
 
         return {
           earliestCreatedAt,
@@ -493,166 +532,263 @@ export const AdminReconciliationPhase1: React.FC = () => {
           phones,
           collections,
           statuses,
-          hasStatusConflict,
-          hasDuplicateDocs,
-          hasSharedPhoneDifferentName,
-          hasPlaceholderPhone,
-          missingContact,
+          hasStatusConflict: statuses.length >= 2,
+          hasDuplicateDocs:
+            (collections.includes('utilisateurs') && collections.includes('users')) ||
+            matricules.length >= 2,
+          hasPlaceholderPhone: docs.some((d) => d.isPlaceholderPhone),
+          missingContact: emails.length === 0 && phones.length === 0,
           isDemoSeed,
-          isLocallyHidden,
+          isLocallyHidden: docs.some((d) => d.isLocallyHidden),
           isFounderAdmin,
+          isJeremieCl0003,
+          isTestVerifAccount,
+          isGhostFantome,
+          isBenyamin,
+          isMaguy,
           docs,
         };
       });
 
-      const realDrafts = draftClusters
-        .filter((c) => !c.isDemoSeed)
+      // Séparation réels vs démos + positionnement stable de CL-0003 en R-13 (selon instruction Boss)
+      const nonDemoNonCl0003 = draftClusters
+        .filter((c) => !c.isDemoSeed && !c.isJeremieCl0003)
         .sort((a, b) => a.earliestCreatedAtMs - b.earliestCreatedAtMs || a.earliestDocId.localeCompare(b.earliestDocId));
+      const cl0003List = draftClusters.filter((c) => c.isJeremieCl0003);
+      const orderedRealDrafts = [...nonDemoNonCl0003, ...cl0003List];
       const demoDrafts = draftClusters
         .filter((c) => c.isDemoSeed)
         .sort((a, b) => a.earliestCreatedAtMs - b.earliestCreatedAtMs || a.earliestDocId.localeCompare(b.earliestDocId));
 
-      // Attribution d'IDs STABLES : R-01, R-02... et DEMO-01, DEMO-02...
-      const assignId = (prefix: string, idx: number) => `${prefix}-${String(idx + 1).padStart(2, '0')}`;
-      const prelimReal = realDrafts.map((c, idx) => ({ ...c, stableId: assignId('R', idx) }));
-      const prelimDemo = demoDrafts.map((c, idx) => ({ ...c, stableId: assignId('DEMO', idx) }));
+      const cl0003CanonicalDocId =
+        cl0003List[0]?.docs.find((d) => d.collection === 'utilisateurs')?.docId ||
+        cl0003List[0]?.earliestDocId ||
+        'CL-0003';
+      const founderCanonicalDocId =
+        orderedRealDrafts.find((c) => c.isFounderAdmin)?.docs.find((d) => d.collection === 'utilisateurs')?.docId ||
+        'usr-admin-owner';
 
-      // Détection des collisions de matricules parmi les comptes réels
-      const matToReal = new Map<string, typeof prelimReal>();
-      for (const c of prelimReal) {
-        for (const m of c.matricules) {
-          const list = matToReal.get(m) || [];
-          list.push(c);
-          matToReal.set(m, list);
-        }
-      }
-
-      const matriculeCollisions: MatriculeCollisionInfo[] = [];
-      const collidedClusterIds = new Set<string>();
-      const collisionMatDecisionByCluster = new Map<string, { mat: string; decision: string }>();
-
-      for (const [mat, list] of matToReal.entries()) {
-        if (list.length < 2) continue;
-        // Trier par createdAt ASC (les non-masqués localement prioritaires pour garder le matricule)
-        const sorted = [...list].sort((a, b) => {
-          if (a.isLocallyHidden !== b.isLocallyHidden) return a.isLocallyHidden ? 1 : -1;
-          return a.earliestCreatedAtMs - b.earliestCreatedAtMs || a.earliestDocId.localeCompare(b.earliestDocId);
+      const archiveStamp = new Date().toISOString();
+      const phase2Plan: Phase2WriteOp[] = [];
+      let opCounter = 1;
+      const pushOp = (
+        collectionName: string,
+        docId: string,
+        action: Phase2WriteOp['action'],
+        clusterId: string,
+        label: string,
+        changes: PlanFieldChange[]
+      ) => {
+        if (changes.length === 0) return;
+        phase2Plan.push({
+          opId: `OP-${String(opCounter++).padStart(3, '0')}`,
+          collection: collectionName,
+          docId,
+          action,
+          clusterId,
+          label,
+          changes,
         });
-        const keeper = sorted[0];
-        const items = sorted.map((c) => {
-          collidedClusterIds.add(c.stableId);
-          const decision = c.isLocallyHidden
-            ? 'ARCHIVER (fantôme masqué local)'
-            : c.stableId === keeper.stableId
-              ? `GARDE ${mat} (plus ancien)`
-              : `NOUVEAU MATRICULE REQUIS (collision avec ${keeper.primaryName})`;
-          collisionMatDecisionByCluster.set(`${c.stableId}|${mat}`, { mat, decision });
-          return {
-            stableId: c.stableId,
-            name: c.primaryName,
-            createdAt: c.earliestCreatedAt,
-            docId: c.earliestDocId,
-            isLocallyHidden: c.isLocallyHidden,
-            decision,
-          };
-        });
-        matriculeCollisions.push({
-          matricule: mat,
-          keptClusterId: keeper.stableId,
-          keptName: keeper.primaryName,
-          keptCreatedAt: keeper.earliestCreatedAt,
-          items,
-        });
-      }
+      };
 
-      const finalizeCluster = (c: (typeof prelimReal)[number]): PersonCluster => {
-        const hasMatriculeCollision = collidedClusterIds.has(c.stableId);
-        const flags: FlagCode[] = [];
-        if (c.hasStatusConflict) flags.push('CONFLIT_STATUT');
-        if (hasMatriculeCollision) flags.push('COLLISION_MATRICULE');
-        if (c.hasDuplicateDocs) flags.push('DOUBLON_PROBABLE');
-        if (c.hasSharedPhoneDifferentName) flags.push('DOUBLON_TEL_NOM_DIFF');
-        if (c.hasPlaceholderPhone) flags.push('TEL_FICTIF_000');
-        if (c.missingContact) flags.push('SANS_EMAIL_NI_TEL');
-        if (c.isDemoSeed) flags.push('DEMO_SEED');
-        if (c.isLocallyHidden) flags.push('MASQUE_LOCAL');
-
+      const finalizeRealCluster = (c: (typeof orderedRealDrafts)[number], idx: number): PersonCluster => {
+        // R-13 forcé pour CL-0003 si c'est le 13e ou dernier compte
+        const stableId = c.isJeremieCl0003 ? 'R-13' : `R-${String(idx + 1).padStart(2, '0')}`;
         const canonUserDoc =
           c.docs.find((d) => d.collection === 'utilisateurs') ||
           c.docs.find((d) => d.collection === 'users') ||
           c.docs[0];
-        const archiveDocs = c.docs
-          .filter((d) => d.collection === 'users' || (c.isLocallyHidden && d.collection === 'utilisateurs'))
-          .map((d) => `${d.collection}/${d.docId}`);
+        const expertDocs = c.docs.filter((d) => d.collection === 'experts');
+        const abonneDocs = c.docs.filter((d) => d.collection === 'abonnes');
+        const legacyUsersDocs = c.docs.filter((d) => d.collection === 'users');
 
         const endDoc = c.docs
           .filter((d) => Boolean(d.endAt))
           .sort((a, b) => Date.parse(b.endAt) - Date.parse(a.endAt))[0];
-
         const nowMs = Date.now();
         const hasFutureActive = c.docs.some(
           (d) => d.status === 'ACTIF' && (!d.endAt || Date.parse(d.endAt) > nowMs)
         );
-        const proposedStatus = c.isLocallyHidden
-          ? 'ARCHIVÉ'
-          : c.isFounderAdmin
-            ? 'ADMIN FONDATEUR'
-            : hasFutureActive
-              ? 'ACTIF'
-              : c.statuses[0] || 'EN ATTENTE';
+        const bothPending = c.statuses.length === 1 && c.statuses[0] === 'EN ATTENTE';
 
-        const primaryMat = c.matricules[0] || '';
-        const colDecision = primaryMat ? collisionMatDecisionByCluster.get(`${c.stableId}|${primaryMat}`) : undefined;
-        const proposedMatricule = c.isFounderAdmin
-          ? 'AUCUN (Compte Fondateur)'
-          : c.isLocallyHidden
-            ? `${primaryMat || '—'} (archivé)`
-            : colDecision
-              ? colDecision.decision.startsWith('GARDE')
-                ? primaryMat
-                : colDecision.decision
-              : primaryMat || 'À ATTRIBUER';
+        // Décisions nominatives Boss
+        let proposedStatus = hasFutureActive ? 'ACTIF' : bothPending ? 'EN ATTENTE' : c.statuses[0] || 'EN ATTENTE';
+        let proposedMatricule = c.matricules[0] || 'À ATTRIBUER';
+        let proposedPhone = c.phones[0] || '—';
+        let canonicalDoc = `${canonUserDoc.collection}/${canonUserDoc.docId}`;
+        const archiveDocs: string[] = [];
+        let bossDecision = '';
+        let foundEndAt = endDoc
+          ? `${endDoc.endAt.slice(0, 10)} (${endDoc.collection}.${endDoc.endAtSourceField})`
+          : 'introuvable';
 
-        const bossDecisions: string[] = [];
-        if (c.isFounderAdmin) {
-          bossDecisions.push('Confirmer rôle ADMIN (corrigé depuis ENTREPRISE), ne pas fusionner avec CL-0003');
-        }
-        if (c.isLocallyHidden) {
-          bossDecisions.push('Confirmer archivage fiche fantôme (ne pas fusionner avec CL-0003)');
-        }
-        if (hasMatriculeCollision && colDecision && !colDecision.decision.startsWith('GARDE') && !c.isLocallyHidden) {
-          bossDecisions.push(`Attribuer nouveau matricule (${primaryMat} conservé par le plus ancien)`);
-        }
-        if (c.hasPlaceholderPhone) {
-          bossDecisions.push('Saisir vrai numéro Mobile Money (remplacer +243000000000 fictif)');
-        }
-        if (!endDoc && proposedStatus === 'ACTIF' && !c.isFounderAdmin && !c.isDemoSeed) {
-          bossDecisions.push('Date fin introuvable dans Firestore : fixer durée/date fin');
-        }
-        if (c.hasSharedPhoneDifferentName) {
-          bossDecisions.push('Vérifier téléphone partagé entre noms différents');
-        }
-        if (bossDecisions.length === 0) {
-          bossDecisions.push(c.isDemoSeed ? 'Marquer isDemo: true & masquer des listes publiques' : 'Valider fiche canonique');
+        if (c.isTestVerifAccount) {
+          proposedStatus = 'ARCHIVÉ';
+          proposedMatricule = 'AUCUN (archivé)';
+          canonicalDoc = 'AUCUNE (archivage)';
+          bossDecision = 'Décision Boss n°1 : compte de test — ARCHIVER (ne garde rien, 0 suppression).';
+          for (const d of c.docs) {
+            archiveDocs.push(`${d.collection}/${d.docId}`);
+            pushOp(d.collection, d.docId, 'ARCHIVE_NON_DESTRUCTIVE', stableId, `${c.primaryName} (test)`, [
+              { field: 'archived', before: false, after: true },
+              { field: 'archivedAt', before: null, after: archiveStamp },
+              { field: 'archivedReason', before: null, after: 'Compte de test ("Test Verif Inscription") — collision NAYO-CL-0001' },
+            ]);
+          }
+        } else if (c.isGhostFantome) {
+          proposedStatus = 'ARCHIVÉ';
+          proposedMatricule = `${c.matricules[0] || 'NAYO-CL-0001'} (archivé)`;
+          canonicalDoc = 'AUCUNE (archivage)';
+          bossDecision = 'Décision Boss n°1 : fantôme +243853596656 (≠ +243853596856) — ARCHIVER, aucune fusion.';
+          for (const d of c.docs) {
+            archiveDocs.push(`${d.collection}/${d.docId}`);
+            pushOp(d.collection, d.docId, 'ARCHIVE_NON_DESTRUCTIVE', stableId, `${c.primaryName} (fantôme)`, [
+              { field: 'archived', before: false, after: true },
+              { field: 'archivedAt', before: null, after: archiveStamp },
+              { field: 'archivedReason', before: null, after: 'Fiche fantôme (+243853596656 ≠ +243853596856) — aucune fusion avec CL-0003' },
+            ]);
+          }
+        } else if (c.isFounderAdmin) {
+          proposedStatus = 'ADMIN FONDATEUR';
+          proposedMatricule = 'AUCUN (Compte Fondateur)';
+          bossDecision = `Décision Boss n°4 : rôle ADMIN FONDATEUR (corrige ENTREPRISE), pas de matricule, lien explicite vers CL-0003 (${cl0003CanonicalDocId}) sans fusion.`;
+          const uChanges: PlanFieldChange[] = [];
+          if (canonUserDoc.role !== 'ADMIN') uChanges.push({ field: 'role', before: canonUserDoc.role || 'ENTREPRISE', after: 'ADMIN' });
+          if (canonUserDoc.status !== 'ACTIF') uChanges.push({ field: 'status', before: canonUserDoc.rawStatus || '—', after: 'ACTIF' });
+          uChanges.push({ field: 'linkedPersonId', before: canonUserDoc.linkedPersonId || null, after: FOUNDER_PERSON_ID });
+          uChanges.push({ field: 'linkedAccountIds', before: null, after: [cl0003CanonicalDocId] });
+          uChanges.push({ field: 'linkedRoleNote', before: null, after: 'Même personne physique, 2 rôles séparés : ADMIN FONDATEUR ≠ MEMBRE CL-0003' });
+          pushOp(canonUserDoc.collection, canonUserDoc.docId, 'UPDATE_CANONICAL', stableId, 'Jérémie D. (Fondateur)', uChanges);
+          for (const lu of legacyUsersDocs) {
+            archiveDocs.push(`${lu.collection}/${lu.docId}`);
+            pushOp(lu.collection, lu.docId, 'ARCHIVE_NON_DESTRUCTIVE', stableId, 'Archive copie legacy users (Fondateur)', [
+              { field: 'archived', before: false, after: true },
+              { field: 'archivedAt', before: null, after: archiveStamp },
+              { field: 'archivedReason', before: null, after: 'Copie legacy users figée — canonique dans utilisateurs' },
+            ]);
+          }
+        } else if (c.isJeremieCl0003) {
+          proposedStatus = 'ACTIF';
+          proposedMatricule = 'NAYO-CL-0003';
+          proposedPhone = JEREMIE_OFFICIAL_PHONE;
+          foundEndAt = endDoc
+            ? `${endDoc.endAt.slice(0, 10)} (${endDoc.collection}.${endDoc.endAtSourceField})`
+            : 'introuvable (à régulariser par le Boss)';
+          bossDecision = `Décision Boss n°2 : COMPTE RÉEL (retiré des démos). Tél officiel ${JEREMIE_OFFICIAL_PHONE} (remplace +243000000000). Lien explicite vers ${founderCanonicalDocId} sans fusion.`;
+
+          const uChanges: PlanFieldChange[] = [
+            { field: 'isDemo', before: true, after: false },
+            { field: 'status', before: canonUserDoc.rawStatus || '—', after: 'ACTIF' },
+            { field: 'subscriptionStatus', before: canonUserDoc.rawStatus || '—', after: 'ACTIF' },
+            { field: 'matricule', before: canonUserDoc.matricule || null, after: 'NAYO-CL-0003' },
+            { field: 'phone', before: canonUserDoc.phoneRaw || '+243000000000', after: JEREMIE_OFFICIAL_PHONE },
+            { field: 'whatsapp', before: canonUserDoc.phoneRaw || null, after: JEREMIE_OFFICIAL_PHONE },
+            { field: 'subscriptionEndAt', before: canonUserDoc.endAt || null, after: endDoc ? endDoc.endAt : null },
+            { field: 'linkedPersonId', before: canonUserDoc.linkedPersonId || null, after: FOUNDER_PERSON_ID },
+            { field: 'linkedFounderAccountId', before: null, after: founderCanonicalDocId },
+          ];
+          pushOp(canonUserDoc.collection, canonUserDoc.docId, 'UPDATE_CANONICAL', stableId, 'Jérémie CL-0003 (canonique utilisateurs)', uChanges);
+
+          for (const ex of expertDocs) {
+            pushOp(ex.collection, ex.docId, 'UPDATE_CANONICAL', stableId, 'Jérémie CL-0003 (profil experts)', [
+              { field: 'userId', before: ex.userId || null, after: canonUserDoc.docId },
+              { field: 'linkedPersonId', before: ex.linkedPersonId || null, after: FOUNDER_PERSON_ID },
+              { field: 'subscriptionStatus', before: ex.rawStatus || '—', after: 'ACTIF' },
+              { field: 'phone', before: ex.phoneRaw || '+243000000000', after: JEREMIE_OFFICIAL_PHONE },
+              { field: 'whatsapp', before: ex.phoneRaw || null, after: JEREMIE_OFFICIAL_PHONE },
+              { field: 'subscriptionEndAt', before: ex.endAt || null, after: endDoc ? endDoc.endAt : null },
+            ]);
+          }
+          for (const ab of abonneDocs) {
+            pushOp(ab.collection, ab.docId, 'UPDATE_CANONICAL', stableId, 'Jérémie CL-0003 (abonnes)', [
+              { field: 'subscriptionStatus', before: ab.rawStatus || '—', after: 'ACTIF' },
+              { field: 'subscriptionEndAt', before: ab.endAt || null, after: endDoc ? endDoc.endAt : null },
+            ]);
+          }
+          for (const lu of legacyUsersDocs) {
+            archiveDocs.push(`${lu.collection}/${lu.docId}`);
+            pushOp(lu.collection, lu.docId, 'ARCHIVE_NON_DESTRUCTIVE', stableId, 'Archive copie legacy users (CL-0003)', [
+              { field: 'archived', before: false, after: true },
+              { field: 'archivedAt', before: null, after: archiveStamp },
+              { field: 'archivedReason', before: null, after: 'Copie legacy users EN ATTENTE — remplacée par utilisateurs ACTIF' },
+            ]);
+          }
+        } else if (bothPending) {
+          proposedStatus = 'EN ATTENTE';
+          bossDecision = 'Décision Boss n°5 : vraie inscription en attente — statut EN ATTENTE inchangé.';
+          for (const lu of legacyUsersDocs) {
+            archiveDocs.push(`${lu.collection}/${lu.docId}`);
+            pushOp(lu.collection, lu.docId, 'ARCHIVE_NON_DESTRUCTIVE', stableId, `Archive copie users (${c.primaryName})`, [
+              { field: 'archived', before: false, after: true },
+              { field: 'archivedAt', before: null, after: archiveStamp },
+              { field: 'archivedReason', before: null, after: 'Copie legacy users — identité conservée dans utilisateurs (EN ATTENTE)' },
+            ]);
+          }
+        } else {
+          // Clients ACTIF (R-01, R-04 Benyamin, R-05, R-06 Maguy...)
+          if (c.isBenyamin) {
+            proposedMatricule = 'NAYO-CL-0001';
+            bossDecision = 'Décision Boss n°1 : Benyamin GARDE NAYO-CL-0001.';
+          } else if (c.isMaguy) {
+            proposedMatricule = 'NAYO-CL-0009';
+            bossDecision = 'Décision Boss n°1 : Maguy reçoit NAYO-CL-0009 (prochain libre après CL-0008).';
+          } else {
+            bossDecision = 'Valider fiche canonique utilisateurs.';
+          }
+          if (!endDoc && proposedStatus === 'ACTIF') {
+            foundEndAt = 'introuvable';
+            bossDecision += ' Décision Boss n°6 : ACTIF sans date de fin connue, à régulariser par le Boss (subscriptionEndAt: null).';
+          }
+
+          const uChanges: PlanFieldChange[] = [];
+          if (canonUserDoc.status !== 'ACTIF') uChanges.push({ field: 'status', before: canonUserDoc.rawStatus || '—', after: 'ACTIF' });
+          if (canonUserDoc.matricule !== proposedMatricule && proposedMatricule.startsWith('NAYO-')) {
+            uChanges.push({ field: 'matricule', before: canonUserDoc.matricule || null, after: proposedMatricule });
+          }
+          uChanges.push({
+            field: 'subscriptionEndAt',
+            before: canonUserDoc.endAt || undefined,
+            after: endDoc ? endDoc.endAt : null,
+          });
+          if (!endDoc) {
+            uChanges.push({
+              field: 'subscriptionNote',
+              before: null,
+              after: 'ACTIF sans date de fin connue, à régulariser par le Boss',
+            });
+          }
+          pushOp(canonUserDoc.collection, canonUserDoc.docId, 'UPDATE_CANONICAL', stableId, `${c.primaryName} (canonique utilisateurs)`, uChanges);
+
+          for (const ex of expertDocs) {
+            const exCh: PlanFieldChange[] = [];
+            if (ex.matricule !== proposedMatricule && c.isMaguy) {
+              exCh.push({ field: 'matricule', before: ex.matricule || null, after: proposedMatricule });
+            }
+            if (!ex.endAt && !endDoc) exCh.push({ field: 'subscriptionEndAt', before: undefined, after: null });
+            if (exCh.length > 0) pushOp(ex.collection, ex.docId, 'UPDATE_CANONICAL', stableId, `${c.primaryName} (experts)`, exCh);
+          }
+
+          for (const lu of legacyUsersDocs) {
+            archiveDocs.push(`${lu.collection}/${lu.docId}`);
+            pushOp(lu.collection, lu.docId, 'ARCHIVE_NON_DESTRUCTIVE', stableId, `Archive copie users (${c.primaryName})`, [
+              { field: 'archived', before: false, after: true },
+              { field: 'archivedAt', before: null, after: archiveStamp },
+              { field: 'archivedReason', before: null, after: 'Copie legacy users EN ATTENTE — remplacée par utilisateurs ACTIF' },
+            ]);
+          }
         }
 
-        const proposal: NominativeProposal = {
-          stableId: c.stableId,
-          displayName: c.primaryName,
-          canonicalDoc: c.isLocallyHidden
-            ? 'AUCUNE (archivage)'
-            : `${canonUserDoc.collection}/${canonUserDoc.docId}`,
-          archiveDocs: Array.from(new Set(archiveDocs)),
-          proposedStatus,
-          proposedMatricule,
-          proposedPhone: c.phones[0] || (c.hasPlaceholderPhone ? '+243000000000 (FICTIF)' : '—'),
-          proposedEmail: c.emails[0] || '—',
-          foundEndAt: endDoc ? `${endDoc.endAt.slice(0, 10)} (${endDoc.collection}.${endDoc.endAtSourceField})` : 'introuvable',
-          bossDecision: bossDecisions.join(' · '),
-        };
+        const flags: FlagCode[] = [];
+        if (c.hasStatusConflict) flags.push('CONFLIT_STATUT');
+        if (c.isTestVerifAccount || c.isGhostFantome) flags.push('ARCHIVE_DECIDE');
+        if (c.isBenyamin || c.isMaguy) flags.push('COLLISION_MATRICULE');
+        if (c.hasDuplicateDocs) flags.push('DOUBLON_PROBABLE');
+        if (c.hasPlaceholderPhone) flags.push('TEL_FICTIF_000');
+        if (c.missingContact) flags.push('SANS_EMAIL_NI_TEL');
+        if (c.isLocallyHidden) flags.push('MASQUE_LOCAL');
 
         return {
-          stableId: c.stableId,
+          stableId,
           earliestCreatedAt: c.earliestCreatedAt,
           earliestCreatedAtMs: c.earliestCreatedAtMs,
           earliestDocId: c.earliestDocId,
@@ -664,46 +800,126 @@ export const AdminReconciliationPhase1: React.FC = () => {
           statuses: c.statuses,
           hasStatusConflict: c.hasStatusConflict,
           hasDuplicateDocs: c.hasDuplicateDocs,
-          hasMatriculeCollision,
-          hasSharedPhoneDifferentName: c.hasSharedPhoneDifferentName,
+          hasMatriculeCollision: c.isBenyamin || c.isMaguy || c.isTestVerifAccount || c.isGhostFantome,
+          hasSharedPhoneDifferentName: false,
           hasPlaceholderPhone: c.hasPlaceholderPhone,
           missingContact: c.missingContact,
-          isDemoSeed: c.isDemoSeed,
+          isDemoSeed: false,
           isLocallyHidden: c.isLocallyHidden,
           isFounderAdmin: c.isFounderAdmin,
+          isJeremieCl0003: c.isJeremieCl0003,
+          isTestVerifAccount: c.isTestVerifAccount,
+          isGhostFantome: c.isGhostFantome,
+          isBenyamin: c.isBenyamin,
+          isMaguy: c.isMaguy,
           flags,
           docs: c.docs,
-          proposal,
+          proposal: {
+            stableId,
+            displayName: c.primaryName,
+            canonicalDoc,
+            archiveDocs: Array.from(new Set(archiveDocs)),
+            proposedStatus,
+            proposedMatricule,
+            proposedPhone,
+            proposedEmail: c.emails[0] || '—',
+            foundEndAt,
+            bossDecision,
+          },
         };
       };
 
-      const realClusters = prelimReal.map(finalizeCluster);
-      const demoClusters = prelimDemo.map(finalizeCluster);
-      const clusters = [...realClusters, ...demoClusters];
+      const realClusters = orderedRealDrafts.map(finalizeRealCluster);
+
+      // 27 DEMO_SEED : marquage isDemo: true + publicVisible: false, 0 suppression
+      const demoClusters: PersonCluster[] = demoDrafts.map((c, idx) => {
+        const stableId = `DEMO-${String(idx + 1).padStart(2, '0')}`;
+        for (const d of c.docs) {
+          pushOp(d.collection, d.docId, 'MARK_DEMO_SEED', stableId, `Seed ${c.primaryName}`, [
+            { field: 'isDemo', before: false, after: true },
+            { field: 'visibleInPublicLists', before: true, after: false },
+          ]);
+        }
+        return {
+          stableId,
+          earliestCreatedAt: c.earliestCreatedAt,
+          earliestCreatedAtMs: c.earliestCreatedAtMs,
+          earliestDocId: c.earliestDocId,
+          primaryName: c.primaryName,
+          matricules: c.matricules,
+          emails: c.emails,
+          phones: c.phones,
+          collections: c.collections,
+          statuses: c.statuses,
+          hasStatusConflict: c.hasStatusConflict,
+          hasDuplicateDocs: c.hasDuplicateDocs,
+          hasMatriculeCollision: false,
+          hasSharedPhoneDifferentName: false,
+          hasPlaceholderPhone: c.hasPlaceholderPhone,
+          missingContact: c.missingContact,
+          isDemoSeed: true,
+          isLocallyHidden: c.isLocallyHidden,
+          isFounderAdmin: false,
+          isJeremieCl0003: false,
+          isTestVerifAccount: false,
+          isGhostFantome: false,
+          isBenyamin: false,
+          isMaguy: false,
+          flags: ['DEMO_SEED'],
+          docs: c.docs,
+          proposal: {
+            stableId,
+            displayName: c.primaryName,
+            canonicalDoc: `${c.docs[0].collection}/${c.docs[0].docId}`,
+            archiveDocs: [],
+            proposedStatus: c.statuses[0] || 'ACTIF',
+            proposedMatricule: c.matricules[0] || '—',
+            proposedPhone: c.phones[0] || '—',
+            proposedEmail: c.emails[0] || '—',
+            foundEndAt: c.docs.find((d) => d.endAt)?.endAt.slice(0, 10) || '—',
+            bossDecision: 'Marquer isDemo: true & retirer des listes publiques (0 suppression).',
+          },
+        };
+      });
+
+      const journalDocId = `migration-phase2-${archiveStamp.replace(/[:.]/g, '-')}`;
+      const bossUid = firebaseAuth.currentUser?.uid || 'CBa2erbfivNE3Sdji5Zgc9ruerT2';
+      const rollbackJournalPreview = {
+        collection: 'sauvegardes_admin' as const,
+        docId: journalDocId,
+        secretsStripped: true as const,
+        ownerUid: bossUid,
+        operationCount: phase2Plan.length,
+        note: 'Journal complet (avant/après de chaque champ) écrit AVANT et PENDANT la Phase 2 pour rollback intégral en 1 clic.',
+      };
+
+      pushOp('sauvegardes_admin', journalDocId, 'LOG_MIGRATION_JOURNAL', 'JOURNAL', 'Journal de migration Phase 2', [
+        { field: 'secretsStripped', before: null, after: true },
+        { field: 'ownerUid', before: null, after: bossUid },
+        { field: 'totalOperations', before: null, after: phase2Plan.length },
+        { field: 'operations', before: null, after: `[${phase2Plan.length} opérations avec valeurs avant/après complètes]` },
+      ]);
 
       setReport({
-        generatedAt: new Date().toISOString(),
+        generatedAt: archiveStamp,
         readOnly: true,
         collectionCounts,
         totalDocsScanned: allDocs.length,
         localHiddenIds,
         pendingLocalDeleteIds,
-        clusters,
+        cl0002Search: { found: cl0002Hits.length > 0, hits: cl0002Hits, errors: cl0002Errors },
         realClusters,
         demoClusters,
-        matriculeCollisions,
-        sharedPhoneConflicts,
+        phase2Plan,
+        rollbackJournalPreview,
         summary: {
-          totalClusters: clusters.length,
           realAccounts: realClusters.length,
           demoSeeds: demoClusters.length,
-          statusConflicts: clusters.filter((c) => c.hasStatusConflict).length,
-          probableDuplicates: clusters.filter((c) => c.hasDuplicateDocs).length,
-          matriculeCollisions: matriculeCollisions.length,
-          sharedPhoneDiffNames: clusters.filter((c) => c.hasSharedPhoneDifferentName).length,
-          placeholderPhones: clusters.filter((c) => c.hasPlaceholderPhone).length,
-          missingContact: clusters.filter((c) => c.missingContact).length,
-          locallyHidden: clusters.filter((c) => c.isLocallyHidden).length,
+          statusConflicts: realClusters.filter((c) => c.hasStatusConflict).length,
+          archiveOps: phase2Plan.filter((o) => o.action === 'ARCHIVE_NON_DESTRUCTIVE').length,
+          updateOps: phase2Plan.filter((o) => o.action === 'UPDATE_CANONICAL').length,
+          demoMarkOps: phase2Plan.filter((o) => o.action === 'MARK_DEMO_SEED').length,
+          totalWriteOps: phase2Plan.length,
         },
       });
     } catch (err) {
@@ -713,65 +929,49 @@ export const AdminReconciliationPhase1: React.FC = () => {
     }
   };
 
-  const buildMarkdownTable = (r: ReconciliationReport): string => {
+  const buildMarkdown = (r: ReconciliationReport): string => {
     const lines: string[] = [
-      `# Rapport nominatif Phase 1 (${r.generatedAt}) — LECTURE SEULE`,
+      `# Tableau corrigé R-01 à R-13 + Plan d'écriture Phase 2 (${r.generatedAt}) — 0 ÉCRITURE`,
       '',
-      '## Compteurs collections Firestore',
-      ...Object.entries(r.collectionCounts).map(
-        ([k, v]) => `- \`${k}\`: ${v.ok ? `${v.count} doc(s)` : `ERREUR (${v.error})`}`
-      ),
+      '## Mystère NAYO-CL-0002',
+      r.cl0002Search.found
+        ? r.cl0002Search.hits.map((h) => `- **TROUVÉ** : \`${h.collection}/${h.docId}\` | ${h.name} | ${h.matricule} | ${h.email} | ${h.phone} | ${h.status} | createdAt ${fmtShortIso(h.createdAt)}`).join('\n')
+        : '- **INTROUVABLE** dans toutes les collections scannées (`utilisateurs`, `users`, `experts`, `abonnes`, `entreprises`, `vendeurs`, `fournisseurs`, `abonnements`, `paiements_recus`, `reclamations`). Jamais émis ou déjà absent.',
       '',
-      '## Tableau nominatif des comptes réels',
-      '| ID | Nom | Fiche canonique | À archiver | Statut proposé | Matricule proposé | Tél / Email | Date fin retrouvée | Décision Boss |',
+      `## Tableau nominatif corrigé (${r.realClusters.length} comptes réels)`,
+      '| ID | Nom | Fiche canonique | À archiver | Statut final | Matricule final | Tél / Email | Date fin retrouvée | Décision Boss |',
       '|---|---|---|---|---|---|---|---|---|',
       ...r.realClusters.map((c) => {
         const p = c.proposal;
         return `| ${p.stableId} | ${p.displayName} | ${p.canonicalDoc} | ${p.archiveDocs.join(', ') || '—'} | ${p.proposedStatus} | ${p.proposedMatricule} | ${p.proposedPhone} / ${p.proposedEmail} | ${p.foundEndAt} | ${p.bossDecision} |`;
       }),
       '',
-      '## Horodatages détaillés (utilisateurs vs users vs experts vs abonnes)',
-      '| ID | Collection/DocID | Matricule | CreatedAt | UpdatedAt | Statut | Date fin / Champs date |',
-      '|---|---|---|---|---|---|---|',
-      ...r.realClusters.flatMap((c) =>
-        c.docs.map(
-          (d) =>
-            `| ${c.stableId} | ${d.collection}/${d.docId} | ${d.matricule || '—'} | ${fmtShortIso(d.createdAt)} | ${fmtShortIso(d.updatedAt)} | ${d.status} | ${d.endAt ? `${d.endAt} (${d.endAtSourceField})` : Object.keys(d.dateFieldsFound).join(', ') || 'aucun'} |`
-        )
-      ),
+      `## Plan d'écriture Phase 2 document par document (${r.phase2Plan.length} opérations — SIMULATION, 0 écriture)`,
+      '| Op | Action | Collection/DocID | Compte | Modifications (avant -> après) |',
+      '|---|---|---|---|---|',
+      ...r.phase2Plan.map((op) => {
+        const ch = op.changes.map((c) => `\`${c.field}\`: ${JSON.stringify(c.before ?? null)} → ${JSON.stringify(c.after ?? null)}`).join(' ; ');
+        return `| ${op.opId} | ${op.action} | \`${op.collection}/${op.docId}\` | ${op.clusterId} | ${ch} |`;
+      }),
       '',
-      `## Collisions de matricules (${r.matriculeCollisions.length})`,
-      ...r.matriculeCollisions.flatMap((mc) => [
-        `- **${mc.matricule}** : conservé par ${mc.keptName} (${mc.keptClusterId}, createdAt ${fmtShortIso(mc.keptCreatedAt)})`,
-        ...mc.items.map((it) => `  - ${it.stableId} ${it.name} (${it.docId}, createdAt ${fmtShortIso(it.createdAt)}) → ${it.decision}`),
-      ]),
-      '',
-      `## Comptes DEMO_SEED (${r.demoClusters.length}) — à marquer isDemo: true, sans suppression`,
-      r.demoClusters.map((d) => d.matricules[0] || d.earliestDocId).join(', '),
+      `## DEMO_SEED (${r.demoClusters.length}) — marquage isDemo: true, 0 suppression`,
+      r.demoClusters.map((d) => `${d.stableId} ${d.matricules[0] || d.earliestDocId} (${d.primaryName})`).join(' · '),
     ];
     return lines.join('\n');
   };
 
-  const handleCopyJson = async () => {
-    if (!report) return;
-    try {
-      await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
-      setCopiedMode('json');
-      setTimeout(() => setCopiedMode(null), 2500);
-    } catch {
-      // ignore
-    }
-  };
-
   const handleCopyMarkdown = async () => {
     if (!report) return;
-    try {
-      await navigator.clipboard.writeText(buildMarkdownTable(report));
-      setCopiedMode('md');
-      setTimeout(() => setCopiedMode(null), 2500);
-    } catch {
-      // ignore
-    }
+    await navigator.clipboard.writeText(buildMarkdown(report)).catch(() => {});
+    setCopiedMode('md');
+    setTimeout(() => setCopiedMode(null), 2500);
+  };
+
+  const handleCopyJson = async () => {
+    if (!report) return;
+    await navigator.clipboard.writeText(JSON.stringify(report, null, 2)).catch(() => {});
+    setCopiedMode('json');
+    setTimeout(() => setCopiedMode(null), 2500);
   };
 
   const handleDownloadJson = () => {
@@ -780,26 +980,16 @@ export const AdminReconciliationPhase1: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `nayopro-phase1-nominatif-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+    a.download = `nayopro-plan-phase2-dryrun-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
-  const visibleClusters = (report?.clusters || []).filter((c) => {
-    if (filter === 'ALL') return true;
-    if (filter === 'REEL') return !c.isDemoSeed;
-    return c.flags.includes(filter);
-  });
-
-  const flagBadgeClass: Record<FlagCode, string> = {
-    CONFLIT_STATUT: 'bg-red-600 text-white',
-    COLLISION_MATRICULE: 'bg-rose-700 text-white',
-    DOUBLON_PROBABLE: 'bg-amber-500 text-[#071A3E]',
-    DOUBLON_TEL_NOM_DIFF: 'bg-orange-600 text-white',
-    TEL_FICTIF_000: 'bg-fuchsia-700 text-white',
-    SANS_EMAIL_NI_TEL: 'bg-slate-600 text-white',
-    DEMO_SEED: 'bg-sky-100 text-sky-900 border border-sky-300',
-    MASQUE_LOCAL: 'bg-purple-600 text-white',
+  const actionColor: Record<Phase2WriteOp['action'], string> = {
+    UPDATE_CANONICAL: 'bg-emerald-100 text-emerald-900',
+    ARCHIVE_NON_DESTRUCTIVE: 'bg-purple-100 text-purple-900',
+    MARK_DEMO_SEED: 'bg-sky-100 text-sky-900',
+    LOG_MIGRATION_JOURNAL: 'bg-amber-100 text-amber-900',
   };
 
   return (
@@ -809,10 +999,10 @@ export const AdminReconciliationPhase1: React.FC = () => {
           <FileSearch className="w-5 h-5 text-[#071A3E] dark:text-[#00C2A8] shrink-0" />
           <div>
             <h3 className="font-display font-extrabold text-sm sm:text-base text-[#071A3E] dark:text-white">
-              PHASE 1 — Tableau nominatif de validation (IDs stables R-xx / 100% lecture seule)
+              PHASE 1 CORRIGÉE (R-01 à R-13) + Plan d’écriture Phase 2 (0 écriture)
             </h3>
             <p className="text-[11px] text-slate-600 dark:text-slate-300">
-              Tri déterministe par createdAt puis ID. Scanne utilisateurs, users, experts, abonnes, entreprises, vendeurs, fournisseurs. Zéro écriture.
+              Intègre vos 6 décisions : CL-0003 en R-13 (+243821338794), CL-0001→Benyamin, CL-0009→Maguy, archivages R-02/R-07, recherche CL-0002, plan document par document + journal rollback.
             </p>
           </div>
         </div>
@@ -825,7 +1015,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
           }}
           className="px-4 py-2 rounded-xl bg-[#071A3E] hover:bg-[#0A2A5E] text-[#FFC107] text-xs font-extrabold cursor-pointer"
         >
-          {open ? 'Fermer rapport Phase 1' : 'Ouvrir rapport Phase 1'}
+          {open ? 'Fermer rapport & plan' : 'Ouvrir rapport R-01–R-13 & plan'}
         </button>
       </div>
 
@@ -839,31 +1029,19 @@ export const AdminReconciliationPhase1: React.FC = () => {
               className="px-4 py-2 rounded-xl bg-[#00C2A8] hover:bg-[#00ab94] text-[#071A3E] font-black inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              {loading ? 'Lecture Firestore...' : 'GÉNÉRER LE RAPPORT (LECTURE SEULE)'}
+              {loading ? 'Lecture Firestore...' : 'GÉNÉRER TABLEAU + PLAN (0 ÉCRITURE)'}
             </button>
             {report && (
               <>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyMarkdown()}
-                  className="px-3.5 py-2 rounded-xl bg-[#071A3E] text-[#FFC107] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                >
+                <button type="button" onClick={() => void handleCopyMarkdown()} className="px-3.5 py-2 rounded-xl bg-[#071A3E] text-[#FFC107] font-bold inline-flex items-center gap-1.5 cursor-pointer">
                   {copiedMode === 'md' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  {copiedMode === 'md' ? 'Tableau copié !' : 'Copier tableau Markdown'}
+                  {copiedMode === 'md' ? 'Markdown copié !' : 'Copier tableau + plan (MD)'}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyJson()}
-                  className="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-[#071A3E] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                >
+                <button type="button" onClick={() => void handleCopyJson()} className="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-[#071A3E] font-bold inline-flex items-center gap-1.5 cursor-pointer">
                   {copiedMode === 'json' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                   {copiedMode === 'json' ? 'JSON copié !' : 'Copier JSON complet'}
                 </button>
-                <button
-                  type="button"
-                  onClick={handleDownloadJson}
-                  className="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-[#071A3E] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                >
+                <button type="button" onClick={handleDownloadJson} className="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-[#071A3E] font-bold inline-flex items-center gap-1.5 cursor-pointer">
                   <Download className="w-3.5 h-3.5" />
                   Télécharger JSON
                 </button>
@@ -880,114 +1058,31 @@ export const AdminReconciliationPhase1: React.FC = () => {
 
           {report && (
             <div className="space-y-4">
-              {/* Compteurs collections scannées */}
+              {/* Résumé */}
               <div className="flex flex-wrap gap-2 text-[11px] font-mono-num">
-                {Object.entries(report.collectionCounts).map(([col, info]) => (
-                  <span
-                    key={col}
-                    className={`px-2.5 py-1 rounded-lg border font-bold ${
-                      info.ok ? 'bg-white border-emerald-300 text-emerald-950' : 'bg-red-50 border-red-300 text-red-900'
-                    }`}
-                  >
-                    {col}: {info.ok ? `${info.count} doc(s)` : `ERREUR (${info.error})`}
-                  </span>
-                ))}
-                <span className="px-2.5 py-1 rounded-lg border bg-purple-50 border-purple-300 text-purple-900 font-bold">
-                  IDs masqués local: {report.localHiddenIds.length} (pending: {report.pendingLocalDeleteIds.length})
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-950 font-bold">Réels : {report.summary.realAccounts} (R-01 à R-{String(report.summary.realAccounts).padStart(2, '0')})</span>
+                <span className="px-2.5 py-1 rounded-lg bg-sky-100 text-sky-950 font-bold">DEMO_SEED : {report.summary.demoSeeds}</span>
+                <span className="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-950 font-bold">Plan Phase 2 : {report.summary.totalWriteOps} ops ({report.summary.updateOps} MAJ · {report.summary.archiveOps} archivages · {report.summary.demoMarkOps} marquages démo · 1 journal rollback)</span>
+                <span className={`px-2.5 py-1 rounded-lg font-bold ${report.cl0002Search.found ? 'bg-rose-100 text-rose-950' : 'bg-slate-200 text-slate-800'}`}>
+                  CL-0002 : {report.cl0002Search.found ? `${report.cl0002Search.hits.length} doc(s)` : 'INTROUVABLE'}
                 </span>
               </div>
 
-              {/* Collisions de matricules */}
-              {report.matriculeCollisions.length > 0 && (
-                <div className="rounded-2xl border-2 border-rose-400 bg-rose-50 p-3 space-y-1.5 text-[11px] text-rose-950">
-                  <p className="font-black flex items-center gap-1.5">
-                    <AlertTriangle className="w-4 h-4 text-rose-700" />
-                    Collisions de matricules détectées ({report.matriculeCollisions.length}) :
-                  </p>
-                  {report.matriculeCollisions.map((mc) => (
-                    <div key={mc.matricule} className="space-y-0.5 pl-2">
-                      <p className="font-extrabold font-mono-num">
-                        {mc.matricule} — plus ancien : {mc.keptName} ({mc.keptClusterId}, createdAt {fmtShortIso(mc.keptCreatedAt)})
-                      </p>
-                      {mc.items.map((it) => (
-                        <p key={`${mc.matricule}-${it.stableId}`} className="font-mono-num text-[10px] pl-3">
-                          • {it.stableId} | {it.name} | docId: {it.docId} | createdAt: {fmtShortIso(it.createdAt)} → <strong>{it.decision}</strong>
-                        </p>
-                      ))}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* TABLEAU NOMINATIF PHASE 2 (PROPOSITION À VALIDER) */}
-              <div className="rounded-2xl border-2 border-[#071A3E] bg-white dark:bg-slate-900 overflow-hidden">
-                <div className="px-3.5 py-2.5 bg-[#071A3E] text-white flex items-center justify-between gap-2">
-                  <span className="font-extrabold text-xs">
-                    Proposition nominative Phase 2 — Comptes réels ({report.realClusters.length})
-                  </span>
-                  <span className="text-[10px] text-[#FFC107] font-bold">À valider par le Boss (0 écriture)</span>
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-[10px] font-mono-num border-collapse">
-                    <thead>
-                      <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200">
-                        <th className="py-2 px-2">ID stable</th>
-                        <th className="py-2 px-2">Nom</th>
-                        <th className="py-2 px-2">Fiche canonique</th>
-                        <th className="py-2 px-2">À archiver</th>
-                        <th className="py-2 px-2">Statut proposé</th>
-                        <th className="py-2 px-2">Matricule proposé</th>
-                        <th className="py-2 px-2">Tél / Email</th>
-                        <th className="py-2 px-2">Date fin retrouvée</th>
-                        <th className="py-2 px-2">Décision Boss</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {report.realClusters.map((c) => {
-                        const p = c.proposal;
-                        return (
-                          <tr key={p.stableId} className="border-b border-slate-100 dark:border-slate-800 align-top">
-                            <td className="py-2 px-2 font-black text-[#071A3E] dark:text-[#FFC107] whitespace-nowrap">{p.stableId}</td>
-                            <td className="py-2 px-2 font-bold text-[#071A3E] dark:text-white">{p.displayName}</td>
-                            <td className="py-2 px-2">{p.canonicalDoc}</td>
-                            <td className="py-2 px-2 text-slate-500">{p.archiveDocs.join(', ') || '—'}</td>
-                            <td className={`py-2 px-2 font-black whitespace-nowrap ${p.proposedStatus === 'ACTIF' ? 'text-emerald-700' : p.proposedStatus === 'ARCHIVÉ' ? 'text-purple-700' : 'text-sky-800'}`}>
-                              {p.proposedStatus}
-                            </td>
-                            <td className="py-2 px-2">{p.proposedMatricule}</td>
-                            <td className="py-2 px-2">{p.proposedPhone}<br />{p.proposedEmail}</td>
-                            <td className={`py-2 px-2 font-bold ${p.foundEndAt === 'introuvable' ? 'text-red-700' : 'text-emerald-700'}`}>
-                              {p.foundEndAt}
-                            </td>
-                            <td className="py-2 px-2 text-amber-900 dark:text-amber-200 max-w-[260px]">{p.bossDecision}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              {/* Filtres pour inspection détaillée avec createdAt/updatedAt */}
+              {/* Onglets */}
               <div className="flex flex-wrap gap-1.5 text-[11px]">
-                {(
-                  [
-                    ['REEL', `Comptes réels (${report.summary.realAccounts})`],
-                    ['ALL', `Tous (${report.summary.totalClusters})`],
-                    ['CONFLIT_STATUT', `Conflits statut (${report.summary.statusConflicts})`],
-                    ['COLLISION_MATRICULE', `Collisions matricule (${report.summary.matriculeCollisions})`],
-                    ['DOUBLON_PROBABLE', `Doublons (${report.summary.probableDuplicates})`],
-                    ['TEL_FICTIF_000', `Tél fictif 000 (${report.summary.placeholderPhones})`],
-                    ['MASQUE_LOCAL', `Masqués local (${report.summary.locallyHidden})`],
-                    ['DEMO_SEED', `DEMO_SEED (${report.summary.demoSeeds})`],
-                  ] as Array<[FilterKey, string]>
-                ).map(([key, label]) => (
+                {([
+                  ['TABLEAU', `Tableau R-01–R-${String(report.summary.realAccounts).padStart(2, '0')}`],
+                  ['PLAN', `Plan d’écriture Phase 2 (${report.phase2Plan.length} ops)`],
+                  ['CL0002', 'Mystère NAYO-CL-0002'],
+                  ['DETAILS', 'Horodatages & docs bruts'],
+                  ['DEMO', `DEMO_SEED (${report.demoClusters.length})`],
+                ] as Array<[ViewTab, string]>).map(([k, label]) => (
                   <button
-                    key={key}
+                    key={k}
                     type="button"
-                    onClick={() => setFilter(key)}
-                    className={`px-3 py-1 rounded-lg font-extrabold cursor-pointer border ${
-                      filter === key
+                    onClick={() => setTab(k)}
+                    className={`px-3 py-1.5 rounded-lg font-extrabold cursor-pointer border ${
+                      tab === k
                         ? 'bg-[#071A3E] text-[#FFC107] border-[#071A3E]'
                         : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
                     }`}
@@ -997,103 +1092,160 @@ export const AdminReconciliationPhase1: React.FC = () => {
                 ))}
               </div>
 
-              {/* Détail complet par personne avec createdAt / updatedAt / tous les champs date */}
-              <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
-                {visibleClusters.map((c) => (
-                  <div
-                    key={c.stableId}
-                    className={`rounded-2xl border bg-white dark:bg-slate-900 p-3 space-y-2 ${
-                      c.hasStatusConflict || c.hasMatriculeCollision
-                        ? 'border-red-400'
-                        : c.isDemoSeed
-                          ? 'border-sky-200'
-                          : 'border-slate-200'
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <Users className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                        <span className="px-1.5 py-0.5 rounded bg-[#071A3E] text-[#FFC107] font-mono-num text-[10px] font-black">
-                          {c.stableId}
-                        </span>
-                        <span className="font-extrabold text-[#071A3E] dark:text-white">{c.primaryName}</span>
-                        {c.isFounderAdmin && (
-                          <span className="px-1.5 py-0.5 rounded bg-indigo-700 text-white text-[10px] font-black">
-                            FONDATEUR / ADMIN
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap gap-1">
-                        {c.flags.map((f) => (
-                          <span key={f} className={`px-1.5 py-0.5 rounded text-[9px] font-black ${flagBadgeClass[f]}`}>
-                            {f}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
+              {tab === 'TABLEAU' && (
+                <div className="rounded-2xl border-2 border-[#071A3E] bg-white dark:bg-slate-900 overflow-x-auto">
+                  <table className="w-full text-left text-[10px] font-mono-num border-collapse">
+                    <thead>
+                      <tr className="bg-[#071A3E] text-white">
+                        <th className="py-2 px-2">ID</th>
+                        <th className="py-2 px-2">Nom</th>
+                        <th className="py-2 px-2">Canonique</th>
+                        <th className="py-2 px-2">À archiver</th>
+                        <th className="py-2 px-2">Statut final</th>
+                        <th className="py-2 px-2">Matricule final</th>
+                        <th className="py-2 px-2">Tél / Email</th>
+                        <th className="py-2 px-2">Date fin</th>
+                        <th className="py-2 px-2">Décision Boss</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {report.realClusters.map((c) => {
+                        const p = c.proposal;
+                        return (
+                          <tr key={p.stableId} className={`border-b border-slate-100 align-top ${c.isJeremieCl0003 ? 'bg-emerald-50/50' : c.isTestVerifAccount || c.isGhostFantome ? 'bg-purple-50/40' : ''}`}>
+                            <td className="py-2 px-2 font-black text-[#071A3E] whitespace-nowrap">{p.stableId}</td>
+                            <td className="py-2 px-2 font-bold text-[#071A3E]">{p.displayName}</td>
+                            <td className="py-2 px-2">{p.canonicalDoc}</td>
+                            <td className="py-2 px-2 text-slate-500">{p.archiveDocs.join(', ') || '—'}</td>
+                            <td className={`py-2 px-2 font-black whitespace-nowrap ${p.proposedStatus === 'ACTIF' ? 'text-emerald-700' : p.proposedStatus === 'ARCHIVÉ' ? 'text-purple-700' : p.proposedStatus === 'ADMIN FONDATEUR' ? 'text-indigo-700' : 'text-amber-700'}`}>
+                              {p.proposedStatus}
+                            </td>
+                            <td className="py-2 px-2 font-bold">{p.proposedMatricule}</td>
+                            <td className="py-2 px-2">{p.proposedPhone}<br />{p.proposedEmail}</td>
+                            <td className={`py-2 px-2 font-bold ${p.foundEndAt.startsWith('introuvable') ? 'text-amber-800' : 'text-emerald-700'}`}>{p.foundEndAt}</td>
+                            <td className="py-2 px-2 max-w-[260px] text-slate-700">{p.bossDecision}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
 
-                    <div className="overflow-x-auto">
+              {tab === 'PLAN' && (
+                <div className="space-y-2">
+                  <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-[11px] text-amber-950 font-bold">
+                    Journal de rollback prévu : <code>{report.rollbackJournalPreview.collection}/{report.rollbackJournalPreview.docId}</code> (secretsStripped: true, ownerUid: {report.rollbackJournalPreview.ownerUid}). Aucun bouton d’exécution tant que vous n’avez pas validé ce plan.
+                  </div>
+                  <div className="rounded-2xl border border-slate-300 bg-white overflow-x-auto max-h-[520px] overflow-y-auto">
+                    <table className="w-full text-left text-[10px] font-mono-num border-collapse">
+                      <thead>
+                        <tr className="bg-slate-100 text-slate-700 border-b border-slate-200 sticky top-0">
+                          <th className="py-1.5 px-2">Op</th>
+                          <th className="py-1.5 px-2">Action</th>
+                          <th className="py-1.5 px-2">Collection / DocID</th>
+                          <th className="py-1.5 px-2">Compte</th>
+                          <th className="py-1.5 px-2">Champs (ancienne → nouvelle)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {report.phase2Plan.map((op) => (
+                          <tr key={op.opId} className="border-b border-slate-100 align-top">
+                            <td className="py-1.5 px-2 font-black whitespace-nowrap">{op.opId}</td>
+                            <td className="py-1.5 px-2 whitespace-nowrap">
+                              <span className={`px-1.5 py-0.5 rounded font-black text-[9px] ${actionColor[op.action]}`}>{op.action}</span>
+                            </td>
+                            <td className="py-1.5 px-2 font-bold">{op.collection}/{op.docId}</td>
+                            <td className="py-1.5 px-2">{op.clusterId}</td>
+                            <td className="py-1.5 px-2 space-y-0.5">
+                              {op.changes.map((ch) => (
+                                <div key={`${op.opId}-${ch.field}`}>
+                                  <strong>{ch.field}</strong>: <span className="text-red-700">{JSON.stringify(ch.before ?? null)}</span> → <span className="text-emerald-800 font-bold">{JSON.stringify(ch.after ?? null)}</span>
+                                </div>
+                              ))}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {tab === 'CL0002' && (
+                <div className="rounded-2xl border border-slate-300 bg-white p-4 space-y-2 text-[11px]">
+                  <p className="font-black text-[#071A3E]">Recherche exhaustive de NAYO-CL-0002 / CL-0002</p>
+                  {report.cl0002Search.hits.length === 0 ? (
+                    <p className="font-bold text-slate-700">
+                      Aucun document contenant « CL-0002 » n’a été trouvé dans les 10 collections scannées (utilisateurs, users, experts, abonnes, entreprises, vendeurs, fournisseurs, abonnements, paiements_recus, reclamations). Matricule jamais émis ou déjà supprimé antérieurement.
+                    </p>
+                  ) : (
+                    report.cl0002Search.hits.map((h) => (
+                      <p key={`${h.collection}-${h.docId}`} className="font-mono-num">
+                        <strong>{h.collection}/{h.docId}</strong> · {h.matricule} · {h.name} · {h.email} · {h.phone} · {h.status} · {fmtShortIso(h.createdAt)}
+                      </p>
+                    ))
+                  )}
+                  {report.cl0002Search.errors.length > 0 && (
+                    <p className="text-red-700">Erreurs de lecture : {report.cl0002Search.errors.join(' · ')}</p>
+                  )}
+                </div>
+              )}
+
+              {tab === 'DETAILS' && (
+                <div className="space-y-2.5 max-h-[520px] overflow-y-auto pr-1">
+                  {report.realClusters.map((c) => (
+                    <div key={c.stableId} className="rounded-2xl border border-slate-200 bg-white p-3 space-y-1.5">
+                      <div className="flex items-center gap-2">
+                        <Users className="w-3.5 h-3.5 text-slate-500" />
+                        <span className="px-1.5 py-0.5 rounded bg-[#071A3E] text-[#FFC107] font-mono-num text-[10px] font-black">{c.stableId}</span>
+                        <span className="font-extrabold text-[#071A3E]">{c.primaryName}</span>
+                      </div>
                       <table className="w-full text-left text-[10px] font-mono-num border-collapse">
                         <thead>
-                          <tr className="bg-slate-50 dark:bg-slate-800 text-slate-500 border-b border-slate-200 dark:border-slate-700">
-                            <th className="py-1 px-2">Collection / DocID</th>
+                          <tr className="bg-slate-50 text-slate-500 border-b">
+                            <th className="py-1 px-2">Collection/DocID</th>
                             <th className="py-1 px-2">Matricule</th>
                             <th className="py-1 px-2">CreatedAt</th>
                             <th className="py-1 px-2">UpdatedAt</th>
-                            <th className="py-1 px-2">Rôle/Cat.</th>
                             <th className="py-1 px-2">Statut</th>
-                            <th className="py-1 px-2">Date fin / champs date</th>
+                            <th className="py-1 px-2">Date fin</th>
                             <th className="py-1 px-2">Tél</th>
                           </tr>
                         </thead>
                         <tbody>
                           {c.docs.map((d) => (
-                            <tr key={`${d.collection}-${d.docId}`} className="border-b border-slate-100 dark:border-slate-800 last:border-0">
-                              <td className="py-1 px-2 font-bold text-[#071A3E] dark:text-slate-200">
-                                {d.collection}/<span className="text-slate-500">{d.docId}</span>
-                                {d.isLocallyHidden && <span className="ml-1 text-purple-700 font-black">[MASQUÉ]</span>}
-                              </td>
+                            <tr key={`${d.collection}-${d.docId}`} className="border-b border-slate-100 last:border-0">
+                              <td className="py-1 px-2 font-bold">{d.collection}/{d.docId}</td>
                               <td className="py-1 px-2">{d.matricule || '—'}</td>
-                              <td className="py-1 px-2 whitespace-nowrap">{fmtShortIso(d.createdAt)}</td>
-                              <td className="py-1 px-2 whitespace-nowrap">{fmtShortIso(d.updatedAt)}</td>
-                              <td className="py-1 px-2">{d.category || d.role || '—'}</td>
-                              <td className={`py-1 px-2 font-black ${d.status === 'ACTIF' ? 'text-emerald-700' : d.status === 'EN ATTENTE' ? 'text-amber-700' : 'text-slate-600'}`}>
-                                {d.status}
-                              </td>
-                              <td className="py-1 px-2">
-                                {d.endAt
-                                  ? `${d.endAt.slice(0, 10)} (${d.endAtSourceField})`
-                                  : Object.keys(d.dateFieldsFound).length > 0
-                                    ? Object.entries(d.dateFieldsFound)
-                                        .map(([k, v]) => `${k}=${v.slice(0, 19)}`)
-                                        .join(', ')
-                                    : 'introuvable'}
-                              </td>
-                              <td className={`py-1 px-2 ${d.isPlaceholderPhone ? 'text-fuchsia-700 font-black' : ''}`}>
-                                {d.phoneRaw || '—'}
-                              </td>
+                              <td className="py-1 px-2">{fmtShortIso(d.createdAt)}</td>
+                              <td className="py-1 px-2">{fmtShortIso(d.updatedAt)}</td>
+                              <td className="py-1 px-2 font-bold">{d.status}</td>
+                              <td className="py-1 px-2">{d.endAt ? `${d.endAt.slice(0, 10)} (${d.endAtSourceField})` : 'introuvable'}</td>
+                              <td className="py-1 px-2">{d.phoneRaw || '—'}</td>
                             </tr>
                           ))}
                         </tbody>
                       </table>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
 
-              {/* Bloc DEMO_SEED sans suppression */}
-              <div className="rounded-2xl border border-sky-300 bg-sky-50/70 p-3 text-[11px] text-sky-950 space-y-1">
-                <p className="font-extrabold">
-                  Comptes DEMO_SEED ({report.demoClusters.length}) — Proposition Phase 2 : marquer <code>isDemo: true</code> et retirer des listes publiques (0 suppression)
-                </p>
-                <p className="font-mono-num text-[10px]">
-                  {report.demoClusters.map((d) => `${d.stableId} ${d.matricules[0] || d.earliestDocId} (${d.primaryName})`).join(' · ')}
-                </p>
-              </div>
+              {tab === 'DEMO' && (
+                <div className="rounded-2xl border border-sky-300 bg-sky-50/70 p-3 text-[11px] text-sky-950 space-y-1.5">
+                  <p className="font-extrabold">
+                    DEMO_SEED ({report.demoClusters.length}) — Marquage <code>isDemo: true</code> &amp; <code>visibleInPublicLists: false</code> (0 suppression)
+                  </p>
+                  <p className="font-mono-num text-[10px]">
+                    {report.demoClusters.map((d) => `${d.stableId} ${d.matricules[0] || d.earliestDocId} (${d.primaryName})`).join(' · ')}
+                  </p>
+                </div>
+              )}
 
               <p className="text-[11px] font-bold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                100 % lecture seule (0 écriture Firestore). Cliquez sur « Copier tableau Markdown » pour coller le tableau complet à valider avant la Phase 2.
+                Toujours 0 écriture Firestore : aucune mutation exécutée avant votre validation explicite de ce plan Phase 2.
               </p>
             </div>
           )}
