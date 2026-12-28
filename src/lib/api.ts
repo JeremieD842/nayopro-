@@ -721,6 +721,48 @@ export const api = {
     ),
   updateClientProfile: (payload: Record<string, unknown>) =>
     request<{ user: UserAccount; provider?: ExpertProfile }>('/api/client/profile', { method: 'PATCH', body: JSON.stringify(payload) }),
+  fixIncompletePhone: (phone: string) =>
+    request<{
+      ok: boolean;
+      user: UserAccount;
+      provider: ExpertProfile | null;
+      firestoreLookupSync: {
+        ok: boolean;
+        status: string;
+        oldPhLookupId: string | null;
+        newPhLookupId: string | null;
+        deletedOld: boolean;
+        createdNew: boolean;
+      };
+      pendingAdminSync: boolean;
+    }>('/api/auth/fix-incomplete-phone', {
+      method: 'POST',
+      body: JSON.stringify({ phone }),
+    }),
+  adminGetPendingPhoneFixes: () =>
+    request<{
+      ok: boolean;
+      items: Array<{
+        id: string;
+        userId: string;
+        matricule: string;
+        oldPhLookupId: string | null;
+        newPhLookupId: string;
+        oldDigitsLength: number;
+        newDigitsLength: number;
+        newPhoneCanonical: string;
+        providerId?: string;
+        accountCategory?: string;
+        requestedAt: string;
+        firestoreSynced: boolean;
+        firestoreStatus?: string;
+        resolvedAt?: string;
+      }>;
+    }>('/api/admin/pending-phone-fixes'),
+  adminMarkPendingPhoneFixResolved: (id: string) =>
+    request<{ ok: boolean }>(`/api/admin/pending-phone-fixes/${encodeURIComponent(id)}/mark-resolved`, {
+      method: 'POST',
+    }),
   login: (identifier: string, password: string) =>
     request<AuthResponse>('/api/auth/login', { method: 'POST', body: JSON.stringify({ identifier, password }) }),
   demoSession: (

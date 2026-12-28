@@ -69,6 +69,7 @@ import type {
   UserRole,
 } from '../src/types.ts';
 import { normalizeKinshasaPhone } from '../src/lib/geo.ts';
+import { classifyPhoneForAudit } from '../shared/phoneValidation.ts';
 
 export function normalizeSearchStr(val: string): string {
   return val
@@ -3823,6 +3824,7 @@ export async function syncAuthLookupForUser(user: StoredUser): Promise<void> {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 2000);
       try {
+        const phoneAudit = classifyPhoneForAudit(user.phone);
         const fields: Record<string, unknown> = {
           id: { stringValue: lookupId },
           userId: { stringValue: user.id },
@@ -3831,6 +3833,10 @@ export async function syncAuthLookupForUser(user: StoredUser): Promise<void> {
           province: { stringValue: user.province || 'Kinshasa' },
           commune: { stringValue: user.commune || 'Gombe' },
           suspended: { booleanValue: Boolean(user.suspended) },
+          phoneStatus: { stringValue: phoneAudit.classification === 'ABNORMAL_243' ? 'ABNORMAL_243' : 'OK' },
+          ...(phoneAudit.digitsLength > 0
+            ? { phoneDigitsLength: { integerValue: String(phoneAudit.digitsLength) } }
+            : {}),
           secretHash: { stringValue: user.secretCodeHash || '' },
           passwordHash: { stringValue: user.passwordHash || '' },
           createdAt: { stringValue: user.createdAt || nowIso },
@@ -3867,6 +3873,152 @@ export async function syncAuthLookupForUser(user: StoredUser): Promise<void> {
       }
     })
   );
+}
+
+export function computePhLookupId(rawPhone: string): string | null {
+  const normPhone = rawPhone ? normalizeKinshasaPhone(rawPhone.replace(/\s+/g, '')) : '';
+  if (normPhone.length < 8) return null;
+  return hashLookupKey('ph', normPhone);
+}
+
+export async function checkAuthLookupPhoneOwner(
+  rawPhone: string
+): Promise<{ lookupId: string | null; exists: boolean; userId: string | null }> {
+  const lookupId = computePhLookupId(rawPhone);
+  if (!lookupId) return { lookupId: null, exists: false, userId: null };
+  const fbCfg = readServerFirebaseConfig();
+  if (!fbCfg) return { lookupId, exists: false, userId: null };
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 3000);
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbCfg.projectId)}/databases/${encodeURIComponent(fbCfg.databaseId)}/documents/auth_lookup/${encodeURIComponent(lookupId)}?key=${encodeURIComponent(fbCfg.apiKey)}`;
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) return { lookupId, exists: false, userId: null };
+    const doc = (await res.json()) as { fields?: Record<string, unknown> };
+    const userId = extractFsString(doc?.fields?.userId) || null;
+    return { lookupId, exists: Boolean(userId), userId };
+  } catch {
+    return { lookupId, exists: false, userId: null };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/**
+ * Remplace uniquement la clé `ph_` d'un utilisateur (supprime l'ancien `ph_` anormal si
+ * il appartient bien à cet utilisateur, crée le nouveau `ph_` canonique) sans jamais
+ * toucher aux index `em_` ni `mt_`.
+ * Retourne honnêtement l'état Firestore (ex. PERMISSION_DENIED si règles Admin-only).
+ */
+export async function replaceUserPhAuthLookup(params: {
+  user: StoredUser;
+  oldPhone: string;
+  newPhone: string;
+}): Promise<{
+  ok: boolean;
+  status: string;
+  oldPhLookupId: string | null;
+  newPhLookupId: string | null;
+  deletedOld: boolean;
+  createdNew: boolean;
+}> {
+  const { user, oldPhone, newPhone } = params;
+  const oldPhLookupId = computePhLookupId(oldPhone);
+  const newPhLookupId = computePhLookupId(newPhone);
+  if (!newPhLookupId) {
+    return { ok: false, status: 'INVALID_NEW_PHONE', oldPhLookupId, newPhLookupId: null, deletedOld: false, createdNew: false };
+  }
+  const fbCfg = readServerFirebaseConfig();
+  if (!fbCfg) {
+    return { ok: false, status: 'FIREBASE_CONFIG_MISSING', oldPhLookupId, newPhLookupId, deletedOld: false, createdNew: false };
+  }
+
+  const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbCfg.projectId)}/databases/${encodeURIComponent(fbCfg.databaseId)}/documents/auth_lookup`;
+
+  // 1. Vérifier que le nouveau ph_ n'appartient pas à un autre compte
+  const newOwner = await checkAuthLookupPhoneOwner(newPhone);
+  if (newOwner.exists && newOwner.userId && newOwner.userId !== user.id) {
+    return { ok: false, status: 'CONFLICT_OTHER_USER', oldPhLookupId, newPhLookupId, deletedOld: false, createdNew: false };
+  }
+
+  // 2. Créer le nouveau ph_
+  let createdNew = false;
+  let createStatus = 'OK';
+  const nowIso = new Date().toISOString();
+  const cCreate = new AbortController();
+  const tCreate = setTimeout(() => cCreate.abort(), 3000);
+  try {
+    const newPhoneAudit = classifyPhoneForAudit(newPhone);
+    const fields: Record<string, unknown> = {
+      id: { stringValue: newPhLookupId },
+      userId: { stringValue: user.id },
+      matricule: { stringValue: user.matricule || user.jobMatricule || 'NAYO-CL' },
+      role: { stringValue: user.role },
+      province: { stringValue: user.province || 'Kinshasa' },
+      commune: { stringValue: user.commune || 'Gombe' },
+      suspended: { booleanValue: Boolean(user.suspended) },
+      phoneStatus: { stringValue: newPhoneAudit.classification === 'ABNORMAL_243' ? 'ABNORMAL_243' : 'OK' },
+      ...(newPhoneAudit.digitsLength > 0
+        ? { phoneDigitsLength: { integerValue: String(newPhoneAudit.digitsLength) } }
+        : {}),
+      secretHash: { stringValue: user.secretCodeHash || '' },
+      passwordHash: { stringValue: user.passwordHash || '' },
+      createdAt: { stringValue: user.createdAt || nowIso },
+      updatedAt: { stringValue: nowIso },
+    };
+    const res = await fetch(
+      `${baseUrl}/${encodeURIComponent(newPhLookupId)}?key=${encodeURIComponent(fbCfg.apiKey)}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        signal: cCreate.signal,
+        body: JSON.stringify({ fields }),
+      }
+    );
+    if (res.ok) {
+      createdNew = true;
+    } else {
+      createStatus = `HTTP_${res.status}`;
+      try {
+        const j = (await res.json()) as { error?: { status?: string } };
+        if (j?.error?.status) createStatus = `${createStatus}_${j.error.status}`;
+      } catch {
+        // ignore
+      }
+    }
+  } catch (err) {
+    createStatus = err instanceof Error ? err.message : 'NETWORK_ERROR';
+  } finally {
+    clearTimeout(tCreate);
+  }
+
+  if (!createdNew) {
+    return { ok: false, status: createStatus, oldPhLookupId, newPhLookupId, deletedOld: false, createdNew: false };
+  }
+
+  // 3. Supprimer l'ancien ph_ anormal uniquement s'il appartient à ce même userId
+  let deletedOld = false;
+  if (oldPhLookupId && oldPhLookupId !== newPhLookupId) {
+    const oldOwner = await checkAuthLookupPhoneOwner(oldPhone);
+    if (oldOwner.exists && oldOwner.userId === user.id) {
+      const cDel = new AbortController();
+      const tDel = setTimeout(() => cDel.abort(), 3000);
+      try {
+        const delRes = await fetch(
+          `${baseUrl}/${encodeURIComponent(oldPhLookupId)}?key=${encodeURIComponent(fbCfg.apiKey)}`,
+          { method: 'DELETE', signal: cDel.signal }
+        );
+        deletedOld = delRes.ok;
+      } catch {
+        deletedOld = false;
+      } finally {
+        clearTimeout(tDel);
+      }
+    }
+  }
+
+  return { ok: true, status: 'OK', oldPhLookupId, newPhLookupId, deletedOld, createdNew };
 }
 
 const FIREBASE_CERT_URL =
@@ -4055,6 +4207,8 @@ export async function lookupFirestoreUserForLogin(rawIdentifier: string): Promis
   id: string;
   name: string;
   phone: string;
+  phoneStatus?: 'OK' | 'ABNORMAL_243';
+  phoneDigitsLength?: number;
   email: string;
   matricule: string;
   role: UserRole;
@@ -4093,10 +4247,26 @@ export async function lookupFirestoreUserForLogin(rawIdentifier: string): Promis
           : roleRaw === 'PRESTATAIRE'
             ? 'PRESTATAIRE'
             : 'CLIENT';
+      const rawPhoneStatus = extractFsString(f.phoneStatus).toUpperCase();
+      const phoneStatus: 'OK' | 'ABNORMAL_243' | undefined =
+        rawPhoneStatus === 'ABNORMAL_243'
+          ? 'ABNORMAL_243'
+          : rawPhoneStatus === 'OK'
+            ? 'OK'
+            : undefined;
+      const rawLenField = f.phoneDigitsLength as { integerValue?: string | number; doubleValue?: number } | undefined;
+      const parsedLen = rawLenField?.integerValue !== undefined
+        ? Number(rawLenField.integerValue)
+        : rawLenField?.doubleValue !== undefined
+          ? Number(rawLenField.doubleValue)
+          : NaN;
+      const phoneDigitsLength = Number.isFinite(parsedLen) && parsedLen > 0 ? Math.round(parsedLen) : undefined;
       return {
         id: userId,
         name: extractFsString(f.matricule) || 'Membre NAYOpro',
         phone: !cleanId.includes('@') && !/^NAYO-/i.test(cleanId) && normalizeKinshasaPhone(cleanId).length >= 8 ? `+${normalizeKinshasaPhone(cleanId)}` : '',
+        phoneStatus,
+        phoneDigitsLength,
         email: cleanId.includes('@') ? cleanId.toLowerCase() : '',
         matricule: extractFsString(f.matricule) || 'NAYO-CL',
         role,
@@ -4135,10 +4305,14 @@ export async function lookupFirestoreUserForLogin(rawIdentifier: string): Promis
                   roleRaw === 'FOURNISSEUR'
                 ? 'PRESTATAIRE'
                 : 'CLIENT';
+          const fallbackPhone = extractFsString(f.telephone) || extractFsString(f.phone);
+          const fallbackAudit = classifyPhoneForAudit(fallbackPhone);
           return {
             id: cleanId,
             name: extractFsString(f.nom) || extractFsString(f.name) || cleanId,
-            phone: extractFsString(f.telephone) || extractFsString(f.phone),
+            phone: fallbackPhone,
+            phoneStatus: fallbackAudit.classification === 'ABNORMAL_243' ? 'ABNORMAL_243' : 'OK',
+            phoneDigitsLength: fallbackAudit.digitsLength > 0 ? fallbackAudit.digitsLength : undefined,
             email: extractFsString(f.email).toLowerCase(),
             matricule: normalizeCodeLoginId(extractFsString(f.matricule) || 'NAYO-CL'),
             role,

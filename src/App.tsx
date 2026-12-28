@@ -8,6 +8,8 @@ import { AdminBibliothequePanel } from './components/AdminBibliothequePanel.tsx'
 import { type AdminEmbeddedSitePage } from './components/FounderAdminPanel.tsx';
 import { AdminLoginPage } from './components/AdminLoginPage.tsx';
 import { AuthBottomDrawer } from './components/AuthBottomDrawer.tsx';
+import { IncompletePhoneFixModal } from './components/IncompletePhoneFixModal.tsx';
+import { needsIncompletePhoneFix } from '../shared/phoneValidation.ts';
 import { CompaniesView } from './components/CompaniesView.tsx';
 import { ConditionsPage } from './components/ConditionsPage.tsx';
 import { ContactView } from './components/ContactView.tsx';
@@ -483,6 +485,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     }
     return null;
   });
+  const [phoneFixModalDismissed, setPhoneFixModalDismissed] = useState(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1578,6 +1581,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     setAuthToken(token);
     setCurrentUser(user);
     setCurrentProvider(provider);
+    setPhoneFixModalDismissed(false);
     setUpgradeMode(null);
     if (user.province) {
       setReferenceProvince(user.province);
@@ -1614,6 +1618,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     setAuthToken(null);
     setCurrentUser(null);
     setCurrentProvider(null);
+    setPhoneFixModalDismissed(false);
     setSavedAdminSession(null);
     setInAdminClientMode(false);
     saveAdminEmbeddedPage(null);
@@ -3299,6 +3304,27 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       )}
 
       {!isLocked && !isBlockedTotal && <CountryLanguageEntryModal />}
+
+      {!isLocked &&
+        currentUser &&
+        currentUser.role !== 'ADMIN' &&
+        !isClientPreviewUser(currentUser) &&
+        !phoneFixModalDismissed &&
+        needsIncompletePhoneFix(currentUser) && (
+          <IncompletePhoneFixModal
+            user={currentUser}
+            provider={currentProvider}
+            onUpdated={(updatedUser, updatedProvider) => {
+              setCurrentUser(updatedUser);
+              if (updatedProvider !== undefined) {
+                setCurrentProvider(updatedProvider);
+              }
+              setPhoneFixModalDismissed(false);
+              void fetchBootstrap();
+            }}
+            onLater={() => setPhoneFixModalDismissed(true)}
+          />
+        )}
     </div>
   );
 }

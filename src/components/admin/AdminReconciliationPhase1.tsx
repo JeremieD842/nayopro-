@@ -17,6 +17,7 @@ import { ensureFreshFirebaseAdminToken, firebaseAuth, firestoreDb } from '../../
 import { normalizePhoneDigits } from '../../lib/currencyMath.ts';
 import { canonicalMatriculeForLookupClient, hashAuthLookupIdClient } from '../../lib/firestoreSync.ts';
 import { normalizeKinshasaPhone } from '../../lib/geo.ts';
+import { api } from '../../lib/api.ts';
 import { classifyPhoneForAudit } from '../../../shared/phoneValidation.ts';
 
 type FlagCode =
@@ -257,6 +258,7 @@ interface AuthLookupAuditReport {
   latestRegenJournal: AuthLookupRegenJournalSummary | null;
   phoneAudit: {
     abnormal243: Array<{ matricule: string; digitsLength: number }>;
+    abnormalLookupTargets: Array<{ userId: string; matricule: string; email: string; digitsLength: number }>;
     validRdcCount: number;
     nonRdcCount: number;
     emptyPhoneCount: number;
@@ -546,6 +548,291 @@ export const AdminReconciliationPhase1: React.FC = () => {
   const [deduplicatingUpperMt, setDeduplicatingUpperMt] = useState(false);
   const [dedupMsg, setDedupMsg] = useState<string | null>(null);
   const [dedupErr, setDedupErr] = useState<string | null>(null);
+  const [pendingPhoneFixes, setPendingPhoneFixes] = useState<Array<{
+    id: string;
+    userId: string;
+    matricule: string;
+    oldPhLookupId: string | null;
+    newPhLookupId: string;
+    oldDigitsLength: number;
+    newDigitsLength: number;
+    newPhoneCanonical: string;
+    providerId?: string;
+    accountCategory?: string;
+    requestedAt: string;
+    firestoreSynced: boolean;
+    firestoreStatus?: string;
+  }>>([]);
+  const [phoneFixConfirmText, setPhoneFixConfirmText] = useState('');
+  const [applyingPhoneFixes, setApplyingPhoneFixes] = useState(false);
+  const [phoneFixAdminMsg, setPhoneFixAdminMsg] = useState<string | null>(null);
+  const [phoneFixAdminErr, setPhoneFixAdminErr] = useState<string | null>(null);
+  const [tagConfirmText, setTagConfirmText] = useState('');
+  const [taggingPhoneStatus, setTaggingPhoneStatus] = useState(false);
+  const [tagStatusMsg, setTagStatusMsg] = useState<string | null>(null);
+  const [tagStatusErr, setTagStatusErr] = useState<string | null>(null);
+
+  const loadPendingPhoneFixes = async () => {
+    try {
+      const res = await api.adminGetPendingPhoneFixes();
+      if (res?.ok && Array.isArray(res.items)) {
+        setPendingPhoneFixes(res.items);
+      }
+    } catch {
+      // ignore if server unreachable or session expired
+    }
+  };
+
+  React.useEffect(() => {
+    void loadPendingPhoneFixes();
+  }, []);
+
+  const handleApplyPendingPhoneFixes = async () => {
+    setPhoneFixAdminMsg(null);
+    setPhoneFixAdminErr(null);
+    if (pendingPhoneFixes.length === 0) {
+      setPhoneFixAdminMsg('Aucune correction téléphone en attente de synchronisation Firestore.');
+      return;
+    }
+    if (phoneFixConfirmText.trim().toUpperCase() !== 'APPLIQUER') {
+      setPhoneFixAdminErr('Confirmation requise : tapez exactement APPLIQUER en majuscules.');
+      return;
+    }
+    setApplyingPhoneFixes(true);
+    try {
+      const { user } = await ensureFreshFirebaseAdminToken({ interactive: true });
+      const nowIso = new Date().toISOString();
+      const journalId = `fix-phone-lookup-${nowIso.replace(/[:.]/g, '-')}`;
+      const journalRef = doc(firestoreDb, 'sauvegardes_admin', journalId);
+      await setDoc(journalRef, {
+        id: journalId,
+        secretsStripped: true,
+        ownerUid: user.uid,
+        createdAt: nowIso,
+        action: 'FIX_ABNORMAL_PHONE_LOOKUP',
+        status: 'IN_PROGRESS',
+        items: pendingPhoneFixes.map((it) => ({
+          id: it.id,
+          userId: it.userId,
+          matricule: it.matricule,
+          oldPhLookupId: it.oldPhLookupId,
+          newPhLookupId: it.newPhLookupId,
+          oldDigitsLength: it.oldDigitsLength,
+          newDigitsLength: it.newDigitsLength,
+        })),
+        note: 'Remplacement ciblé ph_ anormal + mise à jour phone dans users/utilisateurs (em_ et mt_ inchangés, aucun hash journalisé).',
+      });
+
+      let appliedCount = 0;
+      const errors: string[] = [];
+      for (const item of pendingPhoneFixes) {
+        try {
+          // 1. Vérifier que le nouveau ph_ n'appartient pas à un autre compte
+          const newRef = doc(firestoreDb, 'auth_lookup', item.newPhLookupId);
+          const newSnap = await getDoc(newRef);
+          if (newSnap.exists()) {
+            const existingUid = String(newSnap.data()?.userId || '').trim();
+            if (existingUid && existingUid !== item.userId) {
+              errors.push(`${item.matricule}: nouveau ph_ déjà occupé par ${existingUid}`);
+              continue;
+            }
+          }
+
+          // 2. Récupérer les hash uniquement en RAM depuis l'ancien ph_ ou le mt_ canon (jamais affichés/journalisés)
+          let sourceData: Record<string, unknown> | null = null;
+          let oldSnapExistsOwned = false;
+          if (item.oldPhLookupId && item.oldPhLookupId !== item.newPhLookupId) {
+            const oldSnap = await getDoc(doc(firestoreDb, 'auth_lookup', item.oldPhLookupId));
+            if (oldSnap.exists()) {
+              const d = oldSnap.data() as Record<string, unknown>;
+              if (String(d.userId || '').trim() === item.userId) {
+                sourceData = d;
+                oldSnapExistsOwned = true;
+              }
+            }
+          }
+          if (!sourceData && item.matricule) {
+            const { canon } = canonicalMatriculeForLookupClient(item.matricule);
+            if (canon) {
+              const mtId = await hashAuthLookupIdClient('mt', canon);
+              if (mtId) {
+                const mtSnap = await getDoc(doc(firestoreDb, 'auth_lookup', mtId));
+                if (mtSnap.exists()) {
+                  const d = mtSnap.data() as Record<string, unknown>;
+                  if (String(d.userId || '').trim() === item.userId) {
+                    sourceData = d;
+                  }
+                }
+              }
+            }
+          }
+          if (!sourceData) {
+            errors.push(`${item.matricule}: impossible de lire l'index source (ph_/mt_) pour copier les hash.`);
+            continue;
+          }
+
+          // 3. Créer le nouveau ph_ canonique sans toucher aux hash ni clés em_ / mt_
+          await setDoc(newRef, {
+            id: item.newPhLookupId,
+            userId: item.userId,
+            matricule: String(sourceData.matricule || item.matricule || 'NAYO-CL'),
+            role: String(sourceData.role || 'CLIENT'),
+            province: String(sourceData.province || 'Kinshasa'),
+            commune: String(sourceData.commune || 'Gombe'),
+            suspended: Boolean(sourceData.suspended),
+            phoneStatus: 'OK',
+            phoneDigitsLength: item.newDigitsLength,
+            secretHash: String(sourceData.secretHash || ''),
+            passwordHash: String(sourceData.passwordHash || ''),
+            createdAt: String(sourceData.createdAt || nowIso),
+            updatedAt: nowIso,
+          });
+
+          // 3b. Mettre à jour uniquement le flag non-PII phoneStatus sur le mt_ canon possédé (hash/IDs inchangés)
+          if (item.matricule) {
+            const { canon } = canonicalMatriculeForLookupClient(item.matricule);
+            if (canon) {
+              const mtId = await hashAuthLookupIdClient('mt', canon);
+              if (mtId) {
+                const mtRef = doc(firestoreDb, 'auth_lookup', mtId);
+                const mtSnap = await getDoc(mtRef);
+                if (mtSnap.exists() && String(mtSnap.data()?.userId || '').trim() === item.userId) {
+                  await setDoc(
+                    mtRef,
+                    { phoneStatus: 'OK', phoneDigitsLength: item.newDigitsLength, updatedAt: nowIso },
+                    { merge: true }
+                  );
+                }
+              }
+            }
+          }
+
+          // 4. Supprimer l'ancien ph_ anormal uniquement s'il appartient à ce userId
+          if (oldSnapExistsOwned && item.oldPhLookupId && item.oldPhLookupId !== item.newPhLookupId) {
+            await deleteDoc(doc(firestoreDb, 'auth_lookup', item.oldPhLookupId));
+          }
+
+          // 5. Mettre à jour phone dans users + utilisateurs (merge)
+          const phonePatch = {
+            phone: item.newPhoneCanonical,
+            telephone: item.newPhoneCanonical,
+            whatsapp: item.newPhoneCanonical,
+            updatedAt: nowIso,
+          };
+          await Promise.allSettled([
+            setDoc(doc(firestoreDb, 'users', item.userId), phonePatch, { merge: true }),
+            setDoc(doc(firestoreDb, 'utilisateurs', item.userId), phonePatch, { merge: true }),
+          ]);
+
+          await api.adminMarkPendingPhoneFixResolved(item.id).catch(() => {});
+          appliedCount += 1;
+        } catch (itemErr) {
+          errors.push(`${item.matricule}: ${itemErr instanceof Error ? itemErr.message : String(itemErr)}`);
+        }
+      }
+
+      await setDoc(
+        journalRef,
+        {
+          completedAt: new Date().toISOString(),
+          status: errors.length === 0 ? 'COMPLETED_SUCCESSFULLY' : 'COMPLETED_WITH_ERRORS',
+          appliedCount,
+          errors,
+        },
+        { merge: true }
+      );
+      setPhoneFixConfirmText('');
+      await loadPendingPhoneFixes();
+      window.dispatchEvent(new Event('nayopro:pending-phone-fixes-updated'));
+      if (errors.length > 0) {
+        setPhoneFixAdminErr(`${appliedCount} appliqué(s), ${errors.length} erreur(s) : ${errors.join(' · ')}`);
+      } else {
+        setPhoneFixAdminMsg(`✅ ${appliedCount} correction(s) téléphone appliquée(s) dans Firestore (ph_ + users/utilisateurs + flag phoneStatus=OK sur mt_ canon).`);
+      }
+      const freshReport = await runReconciliationScan();
+      setReport(freshReport);
+    } catch (err) {
+      setPhoneFixAdminErr(err instanceof Error ? err.message : 'Erreur lors de la synchronisation Firestore ph_.');
+    } finally {
+      setApplyingPhoneFixes(false);
+    }
+  };
+
+  const handleTagAbnormalPhoneStatus = async () => {
+    setTagStatusMsg(null);
+    setTagStatusErr(null);
+    const targets = report?.authLookupAudit.phoneAudit.abnormalLookupTargets || [];
+    if (targets.length === 0) {
+      setTagStatusMsg('Aucun compte anormal à taguer.');
+      return;
+    }
+    if (tagConfirmText.trim().toUpperCase() !== 'TAGUER') {
+      setTagStatusErr('Confirmation requise : tapez exactement TAGUER en majuscules.');
+      return;
+    }
+    setTaggingPhoneStatus(true);
+    try {
+      const { user } = await ensureFreshFirebaseAdminToken({ interactive: true });
+      const nowIso = new Date().toISOString();
+      const journalId = `tag-phone-status-${nowIso.replace(/[:.]/g, '-')}`;
+      const journalRef = doc(firestoreDb, 'sauvegardes_admin', journalId);
+      await setDoc(journalRef, {
+        id: journalId,
+        secretsStripped: true,
+        ownerUid: user.uid,
+        createdAt: nowIso,
+        action: 'TAG_ABNORMAL_PHONE_STATUS',
+        status: 'IN_PROGRESS',
+        targets: targets.map((t) => ({ matricule: t.matricule, userId: t.userId, digitsLength: t.digitsLength })),
+        note: 'Ajout non destructif du flag non-PII phoneStatus=ABNORMAL_243 sur les index mt_/em_ existants (0 hash modifié, 0 suppression).',
+      });
+
+      let updatedDocs = 0;
+      for (const target of targets) {
+        const candidateKeys: string[] = [];
+        if (target.matricule && target.matricule !== '(sans matricule)') {
+          const { canon } = canonicalMatriculeForLookupClient(target.matricule);
+          if (canon) {
+            const mtId = await hashAuthLookupIdClient('mt', canon);
+            if (mtId) candidateKeys.push(mtId);
+          }
+        }
+        if (target.email && target.email.includes('@')) {
+          const emId = await hashAuthLookupIdClient('em', target.email.trim().toLowerCase());
+          if (emId) candidateKeys.push(emId);
+        }
+        for (const lookupId of Array.from(new Set(candidateKeys))) {
+          const ref = doc(firestoreDb, 'auth_lookup', lookupId);
+          const snap = await getDoc(ref);
+          if (!snap.exists()) continue;
+          const existingUid = String(snap.data()?.userId || '').trim();
+          if (existingUid && existingUid !== target.userId) continue;
+          await setDoc(
+            ref,
+            {
+              phoneStatus: 'ABNORMAL_243',
+              phoneDigitsLength: target.digitsLength,
+              updatedAt: nowIso,
+            },
+            { merge: true }
+          );
+          updatedDocs += 1;
+        }
+      }
+
+      await setDoc(
+        journalRef,
+        { completedAt: new Date().toISOString(), status: 'COMPLETED_SUCCESSFULLY', updatedDocs },
+        { merge: true }
+      );
+      setTagConfirmText('');
+      setTagStatusMsg(`✅ ${updatedDocs} index auth_lookup tagué(s) avec phoneStatus=ABNORMAL_243 (0 hash modifié, journal ${journalId}).`);
+    } catch (err) {
+      setTagStatusErr(err instanceof Error ? err.message : 'Erreur lors du marquage phoneStatus.');
+    } finally {
+      setTaggingPhoneStatus(false);
+    }
+  };
 
   const runReconciliationScan = async (): Promise<ReconciliationReport> => {
       const localHiddenIds = readLocalIdList('nayopro_deleted_user_ids_v1');
@@ -2088,6 +2375,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
       }
 
       const abnormal243: Array<{ matricule: string; digitsLength: number }> = [];
+      const abnormalLookupTargets: Array<{ userId: string; matricule: string; email: string; digitsLength: number }> = [];
       let validRdcCount = 0;
       let nonRdcCount = 0;
       let emptyPhoneCount = 0;
@@ -2112,6 +2400,16 @@ export const AdminReconciliationPhase1: React.FC = () => {
         const auditRes = classifyPhoneForAudit(rawPhoneCandidate);
         if (auditRes.classification === 'ABNORMAL_243') {
           abnormal243.push({ matricule: matriculeLabel, digitsLength: auditRes.digitsLength });
+          const targetUserId = String(primaryDoc?.userId || primaryDoc?.docId || '').trim();
+          const targetEmail = String(rawPrimary?.email || primaryDoc?.email || '').trim().toLowerCase();
+          if (targetUserId) {
+            abnormalLookupTargets.push({
+              userId: targetUserId,
+              matricule: matriculeLabel,
+              email: targetEmail,
+              digitsLength: auditRes.digitsLength,
+            });
+          }
         } else if (auditRes.classification === 'VALID_RDC') {
           validRdcCount += 1;
         } else if (auditRes.classification === 'NON_RDC') {
@@ -2138,6 +2436,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
         latestRegenJournal,
         phoneAudit: {
           abnormal243,
+          abnormalLookupTargets,
           validRdcCount,
           nonRdcCount,
           emptyPhoneCount,
@@ -2550,6 +2849,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
     setRegeneratingAuthLookup(true);
     // Variables locales uniquement en RAM — jamais stockées dans state, logs ni sauvegardes_admin
     const liveCodesMap = new Map<string, string>();
+    const livePhoneAuditMap = new Map<string, { status: 'OK' | 'ABNORMAL_243'; digitsLength: number }>();
     const hashesByUserId = new Map<string, { secretHash: string; passwordHash: string }>();
 
     try {
@@ -2575,6 +2875,11 @@ export const AdminReconciliationPhase1: React.FC = () => {
           skippedMissingLiveCode.push(`${acc.stableId} (sans codeSecret valide)`);
           continue;
         }
+        const phoneAudit = classifyPhoneForAudit(String(raw.telephone || raw.phone || ''));
+        livePhoneAuditMap.set(acc.primaryUserId, {
+          status: phoneAudit.classification === 'ABNORMAL_243' ? 'ABNORMAL_243' : 'OK',
+          digitsLength: phoneAudit.digitsLength,
+        });
         liveCodesMap.set(acc.primaryUserId, liveCode);
         readyAccounts.push(acc);
       }
@@ -2674,6 +2979,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
               }
             }
           }
+          const phoneMeta = livePhoneAuditMap.get(acc.primaryUserId);
           await setDoc(targetRef, {
             id: lookupId,
             userId: acc.primaryUserId,
@@ -2682,6 +2988,10 @@ export const AdminReconciliationPhase1: React.FC = () => {
             province: acc.province,
             commune: acc.commune,
             suspended: acc.suspended,
+            phoneStatus: phoneMeta?.status || 'OK',
+            ...(phoneMeta && phoneMeta.digitsLength > 0
+              ? { phoneDigitsLength: phoneMeta.digitsLength }
+              : {}),
             secretHash: hashes.secretHash,
             passwordHash: hashes.passwordHash,
             createdAt: acc.createdAt || nowIso,
@@ -2691,6 +3001,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
         }
       }
       hashesByUserId.clear();
+      livePhoneAuditMap.clear();
 
       await setDoc(
         journalRef,
@@ -4244,6 +4555,70 @@ export const AdminReconciliationPhase1: React.FC = () => {
                             </tbody>
                           </table>
                         </div>
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <input
+                            type="text"
+                            value={tagConfirmText}
+                            onChange={(e) => setTagConfirmText(e.target.value)}
+                            placeholder="Tapez TAGUER"
+                            className="h-8 px-2.5 rounded-lg border border-amber-400 bg-white text-[11px] font-mono-num"
+                          />
+                          <button
+                            type="button"
+                            disabled={taggingPhoneStatus}
+                            onClick={() => void handleTagAbnormalPhoneStatus()}
+                            className="h-8 px-3 rounded-lg bg-amber-700 text-white text-[11px] font-black disabled:opacity-60"
+                          >
+                            {taggingPhoneStatus ? 'Marquage...' : 'Taguer phoneStatus (ABNORMAL_243)'}
+                          </button>
+                        </div>
+                        <p className="text-[10px] text-amber-900">
+                          Ajoute uniquement le drapeau non-PII <code>phoneStatus=ABNORMAL_243</code> sur les index <code>mt_</code>/<code>em_</code> existants (0 hash modifié, 0 suppression) pour déclencher l’écran même sur conteneur froid.
+                        </p>
+                        {tagStatusMsg && <p className="text-[11px] font-bold text-emerald-800">{tagStatusMsg}</p>}
+                        {tagStatusErr && <p className="text-[11px] font-bold text-red-700">{tagStatusErr}</p>}
+                      </div>
+                    )}
+
+                    {/* File des corrections téléphone soumises par les membres en attente d'écriture Firestore Admin */}
+                    {pendingPhoneFixes.length > 0 && (
+                      <div id="reconciliation-phone-fix" className="border-t border-amber-300 bg-amber-50/70 p-3 space-y-2">
+                        <p className="text-[11px] font-black text-amber-950">
+                          Corrections téléphone confirmées par les membres en attente de sync Firestore ({pendingPhoneFixes.length})
+                        </p>
+                        <p className="text-[10.5px] text-amber-900">
+                          Supprime uniquement l’ancien <code>ph_</code> anormal, crée le nouveau <code>ph_</code>, et met à jour <code>users</code> + <code>utilisateurs</code> (index <code>em_</code> et <code>mt_</code> intacts, journal <code>sauvegardes_admin</code> préalable).
+                        </p>
+                        <ul className="text-[10px] font-mono-num text-amber-950 space-y-0.5">
+                          {pendingPhoneFixes.map((it) => (
+                            <li key={it.id}>
+                              • <strong>{it.matricule}</strong> ({it.oldDigitsLength} → {it.newDigitsLength} chiffres · userId <code>{it.userId}</code>)
+                            </li>
+                          ))}
+                        </ul>
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <input
+                            type="text"
+                            value={phoneFixConfirmText}
+                            onChange={(e) => setPhoneFixConfirmText(e.target.value)}
+                            placeholder="Tapez APPLIQUER"
+                            className="h-8 px-2.5 rounded-lg border border-amber-400 bg-white text-[11px] font-mono-num"
+                          />
+                          <button
+                            type="button"
+                            disabled={applyingPhoneFixes}
+                            onClick={() => void handleApplyPendingPhoneFixes()}
+                            className="h-8 px-3 rounded-lg bg-[#071A3E] text-[#FFC107] text-[11px] font-black disabled:opacity-60"
+                          >
+                            {applyingPhoneFixes ? 'Synchronisation...' : 'Appliquer dans Firestore'}
+                          </button>
+                        </div>
+                        {phoneFixAdminMsg && (
+                          <p className="text-[11px] font-bold text-emerald-800">{phoneFixAdminMsg}</p>
+                        )}
+                        {phoneFixAdminErr && (
+                          <p className="text-[11px] font-bold text-red-700">{phoneFixAdminErr}</p>
+                        )}
                       </div>
                     )}
                   </div>

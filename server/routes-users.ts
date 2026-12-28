@@ -2,7 +2,7 @@
 import crypto from 'node:crypto';
 import type { Express, Request, Response } from 'express';
 import { BOSS_EMAIL, BOSS_UID, isBossEmail, isSamePhoneNumber, normalizeBossEmail } from '../shared/boss.ts';
-import { validateStrictPhone } from '../shared/phoneValidation.ts';
+import { classifyPhoneForAudit, maskPhoneForDisplay, validateStrictPhone } from '../shared/phoneValidation.ts';
 import { inferContinentFromCountry, shouldShowBillboardAdForZone } from '../src/lib/geoZone.ts';
 import { BRAND_INFO } from '../src/data/kinshasaData.ts';
 import { extractCdfFromLabel, normalizePhoneDigits, resolveSubscriptionConfig } from '../src/lib/currencyMath.ts';
@@ -117,6 +117,8 @@ import {
   sanitizeText,
   signSessionToken,
   sleepMs,
+  checkAuthLookupPhoneOwner,
+  replaceUserPhAuthLookup,
   syncAuthLookupForUser,
   triggerAutomaticBackup,
   unblockBossEverywhere,
@@ -1364,15 +1366,27 @@ export function registerUsersRoutes(app: Express): void {
         }
         const existingById = db.users.find((u) => u.id === fsUser.id);
         if (existingById) {
+          if (fsUser.phoneStatus && (!existingById.phone || existingById.phoneStatus !== fsUser.phoneStatus)) {
+            if (!existingById.phone) {
+              existingById.phoneStatus = fsUser.phoneStatus;
+              if (fsUser.phoneDigitsLength) existingById.phoneDigitsLength = fsUser.phoneDigitsLength;
+            }
+          }
           user = existingById;
         } else if (firestoreCodeVerified) {
           const nowIso = new Date().toISOString();
+          const hasPendingFix = (db.pendingPhoneFixes || []).some(
+            (item) => item.userId === fsUser.id && !item.resolvedAt
+          );
           const syncedUser: StoredUser = {
             id: fsUser.id,
             role: fsUser.role,
             name: fsUser.name,
             email: fsUser.email,
             phone: fsUser.phone,
+            phoneStatus: fsUser.phoneStatus,
+            phoneDigitsLength: fsUser.phoneDigitsLength,
+            pendingPhoneFix: hasPendingFix || undefined,
             whatsappVerified: false,
             hasSecretCode: true,
             conditionsAccepted: true,
@@ -1923,6 +1937,139 @@ export function registerUsersRoutes(app: Express): void {
     });
   });
 
+  app.post('/api/auth/fix-incomplete-phone', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const db = getDb();
+    const user = db.users.find((u) => u.id === req.authUser!.id);
+    if (!user) {
+      res.status(404).json({ error: 'Utilisateur introuvable.' });
+      return;
+    }
+    if (user.role === 'ADMIN') {
+      res.status(403).json({ error: 'Opération réservée aux comptes membres.' });
+      return;
+    }
+
+    const currentAudit = classifyPhoneForAudit(user.phone);
+    const isAbnormalByLookup = user.phoneStatus === 'ABNORMAL_243';
+    if (currentAudit.classification !== 'ABNORMAL_243' && !isAbnormalByLookup) {
+      res.status(400).json({ error: 'Votre numéro actuel ne nécessite pas de correction.' });
+      return;
+    }
+
+    const oldDigitsLen = currentAudit.digitsLength > 0
+      ? currentAudit.digitsLength
+      : (user.phoneDigitsLength || 0);
+
+    const rawPhone = sanitizeText(req.body?.phone, 40);
+    const phoneCheck = validateStrictPhone(rawPhone, {
+      required: true,
+      countryCode: 'CD',
+      dialCode: '+243',
+    });
+    if (!phoneCheck.ok) {
+      res.status(400).json({ error: phoneCheck.error });
+      return;
+    }
+
+    // Vérifier unicité dans la base locale serveur
+    const localConflict = db.users.find(
+      (u) =>
+        u.id !== user.id &&
+        u.role !== 'ADMIN' &&
+        !u.inactiveCleanedAt &&
+        u.phone &&
+        normalizeKinshasaPhone(u.phone) === phoneCheck.normalized
+    );
+    if (localConflict) {
+      res.status(409).json({ error: 'Ce numéro de téléphone est déjà attribué à un autre compte.' });
+      return;
+    }
+
+    // Vérifier unicité dans Firestore auth_lookup (lecture ciblée publique, 0 secret lu)
+    const remoteOwner = await checkAuthLookupPhoneOwner(phoneCheck.canonical);
+    if (remoteOwner.exists && remoteOwner.userId && remoteOwner.userId !== user.id) {
+      res.status(409).json({ error: 'Ce numéro de téléphone est déjà attribué à un autre compte.' });
+      return;
+    }
+
+    const oldPhone = user.phone || '';
+    // Remplacement strict de ph_ uniquement (ne touche ni em_ ni mt_)
+    const fsSync = await replaceUserPhAuthLookup({
+      user,
+      oldPhone,
+      newPhone: phoneCheck.canonical,
+    });
+
+    const nowIso = new Date().toISOString();
+    let linkedProvider: ExpertProfile | null = user.providerId
+      ? (db.providers.find((p) => p.id === user.providerId) || null)
+      : null;
+
+    if (!Array.isArray(db.pendingPhoneFixes)) db.pendingPhoneFixes = [];
+    db.pendingPhoneFixes = db.pendingPhoneFixes.filter((item) => item.userId !== user.id);
+
+    if (fsSync.ok) {
+      // Firestore synchronisé immédiatement : la correction est réellement effective
+      user.phone = phoneCheck.canonical;
+      user.phoneStatus = 'OK';
+      user.phoneDigitsLength = phoneCheck.normalized.length;
+      user.pendingPhoneFix = false;
+      if (linkedProvider) {
+        linkedProvider.phone = phoneCheck.canonical;
+        linkedProvider.whatsapp = phoneCheck.canonical;
+      }
+      syncLinkedClientExpertRecords(db, {
+        userId: user.id,
+        providerId: user.providerId,
+        forcePhone: phoneCheck.canonical,
+      });
+    } else if (fsSync.newPhLookupId) {
+      // Firestore refuse l'écriture sans session Admin : on ne prétend PAS que le numéro est actif.
+      // On place la demande en file d'attente Admin (APPLIQUER).
+      user.pendingPhoneFix = true;
+      db.pendingPhoneFixes.unshift({
+        id: `pfix-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+        userId: user.id,
+        matricule: user.matricule || 'NAYO-CL',
+        oldPhLookupId: fsSync.oldPhLookupId,
+        newPhLookupId: fsSync.newPhLookupId,
+        oldDigitsLength: oldDigitsLen,
+        newDigitsLength: phoneCheck.normalized.length,
+        newPhoneCanonical: phoneCheck.canonical,
+        providerId: linkedProvider?.id,
+        accountCategory: linkedProvider?.accountCategory,
+        requestedAt: nowIso,
+        firestoreSynced: false,
+        firestoreStatus: fsSync.status,
+      });
+      if (db.pendingPhoneFixes.length > 200) {
+        db.pendingPhoneFixes = db.pendingPhoneFixes.slice(0, 200);
+      }
+    }
+
+    addAdminLog(
+      fsSync.ok ? 'Correction Téléphone Incomplet' : 'Demande Correction Téléphone (en attente)',
+      `${user.matricule || user.id} (${maskPhoneForDisplay(oldPhone)} → ${maskPhoneForDisplay(phoneCheck.canonical)}) · auth_lookup=${fsSync.status}`
+    );
+    recordTraceability({
+      category: 'MODERATION',
+      actorUserId: user.id,
+      actorName: user.name,
+      actorMatricule: user.matricule,
+      summary: `Correction numéro incomplet (${oldDigitsLen} → ${phoneCheck.normalized.length} chiffres, ph_ ${fsSync.ok ? 'synchronisé' : 'en attente validation Admin'}).`,
+      refCode: user.matricule,
+    });
+    saveDatabase();
+
+    res.json({
+      ok: true,
+      user: sanitizeUser(user),
+      provider: linkedProvider,
+      firestoreLookupSync: fsSync,
+      pendingAdminSync: !fsSync.ok,
+    });
+  });
+
   app.post('/api/client/upgrade', requireAuth, requireRole('CLIENT'), async (req: AuthenticatedRequest, res) => {
     if (req.authUser?.isClientPreview) {
       res.status(403).json({ error: 'Action désactivée en mode Aperçu Client.' });
@@ -2291,15 +2438,25 @@ export function registerUsersRoutes(app: Express): void {
         );
         const existingById = db.users.find((u) => u.id === fsUser.id);
         if (existingById) {
+          if (fsUser.phoneStatus && !existingById.phone) {
+            existingById.phoneStatus = fsUser.phoneStatus;
+            if (fsUser.phoneDigitsLength) existingById.phoneDigitsLength = fsUser.phoneDigitsLength;
+          }
           user = existingById;
         } else if (firestoreVerified) {
           const nowIso = new Date().toISOString();
+          const hasPendingFix = (db.pendingPhoneFixes || []).some(
+            (item) => item.userId === fsUser.id && !item.resolvedAt
+          );
           const syncedUser: StoredUser = {
             id: fsUser.id,
             role: fsUser.role,
             name: fsUser.name,
             email: fsUser.email,
             phone: fsUser.phone ? (normalizeKinshasaPhone(fsUser.phone).length >= 9 ? `+${normalizeKinshasaPhone(fsUser.phone)}` : fsUser.phone) : '',
+            phoneStatus: fsUser.phoneStatus,
+            phoneDigitsLength: fsUser.phoneDigitsLength,
+            pendingPhoneFix: hasPendingFix || undefined,
             whatsappVerified: false,
             hasSecretCode: true,
             conditionsAccepted: true,

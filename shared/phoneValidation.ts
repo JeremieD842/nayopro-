@@ -165,3 +165,33 @@ export function classifyPhoneForAudit(rawInput: unknown): PhoneAuditResult {
   }
   return { classification: 'NON_RDC', digitsLength: normalized.length };
 }
+
+/**
+ * Masque un numéro pour l'affichage d'aide sans exposer le numéro complet (ex. +24389****01).
+ */
+export function maskPhoneForDisplay(rawInput: unknown): string {
+  const raw = typeof rawInput === 'string' ? rawInput.trim() : '';
+  if (!raw) return '—';
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length <= 4) return '****';
+  if (digits.length <= 7) {
+    return `${raw.startsWith('+') ? '+' : ''}${digits.slice(0, 3)}****${digits.slice(-1)}`;
+  }
+  return `${raw.startsWith('+') || digits.startsWith('243') ? '+' : ''}${digits.slice(0, 5)}****${digits.slice(-2)}`;
+}
+
+/**
+ * Indique si le compte connecté doit voir l'écran de correction de téléphone incomplet,
+ * même sur un conteneur froid où `phone` n'est pas en mémoire locale (`phoneStatus` issu d'`auth_lookup`).
+ */
+export function needsIncompletePhoneFix(user: {
+  phone?: string | null;
+  phoneStatus?: string | null;
+  pendingPhoneFix?: boolean | null;
+}): boolean {
+  if (!user) return false;
+  if (user.pendingPhoneFix) return false;
+  if (user.phoneStatus === 'ABNORMAL_243') return true;
+  return classifyPhoneForAudit(user.phone).classification === 'ABNORMAL_243';
+}
+

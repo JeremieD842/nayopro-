@@ -1065,6 +1065,50 @@ export function registerAdminOpsRoutes(app: Express): void {
     });
   });
 
+  app.get('/api/admin/pending-phone-fixes', requireAuth, requireRole('ADMIN'), (_req, res) => {
+    const db = getDb();
+    const items = (db.pendingPhoneFixes || []).filter((item) => !item.resolvedAt);
+    res.json({ ok: true, items });
+  });
+
+  app.post('/api/admin/pending-phone-fixes/:id/mark-resolved', requireAuth, requireRole('ADMIN'), (req, res) => {
+    const db = getDb();
+    const targetId = sanitizeText(req.params.id, 120);
+    const list = db.pendingPhoneFixes || [];
+    const found = list.find((item) => item.id === targetId);
+    if (!found) {
+      res.status(404).json({ error: 'Correction téléphone introuvable.' });
+      return;
+    }
+    found.firestoreSynced = true;
+    found.firestoreStatus = 'ADMIN_SYNCED';
+    found.resolvedAt = new Date().toISOString();
+
+    const targetUser = db.users.find((u) => u.id === found.userId);
+    if (targetUser && found.newPhoneCanonical) {
+      targetUser.phone = found.newPhoneCanonical;
+      targetUser.phoneStatus = 'OK';
+      targetUser.phoneDigitsLength = found.newDigitsLength;
+      targetUser.pendingPhoneFix = false;
+      if (targetUser.providerId) {
+        const prov = db.providers.find((p) => p.id === targetUser.providerId);
+        if (prov) {
+          prov.phone = found.newPhoneCanonical;
+          prov.whatsapp = found.newPhoneCanonical;
+        }
+      }
+      syncLinkedClientExpertRecords(db, {
+        userId: targetUser.id,
+        providerId: targetUser.providerId,
+        forcePhone: found.newPhoneCanonical,
+      });
+    }
+
+    addAdminLog('Sync Firestore ph_ Résolue', `${found.matricule} (${found.oldDigitsLength} → ${found.newDigitsLength} chiffres)`);
+    saveDatabase();
+    res.json({ ok: true });
+  });
+
   // OUTIL ADMIN : CRÉER UN COMPTE POUR LUI & ACTIVER SON COMPTE (Point 14)
   app.post('/api/admin/members/create-and-activate', requireAuth, requireRole('ADMIN'), (req, res) => {
     const db = getDb();

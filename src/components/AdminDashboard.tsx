@@ -216,6 +216,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     drafts: 0,
     problems: 0,
   });
+  const [pendingPhoneFixCount, setPendingPhoneFixCount] = useState(0);
 
   const convModalIdRef = useRef<string | null>(null);
   const dossierUserIdRef = useRef<string | null>(null);
@@ -223,6 +224,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const loadOverviewRef = useRef<(silent?: boolean) => void>(() => {});
   const loadFirestoreAdminDataRef = useRef<(forceAuth?: boolean) => Promise<void>>(async () => {});
   const membersListReady = overviewLoaded && (!firebaseAdminConnected ? authCheckDone : firestoreUsersLoaded);
+
+  useEffect(() => {
+    if (!serverVerifiedAdmin) return;
+    let active = true;
+    const refreshPendingFixes = () => {
+      api
+        .adminGetPendingPhoneFixes()
+        .then((res) => {
+          if (active && res?.ok && Array.isArray(res.items)) {
+            setPendingPhoneFixCount(res.items.length);
+          }
+        })
+        .catch(() => {});
+    };
+    refreshPendingFixes();
+    window.addEventListener('nayopro:pending-phone-fixes-updated', refreshPendingFixes);
+    return () => {
+      active = false;
+      window.removeEventListener('nayopro:pending-phone-fixes-updated', refreshPendingFixes);
+    };
+  }, [serverVerifiedAdmin]);
 
   const notifySuccess = (msg: string) => {
     setActionError(null);
@@ -1963,6 +1985,38 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
             <BillboardPanel ads={ops.clientVerifyReport.ads} />
           </div>
+        </div>
+      )}
+
+      {/* ALERTE VISIBLE : CORRECTIONS TÉLÉPHONE EN ATTENTE */}
+      {pendingPhoneFixCount > 0 && (
+        <div
+          role="alert"
+          className="rounded-2xl border-2 border-amber-500 bg-amber-50 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-sm"
+        >
+          <div className="flex items-start sm:items-center gap-2.5 text-amber-950">
+            <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+            <div className="text-xs leading-snug">
+              <p className="font-black">
+                {pendingPhoneFixCount} correction{pendingPhoneFixCount > 1 ? 's' : ''} de téléphone en attente de validation Admin
+              </p>
+              <p className="text-[11px] font-semibold text-amber-900">
+                Action requise dans Membres → Réconciliation → Section 7 (confirmation <code>APPLIQUER</code>).
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setMenu('members');
+              setTimeout(() => {
+                document.getElementById('reconciliation-phone-fix')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              }, 200);
+            }}
+            className="h-9 px-3.5 rounded-xl bg-[#071A3E] text-[#FFC107] text-xs font-black whitespace-nowrap shrink-0 hover:opacity-95"
+          >
+            Ouvrir Réconciliation
+          </button>
         </div>
       )}
 

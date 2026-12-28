@@ -153,6 +153,23 @@ export interface AdminIpSecurityRecord {
   updatedAt: number;
 }
 
+export interface PendingPhoneFixRecord {
+  id: string;
+  userId: string;
+  matricule: string;
+  oldPhLookupId: string | null;
+  newPhLookupId: string;
+  oldDigitsLength: number;
+  newDigitsLength: number;
+  newPhoneCanonical: string;
+  providerId?: string;
+  accountCategory?: string;
+  requestedAt: string;
+  firestoreSynced: boolean;
+  firestoreStatus?: string;
+  resolvedAt?: string;
+}
+
 export interface DatabaseState {
   adminCredentialHash: string | null;
   adminCredentialOverriddenAt?: string | null;
@@ -163,6 +180,7 @@ export interface DatabaseState {
   revokedAdminJtis?: Array<{ jti: string; exp: number }>;
   blockedPhones: string[];
   blockedAttempts: BlockedAttemptRecord[];
+  pendingPhoneFixes?: PendingPhoneFixRecord[];
   paymentNumbers?: PaymentNumberEntry[];
   bibliothequeLivres?: any[];
   bibliothequeAuteurs?: any[];

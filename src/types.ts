@@ -157,6 +157,9 @@ export interface UserAccount {
   name: string;
   email: string;
   phone: string;
+  phoneStatus?: 'OK' | 'ABNORMAL_243';
+  phoneDigitsLength?: number;
+  pendingPhoneFix?: boolean;
   whatsappVerified?: boolean;
   hasSecretCode?: boolean;
   province?: string;
