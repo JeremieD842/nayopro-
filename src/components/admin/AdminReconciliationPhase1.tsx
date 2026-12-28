@@ -12,7 +12,7 @@ import {
   Users,
   Zap,
 } from 'lucide-react';
-import { collection, deleteDoc, doc, getDoc, getDocs, setDoc, writeBatch } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, where, writeBatch } from 'firebase/firestore';
 import { ensureFreshFirebaseAdminToken, firebaseAuth, firestoreDb } from '../../lib/firebase.ts';
 import { normalizePhoneDigits } from '../../lib/currencyMath.ts';
 import { canonicalMatriculeForLookupClient, hashAuthLookupIdClient } from '../../lib/firestoreSync.ts';
@@ -213,6 +213,33 @@ interface AuthLookupUpperDuplicate {
   canonExistsForSameUser: boolean;
 }
 
+interface AuthLookupCollisionDetail {
+  lookupId: string;
+  keyType: AuthLookupKeyType;
+  keyLabel: string;
+  targetAccountName: string;
+  targetMatricule: string;
+  targetUserId: string;
+  targetCanonicalDoc: string;
+  occupyingUserId: string;
+  occupyingName: string;
+  occupyingMatricule: string;
+  occupyingStatus: string;
+  occupyingCollections: string[];
+  reason: string;
+  severity: 'BENIN_DOUBLON' | 'CONFLIT_SERIEUX';
+}
+
+interface AuthLookupRegenJournalSummary {
+  journalId: string;
+  createdAt: string;
+  completedAt: string;
+  accountsCount: number;
+  writtenDocsCount: number;
+  secretsStripped: boolean;
+  collisions: AuthLookupCollisionDetail[];
+}
+
 interface AuthLookupAuditReport {
   readOnly: true;
   clCounterCurrent: number;
@@ -226,6 +253,7 @@ interface AuthLookupAuditReport {
   marginFoundCl: Array<{ seq: number; matricule: string; docId: string; userId: string }>;
   comptesSansAuthLookup: AuthLookupMissingAccount[];
   upperDuplicates: AuthLookupUpperDuplicate[];
+  latestRegenJournal: AuthLookupRegenJournalSummary | null;
   errors: string[];
   honestLimitation: string;
 }
@@ -1956,6 +1984,102 @@ export const AdminReconciliationPhase1: React.FC = () => {
         }
       }
 
+      // Lecture seule du dernier journal REGENERATE_MISSING_AUTH_LOOKUP dans sauvegardes_admin (0 hash, 0 écriture)
+      let latestRegenJournal: AuthLookupRegenJournalSummary | null = null;
+      try {
+        const regenQuery = query(
+          collection(firestoreDb, 'sauvegardes_admin'),
+          where('action', '==', 'REGENERATE_MISSING_AUTH_LOOKUP')
+        );
+        const regenSnap = await getDocs(regenQuery);
+        const regenDocs = regenSnap.docs
+          .map((d) => ({ id: d.id, data: d.data() as Record<string, unknown> }))
+          .sort((a, b) => {
+            const ta = Date.parse(toIsoStringSafe(a.data.createdAt)) || 0;
+            const tb = Date.parse(toIsoStringSafe(b.data.createdAt)) || 0;
+            return tb - ta || b.id.localeCompare(a.id);
+          });
+
+        const latest = regenDocs[0];
+        if (latest) {
+          const rawAccounts = Array.isArray(latest.data.accounts) ? latest.data.accounts : [];
+          const rawCollisions = Array.isArray(latest.data.skippedCollisions)
+            ? latest.data.skippedCollisions.map((x) => String(x || '').trim()).filter(Boolean)
+            : [];
+
+          const findPersonSummary = (uid: string) => {
+            const matches = allDocs.filter(
+              (d) =>
+                (d.collection === 'utilisateurs' || d.collection === 'users') &&
+                (d.docId === uid || d.userId === uid)
+            );
+            const first = matches.find((d) => d.collection === 'utilisateurs') || matches[0];
+            return {
+              name: first?.name || '—',
+              matricule: first?.matricule || '—',
+              status: first?.status || '—',
+              collections: Array.from(new Set(matches.map((m) => m.collection))).sort(),
+            };
+          };
+
+          const collisions: AuthLookupCollisionDetail[] = rawCollisions.map((entry) => {
+            const m = /^((?:em|ph|mt)_[a-f0-9]+)\s*\(déjà détenu par\s+([^)]+)\)$/i.exec(entry);
+            const lookupId = m ? m[1] : entry;
+            const occupyingUserId = m ? m[2].trim() : 'inconnu';
+            const prefix = lookupId.startsWith('em_') ? 'em' : lookupId.startsWith('ph_') ? 'ph' : 'mt';
+            const meta = candidateMetaMap.get(lookupId);
+            const matchedTarget = rawAccounts.find((a) => {
+              if (!a || typeof a !== 'object') return false;
+              const ids = (a as { targetLookupIds?: unknown }).targetLookupIds;
+              return Array.isArray(ids) && ids.includes(lookupId);
+            }) as { stableId?: string; userId?: string; canonicalDoc?: string; matricule?: string } | undefined;
+
+            const targetUserId = String(matchedTarget?.userId || '—');
+            const targetInfo = targetUserId !== '—' ? findPersonSummary(targetUserId) : { name: '—', matricule: '—', status: '—', collections: [] };
+            const occInfo = occupyingUserId !== 'inconnu' ? findPersonSummary(occupyingUserId) : { name: '—', matricule: '—', status: '—', collections: [] };
+
+            const foundLookup = foundAuthLookupMap.get(lookupId);
+            const occCollections = occInfo.collections.length > 0
+              ? occInfo.collections
+              : foundLookup?.matchedCollections || [];
+            const severity: 'BENIN_DOUBLON' | 'CONFLIT_SERIEUX' =
+              prefix === 'mt' ? 'CONFLIT_SERIEUX' : 'BENIN_DOUBLON';
+
+            return {
+              lookupId,
+              keyType: prefix,
+              keyLabel: meta ? Array.from(meta.sourceLabels).join(', ') : `${prefix}_ (hors cache scan)`,
+              targetAccountName: `${matchedTarget?.stableId ? `${matchedTarget.stableId} ` : ''}${targetInfo.name}`,
+              targetMatricule: String(matchedTarget?.matricule || targetInfo.matricule || '—'),
+              targetUserId,
+              targetCanonicalDoc: String(matchedTarget?.canonicalDoc || '—'),
+              occupyingUserId,
+              occupyingName: occInfo.name,
+              occupyingMatricule: foundLookup?.matricule || occInfo.matricule || '—',
+              occupyingStatus: occInfo.status,
+              occupyingCollections: occCollections,
+              reason: `Refus d’écrasement : la clé ${prefix}_ appartenait déjà à un compte actif (${occCollections.join(', ') || 'utilisateurs/users'}).`,
+              severity,
+            };
+          });
+
+          latestRegenJournal = {
+            journalId: latest.id,
+            createdAt: toIsoStringSafe(latest.data.createdAt),
+            completedAt: toIsoStringSafe(latest.data.completedAt),
+            accountsCount: Number(latest.data.accountsCount || rawAccounts.length || 0),
+            writtenDocsCount: Number(latest.data.writtenDocsCount || 0),
+            secretsStripped: Boolean(latest.data.secretsStripped),
+            collisions,
+          };
+        }
+      } catch (err) {
+        const e = err as { code?: string; message?: string };
+        authLookupAuditErrors.push(
+          `sauvegardes_admin (journal REGENERER): ${e?.code || 'error'} — ${e?.message || String(err)}`
+        );
+      }
+
       const authLookupAudit: AuthLookupAuditReport = {
         readOnly: true,
         clCounterCurrent,
@@ -1969,6 +2093,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
         marginFoundCl,
         comptesSansAuthLookup,
         upperDuplicates,
+        latestRegenJournal,
         errors: authLookupAuditErrors,
         honestLimitation:
           "Limite connue (règle firestore.rules allow list: if false inchangée pour protéger les hash) : les anciens index em_ et ph_ de comptes déjà supprimés dont on ne connaît plus l'email ni le téléphone restent indétectables par cette méthode ciblée.",
@@ -3967,6 +4092,69 @@ export const AdminReconciliationPhase1: React.FC = () => {
                             ))}
                           </tbody>
                         </table>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 6. Détail des collisions protégées (lecture seule du dernier journal sauvegardes_admin, 0 hash) */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+                    <p className="font-black text-[#071A3E]">
+                      6. Collisions protégées — Dernier journal <code>sauvegardes_admin</code> (lecture seule, 0 hash)
+                    </p>
+                    {!report.authLookupAudit.latestRegenJournal ? (
+                      <p className="text-slate-600 font-bold">
+                        Aucun journal <code>REGENERATE_MISSING_AUTH_LOOKUP</code> trouvé.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        <p className="text-[10px] font-mono-num text-slate-700">
+                          Journal : <strong>sauvegardes_admin/{report.authLookupAudit.latestRegenJournal.journalId}</strong> · {fmtShortIso(report.authLookupAudit.latestRegenJournal.createdAt)} · {report.authLookupAudit.latestRegenJournal.writtenDocsCount} index créé(s) pour {report.authLookupAudit.latestRegenJournal.accountsCount} compte(s) · <code>secretsStripped: {String(report.authLookupAudit.latestRegenJournal.secretsStripped)}</code>
+                        </p>
+                        {report.authLookupAudit.latestRegenJournal.collisions.length === 0 ? (
+                          <p className="text-emerald-800 font-bold">
+                            ✅ 0 collision protégée dans ce journal.
+                          </p>
+                        ) : (
+                          <div className="space-y-2">
+                            {report.authLookupAudit.latestRegenJournal.collisions.map((col) => (
+                              <div
+                                key={`${col.lookupId}-${col.occupyingUserId}`}
+                                className={`rounded-lg border p-2.5 font-mono-num text-[10px] space-y-1 ${
+                                  col.severity === 'CONFLIT_SERIEUX'
+                                    ? 'border-red-300 bg-red-50 text-red-950'
+                                    : 'border-amber-300 bg-amber-50 text-amber-950'
+                                }`}
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <p className="font-black">
+                                    Clé : auth_lookup/{col.lookupId} ({col.keyType.toUpperCase()})
+                                  </p>
+                                  <span
+                                    className={`px-2 py-0.5 rounded font-black text-[9.5px] ${
+                                      col.severity === 'CONFLIT_SERIEUX'
+                                        ? 'bg-red-700 text-white'
+                                        : 'bg-amber-600 text-white'
+                                    }`}
+                                  >
+                                    {col.severity === 'CONFLIT_SERIEUX'
+                                      ? 'CONFLIT SÉRIEUX (matricule)'
+                                      : 'DOUBLON BÉNIN PROBABLE (email/tél)'}
+                                  </span>
+                                </div>
+                                <p>
+                                  Identifiant source : <strong>{col.keyLabel}</strong>
+                                </p>
+                                <p>
+                                  Compte visé par REGENERER : <strong>{col.targetAccountName}</strong> · {col.targetMatricule} · userId <code>{col.targetUserId}</code> ({col.targetCanonicalDoc})
+                                </p>
+                                <p>
+                                  Déjà occupé par : <strong>{col.occupyingName}</strong> · {col.occupyingMatricule} · statut {col.occupyingStatus} · userId <code>{col.occupyingUserId}</code> ({col.occupyingCollections.join(', ') || 'actif'})
+                                </p>
+                                <p className="font-bold">{col.reason}</p>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
