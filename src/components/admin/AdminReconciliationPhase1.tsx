@@ -1569,6 +1569,13 @@ export const AdminReconciliationPhase1: React.FC = () => {
     LOG_MIGRATION_JOURNAL: 'bg-amber-100 text-amber-900',
   };
 
+  const assertionD = report?.assertions.find((a) => a.id === 'assertion_d');
+  const isAllAssertionsPassed = Boolean(report?.allAssertionsPassed);
+  const isAssertionDPassed = Boolean(assertionD?.passed);
+  const isMigrationAlreadyApplied = Boolean(
+    report && report.allAssertionsPassed && report.phase2Plan.length === 0
+  );
+
   const renderExecutionPanel = () => (
     <div className="rounded-2xl border-2 border-amber-500 bg-amber-50/70 p-4 sm:p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 pb-3">
@@ -1583,14 +1590,16 @@ export const AdminReconciliationPhase1: React.FC = () => {
             </p>
           </div>
         </div>
-        <span className={`px-2.5 py-1 rounded-full text-xs font-black ${report?.allAssertionsPassed ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white'}`}>
-          {report?.allAssertionsPassed
-            ? (report.phase2Plan.length === 0 ? 'MIGRATION DÉJÀ APPLIQUÉE ✅' : '5/5 ASSERTIONS ✅ — PRÊT POUR EXÉCUTION')
-            : 'BLOQUÉ — ASSERTIONS INCOMPLÈTES'}
+        <span className={`px-2.5 py-1 rounded-full text-xs font-black ${isAllAssertionsPassed ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white'}`}>
+          {isMigrationAlreadyApplied
+            ? 'MIGRATION DÉJÀ APPLIQUÉE ✅'
+            : isAllAssertionsPassed
+              ? '5/5 ASSERTIONS ✅ — PRÊT POUR EXÉCUTION'
+              : 'BLOQUÉ — ASSERTIONS INCOMPLÈTES'}
         </span>
       </div>
 
-      {report && !report.assertions.find((a) => a.id === 'assertion_d')?.passed && (
+      {report && !isAllAssertionsPassed && !isAssertionDPassed && (
         <div className="rounded-xl border-2 border-amber-500 bg-amber-50 p-3 space-y-2 text-amber-950 text-xs">
           <p className="font-bold flex items-center gap-1.5">
             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
@@ -1632,22 +1641,30 @@ export const AdminReconciliationPhase1: React.FC = () => {
           </label>
           <input
             type="text"
-            disabled={executing || !report?.allAssertionsPassed || report?.phase2Plan.length === 0}
+            disabled={executing || !isAllAssertionsPassed || isMigrationAlreadyApplied}
             value={confirmText}
             onChange={(e) => setConfirmText(e.target.value)}
-            placeholder={report?.phase2Plan.length === 0 ? 'Migration déjà appliquée (0 opération)' : 'Tapez EXECUTER pour confirmer'}
+            placeholder={
+              isMigrationAlreadyApplied
+                ? 'Migration déjà appliquée (0 opération)'
+                : !isAllAssertionsPassed
+                  ? 'Exécution bloquée (assertions incomplètes)'
+                  : 'Tapez EXECUTER pour confirmer'
+            }
             className="w-full px-3.5 py-2 rounded-xl border-2 border-slate-300 focus:border-red-500 font-mono font-bold text-xs bg-white text-slate-900 placeholder:text-slate-400 disabled:opacity-60"
           />
         </div>
 
         <button
           type="button"
-          disabled={confirmText.trim().toUpperCase() !== 'EXECUTER' || !report?.allAssertionsPassed || report?.phase2Plan.length === 0 || executing}
+          disabled={confirmText.trim().toUpperCase() !== 'EXECUTER' || !isAllAssertionsPassed || isMigrationAlreadyApplied || executing}
           onClick={() => void executePhase2Migration()}
           className="px-5 py-3 rounded-xl bg-red-600 hover:bg-red-700 disabled:bg-slate-300 text-white font-black text-xs inline-flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed shadow-md transition-all sm:self-end"
         >
-          {report?.phase2Plan.length === 0 ? (
+          {isMigrationAlreadyApplied ? (
             <span>Rien à exécuter, migration déjà appliquée</span>
+          ) : !isAllAssertionsPassed ? (
+            <span>Exécution bloquée (assertions incomplètes)</span>
           ) : executing ? (
             <>
               <RefreshCw className="w-4 h-4 animate-spin" />
@@ -1663,18 +1680,18 @@ export const AdminReconciliationPhase1: React.FC = () => {
       </div>
 
       {/* Explication claire si le bouton est désactivé */}
-      {report?.allAssertionsPassed && report?.phase2Plan.length === 0 && !execResult && (
+      {isMigrationAlreadyApplied && !execResult && (
         <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-[11px] font-bold text-emerald-950 flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
           <span>✅ Migration déjà appliquée : toutes les assertions (5/5) sont validées et 0 opération reste à effectuer.</span>
         </div>
       )}
 
-      {(!report?.allAssertionsPassed || confirmText.trim().toUpperCase() !== 'EXECUTER') && !execResult && report?.phase2Plan.length !== 0 && (
+      {!isMigrationAlreadyApplied && (!isAllAssertionsPassed || confirmText.trim().toUpperCase() !== 'EXECUTER') && !execResult && (
         <div className="rounded-xl border border-amber-300 bg-amber-100/80 px-3 py-2 text-[11px] font-bold text-amber-950 flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
           <span>
-            {!report?.allAssertionsPassed
+            {!isAllAssertionsPassed
               ? '🔒 Bouton désactivé : Les 5 assertions de sécurité ne sont pas toutes validées.'
               : '🔒 Bouton désactivé : Veuillez taper exactement le mot EXECUTER en majuscules dans le champ ci-dessus pour déverrouiller l’écriture.'}
           </span>
@@ -1842,10 +1859,14 @@ export const AdminReconciliationPhase1: React.FC = () => {
                   </span>
                   <span
                     className={`px-2.5 py-0.5 rounded-full font-black text-[10px] ${
-                      report.allAssertionsPassed ? 'bg-emerald-700 text-white' : 'bg-red-700 text-white'
+                      isAllAssertionsPassed ? 'bg-emerald-700 text-white' : 'bg-red-700 text-white'
                     }`}
                   >
-                    {report.allAssertionsPassed ? 'PLAN PRÊT' : 'PLAN BLOQUÉ'}
+                    {isMigrationAlreadyApplied
+                      ? 'MIGRATION DÉJÀ APPLIQUÉE ✅'
+                      : isAllAssertionsPassed
+                        ? 'PLAN PRÊT'
+                        : 'PLAN BLOQUÉ'}
                   </span>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] font-mono-num">
@@ -1872,7 +1893,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
               <div className="flex flex-wrap gap-1.5 text-[11px]">
                 {([
                   ['TABLEAU', `Tableau R-01–R-${String(report.summary.realAccounts).padStart(2, '0')}`],
-                  ['PLAN', `Plan d’écriture Phase 2 (${report.phase2Plan.length} ops)`],
+                  ['PLAN', isAllAssertionsPassed ? `Plan d’écriture Phase 2 (${report.phase2Plan.length} ops)` : 'Plan d’écriture Phase 2 (BLOQUÉ)'],
                   ['CL0002', 'Mystère NAYO-CL-0002'],
                   ['DETAILS', 'Horodatages & docs bruts'],
                   ['DEMO', `DEMO_SEED (${report.demoClusters.length})`],
@@ -2084,9 +2105,17 @@ export const AdminReconciliationPhase1: React.FC = () => {
                 {renderExecutionPanel()}
               </div>
 
-              <p className="text-[11px] font-bold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                Toujours 0 écriture Firestore : toutes les assertions sont validées, le plan attend votre ordre formel.
+              <p className={`text-[11px] font-bold flex items-center gap-1.5 ${isAllAssertionsPassed ? 'text-emerald-900 dark:text-emerald-200' : 'text-red-800 dark:text-red-200'}`}>
+                {isAllAssertionsPassed ? (
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                ) : (
+                  <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
+                )}
+                {isMigrationAlreadyApplied
+                  ? 'Toujours 0 écriture Firestore : 5/5 assertions validées, migration déjà appliquée (0 opération requise).'
+                  : isAllAssertionsPassed
+                    ? 'Toujours 0 écriture Firestore : toutes les assertions sont validées, le plan attend votre ordre formel.'
+                    : 'Toujours 0 écriture Firestore : exécution bloquée tant que les 5 assertions ne sont pas toutes validées.'}
               </p>
             </div>
           )}
