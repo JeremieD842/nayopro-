@@ -3902,20 +3902,30 @@ function decodeBase64UrlJson<T>(segment: string): T {
   return JSON.parse(Buffer.from(padded, 'base64').toString('utf8')) as T;
 }
 
+export class FirebaseTokenVerifyError extends Error {
+  code: string;
+  receivedSub: string | null;
+
+  constructor(code: string, message: string, receivedSub: string | null = null) {
+    super(message);
+    this.name = 'FirebaseTokenVerifyError';
+    this.code = code;
+    this.receivedSub = receivedSub;
+  }
+}
+
 export async function verifyFirebaseIdTokenStrict(
-  rawToken: string
-): Promise<{ uid: string; email: string }> {
+  rawToken: string,
+  options?: { certsOverride?: Record<string, string> }
+): Promise<{ uid: string; email: string; emailVerified: boolean }> {
   const token = String(rawToken || '').trim();
   const parts = token.split('.');
   if (parts.length !== 3) {
-    throw new Error('Format de jeton Firebase invalide.');
+    throw new FirebaseTokenVerifyError('TOKEN_INVALID_FORMAT', 'Format de jeton Firebase invalide.');
   }
   const [headerB64, payloadB64, sigB64] = parts;
-  const header = decodeBase64UrlJson<{ alg?: string; kid?: string }>(headerB64);
-  if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
-    throw new Error('En-tête JWT Firebase non conforme.');
-  }
-  const payload = decodeBase64UrlJson<{
+  let header: { alg?: string; kid?: string };
+  let payload: {
     aud?: string;
     iss?: string;
     sub?: string;
@@ -3923,56 +3933,122 @@ export async function verifyFirebaseIdTokenStrict(
     iat?: number;
     auth_time?: number;
     email?: string;
-  }>(payloadB64);
+    email_verified?: boolean;
+  };
+  try {
+    header = decodeBase64UrlJson<{ alg?: string; kid?: string }>(headerB64);
+    payload = decodeBase64UrlJson<typeof payload>(payloadB64);
+  } catch {
+    throw new FirebaseTokenVerifyError('TOKEN_INVALID_FORMAT', 'Décodage du jeton Firebase impossible.');
+  }
+
+  const safeSub =
+    typeof payload.sub === 'string' && payload.sub.length > 0 && payload.sub.length <= 128
+      ? payload.sub
+      : null;
+
+  if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
+    throw new FirebaseTokenVerifyError('TOKEN_BAD_HEADER', 'En-tête JWT Firebase non conforme (RS256/kid).', safeSub);
+  }
 
   const fbCfg = readServerFirebaseConfig();
   if (!fbCfg?.projectId) {
-    throw new Error('Configuration projet Firebase serveur manquante.');
+    throw new FirebaseTokenVerifyError('FIREBASE_CONFIG_MISSING', 'Configuration projet Firebase serveur manquante.', safeSub);
   }
   const nowSec = Math.floor(Date.now() / 1000);
   if (payload.aud !== fbCfg.projectId) {
-    throw new Error('Audience Firebase invalide.');
+    throw new FirebaseTokenVerifyError(
+      'TOKEN_BAD_AUDIENCE',
+      `Audience du jeton incorrecte (attendu : ${fbCfg.projectId}).`,
+      safeSub
+    );
   }
   if (payload.iss !== `https://securetoken.google.com/${fbCfg.projectId}`) {
-    throw new Error('Émetteur Firebase invalide.');
+    throw new FirebaseTokenVerifyError(
+      'TOKEN_BAD_ISSUER',
+      `Émetteur du jeton incorrect (attendu : https://securetoken.google.com/${fbCfg.projectId}).`,
+      safeSub
+    );
   }
-  if (typeof payload.sub !== 'string' || payload.sub.length === 0 || payload.sub.length > 128) {
-    throw new Error('UID Firebase invalide.');
+  if (!safeSub) {
+    throw new FirebaseTokenVerifyError('TOKEN_INVALID_SUB', 'Identifiant UID (sub) Firebase invalide.');
   }
   if (typeof payload.exp !== 'number' || payload.exp <= nowSec) {
-    throw new Error('Jeton Firebase expiré.');
+    throw new FirebaseTokenVerifyError('TOKEN_EXPIRED', 'Jeton Firebase expiré. Reconnectez votre session Admin.', safeSub);
   }
   if (typeof payload.iat !== 'number' || payload.iat > nowSec + 300) {
-    throw new Error('Horodatage iat Firebase invalide.');
+    throw new FirebaseTokenVerifyError('TOKEN_BAD_IAT', 'Horodatage d’émission (iat) Firebase invalide.', safeSub);
   }
   if (typeof payload.auth_time !== 'number' || payload.auth_time > nowSec + 300) {
-    throw new Error('Horodatage auth_time Firebase invalide.');
+    throw new FirebaseTokenVerifyError('TOKEN_BAD_AUTH_TIME', 'Horodatage d’authentification (auth_time) Firebase invalide.', safeSub);
   }
 
-  let certs = await getFirebasePublicCerts(false);
-  let certPem = certs[header.kid];
-  if (!certPem) {
-    certs = await getFirebasePublicCerts(true);
+  let certPem: string | undefined;
+  if (options?.certsOverride) {
+    certPem = options.certsOverride[header.kid];
+  } else {
+    let certs = await getFirebasePublicCerts(false);
     certPem = certs[header.kid];
+    if (!certPem) {
+      certs = await getFirebasePublicCerts(true);
+      certPem = certs[header.kid];
+    }
   }
   if (!certPem) {
-    throw new Error('Clé publique Firebase inconnue.');
+    throw new FirebaseTokenVerifyError('TOKEN_UNKNOWN_KID', 'Clé publique Firebase (kid) inconnue.', safeSub);
   }
 
   const sigNorm = sigB64.replace(/-/g, '+').replace(/_/g, '/');
   const sigBuf = Buffer.from(sigNorm + '='.repeat((4 - (sigNorm.length % 4)) % 4), 'base64');
-  const verified = crypto
-    .createVerify('RSA-SHA256')
-    .update(`${headerB64}.${payloadB64}`)
-    .verify(certPem, sigBuf);
+  let verified = false;
+  try {
+    verified = crypto
+      .createVerify('RSA-SHA256')
+      .update(`${headerB64}.${payloadB64}`)
+      .verify(certPem, sigBuf);
+  } catch {
+    verified = false;
+  }
   if (!verified) {
-    throw new Error('Signature du jeton Firebase invalide.');
+    throw new FirebaseTokenVerifyError('TOKEN_INVALID_SIGNATURE', 'Signature RS256 du jeton Firebase invalide.', safeSub);
   }
 
   return {
-    uid: payload.sub,
+    uid: safeSub,
     email: typeof payload.email === 'string' ? payload.email : '',
+    emailVerified: payload.email_verified === true,
   };
+}
+
+export async function verifyFirestoreAdminDocExists(
+  uid: string,
+  callerFirebaseIdToken: string
+): Promise<boolean> {
+  const cleanUid = String(uid || '').trim();
+  if (!cleanUid || !/^[a-zA-Z0-9_-]{1,128}$/.test(cleanUid)) return false;
+  const fbCfg = readServerFirebaseConfig();
+  if (!fbCfg?.projectId || !fbCfg.databaseId || !fbCfg.apiKey) return false;
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbCfg.projectId)}/databases/${encodeURIComponent(fbCfg.databaseId)}/documents/admins/${encodeURIComponent(cleanUid)}?key=${encodeURIComponent(fbCfg.apiKey)}`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 3500);
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${callerFirebaseIdToken}` },
+      signal: controller.signal,
+    });
+    if (!res.ok) return false;
+    const docJson = (await res.json().catch(() => null)) as {
+      fields?: { role?: { stringValue?: string } };
+    } | null;
+    if (!docJson?.fields) return false;
+    const roleVal = String(docJson.fields.role?.stringValue || '').trim().toUpperCase();
+    return roleVal === 'ADMIN';
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 export async function lookupFirestoreUserForLogin(rawIdentifier: string): Promise<{

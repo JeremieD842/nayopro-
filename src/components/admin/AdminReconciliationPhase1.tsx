@@ -2413,29 +2413,39 @@ export const AdminReconciliationPhase1: React.FC = () => {
         return;
       }
 
-      // 2. Calcul scrypt côté serveur réservé exclusivement à l'UID Boss (lots max 50)
+      // 2. Calcul scrypt côté serveur réservé exclusivement au Boss Firebase vérifié (lots max 50)
       for (let i = 0; i < readyAccounts.length; i += 50) {
         const chunk = readyAccounts.slice(i, i + 50);
         const items = chunk.map((acc) => ({
           userId: acc.primaryUserId,
           codeSecret: liveCodesMap.get(acc.primaryUserId) || '',
         }));
+        const freshIdToken = (await user.getIdToken(true)) || idToken;
         const res = await fetch('/api/admin/auth-lookup/hash-scrypt', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-            'X-Firebase-Id-Token': idToken,
+            Authorization: `Bearer ${freshIdToken}`,
+            'X-Firebase-Id-Token': freshIdToken,
           },
           body: JSON.stringify({ items }),
         });
         const payload = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
           error?: string;
+          code?: string;
+          receivedSub?: string | null;
           hashes?: Array<{ userId: string; secretHash: string; passwordHash: string }>;
         };
         if (!res.ok || !Array.isArray(payload.hashes)) {
-          throw new Error(payload.error || `Échec calcul scrypt serveur (HTTP ${res.status}).`);
+          const detailParts = [
+            payload.error || `Échec calcul scrypt serveur (HTTP ${res.status}).`,
+            payload.code && !(payload.error || '').includes(payload.code) ? `[${payload.code}]` : null,
+            payload.receivedSub && !(payload.error || '').includes(payload.receivedSub)
+              ? `(UID reçu : ${payload.receivedSub})`
+              : null,
+          ].filter(Boolean);
+          throw new Error(detailParts.join(' '));
         }
         for (const h of payload.hashes) {
           if (h.userId && h.secretHash && h.passwordHash) {
@@ -3597,7 +3607,10 @@ export const AdminReconciliationPhase1: React.FC = () => {
                   <div className="rounded-xl border border-sky-300 bg-sky-50 p-3 text-sky-950 text-[10px] space-y-1">
                     <p className="font-black">Sécurité Option C &amp; limite transparente :</p>
                     <p>
-                      <code>firestore.rules</code> sur <code>auth_lookup</code> reste strictement inchangé (<code>create/update/delete</code> Admin uniquement, <code>allow list: if false</code>). Le calcul <code>scrypt</code> passe par le serveur authentifié UID Boss, en mémoire/HTTPS uniquement : aucun <code>codeSecret</code>, <code>secretHash</code> ni <code>passwordHash</code> n’est affiché, stocké ou journalisé.
+                      <code>firestore.rules</code> sur <code>auth_lookup</code> reste strictement inchangé (<code>create/update/delete</code> Admin uniquement, <code>allow list: if false</code>). Le calcul <code>scrypt</code> vérifie le jeton Firebase RS256 (UID Boss <code>CBa2erbfivNE3Sdji5Zgc9ruerT2</code> ou email Boss vérifié avec fiche <code>/admins/&#123;uid&#125;</code> ADMIN), en mémoire/HTTPS uniquement : aucun <code>codeSecret</code>, <code>secretHash</code> ni <code>passwordHash</code> n’est affiché, stocké ou journalisé.
+                    </p>
+                    <p className="font-mono-num">
+                      Session Firebase active : <strong>{firebaseAuth.currentUser?.uid || 'non connecté'}</strong> {firebaseAuth.currentUser?.email ? `(${firebaseAuth.currentUser.email})` : ''}
                     </p>
                     <p className="font-bold">
                       {report.authLookupAudit.honestLimitation}
@@ -3748,7 +3761,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
                               </div>
                               <div className="rounded-lg border-2 border-amber-400 bg-amber-50/70 p-3 space-y-2">
                                 <p className="font-extrabold text-amber-950 text-[10.5px]">
-                                  Étape 2 — Régénération sécurisée (UID Boss requis côté serveur) : calcule les hash scrypt en RAM/HTTPS sans jamais exposer codeSecret, journalise dans sauvegardes_admin (0 secret), puis écrit les index manquants (em_, ph_, 1 seul mt_ canon).
+                                  Étape 2 — Régénération sécurisée (UID Boss ou email Boss vérifié + /admins/&#123;uid&#125; ADMIN requis côté serveur) : calcule les hash scrypt en RAM/HTTPS sans jamais exposer codeSecret, journalise dans sauvegardes_admin (0 secret), puis écrit les index manquants (em_, ph_, 1 seul mt_ canon).
                                 </p>
                                 <div className="flex flex-wrap items-center gap-2">
                                   <input

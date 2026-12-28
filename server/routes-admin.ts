@@ -71,8 +71,10 @@ import {
   sendBossEmailDirect,
   signSessionToken,
   syncAuthLookupForUser,
+  FirebaseTokenVerifyError,
   verifyAllServerBackupsReal,
   verifyFirebaseIdTokenStrict,
+  verifyFirestoreAdminDocExists,
   unblockBossEverywhere,
   whitelistBossIp,
 } from './serverContext.ts';
@@ -2732,34 +2734,26 @@ export function registerAdminRoutes(app: Express): void {
     }
   });
 
-  // Calcul scrypt réservé exclusivement au Boss Firebase (UID CBa2erbfivNE3Sdji5Zgc9ruerT2)
-  // Le codeSecret transite uniquement en mémoire et HTTPS : jamais journalisé ni conservé côté serveur.
+  // Calcul scrypt réservé exclusivement au Boss Firebase vérifié :
+  // soit UID Fondateur (CBa2erbfivNE3Sdji5Zgc9ruerT2), soit email Boss vérifié (email_verified=true) + fiche Firestore /admins/{uid} ADMIN.
+  // Le jeton et codeSecret ne sont JAMAIS journalisés ni conservés côté serveur.
   app.post('/api/admin/auth-lookup/hash-scrypt', async (req, res) => {
-    const headerTokenRaw = req.headers['x-firebase-id-token'];
     const authHeader = req.headers.authorization;
-    const rawFirebaseToken =
-      typeof headerTokenRaw === 'string' && headerTokenRaw.trim()
-        ? headerTokenRaw.trim()
-        : authHeader && authHeader.startsWith('Bearer ')
-          ? authHeader.slice(7).trim()
-          : '';
+    const bearerToken =
+      authHeader && authHeader.startsWith('Bearer ')
+        ? authHeader.slice(7).trim()
+        : '';
+    const headerTokenRaw = req.headers['x-firebase-id-token'];
+    const customHeaderToken =
+      typeof headerTokenRaw === 'string' ? headerTokenRaw.trim() : '';
+    const rawFirebaseToken = bearerToken || customHeaderToken;
 
-    if (!rawFirebaseToken) {
-      res.status(401).json({ error: 'Jeton Firebase ID requis.' });
-      return;
-    }
-
-    let verified: { uid: string; email: string };
-    try {
-      verified = await verifyFirebaseIdTokenStrict(rawFirebaseToken);
-    } catch {
-      res.status(401).json({ error: 'Jeton Firebase invalide ou expiré.' });
-      return;
-    }
-
-    if (verified.uid !== BOSS_UID) {
+    const authCheck = await authorizeHashScryptCaller(rawFirebaseToken);
+    if (!authCheck.allowed) {
       res.status(403).json({
-        error: 'Accès refusé : UID Boss CBa2erbfivNE3Sdji5Zgc9ruerT2 requis.',
+        error: authCheck.error,
+        code: authCheck.code,
+        receivedSub: authCheck.receivedSub,
       });
       return;
     }
@@ -2795,4 +2789,78 @@ export function registerAdminRoutes(app: Express): void {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.json({ ok: true, hashes: results });
   });
+}
+
+export type HashScryptAuthCheckResult =
+  | { allowed: true; uid: string; authMode: 'boss_uid' | 'boss_email_admin_doc' }
+  | { allowed: false; code: string; error: string; receivedSub: string | null };
+
+export async function authorizeHashScryptCaller(
+  rawFirebaseToken: string,
+  deps?: {
+    verifyToken?: (token: string) => Promise<{ uid: string; email: string; emailVerified: boolean }>;
+    checkAdminDoc?: (uid: string, token: string) => Promise<boolean>;
+  }
+): Promise<HashScryptAuthCheckResult> {
+  const token = String(rawFirebaseToken || '').trim();
+  if (!token) {
+    console.warn('[auth_lookup/hash-scrypt] Refus: code=MISSING_TOKEN sub=none');
+    return {
+      allowed: false,
+      code: 'MISSING_TOKEN',
+      error: 'Jeton Firebase ID manquant. Reconnectez-vous en tant qu’Admin Firebase.',
+      receivedSub: null,
+    };
+  }
+
+  const verifyFn = deps?.verifyToken || verifyFirebaseIdTokenStrict;
+  let verified: { uid: string; email: string; emailVerified: boolean };
+  try {
+    verified = await verifyFn(token);
+  } catch (err) {
+    const code = err instanceof FirebaseTokenVerifyError ? err.code : 'TOKEN_VERIFY_FAILED';
+    const receivedSub = err instanceof FirebaseTokenVerifyError ? err.receivedSub : null;
+    const message =
+      err instanceof FirebaseTokenVerifyError
+        ? err.message
+        : 'Vérification du jeton Firebase échouée.';
+    console.warn(`[auth_lookup/hash-scrypt] Refus: code=${code} sub=${receivedSub || 'none'}`);
+    return {
+      allowed: false,
+      code,
+      error: `${message} [${code}]`,
+      receivedSub,
+    };
+  }
+
+  if (verified.uid === BOSS_UID) {
+    return { allowed: true, uid: verified.uid, authMode: 'boss_uid' };
+  }
+
+  // Même périmètre sécurisé que firestore.rules (isAdmin) + exigence stricte email Boss vérifié par Google
+  if (verified.emailVerified && isBossEmail(verified.email)) {
+    const checkAdminDocFn = deps?.checkAdminDoc || verifyFirestoreAdminDocExists;
+    const hasAdminDoc = await checkAdminDocFn(verified.uid, token);
+    if (hasAdminDoc) {
+      console.warn(
+        `[auth_lookup/hash-scrypt] Autorisé via email Boss vérifié + /admins/{uid}: sub=${verified.uid}`
+      );
+      return { allowed: true, uid: verified.uid, authMode: 'boss_email_admin_doc' };
+    }
+    console.warn(`[auth_lookup/hash-scrypt] Refus: code=ADMIN_DOC_MISSING sub=${verified.uid}`);
+    return {
+      allowed: false,
+      code: 'ADMIN_DOC_MISSING',
+      error: `Accès refusé [ADMIN_DOC_MISSING] : UID reçu (${verified.uid}) différent de ${BOSS_UID} et fiche /admins/${verified.uid} (role=ADMIN) absente ou illisible.`,
+      receivedSub: verified.uid,
+    };
+  }
+
+  console.warn(`[auth_lookup/hash-scrypt] Refus: code=UID_NOT_BOSS sub=${verified.uid}`);
+  return {
+    allowed: false,
+    code: 'UID_NOT_BOSS',
+    error: `Accès refusé [UID_NOT_BOSS] : compte non autorisé (UID reçu : ${verified.uid}).`,
+    receivedSub: verified.uid,
+  };
 }
