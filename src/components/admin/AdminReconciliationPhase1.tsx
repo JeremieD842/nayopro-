@@ -870,14 +870,20 @@ export const AdminReconciliationPhase1: React.FC = () => {
           uChanges.push({ field: 'linkedRoleNote', before: canonUserDoc.linkedRoleNote, after: 'Même personne physique, 2 rôles séparés : ADMIN FONDATEUR ≠ MEMBRE CL-0003' });
           pushOp(canonUserDoc.collection, canonUserDoc.docId, 'UPDATE_CANONICAL', stableId, 'Jérémie D. (Fondateur)', uChanges);
           for (const lu of legacyUsersDocs) {
+            const expectedArchiveReason =
+              lu.docId === JEREMIE_CL0003_DOC_ID
+                ? 'Copie legacy users EN ATTENTE — remplacée par utilisateurs ACTIF'
+                : 'Copie legacy users figée — canonique dans utilisateurs';
             archiveDocs.push(`${lu.collection}/${lu.docId}`);
             pushOp(
               lu.collection,
               lu.docId,
               'ARCHIVE_NON_DESTRUCTIVE',
               stableId,
-              'Archive copie legacy users (Fondateur)',
-              buildArchiveChanges(lu, 'Copie legacy users figée — canonique dans utilisateurs')
+              lu.docId === JEREMIE_CL0003_DOC_ID
+                ? 'Archive copie legacy users (CL-0003)'
+                : 'Archive copie legacy users (Fondateur)',
+              buildArchiveChanges(lu, expectedArchiveReason)
             );
           }
         } else if (c.isJeremieCl0003) {
@@ -1077,6 +1083,17 @@ export const AdminReconciliationPhase1: React.FC = () => {
           proposedStatus = 'EN ATTENTE';
           bossDecision = 'Décision Boss n°5 : vraie inscription en attente — statut EN ATTENTE inchangé.';
           for (const lu of legacyUsersDocs) {
+            const isIdenticalPendingMirror =
+              canonUserDoc.collection === 'utilisateurs' &&
+              lu.docId === canonUserDoc.docId &&
+              lu.status === 'EN ATTENTE' &&
+              canonUserDoc.status === 'EN ATTENTE' &&
+              (!lu.matricule || !canonUserDoc.matricule || lu.matricule === canonUserDoc.matricule) &&
+              (!lu.email || !canonUserDoc.email || lu.email === canonUserDoc.email) &&
+              (!lu.phoneNorm9 || !canonUserDoc.phoneNorm9 || lu.phoneNorm9 === canonUserDoc.phoneNorm9);
+            if (isIdenticalPendingMirror) {
+              continue;
+            }
             archiveDocs.push(`${lu.collection}/${lu.docId}`);
             pushOp(
               lu.collection,
