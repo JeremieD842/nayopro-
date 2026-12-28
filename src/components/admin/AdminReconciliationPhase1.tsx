@@ -44,6 +44,20 @@ interface RawPersonDoc {
   category: string;
   status: string;
   rawStatus: string;
+  rawStatusField: string | null;
+  rawSubscriptionStatus: string | null;
+  hasSubscriptionEndAt: boolean;
+  subscriptionEndAtRaw: string | null;
+  whatsapp: string | null;
+  isDemo: boolean | null;
+  visibleInPublicLists: boolean | null;
+  archived: boolean | null;
+  archivedAt: string | null;
+  archivedReason: string | null;
+  linkedAccountIds: string[] | null;
+  linkedRoleNote: string | null;
+  linkedFounderAccountId: string | null;
+  subscriptionNote: string | null;
   endAt: string;
   endAtSourceField: string;
   dateFieldsFound: Record<string, string>;
@@ -426,6 +440,41 @@ export const AdminReconciliationPhase1: React.FC = () => {
             const providerId = String(raw.providerId || '').trim();
             const linkedPersonId = String(raw.linkedPersonId || '').trim();
             const rawStatus = String(raw.subscriptionStatus || raw.status || raw.statut || '');
+            const rawStatusField = typeof raw.status === 'string' && raw.status.trim() ? raw.status.trim() : null;
+            const rawSubscriptionStatus =
+              typeof raw.subscriptionStatus === 'string' && raw.subscriptionStatus.trim()
+                ? raw.subscriptionStatus.trim()
+                : null;
+            const hasSubscriptionEndAt = Object.prototype.hasOwnProperty.call(raw, 'subscriptionEndAt');
+            const subscriptionEndAtRaw =
+              raw.subscriptionEndAt === null ? null : toIsoStringSafe(raw.subscriptionEndAt) || null;
+            const whatsapp = typeof raw.whatsapp === 'string' && raw.whatsapp.trim() ? raw.whatsapp.trim() : null;
+            const isDemo = typeof raw.isDemo === 'boolean' ? raw.isDemo : null;
+            const visibleInPublicLists =
+              typeof raw.visibleInPublicLists === 'boolean' ? raw.visibleInPublicLists : null;
+            const archived = typeof raw.archived === 'boolean' ? raw.archived : null;
+            const archivedAt =
+              toIsoStringSafe(raw.archivedAt) ||
+              (typeof raw.archivedAt === 'string' && raw.archivedAt.trim() ? raw.archivedAt.trim() : null);
+            const archivedReason =
+              typeof raw.archivedReason === 'string' && raw.archivedReason.trim()
+                ? raw.archivedReason.trim()
+                : null;
+            const linkedAccountIds = Array.isArray(raw.linkedAccountIds)
+              ? raw.linkedAccountIds.map((x) => String(x)).filter(Boolean)
+              : null;
+            const linkedRoleNote =
+              typeof raw.linkedRoleNote === 'string' && raw.linkedRoleNote.trim()
+                ? raw.linkedRoleNote.trim()
+                : null;
+            const linkedFounderAccountId =
+              typeof raw.linkedFounderAccountId === 'string' && raw.linkedFounderAccountId.trim()
+                ? raw.linkedFounderAccountId.trim()
+                : null;
+            const subscriptionNote =
+              typeof raw.subscriptionNote === 'string' && raw.subscriptionNote.trim()
+                ? raw.subscriptionNote.trim()
+                : null;
             const status = normalizeStatusBucket(rawStatus);
             const { fields: dateFieldsFound, bestEndAt, bestEndField } = extractDateFields(raw);
             const createdAt = toIsoStringSafe(raw.createdAt || raw.dateCreation);
@@ -452,6 +501,20 @@ export const AdminReconciliationPhase1: React.FC = () => {
               category,
               status,
               rawStatus,
+              rawStatusField,
+              rawSubscriptionStatus,
+              hasSubscriptionEndAt,
+              subscriptionEndAtRaw,
+              whatsapp,
+              isDemo,
+              visibleInPublicLists,
+              archived,
+              archivedAt,
+              archivedReason,
+              linkedAccountIds,
+              linkedRoleNote,
+              linkedFounderAccountId,
+              subscriptionNote,
               endAt: bestEndAt,
               endAtSourceField: bestEndField,
               dateFieldsFound,
@@ -643,16 +706,37 @@ export const AdminReconciliationPhase1: React.FC = () => {
         .sort((a, b) => a.earliestCreatedAtMs - b.earliestCreatedAtMs || a.earliestDocId.localeCompare(b.earliestDocId));
 
       const cl0003CanonicalDocId =
+        cl0003List[0]?.docs.find((d) => d.collection === 'utilisateurs' && d.docId === JEREMIE_CL0003_DOC_ID)?.docId ||
         cl0003List[0]?.docs.find((d) => d.collection === 'utilisateurs')?.docId ||
         cl0003List[0]?.earliestDocId ||
-        'CL-0003';
+        JEREMIE_CL0003_DOC_ID;
       const founderCanonicalDocId =
+        orderedRealDrafts
+          .find((c) => c.isFounderAdmin)
+          ?.docs.find((d) => d.collection === 'utilisateurs' && d.docId === FOUNDER_ADMIN_DOC_ID)?.docId ||
         orderedRealDrafts.find((c) => c.isFounderAdmin)?.docs.find((d) => d.collection === 'utilisateurs')?.docId ||
         FOUNDER_ADMIN_DOC_ID;
 
       const archiveStamp = new Date().toISOString();
       const phase2Plan: Phase2WriteOp[] = [];
       let opCounter = 1;
+      const arePlanValuesEqual = (a: unknown, b: unknown): boolean => {
+        if (a === b) return true;
+        if (a === null || a === undefined || b === null || b === undefined) {
+          return a === b;
+        }
+        if (Array.isArray(a) && Array.isArray(b)) {
+          return a.length === b.length && a.every((v, idx) => arePlanValuesEqual(v, b[idx]));
+        }
+        if (typeof a === 'object' && typeof b === 'object') {
+          try {
+            return JSON.stringify(a) === JSON.stringify(b);
+          } catch {
+            return false;
+          }
+        }
+        return false;
+      };
       const pushOp = (
         collectionName: string,
         docId: string,
@@ -662,12 +746,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
         changes: PlanFieldChange[]
       ) => {
         // Enregistre uniquement les modifications RÉELLES où before !== after
-        const realChanges = changes.filter((c) => {
-          if (c.before === c.after) return false;
-          if (c.before === null && c.after === null) return false;
-          if (c.before === undefined && c.after === undefined) return false;
-          return true;
-        });
+        const realChanges = changes.filter((c) => !arePlanValuesEqual(c.before, c.after));
         if (realChanges.length === 0) return;
         phase2Plan.push({
           opId: `OP-${String(opCounter++).padStart(3, '0')}`,
@@ -680,10 +759,28 @@ export const AdminReconciliationPhase1: React.FC = () => {
         });
       };
 
+      const buildArchiveChanges = (d: RawPersonDoc, targetReason: string): PlanFieldChange[] => {
+        const ch: PlanFieldChange[] = [];
+        if (d.archived !== true) {
+          ch.push({ field: 'archived', before: d.archived, after: true });
+        }
+        if (!d.archivedAt) {
+          ch.push({ field: 'archivedAt', before: d.archivedAt, after: archiveStamp });
+        }
+        if (d.archivedReason !== targetReason) {
+          ch.push({ field: 'archivedReason', before: d.archivedReason, after: targetReason });
+        }
+        return ch;
+      };
+
       const finalizeRealCluster = (c: (typeof orderedRealDrafts)[number], idx: number): PersonCluster => {
         // Numérotation séquentielle unique APRÈS constitution de la liste finale des réels
         const stableId = `R-${String(idx + 1).padStart(2, '0')}`;
         const canonUserDoc =
+          (c.isFounderAdmin
+            ? c.docs.find((d) => d.collection === 'utilisateurs' && d.docId === FOUNDER_ADMIN_DOC_ID) ||
+              c.docs.find((d) => d.docId === FOUNDER_ADMIN_DOC_ID)
+            : undefined) ||
           c.docs.find((d) => d.collection === 'utilisateurs') ||
           c.docs.find((d) => d.collection === 'users') ||
           c.docs[0];
@@ -705,7 +802,10 @@ export const AdminReconciliationPhase1: React.FC = () => {
           }
         }
 
-        const legacyUsersDocs = c.docs.filter((d) => d.collection === 'users');
+        const hasCanonicalUtilisateurs = c.docs.some((d) => d.collection === 'utilisateurs');
+        const legacyUsersDocs = hasCanonicalUtilisateurs
+          ? c.docs.filter((d) => d.collection === 'users')
+          : [];
 
         const endDoc = c.docs
           .filter((d) => Boolean(d.endAt))
@@ -733,11 +833,14 @@ export const AdminReconciliationPhase1: React.FC = () => {
           bossDecision = 'Décision Boss n°1 : compte de test — ARCHIVER (ne garde rien, 0 suppression).';
           for (const d of c.docs) {
             archiveDocs.push(`${d.collection}/${d.docId}`);
-            pushOp(d.collection, d.docId, 'ARCHIVE_NON_DESTRUCTIVE', stableId, `${c.primaryName} (test)`, [
-              { field: 'archived', before: false, after: true },
-              { field: 'archivedAt', before: null, after: archiveStamp },
-              { field: 'archivedReason', before: null, after: 'Compte de test ("Test Verif Inscription") — collision NAYO-CL-0001' },
-            ]);
+            pushOp(
+              d.collection,
+              d.docId,
+              'ARCHIVE_NON_DESTRUCTIVE',
+              stableId,
+              `${c.primaryName} (test)`,
+              buildArchiveChanges(d, 'Compte de test ("Test Verif Inscription") — collision NAYO-CL-0001')
+            );
           }
         } else if (c.isGhostFantome) {
           proposedStatus = 'ARCHIVÉ';
@@ -746,30 +849,36 @@ export const AdminReconciliationPhase1: React.FC = () => {
           bossDecision = 'Décision Boss n°1 : fantôme +243853596656 (≠ +243853596856) — ARCHIVER, aucune fusion.';
           for (const d of c.docs) {
             archiveDocs.push(`${d.collection}/${d.docId}`);
-            pushOp(d.collection, d.docId, 'ARCHIVE_NON_DESTRUCTIVE', stableId, `${c.primaryName} (fantôme)`, [
-              { field: 'archived', before: false, after: true },
-              { field: 'archivedAt', before: null, after: archiveStamp },
-              { field: 'archivedReason', before: null, after: 'Fiche fantôme (+243853596656 ≠ +243853596856) — aucune fusion avec CL-0003' },
-            ]);
+            pushOp(
+              d.collection,
+              d.docId,
+              'ARCHIVE_NON_DESTRUCTIVE',
+              stableId,
+              `${c.primaryName} (fantôme)`,
+              buildArchiveChanges(d, 'Fiche fantôme (+243853596656 ≠ +243853596856) — aucune fusion avec CL-0003')
+            );
           }
         } else if (c.isFounderAdmin) {
           proposedStatus = 'ADMIN FONDATEUR';
           proposedMatricule = 'AUCUN (Compte Fondateur)';
           bossDecision = `Décision Boss n°4 : rôle ADMIN FONDATEUR (corrige ENTREPRISE), pas de matricule, lien explicite vers CL-0003 (${cl0003CanonicalDocId}) sans fusion.`;
           const uChanges: PlanFieldChange[] = [];
-          if (canonUserDoc.role !== 'ADMIN') uChanges.push({ field: 'role', before: canonUserDoc.role || 'ENTREPRISE', after: 'ADMIN' });
-          if (canonUserDoc.status !== 'ACTIF') uChanges.push({ field: 'status', before: canonUserDoc.rawStatus || '—', after: 'ACTIF' });
+          if (canonUserDoc.role !== 'ADMIN') uChanges.push({ field: 'role', before: canonUserDoc.role || null, after: 'ADMIN' });
+          if (canonUserDoc.status !== 'ACTIF') uChanges.push({ field: 'status', before: canonUserDoc.rawStatusField || null, after: 'ACTIF' });
           uChanges.push({ field: 'linkedPersonId', before: canonUserDoc.linkedPersonId || null, after: FOUNDER_PERSON_ID });
-          uChanges.push({ field: 'linkedAccountIds', before: null, after: [cl0003CanonicalDocId] });
-          uChanges.push({ field: 'linkedRoleNote', before: null, after: 'Même personne physique, 2 rôles séparés : ADMIN FONDATEUR ≠ MEMBRE CL-0003' });
+          uChanges.push({ field: 'linkedAccountIds', before: canonUserDoc.linkedAccountIds, after: [cl0003CanonicalDocId] });
+          uChanges.push({ field: 'linkedRoleNote', before: canonUserDoc.linkedRoleNote, after: 'Même personne physique, 2 rôles séparés : ADMIN FONDATEUR ≠ MEMBRE CL-0003' });
           pushOp(canonUserDoc.collection, canonUserDoc.docId, 'UPDATE_CANONICAL', stableId, 'Jérémie D. (Fondateur)', uChanges);
           for (const lu of legacyUsersDocs) {
             archiveDocs.push(`${lu.collection}/${lu.docId}`);
-            pushOp(lu.collection, lu.docId, 'ARCHIVE_NON_DESTRUCTIVE', stableId, 'Archive copie legacy users (Fondateur)', [
-              { field: 'archived', before: false, after: true },
-              { field: 'archivedAt', before: null, after: archiveStamp },
-              { field: 'archivedReason', before: null, after: 'Copie legacy users figée — canonique dans utilisateurs' },
-            ]);
+            pushOp(
+              lu.collection,
+              lu.docId,
+              'ARCHIVE_NON_DESTRUCTIVE',
+              stableId,
+              'Archive copie legacy users (Fondateur)',
+              buildArchiveChanges(lu, 'Copie legacy users figée — canonique dans utilisateurs')
+            );
           }
         } else if (c.isJeremieCl0003) {
           proposedStatus = 'ACTIF';
@@ -782,14 +891,14 @@ export const AdminReconciliationPhase1: React.FC = () => {
           bossDecision = `Décision Boss n°2 : COMPTE RÉEL (retiré des démos). Tél officiel ${JEREMIE_OFFICIAL_PHONE} (remplace +243000000000). Date fin 2027-01-03. Lien explicite vers ${founderCanonicalDocId} sans fusion.`;
 
           const uChanges: PlanFieldChange[] = [
-            { field: 'isDemo', before: true, after: false },
-            { field: 'status', before: canonUserDoc.rawStatus || '—', after: 'ACTIF' },
-            { field: 'subscriptionStatus', before: canonUserDoc.rawStatus || '—', after: 'ACTIF' },
-            { field: 'phone', before: canonUserDoc.phoneRaw || '+243000000000', after: JEREMIE_OFFICIAL_PHONE },
-            { field: 'whatsapp', before: canonUserDoc.phoneRaw || null, after: JEREMIE_OFFICIAL_PHONE },
+            { field: 'isDemo', before: canonUserDoc.isDemo, after: false },
+            { field: 'status', before: canonUserDoc.rawStatusField || null, after: 'ACTIF' },
+            { field: 'subscriptionStatus', before: canonUserDoc.rawSubscriptionStatus || null, after: 'ACTIF' },
+            { field: 'phone', before: canonUserDoc.phoneRaw || null, after: JEREMIE_OFFICIAL_PHONE },
+            { field: 'whatsapp', before: canonUserDoc.whatsapp, after: JEREMIE_OFFICIAL_PHONE },
             { field: 'subscriptionEndAt', before: canonUserDoc.endAt || null, after: cl0003TargetDate },
             { field: 'linkedPersonId', before: canonUserDoc.linkedPersonId || null, after: FOUNDER_PERSON_ID },
-            { field: 'linkedFounderAccountId', before: null, after: founderCanonicalDocId },
+            { field: 'linkedFounderAccountId', before: canonUserDoc.linkedFounderAccountId, after: founderCanonicalDocId },
           ];
           pushOp(canonUserDoc.collection, canonUserDoc.docId, 'UPDATE_CANONICAL', stableId, 'Jérémie CL-0003 (canonique utilisateurs)', uChanges);
 
@@ -797,25 +906,28 @@ export const AdminReconciliationPhase1: React.FC = () => {
             pushOp(ex.collection, ex.docId, 'UPDATE_CANONICAL', stableId, 'Jérémie CL-0003 (profil experts)', [
               { field: 'userId', before: ex.userId || null, after: canonUserDoc.docId },
               { field: 'linkedPersonId', before: ex.linkedPersonId || null, after: FOUNDER_PERSON_ID },
-              { field: 'subscriptionStatus', before: ex.rawStatus || '—', after: 'ACTIF' },
-              { field: 'phone', before: ex.phoneRaw || '+243000000000', after: JEREMIE_OFFICIAL_PHONE },
-              { field: 'whatsapp', before: ex.phoneRaw || null, after: JEREMIE_OFFICIAL_PHONE },
+              { field: 'subscriptionStatus', before: ex.rawSubscriptionStatus || null, after: 'ACTIF' },
+              { field: 'phone', before: ex.phoneRaw || null, after: JEREMIE_OFFICIAL_PHONE },
+              { field: 'whatsapp', before: ex.whatsapp, after: JEREMIE_OFFICIAL_PHONE },
               { field: 'subscriptionEndAt', before: ex.endAt || null, after: cl0003TargetDate },
             ]);
           }
           for (const ab of c.docs.filter((d) => d.collection === 'abonnes')) {
             pushOp(ab.collection, ab.docId, 'UPDATE_CANONICAL', stableId, 'Jérémie CL-0003 (abonnes)', [
-              { field: 'subscriptionStatus', before: ab.rawStatus || '—', after: 'ACTIF' },
+              { field: 'subscriptionStatus', before: ab.rawSubscriptionStatus || null, after: 'ACTIF' },
               { field: 'subscriptionEndAt', before: ab.endAt || null, after: cl0003TargetDate },
             ]);
           }
           for (const lu of legacyUsersDocs) {
             archiveDocs.push(`${lu.collection}/${lu.docId}`);
-            pushOp(lu.collection, lu.docId, 'ARCHIVE_NON_DESTRUCTIVE', stableId, 'Archive copie legacy users (CL-0003)', [
-              { field: 'archived', before: false, after: true },
-              { field: 'archivedAt', before: null, after: archiveStamp },
-              { field: 'archivedReason', before: null, after: 'Copie legacy users EN ATTENTE — remplacée par utilisateurs ACTIF' },
-            ]);
+            pushOp(
+              lu.collection,
+              lu.docId,
+              'ARCHIVE_NON_DESTRUCTIVE',
+              stableId,
+              'Archive copie legacy users (CL-0003)',
+              buildArchiveChanges(lu, 'Copie legacy users EN ATTENTE — remplacée par utilisateurs ACTIF')
+            );
           }
         } else if (c.isChristian) {
           // CORRECTION STRICTE R-05 KABUNDI KIEDI CHRISTIAN (VENDEUR VD-0004)
@@ -827,17 +939,21 @@ export const AdminReconciliationPhase1: React.FC = () => {
             bossDecision += ' Décision Boss n°6 : ACTIF sans date de fin connue, à régulariser par le Boss (subscriptionEndAt: null).';
           }
           const uChanges: PlanFieldChange[] = [];
-          if (canonUserDoc.status !== 'ACTIF') uChanges.push({ field: 'status', before: canonUserDoc.rawStatus || '—', after: 'ACTIF' });
+          if (canonUserDoc.status !== 'ACTIF') uChanges.push({ field: 'status', before: canonUserDoc.rawStatusField || null, after: 'ACTIF' });
           // Matricule est déjà NAYO-VD-0004 -> AUCUN changement de matricule !
           uChanges.push({
             field: 'subscriptionEndAt',
-            before: canonUserDoc.endAt || undefined,
+            before: endDoc
+              ? canonUserDoc.endAt || undefined
+              : canonUserDoc.hasSubscriptionEndAt
+                ? canonUserDoc.subscriptionEndAtRaw
+                : undefined,
             after: endDoc ? endDoc.endAt : null,
           });
           if (!endDoc) {
             uChanges.push({
               field: 'subscriptionNote',
-              before: null,
+              before: canonUserDoc.subscriptionNote,
               after: 'ACTIF sans date de fin connue, à régulariser par le Boss',
             });
           }
@@ -846,29 +962,32 @@ export const AdminReconciliationPhase1: React.FC = () => {
           // Rapprochement documents professionnels éventuels (vendeurs, experts, abonnes)
           for (const vDoc of c.docs.filter((d) => d.collection === 'vendeurs')) {
             const vCh: PlanFieldChange[] = [];
-            if (vDoc.status !== 'ACTIF') vCh.push({ field: 'subscriptionStatus', before: vDoc.rawStatus || '—', after: 'ACTIF' });
-            if (!vDoc.endAt && !endDoc) vCh.push({ field: 'subscriptionEndAt', before: undefined, after: null });
+            if (vDoc.status !== 'ACTIF') vCh.push({ field: 'subscriptionStatus', before: vDoc.rawSubscriptionStatus || null, after: 'ACTIF' });
+            if (!vDoc.endAt && !endDoc && !vDoc.hasSubscriptionEndAt) vCh.push({ field: 'subscriptionEndAt', before: undefined, after: null });
             pushOp(vDoc.collection, vDoc.docId, 'UPDATE_CANONICAL', stableId, `${c.primaryName} (vendeurs)`, vCh);
           }
           for (const ex of c.docs.filter((d) => d.collection === 'experts')) {
             const exCh: PlanFieldChange[] = [];
-            if (ex.status !== 'ACTIF') exCh.push({ field: 'subscriptionStatus', before: ex.rawStatus || '—', after: 'ACTIF' });
-            if (!ex.endAt && !endDoc) exCh.push({ field: 'subscriptionEndAt', before: undefined, after: null });
+            if (ex.status !== 'ACTIF') exCh.push({ field: 'subscriptionStatus', before: ex.rawSubscriptionStatus || null, after: 'ACTIF' });
+            if (!ex.endAt && !endDoc && !ex.hasSubscriptionEndAt) exCh.push({ field: 'subscriptionEndAt', before: undefined, after: null });
             pushOp(ex.collection, ex.docId, 'UPDATE_CANONICAL', stableId, `${c.primaryName} (experts)`, exCh);
           }
           for (const ab of c.docs.filter((d) => d.collection === 'abonnes')) {
             const abCh: PlanFieldChange[] = [];
-            if (ab.status !== 'ACTIF') abCh.push({ field: 'subscriptionStatus', before: ab.rawStatus || '—', after: 'ACTIF' });
-            if (!ab.endAt && !endDoc) abCh.push({ field: 'subscriptionEndAt', before: undefined, after: null });
+            if (ab.status !== 'ACTIF') abCh.push({ field: 'subscriptionStatus', before: ab.rawSubscriptionStatus || null, after: 'ACTIF' });
+            if (!ab.endAt && !endDoc && !ab.hasSubscriptionEndAt) abCh.push({ field: 'subscriptionEndAt', before: undefined, after: null });
             pushOp(ab.collection, ab.docId, 'UPDATE_CANONICAL', stableId, `${c.primaryName} (abonnes)`, abCh);
           }
           for (const lu of legacyUsersDocs) {
             archiveDocs.push(`${lu.collection}/${lu.docId}`);
-            pushOp(lu.collection, lu.docId, 'ARCHIVE_NON_DESTRUCTIVE', stableId, `Archive copie users (${c.primaryName})`, [
-              { field: 'archived', before: false, after: true },
-              { field: 'archivedAt', before: null, after: archiveStamp },
-              { field: 'archivedReason', before: null, after: 'Copie legacy users — identité conservée dans utilisateurs (ACTIF)' },
-            ]);
+            pushOp(
+              lu.collection,
+              lu.docId,
+              'ARCHIVE_NON_DESTRUCTIVE',
+              stableId,
+              `Archive copie users (${c.primaryName})`,
+              buildArchiveChanges(lu, 'Copie legacy users — identité conservée dans utilisateurs (ACTIF)')
+            );
           }
         } else if (c.isBenyamin) {
           // CORRECTION STRICTE R-04 KABUNDI ASSUMANI BENYAMIN (CLIENT CL-0001)
@@ -880,17 +999,21 @@ export const AdminReconciliationPhase1: React.FC = () => {
             bossDecision += ' Décision Boss n°6 : ACTIF sans date de fin connue, à régulariser par le Boss (subscriptionEndAt: null).';
           }
           const uChanges: PlanFieldChange[] = [];
-          if (canonUserDoc.status !== 'ACTIF') uChanges.push({ field: 'status', before: canonUserDoc.rawStatus || '—', after: 'ACTIF' });
+          if (canonUserDoc.status !== 'ACTIF') uChanges.push({ field: 'status', before: canonUserDoc.rawStatusField || null, after: 'ACTIF' });
           // Matricule est déjà NAYO-CL-0001 -> AUCUN changement de matricule !
           uChanges.push({
             field: 'subscriptionEndAt',
-            before: canonUserDoc.endAt || undefined,
+            before: endDoc
+              ? canonUserDoc.endAt || undefined
+              : canonUserDoc.hasSubscriptionEndAt
+                ? canonUserDoc.subscriptionEndAtRaw
+                : undefined,
             after: endDoc ? endDoc.endAt : null,
           });
           if (!endDoc) {
             uChanges.push({
               field: 'subscriptionNote',
-              before: null,
+              before: canonUserDoc.subscriptionNote,
               after: 'ACTIF sans date de fin connue, à régulariser par le Boss',
             });
           }
@@ -898,11 +1021,14 @@ export const AdminReconciliationPhase1: React.FC = () => {
 
           for (const lu of legacyUsersDocs) {
             archiveDocs.push(`${lu.collection}/${lu.docId}`);
-            pushOp(lu.collection, lu.docId, 'ARCHIVE_NON_DESTRUCTIVE', stableId, `Archive copie users (${c.primaryName})`, [
-              { field: 'archived', before: false, after: true },
-              { field: 'archivedAt', before: null, after: archiveStamp },
-              { field: 'archivedReason', before: null, after: 'Copie legacy users EN ATTENTE — remplacée par utilisateurs ACTIF' },
-            ]);
+            pushOp(
+              lu.collection,
+              lu.docId,
+              'ARCHIVE_NON_DESTRUCTIVE',
+              stableId,
+              `Archive copie users (${c.primaryName})`,
+              buildArchiveChanges(lu, 'Copie legacy users EN ATTENTE — remplacée par utilisateurs ACTIF')
+            );
           }
         } else if (c.isMaguy) {
           // UNIQUE MATRICULE MODIFIÉ DANS TOUT LE PLAN : MAGUY LANDA CL-0001 -> CL-0009
@@ -914,17 +1040,23 @@ export const AdminReconciliationPhase1: React.FC = () => {
             bossDecision += ' Décision Boss n°6 : ACTIF sans date de fin connue, à régulariser par le Boss (subscriptionEndAt: null).';
           }
           const uChanges: PlanFieldChange[] = [];
-          if (canonUserDoc.status !== 'ACTIF') uChanges.push({ field: 'status', before: canonUserDoc.rawStatus || '—', after: 'ACTIF' });
-          uChanges.push({ field: 'matricule', before: canonUserDoc.matricule || 'NAYO-CL-0001', after: 'NAYO-CL-0009' });
+          if (canonUserDoc.status !== 'ACTIF') uChanges.push({ field: 'status', before: canonUserDoc.rawStatusField || null, after: 'ACTIF' });
+          if (canonUserDoc.matricule !== 'NAYO-CL-0009') {
+            uChanges.push({ field: 'matricule', before: canonUserDoc.matricule || null, after: 'NAYO-CL-0009' });
+          }
           uChanges.push({
             field: 'subscriptionEndAt',
-            before: canonUserDoc.endAt || undefined,
+            before: endDoc
+              ? canonUserDoc.endAt || undefined
+              : canonUserDoc.hasSubscriptionEndAt
+                ? canonUserDoc.subscriptionEndAtRaw
+                : undefined,
             after: endDoc ? endDoc.endAt : null,
           });
           if (!endDoc) {
             uChanges.push({
               field: 'subscriptionNote',
-              before: null,
+              before: canonUserDoc.subscriptionNote,
               after: 'ACTIF sans date de fin connue, à régulariser par le Boss',
             });
           }
@@ -932,22 +1064,28 @@ export const AdminReconciliationPhase1: React.FC = () => {
 
           for (const lu of legacyUsersDocs) {
             archiveDocs.push(`${lu.collection}/${lu.docId}`);
-            pushOp(lu.collection, lu.docId, 'ARCHIVE_NON_DESTRUCTIVE', stableId, `Archive copie users (${c.primaryName})`, [
-              { field: 'archived', before: false, after: true },
-              { field: 'archivedAt', before: null, after: archiveStamp },
-              { field: 'archivedReason', before: null, after: 'Copie legacy users EN ATTENTE — remplacée par utilisateurs ACTIF' },
-            ]);
+            pushOp(
+              lu.collection,
+              lu.docId,
+              'ARCHIVE_NON_DESTRUCTIVE',
+              stableId,
+              `Archive copie users (${c.primaryName})`,
+              buildArchiveChanges(lu, 'Copie legacy users EN ATTENTE — remplacée par utilisateurs ACTIF')
+            );
           }
         } else if (bothPending) {
           proposedStatus = 'EN ATTENTE';
           bossDecision = 'Décision Boss n°5 : vraie inscription en attente — statut EN ATTENTE inchangé.';
           for (const lu of legacyUsersDocs) {
             archiveDocs.push(`${lu.collection}/${lu.docId}`);
-            pushOp(lu.collection, lu.docId, 'ARCHIVE_NON_DESTRUCTIVE', stableId, `Archive copie users (${c.primaryName})`, [
-              { field: 'archived', before: false, after: true },
-              { field: 'archivedAt', before: null, after: archiveStamp },
-              { field: 'archivedReason', before: null, after: 'Copie legacy users — identité conservée dans utilisateurs (EN ATTENTE)' },
-            ]);
+            pushOp(
+              lu.collection,
+              lu.docId,
+              'ARCHIVE_NON_DESTRUCTIVE',
+              stableId,
+              `Archive copie users (${c.primaryName})`,
+              buildArchiveChanges(lu, 'Copie legacy users — identité conservée dans utilisateurs (EN ATTENTE)')
+            );
           }
         } else {
           // Autres clients ACTIF (R-01...)
@@ -957,16 +1095,20 @@ export const AdminReconciliationPhase1: React.FC = () => {
             bossDecision += ' Décision Boss n°6 : ACTIF sans date de fin connue, à régulariser par le Boss (subscriptionEndAt: null).';
           }
           const uChanges: PlanFieldChange[] = [];
-          if (canonUserDoc.status !== 'ACTIF') uChanges.push({ field: 'status', before: canonUserDoc.rawStatus || '—', after: 'ACTIF' });
+          if (canonUserDoc.status !== 'ACTIF') uChanges.push({ field: 'status', before: canonUserDoc.rawStatusField || null, after: 'ACTIF' });
           uChanges.push({
             field: 'subscriptionEndAt',
-            before: canonUserDoc.endAt || undefined,
+            before: endDoc
+              ? canonUserDoc.endAt || undefined
+              : canonUserDoc.hasSubscriptionEndAt
+                ? canonUserDoc.subscriptionEndAtRaw
+                : undefined,
             after: endDoc ? endDoc.endAt : null,
           });
           if (!endDoc) {
             uChanges.push({
               field: 'subscriptionNote',
-              before: null,
+              before: canonUserDoc.subscriptionNote,
               after: 'ACTIF sans date de fin connue, à régulariser par le Boss',
             });
           }
@@ -974,11 +1116,14 @@ export const AdminReconciliationPhase1: React.FC = () => {
 
           for (const lu of legacyUsersDocs) {
             archiveDocs.push(`${lu.collection}/${lu.docId}`);
-            pushOp(lu.collection, lu.docId, 'ARCHIVE_NON_DESTRUCTIVE', stableId, `Archive copie users (${c.primaryName})`, [
-              { field: 'archived', before: false, after: true },
-              { field: 'archivedAt', before: null, after: archiveStamp },
-              { field: 'archivedReason', before: null, after: 'Copie legacy users EN ATTENTE — remplacée par utilisateurs ACTIF' },
-            ]);
+            pushOp(
+              lu.collection,
+              lu.docId,
+              'ARCHIVE_NON_DESTRUCTIVE',
+              stableId,
+              `Archive copie users (${c.primaryName})`,
+              buildArchiveChanges(lu, 'Copie legacy users EN ATTENTE — remplacée par utilisateurs ACTIF')
+            );
           }
         }
 
@@ -1042,8 +1187,8 @@ export const AdminReconciliationPhase1: React.FC = () => {
         const stableId = `DEMO-${String(idx + 1).padStart(2, '0')}`;
         for (const d of c.docs) {
           pushOp(d.collection, d.docId, 'MARK_DEMO_SEED', stableId, `Seed ${c.primaryName}`, [
-            { field: 'isDemo', before: false, after: true },
-            { field: 'visibleInPublicLists', before: true, after: false },
+            { field: 'isDemo', before: d.isDemo, after: true },
+            { field: 'visibleInPublicLists', before: d.visibleInPublicLists, after: false },
           ]);
         }
         return {
@@ -1201,7 +1346,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
         note: 'Journal complet écrit AVANT et PENDANT la Phase 2 pour rollback intégral.',
       };
 
-      if (allAssertionsPassed) {
+      if (allAssertionsPassed && phase2Plan.length > 0) {
         pushOp('sauvegardes_admin', journalDocId, 'LOG_MIGRATION_JOURNAL', 'JOURNAL', 'Journal de rollback Phase 2', [
           { field: 'secretsStripped', before: null, after: true },
           { field: 'ownerUid', before: null, after: bossUid },
