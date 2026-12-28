@@ -39,16 +39,29 @@ function toIsoStringSafe(value: unknown): string {
   return '';
 }
 
+// Cache partagé en mémoire avec TTL de 30 secondes pour éliminer les lectures redondantes (bandeau + Section 7)
+let cachedPendingFixes: FirestorePendingPhoneFix[] | null = null;
+let cacheExpiresAtMs = 0;
+const CACHE_TTL_MS = 30000;
+
+export function invalidatePendingPhoneFixesCache(): void {
+  cachedPendingFixes = null;
+  cacheExpiresAtMs = 0;
+}
+
 /**
- * Lecture directe Admin-only des corrections téléphone en attente depuis Firestore.
- * Survit aux redémarrages de conteneur et aux changements d'instance Cloud Run.
+ * Lecture partagée Admin-only avec cache TTL de 30s (zéro requête Firestore en double au chargement).
  */
-export async function fetchPendingPhoneFixesFromFirestore(): Promise<FirestorePendingPhoneFix[]> {
-  if (!isFirebaseAdminSignedIn()) return [];
+export async function fetchPendingPhoneFixesFromFirestore(forceRefresh = false): Promise<FirestorePendingPhoneFix[]> {
+  const now = Date.now();
+  if (!forceRefresh && cachedPendingFixes && cacheExpiresAtMs > now) {
+    return cachedPendingFixes;
+  }
+  if (!isFirebaseAdminSignedIn()) return cachedPendingFixes || [];
   const q = query(
     collection(firestoreDb, PENDING_PHONE_FIXES_COLLECTION),
     where('status', '==', 'EN_ATTENTE'),
-    limit(100)
+    limit(50)
   );
   const snap = await getDocs(q);
   const items: FirestorePendingPhoneFix[] = [];
@@ -69,6 +82,8 @@ export async function fetchPendingPhoneFixesFromFirestore(): Promise<FirestorePe
     });
   });
   items.sort((a, b) => (b.requestedAt || '').localeCompare(a.requestedAt || ''));
+  cachedPendingFixes = items;
+  cacheExpiresAtMs = now + CACHE_TTL_MS;
   return items;
 }
 
@@ -77,6 +92,7 @@ export async function markPendingPhoneFixResolvedInFirestore(params: {
   resolvedBy: string;
   resolvedAt: string;
 }): Promise<void> {
+  invalidatePendingPhoneFixesCache();
   await setDoc(
     doc(firestoreDb, PENDING_PHONE_FIXES_COLLECTION, params.id),
     {
