@@ -1553,6 +1553,18 @@ export const AdminReconciliationPhase1: React.FC = () => {
         </button>
       </div>
 
+      {/* Explication claire si le bouton est désactivé */}
+      {(!report?.allAssertionsPassed || confirmText.trim().toUpperCase() !== 'EXECUTER') && !execResult && (
+        <div className="rounded-xl border border-amber-300 bg-amber-100/80 px-3 py-2 text-[11px] font-bold text-amber-950 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+          <span>
+            {!report?.allAssertionsPassed
+              ? '🔒 Bouton désactivé : Les 5 assertions de sécurité ne sont pas toutes validées.'
+              : '🔒 Bouton désactivé : Veuillez taper exactement le mot EXECUTER en majuscules dans le champ ci-dessus pour déverrouiller l’écriture.'}
+          </span>
+        </div>
+      )}
+
       {execProgress && (
         <div className="rounded-xl border border-sky-300 bg-sky-50 p-3 text-sky-950 text-xs font-bold flex items-center gap-2">
           <RefreshCw className="w-4 h-4 animate-spin text-sky-700 shrink-0" />
@@ -1745,6 +1757,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
                 {([
                   ['TABLEAU', `Tableau R-01–R-${String(report.summary.realAccounts).padStart(2, '0')}`],
                   ['PLAN', `Plan d’écriture Phase 2 (${report.phase2Plan.length} ops)`],
+                  ['EXECUTION', '⚡ Exécuter Phase 2'],
                   ['CL0002', 'Mystère NAYO-CL-0002'],
                   ['DETAILS', 'Horodatages & docs bruts'],
                   ['DEMO', `DEMO_SEED (${report.demoClusters.length})`],
@@ -1950,6 +1963,13 @@ export const AdminReconciliationPhase1: React.FC = () => {
                   </p>
                 </div>
               )}
+
+              {tab === 'EXECUTION' && renderExecutionPanel()}
+
+              {/* Zone d'exécution toujours visible en bas du rapport */}
+              <div className="pt-4 border-t-2 border-amber-300">
+                {renderExecutionPanel()}
+              </div>
 
               <p className="text-[11px] font-bold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
