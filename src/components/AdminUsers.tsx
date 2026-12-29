@@ -156,6 +156,7 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
     handleBlockUser,
     handleOpenEditMember,
     handlePaymentCaptureDecision,
+    handleManualRepairMatriculesAndPhotos,
     exportMembersCsv,
     nonAdminUsers,
     memberCountsByTab,
@@ -440,6 +441,23 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
                   </option>
                 ))}
               </select>
+              <button
+                type="button"
+                disabled={isLocked('manual-repair-members')}
+                onClick={() =>
+                  void runLocked('manual-repair-members', () => handleManualRepairMatriculesAndPhotos(), {
+                    minSpinnerMs: 320,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-[#071A3E] text-xs font-extrabold whitespace-nowrap shrink-0 hover:border-[#00C2A8] disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                <BusyLabel
+                  busy={isLocked('manual-repair-members')}
+                  label={tx(lang, 'Réparer matricules & photos', 'Bongisa ba matricules & bafoto', 'Repair matricules & photos', 'Rekebisha nambari & picha')}
+                  loadingText={tx(lang, 'Réparation...', 'Ezali kobongisa...', 'Repairing...', 'Inarekebisha...')}
+                  icon={<RefreshCw className="w-3.5 h-3.5" />}
+                />
+              </button>
               <button
                 type="button"
                 disabled={isLocked('dl-members-csv')}

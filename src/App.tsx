@@ -1278,7 +1278,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       return;
     }
     let cancelled = false;
+    let lastCheckAt = 0;
     const checkIncoming = async () => {
+      if (document.hidden) return;
+      lastCheckAt = Date.now();
       try {
         const dash = await api.getProviderDashboard();
         if (cancelled) return;
@@ -1294,10 +1297,21 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         // ignore polling error
       }
     };
-    void checkIncoming();
-    const timer = window.setInterval(checkIncoming, 30000);
+    const onVisibility = () => {
+      if (!document.hidden && Date.now() - lastCheckAt >= 60_000) {
+        void checkIncoming();
+      }
+    };
+    if (!document.hidden) {
+      void checkIncoming();
+    }
+    document.addEventListener('visibilitychange', onVisibility);
+    const timer = window.setInterval(() => {
+      void checkIncoming();
+    }, 60_000);
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibility);
       window.clearInterval(timer);
     };
   }, [currentUser?.id, currentUser?.role]);

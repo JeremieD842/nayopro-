@@ -1204,10 +1204,11 @@ export function registerAdminRoutes(app: Express): void {
   app.post('/api/admin/users/repair-matricules', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res) => {
     const db = getDb();
     const repairs = repairDuplicateMatricules(db);
-    if (repairs.length > 0) {
+    const photoRepairs = repairMemberPhotos(db);
+    if (repairs.length > 0 || photoRepairs.repairedCount > 0) {
       addAdminLog(
-        'Réparation matricules en double',
-        `${repairs.length} compte(s) réparé(s) sans suppression.`,
+        'Réparation manuelle matricules & photos',
+        `${repairs.length} matricule(s) réparé(s), ${photoRepairs.repairedCount} photo(s) réparée(s).`,
         'Admin',
         getClientIp(req)
       );
@@ -1224,6 +1225,7 @@ export function registerAdminRoutes(app: Express): void {
     res.json({
       ok: true,
       repairedCount: repairs.length,
+      photoRepairedCount: photoRepairs.repairedCount,
       repairs,
       users: (Array.isArray(db.users) ? db.users : []).map(sanitizeUserForAdmin),
     });
@@ -1232,11 +1234,6 @@ export function registerAdminRoutes(app: Express): void {
   app.get('/api/admin/overview', requireAuth, requireRole('ADMIN'), async (_req, res) => {
     try {
       const db = getDb();
-      const autoRepairs = repairDuplicateMatricules(db);
-      const photoRepairs = repairMemberPhotos(db);
-      if (autoRepairs.length > 0 || photoRepairs.repairedCount > 0) {
-        saveDatabase(db);
-      }
       const stats = computePlatformStats();
       const securityAlerts = computeSecurityAlerts();
       const fsVisitorStats = await fetchFirestoreVisitorStatsServer();
@@ -2092,9 +2089,8 @@ export function registerAdminRoutes(app: Express): void {
       }
     }
 
-    const repairedSyncedPhotos = repairMemberPhotos(db);
     const linkedSync = syncLinkedClientExpertRecords(db);
-    if (addedUsers > 0 || addedProviders > 0 || repairedSyncedPhotos.repairedCount > 0 || linkedSync.changed) {
+    if (addedUsers > 0 || addedProviders > 0 || linkedSync.changed) {
       saveDatabase();
     }
     res.json({

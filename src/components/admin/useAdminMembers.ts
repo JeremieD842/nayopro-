@@ -15,6 +15,7 @@ import {
   deleteUserCompletelyOnline,
   formatHeureCongo,
   publishProviderAndSubscriberOnline,
+  repairFirestoreDuplicateMatriculesOnline,
   savePaiementRecuOnline,
   syncTestAccountInFirestoreOnline,
   updateAbonnementDecisionOnline,
@@ -1441,6 +1442,16 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
     handleSaveMemberEdit,
     handlePaymentCaptureDecision,
     handleCreateAndActivateMember,
+    handleManualRepairMatriculesAndPhotos: async () => {
+      const res = await api.adminRepairMatricules();
+      if (res.ok && Array.isArray(res.repaired) && res.repaired.length > 0 && isFirebaseAdminSignedIn()) {
+        await repairFirestoreDuplicateMatriculesOnline(res.repaired).catch(() => {});
+      }
+      loadOverview(false);
+      notifySuccess(
+        `Réparation manuelle terminée : ${res.repairedCount || 0} matricule(s) et ${res.photoRepairedCount || 0} photo(s) mis à jour - ${formatHeureCongo()}`
+      );
+    },
     getUserMeta,
     exportMembersCsv,
     exportSingleMemberHtml,

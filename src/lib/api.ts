@@ -2100,6 +2100,7 @@ export const api = {
     request<{
       ok: boolean;
       repairedCount: number;
+      photoRepairedCount?: number;
       repaired: Array<{ userId: string; oldMatricule: string; newMatricule: string; name: string }>;
     }>('/api/admin/users/repair-matricules', {
       method: 'POST',

@@ -272,14 +272,27 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
   }, []);
 
   useEffect(() => {
-    void loadState();
-    const onUpdated = () => void loadState();
-    window.addEventListener('nayopro_ciel_ouvert_updated', onUpdated);
-    const poll = window.setInterval(() => {
+    let lastLoadAt = Date.now();
+    const runLoad = () => {
+      lastLoadAt = Date.now();
       void loadState();
-    }, 15000);
+    };
+    runLoad();
+    const onUpdated = () => runLoad();
+    const onVisibility = () => {
+      if (!document.hidden && Date.now() - lastLoadAt >= 60_000) {
+        runLoad();
+      }
+    };
+    window.addEventListener('nayopro_ciel_ouvert_updated', onUpdated);
+    document.addEventListener('visibilitychange', onVisibility);
+    const poll = window.setInterval(() => {
+      if (document.hidden) return;
+      runLoad();
+    }, 60_000);
     return () => {
       window.removeEventListener('nayopro_ciel_ouvert_updated', onUpdated);
+      document.removeEventListener('visibilitychange', onVisibility);
       window.clearInterval(poll);
     };
   }, [loadState]);

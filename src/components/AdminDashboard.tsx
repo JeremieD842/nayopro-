@@ -118,7 +118,6 @@ import {
   migratePublicitesSecretFieldsToAdminOnly,
   recoverLostVideosAndPurgeDemosOnline,
   saveRuntimeConfigOnline,
-  repairFirestoreDuplicateMatriculesOnline,
   subscribeAbonnementsOnline,
   subscribeBlockedAttemptsOnline,
   subscribeCountryRestrictionsOnline,
@@ -228,6 +227,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const dossierUserIdRef = useRef<string | null>(null);
   const lastFirestoreUsersRef = useRef<UserAccount[]>([]);
   const loadOverviewRef = useRef<(silent?: boolean) => void>(() => {});
+  const lastOverviewPollAtRef = useRef<number>(0);
   const loadFirestoreAdminDataRef = useRef<(forceAuth?: boolean) => Promise<void>>(async () => {});
   const membersListReady = overviewLoaded && (!firebaseAdminConnected ? authCheckDone : firestoreUsersLoaded);
 
@@ -621,20 +621,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       lastFirestoreUsersRef.current = filteredFsUsers;
       if (filteredFsUsers.length > 0 || fsProviders.length > 0) {
         const syncRes = await api.adminSyncFirestoreMembers(filteredFsUsers, fsProviders).catch(() => null);
-        const repairRes = await api.adminRepairMatricules().catch(() => null);
-        if (repairRes?.ok && Array.isArray(repairRes.repaired) && repairRes.repaired.length > 0) {
-          await repairFirestoreDuplicateMatriculesOnline(repairRes.repaired).catch(() => {});
-          for (const rep of repairRes.repaired) {
-            const matchFs = filteredFsUsers.find((fu) => fu.id === rep.userId);
-            if (matchFs) matchFs.matricule = rep.newMatricule;
-          }
-          if (syncRes?.users) {
-            for (const rep of repairRes.repaired) {
-              const matchUser = syncRes.users.find((su) => su.id === rep.userId);
-              if (matchUser) matchUser.matricule = rep.newMatricule;
-            }
-          }
-        }
         setData((prev) => {
           if (!prev) return prev;
           for (const delId of prev.deletedUserIds || []) {
@@ -825,6 +811,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const loadOverview = (silent = false) => {
+    lastOverviewPollAtRef.current = Date.now();
     if (!silent) setLoading(true);
     Promise.all([
       api.getAdminOverview(),
@@ -1066,10 +1053,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   useEffect(() => {
     let active = true;
     const unsubs: Array<() => void> = [];
-    loadOverviewRef.current(false);
+    if (!document.hidden) {
+      loadOverviewRef.current(false);
+    }
     const pollTimer = window.setInterval(() => {
+      if (document.hidden) return;
       loadOverviewRef.current(true);
-    }, 12000);
+    }, 60_000);
+    const onVisibility = () => {
+      if (!document.hidden && Date.now() - lastOverviewPollAtRef.current >= 60_000) {
+        loadOverviewRef.current(lastOverviewPollAtRef.current === 0 ? false : true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
 
     const unsubAdsDirect = subscribeOnlineBillboardAds(
       (adsList) => {
@@ -1144,6 +1140,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return () => {
       active = false;
       window.clearInterval(pollTimer);
+      document.removeEventListener('visibilitychange', onVisibility);
       window.clearTimeout(readinessFallbackTimer);
       unsubs.forEach((fn) => fn());
       unsubAuth();
