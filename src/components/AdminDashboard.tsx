@@ -80,7 +80,9 @@ import {
 } from '../lib/firebase.ts';
 import {
   fetchPendingPhoneFixesFromFirestore,
+  invalidatePendingPhoneFixesCache,
   PENDING_PHONE_FIXES_UPDATED_EVENT,
+  requestOpenPhoneFixPanel,
 } from '../lib/pendingPhoneFixesFirestore.ts';
 import {
   APP_SITE_VERSION,
@@ -2019,7 +2021,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => window.dispatchEvent(new Event(PENDING_PHONE_FIXES_UPDATED_EVENT))}
+              onClick={() => {
+                invalidatePendingPhoneFixesCache();
+                window.dispatchEvent(new Event(PENDING_PHONE_FIXES_UPDATED_EVENT));
+              }}
               className="h-9 px-3 rounded-xl border border-amber-400 bg-white text-amber-950 text-xs font-black whitespace-nowrap hover:bg-amber-100 inline-flex items-center gap-1"
             >
               <RefreshCw className="w-3.5 h-3.5" />
@@ -2029,9 +2034,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               type="button"
               onClick={() => {
                 setMenu('members');
-                setTimeout(() => {
-                  document.getElementById('reconciliation-phone-fix')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                }, 200);
+                requestOpenPhoneFixPanel();
               }}
               className="h-9 px-3.5 rounded-xl bg-[#071A3E] text-[#FFC107] text-xs font-black whitespace-nowrap hover:opacity-95"
             >

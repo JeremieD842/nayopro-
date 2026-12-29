@@ -20,8 +20,10 @@ import { normalizeKinshasaPhone } from '../../lib/geo.ts';
 import { api } from '../../lib/api.ts';
 import { classifyPhoneForAudit, maskPhoneForDisplay } from '../../../shared/phoneValidation.ts';
 import {
+  consumeOpenPhoneFixPanelRequest,
   fetchPendingPhoneFixesFromFirestore,
   markPendingPhoneFixResolvedInFirestore,
+  OPEN_PHONE_FIX_PANEL_EVENT,
   PENDING_PHONE_FIXES_COLLECTION,
   PENDING_PHONE_FIXES_UPDATED_EVENT,
   type FirestorePendingPhoneFix,
@@ -556,6 +558,9 @@ export const AdminReconciliationPhase1: React.FC = () => {
   const [dedupMsg, setDedupMsg] = useState<string | null>(null);
   const [dedupErr, setDedupErr] = useState<string | null>(null);
   const [pendingPhoneFixes, setPendingPhoneFixes] = useState<FirestorePendingPhoneFix[]>([]);
+  const [phoneFixPanelOpen, setPhoneFixPanelOpen] = useState(false);
+  const [phoneFixScrollTick, setPhoneFixScrollTick] = useState(0);
+  const phoneFixSectionRef = React.useRef<HTMLDivElement | null>(null);
   const [phoneFixConfirmText, setPhoneFixConfirmText] = useState('');
   const [applyingPhoneFixes, setApplyingPhoneFixes] = useState(false);
   const [loadingPendingFixes, setLoadingPendingFixes] = useState(false);
@@ -566,33 +571,63 @@ export const AdminReconciliationPhase1: React.FC = () => {
   const [tagStatusMsg, setTagStatusMsg] = useState<string | null>(null);
   const [tagStatusErr, setTagStatusErr] = useState<string | null>(null);
 
-  const loadPendingPhoneFixes = async () => {
+  const loadPendingPhoneFixes = async (forceRefresh = false) => {
     setLoadingPendingFixes(true);
     try {
-      const items = await fetchPendingPhoneFixesFromFirestore();
+      const items = await fetchPendingPhoneFixesFromFirestore(forceRefresh);
       setPendingPhoneFixes(items);
-    } catch {
-      // ignore if Firebase Admin session not signed in yet
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/quota|resource-exhausted/i.test(msg)) {
+        setPhoneFixAdminErr('Quota Firestore temporairement atteint — réessayez plus tard.');
+      }
     } finally {
       setLoadingPendingFixes(false);
     }
   };
 
   React.useEffect(() => {
-    void loadPendingPhoneFixes();
-    const onRefresh = () => void loadPendingPhoneFixes();
+    void loadPendingPhoneFixes(false);
+    if (consumeOpenPhoneFixPanelRequest()) {
+      setPhoneFixPanelOpen(true);
+      setPhoneFixScrollTick((t) => t + 1);
+    }
+    const onRefresh = () => void loadPendingPhoneFixes(false);
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') void loadPendingPhoneFixes();
+      if (document.visibilityState === 'visible') void loadPendingPhoneFixes(false);
+    };
+    const onOpenPanel = () => {
+      consumeOpenPhoneFixPanelRequest();
+      setPhoneFixPanelOpen(true);
+      setPhoneFixScrollTick((t) => t + 1);
+      void loadPendingPhoneFixes(false);
     };
     window.addEventListener('focus', onRefresh);
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener(PENDING_PHONE_FIXES_UPDATED_EVENT, onRefresh);
+    window.addEventListener(OPEN_PHONE_FIX_PANEL_EVENT, onOpenPanel);
     return () => {
       window.removeEventListener('focus', onRefresh);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener(PENDING_PHONE_FIXES_UPDATED_EVENT, onRefresh);
+      window.removeEventListener(OPEN_PHONE_FIX_PANEL_EVENT, onOpenPanel);
     };
   }, []);
+
+  const showStandalonePhoneFixes =
+    pendingPhoneFixes.length > 0 ||
+    phoneFixPanelOpen ||
+    Boolean(phoneFixAdminMsg) ||
+    Boolean(phoneFixAdminErr);
+
+  React.useEffect(() => {
+    if (phoneFixScrollTick === 0 || !showStandalonePhoneFixes) return;
+    const id = window.setTimeout(() => {
+      const target = phoneFixSectionRef.current || document.getElementById('reconciliation-phone-fix');
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
+    return () => window.clearTimeout(id);
+  }, [phoneFixScrollTick, showStandalonePhoneFixes]);
 
   const handleApplyPendingPhoneFixes = async () => {
     setPhoneFixAdminMsg(null);
@@ -772,17 +807,20 @@ export const AdminReconciliationPhase1: React.FC = () => {
         { merge: true }
       );
       setPhoneFixConfirmText('');
-      await loadPendingPhoneFixes();
+      await loadPendingPhoneFixes(true);
       window.dispatchEvent(new Event(PENDING_PHONE_FIXES_UPDATED_EVENT));
       if (errors.length > 0) {
         setPhoneFixAdminErr(`${appliedCount} appliqué(s), ${errors.length} erreur(s) : ${errors.join(' · ')}`);
       } else {
         setPhoneFixAdminMsg(`✅ ${appliedCount} correction(s) téléphone appliquée(s) dans Firestore et marquée(s) RESOLUE.`);
       }
-      const freshReport = await runReconciliationScan();
-      setReport(freshReport);
     } catch (err) {
-      setPhoneFixAdminErr(err instanceof Error ? err.message : 'Erreur lors de la synchronisation Firestore ph_.');
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      if (/quota|resource-exhausted/i.test(rawMsg)) {
+        setPhoneFixAdminErr('Quota Firestore temporairement atteint — aucune donnée perdue, réessayez plus tard.');
+      } else {
+        setPhoneFixAdminErr(err instanceof Error ? err.message : 'Erreur lors de la synchronisation Firestore ph_.');
+      }
     } finally {
       setApplyingPhoneFixes(false);
     }
@@ -3684,6 +3722,85 @@ export const AdminReconciliationPhase1: React.FC = () => {
         </button>
       </div>
 
+      {/* File durable Firestore des corrections téléphone soumises par les membres (autonome, sans scan complet) */}
+      {showStandalonePhoneFixes && (
+        <div
+          id="reconciliation-phone-fix"
+          ref={phoneFixSectionRef}
+          className="rounded-2xl border-2 border-amber-400 bg-amber-50/80 p-3.5 space-y-2 shadow-sm"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-black text-amber-950">
+              Corrections téléphone en attente — Firestore <code>{PENDING_PHONE_FIXES_COLLECTION}</code> ({pendingPhoneFixes.length})
+            </p>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={loadingPendingFixes}
+                onClick={() => {
+                  setPhoneFixAdminErr(null);
+                  void loadPendingPhoneFixes(true);
+                }}
+                className="h-7 px-2.5 rounded-lg border border-amber-400 bg-white text-amber-950 text-[10.5px] font-black inline-flex items-center gap-1 hover:bg-amber-100 disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3 h-3 ${loadingPendingFixes ? 'animate-spin' : ''}`} />
+                <span>ACTUALISER</span>
+              </button>
+              {phoneFixPanelOpen && pendingPhoneFixes.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => setPhoneFixPanelOpen(false)}
+                  className="h-7 px-2.5 rounded-lg border border-amber-300 bg-white text-amber-900 text-[10.5px] font-bold hover:bg-amber-100"
+                >
+                  Fermer
+                </button>
+              )}
+            </div>
+          </div>
+          {pendingPhoneFixes.length === 0 ? (
+            <p className="text-[11px] text-amber-900">
+              Aucune correction <code>EN_ATTENTE</code> dans Firestore.
+            </p>
+          ) : (
+            <>
+              <p className="text-[10.5px] text-amber-900">
+                Numéro masqué uniquement (jamais affiché en clair). Remplace l’ancien <code>ph_</code>, met à jour <code>users</code> + <code>utilisateurs</code> + <code>phoneStatus=OK</code>, puis marque <code>RESOLUE</code> (idempotent, journal <code>sauvegardes_admin</code> préalable, 0 scan complet).
+              </p>
+              <ul className="text-[10.5px] font-mono-num text-amber-950 space-y-0.5">
+                {pendingPhoneFixes.map((it) => (
+                  <li key={it.id}>
+                    • <strong>{it.matricule}</strong> ({it.oldDigitsLength} → {it.newDigitsLength} chiffres · {maskPhoneForDisplay(it.newPhoneCanonical)} · userId <code>{it.userId}</code>)
+                  </li>
+                ))}
+              </ul>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <input
+                  type="text"
+                  value={phoneFixConfirmText}
+                  onChange={(e) => setPhoneFixConfirmText(e.target.value)}
+                  placeholder="Tapez APPLIQUER"
+                  className="h-8 px-2.5 rounded-lg border border-amber-400 bg-white text-[11px] font-mono-num"
+                />
+                <button
+                  type="button"
+                  disabled={applyingPhoneFixes}
+                  onClick={() => void handleApplyPendingPhoneFixes()}
+                  className="h-8 px-3 rounded-lg bg-[#071A3E] text-[#FFC107] text-[11px] font-black disabled:opacity-60 cursor-pointer"
+                >
+                  {applyingPhoneFixes ? 'Synchronisation...' : 'Appliquer dans Firestore'}
+                </button>
+              </div>
+            </>
+          )}
+          {phoneFixAdminMsg && (
+            <p className="text-[11px] font-bold text-emerald-800">{phoneFixAdminMsg}</p>
+          )}
+          {phoneFixAdminErr && (
+            <p className="text-[11px] font-bold text-red-700">{phoneFixAdminErr}</p>
+          )}
+        </div>
+      )}
+
       {open && (
         <div className="space-y-4 pt-2 border-t border-teal-200 dark:border-teal-800 text-xs">
           <div className="flex flex-wrap items-center gap-2">
@@ -4610,63 +4727,21 @@ export const AdminReconciliationPhase1: React.FC = () => {
                       </div>
                     )}
 
-                    {/* File durable Firestore des corrections téléphone soumises par les membres */}
-                    <div id="reconciliation-phone-fix" className="border-t border-amber-300 bg-amber-50/70 p-3 space-y-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-[11px] font-black text-amber-950">
-                          Corrections téléphone en attente — Firestore <code>{PENDING_PHONE_FIXES_COLLECTION}</code> ({pendingPhoneFixes.length})
-                        </p>
-                        <button
-                          type="button"
-                          disabled={loadingPendingFixes}
-                          onClick={() => void loadPendingPhoneFixes()}
-                          className="h-7 px-2.5 rounded-lg border border-amber-400 bg-white text-amber-950 text-[10.5px] font-black inline-flex items-center gap-1 hover:bg-amber-100 disabled:opacity-60"
-                        >
-                          <RefreshCw className={`w-3 h-3 ${loadingPendingFixes ? 'animate-spin' : ''}`} />
-                          <span>ACTUALISER</span>
-                        </button>
-                      </div>
-                      {pendingPhoneFixes.length === 0 ? (
-                        <p className="text-[10.5px] text-amber-900">
-                          Aucune correction <code>EN_ATTENTE</code> dans Firestore.
-                        </p>
-                      ) : (
-                        <>
-                          <p className="text-[10.5px] text-amber-900">
-                            Numéro masqué uniquement (jamais affiché en clair). Remplace l’ancien <code>ph_</code>, met à jour <code>users</code> + <code>utilisateurs</code> + <code>phoneStatus=OK</code>, puis marque <code>RESOLUE</code> (idempotent, journal <code>sauvegardes_admin</code> préalable).
-                          </p>
-                          <ul className="text-[10px] font-mono-num text-amber-950 space-y-0.5">
-                            {pendingPhoneFixes.map((it) => (
-                              <li key={it.id}>
-                                • <strong>{it.matricule}</strong> ({it.oldDigitsLength} → {it.newDigitsLength} chiffres · {maskPhoneForDisplay(it.newPhoneCanonical)} · userId <code>{it.userId}</code>)
-                              </li>
-                            ))}
-                          </ul>
-                          <div className="flex flex-wrap items-center gap-2 pt-1">
-                            <input
-                              type="text"
-                              value={phoneFixConfirmText}
-                              onChange={(e) => setPhoneFixConfirmText(e.target.value)}
-                              placeholder="Tapez APPLIQUER"
-                              className="h-8 px-2.5 rounded-lg border border-amber-400 bg-white text-[11px] font-mono-num"
-                            />
-                            <button
-                              type="button"
-                              disabled={applyingPhoneFixes}
-                              onClick={() => void handleApplyPendingPhoneFixes()}
-                              className="h-8 px-3 rounded-lg bg-[#071A3E] text-[#FFC107] text-[11px] font-black disabled:opacity-60"
-                            >
-                              {applyingPhoneFixes ? 'Synchronisation...' : 'Appliquer dans Firestore'}
-                            </button>
-                          </div>
-                        </>
-                      )}
-                      {phoneFixAdminMsg && (
-                        <p className="text-[11px] font-bold text-emerald-800">{phoneFixAdminMsg}</p>
-                      )}
-                      {phoneFixAdminErr && (
-                        <p className="text-[11px] font-bold text-red-700">{phoneFixAdminErr}</p>
-                      )}
+                    {/* File durable Firestore gérée directement dans le bloc autonome au-dessus du rapport */}
+                    <div className="border-t border-amber-300 bg-amber-50/70 p-3 flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[11px] font-bold text-amber-950">
+                        Corrections téléphone en attente ({pendingPhoneFixes.length}) — affichées directement dans l’encart autonome ci-dessus (sans scan complet).
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPhoneFixPanelOpen(true);
+                          setPhoneFixScrollTick((t) => t + 1);
+                        }}
+                        className="h-7 px-2.5 rounded-lg bg-[#071A3E] text-[#FFC107] text-[10.5px] font-black"
+                      >
+                        Voir l’encart ci-dessus
+                      </button>
                     </div>
                   </div>
                 </div>

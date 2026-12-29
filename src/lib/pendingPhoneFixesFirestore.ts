@@ -11,6 +11,22 @@ import { firestoreDb, isFirebaseAdminSignedIn } from './firebase.ts';
 
 export const PENDING_PHONE_FIXES_COLLECTION = 'corrections_telephone_attente';
 export const PENDING_PHONE_FIXES_UPDATED_EVENT = 'nayopro:pending-phone-fixes-updated';
+export const OPEN_PHONE_FIX_PANEL_EVENT = 'nayopro:open-phone-fix-panel';
+
+let openPhoneFixPanelRequested = false;
+
+export function requestOpenPhoneFixPanel(): void {
+  openPhoneFixPanelRequested = true;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(OPEN_PHONE_FIX_PANEL_EVENT));
+  }
+}
+
+export function consumeOpenPhoneFixPanelRequest(): boolean {
+  const requested = openPhoneFixPanelRequested;
+  openPhoneFixPanelRequested = false;
+  return requested;
+}
 
 export interface FirestorePendingPhoneFix {
   id: string;
