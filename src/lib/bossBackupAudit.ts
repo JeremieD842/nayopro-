@@ -114,7 +114,7 @@ export interface StorageInventoryEntry {
   name: string;
   folderRoot: string;
   bucket: string;
-  provider: 'Cloudinary' | 'Firebase Storage' | 'Supabase Storage';
+  provider: 'Cloudinary' | 'Firebase Storage' | 'Média hérité non géré';
   sourceUrl?: string;
   referencedIn?: string[];
   sizeBytes: number;
@@ -257,9 +257,10 @@ function extractHostedMediaUrlsRecursive(
   if (typeof val === 'string') {
     const trimmed = val.trim();
     if (
-      /^https:\/\/(res\.cloudinary\.com|firebasestorage\.googleapis\.com|storage\.googleapis\.com|[a-z0-9-]+\.supabase\.co\/storage\/v1\/object\/public\/)/i.test(
+      /^https:\/\/(res\.cloudinary\.com|firebasestorage\.googleapis\.com|storage\.googleapis\.com)/i.test(
         trimmed
-      )
+      ) ||
+      trimmed.includes('/storage/v1/object/public/')
     ) {
       const clean = trimmed.split('?')[0];
       let refs = urlToRefs.get(clean);
@@ -525,7 +526,7 @@ export async function runBossReadOnlyBackupAndInventory(
     }
   }
 
-  // 2. Inventaire réel des médias hébergés (Cloudinary + Supabase + liens Firestore/Serveur vérifiés par HTTP HEAD)
+  // 2. Inventaire réel des médias hébergés (Cloudinary & liens Firestore/Serveur vérifiés par HTTP HEAD)
   onProgress?.('Inventaire réel des médias hébergés (Cloudinary & URLs Firestore)...');
   const candidateUrls = Array.from(discoveredMediaUrlRefs.keys());
   let serverInventorySucceeded = false;

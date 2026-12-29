@@ -1667,8 +1667,8 @@ function collectStorageUrlsFromAdDoc(raw: Record<string, unknown> | undefined): 
       trimmed.startsWith('https://firebasestorage.googleapis.com/') ||
       trimmed.startsWith('https://storage.googleapis.com/') ||
       trimmed.startsWith('gs://') ||
-      /^https:\/\/[a-z0-9-]+\.supabase\.co\/storage\/v1\/object\/public\//i.test(trimmed) ||
-      /^https:\/\/res\.cloudinary\.com\//i.test(trimmed)
+      /^https:\/\/res\.cloudinary\.com\//i.test(trimmed) ||
+      trimmed.includes('/storage/v1/object/public/')
     ) {
       urls.add(trimmed);
     }
@@ -1705,10 +1705,8 @@ async function deleteStorageObjectsByUrls(urls: string[]): Promise<void> {
           }
           return;
         }
-        if (/^https:\/\/[a-z0-9-]+\.supabase\.co\/storage\/v1\/object\/public\//i.test(clean)) {
-          if (getAuthToken()) {
-            await api.adminDeleteSupabaseMedia({ url: clean });
-          }
+        if (clean.includes('/storage/v1/object/public/')) {
+          // Média hérité non géré : aucun appel réseau
           return;
         }
         const storageRef = ref(firebaseStorage, clean);

@@ -2167,29 +2167,6 @@ export const api = {
     request<{ ok: boolean }>(`/api/admin/media/upload/${encodeURIComponent(uploadId)}`, {
       method: 'DELETE',
     }),
-  adminSignSupabaseMediaUpload: (payload: {
-    fileName: string;
-    mimeType: string;
-    kind: 'PHOTO' | 'VIDEO' | 'AUDIO';
-    totalBytes: number;
-  }) =>
-    request<{
-      ok: boolean;
-      signedUrl: string;
-      token: string;
-      objectPath: string;
-      publicUrl: string;
-      mimeType: string;
-      bucket: string;
-    }>('/api/admin/media/supabase/sign-upload', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-  adminDeleteSupabaseMedia: (payload: { url?: string; objectPath?: string }) =>
-    request<{ ok: boolean; deletedPath: string }>('/api/admin/media/supabase/object', {
-      method: 'DELETE',
-      body: JSON.stringify(payload),
-    }),
   adminSignCloudinaryMediaUpload: (payload: {
     fileName: string;
     mimeType: string;
@@ -2323,78 +2300,6 @@ export const api = {
         reject(new Error('Upload annulé.'));
       };
       xhr.send(formData);
-    }),
-  uploadFileToSupabaseSignedUrl: (params: {
-    signedUrl: string;
-    file: Blob;
-    mimeType: string;
-    onProgress?: (pct: number) => void;
-    signal?: AbortSignal;
-  }): Promise<void> =>
-    new Promise<void>((resolve, reject) => {
-      if (params.signal?.aborted) {
-        reject(new Error('Upload annulé.'));
-        return;
-      }
-      const xhr = new XMLHttpRequest();
-      const onAbort = () => {
-        try {
-          xhr.abort();
-        } catch {
-          // ignore
-        }
-      };
-      if (params.signal) {
-        params.signal.addEventListener('abort', onAbort, { once: true });
-      }
-      const cleanup = () => {
-        if (params.signal) {
-          params.signal.removeEventListener('abort', onAbort);
-        }
-      };
-      xhr.open('PUT', params.signedUrl, true);
-      xhr.setRequestHeader('Content-Type', params.mimeType);
-      xhr.setRequestHeader('x-upsert', 'false');
-      xhr.upload.onprogress = (evt) => {
-        if (evt.lengthComputable && evt.total > 0) {
-          const pct = Math.min(99, Math.max(0, Math.round((evt.loaded / evt.total) * 100)));
-          params.onProgress?.(pct);
-        }
-      };
-      xhr.onload = () => {
-        cleanup();
-        if (xhr.status >= 200 && xhr.status < 300) {
-          params.onProgress?.(100);
-          resolve();
-          return;
-        }
-        const rawText = xhr.responseText || '';
-        let msg = `Erreur Supabase Storage (${xhr.status}).`;
-        try {
-          const parsed = JSON.parse(rawText) as { message?: string; error?: string };
-          if (parsed.message || parsed.error) msg = parsed.message || parsed.error || msg;
-        } catch {
-          // keep default message
-        }
-        if (xhr.status === 413 || /entity.?too.?large|maximum allowed size|size exceeded/i.test(msg)) {
-          msg = 'Fichier trop lourd pour le plan gratuit Supabase (max 50 Mo par fichier).';
-        } else if (/quota|insufficient storage/i.test(msg)) {
-          msg = 'Espace gratuit Supabase plein (1 Go).';
-        }
-        const err = new Error(msg) as Error & { httpStatus?: number; status?: number };
-        err.httpStatus = xhr.status;
-        err.status = xhr.status;
-        reject(err);
-      };
-      xhr.onerror = () => {
-        cleanup();
-        reject(new Error('Connexion interrompue pendant l’envoi vers Supabase Storage.'));
-      };
-      xhr.onabort = () => {
-        cleanup();
-        reject(new Error('Upload annulé.'));
-      };
-      xhr.send(params.file);
     }),
   initUserMediaUpload: (payload: {
     fileName: string;
@@ -2711,7 +2616,7 @@ export const api = {
         name: string;
         folderRoot: string;
         bucket: string;
-        provider: 'Cloudinary' | 'Firebase Storage' | 'Supabase Storage';
+        provider: 'Cloudinary' | 'Firebase Storage' | 'Média hérité non géré';
         sourceUrl: string;
         sizeBytes: number;
         contentType: string;

@@ -2742,250 +2742,11 @@ export function registerPubsRoutes(app: Express): void {
   app.delete('/api/media/upload/:uploadId', requireAuth, handleStarterUploadAbort);
 
   // =========================================================================
-  // SUPABASE STORAGE (Plan gratuit sans carte, zéro /tmp, suppression Admin uniquement)
-  // =========================================================================
-  const MAX_SUPABASE_PHOTO_BYTES = 50 * 1024 * 1024;
-  const MAX_SUPABASE_VIDEO_BYTES = 500 * 1024 * 1024;
-  const MAX_SUPABASE_AUDIO_BYTES = 20 * 1024 * 1024;
-
-  function getSupabaseStorageConfig(): { url: string; serviceKey: string; bucket: string } | null {
-    const rawUrl = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
-    const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-    const rawBucket = (process.env.SUPABASE_STORAGE_BUCKET || 'panneau_publicitaire').trim();
-    if (!rawUrl || !serviceKey) return null;
-    try {
-      const parsed = new URL(rawUrl);
-      if (parsed.protocol !== 'https:' || !/^[a-z0-9-]+\.supabase\.co$/i.test(parsed.hostname)) {
-        return null;
-      }
-      const bucket = /^[a-zA-Z0-9._-]{1,63}$/.test(rawBucket) ? rawBucket : 'panneau_publicitaire';
-      return { url: `${parsed.protocol}//${parsed.host}`, serviceKey, bucket };
-    } catch {
-      return null;
-    }
-  }
-
-  function normalizeSupabaseObjectPath(rawPath: string): string | null {
-    const cleaned = String(rawPath || '').trim().replace(/^\/+/, '').split('?')[0];
-    if (!cleaned || cleaned.includes('..') || cleaned.includes('\\')) return null;
-    if (!/^panneau_publicitaire\/[a-zA-Z0-9._-]+\.(jpg|jpeg|png|webp|mp4|mov|webm|mp3|wav|ogg|m4a|aac)$/i.test(cleaned)) {
-      return null;
-    }
-    return cleaned;
-  }
-
-  function extractSupabaseObjectPathFromUrl(rawUrl: string, expectedOrigin: string, expectedBucket: string): string | null {
-    const trimmed = String(rawUrl || '').trim().split('?')[0];
-    if (!trimmed) return null;
-    try {
-      const parsed = new URL(trimmed);
-      if (`${parsed.protocol}//${parsed.host}` !== expectedOrigin) return null;
-      const prefix = `/storage/v1/object/public/${expectedBucket}/`;
-      if (!parsed.pathname.startsWith(prefix)) return null;
-      const rel = decodeURIComponent(parsed.pathname.slice(prefix.length));
-      return normalizeSupabaseObjectPath(rel);
-    } catch {
-      return null;
-    }
-  }
-
-  async function deleteSupabaseObjectByPath(objectPath: string): Promise<{ ok: boolean; status: number }> {
-    const cfg = getSupabaseStorageConfig();
-    if (!cfg) return { ok: false, status: 503 };
-    const safePath = normalizeSupabaseObjectPath(objectPath);
-    if (!safePath) return { ok: false, status: 400 };
-    const encodedPath = safePath.split('/').map(encodeURIComponent).join('/');
-    const resp = await fetch(`${cfg.url}/storage/v1/object/${encodeURIComponent(cfg.bucket)}/${encodedPath}`, {
-      method: 'DELETE',
-      headers: {
-        Authorization: `Bearer ${cfg.serviceKey}`,
-        apikey: cfg.serviceKey,
-      },
-    });
-    if (resp.ok || resp.status === 404) return { ok: true, status: resp.status };
-    return { ok: false, status: resp.status };
-  }
-
-  async function cleanupAdSupabaseMedia(ad: BillboardAd | undefined): Promise<void> {
-    if (!ad) return;
-    const cfg = getSupabaseStorageConfig();
-    if (!cfg) return;
-    const candidates = new Set<string>();
-    const maybeCollect = (v: unknown) => {
-      if (typeof v !== 'string') return;
-      const objPath = extractSupabaseObjectPathFromUrl(v, cfg.url, cfg.bucket);
-      if (objPath) candidates.add(objPath);
-    };
-    maybeCollect(ad.mediaUrl);
-    maybeCollect(ad.imageUrl);
-    maybeCollect(ad.videoUrl);
-    maybeCollect(ad.audioUrl);
-    if (Array.isArray(ad.imageUrls)) ad.imageUrls.forEach(maybeCollect);
-    if (Array.isArray(ad.mediaItems)) {
-      ad.mediaItems.forEach((m) => {
-        maybeCollect(m?.mediaUrl);
-        maybeCollect(m?.dataUrl);
-      });
-    }
-    for (const objPath of candidates) {
-      await deleteSupabaseObjectByPath(objPath).catch(() => {});
-    }
-  }
-
-  app.post('/api/admin/media/supabase/sign-upload', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res: Response) => {
-    const cfg = getSupabaseStorageConfig();
-    if (!cfg) {
-      res.status(503).json({
-        notConfigured: true,
-        error: "Supabase Storage n'est pas encore configuré (ajoutez SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY dans les variables serveur).",
-      });
-      return;
-    }
-
-    const rawFileName = sanitizeText(req.body?.fileName, 160) || 'media.jpg';
-    const kindRaw = sanitizeText(req.body?.kind, 12).toUpperCase();
-    const kind: 'PHOTO' | 'VIDEO' | 'AUDIO' =
-      kindRaw === 'VIDEO' ? 'VIDEO' : kindRaw === 'AUDIO' ? 'AUDIO' : 'PHOTO';
-    const totalBytes = Number(req.body?.totalBytes);
-    const extMatch = rawFileName.toLowerCase().match(/\.([a-z0-9]+)$/);
-    const ext = extMatch ? extMatch[1] : '';
-    const allowedMap =
-      kind === 'VIDEO'
-        ? BILLBOARD_VIDEO_EXT_MIME
-        : kind === 'AUDIO'
-          ? BILLBOARD_AUDIO_EXT_MIME
-          : BILLBOARD_PHOTO_EXT_MIME;
-    const resolvedMime = allowedMap[ext];
-    if (!resolvedMime) {
-      res.status(400).json({
-        error:
-          kind === 'VIDEO'
-            ? 'Format vidéo non supporté (MP4, MOV, WEBM requis).'
-            : kind === 'AUDIO'
-              ? 'Format audio non supporté (MP3, WAV, OGG, M4A, WEBM requis).'
-              : 'Format photo non supporté (JPG, PNG, WEBP requis).',
-      });
-      return;
-    }
-
-    const maxBytes =
-      kind === 'VIDEO'
-        ? MAX_SUPABASE_VIDEO_BYTES
-        : kind === 'AUDIO'
-          ? MAX_SUPABASE_AUDIO_BYTES
-          : MAX_SUPABASE_PHOTO_BYTES;
-    if (!Number.isFinite(totalBytes) || totalBytes <= 0 || totalBytes > maxBytes) {
-      const sizeMb = Math.round((Number(totalBytes) || 0) / (1024 * 1024));
-      res.status(400).json({
-        error:
-          kind === 'VIDEO'
-            ? `Fichier trop lourd (${sizeMb} Mo, max 500 Mo / 5 min max).`
-            : kind === 'AUDIO'
-              ? `Audio trop lourd (${sizeMb} Mo, max 20 Mo).`
-              : `Fichier trop lourd (${sizeMb} Mo, max 50 Mo).`,
-      });
-      return;
-    }
-
-    const baseName =
-      rawFileName
-        .replace(/\.[^.]+$/, '')
-        .replace(/[^a-zA-Z0-9_-]/g, '_')
-        .slice(0, 48) || 'media';
-    const objectPath = `panneau_publicitaire/${Date.now()}_${crypto.randomBytes(4).toString('hex')}_${baseName}.${ext}`;
-    const safePath = normalizeSupabaseObjectPath(objectPath);
-    if (!safePath) {
-      res.status(400).json({ error: 'Chemin média invalide.' });
-      return;
-    }
-
-    try {
-      const encodedPath = safePath.split('/').map(encodeURIComponent).join('/');
-      const signResp = await fetch(
-        `${cfg.url}/storage/v1/object/upload/sign/${encodeURIComponent(cfg.bucket)}/${encodedPath}`,
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${cfg.serviceKey}`,
-            apikey: cfg.serviceKey,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({}),
-        }
-      );
-      const signData = (await signResp.json().catch(() => ({}))) as { url?: string; token?: string; message?: string; error?: string };
-      if (!signResp.ok || !signData.url) {
-        const rawErr = String(signData.message || signData.error || `Erreur Supabase (${signResp.status})`);
-        const friendlyErr = /exceeded|size|too large|413/i.test(rawErr)
-          ? 'Fichier trop lourd pour le plan gratuit Supabase (max 50 Mo par fichier).'
-          : /bucket/i.test(rawErr)
-            ? `Bucket Supabase "${cfg.bucket}" introuvable. Créez-le en mode Public dans Supabase Storage.`
-            : rawErr;
-        res.status(signResp.status >= 400 && signResp.status < 600 ? signResp.status : 502).json({
-          error: friendlyErr,
-        });
-        return;
-      }
-
-      const signedUrl = signData.url.startsWith('http')
-        ? signData.url
-        : `${cfg.url}/storage/v1${signData.url.startsWith('/') ? '' : '/'}${signData.url}`;
-      const publicUrl = `${cfg.url}/storage/v1/object/public/${encodeURIComponent(cfg.bucket)}/${encodedPath}`;
-
-      res.json({
-        ok: true,
-        signedUrl,
-        token: signData.token || '',
-        objectPath: safePath,
-        publicUrl,
-        mimeType: resolvedMime,
-        bucket: cfg.bucket,
-      });
-    } catch (err) {
-      console.error('Supabase sign-upload error:', err);
-      res.status(502).json({ error: 'Connexion vers Supabase Storage impossible. Vérifiez SUPABASE_URL et votre réseau.' });
-    }
-  });
-
-  app.delete('/api/admin/media/supabase/object', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res: Response) => {
-    const cfg = getSupabaseStorageConfig();
-    if (!cfg) {
-      res.status(503).json({
-        notConfigured: true,
-        error: "Supabase Storage n'est pas encore configuré.",
-      });
-      return;
-    }
-
-    const rawPath = typeof req.body?.objectPath === 'string' ? req.body.objectPath : '';
-    const rawUrl = typeof req.body?.url === 'string' ? req.body.url : '';
-    const safePath = rawPath
-      ? normalizeSupabaseObjectPath(rawPath)
-      : extractSupabaseObjectPathFromUrl(rawUrl, cfg.url, cfg.bucket);
-
-    if (!safePath) {
-      res.status(400).json({ error: 'Chemin média Supabase invalide.' });
-      return;
-    }
-
-    try {
-      const result = await deleteSupabaseObjectByPath(safePath);
-      if (!result.ok) {
-        res.status(result.status >= 400 && result.status < 600 ? result.status : 502).json({
-          error: `Suppression Supabase échouée (${result.status}).`,
-        });
-        return;
-      }
-      res.json({ ok: true, deletedPath: safePath });
-    } catch (err) {
-      console.error('Supabase delete object error:', err);
-      res.status(502).json({ error: 'Impossible de supprimer le fichier sur Supabase Storage.' });
-    }
-  });
-
-  // =========================================================================
   // CLOUDINARY GRATUIT (Sans carte bancaire, zéro Blaze, zéro /tmp, suppression Admin uniquement)
   // =========================================================================
+  const MAX_MEDIA_PHOTO_BYTES = 50 * 1024 * 1024;
+  const MAX_MEDIA_VIDEO_BYTES = 500 * 1024 * 1024;
+  const MAX_MEDIA_AUDIO_BYTES = 20 * 1024 * 1024;
   function getCloudinaryConfig(): { cloudName: string; apiKey: string; apiSecret: string; folder: string } | null {
     let cloudName = (
       process.env.CLOUDINARY_CLOUD_NAME ||
@@ -3162,10 +2923,10 @@ export function registerPubsRoutes(app: Express): void {
 
     const maxBytes =
       kind === 'VIDEO'
-        ? MAX_SUPABASE_VIDEO_BYTES
+        ? MAX_MEDIA_VIDEO_BYTES
         : kind === 'AUDIO'
-          ? MAX_SUPABASE_AUDIO_BYTES
-          : MAX_SUPABASE_PHOTO_BYTES;
+          ? MAX_MEDIA_AUDIO_BYTES
+          : MAX_MEDIA_PHOTO_BYTES;
     if (!Number.isFinite(totalBytes) || totalBytes <= 0 || totalBytes > maxBytes) {
       const sizeMb = Math.round((Number(totalBytes) || 0) / (1024 * 1024));
       res.status(400).json({
@@ -3709,7 +3470,6 @@ export function registerPubsRoutes(app: Express): void {
 
     if (target.originalSource === 'publicites' && !target.isTest && target.snapshotPayload) {
       const adSnap = target.snapshotPayload as unknown as BillboardAd;
-      await cleanupAdSupabaseMedia(adSnap).catch(() => {});
       await cleanupAdCloudinaryMedia(adSnap).catch(() => {});
     }
 

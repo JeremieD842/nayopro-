@@ -524,7 +524,7 @@ export function registerAdminRoutes(app: Express): void {
         name: string;
         folderRoot: string;
         bucket: string;
-        provider: 'Cloudinary' | 'Firebase Storage' | 'Supabase Storage';
+        provider: 'Cloudinary' | 'Firebase Storage' | 'Média hérité non géré';
         sourceUrl: string;
         sizeBytes: number;
         contentType: string;
@@ -547,9 +547,10 @@ export function registerAdminRoutes(app: Express): void {
         if (typeof val === 'string') {
           const trimmed = val.trim();
           if (
-            /^https:\/\/(res\.cloudinary\.com|firebasestorage\.googleapis\.com|storage\.googleapis\.com|[a-z0-9-]+\.supabase\.co\/storage\/v1\/object\/public\/)/i.test(
+            /^https:\/\/(res\.cloudinary\.com|firebasestorage\.googleapis\.com|storage\.googleapis\.com)/i.test(
               trimmed
-            )
+            ) ||
+            trimmed.includes('/storage/v1/object/public/')
           ) {
             candidateUrls.add(trimmed);
           }
@@ -571,7 +572,7 @@ export function registerAdminRoutes(app: Express): void {
         rawUrl: string
       ): {
         canonicalUrl: string;
-        provider: 'Cloudinary' | 'Firebase Storage' | 'Supabase Storage';
+        provider: 'Cloudinary' | 'Firebase Storage' | 'Média hérité non géré';
         bucket: string;
         fullPath: string;
         folderRoot: string;
@@ -613,16 +614,16 @@ export function registerAdminRoutes(app: Express): void {
               name: parts[parts.length - 1] || fullPath,
             };
           }
-          if (host.endsWith('.supabase.co') && parsed.pathname.includes('/storage/v1/object/public/')) {
+          if (parsed.pathname.includes('/storage/v1/object/public/')) {
             const after = parsed.pathname.split('/storage/v1/object/public/')[1] || '';
             const fullPath = decodeURIComponent(after).replace(/^\/+/, '');
             const parts = fullPath.split('/').filter(Boolean);
             return {
               canonicalUrl: `${parsed.origin}${parsed.pathname}`,
-              provider: 'Supabase Storage',
+              provider: 'Média hérité non géré',
               bucket: host,
               fullPath,
-              folderRoot: parts.length > 1 ? parts[0] : 'supabase',
+              folderRoot: parts.length > 1 ? parts[0] : 'archive',
               name: parts[parts.length - 1] || fullPath,
             };
           }
@@ -748,6 +749,28 @@ export function registerAdminRoutes(app: Express): void {
       await Promise.all(
         entries.map(async ([key, parsed]) => {
           if (!parsed) return;
+          if (parsed.provider === 'Média hérité non géré') {
+            itemsByKey.set(key, {
+              fullPath: parsed.fullPath,
+              name: parsed.name,
+              folderRoot: parsed.folderRoot,
+              bucket: parsed.bucket,
+              provider: 'Média hérité non géré',
+              sourceUrl: parsed.canonicalUrl,
+              sizeBytes: 0,
+              contentType: /\.(mp4|mov|webm)$/i.test(parsed.name)
+                ? 'video/mp4'
+                : /\.(jpg|jpeg|png|webp|gif)$/i.test(parsed.name)
+                ? 'image/jpeg'
+                : 'application/octet-stream',
+              timeCreated: '',
+              updated: '',
+              md5Hash: '',
+              isPrivateAdminFolder: false,
+              verifiedHttpStatus: 0,
+            });
+            return;
+          }
           try {
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), 5000);
