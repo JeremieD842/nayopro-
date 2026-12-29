@@ -18,7 +18,7 @@ import {
 } from '../lib/authRegistration.ts';
 import { saveUtilisateurOnline } from '../lib/firestoreSync.ts';
 import { normalizeKinshasaPhone } from '../lib/geo.ts';
-import { validateStrictPhone } from '../../shared/phoneValidation.ts';
+import { normalizeLoginIdentifierPhone, validateStrictPhone } from '../../shared/phoneValidation.ts';
 import { tx, useLanguage } from '../lib/i18n.tsx';
 import { Boss2faStepPanel, type Boss2faChallengeState } from './Boss2faStepPanel.tsx';
 import type { ExpertProfile, UserAccount } from '../types.ts';
@@ -169,7 +169,7 @@ export const AuthBottomDrawer: React.FC<AuthBottomDrawerProps> = ({
     const cleanId = loginIdentifier.trim();
     const cleanSecret = loginSecret.trim();
     if (!cleanId) {
-      setErrorMsg('Entrez votre Téléphone (+243...), Email ou Matricule.');
+      setErrorMsg('Entrez votre Téléphone (0853..., 243... ou +243...), Email ou Code Matricule.');
       return;
     }
     if (cleanSecret.length < 4) {
@@ -178,9 +178,10 @@ export const AuthBottomDrawer: React.FC<AuthBottomDrawerProps> = ({
     }
     setBusy(true);
     try {
+      const normalizedLoginId = normalizeLoginIdentifierPhone(cleanId).identifierForLogin;
       const res = /^\d{4}$/.test(cleanSecret)
-        ? await loginUserWithWhatsappAndSecretCode(cleanId, cleanSecret)
-        : await api.login(cleanId, cleanSecret).then((r) => {
+        ? await loginUserWithWhatsappAndSecretCode(normalizedLoginId, cleanSecret)
+        : await api.login(normalizedLoginId, cleanSecret).then((r) => {
             if ('token' in r && r.token) {
               setAuthToken(r.token);
             }
@@ -385,7 +386,7 @@ export const AuthBottomDrawer: React.FC<AuthBottomDrawerProps> = ({
           <form onSubmit={(e) => void handleLogin(e)} className="space-y-3.5">
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                Téléphone (243... ou +243...), Email ou Code Matricule *
+                Téléphone (0853..., 243... ou +243...), Email ou Code Matricule
               </label>
               <div className="relative">
                 <KeyRound className="w-4 h-4 text-[#00C2A8] absolute left-3 top-1/2 -translate-y-1/2" />
@@ -394,7 +395,7 @@ export const AuthBottomDrawer: React.FC<AuthBottomDrawerProps> = ({
                   required
                   value={loginIdentifier}
                   onChange={(e) => setLoginIdentifier(e.target.value)}
-                  placeholder="243... ou +243... ou email ou NAYO-CL-..."
+                  placeholder="0853..., 243..., +243..., email ou NAYO-CL-..."
                   className="w-full h-11 pl-9 pr-3 rounded-xl border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white text-sm"
                 />
               </div>

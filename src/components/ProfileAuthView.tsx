@@ -47,6 +47,7 @@ import {
   loginUserWithWhatsappAndSecretCode,
   registerUserWithWhatsappThenFirestore,
 } from '../lib/authRegistration.ts';
+import { normalizeLoginIdentifierPhone } from '../../shared/phoneValidation.ts';
 import {
   AI_PHOTO_REJECT_MESSAGE,
   verifyDocumentAuthenticity,
@@ -2769,7 +2770,8 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
       await runLocked('auth-submit', async () => {
         setLoading(true);
         try {
-          const idVal = loginMethod === 'code' ? loginMatricule.trim() : loginPhone.trim();
+          const rawIdVal = loginMethod === 'code' ? loginMatricule.trim() : loginPhone.trim();
+          const idVal = normalizeLoginIdentifierPhone(rawIdVal).identifierForLogin;
           const codeVal = loginMethod === 'code' ? loginSecretCode.trim() : (loginPassword.trim() || loginSecretCode.trim());
           const res = /^\d{4}$/.test(codeVal)
             ? await loginUserWithWhatsappAndSecretCode(idVal, codeVal)
@@ -3980,7 +3982,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                   <>
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        {tx(lang, 'Numéro WhatsApp, E-mail ou Matricule NAYOPRO *', 'Nimero ya WhatsApp, E-mail to Matricule NAYOPRO *', 'WhatsApp Number, Email or NAYOPRO ID *', 'Nambari ya WhatsApp, Barua pepe au Kitambulisho NAYOPRO *')}
+                        {tx(lang, 'Téléphone (0853..., 243... ou +243...), Email ou Code Matricule', 'Nimero ya WhatsApp, E-mail to Matricule NAYOPRO *', 'Phone (0853..., 243... or +243...), Email or ID Code', 'Simu (0853..., 243... au +243...), Barua pepe au Kitambulisho')}
                       </label>
                       <input
                         id="login-matricule"
@@ -3991,7 +3993,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                           setLoginMatricule(e.target.value);
                           if (fieldErrors.loginMatricule) setFieldErrors((prev) => ({ ...prev, loginMatricule: '' }));
                         }}
-                        placeholder={tx(lang, '+243 812 345 678, exemple@email.com ou NAYO-CL-0001', '+243 812 345 678, exemple@email.com to NAYO-CL-0001', '+243 812 345 678, example@email.com or NAYO-CL-0001', '+243 812 345 678, mfano@email.com au NAYO-CL-0001')}
+                        placeholder={tx(lang, '0853..., 243..., +243..., email ou NAYO-CL-0001', '0853..., 243..., +243..., email to NAYO-CL-0001', '0853..., 243..., +243..., email or NAYO-CL-0001', '0853..., 243..., +243..., email au NAYO-CL-0001')}
                         className={fieldErrorClass(Boolean(fieldErrors.loginMatricule), 'w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono-num')}
                       />
                       <FieldErrorText message={fieldErrors.loginMatricule} />
@@ -4031,7 +4033,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                   <>
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        {tx(lang, 'Téléphone, E-mail ou Matricule *', 'Telefone, E-mail to Matricule *', 'Phone, Email or NAYOPRO ID *', 'Simu, Barua pepe au Kitambulisho *')}
+                        {tx(lang, 'Téléphone (0853..., 243... ou +243...), Email ou Code Matricule', 'Telefone, E-mail to Matricule *', 'Phone (0853..., 243... or +243...), Email or ID Code', 'Simu (0853..., 243... au +243...), Barua pepe au Kitambulisho')}
                       </label>
                       <input
                         id="login-phone"
@@ -4042,7 +4044,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                           setLoginPhone(e.target.value);
                           if (fieldErrors.loginPhone) setFieldErrors((prev) => ({ ...prev, loginPhone: '' }));
                         }}
-                        placeholder="+243 812 345 678, exemple@email.com ou NAYO-CL-0001"
+                        placeholder="0853..., 243..., +243..., email ou NAYO-CL-0001"
                         className={fieldErrorClass(Boolean(fieldErrors.loginPhone), 'w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono-num')}
                       />
                       <FieldErrorText message={fieldErrors.loginPhone} />

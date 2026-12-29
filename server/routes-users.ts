@@ -2,7 +2,7 @@
 import crypto from 'node:crypto';
 import type { Express, Request, Response } from 'express';
 import { BOSS_EMAIL, BOSS_UID, isBossEmail, isSamePhoneNumber, normalizeBossEmail } from '../shared/boss.ts';
-import { classifyPhoneForAudit, maskPhoneForDisplay, validateStrictPhone } from '../shared/phoneValidation.ts';
+import { classifyPhoneForAudit, maskPhoneForDisplay, normalizeLoginIdentifierPhone, validateStrictPhone } from '../shared/phoneValidation.ts';
 import { inferContinentFromCountry, shouldShowBillboardAdForZone } from '../src/lib/geoZone.ts';
 import { BRAND_INFO } from '../src/data/kinshasaData.ts';
 import { extractCdfFromLabel, normalizePhoneDigits, resolveSubscriptionConfig } from '../src/lib/currencyMath.ts';
@@ -1303,7 +1303,8 @@ export function registerUsersRoutes(app: Express): void {
     const rawIdentifier = sanitizeText(req.body?.identifier || req.body?.phone || req.body?.matricule || req.body?.email, 160);
     const identifierUpper = normalizeCodeLoginId(rawIdentifier);
     const identifierLower = rawIdentifier.trim().toLowerCase();
-    const normalizedPhone = normalizeKinshasaPhone(rawIdentifier);
+    const loginPhoneNorm = normalizeLoginIdentifierPhone(rawIdentifier);
+    const normalizedPhone = loginPhoneNorm.lookupPhoneDigits;
     const secretCode = sanitizeText(req.body?.secretCode, 10).replace(/\s+/g, '');
     const rawUid = sanitizeText(req.body?.uid, 128);
     const isBossPreCheck =
@@ -1349,7 +1350,9 @@ export function registerUsersRoutes(app: Express): void {
     let firestoreCodeVerified = false;
     let firestoreMatchedUser = false;
     if (!user) {
-      const fsUser = await lookupFirestoreUserForLogin(rawIdentifier);
+      const fsUser = await lookupFirestoreUserForLogin(
+        loginPhoneNorm.isPhone ? loginPhoneNorm.canonicalPhone : rawIdentifier
+      );
       if (fsUser) {
         firestoreMatchedUser = true;
         if (fsUser.suspended) {
@@ -2413,7 +2416,8 @@ export function registerUsersRoutes(app: Express): void {
     const ip = getClientIp(req);
     const identifier = sanitizeText(req.body?.identifier || req.body?.email || req.body?.phone || req.body?.matricule, 160);
     const rawUid = sanitizeText(req.body?.uid, 128);
-    const normalizedPhone = normalizeKinshasaPhone(identifier);
+    const loginPhoneNorm = normalizeLoginIdentifierPhone(identifier);
+    const normalizedPhone = loginPhoneNorm.lookupPhoneDigits;
     const identifierLower = identifier.trim().toLowerCase();
     const password = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
     const isBossPreCheck =
@@ -2444,7 +2448,9 @@ export function registerUsersRoutes(app: Express): void {
     }
     let firestoreVerified = false;
     if (!user && !isBossCandidate) {
-      const fsUser = await lookupFirestoreUserForLogin(identifier);
+      const fsUser = await lookupFirestoreUserForLogin(
+        loginPhoneNorm.isPhone ? loginPhoneNorm.canonicalPhone : identifier
+      );
       if (fsUser) {
         if (fsUser.suspended) {
           res.status(403).json({

@@ -69,7 +69,7 @@ import type {
   UserRole,
 } from '../src/types.ts';
 import { normalizeKinshasaPhone } from '../src/lib/geo.ts';
-import { classifyPhoneForAudit } from '../shared/phoneValidation.ts';
+import { classifyPhoneForAudit, normalizeLoginIdentifierPhone } from '../shared/phoneValidation.ts';
 
 export function normalizeSearchStr(val: string): string {
   return val
@@ -3772,9 +3772,9 @@ function buildLookupIdsForInput(rawIdentifier: string): string[] {
   if (cleanId.includes('@')) {
     ids.push(hashLookupKey('em', cleanId.toLowerCase()));
   }
-  const phoneDigits = normalizeKinshasaPhone(cleanId.replace(/\s+/g, ''));
-  if (!cleanId.includes('@') && !/^NAYO-/i.test(cleanId) && phoneDigits.length >= 8) {
-    ids.push(hashLookupKey('ph', phoneDigits));
+  const phoneNorm = normalizeLoginIdentifierPhone(cleanId);
+  if (phoneNorm.isPhone && phoneNorm.lookupPhoneDigits) {
+    ids.push(hashLookupKey('ph', phoneNorm.lookupPhoneDigits));
   }
   const upper = normalizeCodeLoginId(cleanId);
   const canon = canonicalMatriculeCompareKey(cleanId);
@@ -3801,9 +3801,9 @@ export async function syncAuthLookupForUser(user: StoredUser): Promise<void> {
   if (user.email && user.email.includes('@')) {
     lookupKeys.push(hashLookupKey('em', user.email.trim().toLowerCase()));
   }
-  const normPhone = user.phone ? normalizeKinshasaPhone(user.phone) : '';
-  if (normPhone.length >= 8) {
-    lookupKeys.push(hashLookupKey('ph', normPhone));
+  const phoneNorm = user.phone ? normalizeLoginIdentifierPhone(user.phone) : null;
+  if (phoneNorm?.isPhone && phoneNorm.lookupPhoneDigits) {
+    lookupKeys.push(hashLookupKey('ph', phoneNorm.lookupPhoneDigits));
   }
   const addMatriculeLookup = (mat?: string) => {
     if (!mat) return;
@@ -3876,9 +3876,9 @@ export async function syncAuthLookupForUser(user: StoredUser): Promise<void> {
 }
 
 export function computePhLookupId(rawPhone: string): string | null {
-  const normPhone = rawPhone ? normalizeKinshasaPhone(rawPhone.replace(/\s+/g, '')) : '';
-  if (normPhone.length < 8) return null;
-  return hashLookupKey('ph', normPhone);
+  const phoneNorm = normalizeLoginIdentifierPhone(rawPhone);
+  if (!phoneNorm.isPhone || !phoneNorm.lookupPhoneDigits) return null;
+  return hashLookupKey('ph', phoneNorm.lookupPhoneDigits);
 }
 
 export async function checkAuthLookupPhoneOwner(
@@ -4342,10 +4342,11 @@ export async function lookupFirestoreUserForLogin(rawIdentifier: string): Promis
           ? Number(rawLenField.doubleValue)
           : NaN;
       const phoneDigitsLength = Number.isFinite(parsedLen) && parsedLen > 0 ? Math.round(parsedLen) : undefined;
+      const loginPhoneNorm = normalizeLoginIdentifierPhone(cleanId);
       return {
         id: userId,
         name: extractFsString(f.matricule) || 'Membre NAYOpro',
-        phone: !cleanId.includes('@') && !/^NAYO-/i.test(cleanId) && normalizeKinshasaPhone(cleanId).length >= 8 ? `+${normalizeKinshasaPhone(cleanId)}` : '',
+        phone: loginPhoneNorm.isPhone ? loginPhoneNorm.canonicalPhone : '',
         phoneStatus,
         phoneDigitsLength,
         email: cleanId.includes('@') ? cleanId.toLowerCase() : '',

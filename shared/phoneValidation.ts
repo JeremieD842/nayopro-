@@ -195,3 +195,61 @@ export function needsIncompletePhoneFix(user: {
   return classifyPhoneForAudit(user.phone).classification === 'ABNORMAL_243';
 }
 
+export interface LoginIdentifierPhoneNormalization {
+  isPhone: boolean;
+  /** Forme canonique avec + (ex: +243853596856), identique à `canonical` de l'inscription */
+  canonicalPhone: string;
+  /** Forme normalisée chiffres pour l'index `ph_` existant (ex: 243853596856) */
+  lookupPhoneDigits: string;
+  /** Identifiant prêt pour la connexion (`canonicalPhone` si téléphone, sinon l'identifiant nettoyé) */
+  identifierForLogin: string;
+}
+
+/**
+ * Normalisation unique partagée client & serveur pour l'identifiant téléphone à la connexion :
+ * - Ignore espaces, tirets, parenthèses et points.
+ * - Applique `normalizeKinshasaPhone` (même règle qu'à l'inscription) :
+ *   0XXXXXXXXX -> +243XXXXXXXXX, 243XXXXXXXXX -> +243XXXXXXXXX, +243XXXXXXXXX -> +243XXXXXXXXX.
+ * - Laisse intacts les e-mails et Codes Matricules (`NAYO-...`).
+ */
+export function normalizeLoginIdentifierPhone(rawInput: unknown): LoginIdentifierPhoneNormalization {
+  const raw =
+    typeof rawInput === 'string'
+      ? rawInput.replace(/[\u200B-\u200D\uFEFF]/g, '').trim()
+      : '';
+  if (!raw || raw.includes('@') || /^NAYO-/i.test(raw) || /[a-zA-ZÀ-ÿ]/.test(raw)) {
+    return {
+      isPhone: false,
+      canonicalPhone: '',
+      lookupPhoneDigits: '',
+      identifierForLogin: raw,
+    };
+  }
+  const compact = raw.replace(/[\s\-().]/g, '');
+  const rawDigits = compact.replace(/\D/g, '');
+  if (rawDigits.length < 8) {
+    return {
+      isPhone: false,
+      canonicalPhone: '',
+      lookupPhoneDigits: '',
+      identifierForLogin: raw,
+    };
+  }
+  const normalized = normalizeKinshasaPhone(compact);
+  if (normalized.length < 8) {
+    return {
+      isPhone: false,
+      canonicalPhone: '',
+      lookupPhoneDigits: '',
+      identifierForLogin: raw,
+    };
+  }
+  const canonicalPhone = normalized.length >= 9 ? `+${normalized}` : compact;
+  return {
+    isPhone: true,
+    canonicalPhone,
+    lookupPhoneDigits: normalized,
+    identifierForLogin: canonicalPhone,
+  };
+}
+

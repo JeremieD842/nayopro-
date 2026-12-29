@@ -5,8 +5,7 @@ import {
 } from 'firebase/firestore';
 import { api, setAuthToken, type AuthResponse } from './api.ts';
 import { firestoreDb } from './firebase.ts';
-import { normalizeKinshasaPhone } from './geo.ts';
-import { validateStrictPhone } from '../../shared/phoneValidation.ts';
+import { normalizeLoginIdentifierPhone, validateStrictPhone } from '../../shared/phoneValidation.ts';
 import type {
   AccountCategory,
   DocumentAuthenticityResult,
@@ -432,19 +431,11 @@ export async function loginUserWithWhatsappAndSecretCode(
   secretCode: string,
   channel: 'email' = 'email'
 ): Promise<CodeLoginResult> {
-  const rawTrimmedId = identifier.trim();
-  const isPhoneLike =
-    rawTrimmedId.length > 0 &&
-    !rawTrimmedId.includes('@') &&
-    !/^NAYO-/i.test(rawTrimmedId) &&
-    rawTrimmedId.replace(/\D/g, '').length >= 8;
-  const normLoginPhone = isPhoneLike ? normalizeKinshasaPhone(rawTrimmedId) : '';
-  const cleanId =
-    isPhoneLike && normLoginPhone.length >= 9 ? `+${normLoginPhone}` : rawTrimmedId;
+  const { identifierForLogin: cleanId } = normalizeLoginIdentifierPhone(identifier);
   const cleanCode = secretCode.trim();
 
   if (!cleanId) {
-    throw new Error('Veuillez saisir votre numéro WhatsApp (243... ou +243...), e-mail ou Matricule NAYOPRO.');
+    throw new Error('Veuillez saisir votre téléphone (0853..., 243... ou +243...), e-mail ou Code Matricule.');
   }
   if (!/^\d{4}$/.test(cleanCode)) {
     throw new Error('Le Code Secret doit contenir exactement 4 chiffres.');
