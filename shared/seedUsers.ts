@@ -1,8 +1,9 @@
 /**
- * Liste unique et canonique des 27 profils fictifs / seed initiaux de NAYOpro.
+ * Liste unique et canonique des 26 profils fictifs / seed initiaux de NAYOpro.
+ * (Test Google JgR34kkwR8hRFHxzkC8K est exclu et conservé car câblé dans server/store.ts).
  * Utilisée par :
  * - le blocage anti-réinjection dans syncFullCatalogToFirestore / syncFullCatalogToFirestoreVerified
- * - le dry-run GO 3 (suppression ciblée dans `utilisateurs/` uniquement, zéro impact sur les cartes publiques)
+ * - le nettoyage GO 3 (suppression ciblée dans `utilisateurs/` uniquement, zéro impact sur les cartes publiques)
  */
 export const SEED_UTILISATEURS_IDS: readonly string[] = [
   // Experts & fournisseur seed (20)
@@ -34,8 +35,6 @@ export const SEED_UTILISATEURS_IDS: readonly string[] = [
   'usr-comp-1',
   'usr-comp-2',
   'usr-comp-p1',
-  // Compte test codé en dur dans server/store.ts (1)
-  'JgR34kkwR8hRFHxzkC8K',
 ] as const;
 
 export const SEED_UTILISATEURS_ID_SET: ReadonlySet<string> = new Set(SEED_UTILISATEURS_IDS);
@@ -74,13 +73,13 @@ export const SEED_DEMO_MATRICULES: ReadonlySet<string> = new Set([
   'NAYO-EN-0001',
   'NAYO-EN-0002',
   'NAYO-EN-0003',
-  'NAYO-CL-9121UX7',
 ]);
 
 /**
  * Retourne true uniquement pour les profils seed/fictifs qui ne doivent jamais
  * être réinjectés dans la collection Firestore `utilisateurs/`.
  * Ne s'applique JAMAIS aux cartes publiques (`experts/`, `vendeurs/`, `entreprises/`, `produits_marche/`).
+ * Test Google JgR34kkwR8hRFHxzkC8K renvoie toujours false (conservé).
  */
 export function isSeedDemoUserForFirestore(user: {
   id?: string | null;
@@ -89,12 +88,10 @@ export function isSeedDemoUserForFirestore(user: {
   role?: string | null;
 }): boolean {
   const id = String(user?.id || '').trim();
-  if (!id || id === 'usr-admin-owner') return false;
+  if (!id || id === 'usr-admin-owner' || id === 'JgR34kkwR8hRFHxzkC8K') return false;
   if (String(user?.role || '').trim().toUpperCase() === 'ADMIN') return false;
   if (SEED_UTILISATEURS_ID_SET.has(id)) return true;
   if (SEED_UTILISATEURS_PREFIXES.some((prefix) => id.startsWith(prefix))) return true;
-  const email = String(user?.email || '').trim().toLowerCase();
-  if (email === 'test@nayopro.pro') return true;
   const matricule = String(user?.matricule || '').trim().toUpperCase();
   if (matricule && SEED_DEMO_MATRICULES.has(matricule)) return true;
   return false;

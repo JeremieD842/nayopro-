@@ -1,5 +1,8 @@
 import { BOSS_UID } from '../shared/boss.ts';
-import { normalizeLoginIdentifierPhone } from '../shared/phoneValidation.ts';
+import {
+  classifyPhoneForAudit,
+  normalizeLoginIdentifierPhone,
+} from '../shared/phoneValidation.ts';
 import { SEED_UTILISATEURS_IDS, SEED_UTILISATEURS_ID_SET } from '../shared/seedUsers.ts';
 import {
   firestoreCommitWithServiceAccount,
@@ -17,7 +20,7 @@ import {
   normalizeCodeLoginId,
   readServerFirebaseConfig,
 } from './serverContext.ts';
-import { canonicalMatriculeCompareKey } from './store.ts';
+import { canonicalMatriculeCompareKey, hashPassword } from './store.ts';
 
 export type GhostGo3ActionId =
   | 'GO3_1_DELETE_TEST_BOSS_CL0021'
@@ -42,6 +45,9 @@ export const JEREMIE_6656_REMOVE_ID = 'usr-1798142300115-c256';
 
 export const MULUMBA_KEEP_ID = 'usr-1797857368891-792a';
 export const MULUMBA_REMOVE_ID = 'ZyrJShSccQS65p2wyqia';
+export const MULUMBA_EXACT_MATRICULE = 'NAYO-CL-7751ZVC';
+
+export const TEST_GOOGLE_USER_ID = 'JgR34kkwR8hRFHxzkC8K';
 
 export const PROTECTED_ACCOUNT_IDS: ReadonlySet<string> = new Set([
   'usr-admin-owner',
@@ -50,6 +56,7 @@ export const PROTECTED_ACCOUNT_IDS: ReadonlySet<string> = new Set([
   MAGUY_USER_ID,
   TEST_BOSS_CL0022_KEEP_ID,
   MULUMBA_KEEP_ID,
+  TEST_GOOGLE_USER_ID,
 ]);
 
 const MULUMBA_REF_COLLECTIONS = [
@@ -99,12 +106,17 @@ export interface MulumbaMergePlan {
   keepUtilisateursExists: boolean;
   removeUsersExists: boolean;
   removeUtilisateursExists: boolean;
-  matricule: string | null;
+  matricule: string;
   maskedPhone: string;
+  copiedAuthFields: string[];
   phIndexPath: string | null;
   phOwnerBefore: string | null;
   phAction: 'KEEP_ON_TARGET' | 'REPOINT_TO_KEEP' | 'MISSING' | 'CONFLICT_OTHER';
-  mtIndexPaths: Array<{ path: string; ownerBefore: string | null; action: 'KEEP_ON_TARGET' | 'REPOINT_TO_KEEP' | 'MISSING' | 'CONFLICT_OTHER' }>;
+  mtIndexPaths: Array<{
+    path: string;
+    ownerBefore: string | null;
+    action: 'CREATE_IF_ABSENT' | 'KEEP_ON_TARGET' | 'REPOINT_TO_KEEP' | 'CONFLICT_OTHER';
+  }>;
   references: MulumbaReferenceCheckItem[];
   hasBlockingOldIdRefs: boolean;
 }
@@ -117,6 +129,15 @@ export interface SeedCleanupSummary {
   antiReinjectionActive: boolean;
   antiReinjectionTargets: readonly string[];
   seedIds: readonly string[];
+}
+
+export interface GhostGo3VerificationItem {
+  label: string;
+  path: string;
+  exists: boolean;
+  matricule: string | null;
+  ownerUserId: string | null;
+  status: 'OK' | 'WARNING' | 'MISSING';
 }
 
 export interface GhostGo3Report {
@@ -137,6 +158,7 @@ export interface GhostGo3Report {
     blocked: number;
   };
   operations: GhostGo3Operation[];
+  verification: GhostGo3VerificationItem[];
   mulumbaPlan: MulumbaMergePlan | null;
   seedSummary: SeedCleanupSummary | null;
   error?: string;
@@ -190,19 +212,64 @@ function findStringMatchesInFirestoreValue(val: unknown, targets: Set<string>): 
 function buildSafeUserCopyFields(
   sourceFields: Record<string, unknown>,
   keepId: string,
-  nowIso: string
-): Record<string, unknown> {
+  nowIso: string,
+  exactMatricule: string
+): { fields: Record<string, unknown>; copiedAuthLinkFields: string[] } {
   const blockedRawSecretKeys = new Set(['codeSecret', 'secretCode', 'password', 'plainCode']);
   const out: Record<string, unknown> = {};
+  const copiedAuthLinkFields: string[] = [];
+
   for (const [k, v] of Object.entries(sourceFields)) {
     if (blockedRawSecretKeys.has(k)) continue;
     out[k] = v;
+    if (
+      /google|firebase|auth|provider|federat/i.test(k) ||
+      k === 'uid' ||
+      k === 'emailVerified'
+    ) {
+      copiedAuthLinkFields.push(k);
+    }
   }
   out.id = { stringValue: keepId };
+  out.matricule = { stringValue: exactMatricule };
   out.mergedFromUserId = { stringValue: MULUMBA_REMOVE_ID };
   out.mergedAt = { stringValue: nowIso };
   out.updatedAt = { stringValue: nowIso };
-  return out;
+  return { fields: out, copiedAuthLinkFields };
+}
+
+function buildLookupRestFields(params: {
+  lookupId: string;
+  userId: string;
+  matricule: string;
+  role: string;
+  province: string;
+  commune: string;
+  suspended: boolean;
+  rawPhone: string;
+  secretHash: string;
+  passwordHash: string;
+  createdAt: string;
+  nowIso: string;
+}): Record<string, unknown> {
+  const phoneAudit = classifyPhoneForAudit(params.rawPhone);
+  return {
+    id: { stringValue: params.lookupId },
+    userId: { stringValue: params.userId },
+    matricule: { stringValue: params.matricule },
+    role: { stringValue: params.role || 'CLIENT' },
+    province: { stringValue: params.province || 'Kinshasa' },
+    commune: { stringValue: params.commune || 'Gombe' },
+    suspended: { booleanValue: Boolean(params.suspended) },
+    phoneStatus: { stringValue: phoneAudit.classification === 'ABNORMAL_243' ? 'ABNORMAL_243' : 'OK' },
+    ...(phoneAudit.digitsLength > 0
+      ? { phoneDigitsLength: { integerValue: String(phoneAudit.digitsLength) } }
+      : {}),
+    secretHash: { stringValue: params.secretHash },
+    passwordHash: { stringValue: params.passwordHash },
+    createdAt: { stringValue: params.createdAt || params.nowIso },
+    updatedAt: { stringValue: params.nowIso },
+  };
 }
 
 function toSnapshotEntries(
@@ -297,7 +364,16 @@ export async function runGhostCleanupGo3(params: {
     });
   };
 
-  // Identifiants protégés absolus (Benyamin CL-0001, TEST BOSS CL-0022, Jérémie CL-0003, Maguy, Boss Admin, Mulumba keep)
+  const verifyPaths: Array<{
+    label: string;
+    col: string;
+    id: string;
+    expectedExists: boolean;
+    expectedOwner?: string | null;
+    expectedMat?: string | null;
+  }> = [];
+
+  // Identifiants protégés absolus (Benyamin CL-0001, TEST BOSS CL-0022, Jérémie CL-0003, Maguy, Boss Admin, Mulumba keep, Test Google)
   const cl1CanonId = hashLookupKey('mt', 'NAYO-CL-1');
   const cl1PadId = hashLookupKey('mt', 'NAYO-CL-0001');
   const cl22CanonId = hashLookupKey('mt', canonicalMatriculeCompareKey(TEST_BOSS_CL0022_MATRICULE));
@@ -442,6 +518,16 @@ export async function runGhostCleanupGo3(params: {
         targetOwnerId: phOwner || null,
       });
     }
+
+    verifyPaths.push(
+      { label: 'TEST BOSS CL-0021 users/', col: 'users', id: TEST_BOSS_CL0021_REMOVE_ID, expectedExists: false },
+      { label: 'TEST BOSS CL-0021 utilisateurs/', col: 'utilisateurs', id: TEST_BOSS_CL0021_REMOVE_ID, expectedExists: false },
+      { label: 'Index mt_ NAYO-CL-21', col: 'auth_lookup', id: cl21CanonId, expectedExists: false },
+      { label: 'Index mt_ NAYO-CL-0021', col: 'auth_lookup', id: cl21PadId, expectedExists: false },
+      { label: 'TEST BOSS CL-0022 users/ (gardé)', col: 'users', id: TEST_BOSS_CL0022_KEEP_ID, expectedExists: true, expectedOwner: TEST_BOSS_CL0022_KEEP_ID, expectedMat: TEST_BOSS_CL0022_MATRICULE },
+      { label: 'TEST BOSS CL-0022 utilisateurs/ (gardé)', col: 'utilisateurs', id: TEST_BOSS_CL0022_KEEP_ID, expectedExists: true, expectedOwner: TEST_BOSS_CL0022_KEEP_ID, expectedMat: TEST_BOSS_CL0022_MATRICULE },
+      ...(ph22Id ? [{ label: 'TEST BOSS CL-0022 ph_ (gardé)', col: 'auth_lookup', id: ph22Id, expectedExists: true, expectedOwner: TEST_BOSS_CL0022_KEEP_ID }] : [])
+    );
   }
 
   // =========================================================================
@@ -528,10 +614,18 @@ export async function runGhostCleanupGo3(params: {
       detail: `Index mt_ NAYO-CL-0001 protégé (userId : ${getStr(cl1PadDoc?.fields, 'userId') || 'absent'}). Jamais touché.`,
       targetOwnerId: getStr(cl1PadDoc?.fields, 'userId') || null,
     });
+
+    verifyPaths.push(
+      { label: 'Test Verif Inscription users/', col: 'users', id: TEST_VERIF_REMOVE_ID, expectedExists: false },
+      { label: 'JEREMIE ***6656 utilisateurs/', col: 'utilisateurs', id: JEREMIE_6656_REMOVE_ID, expectedExists: false },
+      { label: 'Garde-fou Benyamin mt_ NAYO-CL-1', col: 'auth_lookup', id: cl1CanonId, expectedExists: true, expectedOwner: BENYAMIN_USER_ID },
+      { label: 'Garde-fou Benyamin mt_ NAYO-CL-0001', col: 'auth_lookup', id: cl1PadId, expectedExists: true, expectedOwner: BENYAMIN_USER_ID }
+    );
   }
 
   // =========================================================================
-  // 3.3 Mulumba ***5787 : proposition de fusion exacte + contrôle références
+  // 3.3 Mulumba ***5787 : fusion exacte, copie champs auth Google/Firebase,
+  //     création mt_ manquant NAYO-CL-7751ZVC pointant vers usr-1797857368891-792a
   // =========================================================================
   let mulumbaPlan: MulumbaMergePlan | null = null;
   if (run3) {
@@ -542,12 +636,7 @@ export async function runGhostCleanupGo3(params: {
       getDoc('utilisateurs', MULUMBA_REMOVE_ID),
     ]);
 
-    const matricule =
-      getStr(keepUtilDoc?.fields, 'matricule') ||
-      getStr(remUsersDoc?.fields, 'matricule') ||
-      getStr(keepUsersDoc?.fields, 'matricule') ||
-      getStr(remUtilDoc?.fields, 'matricule') ||
-      null;
+    const exactMatricule = MULUMBA_EXACT_MATRICULE; // NAYO-CL-7751ZVC
     const rawPhone =
       getStr(keepUtilDoc?.fields, 'phone') ||
       getStr(keepUtilDoc?.fields, 'telephone') ||
@@ -568,54 +657,123 @@ export async function runGhostCleanupGo3(params: {
       else phAction = 'CONFLICT_OTHER';
     }
 
-    const mtCandidates = matricule
-      ? Array.from(new Set([canonicalMatriculeCompareKey(matricule), normalizeCodeLoginId(matricule)].filter(Boolean)))
-      : [];
-    const mtIndexPaths: MulumbaMergePlan['mtIndexPaths'] = [];
-    for (const key of mtCandidates) {
-      const mtId = hashLookupKey('mt', key);
-      const mtDoc = await getDoc('auth_lookup', mtId);
-      const ownerBefore = mtDoc ? getStr(mtDoc.fields, 'userId') || null : null;
-      let action: 'KEEP_ON_TARGET' | 'REPOINT_TO_KEEP' | 'MISSING' | 'CONFLICT_OTHER' = 'MISSING';
-      if (mtDoc) {
-        if (ownerBefore === MULUMBA_KEEP_ID) action = 'KEEP_ON_TARGET';
-        else if (ownerBefore === MULUMBA_REMOVE_ID) action = 'REPOINT_TO_KEEP';
-        else action = 'CONFLICT_OTHER';
-      }
-      mtIndexPaths.push({ path: `auth_lookup/${mtId}`, ownerBefore, action });
+    // Extraction sécurisée des hash secrets pour le nouvel index mt_
+    let extractedSecretHash =
+      getStr(phDoc?.fields, 'secretHash') ||
+      getStr(remUsersDoc?.fields, 'secretHash') ||
+      getStr(remUsersDoc?.fields, 'secretCodeHash') ||
+      getStr(keepUsersDoc?.fields, 'secretHash') ||
+      '';
+    let extractedPasswordHash =
+      getStr(phDoc?.fields, 'passwordHash') ||
+      getStr(remUsersDoc?.fields, 'passwordHash') ||
+      getStr(keepUsersDoc?.fields, 'passwordHash') ||
+      extractedSecretHash;
 
-      if (action === 'REPOINT_TO_KEEP') {
-        recordSnap(`auth_lookup/${mtId}`, mtDoc, ownerBefore);
-        writes.push({
-          update: {
-            name: `${docRoot}/auth_lookup/${encodeURIComponent(mtId)}`,
-            fields: {
-              userId: { stringValue: MULUMBA_KEEP_ID },
-              updatedAt: { stringValue: nowIso },
-            },
-          },
-          updateMask: { fieldPaths: ['userId', 'updatedAt'] },
-          currentDocument: { exists: true },
-        });
-        operations.push({
-          action: 'GO3_3_MERGE_MULUMBA',
-          opType: 'REPOINT_INDEX',
-          path: `auth_lookup/${mtId}`,
-          precondition: `exists: true & userId == ${MULUMBA_REMOVE_ID}`,
-          detail: `Repointer mt_ (${key}) de ${MULUMBA_REMOVE_ID} → ${MULUMBA_KEEP_ID}.`,
-          targetOwnerId: MULUMBA_KEEP_ID,
-        });
+    if (!extractedSecretHash) {
+      const rawCode = getStr(remUsersDoc?.fields, 'codeSecret') || getStr(remUsersDoc?.fields, 'secretCode');
+      if (rawCode && rawCode.length >= 4 && rawCode.length <= 64) {
+        extractedSecretHash = hashPassword(rawCode);
       }
     }
+    if (!extractedPasswordHash) extractedPasswordHash = extractedSecretHash;
 
-    // Copie users/ZyrJShSccQS65p2wyqia -> users/usr-1797857368891-792a si absent
+    // Index mt_ NAYO-CL-7751ZVC obligatoire pour éviter le statut FANTÔME
+    const mtCanonicalKey = canonicalMatriculeCompareKey(exactMatricule);
+    const mtLookupId = hashLookupKey('mt', mtCanonicalKey);
+    const existingMtDoc = await getDoc('auth_lookup', mtLookupId);
+    const mtOwnerBefore = existingMtDoc ? getStr(existingMtDoc.fields, 'userId') || null : null;
+
+    const mtIndexPaths: MulumbaMergePlan['mtIndexPaths'] = [];
+
+    if (!existingMtDoc) {
+      // Création du mt_ manquant pointant vers MULUMBA_KEEP_ID
+      recordSnap(`auth_lookup/${mtLookupId}`, null, MULUMBA_KEEP_ID);
+      writes.push({
+        update: {
+          name: `${docRoot}/auth_lookup/${encodeURIComponent(mtLookupId)}`,
+          fields: buildLookupRestFields({
+            lookupId: mtLookupId,
+            userId: MULUMBA_KEEP_ID,
+            matricule: exactMatricule,
+            role: (getStr(keepUtilDoc?.fields, 'role') || getStr(remUsersDoc?.fields, 'role') || 'CLIENT').toUpperCase(),
+            province: getStr(keepUtilDoc?.fields, 'province') || getStr(remUsersDoc?.fields, 'province') || 'Kinshasa',
+            commune: getStr(keepUtilDoc?.fields, 'commune') || getStr(remUsersDoc?.fields, 'commune') || 'Gombe',
+            suspended: false,
+            rawPhone,
+            secretHash: extractedSecretHash,
+            passwordHash: extractedPasswordHash,
+            createdAt: getStr(remUsersDoc?.fields, 'createdAt') || getStr(keepUtilDoc?.fields, 'createdAt') || nowIso,
+            nowIso,
+          }),
+        },
+        currentDocument: { exists: false },
+      });
+      operations.push({
+        action: 'GO3_3_MERGE_MULUMBA',
+        opType: 'CREATE_DOC_COPY',
+        path: `auth_lookup/${mtLookupId}`,
+        precondition: 'exists: false',
+        detail: `Créer mt_ manquant NAYO-CL-7751ZVC → ${MULUMBA_KEEP_ID} (secret haché copié, zéro statut fantôme).`,
+        targetOwnerId: MULUMBA_KEEP_ID,
+      });
+      mtIndexPaths.push({ path: `auth_lookup/${mtLookupId}`, ownerBefore: null, action: 'CREATE_IF_ABSENT' });
+    } else if (mtOwnerBefore === MULUMBA_REMOVE_ID) {
+      // Repointage vers l'ID gardé
+      recordSnap(`auth_lookup/${mtLookupId}`, existingMtDoc, mtOwnerBefore);
+      writes.push({
+        update: {
+          name: `${docRoot}/auth_lookup/${encodeURIComponent(mtLookupId)}`,
+          fields: {
+            userId: { stringValue: MULUMBA_KEEP_ID },
+            updatedAt: { stringValue: nowIso },
+          },
+        },
+        updateMask: { fieldPaths: ['userId', 'updatedAt'] },
+        currentDocument: { exists: true },
+      });
+      operations.push({
+        action: 'GO3_3_MERGE_MULUMBA',
+        opType: 'REPOINT_INDEX',
+        path: `auth_lookup/${mtLookupId}`,
+        precondition: `exists: true & userId == ${MULUMBA_REMOVE_ID}`,
+        detail: `Repointer mt_ (${exactMatricule}) de ${MULUMBA_REMOVE_ID} → ${MULUMBA_KEEP_ID}.`,
+        targetOwnerId: MULUMBA_KEEP_ID,
+      });
+      mtIndexPaths.push({ path: `auth_lookup/${mtLookupId}`, ownerBefore: mtOwnerBefore, action: 'REPOINT_TO_KEEP' });
+    } else if (mtOwnerBefore === MULUMBA_KEEP_ID) {
+      operations.push({
+        action: 'GO3_3_MERGE_MULUMBA',
+        opType: 'SKIP_ALREADY_OK',
+        path: `auth_lookup/${mtLookupId}`,
+        precondition: `userId == ${MULUMBA_KEEP_ID}`,
+        detail: `mt_ (${exactMatricule}) déjà rattaché à ${MULUMBA_KEEP_ID}.`,
+        targetOwnerId: MULUMBA_KEEP_ID,
+      });
+      mtIndexPaths.push({ path: `auth_lookup/${mtLookupId}`, ownerBefore: mtOwnerBefore, action: 'KEEP_ON_TARGET' });
+    } else {
+      operations.push({
+        action: 'GO3_3_MERGE_MULUMBA',
+        opType: 'BLOCKED',
+        path: `auth_lookup/${mtLookupId}`,
+        precondition: `userId attendu Mulumba`,
+        detail: `Conflit : mt_ (${exactMatricule}) appartient déjà à ${mtOwnerBefore || 'un tiers'}.`,
+        targetOwnerId: mtOwnerBefore,
+      });
+      mtIndexPaths.push({ path: `auth_lookup/${mtLookupId}`, ownerBefore: mtOwnerBefore, action: 'CONFLICT_OTHER' });
+    }
+
+    // Copie des champs de ZyrJShSccQS65p2wyqia vers usr-1797857368891-792a
+    let copiedAuthFields: string[] = [];
     if (!keepUsersDoc && remUsersDoc?.fields) {
+      const copy = buildSafeUserCopyFields(remUsersDoc.fields, MULUMBA_KEEP_ID, nowIso, exactMatricule);
+      copiedAuthFields = copy.copiedAuthLinkFields;
       recordSnap(`users/${MULUMBA_KEEP_ID}`, null, MULUMBA_KEEP_ID);
       recordSnap(`users/${MULUMBA_REMOVE_ID}`, remUsersDoc, MULUMBA_REMOVE_ID);
       writes.push({
         update: {
           name: `${docRoot}/users/${encodeURIComponent(MULUMBA_KEEP_ID)}`,
-          fields: buildSafeUserCopyFields(remUsersDoc.fields, MULUMBA_KEEP_ID, nowIso),
+          fields: copy.fields,
         },
         currentDocument: { exists: false },
       });
@@ -624,29 +782,83 @@ export async function runGhostCleanupGo3(params: {
         opType: 'CREATE_DOC_COPY',
         path: `users/${MULUMBA_KEEP_ID}`,
         precondition: 'exists: false',
-        detail: `Copier les champs sûrs (sans secret en clair) de users/${MULUMBA_REMOVE_ID} vers users/${MULUMBA_KEEP_ID}.`,
+        detail: `Copier champs sûrs + liaison Google/Firebase (${copiedAuthFields.join(', ') || 'tous champs sûrs'}) + matricule ${exactMatricule} vers users/${MULUMBA_KEEP_ID}.`,
         targetOwnerId: MULUMBA_KEEP_ID,
       });
     } else if (keepUsersDoc) {
-      operations.push({
-        action: 'GO3_3_MERGE_MULUMBA',
-        opType: 'SKIP_ALREADY_OK',
-        path: `users/${MULUMBA_KEEP_ID}`,
-        precondition: 'exists: false',
-        detail: `users/${MULUMBA_KEEP_ID} existe déjà (conservé tel quel).`,
-        targetOwnerId: MULUMBA_KEEP_ID,
+      // Si users/ existe déjà, vérifier si la liaison Google/Firebase doit être fusionnée
+      const authFieldsToMerge: Record<string, unknown> = {};
+      if (remUsersDoc?.fields) {
+        for (const [k, v] of Object.entries(remUsersDoc.fields)) {
+          if (
+            (/google|firebase|auth|provider|federat/i.test(k) || k === 'uid' || k === 'emailVerified') &&
+            !keepUsersDoc.fields?.[k]
+          ) {
+            authFieldsToMerge[k] = v;
+            copiedAuthFields.push(k);
+          }
+        }
+      }
+      const needsMatUpdate = getStr(keepUsersDoc.fields, 'matricule') !== exactMatricule;
+      if (Object.keys(authFieldsToMerge).length > 0 || needsMatUpdate) {
+        const patchFields: Record<string, unknown> = {
+          ...authFieldsToMerge,
+          matricule: { stringValue: exactMatricule },
+          updatedAt: { stringValue: nowIso },
+        };
+        const fieldPaths = ['matricule', 'updatedAt', ...Object.keys(authFieldsToMerge)];
+        writes.push({
+          update: {
+            name: `${docRoot}/users/${encodeURIComponent(MULUMBA_KEEP_ID)}`,
+            fields: patchFields,
+          },
+          updateMask: { fieldPaths },
+          currentDocument: { exists: true },
+        });
+        operations.push({
+          action: 'GO3_3_MERGE_MULUMBA',
+          opType: 'CREATE_DOC_COPY',
+          path: `users/${MULUMBA_KEEP_ID}`,
+          precondition: 'exists: true',
+          detail: `Compléter liaison Google/Firebase (${copiedAuthFields.join(', ') || 'liaison'}) et matricule ${exactMatricule} dans users/${MULUMBA_KEEP_ID}.`,
+          targetOwnerId: MULUMBA_KEEP_ID,
+        });
+      } else {
+        operations.push({
+          action: 'GO3_3_MERGE_MULUMBA',
+          opType: 'SKIP_ALREADY_OK',
+          path: `users/${MULUMBA_KEEP_ID}`,
+          precondition: 'exists: false',
+          detail: `users/${MULUMBA_KEEP_ID} déjà complet avec matricule ${exactMatricule}.`,
+          targetOwnerId: MULUMBA_KEEP_ID,
+        });
+      }
+    }
+
+    // Assurer que utilisateurs/usr-1797857368891-792a a bien NAYO-CL-7751ZVC
+    if (keepUtilDoc && getStr(keepUtilDoc.fields, 'matricule') !== exactMatricule) {
+      writes.push({
+        update: {
+          name: `${docRoot}/utilisateurs/${encodeURIComponent(MULUMBA_KEEP_ID)}`,
+          fields: {
+            matricule: { stringValue: exactMatricule },
+            updatedAt: { stringValue: nowIso },
+          },
+        },
+        updateMask: { fieldPaths: ['matricule', 'updatedAt'] },
+        currentDocument: { exists: true },
       });
-    } else {
       operations.push({
         action: 'GO3_3_MERGE_MULUMBA',
-        opType: 'BLOCKED',
-        path: `users/${MULUMBA_KEEP_ID}`,
-        precondition: `users/${MULUMBA_REMOVE_ID} présent`,
-        detail: `Source users/${MULUMBA_REMOVE_ID} introuvable pour copie vers users/${MULUMBA_KEEP_ID}.`,
+        opType: 'REPOINT_INDEX',
+        path: `utilisateurs/${MULUMBA_KEEP_ID}`,
+        precondition: 'exists: true',
+        detail: `Harmoniser matricule dans utilisateurs/${MULUMBA_KEEP_ID} vers ${exactMatricule}.`,
+        targetOwnerId: MULUMBA_KEEP_ID,
       });
     }
 
-    // Repointage éventuel du ph_ (normalement déjà sur usr-1797857368891-792a)
+    // Repointage éventuel du ph_
     if (phId) {
       if (phAction === 'KEEP_ON_TARGET') {
         operations.push({
@@ -761,7 +973,7 @@ export async function runGhostCleanupGo3(params: {
           opType: 'BLOCKED',
           path: `${col}/${MULUMBA_REMOVE_ID}`,
           precondition: '0 référence active sur ancien ID',
-          detail: `Suppression bloquée : des références devis/paiements/abonnements pointent encore vers ${MULUMBA_REMOVE_ID} (voir tableau références).`,
+          detail: `Suppression bloquée : des références pointent encore vers ${MULUMBA_REMOVE_ID} (voir tableau références).`,
           targetOwnerId: MULUMBA_REMOVE_ID,
         });
       } else {
@@ -775,7 +987,7 @@ export async function runGhostCleanupGo3(params: {
           opType: 'DELETE_DOC',
           path: `${col}/${MULUMBA_REMOVE_ID}`,
           precondition: 'exists: true & copie users/ faite & 0 référence active',
-          detail: `Supprimer l'ancien doublon ${col}/${MULUMBA_REMOVE_ID} après copie vers ${MULUMBA_KEEP_ID}.`,
+          detail: `Supprimer l'ancien doublon ${col}/${MULUMBA_REMOVE_ID} après fusion vers ${MULUMBA_KEEP_ID}.`,
           targetOwnerId: MULUMBA_REMOVE_ID,
         });
       }
@@ -785,13 +997,14 @@ export async function runGhostCleanupGo3(params: {
       keepId: MULUMBA_KEEP_ID,
       removeId: MULUMBA_REMOVE_ID,
       rationale:
-        `Conserver ${MULUMBA_KEEP_ID} (format canonique usr-..., déjà présent dans utilisateurs/ et propriétaire du ph_ actif) et copier uniquement les champs sûrs depuis users/${MULUMBA_REMOVE_ID} avant suppression de l'ancien ID.`,
+        `Conserver ${MULUMBA_KEEP_ID} (matricule ${exactMatricule}), copier les champs sûrs et la liaison Google/Firebase (${copiedAuthFields.join(', ') || 'liaisons'}), créer l'index mt_ manquant, et supprimer l'ancien doublon ${MULUMBA_REMOVE_ID}.`,
       keepUsersExists: Boolean(keepUsersDoc),
       keepUtilisateursExists: Boolean(keepUtilDoc),
       removeUsersExists: Boolean(remUsersDoc),
       removeUtilisateursExists: Boolean(remUtilDoc),
-      matricule,
+      matricule: exactMatricule,
       maskedPhone,
+      copiedAuthFields,
       phIndexPath: phId ? `auth_lookup/${phId}` : null,
       phOwnerBefore,
       phAction,
@@ -799,10 +1012,19 @@ export async function runGhostCleanupGo3(params: {
       references,
       hasBlockingOldIdRefs,
     };
+
+    verifyPaths.push(
+      { label: 'Mulumba users/ (gardé)', col: 'users', id: MULUMBA_KEEP_ID, expectedExists: true, expectedOwner: MULUMBA_KEEP_ID, expectedMat: exactMatricule },
+      { label: 'Mulumba utilisateurs/ (gardé)', col: 'utilisateurs', id: MULUMBA_KEEP_ID, expectedExists: true, expectedOwner: MULUMBA_KEEP_ID, expectedMat: exactMatricule },
+      { label: `Mulumba mt_ ${exactMatricule}`, col: 'auth_lookup', id: mtLookupId, expectedExists: true, expectedOwner: MULUMBA_KEEP_ID, expectedMat: exactMatricule },
+      ...(phId ? [{ label: `Mulumba ph_ (${maskedPhone})`, col: 'auth_lookup', id: phId, expectedExists: true, expectedOwner: MULUMBA_KEEP_ID }] : []),
+      { label: 'Mulumba users/ ancien (ZyrJ...)', col: 'users', id: MULUMBA_REMOVE_ID, expectedExists: false }
+    );
   }
 
   // =========================================================================
-  // 3.4 Seed : supprimer les 27 profils fictifs de utilisateurs/ UNIQUEMENT
+  // 3.4 Seed : supprimer les 26 profils fictifs de utilisateurs/ UNIQUEMENT
+  //     (Test Google JgR34kkwR8hRFHxzkC8K est exclu et gardé)
   // =========================================================================
   let seedSummary: SeedCleanupSummary | null = null;
   if (run4) {
@@ -858,6 +1080,13 @@ export async function runGhostCleanupGo3(params: {
       antiReinjectionTargets: ['syncFullCatalogToFirestore', 'syncFullCatalogToFirestoreVerified'],
       seedIds: SEED_UTILISATEURS_IDS,
     };
+
+    verifyPaths.push({
+      label: 'Garde-fou Test Google utilisateurs/ (gardé)',
+      col: 'utilisateurs',
+      id: TEST_GOOGLE_USER_ID,
+      expectedExists: true,
+    });
   }
 
   // Double garde-fou absolu : aucune écriture ne peut toucher un compte protégé ou un index CL-0001 / CL-0022
@@ -868,12 +1097,12 @@ export async function runGhostCleanupGo3(params: {
         ''
     );
     for (const protectedId of PROTECTED_ACCOUNT_IDS) {
-      // Autoriser uniquement create/copy vers users/MULUMBA_KEEP_ID ou repoint index vers MULUMBA_KEEP_ID
-      const isAllowedMulumbaCreate =
+      // Autoriser uniquement update vers users/MULUMBA_KEEP_ID ou utilisateurs/MULUMBA_KEEP_ID
+      const isAllowedMulumbaUpdate =
         protectedId === MULUMBA_KEEP_ID &&
         Boolean(w.update) &&
-        rawName.endsWith(`/users/${MULUMBA_KEEP_ID}`);
-      if (!isAllowedMulumbaCreate && rawName.endsWith(`/${protectedId}`) && w.delete) {
+        (rawName.endsWith(`/users/${MULUMBA_KEEP_ID}`) || rawName.endsWith(`/utilisateurs/${MULUMBA_KEEP_ID}`));
+      if (!isAllowedMulumbaUpdate && rawName.endsWith(`/${protectedId}`) && w.delete) {
         throw new Error(`Garde-fou sécurité GO 3 : suppression interdite sur le compte protégé ${protectedId}.`);
       }
     }
@@ -933,6 +1162,7 @@ export async function runGhostCleanupGo3(params: {
         readsCount,
         summary: { plannedDeletes, plannedCopies, plannedRepoints, appliedWrites: 0, skippedOrProtected, blocked },
         operations,
+        verification: [],
         mulumbaPlan,
         seedSummary,
         error: `Annulé par sécurité : impossible d'écrire le snapshot sauvegardes_admin (${snapRes.message}). Aucune suppression effectuée.`,
@@ -958,6 +1188,7 @@ export async function runGhostCleanupGo3(params: {
         readsCount,
         summary: { plannedDeletes, plannedCopies, plannedRepoints, appliedWrites: 0, skippedOrProtected, blocked },
         operations,
+        verification: [],
         mulumbaPlan,
         seedSummary,
         error: commitRes.message || `Échec commit Firestore GO 3 (${commitRes.code}).`,
@@ -965,6 +1196,47 @@ export async function runGhostCleanupGo3(params: {
     }
     appliedWrites = writes.length;
   }
+
+  // Vérification post-exécution (ou état courant en dry-run) par GET ciblés
+  const verification: GhostGo3VerificationItem[] = await Promise.all(
+    verifyPaths.map(async (vp) => {
+      const doc = await getDoc(vp.col, vp.id);
+      const exists = Boolean(doc);
+      const matricule = doc ? getStr(doc.fields, 'matricule') || null : null;
+      const ownerUserId = doc
+        ? vp.col === 'auth_lookup'
+          ? getStr(doc.fields, 'userId') || null
+          : vp.id
+        : null;
+
+      let status: GhostGo3VerificationItem['status'] = 'OK';
+      if (vp.expectedExists) {
+        if (!exists) {
+          status = 'MISSING';
+        } else {
+          if (vp.expectedOwner && ownerUserId !== vp.expectedOwner) status = 'WARNING';
+          if (vp.expectedMat && matricule !== vp.expectedMat) status = 'WARNING';
+        }
+      } else {
+        // En mode exécuté, le document doit avoir disparu
+        if (params.confirmGo3Execution && !params.dryRun) {
+          status = exists ? 'WARNING' : 'OK';
+        } else {
+          // En dry-run, on note simplement son existence
+          status = exists ? 'WARNING' : 'OK';
+        }
+      }
+
+      return {
+        label: vp.label,
+        path: `${vp.col}/${vp.id}`,
+        exists,
+        matricule,
+        ownerUserId,
+        status,
+      };
+    })
+  );
 
   return {
     ok: true,
@@ -984,6 +1256,7 @@ export async function runGhostCleanupGo3(params: {
       blocked,
     },
     operations,
+    verification,
     mulumbaPlan,
     seedSummary,
   };

@@ -183,6 +183,9 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
     ghostGo3Error,
     ghostGo3Report,
     handleRunGhostGo3DryRun,
+    ghostGo3ConfirmModalOpen,
+    setGhostGo3ConfirmModalOpen,
+    handleExecuteGhostGo3,
   } = members;
 
   const {
@@ -1068,10 +1071,16 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
                   <div className="flex flex-wrap items-center gap-2">
                     <ShieldAlert className="w-4 h-4 text-rose-700" />
                     <h4 className="text-xs font-extrabold text-[#071A3E]">
-                      GO 3 — Plan de nettoyage &amp; fusion Mulumba (snapshot obligatoire avant future exécution)
+                      GO 3 — Nettoyage ciblé &amp; fusion Mulumba
                     </h4>
-                    <span className="px-2 py-0.5 rounded border bg-rose-50 border-rose-300 text-rose-900 text-[10px] font-extrabold">
-                      DRY-RUN UNIQUEMENT · AUCUNE SUPPRESSION
+                    <span
+                      className={`px-2 py-0.5 rounded border text-[10px] font-extrabold ${
+                        ghostGo3Report?.mode === 'executed'
+                          ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                          : 'bg-rose-50 border-rose-300 text-rose-900'
+                      }`}
+                    >
+                      {ghostGo3Report?.mode === 'executed' ? 'EXÉCUTÉ · SNAPSHOT ÉCRIT' : 'APERÇU DRY-RUN'}
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
@@ -1084,6 +1093,24 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
                       <RefreshCw className={`w-3.5 h-3.5 ${ghostGo3Busy ? 'animate-spin' : ''}`} />
                       {ghostGo3Busy ? 'Calcul...' : ghostGo3Report ? 'Recalculer GO 3' : 'Lancer dry-run GO 3'}
                     </button>
+                    {ghostGo3Report &&
+                      ghostGo3Report.mode === 'dry-run' &&
+                      (ghostGo3Report.summary.plannedDeletes > 0 ||
+                        ghostGo3Report.summary.plannedCopies > 0 ||
+                        ghostGo3Report.summary.plannedRepoints > 0) && (
+                        <button
+                          type="button"
+                          disabled={ghostGo3Busy}
+                          onClick={() => setGhostGo3ConfirmModalOpen(true)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold disabled:opacity-60 shadow-sm"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>
+                            Exécuter GO 3 ({ghostGo3Report.summary.plannedDeletes} suppr. ·{' '}
+                            {ghostGo3Report.summary.plannedCopies + ghostGo3Report.summary.plannedRepoints} créat./rep.)
+                          </span>
+                        </button>
+                      )}
                     {ghostGo3Open && ghostGo3Report && (
                       <button
                         type="button"
@@ -1104,7 +1131,7 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
 
                 {ghostGo3Busy && !ghostGo3Report && (
                   <p className="text-xs font-semibold text-slate-600 py-2">
-                    Analyse dry-run GO 3 en cours (GET ciblés + vérification références Mulumba)...
+                    Analyse GO 3 en cours (GET ciblés + vérification références Mulumba)...
                   </p>
                 )}
 
@@ -1113,26 +1140,33 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-2 bg-rose-50/70 rounded-xl border border-rose-200 px-3 py-2">
                       <div className="flex flex-wrap gap-3 font-bold text-[#071A3E]">
                         <span className="text-rose-800">Suppressions prévues : {ghostGo3Report.summary.plannedDeletes}</span>
-                        <span className="text-emerald-800">Copies : {ghostGo3Report.summary.plannedCopies}</span>
+                        <span className="text-emerald-800">Copies/créations : {ghostGo3Report.summary.plannedCopies}</span>
                         <span className="text-amber-900">Repointages : {ghostGo3Report.summary.plannedRepoints}</span>
                         <span className="text-slate-600">Protégés / ignorés : {ghostGo3Report.summary.skippedOrProtected}</span>
                         <span className="text-rose-700">Bloqués : {ghostGo3Report.summary.blocked}</span>
                       </div>
                       <span className="font-mono-num text-[11px] text-slate-600">
-                        Lectures : {ghostGo3Report.readsCount} · Appliquées : 0 (verrou Boss actif)
+                        Lectures : {ghostGo3Report.readsCount} · Appliquées : {ghostGo3Report.summary.appliedWrites}
+                        {ghostGo3Report.snapshotId ? ` · Snapshot : ${ghostGo3Report.snapshotId}` : ''}
                       </span>
                     </div>
 
                     {ghostGo3Report.mulumbaPlan && (
                       <div className="rounded-xl border border-amber-300 bg-amber-50/50 p-3 space-y-2">
                         <p className="font-extrabold text-[#071A3E]">
-                          3. Fusion Mulumba (***5787) — garder <span className="font-mono-num">{ghostGo3Report.mulumbaPlan.keepId}</span>, retirer <span className="font-mono-num">{ghostGo3Report.mulumbaPlan.removeId}</span>
+                          3. Fusion Mulumba (***5787) — garder <span className="font-mono-num">{ghostGo3Report.mulumbaPlan.keepId}</span>, matricule <span className="font-mono-num text-amber-950 font-bold">{ghostGo3Report.mulumbaPlan.matricule}</span>, retirer <span className="font-mono-num">{ghostGo3Report.mulumbaPlan.removeId}</span>
                         </p>
                         <p className="text-[11px] text-slate-700">{ghostGo3Report.mulumbaPlan.rationale}</p>
                         <div className="flex flex-wrap gap-3 text-[11px] font-bold text-slate-700">
-                          <span>Matricule : {ghostGo3Report.mulumbaPlan.matricule || '—'}</span>
+                          <span>Matricule : {ghostGo3Report.mulumbaPlan.matricule}</span>
                           <span>Téléphone : {ghostGo3Report.mulumbaPlan.maskedPhone}</span>
                           <span>ph_ action : {ghostGo3Report.mulumbaPlan.phAction}</span>
+                          <span>
+                            Liaison Google/Firebase :{' '}
+                            {ghostGo3Report.mulumbaPlan.copiedAuthFields.length > 0
+                              ? ghostGo3Report.mulumbaPlan.copiedAuthFields.join(', ')
+                              : 'tous champs sûrs copiés'}
+                          </span>
                           <span className={ghostGo3Report.mulumbaPlan.hasBlockingOldIdRefs ? 'text-rose-700' : 'text-emerald-700'}>
                             {ghostGo3Report.mulumbaPlan.hasBlockingOldIdRefs
                               ? 'Références bloquantes détectées sur ancien ID'
@@ -1181,7 +1215,7 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
                     {ghostGo3Report.seedSummary && (
                       <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1.5 text-[11px]">
                         <p className="font-extrabold text-[#071A3E]">
-                          4. Profils seed dans utilisateurs/ : {ghostGo3Report.seedSummary.presentInUtilisateursCount} présent(s) / {ghostGo3Report.seedSummary.expectedSeedCount} (anti-réinjection : {ghostGo3Report.seedSummary.antiReinjectionActive ? 'ACTIVE' : 'INACTIVE'})
+                          4. Profils seed dans utilisateurs/ : {ghostGo3Report.seedSummary.presentInUtilisateursCount} présent(s) / {ghostGo3Report.seedSummary.expectedSeedCount} à retirer (Test Google JgR34kkwR8hRFHxzkC8K exclu et conservé)
                         </p>
                         <p className="text-slate-700">
                           Collections publiques intouchées : <span className="font-mono-num font-bold">{ghostGo3Report.seedSummary.publicCollectionsProtected.join(', ')}</span>
@@ -1212,7 +1246,7 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
                                   ? '3.2 · Tests CL-0001'
                                   : op.action === 'GO3_3_MERGE_MULUMBA'
                                     ? '3.3 · Mulumba'
-                                    : '3.4 · Seed (27)';
+                                    : '3.4 · Seed (26)';
                             const cls =
                               op.opType === 'DELETE_DOC' || op.opType === 'DELETE_INDEX_IF_OWNED'
                                 ? 'bg-rose-50 text-rose-800 border-rose-300'
@@ -1240,9 +1274,117 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
                         </tbody>
                       </table>
                     </div>
+
+                    {ghostGo3Report.verification && ghostGo3Report.verification.length > 0 && (
+                      <div className="space-y-1.5 pt-2 border-t border-slate-200">
+                        <p className="text-[11px] font-extrabold text-[#071A3E]">
+                          Rapport de vérification par GET ciblés ({ghostGo3Report.mode === 'executed' ? 'après exécution réelle' : 'état courant avant exécution'}) :
+                        </p>
+                        <div className="overflow-x-auto rounded-xl border border-slate-200">
+                          <table className="w-full text-left border-collapse text-[11px]">
+                            <thead>
+                              <tr className="bg-slate-50 border-b border-slate-200 font-bold text-slate-600">
+                                <th className="py-2 px-3">Contrôle</th>
+                                <th className="py-2 px-3">Document</th>
+                                <th className="py-2 px-2 text-center">Existe</th>
+                                <th className="py-2 px-3">Matricule</th>
+                                <th className="py-2 px-3">userId</th>
+                                <th className="py-2 px-2 text-center">État</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {ghostGo3Report.verification.map((v) => (
+                                <tr key={v.path}>
+                                  <td className="py-1.5 px-3 font-bold text-[#071A3E]">{v.label}</td>
+                                  <td className="py-1.5 px-3 font-mono-num text-[10px] break-all max-w-[220px]">{v.path}</td>
+                                  <td className="py-1.5 px-2 text-center font-extrabold">
+                                    <span className={v.exists ? 'text-emerald-700' : 'text-slate-400'}>
+                                      {v.exists ? '✓' : '✗'}
+                                    </span>
+                                  </td>
+                                  <td className="py-1.5 px-3 font-mono-num">{v.matricule || '—'}</td>
+                                  <td className="py-1.5 px-3 font-mono-num text-[10px]">{v.ownerUserId || '—'}</td>
+                                  <td className="py-1.5 px-2 text-center font-extrabold">
+                                    <span
+                                      className={
+                                        v.status === 'OK'
+                                          ? 'text-emerald-700'
+                                          : v.status === 'WARNING'
+                                            ? 'text-amber-700'
+                                            : 'text-rose-600'
+                                      }
+                                    >
+                                      {v.status}
+                                    </span>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
+
+              {ghostGo3ConfirmModalOpen && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+                  <div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl space-y-4 border-2 border-rose-500">
+                    <div className="flex items-center gap-2 text-rose-700">
+                      <ShieldAlert className="w-6 h-6 shrink-0" />
+                      <h3 className="text-base font-extrabold text-[#071A3E]">
+                        Confirmation explicite Boss Fondateur (Exécution GO 3)
+                      </h3>
+                    </div>
+                    <p className="text-xs text-slate-700 leading-relaxed">
+                      Vous êtes sur le point de lancer l’exécution définitive du lot GO 3 sur la base Firestore de production.
+                    </p>
+                    <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs space-y-2">
+                      <p className="font-extrabold text-[#071A3E]">Garanties de sécurité appliquées :</p>
+                      <ul className="list-disc list-inside space-y-1 text-slate-700 text-[11px]">
+                        <li>
+                          <strong>Snapshot obligatoire</strong> écrit dans <code className="bg-slate-200 px-1 rounded">sauvegardes_admin/</code> avant toute modification (annulation totale si échec).
+                        </li>
+                        <li>
+                          Suppression des comptes de test : <strong>CL-0021</strong> (<code className="font-mono text-[10px]">usr-1798535671224-f1ca</code>), <strong>Test Verif</strong> et <strong>Jérémie 6656</strong>.
+                        </li>
+                        <li>
+                          <strong>CL-0022</strong> et son index <code className="font-mono text-[10px]">ph_</code> restent <strong>intacts et conservés</strong>.
+                        </li>
+                        <li>
+                          <strong>Benyamin CL-0001</strong> (<code className="font-mono text-[10px]">usr-1798144669809-fb92</code>) et ses index <code className="font-mono text-[10px]">mt_</code> restent <strong>strictement protégés</strong>.
+                        </li>
+                        <li>
+                          Fusion Mulumba sur <code className="font-mono text-[10px]">usr-1797857368891-792a</code> avec création du <code className="font-mono text-[10px]">mt_</code> manquant pour <strong>NAYO-CL-7751ZVC</strong> et copie des liaisons auth.
+                        </li>
+                        <li>
+                          Suppression des <strong>26 profils seed</strong> dans <code className="font-mono text-[10px]">utilisateurs/</code> uniquement (Test Google et cartes publiques intacts).
+                        </li>
+                      </ul>
+                    </div>
+                    <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+                      <button
+                        type="button"
+                        disabled={ghostGo3Busy}
+                        onClick={() => setGhostGo3ConfirmModalOpen(false)}
+                        className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-100"
+                      >
+                        Annuler
+                      </button>
+                      <button
+                        type="button"
+                        disabled={ghostGo3Busy}
+                        onClick={() => void handleExecuteGhostGo3()}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-md disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>{ghostGo3Busy ? 'Exécution...' : 'Confirmer et exécuter maintenant (Boss)'}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

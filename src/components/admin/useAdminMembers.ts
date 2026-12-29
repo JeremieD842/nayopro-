@@ -285,11 +285,12 @@ export function useAdminMembers(core: AdminCoreContext) {
     }
   };
 
-  // GO 3 — Dry-run uniquement (aucune suppression depuis ce bouton, validation Boss requise avant activation)
+  // GO 3 — Nettoyage & fusion Mulumba (dry-run préalable puis exécution avec confirmation Boss explicite)
   const [ghostGo3Open, setGhostGo3Open] = useState(false);
   const [ghostGo3Busy, setGhostGo3Busy] = useState(false);
   const [ghostGo3Error, setGhostGo3Error] = useState<string | null>(null);
   const [ghostGo3Report, setGhostGo3Report] = useState<GhostGo3Response | null>(null);
+  const [ghostGo3ConfirmModalOpen, setGhostGo3ConfirmModalOpen] = useState(false);
 
   const handleRunGhostGo3DryRun = async () => {
     if (ghostGo3Busy) return;
@@ -302,6 +303,32 @@ export function useAdminMembers(core: AdminCoreContext) {
       setGhostGo3Report(res);
     } catch (err) {
       setGhostGo3Error(err instanceof Error ? err.message : 'Erreur aperçu GO 3 (dry-run).');
+    } finally {
+      setGhostGo3Busy(false);
+    }
+  };
+
+  const handleExecuteGhostGo3 = async () => {
+    if (ghostGo3Busy) return;
+    if (!ghostGo3Report || ghostGo3Report.mode !== 'dry-run') return;
+    setGhostGo3Busy(true);
+    setGhostGo3Error(null);
+    try {
+      const res = await api.adminRepairGhostsGo3({
+        dryRun: false,
+        confirmGo3Execution: true,
+      });
+      setGhostGo3Report(res);
+      setGhostGo3ConfirmModalOpen(false);
+      if (res.ok) {
+        notifySuccess(
+          `Nettoyage GO 3 exécuté : ${res.summary.appliedWrites} opération(s), snapshot ${res.snapshotId || '—'}.`
+        );
+      } else {
+        setGhostGo3Error(res.error || 'Échec exécution GO 3 Firestore.');
+      }
+    } catch (err) {
+      setGhostGo3Error(err instanceof Error ? err.message : 'Erreur exécution GO 3.');
     } finally {
       setGhostGo3Busy(false);
     }
@@ -1628,5 +1655,8 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
     ghostGo3Error,
     ghostGo3Report,
     handleRunGhostGo3DryRun,
+    ghostGo3ConfirmModalOpen,
+    setGhostGo3ConfirmModalOpen,
+    handleExecuteGhostGo3,
   };
 }

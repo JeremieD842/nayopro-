@@ -775,15 +775,17 @@ async function runTests() {
     const { BENYAMIN_USER_ID } = await import('./ghostRepair.ts');
     const { hashLookupKey } = await import('./serverContext.ts');
 
-    // Verify exact 27 seed IDs and anti-re-injection filter
-    assert.equal(SEED_UTILISATEURS_IDS.length, 27);
+    // Verify exact 26 seed IDs and anti-re-injection filter
+    assert.equal(SEED_UTILISATEURS_IDS.length, 26);
     for (const sid of SEED_UTILISATEURS_IDS) {
       assert.equal(isSeedDemoUserForFirestore({ id: sid }), true, `seed id ${sid} must be filtered`);
     }
     assert.equal(isSeedDemoUserForFirestore({ id: 'usr-admin-owner', role: 'ADMIN' }), false);
     assert.equal(isSeedDemoUserForFirestore({ id: TEST_BOSS_CL0022_KEEP_ID, matricule: 'NAYO-CL-0022' }), false);
-    assert.equal(isSeedDemoUserForFirestore({ id: MULUMBA_KEEP_ID, matricule: 'NAYO-CL-0005' }), false);
-    assert.equal(isSeedDemoUserForFirestore({ id: 'usr-other', email: 'test@nayopro.pro' }), true);
+    assert.equal(isSeedDemoUserForFirestore({ id: MULUMBA_KEEP_ID, matricule: 'NAYO-CL-7751ZVC' }), false);
+    assert.equal(isSeedDemoUserForFirestore({ id: 'JgR34kkwR8hRFHxzkC8K' }), false);
+    assert.equal(isSeedDemoUserForFirestore({ id: 'usr-exp-dynamic-test' }), true);
+    assert.equal(isSeedDemoUserForFirestore({ id: 'usr-other', matricule: 'NAYO-CL-9999' }), false);
 
     const cl21CanonId = hashLookupKey('mt', 'NAYO-CL-21');
     const cl21PadId = hashLookupKey('mt', 'NAYO-CL-0021');
@@ -792,7 +794,7 @@ async function runTests() {
     const cl1CanonId = hashLookupKey('mt', 'NAYO-CL-1');
     const cl1PadId = hashLookupKey('mt', 'NAYO-CL-0001');
     const mulumbaPhId = hashLookupKey('ph', '243810005787');
-    const mulumbaMtId = hashLookupKey('mt', 'NAYO-CL-5');
+    const mulumbaMtId = hashLookupKey('mt', 'NAYO-CL-7751ZVC');
 
     const store = new Map<string, { name: string; fields: Record<string, unknown> }>();
     const put = (col: string, id: string, fields: Record<string, unknown>) => {
@@ -821,18 +823,19 @@ async function runTests() {
     // 3.3 Mulumba split docs (ZyrJ... has users/, usr-1797... has utilisateurs/ + ph_)
     put('users', MULUMBA_REMOVE_ID, {
       id: { stringValue: MULUMBA_REMOVE_ID },
-      matricule: { stringValue: 'NAYO-CL-0005' },
+      matricule: { stringValue: 'NAYO-CL-7751ZVC' },
       phone: { stringValue: '+243810005787' },
       secretHash: { stringValue: 'scrypt:salt:mulumba' },
       codeSecret: { stringValue: '4321' },
+      googleUid: { stringValue: 'goog-mulumba-999' },
     });
     put('utilisateurs', MULUMBA_KEEP_ID, {
       id: { stringValue: MULUMBA_KEEP_ID },
-      matricule: { stringValue: 'NAYO-CL-0005' },
+      matricule: { stringValue: 'NAYO-CL-7751ZVC' },
       phone: { stringValue: '+243810005787' },
     });
-    put('auth_lookup', mulumbaPhId, { userId: { stringValue: MULUMBA_KEEP_ID }, matricule: { stringValue: 'NAYO-CL-0005' } });
-    put('auth_lookup', mulumbaMtId, { userId: { stringValue: MULUMBA_REMOVE_ID }, matricule: { stringValue: 'NAYO-CL-0005' } });
+    put('auth_lookup', mulumbaPhId, { userId: { stringValue: MULUMBA_KEEP_ID }, matricule: { stringValue: 'NAYO-CL-7751ZVC' } });
+    put('auth_lookup', mulumbaMtId, { userId: { stringValue: MULUMBA_REMOVE_ID }, matricule: { stringValue: 'NAYO-CL-7751ZVC' } });
 
     // One reference pointing to old Mulumba ID in demandes/
     const refDocs: Record<string, Array<{ name: string; fields: Record<string, unknown> }>> = {
@@ -844,7 +847,7 @@ async function runTests() {
       ],
     };
 
-    // 3.4 Seed profiles in utilisateurs/ (all 27) + a public card in experts/
+    // 3.4 Seed profiles in utilisateurs/ (all 26) + a public card in experts/
     for (const sid of SEED_UTILISATEURS_IDS) {
       put('utilisateurs', sid, { id: { stringValue: sid }, role: { stringValue: 'PRESTATAIRE' } });
     }
@@ -893,6 +896,7 @@ async function runTests() {
       assert.equal(lockedReport.mulumbaPlan?.removeId, MULUMBA_REMOVE_ID);
       assert.equal(lockedReport.mulumbaPlan?.phAction, 'KEEP_ON_TARGET');
       assert.equal(lockedReport.mulumbaPlan?.hasBlockingOldIdRefs, true);
+      assert.ok(lockedReport.mulumbaPlan?.copiedAuthFields.includes('googleUid'));
       assert.equal(
         lockedReport.operations.some(
           (o) => o.path === `users/${MULUMBA_REMOVE_ID}` && o.opType === 'BLOCKED'
@@ -906,9 +910,9 @@ async function runTests() {
         true
       );
 
-      // Verify 27 seed docs targeted in utilisateurs/ ONLY and zero public collections touched
-      assert.equal(lockedReport.seedSummary?.expectedSeedCount, 27);
-      assert.equal(lockedReport.seedSummary?.presentInUtilisateursCount, 27);
+      // Verify 26 seed docs targeted in utilisateurs/ ONLY and zero public collections touched
+      assert.equal(lockedReport.seedSummary?.expectedSeedCount, 26);
+      assert.equal(lockedReport.seedSummary?.presentInUtilisateursCount, 26);
       assert.equal(lockedReport.seedSummary?.antiReinjectionActive, true);
       assert.equal(
         lockedReport.operations.some((o) => o.path.startsWith('experts/')),

@@ -3790,6 +3790,15 @@ export interface MulumbaReferenceCheckItem {
   error?: string;
 }
 
+export interface GhostGo3VerificationItem {
+  label: string;
+  path: string;
+  exists: boolean;
+  matricule: string | null;
+  ownerUserId: string | null;
+  status: 'OK' | 'WARNING' | 'MISSING';
+}
+
 export interface GhostGo3Response {
   ok: boolean;
   mode: 'dry-run' | 'executed';
@@ -3808,6 +3817,7 @@ export interface GhostGo3Response {
     blocked: number;
   };
   operations: GhostGo3Operation[];
+  verification: GhostGo3VerificationItem[];
   mulumbaPlan: {
     keepId: string;
     removeId: string;
@@ -3816,15 +3826,16 @@ export interface GhostGo3Response {
     keepUtilisateursExists: boolean;
     removeUsersExists: boolean;
     removeUtilisateursExists: boolean;
-    matricule: string | null;
+    matricule: string;
     maskedPhone: string;
+    copiedAuthFields: string[];
     phIndexPath: string | null;
     phOwnerBefore: string | null;
     phAction: 'KEEP_ON_TARGET' | 'REPOINT_TO_KEEP' | 'MISSING' | 'CONFLICT_OTHER';
     mtIndexPaths: Array<{
       path: string;
       ownerBefore: string | null;
-      action: 'KEEP_ON_TARGET' | 'REPOINT_TO_KEEP' | 'MISSING' | 'CONFLICT_OTHER';
+      action: 'CREATE_IF_ABSENT' | 'KEEP_ON_TARGET' | 'REPOINT_TO_KEEP' | 'CONFLICT_OTHER';
     }>;
     references: MulumbaReferenceCheckItem[];
     hasBlockingOldIdRefs: boolean;
