@@ -204,7 +204,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   return (
     <>
-      <header className="sticky top-0 z-30 bg-white border-b border-slate-200 shadow-sm text-slate-900">
+      <header className="sticky top-0 z-30 bg-white border-b border-slate-200 shadow-sm text-slate-900 pt-safe">
         <div
           className={`max-w-7xl mx-auto px-4 lg:px-8 py-3 flex items-center justify-between gap-3 ${
             showFestiveBanner ? 'flex-wrap lg:flex-nowrap' : 'gap-4'
