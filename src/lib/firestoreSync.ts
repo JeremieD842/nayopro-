@@ -1,4 +1,5 @@
 // VERROU BOSS - NE JAMAIS MODIFIER SANS ORDRE DU BOSS - Voir ADMIN_LOCK.md - Ne jamais perdre fichiers, clients, vues, visites, panneaux, TV.
+import { isSeedDemoUserForFirestore } from '../../shared/seedUsers';
 import {
   collection,
   deleteDoc,
@@ -4855,8 +4856,12 @@ export async function syncFullCatalogToFirestore(payload: {
     await publishMaterialOnline(mat, { requireGoogleAuth: false });
   }
 
-  // Synchroniser aussi utilisateurs, demandes, candidats et SOS vers les collections V8
-  for (const u of (payload.users || []).slice(0, 60)) {
+  // Synchroniser uniquement les vrais membres (jamais les 27 profils seed/fictifs) vers utilisateurs/
+  // Les cartes publiques experts/, vendeurs/, entreprises/, produits_marche/ restent intactes ci-dessus.
+  const realUsersForUtilisateurs = (payload.users || [])
+    .filter((u) => u && u.role !== 'ADMIN' && !isSeedDemoUserForFirestore(u))
+    .slice(0, 60);
+  for (const u of realUsersForUtilisateurs) {
     const safeId = toValidId(u.id, 'usr');
     await upsertDocWithServerTimestamps(COLLECTIONS.utilisateurs, safeId, {
       id: safeId,
@@ -4864,7 +4869,7 @@ export async function syncFullCatalogToFirestore(payload: {
       name: (u.name || 'Membre').slice(0, 160),
       phone: (u.phone || '+243000000000').slice(0, 40),
       email: u.email ? u.email.slice(0, 160) : undefined,
-      role: u.role === 'ADMIN' ? 'ENTREPRISE' : u.role,
+      role: u.role,
       province: (u.province || 'Kinshasa').slice(0, 80),
       commune: (u.commune || 'Gombe').slice(0, 80),
       quartier: u.quartier ? u.quartier.slice(0, 100) : undefined,
@@ -7495,8 +7500,11 @@ export async function syncFullCatalogToFirestoreVerified(payload: {
     await publishMaterialOnline(mat, { requireGoogleAuth: false });
   });
 
-  const nonAdminUsers = (payload.users || []).filter((u) => u && u.role !== 'ADMIN');
-  await runBatch(COLLECTIONS.utilisateurs, 'Membres (sans secrets Admin)', nonAdminUsers, async (u) => {
+  // Exclure les comptes Admin ET les 27 profils seed/fictifs pour empêcher toute réinjection dans utilisateurs/
+  const nonAdminRealUsers = (payload.users || []).filter(
+    (u) => u && u.role !== 'ADMIN' && !isSeedDemoUserForFirestore(u)
+  );
+  await runBatch(COLLECTIONS.utilisateurs, 'Membres réels (hors Admin et seed)', nonAdminRealUsers, async (u) => {
     const safeId = toValidId(u.id, 'usr');
     await upsertDocWithServerTimestamps(COLLECTIONS.utilisateurs, safeId, {
       id: safeId,

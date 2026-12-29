@@ -751,7 +751,202 @@ async function runTests() {
     }
   });
 
-  console.log('ALL firebaseServiceAccount + durable registration + ghost audit + GO 1/2 repair unit tests passed');
+  // 9. GO 3 dry-run planner, Boss lock, Mulumba merge + ref check, 27 seed utilisateurs cleanup & anti-re-injection
+  await withSavedEnv(async () => {
+    clearServiceAccountTokenCache();
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON = JSON.stringify({
+      type: 'service_account',
+      project_id: 'nayopro-gratuit',
+      client_email: 'firebase-adminsdk@nayopro-gratuit.iam.gserviceaccount.com',
+      private_key: privateKey,
+    });
+
+    const { SEED_UTILISATEURS_IDS, isSeedDemoUserForFirestore } = await import('../shared/seedUsers.ts');
+    const {
+      ALLOWED_GHOST_GO3_ACTIONS,
+      JEREMIE_6656_REMOVE_ID,
+      MULUMBA_KEEP_ID,
+      MULUMBA_REMOVE_ID,
+      TEST_BOSS_CL0021_REMOVE_ID,
+      TEST_BOSS_CL0022_KEEP_ID,
+      TEST_VERIF_REMOVE_ID,
+      runGhostCleanupGo3,
+    } = await import('./ghostRepairGo3.ts');
+    const { BENYAMIN_USER_ID } = await import('./ghostRepair.ts');
+    const { hashLookupKey } = await import('./serverContext.ts');
+
+    // Verify exact 27 seed IDs and anti-re-injection filter
+    assert.equal(SEED_UTILISATEURS_IDS.length, 27);
+    for (const sid of SEED_UTILISATEURS_IDS) {
+      assert.equal(isSeedDemoUserForFirestore({ id: sid }), true, `seed id ${sid} must be filtered`);
+    }
+    assert.equal(isSeedDemoUserForFirestore({ id: 'usr-admin-owner', role: 'ADMIN' }), false);
+    assert.equal(isSeedDemoUserForFirestore({ id: TEST_BOSS_CL0022_KEEP_ID, matricule: 'NAYO-CL-0022' }), false);
+    assert.equal(isSeedDemoUserForFirestore({ id: MULUMBA_KEEP_ID, matricule: 'NAYO-CL-0005' }), false);
+    assert.equal(isSeedDemoUserForFirestore({ id: 'usr-other', email: 'test@nayopro.pro' }), true);
+
+    const cl21CanonId = hashLookupKey('mt', 'NAYO-CL-21');
+    const cl21PadId = hashLookupKey('mt', 'NAYO-CL-0021');
+    const cl22CanonId = hashLookupKey('mt', 'NAYO-CL-22');
+    const cl22PhId = hashLookupKey('ph', '243853596856');
+    const cl1CanonId = hashLookupKey('mt', 'NAYO-CL-1');
+    const cl1PadId = hashLookupKey('mt', 'NAYO-CL-0001');
+    const mulumbaPhId = hashLookupKey('ph', '243810005787');
+    const mulumbaMtId = hashLookupKey('mt', 'NAYO-CL-5');
+
+    const store = new Map<string, { name: string; fields: Record<string, unknown> }>();
+    const put = (col: string, id: string, fields: Record<string, unknown>) => {
+      store.set(`${col}/${id}`, {
+        name: `projects/nayopro-gratuit/databases/db/documents/${col}/${id}`,
+        fields,
+      });
+    };
+
+    // 3.1 TEST BOSS CL-0021 (remove) & CL-0022 (keep)
+    put('users', TEST_BOSS_CL0021_REMOVE_ID, { id: { stringValue: TEST_BOSS_CL0021_REMOVE_ID }, matricule: { stringValue: 'NAYO-CL-0021' }, phone: { stringValue: '+243853596856' } });
+    put('utilisateurs', TEST_BOSS_CL0021_REMOVE_ID, { id: { stringValue: TEST_BOSS_CL0021_REMOVE_ID }, matricule: { stringValue: 'NAYO-CL-0021' }, phone: { stringValue: '+243853596856' } });
+    put('auth_lookup', cl21CanonId, { userId: { stringValue: TEST_BOSS_CL0021_REMOVE_ID }, matricule: { stringValue: 'NAYO-CL-0021' } });
+    put('auth_lookup', cl21PadId, { userId: { stringValue: TEST_BOSS_CL0021_REMOVE_ID }, matricule: { stringValue: 'NAYO-CL-0021' } });
+    put('users', TEST_BOSS_CL0022_KEEP_ID, { id: { stringValue: TEST_BOSS_CL0022_KEEP_ID }, matricule: { stringValue: 'NAYO-CL-0022' }, phone: { stringValue: '+243853596856' } });
+    put('utilisateurs', TEST_BOSS_CL0022_KEEP_ID, { id: { stringValue: TEST_BOSS_CL0022_KEEP_ID }, matricule: { stringValue: 'NAYO-CL-0022' }, phone: { stringValue: '+243853596856' } });
+    put('auth_lookup', cl22CanonId, { userId: { stringValue: TEST_BOSS_CL0022_KEEP_ID }, matricule: { stringValue: 'NAYO-CL-0022' } });
+    put('auth_lookup', cl22PhId, { userId: { stringValue: TEST_BOSS_CL0022_KEEP_ID }, matricule: { stringValue: 'NAYO-CL-0022' } });
+
+    // 3.2 Test Verif & JEREMIE ***6656 + Benyamin CL-0001 protected
+    put('users', TEST_VERIF_REMOVE_ID, { id: { stringValue: TEST_VERIF_REMOVE_ID }, matricule: { stringValue: 'NAYO-CL-0001' } });
+    put('utilisateurs', JEREMIE_6656_REMOVE_ID, { id: { stringValue: JEREMIE_6656_REMOVE_ID }, matricule: { stringValue: 'NAYO-CL-0001' } });
+    put('auth_lookup', cl1CanonId, { userId: { stringValue: BENYAMIN_USER_ID }, matricule: { stringValue: 'NAYO-CL-0001' } });
+    put('auth_lookup', cl1PadId, { userId: { stringValue: BENYAMIN_USER_ID }, matricule: { stringValue: 'NAYO-CL-0001' } });
+
+    // 3.3 Mulumba split docs (ZyrJ... has users/, usr-1797... has utilisateurs/ + ph_)
+    put('users', MULUMBA_REMOVE_ID, {
+      id: { stringValue: MULUMBA_REMOVE_ID },
+      matricule: { stringValue: 'NAYO-CL-0005' },
+      phone: { stringValue: '+243810005787' },
+      secretHash: { stringValue: 'scrypt:salt:mulumba' },
+      codeSecret: { stringValue: '4321' },
+    });
+    put('utilisateurs', MULUMBA_KEEP_ID, {
+      id: { stringValue: MULUMBA_KEEP_ID },
+      matricule: { stringValue: 'NAYO-CL-0005' },
+      phone: { stringValue: '+243810005787' },
+    });
+    put('auth_lookup', mulumbaPhId, { userId: { stringValue: MULUMBA_KEEP_ID }, matricule: { stringValue: 'NAYO-CL-0005' } });
+    put('auth_lookup', mulumbaMtId, { userId: { stringValue: MULUMBA_REMOVE_ID }, matricule: { stringValue: 'NAYO-CL-0005' } });
+
+    // One reference pointing to old Mulumba ID in demandes/
+    const refDocs: Record<string, Array<{ name: string; fields: Record<string, unknown> }>> = {
+      demandes: [
+        {
+          name: 'projects/nayopro-gratuit/databases/db/documents/demandes/dem-1',
+          fields: { clientUserId: { stringValue: MULUMBA_REMOVE_ID } },
+        },
+      ],
+    };
+
+    // 3.4 Seed profiles in utilisateurs/ (all 27) + a public card in experts/
+    for (const sid of SEED_UTILISATEURS_IDS) {
+      put('utilisateurs', sid, { id: { stringValue: sid }, role: { stringValue: 'PRESTATAIRE' } });
+    }
+    put('experts', 'exp-public-1', { id: { stringValue: 'exp-public-1' } });
+
+    let commitCalls = 0;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('oauth2.googleapis.com/token')) {
+        return new Response(JSON.stringify({ access_token: 'mock-sa-token', expires_in: 3600 }), { status: 200 });
+      }
+      if (url.includes(':commit')) {
+        commitCalls += 1;
+        return new Response(JSON.stringify({ error: { status: 'UNAVAILABLE' } }), { status: 503 });
+      }
+      if (url.includes('/documents/')) {
+        const parsed = new URL(url);
+        const rel = decodeURIComponent(parsed.pathname.split('/documents/')[1] || '');
+        if (!rel.includes('/')) {
+          // Collection list (bounded reference check)
+          return new Response(JSON.stringify({ documents: refDocs[rel] || [] }), { status: 200 });
+        }
+        const found = store.get(rel);
+        if (!found) return new Response(JSON.stringify({ error: { status: 'NOT_FOUND' } }), { status: 404 });
+        return new Response(JSON.stringify(found), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      // Calling with dryRun: false WITHOUT confirmGo3Execution MUST stay in dry-run with 0 commits!
+      const lockedReport = await runGhostCleanupGo3({
+        dryRun: false,
+        confirmGo3Execution: false,
+        actions: [...ALLOWED_GHOST_GO3_ACTIONS],
+        executedBy: 'Boss',
+      });
+      assert.equal(lockedReport.ok, true);
+      assert.equal(lockedReport.mode, 'dry-run');
+      assert.ok(lockedReport.executionLockedReason);
+      assert.equal(commitCalls, 0);
+
+      // Verify Mulumba merge proposal + blocking ref detection
+      assert.equal(lockedReport.mulumbaPlan?.keepId, MULUMBA_KEEP_ID);
+      assert.equal(lockedReport.mulumbaPlan?.removeId, MULUMBA_REMOVE_ID);
+      assert.equal(lockedReport.mulumbaPlan?.phAction, 'KEEP_ON_TARGET');
+      assert.equal(lockedReport.mulumbaPlan?.hasBlockingOldIdRefs, true);
+      assert.equal(
+        lockedReport.operations.some(
+          (o) => o.path === `users/${MULUMBA_REMOVE_ID}` && o.opType === 'BLOCKED'
+        ),
+        true
+      );
+      assert.equal(
+        lockedReport.operations.some(
+          (o) => o.path === `auth_lookup/${mulumbaMtId}` && o.opType === 'REPOINT_INDEX'
+        ),
+        true
+      );
+
+      // Verify 27 seed docs targeted in utilisateurs/ ONLY and zero public collections touched
+      assert.equal(lockedReport.seedSummary?.expectedSeedCount, 27);
+      assert.equal(lockedReport.seedSummary?.presentInUtilisateursCount, 27);
+      assert.equal(lockedReport.seedSummary?.antiReinjectionActive, true);
+      assert.equal(
+        lockedReport.operations.some((o) => o.path.startsWith('experts/')),
+        false
+      );
+
+      // Verify Benyamin CL-0001 and TEST BOSS CL-0022 are strictly protected
+      assert.equal(
+        lockedReport.operations.some((o) => o.path === `auth_lookup/${cl1CanonId}` && o.opType === 'KEEP_PROTECTED'),
+        true
+      );
+      assert.equal(
+        lockedReport.operations.some((o) => o.path === `auth_lookup/${cl22PhId}` && o.opType === 'KEEP_PROTECTED'),
+        true
+      );
+      // Verify no plaintext secret or raw phone leaked
+      const jsonOut = JSON.stringify(lockedReport);
+      assert.equal(jsonOut.includes('4321'), false);
+      assert.equal(jsonOut.includes('243810005787'), false);
+      assert.equal(jsonOut.includes('243853596856'), false);
+
+      // Even with confirmGo3Execution: true, snapshot failure MUST abort before any delete
+      const aborted = await runGhostCleanupGo3({
+        dryRun: false,
+        confirmGo3Execution: true,
+        actions: [...ALLOWED_GHOST_GO3_ACTIONS],
+        executedBy: 'Boss',
+      });
+      assert.equal(aborted.ok, false);
+      assert.equal(aborted.snapshotWritten, false);
+      assert.equal(aborted.summary.appliedWrites, 0);
+      assert.equal(commitCalls, 1); // Only the failed snapshot attempt
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  console.log('ALL firebaseServiceAccount + durable registration + ghost audit + GO 1/2/3 tests passed');
 }
 
 runTests().catch((err) => {

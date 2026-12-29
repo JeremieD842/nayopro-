@@ -3741,7 +3741,105 @@ export const api = {
         ...(payload?.actions ? { actions: payload.actions } : {}),
       }),
     }),
+
+  adminRepairGhostsGo3: (payload?: {
+    dryRun?: boolean;
+    confirmGo3Execution?: boolean;
+    actions?: GhostGo3ActionId[];
+  }) =>
+    request<GhostGo3Response>('/api/admin/repair-ghosts/go3', {
+      method: 'POST',
+      body: JSON.stringify({
+        dryRun: payload?.dryRun !== false,
+        ...(payload?.confirmGo3Execution === true ? { confirmGo3Execution: true } : {}),
+        ...(payload?.actions ? { actions: payload.actions } : {}),
+      }),
+    }),
 };
+
+export type GhostGo3ActionId =
+  | 'GO3_1_DELETE_TEST_BOSS_CL0021'
+  | 'GO3_2_DELETE_TESTS_CL0001'
+  | 'GO3_3_MERGE_MULUMBA'
+  | 'GO3_4_DELETE_SEED_UTILISATEURS';
+
+export interface GhostGo3Operation {
+  action: GhostGo3ActionId;
+  opType:
+    | 'DELETE_DOC'
+    | 'DELETE_INDEX_IF_OWNED'
+    | 'CREATE_DOC_COPY'
+    | 'REPOINT_INDEX'
+    | 'KEEP_PROTECTED'
+    | 'SKIP_ABSENT'
+    | 'SKIP_ALREADY_OK'
+    | 'BLOCKED';
+  path: string;
+  precondition: string;
+  detail: string;
+  targetOwnerId?: string | null;
+}
+
+export interface MulumbaReferenceCheckItem {
+  collection: string;
+  label: string;
+  docsScanned: number;
+  truncated: boolean;
+  oldIdHits: string[];
+  keepIdHits: string[];
+  error?: string;
+}
+
+export interface GhostGo3Response {
+  ok: boolean;
+  mode: 'dry-run' | 'executed';
+  databaseId: string;
+  executionLockedReason: string | null;
+  snapshotId: string | null;
+  snapshotWritten: boolean;
+  executedAt: string;
+  readsCount: number;
+  summary: {
+    plannedDeletes: number;
+    plannedCopies: number;
+    plannedRepoints: number;
+    appliedWrites: number;
+    skippedOrProtected: number;
+    blocked: number;
+  };
+  operations: GhostGo3Operation[];
+  mulumbaPlan: {
+    keepId: string;
+    removeId: string;
+    rationale: string;
+    keepUsersExists: boolean;
+    keepUtilisateursExists: boolean;
+    removeUsersExists: boolean;
+    removeUtilisateursExists: boolean;
+    matricule: string | null;
+    maskedPhone: string;
+    phIndexPath: string | null;
+    phOwnerBefore: string | null;
+    phAction: 'KEEP_ON_TARGET' | 'REPOINT_TO_KEEP' | 'MISSING' | 'CONFLICT_OTHER';
+    mtIndexPaths: Array<{
+      path: string;
+      ownerBefore: string | null;
+      action: 'KEEP_ON_TARGET' | 'REPOINT_TO_KEEP' | 'MISSING' | 'CONFLICT_OTHER';
+    }>;
+    references: MulumbaReferenceCheckItem[];
+    hasBlockingOldIdRefs: boolean;
+  } | null;
+  seedSummary: {
+    expectedSeedCount: number;
+    presentInUtilisateursCount: number;
+    absentInUtilisateursCount: number;
+    publicCollectionsProtected: readonly string[];
+    antiReinjectionActive: boolean;
+    antiReinjectionTargets: readonly string[];
+    seedIds: readonly string[];
+  } | null;
+  error?: string;
+}
 
 export type GhostRepairActionId = 'ACTION_1_JEREMIE_PH' | 'ACTION_2_MAGUY_CL0009';
 

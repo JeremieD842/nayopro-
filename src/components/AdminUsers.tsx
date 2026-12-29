@@ -177,6 +177,12 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
     ghostRepairReport,
     handleRunGhostRepairPreview,
     handleExecuteGhostRepair,
+    ghostGo3Open,
+    setGhostGo3Open,
+    ghostGo3Busy,
+    ghostGo3Error,
+    ghostGo3Report,
+    handleRunGhostGo3DryRun,
   } = members;
 
   const {
@@ -490,6 +496,15 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
               >
                 <KeyRound className="w-3.5 h-3.5" />
                 <span>{ghostRepairBusy ? 'Calcul...' : 'Réparer GO 1+2'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={ghostGo3Busy}
+                onClick={() => void handleRunGhostGo3DryRun()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-50 text-rose-900 border border-rose-300 text-xs font-extrabold whitespace-nowrap shrink-0 hover:bg-rose-100 disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                <ShieldAlert className="w-3.5 h-3.5" />
+                <span>{ghostGo3Busy ? 'Calcul GO 3...' : 'GO 3 Dry-run'}</span>
               </button>
               <button
                 type="button"
@@ -1047,6 +1062,187 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
                   </div>
                 </div>
               )}
+
+              <div className="pt-3 border-t border-slate-200 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ShieldAlert className="w-4 h-4 text-rose-700" />
+                    <h4 className="text-xs font-extrabold text-[#071A3E]">
+                      GO 3 — Plan de nettoyage &amp; fusion Mulumba (snapshot obligatoire avant future exécution)
+                    </h4>
+                    <span className="px-2 py-0.5 rounded border bg-rose-50 border-rose-300 text-rose-900 text-[10px] font-extrabold">
+                      DRY-RUN UNIQUEMENT · AUCUNE SUPPRESSION
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={ghostGo3Busy}
+                      onClick={() => void handleRunGhostGo3DryRun()}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-900 border border-rose-300 text-xs font-extrabold disabled:opacity-60"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${ghostGo3Busy ? 'animate-spin' : ''}`} />
+                      {ghostGo3Busy ? 'Calcul...' : ghostGo3Report ? 'Recalculer GO 3' : 'Lancer dry-run GO 3'}
+                    </button>
+                    {ghostGo3Open && ghostGo3Report && (
+                      <button
+                        type="button"
+                        onClick={() => setGhostGo3Open(false)}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-slate-700 text-[11px] font-bold hover:bg-slate-50"
+                      >
+                        Masquer GO 3
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {ghostGo3Error && (
+                  <div className="rounded-xl bg-rose-50 border border-rose-300 px-3 py-2 text-xs font-bold text-rose-900">
+                    {ghostGo3Error}
+                  </div>
+                )}
+
+                {ghostGo3Busy && !ghostGo3Report && (
+                  <p className="text-xs font-semibold text-slate-600 py-2">
+                    Analyse dry-run GO 3 en cours (GET ciblés + vérification références Mulumba)...
+                  </p>
+                )}
+
+                {ghostGo3Open && ghostGo3Report && (
+                  <div className="space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 bg-rose-50/70 rounded-xl border border-rose-200 px-3 py-2">
+                      <div className="flex flex-wrap gap-3 font-bold text-[#071A3E]">
+                        <span className="text-rose-800">Suppressions prévues : {ghostGo3Report.summary.plannedDeletes}</span>
+                        <span className="text-emerald-800">Copies : {ghostGo3Report.summary.plannedCopies}</span>
+                        <span className="text-amber-900">Repointages : {ghostGo3Report.summary.plannedRepoints}</span>
+                        <span className="text-slate-600">Protégés / ignorés : {ghostGo3Report.summary.skippedOrProtected}</span>
+                        <span className="text-rose-700">Bloqués : {ghostGo3Report.summary.blocked}</span>
+                      </div>
+                      <span className="font-mono-num text-[11px] text-slate-600">
+                        Lectures : {ghostGo3Report.readsCount} · Appliquées : 0 (verrou Boss actif)
+                      </span>
+                    </div>
+
+                    {ghostGo3Report.mulumbaPlan && (
+                      <div className="rounded-xl border border-amber-300 bg-amber-50/50 p-3 space-y-2">
+                        <p className="font-extrabold text-[#071A3E]">
+                          3. Fusion Mulumba (***5787) — garder <span className="font-mono-num">{ghostGo3Report.mulumbaPlan.keepId}</span>, retirer <span className="font-mono-num">{ghostGo3Report.mulumbaPlan.removeId}</span>
+                        </p>
+                        <p className="text-[11px] text-slate-700">{ghostGo3Report.mulumbaPlan.rationale}</p>
+                        <div className="flex flex-wrap gap-3 text-[11px] font-bold text-slate-700">
+                          <span>Matricule : {ghostGo3Report.mulumbaPlan.matricule || '—'}</span>
+                          <span>Téléphone : {ghostGo3Report.mulumbaPlan.maskedPhone}</span>
+                          <span>ph_ action : {ghostGo3Report.mulumbaPlan.phAction}</span>
+                          <span className={ghostGo3Report.mulumbaPlan.hasBlockingOldIdRefs ? 'text-rose-700' : 'text-emerald-700'}>
+                            {ghostGo3Report.mulumbaPlan.hasBlockingOldIdRefs
+                              ? 'Références bloquantes détectées sur ancien ID'
+                              : '0 référence bloquante détectée'}
+                          </span>
+                        </div>
+                        <div className="overflow-x-auto rounded-lg border border-amber-200 bg-white">
+                          <table className="w-full text-left border-collapse text-[11px]">
+                            <thead>
+                              <tr className="bg-slate-50 border-b border-slate-200 font-bold text-slate-600">
+                                <th className="py-1.5 px-2.5">Collection</th>
+                                <th className="py-1.5 px-2.5 text-center">Docs lus</th>
+                                <th className="py-1.5 px-2.5">Ancien ID ({ghostGo3Report.mulumbaPlan.removeId})</th>
+                                <th className="py-1.5 px-2.5">ID gardé ({ghostGo3Report.mulumbaPlan.keepId})</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {ghostGo3Report.mulumbaPlan.references.map((r) => (
+                                <tr key={r.collection}>
+                                  <td className="py-1.5 px-2.5 font-bold text-[#071A3E]">
+                                    {r.label} <span className="font-mono-num text-[10px] text-slate-500">({r.collection})</span>
+                                  </td>
+                                  <td className="py-1.5 px-2.5 text-center font-mono-num">
+                                    {r.docsScanned}{r.truncated ? '+' : ''}
+                                  </td>
+                                  <td className="py-1.5 px-2.5 font-mono-num text-[10px]">
+                                    {r.error ? (
+                                      <span className="text-rose-600">{r.error}</span>
+                                    ) : r.oldIdHits.length > 0 ? (
+                                      <span className="text-rose-700 font-bold">{r.oldIdHits.length} : {r.oldIdHits.slice(0, 5).join(', ')}</span>
+                                    ) : (
+                                      <span className="text-emerald-700">0</span>
+                                    )}
+                                  </td>
+                                  <td className="py-1.5 px-2.5 font-mono-num text-[10px]">
+                                    {r.keepIdHits.length > 0 ? r.keepIdHits.slice(0, 5).join(', ') : '0'}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
+                    {ghostGo3Report.seedSummary && (
+                      <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1.5 text-[11px]">
+                        <p className="font-extrabold text-[#071A3E]">
+                          4. Profils seed dans utilisateurs/ : {ghostGo3Report.seedSummary.presentInUtilisateursCount} présent(s) / {ghostGo3Report.seedSummary.expectedSeedCount} (anti-réinjection : {ghostGo3Report.seedSummary.antiReinjectionActive ? 'ACTIVE' : 'INACTIVE'})
+                        </p>
+                        <p className="text-slate-700">
+                          Collections publiques intouchées : <span className="font-mono-num font-bold">{ghostGo3Report.seedSummary.publicCollectionsProtected.join(', ')}</span>
+                        </p>
+                        <p className="text-slate-700">
+                          Blocage réinjection actif dans : <span className="font-mono-num font-bold">{ghostGo3Report.seedSummary.antiReinjectionTargets.join(', ')}</span>
+                        </p>
+                      </div>
+                    )}
+
+                    <div className="overflow-x-auto rounded-xl border border-slate-200">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600">
+                            <th className="py-2 px-3">Lot</th>
+                            <th className="py-2 px-3">Type</th>
+                            <th className="py-2 px-3">Document</th>
+                            <th className="py-2 px-3">Précondition</th>
+                            <th className="py-2 px-3">Détail</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {ghostGo3Report.operations.map((op, idx) => {
+                            const actionLabel =
+                              op.action === 'GO3_1_DELETE_TEST_BOSS_CL0021'
+                                ? '3.1 · CL-0021'
+                                : op.action === 'GO3_2_DELETE_TESTS_CL0001'
+                                  ? '3.2 · Tests CL-0001'
+                                  : op.action === 'GO3_3_MERGE_MULUMBA'
+                                    ? '3.3 · Mulumba'
+                                    : '3.4 · Seed (27)';
+                            const cls =
+                              op.opType === 'DELETE_DOC' || op.opType === 'DELETE_INDEX_IF_OWNED'
+                                ? 'bg-rose-50 text-rose-800 border-rose-300'
+                                : op.opType === 'CREATE_DOC_COPY' || op.opType === 'REPOINT_INDEX'
+                                  ? 'bg-amber-50 text-amber-900 border-amber-300'
+                                  : op.opType === 'KEEP_PROTECTED'
+                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                    : op.opType === 'BLOCKED'
+                                      ? 'bg-rose-100 text-rose-900 border-rose-400'
+                                      : 'bg-slate-100 text-slate-700 border-slate-300';
+                            return (
+                              <tr key={`${op.action}-${op.path}-${idx}`}>
+                                <td className="py-1.5 px-3 font-extrabold whitespace-nowrap text-[#071A3E] text-[11px]">{actionLabel}</td>
+                                <td className="py-1.5 px-3 whitespace-nowrap">
+                                  <span className={`px-2 py-0.5 rounded border text-[10px] font-extrabold ${cls}`}>
+                                    {op.opType}
+                                  </span>
+                                </td>
+                                <td className="py-1.5 px-3 font-mono-num text-[10px] break-all max-w-[240px]">{op.path}</td>
+                                <td className="py-1.5 px-3 text-[10px] text-slate-600 whitespace-nowrap">{op.precondition}</td>
+                                <td className="py-1.5 px-3 text-[11px] text-slate-700">{op.detail}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 

@@ -133,6 +133,11 @@ import {
   runGhostRepairGo1Go2,
   type GhostRepairActionId,
 } from './ghostRepair.ts';
+import {
+  ALLOWED_GHOST_GO3_ACTIONS,
+  runGhostCleanupGo3,
+  type GhostGo3ActionId,
+} from './ghostRepairGo3.ts';
 
 export function registerAdminRoutes(app: Express): void {
   app.get('/api/admin/boss-verify', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
@@ -1309,6 +1314,55 @@ export function registerAdminRoutes(app: Express): void {
       res.status(report.ok ? 200 : 500).json(report);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Erreur réparation Firestore.';
+      const status = /absent|manquant|non configuré|autorisation/i.test(msg) ? 503 : 500;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  app.post('/api/admin/repair-ghosts/go3', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res) => {
+    if (!isRequestAuthenticatedBoss(req)) {
+      res.status(403).json({ error: 'Accès réservé au Boss Fondateur.' });
+      return;
+    }
+    const rawDryRun = req.body?.dryRun;
+    const dryRun = rawDryRun === false ? false : true;
+    const confirmGo3Execution = req.body?.confirmGo3Execution === true;
+    const rawActions = req.body?.actions;
+    let actions: GhostGo3ActionId[] = [...ALLOWED_GHOST_GO3_ACTIONS];
+    if (Array.isArray(rawActions)) {
+      const invalid = rawActions.find(
+        (a) => typeof a !== 'string' || !ALLOWED_GHOST_GO3_ACTIONS.includes(a as GhostGo3ActionId)
+      );
+      if (invalid !== undefined || rawActions.length === 0) {
+        res.status(400).json({ error: 'Liste d’actions GO 3 invalide.' });
+        return;
+      }
+      actions = Array.from(new Set(rawActions as GhostGo3ActionId[]));
+    } else if (rawActions !== undefined) {
+      res.status(400).json({ error: 'Paramètre actions invalide.' });
+      return;
+    }
+
+    try {
+      const report = await runGhostCleanupGo3({
+        dryRun,
+        confirmGo3Execution,
+        actions,
+        executedBy: req.authUser?.email || 'Boss Fondateur',
+      });
+      if (!dryRun && confirmGo3Execution && report.ok && report.summary.appliedWrites > 0) {
+        addAdminLog(
+          'Nettoyage ciblé GO 3',
+          `Snapshot ${report.snapshotId} · ${report.summary.appliedWrites} opération(s) appliquée(s) · ${report.summary.blocked} bloquée(s)`,
+          req.authUser?.email || 'Boss Fondateur',
+          getClientIp(req)
+        );
+        saveDatabase();
+      }
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.status(report.ok ? 200 : 500).json(report);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erreur plan GO 3 Firestore.';
       const status = /absent|manquant|non configuré|autorisation/i.test(msg) ? 503 : 500;
       res.status(status).json({ error: msg });
     }

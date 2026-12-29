@@ -6,6 +6,7 @@ import {
   type AdminMemberDossierResponse,
   type GhostAuditClassification,
   type GhostAuditResponse,
+  type GhostGo3Response,
   type GhostRepairResponse,
 } from '../../lib/api.ts';
 import { formatSpaced } from '../../lib/currency.tsx';
@@ -281,6 +282,28 @@ export function useAdminMembers(core: AdminCoreContext) {
       setGhostRepairError(err instanceof Error ? err.message : 'Erreur exécution réparation GO 1 + GO 2.');
     } finally {
       setGhostRepairBusy(false);
+    }
+  };
+
+  // GO 3 — Dry-run uniquement (aucune suppression depuis ce bouton, validation Boss requise avant activation)
+  const [ghostGo3Open, setGhostGo3Open] = useState(false);
+  const [ghostGo3Busy, setGhostGo3Busy] = useState(false);
+  const [ghostGo3Error, setGhostGo3Error] = useState<string | null>(null);
+  const [ghostGo3Report, setGhostGo3Report] = useState<GhostGo3Response | null>(null);
+
+  const handleRunGhostGo3DryRun = async () => {
+    if (ghostGo3Busy) return;
+    setGhostGo3Open(true);
+    setGhostRepairOpen(true);
+    setGhostGo3Busy(true);
+    setGhostGo3Error(null);
+    try {
+      const res = await api.adminRepairGhostsGo3({ dryRun: true });
+      setGhostGo3Report(res);
+    } catch (err) {
+      setGhostGo3Error(err instanceof Error ? err.message : 'Erreur aperçu GO 3 (dry-run).');
+    } finally {
+      setGhostGo3Busy(false);
     }
   };
 
@@ -1599,5 +1622,11 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
     ghostRepairReport,
     handleRunGhostRepairPreview,
     handleExecuteGhostRepair,
+    ghostGo3Open,
+    setGhostGo3Open,
+    ghostGo3Busy,
+    ghostGo3Error,
+    ghostGo3Report,
+    handleRunGhostGo3DryRun,
   };
 }
