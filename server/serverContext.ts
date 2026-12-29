@@ -70,6 +70,11 @@ import type {
 } from '../src/types.ts';
 import { normalizeKinshasaPhone } from '../src/lib/geo.ts';
 import { classifyPhoneForAudit, normalizeLoginIdentifierPhone } from '../shared/phoneValidation.ts';
+import {
+  firestoreCommitWithServiceAccount,
+  hasFirebaseServiceAccountConfigured,
+  type FirestoreCommitResult,
+} from './firebaseServiceAccount.ts';
 
 export function normalizeSearchStr(val: string): string {
   return val
@@ -3792,11 +3797,7 @@ function buildLookupIdsForInput(rawIdentifier: string): string[] {
   return Array.from(new Set(ids));
 }
 
-export async function syncAuthLookupForUser(user: StoredUser): Promise<void> {
-  if (!user || user.role === 'ADMIN' || user.inactiveCleanedAt) return;
-  const fbCfg = readServerFirebaseConfig();
-  if (!fbCfg) return;
-
+export function buildAuthLookupIdsForUser(user: Pick<StoredUser, 'email' | 'phone' | 'matricule' | 'jobMatricule'>): string[] {
   const lookupKeys: string[] = [];
   if (user.email && user.email.includes('@')) {
     lookupKeys.push(hashLookupKey('em', user.email.trim().toLowerCase()));
@@ -3812,67 +3813,241 @@ export async function syncAuthLookupForUser(user: StoredUser): Promise<void> {
   };
   addMatriculeLookup(user.matricule);
   addMatriculeLookup(user.jobMatricule);
+  return Array.from(new Set(lookupKeys));
+}
 
-  const uniqueLookupIds = Array.from(new Set(lookupKeys));
+function buildAuthLookupFields(user: StoredUser, lookupId: string, nowIso: string): Record<string, unknown> {
+  const phoneAudit = classifyPhoneForAudit(user.phone);
+  return {
+    id: { stringValue: lookupId },
+    userId: { stringValue: user.id },
+    matricule: { stringValue: user.matricule || user.jobMatricule || 'NAYO-CL' },
+    role: { stringValue: user.role },
+    province: { stringValue: user.province || 'Kinshasa' },
+    commune: { stringValue: user.commune || 'Gombe' },
+    suspended: { booleanValue: Boolean(user.suspended) },
+    phoneStatus: { stringValue: phoneAudit.classification === 'ABNORMAL_243' ? 'ABNORMAL_243' : 'OK' },
+    ...(phoneAudit.digitsLength > 0
+      ? { phoneDigitsLength: { integerValue: String(phoneAudit.digitsLength) } }
+      : {}),
+    secretHash: { stringValue: user.secretCodeHash || '' },
+    passwordHash: { stringValue: user.passwordHash || '' },
+    createdAt: { stringValue: user.createdAt || nowIso },
+    updatedAt: { stringValue: nowIso },
+  };
+}
+
+export async function commitDurableRegistrationToFirestore(params: {
+  user: StoredUser;
+  provider?: ExpertProfile | null;
+}): Promise<FirestoreCommitResult & { lookupIdsCount: number }> {
+  const { user, provider } = params;
+  if (!user || user.role === 'ADMIN' || user.inactiveCleanedAt) {
+    return {
+      ok: false,
+      code: 'FIRESTORE_ERROR',
+      httpStatus: 400,
+      message: 'Compte invalide pour l’inscription.',
+      lookupIdsCount: 0,
+    };
+  }
+  const fbCfg = readServerFirebaseConfig();
+  if (!fbCfg) {
+    return {
+      ok: false,
+      code: 'FIRESTORE_ERROR',
+      httpStatus: 503,
+      message: 'Configuration projet Firebase manquante sur le serveur.',
+      lookupIdsCount: 0,
+    };
+  }
+
+  const uniqueLookupIds = buildAuthLookupIdsForUser(user);
+  if (uniqueLookupIds.length === 0) {
+    return {
+      ok: false,
+      code: 'FIRESTORE_ERROR',
+      httpStatus: 400,
+      message: 'Aucun index d’authentification valide (téléphone, e-mail ou matricule).',
+      lookupIdsCount: 0,
+    };
+  }
+
+  const nowIso = user.createdAt || new Date().toISOString();
+  const docRoot = `projects/${fbCfg.projectId}/databases/${fbCfg.databaseId}/documents`;
+
+  const safeAvatarForFs =
+    user.avatarDataUrl && user.avatarDataUrl.length <= 250_000 ? user.avatarDataUrl : undefined;
+  const safeLogoForFs =
+    user.companyLogoDataUrl && user.companyLogoDataUrl.length <= 250_000 ? user.companyLogoDataUrl : undefined;
+
+  const usersFields: Record<string, unknown> = {
+    id: { stringValue: user.id },
+    nom: { stringValue: user.name.slice(0, 160) },
+    name: { stringValue: user.name.slice(0, 160) },
+    ...(user.phone ? { telephone: { stringValue: user.phone.slice(0, 40) }, phone: { stringValue: user.phone.slice(0, 40) } } : {}),
+    ...(user.email ? { email: { stringValue: user.email.slice(0, 160) } } : {}),
+    ...(user.matricule ? { matricule: { stringValue: user.matricule.slice(0, 60) } } : {}),
+    ...(user.jobMatricule ? { jobMatricule: { stringValue: user.jobMatricule.slice(0, 60) } } : {}),
+    role: { stringValue: user.role.toLowerCase() },
+    province: { stringValue: (user.province || 'Kinshasa').slice(0, 80) },
+    commune: { stringValue: (user.commune || 'Gombe').slice(0, 80) },
+    ...(user.quartier ? { quartier: { stringValue: user.quartier.slice(0, 100) } } : {}),
+    ...(user.avenue ? { avenue: { stringValue: user.avenue.slice(0, 120) } } : {}),
+    ...(user.parcelNumber ? { parcelNumber: { stringValue: user.parcelNumber.slice(0, 40) } } : {}),
+    whatsappVerified: { booleanValue: Boolean(user.whatsappVerified) },
+    conditionsAccepted: { booleanValue: true },
+    hasSecretCode: { booleanValue: Boolean(user.hasSecretCode) },
+    suspended: { booleanValue: Boolean(user.suspended) },
+    status: { stringValue: 'EN ATTENTE' },
+    ...(safeAvatarForFs ? { avatarDataUrl: { stringValue: safeAvatarForFs } } : {}),
+    ...(safeLogoForFs ? { companyLogoDataUrl: { stringValue: safeLogoForFs } } : {}),
+  };
+
+  const utilisateursFields: Record<string, unknown> = {
+    id: { stringValue: user.id },
+    matricule: { stringValue: (user.matricule || user.jobMatricule || 'NAYO-CL').slice(0, 60) },
+    name: { stringValue: user.name.slice(0, 160) },
+    ...(user.phone ? { phone: { stringValue: user.phone.slice(0, 40) } } : {}),
+    ...(user.email ? { email: { stringValue: user.email.slice(0, 160) } } : {}),
+    role: { stringValue: user.role },
+    ...(provider?.accountCategory ? { accountCategory: { stringValue: provider.accountCategory } } : {}),
+    ...(provider?.profession ? { profession: { stringValue: provider.profession.slice(0, 160) } } : {}),
+    whatsappVerified: { booleanValue: Boolean(user.whatsappVerified) },
+    province: { stringValue: (user.province || 'Kinshasa').slice(0, 80) },
+    commune: { stringValue: (user.commune || 'Gombe').slice(0, 80) },
+    ...(user.quartier ? { quartier: { stringValue: user.quartier.slice(0, 100) } } : {}),
+    ...(user.avenue ? { avenue: { stringValue: user.avenue.slice(0, 120) } } : {}),
+    ...(user.parcelNumber ? { parcelNumber: { stringValue: user.parcelNumber.slice(0, 40) } } : {}),
+    ...(safeAvatarForFs ? { avatarDataUrl: { stringValue: safeAvatarForFs } } : {}),
+    ...(safeLogoForFs ? { companyLogoDataUrl: { stringValue: safeLogoForFs } } : {}),
+    suspended: { booleanValue: Boolean(user.suspended) },
+    status: { stringValue: 'EN ATTENTE' },
+  };
+
+  const writes: Array<Record<string, unknown>> = [
+    {
+      update: {
+        name: `${docRoot}/users/${encodeURIComponent(user.id)}`,
+        fields: usersFields,
+      },
+      currentDocument: { exists: false },
+      updateTransforms: [
+        { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+        { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+      ],
+    },
+    {
+      update: {
+        name: `${docRoot}/utilisateurs/${encodeURIComponent(user.id)}`,
+        fields: utilisateursFields,
+      },
+      currentDocument: { exists: false },
+      updateTransforms: [
+        { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+        { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+      ],
+    },
+    ...uniqueLookupIds.map((lookupId) => ({
+      update: {
+        name: `${docRoot}/auth_lookup/${encodeURIComponent(lookupId)}`,
+        fields: buildAuthLookupFields(user, lookupId, nowIso),
+      },
+      currentDocument: { exists: false },
+    })),
+  ];
+
+  const result = await firestoreCommitWithServiceAccount({
+    projectId: fbCfg.projectId,
+    databaseId: fbCfg.databaseId,
+    writes,
+    timeoutMs: 6500,
+  });
+
+  if (!result.ok) {
+    console.warn(
+      `[registration-durable] Échec écriture atomique Firestore userId=${user.id}: ${result.code} (HTTP ${result.httpStatus})`
+    );
+  }
+
+  return {
+    ...result,
+    lookupIdsCount: uniqueLookupIds.length,
+  };
+}
+
+async function getAuthLookupDocOwner(
+  fbCfg: { projectId: string; databaseId: string; apiKey: string },
+  lookupId: string
+): Promise<{ exists: boolean; userId: string | null }> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 3000);
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbCfg.projectId)}/databases/${encodeURIComponent(fbCfg.databaseId)}/documents/auth_lookup/${encodeURIComponent(lookupId)}?key=${encodeURIComponent(fbCfg.apiKey)}`;
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) return { exists: false, userId: null };
+    const doc = (await res.json()) as { fields?: Record<string, unknown> };
+    const userId = extractFsString(doc?.fields?.userId) || null;
+    return { exists: Boolean(userId), userId };
+  } catch {
+    return { exists: false, userId: null };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function syncAuthLookupForUser(user: StoredUser): Promise<void> {
+  if (!user || user.role === 'ADMIN' || user.inactiveCleanedAt) return;
+  const fbCfg = readServerFirebaseConfig();
+  if (!fbCfg) return;
+  if (!hasFirebaseServiceAccountConfigured(fbCfg.projectId)) {
+    console.warn(`[auth_lookup] Compte de Service Firebase non configuré côté serveur (userId=${user.id}).`);
+    return;
+  }
+
+  const uniqueLookupIds = buildAuthLookupIdsForUser(user);
   if (uniqueLookupIds.length === 0) return;
 
   const nowIso = new Date().toISOString();
-  const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbCfg.projectId)}/databases/${encodeURIComponent(fbCfg.databaseId)}/documents/auth_lookup`;
+  const docRoot = `projects/${fbCfg.projectId}/databases/${fbCfg.databaseId}/documents`;
 
-  await Promise.all(
-    uniqueLookupIds.map(async (lookupId) => {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 2000);
-      try {
-        const phoneAudit = classifyPhoneForAudit(user.phone);
-        const fields: Record<string, unknown> = {
-          id: { stringValue: lookupId },
-          userId: { stringValue: user.id },
-          matricule: { stringValue: user.matricule || user.jobMatricule || 'NAYO-CL' },
-          role: { stringValue: user.role },
-          province: { stringValue: user.province || 'Kinshasa' },
-          commune: { stringValue: user.commune || 'Gombe' },
-          suspended: { booleanValue: Boolean(user.suspended) },
-          phoneStatus: { stringValue: phoneAudit.classification === 'ABNORMAL_243' ? 'ABNORMAL_243' : 'OK' },
-          ...(phoneAudit.digitsLength > 0
-            ? { phoneDigitsLength: { integerValue: String(phoneAudit.digitsLength) } }
-            : {}),
-          secretHash: { stringValue: user.secretCodeHash || '' },
-          passwordHash: { stringValue: user.passwordHash || '' },
-          createdAt: { stringValue: user.createdAt || nowIso },
-          updatedAt: { stringValue: nowIso },
-        };
-        const res = await fetch(
-          `${baseUrl}?documentId=${encodeURIComponent(lookupId)}&key=${encodeURIComponent(fbCfg.apiKey)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal: controller.signal,
-            body: JSON.stringify({ fields }),
-          }
-        );
-        if (!res.ok) {
-          let errStatus = `HTTP ${res.status}`;
-          try {
-            const errJson = (await res.json()) as { error?: { status?: string; message?: string } };
-            if (errJson?.error?.status) errStatus += ` (${errJson.error.status})`;
-          } catch {
-            // ignore non-json error body
-          }
-          console.warn(
-            `[auth_lookup] Écriture index refusée pour userId=${user.id} (${lookupId}): ${errStatus}`
-          );
-        }
-      } catch (err) {
-        console.warn(
-          `[auth_lookup] Erreur écriture index pour userId=${user.id} (${lookupId}):`,
-          err instanceof Error ? err.message : String(err)
-        );
-      } finally {
-        clearTimeout(timeout);
-      }
-    })
+  const states = await Promise.all(
+    uniqueLookupIds.map(async (lookupId) => ({
+      lookupId,
+      owner: await getAuthLookupDocOwner(fbCfg, lookupId),
+    }))
   );
+
+  const writes: Array<Record<string, unknown>> = [];
+  for (const { lookupId, owner } of states) {
+    if (owner.exists && owner.userId && owner.userId !== user.id) {
+      console.warn(
+        `[auth_lookup] Refus écrasement index appartenant à un autre compte (userId=${user.id}, prefix=${lookupId.slice(0, 6)})`
+      );
+      continue;
+    }
+    writes.push({
+      update: {
+        name: `${docRoot}/auth_lookup/${encodeURIComponent(lookupId)}`,
+        fields: buildAuthLookupFields(user, lookupId, nowIso),
+      },
+      currentDocument: { exists: owner.exists },
+    });
+  }
+
+  if (writes.length === 0) return;
+
+  const commitRes = await firestoreCommitWithServiceAccount({
+    projectId: fbCfg.projectId,
+    databaseId: fbCfg.databaseId,
+    writes,
+    timeoutMs: 5000,
+  });
+  if (!commitRes.ok) {
+    console.warn(
+      `[auth_lookup] Écriture index refusée pour userId=${user.id}: ${commitRes.code} (HTTP ${commitRes.httpStatus})`
+    );
+  }
 }
 
 export function computePhLookupId(rawPhone: string): string | null {
@@ -3888,28 +4063,15 @@ export async function checkAuthLookupPhoneOwner(
   if (!lookupId) return { lookupId: null, exists: false, userId: null };
   const fbCfg = readServerFirebaseConfig();
   if (!fbCfg) return { lookupId, exists: false, userId: null };
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 3000);
-  try {
-    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbCfg.projectId)}/databases/${encodeURIComponent(fbCfg.databaseId)}/documents/auth_lookup/${encodeURIComponent(lookupId)}?key=${encodeURIComponent(fbCfg.apiKey)}`;
-    const res = await fetch(url, { signal: controller.signal });
-    if (!res.ok) return { lookupId, exists: false, userId: null };
-    const doc = (await res.json()) as { fields?: Record<string, unknown> };
-    const userId = extractFsString(doc?.fields?.userId) || null;
-    return { lookupId, exists: Boolean(userId), userId };
-  } catch {
-    return { lookupId, exists: false, userId: null };
-  } finally {
-    clearTimeout(timeout);
-  }
+  const owner = await getAuthLookupDocOwner(fbCfg, lookupId);
+  return { lookupId, exists: owner.exists, userId: owner.userId };
 }
 
 /**
  * Remplace uniquement la clé `ph_` d'un utilisateur (supprime l'ancien `ph_` anormal si
  * il appartient bien à cet utilisateur, crée le nouveau `ph_` canonique) sans jamais
  * toucher aux index `em_` ni `mt_`.
- * Retourne honnêtement l'état Firestore (ex. PERMISSION_DENIED si règles Admin-only).
+ * Utilise le Compte de Service serveur et retourne honnêtement l'état Firestore.
  */
 export async function replaceUserPhAuthLookup(params: {
   user: StoredUser;
@@ -3933,8 +4095,9 @@ export async function replaceUserPhAuthLookup(params: {
   if (!fbCfg) {
     return { ok: false, status: 'FIREBASE_CONFIG_MISSING', oldPhLookupId, newPhLookupId, deletedOld: false, createdNew: false };
   }
-
-  const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbCfg.projectId)}/databases/${encodeURIComponent(fbCfg.databaseId)}/documents/auth_lookup`;
+  if (!hasFirebaseServiceAccountConfigured(fbCfg.projectId)) {
+    return { ok: false, status: 'SERVICE_ACCOUNT_MISSING', oldPhLookupId, newPhLookupId, deletedOld: false, createdNew: false };
+  }
 
   // 1. Vérifier que le nouveau ph_ n'appartient pas à un autre compte
   const newOwner = await checkAuthLookupPhoneOwner(newPhone);
@@ -3942,83 +4105,75 @@ export async function replaceUserPhAuthLookup(params: {
     return { ok: false, status: 'CONFLICT_OTHER_USER', oldPhLookupId, newPhLookupId, deletedOld: false, createdNew: false };
   }
 
-  // 2. Créer le nouveau ph_
-  let createdNew = false;
-  let createStatus = 'OK';
+  const docRoot = `projects/${fbCfg.projectId}/databases/${fbCfg.databaseId}/documents`;
   const nowIso = new Date().toISOString();
-  const cCreate = new AbortController();
-  const tCreate = setTimeout(() => cCreate.abort(), 3000);
-  try {
-    const newPhoneAudit = classifyPhoneForAudit(newPhone);
-    const fields: Record<string, unknown> = {
-      id: { stringValue: newPhLookupId },
-      userId: { stringValue: user.id },
-      matricule: { stringValue: user.matricule || user.jobMatricule || 'NAYO-CL' },
-      role: { stringValue: user.role },
-      province: { stringValue: user.province || 'Kinshasa' },
-      commune: { stringValue: user.commune || 'Gombe' },
-      suspended: { booleanValue: Boolean(user.suspended) },
-      phoneStatus: { stringValue: newPhoneAudit.classification === 'ABNORMAL_243' ? 'ABNORMAL_243' : 'OK' },
-      ...(newPhoneAudit.digitsLength > 0
-        ? { phoneDigitsLength: { integerValue: String(newPhoneAudit.digitsLength) } }
-        : {}),
-      secretHash: { stringValue: user.secretCodeHash || '' },
-      passwordHash: { stringValue: user.passwordHash || '' },
-      createdAt: { stringValue: user.createdAt || nowIso },
-      updatedAt: { stringValue: nowIso },
-    };
-    const res = await fetch(
-      `${baseUrl}/${encodeURIComponent(newPhLookupId)}?key=${encodeURIComponent(fbCfg.apiKey)}`,
-      {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        signal: cCreate.signal,
-        body: JSON.stringify({ fields }),
-      }
-    );
-    if (res.ok) {
-      createdNew = true;
-    } else {
-      createStatus = `HTTP_${res.status}`;
-      try {
-        const j = (await res.json()) as { error?: { status?: string } };
-        if (j?.error?.status) createStatus = `${createStatus}_${j.error.status}`;
-      } catch {
-        // ignore
-      }
-    }
-  } catch (err) {
-    createStatus = err instanceof Error ? err.message : 'NETWORK_ERROR';
-  } finally {
-    clearTimeout(tCreate);
-  }
+  const newPhoneAudit = classifyPhoneForAudit(newPhone);
+  const fields: Record<string, unknown> = {
+    id: { stringValue: newPhLookupId },
+    userId: { stringValue: user.id },
+    matricule: { stringValue: user.matricule || user.jobMatricule || 'NAYO-CL' },
+    role: { stringValue: user.role },
+    province: { stringValue: user.province || 'Kinshasa' },
+    commune: { stringValue: user.commune || 'Gombe' },
+    suspended: { booleanValue: Boolean(user.suspended) },
+    phoneStatus: { stringValue: newPhoneAudit.classification === 'ABNORMAL_243' ? 'ABNORMAL_243' : 'OK' },
+    ...(newPhoneAudit.digitsLength > 0
+      ? { phoneDigitsLength: { integerValue: String(newPhoneAudit.digitsLength) } }
+      : {}),
+    secretHash: { stringValue: user.secretCodeHash || '' },
+    passwordHash: { stringValue: user.passwordHash || '' },
+    createdAt: { stringValue: user.createdAt || nowIso },
+    updatedAt: { stringValue: nowIso },
+  };
 
-  if (!createdNew) {
-    return { ok: false, status: createStatus, oldPhLookupId, newPhLookupId, deletedOld: false, createdNew: false };
-  }
+  const writes: Array<Record<string, unknown>> = [
+    {
+      update: {
+        name: `${docRoot}/auth_lookup/${encodeURIComponent(newPhLookupId)}`,
+        fields,
+      },
+      currentDocument: { exists: Boolean(newOwner.exists && newOwner.userId === user.id) },
+    },
+  ];
 
-  // 3. Supprimer l'ancien ph_ anormal uniquement s'il appartient à ce même userId
-  let deletedOld = false;
+  let willDeleteOld = false;
   if (oldPhLookupId && oldPhLookupId !== newPhLookupId) {
     const oldOwner = await checkAuthLookupPhoneOwner(oldPhone);
     if (oldOwner.exists && oldOwner.userId === user.id) {
-      const cDel = new AbortController();
-      const tDel = setTimeout(() => cDel.abort(), 3000);
-      try {
-        const delRes = await fetch(
-          `${baseUrl}/${encodeURIComponent(oldPhLookupId)}?key=${encodeURIComponent(fbCfg.apiKey)}`,
-          { method: 'DELETE', signal: cDel.signal }
-        );
-        deletedOld = delRes.ok;
-      } catch {
-        deletedOld = false;
-      } finally {
-        clearTimeout(tDel);
-      }
+      willDeleteOld = true;
+      writes.push({
+        delete: `${docRoot}/auth_lookup/${encodeURIComponent(oldPhLookupId)}`,
+        currentDocument: { exists: true },
+      });
     }
   }
 
-  return { ok: true, status: 'OK', oldPhLookupId, newPhLookupId, deletedOld, createdNew };
+  const commitRes = await firestoreCommitWithServiceAccount({
+    projectId: fbCfg.projectId,
+    databaseId: fbCfg.databaseId,
+    writes,
+    timeoutMs: 5000,
+  });
+
+  if (!commitRes.ok) {
+    return {
+      ok: false,
+      status: `${commitRes.code}_HTTP_${commitRes.httpStatus}`,
+      oldPhLookupId,
+      newPhLookupId,
+      deletedOld: false,
+      createdNew: false,
+    };
+  }
+
+  return {
+    ok: true,
+    status: 'OK',
+    oldPhLookupId,
+    newPhLookupId,
+    deletedOld: willDeleteOld,
+    createdNew: true,
+  };
 }
 
 /**

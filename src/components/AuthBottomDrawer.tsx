@@ -137,18 +137,20 @@ export const AuthBottomDrawer: React.FC<AuthBottomDrawerProps> = ({
         conditionsAccepted: true,
       });
 
-      await saveUtilisateurOnline({
-        id: res.user.id,
-        matricule: res.user.matricule,
-        name: res.user.name,
-        phone: res.user.phone || undefined,
-        email: res.user.email || undefined,
-        countryCode: hasPhone ? 'CD' : undefined,
-        role: 'CLIENT',
-        province: 'Kinshasa',
-        commune: 'Gombe',
-        whatsappVerified: false,
-      }).catch(() => {});
+      if (!res.durablePersisted) {
+        await saveUtilisateurOnline({
+          id: res.user.id,
+          matricule: res.user.matricule,
+          name: res.user.name,
+          phone: res.user.phone || undefined,
+          email: res.user.email || undefined,
+          countryCode: hasPhone ? 'CD' : undefined,
+          role: 'CLIENT',
+          province: 'Kinshasa',
+          commune: 'Gombe',
+          whatsappVerified: false,
+        }).catch(() => {});
+      }
 
       onClose();
       onAuthenticated(res.token, res.user, res.provider, false);

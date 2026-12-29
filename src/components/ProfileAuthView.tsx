@@ -2563,25 +2563,27 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             res.user.companyLogoDataUrl ||
             (accountType === 'ENTREPRISE' ? avatarDataUrl || regCompanyLogoUrl || undefined : regCompanyLogoUrl || undefined);
 
-          await saveUtilisateurOnline({
-            id: res.user.id,
-            matricule: res.user.matricule,
-            name: res.user.name,
-            phone: res.user.phone || undefined,
-            email: res.user.email || undefined,
-            countryCode: hasPhoneInput ? selectedCountry.code : undefined,
-            role: res.user.role === 'ADMIN' ? 'ENTREPRISE' : res.user.role,
-            accountCategory: res.provider?.accountCategory,
-            province,
-            commune,
-            quartier: quartier.trim() || undefined,
-            avenue: avenue.trim() || undefined,
-            parcelNumber: parcelNumber.trim() || undefined,
-            profession: regProfession.trim() || regCvSummary.trim() || undefined,
-            avatarDataUrl: signupAvatar,
-            companyLogoDataUrl: signupLogo,
-            whatsappVerified: false,
-          }).catch(() => {});
+          if (!res.durablePersisted) {
+            await saveUtilisateurOnline({
+              id: res.user.id,
+              matricule: res.user.matricule,
+              name: res.user.name,
+              phone: res.user.phone || undefined,
+              email: res.user.email || undefined,
+              countryCode: hasPhoneInput ? selectedCountry.code : undefined,
+              role: res.user.role === 'ADMIN' ? 'ENTREPRISE' : res.user.role,
+              accountCategory: res.provider?.accountCategory,
+              province,
+              commune,
+              quartier: quartier.trim() || undefined,
+              avenue: avenue.trim() || undefined,
+              parcelNumber: parcelNumber.trim() || undefined,
+              profession: regProfession.trim() || regCvSummary.trim() || undefined,
+              avatarDataUrl: signupAvatar,
+              companyLogoDataUrl: signupLogo,
+              whatsappVerified: false,
+            }).catch(() => {});
+          }
 
           if (res.provider) {
             await publishProviderAndSubscriberOnline(

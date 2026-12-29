@@ -311,26 +311,28 @@ export async function registerUserWithWhatsappThenFirestore(
     shrinkImageDataUrlIfNeeded(rawLogoForUser, 320_000).catch(() => rawLogoForUser),
   ]);
 
-  // 2. Synchronisation Firestore `users/{userId}` non bloquante (ne bloque jamais l'inscription)
-  const userDocPayload: Record<string, unknown> = {
-    id: userId,
-    nom: cleanName.slice(0, 160),
-    ...(hasPhoneInput ? { telephone: cleanPhone.slice(0, 40) } : {}),
-    ...(hasEmailInput ? { email: cleanEmail.slice(0, 160) } : {}),
-    ...(input.countryCode ? { countryCode: input.countryCode.slice(0, 12) } : {}),
-    codeSecret: cleanSecretCode,
-    matricule: localMatricule.slice(0, 60),
-    role: role.toLowerCase(),
-    province: cleanProvince.slice(0, 80),
-    commune: cleanCommune.slice(0, 80),
-    ...(fsAvatarDataUrl ? { avatarDataUrl: fsAvatarDataUrl } : {}),
-    ...(fsCompanyLogoDataUrl ? { companyLogoDataUrl: fsCompanyLogoDataUrl } : {}),
-    status: 'EN ATTENTE',
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  };
+  if (!serverAuth.durablePersisted) {
+    // 2. Fallback synchronisation Firestore `users/{userId}` uniquement si le serveur n'a pas déjà commité atomiquement
+    const userDocPayload: Record<string, unknown> = {
+      id: userId,
+      nom: cleanName.slice(0, 160),
+      ...(hasPhoneInput ? { telephone: cleanPhone.slice(0, 40) } : {}),
+      ...(hasEmailInput ? { email: cleanEmail.slice(0, 160) } : {}),
+      ...(input.countryCode ? { countryCode: input.countryCode.slice(0, 12) } : {}),
+      codeSecret: cleanSecretCode,
+      matricule: localMatricule.slice(0, 60),
+      role: role.toLowerCase(),
+      province: cleanProvince.slice(0, 80),
+      commune: cleanCommune.slice(0, 80),
+      ...(fsAvatarDataUrl ? { avatarDataUrl: fsAvatarDataUrl } : {}),
+      ...(fsCompanyLogoDataUrl ? { companyLogoDataUrl: fsCompanyLogoDataUrl } : {}),
+      status: 'EN ATTENTE',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
 
-  setDoc(doc(firestoreDb, 'users', userId), userDocPayload).catch(() => {});
+    setDoc(doc(firestoreDb, 'users', userId), userDocPayload).catch(() => {});
+  }
 
   const userAccount: UserAccount = {
     ...serverAuth.user,
@@ -405,6 +407,7 @@ export async function registerUserWithWhatsappThenFirestore(
     user: userAccount,
     provider: serverAuth?.provider || fallbackProvider,
     userId: userAccount.id,
+    durablePersisted: Boolean(serverAuth?.durablePersisted),
   };
 }
 

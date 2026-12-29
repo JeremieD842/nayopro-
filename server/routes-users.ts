@@ -46,6 +46,7 @@ import type {
   DocumentAuthenticityResult,
   ExpertProfile,
   IdentityDocumentType,
+  IdentityVerificationRecord,
   PartnerStatus,
   RegistrationDraft,
   UserRole,
@@ -118,6 +119,8 @@ import {
   signSessionToken,
   sleepMs,
   checkAuthLookupPhoneOwner,
+  commitDurableRegistrationToFirestore,
+  readServerFirebaseConfig,
   replaceUserPhAuthLookup,
   syncAuthLookupForUser,
   writePendingPhoneFixToFirestore,
@@ -130,6 +133,7 @@ import {
   whitelistBossIp,
   whatsappOtpStore,
 } from './serverContext.ts';
+import { hasFirebaseServiceAccountConfigured } from './firebaseServiceAccount.ts';
 
 const bossSoftFailedLogins = new Map<string, { count: number; updatedAt: number }>();
 
@@ -1047,6 +1051,14 @@ export function registerUsersRoutes(app: Express): void {
       return;
     }
 
+    const serverFbCfg = readServerFirebaseConfig();
+    if (!serverFbCfg || !hasFirebaseServiceAccountConfigured(serverFbCfg.projectId)) {
+      res.status(503).json({
+        error: "L'inscription est momentanément indisponible (persistance Firestore serveur non configurée). Aucun compte créé.",
+      });
+      return;
+    }
+
     const now = new Date().toISOString();
     const userId = `usr-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
     const rawLat = Number(req.body?.gpsLat);
@@ -1062,6 +1074,7 @@ export function registerUsersRoutes(app: Express): void {
     let provider: ExpertProfile | null = null;
     const cvSummary = sanitizeText(req.body?.cvSummary, 500) || undefined;
 
+    let createdIdentityVerification: IdentityVerificationRecord | null = null;
     if (accountChoice === 'CV') {
       jobMatricule = await allocateUniqueMatriculeOnline('CV', db);
       matricule = jobMatricule;
@@ -1154,9 +1167,8 @@ export function registerUsersRoutes(app: Express): void {
         createdAt: now,
       };
       provider = createdProvider;
-      db.providers.unshift(createdProvider);
       if (idDocPhotoUrl) {
-        db.identityVerifications.unshift({
+        createdIdentityVerification = {
           id: `idv-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
           userId,
           providerId: createdProvider.id,
@@ -1182,7 +1194,7 @@ export function registerUsersRoutes(app: Express): void {
           status: 'EN_ATTENTE',
           submittedAt: now,
           updatedAt: now,
-        });
+        };
       }
     } else {
       matricule = await allocateUniqueMatriculeOnline('CL', db);
@@ -1225,6 +1237,32 @@ export function registerUsersRoutes(app: Express): void {
       sessionVersion: 1,
     };
 
+    // 1. Écriture durable atomique dans Firestore AVANT toute validation en RAM (users + utilisateurs + auth_lookup avec exists: false)
+    const durableCommit = await commitDurableRegistrationToFirestore({
+      user: newUser,
+      provider,
+    });
+    if (!durableCommit.ok) {
+      if (durableCommit.code === 'ALREADY_EXISTS') {
+        res.status(409).json({
+          error:
+            'Un compte existe déjà avec ce numéro WhatsApp, cette adresse e-mail ou ce matricule. Veuillez vous connecter.',
+        });
+        return;
+      }
+      res.status(503).json({
+        error:
+          "L'inscription n'a pas pu être enregistrée de façon durable dans Firestore (compte et index). Aucun compte fantôme créé : veuillez réessayer.",
+      });
+      return;
+    }
+
+    if (provider) {
+      db.providers.unshift(provider);
+    }
+    if (createdIdentityVerification) {
+      db.identityVerifications.unshift(createdIdentityVerification);
+    }
     db.users.unshift(newUser);
     if (Array.isArray(db.deletedUserIds) && db.deletedUserIds.includes(newUser.id)) {
       db.deletedUserIds = db.deletedUserIds.filter((id) => id !== newUser.id);
@@ -1267,6 +1305,9 @@ export function registerUsersRoutes(app: Express): void {
       if (provider) {
         db.providers = db.providers.filter((p) => p.id !== provider.id);
       }
+      if (createdIdentityVerification) {
+        db.identityVerifications = db.identityVerifications.filter((v) => v.id !== createdIdentityVerification.id);
+      }
       if (Array.isArray(db.adminNotifications)) {
         db.adminNotifications = db.adminNotifications.filter((n) => n.id !== regNotif.id);
       }
@@ -1276,12 +1317,6 @@ export function registerUsersRoutes(app: Express): void {
       return;
     }
     triggerAutomaticBackup('AUTO_INSCRIPTION');
-    await Promise.race([
-      syncAuthLookupForUser(newUser).catch((err) => {
-        console.warn(`[auth_lookup] Échec sync inscription userId=${newUser.id}:`, err instanceof Error ? err.message : String(err));
-      }),
-      sleepMs(1200),
-    ]);
     clearAuthFailures(rateKey);
     if (hasValidPhone || hasValidEmail) {
       clearCodeLoginFailuresForUser({
@@ -1295,6 +1330,7 @@ export function registerUsersRoutes(app: Express): void {
       token,
       user: sanitizeUser(newUser),
       provider: provider ? sanitizePublicProvider(provider) : null,
+      durablePersisted: true,
     });
   });
 

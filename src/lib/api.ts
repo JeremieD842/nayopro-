@@ -436,6 +436,7 @@ export interface AuthResponse {
   emailSent?: boolean;
   expiresInSec?: number;
   message?: string;
+  durablePersisted?: boolean;
 }
 
 export interface SmartSearchItem {
