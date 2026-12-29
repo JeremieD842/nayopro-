@@ -48,7 +48,9 @@ import {
   getResendApiKeySource,
   getUserSessionVersion,
   IS_SERVERLESS_RUNTIME,
+  auditGhostAccountsReadOnly,
   isBossWhitelistedIp,
+  isRequestAuthenticatedBoss,
   isSafeAttachmentDataUrl,
   isSafeRemoteMediaUrl,
   listPlatformBackups,
@@ -1229,6 +1231,35 @@ export function registerAdminRoutes(app: Express): void {
       repairs,
       users: (Array.isArray(db.users) ? db.users : []).map(sanitizeUserForAdmin),
     });
+  });
+
+  app.get('/api/admin/audit-ghosts', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res) => {
+    if (!isRequestAuthenticatedBoss(req)) {
+      res.status(403).json({ error: 'Accès réservé au Boss Fondateur.' });
+      return;
+    }
+    const rawPageSize = Number(req.query?.pageSize);
+    const pageSize = Number.isFinite(rawPageSize) ? Math.min(50, Math.max(1, Math.floor(rawPageSize))) : 50;
+    const usersPageToken =
+      typeof req.query?.usersPageToken === 'string' ? req.query.usersPageToken.trim().slice(0, 512) : undefined;
+    const utilisateursPageToken =
+      typeof req.query?.utilisateursPageToken === 'string'
+        ? req.query.utilisateursPageToken.trim().slice(0, 512)
+        : undefined;
+
+    try {
+      const report = await auditGhostAccountsReadOnly({
+        pageSize,
+        usersPageToken,
+        utilisateursPageToken,
+      });
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.json(report);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erreur audit Firestore lecture seule.';
+      const status = /absent|manquant|non configuré|autorisation/i.test(msg) ? 503 : 500;
+      res.status(status).json({ error: msg });
+    }
   });
 
   app.get('/api/admin/overview', requireAuth, requireRole('ADMIN'), async (_req, res) => {

@@ -8,7 +8,15 @@ export type ServiceAccountCommitErrorCode =
   | 'PERMISSION_DENIED'
   | 'UNAUTHENTICATED'
   | 'NETWORK_ERROR'
-  | 'FIRESTORE_ERROR';
+  | 'FIRESTORE_ERROR'
+  | 'NOT_FOUND';
+
+export interface FirestoreRestDocument {
+  name: string;
+  fields?: Record<string, unknown>;
+  createTime?: string;
+  updateTime?: string;
+}
 
 export interface ParsedServiceAccount {
   projectId: string;
@@ -414,3 +422,268 @@ export async function firestoreCommitWithServiceAccount(params: {
   }
   return result;
 }
+
+export interface FirestoreListPageResult {
+  ok: boolean;
+  code: 'OK' | ServiceAccountCommitErrorCode;
+  httpStatus: number;
+  message: string;
+  documents: FirestoreRestDocument[];
+  nextPageToken: string | null;
+}
+
+export interface FirestoreGetDocResult {
+  ok: boolean;
+  exists: boolean;
+  code: 'OK' | 'NOT_FOUND' | ServiceAccountCommitErrorCode;
+  httpStatus: number;
+  message: string;
+  document: FirestoreRestDocument | null;
+}
+
+function mapFirestoreHttpFailure(
+  status: number,
+  fsStatus: string
+): { code: ServiceAccountCommitErrorCode; httpStatus: number; message: string } {
+  if (status === 403 || fsStatus === 'PERMISSION_DENIED') {
+    return {
+      code: 'PERMISSION_DENIED',
+      httpStatus: 403,
+      message: 'Le Compte de Service n’a pas l’autorisation IAM Firestore requise.',
+    };
+  }
+  if (status === 401 || fsStatus === 'UNAUTHENTICATED') {
+    return {
+      code: 'UNAUTHENTICATED',
+      httpStatus: 401,
+      message: 'Jeton Compte de Service rejeté par Firestore.',
+    };
+  }
+  return {
+    code: 'FIRESTORE_ERROR',
+    httpStatus: status,
+    message: `Erreur Firestore (HTTP ${status}${fsStatus ? ` ${fsStatus}` : ''}).`,
+  };
+}
+
+export async function firestoreListCollectionPageWithServiceAccount(params: {
+  projectId: string;
+  databaseId: string;
+  collectionId: string;
+  pageSize?: number;
+  pageToken?: string | null;
+  timeoutMs?: number;
+}): Promise<FirestoreListPageResult> {
+  const { projectId, databaseId, collectionId, pageSize = 50, pageToken, timeoutMs = 6500 } = params;
+  const clampedPageSize = Math.min(50, Math.max(1, Math.floor(Number(pageSize) || 50)));
+  const safeCol = String(collectionId || '').trim();
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(safeCol)) {
+    return {
+      ok: false,
+      code: 'FIRESTORE_ERROR',
+      httpStatus: 400,
+      message: 'Nom de collection Firestore invalide.',
+      documents: [],
+      nextPageToken: null,
+    };
+  }
+
+  let accessToken: string;
+  try {
+    accessToken = await getFirebaseServiceAccountAccessToken(projectId);
+  } catch (err) {
+    if (err instanceof FirebaseServiceAccountError) {
+      return { ok: false, code: err.code, httpStatus: 503, message: err.message, documents: [], nextPageToken: null };
+    }
+    return {
+      ok: false,
+      code: 'SERVICE_ACCOUNT_TOKEN_FAILED',
+      httpStatus: 503,
+      message: 'Échec initialisation jeton Compte de Service.',
+      documents: [],
+      nextPageToken: null,
+    };
+  }
+
+  const url = new URL(
+    `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(databaseId)}/documents/${encodeURIComponent(safeCol)}`
+  );
+  url.searchParams.set('pageSize', String(clampedPageSize));
+  const cleanPageToken = typeof pageToken === 'string' ? pageToken.trim() : '';
+  if (cleanPageToken) {
+    url.searchParams.set('pageToken', cleanPageToken);
+  }
+
+  const attemptList = async (bearerToken: string): Promise<FirestoreListPageResult> => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url.toString(), {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${bearerToken}` },
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        const json = (await res.json().catch(() => null)) as {
+          documents?: FirestoreRestDocument[];
+          nextPageToken?: string;
+        } | null;
+        return {
+          ok: true,
+          code: 'OK',
+          httpStatus: res.status,
+          message: 'OK',
+          documents: Array.isArray(json?.documents) ? json.documents : [],
+          nextPageToken: typeof json?.nextPageToken === 'string' && json.nextPageToken ? json.nextPageToken : null,
+        };
+      }
+      const errJson = (await res.json().catch(() => null)) as { error?: { status?: string } } | null;
+      const fsStatus = String(errJson?.error?.status || '').toUpperCase();
+      const mapped = mapFirestoreHttpFailure(res.status, fsStatus);
+      return {
+        ok: false,
+        code: mapped.code,
+        httpStatus: mapped.httpStatus,
+        message: mapped.message,
+        documents: [],
+        nextPageToken: null,
+      };
+    } catch {
+      return {
+        ok: false,
+        code: 'NETWORK_ERROR',
+        httpStatus: 503,
+        message: 'Erreur réseau lors de la lecture paginée Firestore.',
+        documents: [],
+        nextPageToken: null,
+      };
+    } finally {
+      clearTimeout(timeout);
+    }
+  };
+
+  let result = await attemptList(accessToken);
+  if (!result.ok && result.code === 'UNAUTHENTICATED') {
+    clearServiceAccountTokenCache();
+    try {
+      const freshToken = await getFirebaseServiceAccountAccessToken(projectId, { forceRefresh: true });
+      result = await attemptList(freshToken);
+    } catch (err) {
+      if (err instanceof FirebaseServiceAccountError) {
+        return { ok: false, code: err.code, httpStatus: 503, message: err.message, documents: [], nextPageToken: null };
+      }
+    }
+  }
+  return result;
+}
+
+export async function firestoreGetDocumentWithServiceAccount(params: {
+  projectId: string;
+  databaseId: string;
+  collectionId: string;
+  documentId: string;
+  timeoutMs?: number;
+}): Promise<FirestoreGetDocResult> {
+  const { projectId, databaseId, collectionId, documentId, timeoutMs = 5000 } = params;
+  const safeCol = String(collectionId || '').trim();
+  const safeDocId = String(documentId || '').trim();
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(safeCol) || !/^[a-zA-Z0-9_.-]{1,256}$/.test(safeDocId)) {
+    return {
+      ok: false,
+      exists: false,
+      code: 'FIRESTORE_ERROR',
+      httpStatus: 400,
+      message: 'Chemin document Firestore invalide.',
+      document: null,
+    };
+  }
+
+  let accessToken: string;
+  try {
+    accessToken = await getFirebaseServiceAccountAccessToken(projectId);
+  } catch (err) {
+    if (err instanceof FirebaseServiceAccountError) {
+      return { ok: false, exists: false, code: err.code, httpStatus: 503, message: err.message, document: null };
+    }
+    return {
+      ok: false,
+      exists: false,
+      code: 'SERVICE_ACCOUNT_TOKEN_FAILED',
+      httpStatus: 503,
+      message: 'Échec initialisation jeton Compte de Service.',
+      document: null,
+    };
+  }
+
+  const getUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(databaseId)}/documents/${encodeURIComponent(safeCol)}/${encodeURIComponent(safeDocId)}`;
+
+  const attemptGet = async (bearerToken: string): Promise<FirestoreGetDocResult> => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(getUrl, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${bearerToken}` },
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        const doc = (await res.json().catch(() => null)) as FirestoreRestDocument | null;
+        return {
+          ok: true,
+          exists: Boolean(doc?.name),
+          code: 'OK',
+          httpStatus: res.status,
+          message: 'OK',
+          document: doc,
+        };
+      }
+      if (res.status === 404) {
+        return {
+          ok: true,
+          exists: false,
+          code: 'NOT_FOUND',
+          httpStatus: 404,
+          message: 'NOT_FOUND',
+          document: null,
+        };
+      }
+      const errJson = (await res.json().catch(() => null)) as { error?: { status?: string } } | null;
+      const fsStatus = String(errJson?.error?.status || '').toUpperCase();
+      const mapped = mapFirestoreHttpFailure(res.status, fsStatus);
+      return {
+        ok: false,
+        exists: false,
+        code: mapped.code,
+        httpStatus: mapped.httpStatus,
+        message: mapped.message,
+        document: null,
+      };
+    } catch {
+      return {
+        ok: false,
+        exists: false,
+        code: 'NETWORK_ERROR',
+        httpStatus: 503,
+        message: 'Erreur réseau lors du GET ciblé Firestore.',
+        document: null,
+      };
+    } finally {
+      clearTimeout(timeout);
+    }
+  };
+
+  let result = await attemptGet(accessToken);
+  if (!result.ok && result.code === 'UNAUTHENTICATED') {
+    clearServiceAccountTokenCache();
+    try {
+      const freshToken = await getFirebaseServiceAccountAccessToken(projectId, { forceRefresh: true });
+      result = await attemptGet(freshToken);
+    } catch (err) {
+      if (err instanceof FirebaseServiceAccountError) {
+        return { ok: false, exists: false, code: err.code, httpStatus: 503, message: err.message, document: null };
+      }
+    }
+  }
+  return result;
+}
+

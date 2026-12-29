@@ -1,7 +1,12 @@
 import { useMemo, useRef, useState } from 'react';
 import { validateStrictPhone } from '../../../shared/phoneValidation.ts';
 import { isExpertVerifiedStrict } from '../../data/kinshasaData.ts';
-import { api, type AdminMemberDossierResponse } from '../../lib/api.ts';
+import {
+  api,
+  type AdminMemberDossierResponse,
+  type GhostAuditClassification,
+  type GhostAuditResponse,
+} from '../../lib/api.ts';
 import { formatSpaced } from '../../lib/currency.tsx';
 import {
   CATEGORY_CODES,
@@ -159,6 +164,79 @@ export function useAdminMembers(core: AdminCoreContext) {
   const [memberUploadProgress, setMemberUploadProgress] = useState<number | null>(null);
   const [memberUploadLabel, setMemberUploadLabel] = useState<string | null>(null);
   const [savingMemberEdit, setSavingMemberEdit] = useState(false);
+
+  // Audit lecture seule des comptes fantômes (Service Account, paginé par 50)
+  const [ghostAuditOpen, setGhostAuditOpen] = useState(false);
+  const [ghostAuditBusy, setGhostAuditBusy] = useState(false);
+  const [ghostAuditError, setGhostAuditError] = useState<string | null>(null);
+  const [ghostAuditFilter, setGhostAuditFilter] = useState<'ALL' | GhostAuditClassification>('ALL');
+  const [ghostAuditResult, setGhostAuditResult] = useState<GhostAuditResponse | null>(null);
+
+  const handleRunGhostAudit = async (appendNextPage = false) => {
+    if (ghostAuditBusy) return;
+    setGhostAuditOpen(true);
+    setGhostAuditBusy(true);
+    setGhostAuditError(null);
+    if (!appendNextPage) {
+      setGhostAuditFilter('ALL');
+    }
+    try {
+      const res = await api.adminAuditGhosts(
+        appendNextPage && ghostAuditResult
+          ? {
+              pageSize: 50,
+              usersPageToken: ghostAuditResult.nextUsersPageToken ?? '',
+              utilisateursPageToken: ghostAuditResult.nextUtilisateursPageToken ?? '',
+            }
+          : { pageSize: 50 }
+      );
+      if (!appendNextPage || !ghostAuditResult) {
+        setGhostAuditResult(res);
+      } else {
+        const mergedMap = new Map<string, GhostAuditResponse['entries'][number]>();
+        for (const e of ghostAuditResult.entries) {
+          mergedMap.set(e.userId, e);
+        }
+        for (const e of res.entries) {
+          const prev = mergedMap.get(e.userId);
+          if (!prev) {
+            mergedMap.set(e.userId, e);
+          } else {
+            mergedMap.set(e.userId, {
+              ...prev,
+              ...e,
+              inUsers: prev.inUsers || e.inUsers,
+              inUtilisateurs: prev.inUtilisateurs || e.inUtilisateurs,
+              phExists: e.phExists ?? prev.phExists,
+              mtExists: e.mtExists ?? prev.mtExists,
+            });
+          }
+        }
+        const mergedEntries = Array.from(mergedMap.values());
+        setGhostAuditResult({
+          ...res,
+          reads: {
+            usersDocsRead: ghostAuditResult.reads.usersDocsRead + res.reads.usersDocsRead,
+            utilisateursDocsRead: ghostAuditResult.reads.utilisateursDocsRead + res.reads.utilisateursDocsRead,
+            authLookupGets: ghostAuditResult.reads.authLookupGets + res.reads.authLookupGets,
+            totalDocsRead: ghostAuditResult.reads.totalDocsRead + res.reads.totalDocsRead,
+          },
+          summary: {
+            total: mergedEntries.length,
+            durableOk: mergedEntries.filter((e) => e.classification === 'DURABLE OK').length,
+            fantomes: mergedEntries.filter((e) => e.classification === 'FANTÔME').length,
+            orphelins: mergedEntries.filter((e) => e.classification === 'ORPHELIN').length,
+            doublons: mergedEntries.filter((e) => e.classification === 'DOUBLON').length,
+          },
+          entries: mergedEntries,
+        });
+      }
+    } catch (err) {
+      setGhostAuditError(err instanceof Error ? err.message : 'Erreur audit fantômes (lecture seule).');
+    } finally {
+      setGhostAuditBusy(false);
+    }
+  };
 
   const openMemberDossier = async (userId: string) => {
     setDossierLoading(true);
@@ -1460,5 +1538,13 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
     memberCountsByTab,
     filteredMembers,
     subscriptionBuckets,
+    ghostAuditOpen,
+    setGhostAuditOpen,
+    ghostAuditBusy,
+    ghostAuditError,
+    ghostAuditFilter,
+    setGhostAuditFilter,
+    ghostAuditResult,
+    handleRunGhostAudit,
   };
 }

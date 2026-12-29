@@ -72,8 +72,11 @@ import { normalizeKinshasaPhone } from '../src/lib/geo.ts';
 import { classifyPhoneForAudit, normalizeLoginIdentifierPhone } from '../shared/phoneValidation.ts';
 import {
   firestoreCommitWithServiceAccount,
+  firestoreGetDocumentWithServiceAccount,
+  firestoreListCollectionPageWithServiceAccount,
   hasFirebaseServiceAccountConfigured,
   type FirestoreCommitResult,
+  type FirestoreRestDocument,
 } from './firebaseServiceAccount.ts';
 
 export function normalizeSearchStr(val: string): string {
@@ -3765,7 +3768,7 @@ function extractFsBool(field: unknown): boolean {
   return Boolean((field as { booleanValue?: unknown }).booleanValue);
 }
 
-function hashLookupKey(prefix: 'em' | 'ph' | 'mt', normalizedValue: string): string {
+export function hashLookupKey(prefix: 'em' | 'ph' | 'mt', normalizedValue: string): string {
   const digest = crypto.createHash('sha256').update(`nayopro-lookup:${prefix}:${normalizedValue}`).digest('hex').slice(0, 48);
   return `${prefix}_${digest}`;
 }
@@ -4574,3 +4577,384 @@ export async function lookupFirestoreUserForLogin(rawIdentifier: string): Promis
   }
   return null;
 }
+
+export type GhostAuditClassification = 'DURABLE OK' | 'FANTÔME' | 'ORPHELIN' | 'DOUBLON';
+
+export interface GhostAuditEntry {
+  userId: string;
+  matricule: string;
+  name: string;
+  maskedPhone: string;
+  role: string;
+  inUsers: boolean;
+  inUtilisateurs: boolean;
+  hasPhone: boolean;
+  phExists: boolean | null;
+  hasMatricule: boolean;
+  mtExists: boolean | null;
+  classification: GhostAuditClassification;
+  issues: string[];
+  createdAt?: string;
+}
+
+export interface GhostAuditResult {
+  ok: true;
+  pageSize: number;
+  nextUsersPageToken: string | null;
+  nextUtilisateursPageToken: string | null;
+  hasMore: boolean;
+  reads: {
+    usersDocsRead: number;
+    utilisateursDocsRead: number;
+    authLookupGets: number;
+    totalDocsRead: number;
+  };
+  summary: {
+    total: number;
+    durableOk: number;
+    fantomes: number;
+    orphelins: number;
+    doublons: number;
+  };
+  entries: GhostAuditEntry[];
+}
+
+function maskPhoneLast4Only(rawPhone: string): string {
+  const digits = String(rawPhone || '').replace(/\D/g, '');
+  if (!digits) return '—';
+  if (digits.length <= 4) return `***${digits}`;
+  return `***${digits.slice(-4)}`;
+}
+
+async function runWithConcurrencyLimit<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let cursor = 0;
+  const runners = Array.from({ length: Math.min(limit, Math.max(1, items.length)) }, async () => {
+    while (true) {
+      const idx = cursor++;
+      if (idx >= items.length) break;
+      results[idx] = await worker(items[idx]);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
+export async function auditGhostAccountsReadOnly(params: {
+  pageSize?: number;
+  usersPageToken?: string | null;
+  utilisateursPageToken?: string | null;
+} = {}): Promise<GhostAuditResult> {
+  const fbCfg = readServerFirebaseConfig();
+  if (!fbCfg) {
+    throw new Error('Configuration projet Firebase manquante sur le serveur.');
+  }
+  const pageSize = Math.min(50, Math.max(1, Math.floor(Number(params.pageSize) || 50)));
+  const usersToken = typeof params.usersPageToken === 'string' && params.usersPageToken.trim() ? params.usersPageToken.trim() : null;
+  const utilToken =
+    typeof params.utilisateursPageToken === 'string' && params.utilisateursPageToken.trim()
+      ? params.utilisateursPageToken.trim()
+      : null;
+
+  // Si un curseur spécifique est null alors que l'autre page continue, on évite de relire la collection déjà terminée
+  const skipUsersPage = params.usersPageToken === '' && Boolean(utilToken);
+  const skipUtilPage = params.utilisateursPageToken === '' && Boolean(usersToken);
+
+  const [usersRes, utilRes] = await Promise.all([
+    skipUsersPage
+      ? Promise.resolve({
+          ok: true,
+          code: 'OK' as const,
+          httpStatus: 200,
+          message: 'OK',
+          documents: [] as FirestoreRestDocument[],
+          nextPageToken: null,
+        })
+      : firestoreListCollectionPageWithServiceAccount({
+          projectId: fbCfg.projectId,
+          databaseId: fbCfg.databaseId,
+          collectionId: 'users',
+          pageSize,
+          pageToken: usersToken,
+        }),
+    skipUtilPage
+      ? Promise.resolve({
+          ok: true,
+          code: 'OK' as const,
+          httpStatus: 200,
+          message: 'OK',
+          documents: [] as FirestoreRestDocument[],
+          nextPageToken: null,
+        })
+      : firestoreListCollectionPageWithServiceAccount({
+          projectId: fbCfg.projectId,
+          databaseId: fbCfg.databaseId,
+          collectionId: 'utilisateurs',
+          pageSize,
+          pageToken: utilToken,
+        }),
+  ]);
+
+  if (!usersRes.ok) {
+    throw new Error(usersRes.message || `Erreur lecture users/ (${usersRes.code})`);
+  }
+  if (!utilRes.ok) {
+    throw new Error(utilRes.message || `Erreur lecture utilisateurs/ (${utilRes.code})`);
+  }
+
+  let usersDocsRead = usersRes.documents.length;
+  let utilisateursDocsRead = utilRes.documents.length;
+  let authLookupGets = 0;
+
+  interface MergedMemberDraft {
+    userId: string;
+    inUsers: boolean;
+    inUtilisateurs: boolean;
+    name: string;
+    matricule: string;
+    rawPhone: string;
+    role: string;
+    createdAt: string;
+  }
+
+  const byUserId = new Map<string, MergedMemberDraft>();
+  const absorbDoc = (doc: FirestoreRestDocument, source: 'users' | 'utilisateurs') => {
+    const docId = String(doc.name || '').split('/').pop() || '';
+    if (!docId) return;
+    const f = (doc.fields || {}) as Record<string, unknown>;
+    const role = (extractFsString(f.role) || 'CLIENT').toUpperCase();
+    const name = extractFsString(f.name) || extractFsString(f.nom) || docId;
+    const matricule = extractFsString(f.matricule) || extractFsString(f.jobMatricule);
+    const rawPhone = extractFsString(f.phone) || extractFsString(f.telephone);
+    const createdAt = extractFsString(f.createdAt) || String(doc.createTime || '');
+
+    const prev = byUserId.get(docId);
+    if (!prev) {
+      byUserId.set(docId, {
+        userId: docId,
+        inUsers: source === 'users',
+        inUtilisateurs: source === 'utilisateurs',
+        name,
+        matricule,
+        rawPhone,
+        role,
+        createdAt,
+      });
+      return;
+    }
+    if (source === 'users') prev.inUsers = true;
+    if (source === 'utilisateurs') prev.inUtilisateurs = true;
+    if (!prev.name || prev.name === docId) prev.name = name;
+    if (!prev.matricule && matricule) prev.matricule = matricule;
+    if (!prev.rawPhone && rawPhone) prev.rawPhone = rawPhone;
+    if ((!prev.role || prev.role === 'CLIENT') && role) prev.role = role;
+    if (!prev.createdAt && createdAt) prev.createdAt = createdAt;
+  };
+
+  for (const doc of usersRes.documents) absorbDoc(doc, 'users');
+  for (const doc of utilRes.documents) absorbDoc(doc, 'utilisateurs');
+
+  // Exclure le compte Fondateur ADMIN (volontairement exclu d'auth_lookup)
+  const candidates = Array.from(byUserId.values()).filter(
+    (m) => m.role !== 'ADMIN' && m.userId !== 'usr-admin-owner'
+  );
+
+  // En cas de pagination multi-pages, vérifier par GET ciblé le document manquant de l'autre collection
+  const isPaginated = Boolean(usersRes.nextPageToken || utilRes.nextPageToken);
+  if (isPaginated) {
+    const partialMembers = candidates.filter((m) => m.inUsers !== m.inUtilisateurs);
+    await runWithConcurrencyLimit(partialMembers, 10, async (m) => {
+      const targetCol = m.inUsers ? 'utilisateurs' : 'users';
+      const check = await firestoreGetDocumentWithServiceAccount({
+        projectId: fbCfg.projectId,
+        databaseId: fbCfg.databaseId,
+        collectionId: targetCol,
+        documentId: m.userId,
+      });
+      if (targetCol === 'users') usersDocsRead += 1;
+      else utilisateursDocsRead += 1;
+      if (check.ok && check.exists) {
+        if (targetCol === 'users') m.inUsers = true;
+        else m.inUtilisateurs = true;
+      }
+    });
+  }
+
+  // Compter les téléphones normalisés sur la page pour repérer les DOUBLONS
+  const phoneGroups = new Map<string, Set<string>>();
+  const memberPhones = new Map<string, string>();
+  for (const m of candidates) {
+    const phoneNorm = m.rawPhone ? normalizeLoginIdentifierPhone(m.rawPhone) : null;
+    if (phoneNorm?.isPhone && phoneNorm.lookupPhoneDigits) {
+      memberPhones.set(m.userId, phoneNorm.lookupPhoneDigits);
+      const set = phoneGroups.get(phoneNorm.lookupPhoneDigits) || new Set<string>();
+      set.add(m.userId);
+      phoneGroups.set(phoneNorm.lookupPhoneDigits, set);
+    }
+  }
+
+  // Préparer les IDs auth_lookup uniques à vérifier par GET ciblés
+  const lookupTargets = new Set<string>();
+  const perMemberTargets = new Map<
+    string,
+    { phLookupId: string | null; mtCanonLookupId: string | null; mtPaddedLookupId: string | null }
+  >();
+
+  for (const m of candidates) {
+    const phoneDigits = memberPhones.get(m.userId) || '';
+    const phLookupId = phoneDigits ? hashLookupKey('ph', phoneDigits) : null;
+    const rawMatUpper = m.matricule ? normalizeCodeLoginId(m.matricule) : '';
+    const canonMat = m.matricule ? canonicalMatriculeCompareKey(m.matricule) : '';
+    const mtCanonLookupId = canonMat ? hashLookupKey('mt', canonMat) : null;
+    const mtPaddedLookupId = rawMatUpper && rawMatUpper !== canonMat ? hashLookupKey('mt', rawMatUpper) : null;
+
+    perMemberTargets.set(m.userId, { phLookupId, mtCanonLookupId, mtPaddedLookupId });
+    if (phLookupId) lookupTargets.add(phLookupId);
+    if (mtCanonLookupId) lookupTargets.add(mtCanonLookupId);
+  }
+
+  const lookupCache = new Map<string, { exists: boolean; userId: string }>();
+  await runWithConcurrencyLimit(Array.from(lookupTargets), 12, async (lookupId) => {
+    authLookupGets += 1;
+    const res = await firestoreGetDocumentWithServiceAccount({
+      projectId: fbCfg.projectId,
+      databaseId: fbCfg.databaseId,
+      collectionId: 'auth_lookup',
+      documentId: lookupId,
+    });
+    if (!res.ok) {
+      throw new Error(res.message || `Erreur GET auth_lookup/${lookupId}`);
+    }
+    lookupCache.set(lookupId, {
+      exists: res.exists,
+      userId: res.document ? extractFsString(res.document.fields?.userId) : '',
+    });
+  });
+
+  // Fallback GET uniquement pour les matricules dont la forme canonique est absente (anciens index paddés)
+  const paddedFallbacks = new Set<string>();
+  for (const m of candidates) {
+    const t = perMemberTargets.get(m.userId);
+    if (t?.mtCanonLookupId && !lookupCache.get(t.mtCanonLookupId)?.exists && t.mtPaddedLookupId) {
+      paddedFallbacks.add(t.mtPaddedLookupId);
+    }
+  }
+  await runWithConcurrencyLimit(Array.from(paddedFallbacks), 12, async (lookupId) => {
+    authLookupGets += 1;
+    const res = await firestoreGetDocumentWithServiceAccount({
+      projectId: fbCfg.projectId,
+      databaseId: fbCfg.databaseId,
+      collectionId: 'auth_lookup',
+      documentId: lookupId,
+    });
+    if (!res.ok) {
+      throw new Error(res.message || `Erreur GET auth_lookup/${lookupId}`);
+    }
+    lookupCache.set(lookupId, {
+      exists: res.exists,
+      userId: res.document ? extractFsString(res.document.fields?.userId) : '',
+    });
+  });
+
+  let durableOk = 0;
+  let fantomes = 0;
+  let orphelins = 0;
+  let doublons = 0;
+
+  const entries: GhostAuditEntry[] = candidates.map((m) => {
+    const t = perMemberTargets.get(m.userId)!;
+    const phoneDigits = memberPhones.get(m.userId) || '';
+    const hasPhone = Boolean(t.phLookupId);
+    const hasMatricule = Boolean(t.mtCanonLookupId);
+
+    const phState = t.phLookupId ? lookupCache.get(t.phLookupId) : undefined;
+    const phExists = hasPhone ? Boolean(phState?.exists) : null;
+
+    const mtCanonState = t.mtCanonLookupId ? lookupCache.get(t.mtCanonLookupId) : undefined;
+    const mtPadState = t.mtPaddedLookupId ? lookupCache.get(t.mtPaddedLookupId) : undefined;
+    const mtExists = hasMatricule ? Boolean(mtCanonState?.exists || mtPadState?.exists) : null;
+
+    const issues: string[] = [];
+    const samePhoneCount = phoneDigits ? (phoneGroups.get(phoneDigits)?.size || 1) : 0;
+    const phOwnerMismatch = Boolean(
+      phState?.exists && phState.userId && phState.userId !== m.userId
+    );
+    const mtOwner = (mtCanonState?.exists ? mtCanonState.userId : '') || (mtPadState?.exists ? mtPadState.userId : '');
+    const mtOwnerMismatch = Boolean(mtOwner && mtOwner !== m.userId);
+
+    const isDuplicate = samePhoneCount > 1 || phOwnerMismatch;
+    if (samePhoneCount > 1) issues.push(`Téléphone partagé par ${samePhoneCount} comptes`);
+    if (phOwnerMismatch) issues.push(`Index ph_ lié à un autre userId (${phState?.userId})`);
+    if (mtOwnerMismatch) issues.push(`Index mt_ lié à un autre userId (${mtOwner})`);
+
+    const missingIndex = (hasPhone && !phExists) || (hasMatricule && !mtExists) || (!hasPhone && !hasMatricule);
+    if (hasPhone && !phExists) issues.push('Index ph_ manquant');
+    if (hasMatricule && !mtExists) issues.push('Index mt_ manquant');
+    if (!hasPhone && !hasMatricule) issues.push('Aucun téléphone ni matricule indexable');
+
+    const isOrphanSplit = m.inUsers !== m.inUtilisateurs;
+    if (!m.inUsers) issues.push('Absent de users/');
+    if (!m.inUtilisateurs) issues.push('Absent de utilisateurs/');
+
+    let classification: GhostAuditClassification = 'DURABLE OK';
+    if (isDuplicate) {
+      classification = 'DOUBLON';
+      doublons += 1;
+    } else if (missingIndex) {
+      classification = 'FANTÔME';
+      fantomes += 1;
+    } else if (isOrphanSplit || mtOwnerMismatch) {
+      classification = 'ORPHELIN';
+      orphelins += 1;
+    } else {
+      durableOk += 1;
+    }
+
+    return {
+      userId: m.userId,
+      matricule: m.matricule || '—',
+      name: m.name,
+      maskedPhone: maskPhoneLast4Only(m.rawPhone),
+      role: m.role,
+      inUsers: m.inUsers,
+      inUtilisateurs: m.inUtilisateurs,
+      hasPhone,
+      phExists,
+      hasMatricule,
+      mtExists,
+      classification,
+      issues,
+      createdAt: m.createdAt || undefined,
+    };
+  });
+
+  const nextUsersPageToken = usersRes.nextPageToken || null;
+  const nextUtilisateursPageToken = utilRes.nextPageToken || null;
+
+  return {
+    ok: true,
+    pageSize,
+    nextUsersPageToken,
+    nextUtilisateursPageToken,
+    hasMore: Boolean(nextUsersPageToken || nextUtilisateursPageToken),
+    reads: {
+      usersDocsRead,
+      utilisateursDocsRead,
+      authLookupGets,
+      totalDocsRead: usersDocsRead + utilisateursDocsRead + authLookupGets,
+    },
+    summary: {
+      total: entries.length,
+      durableOk,
+      fantomes,
+      orphelins,
+      doublons,
+    },
+    entries,
+  };
+}
+

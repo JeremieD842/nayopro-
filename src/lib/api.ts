@@ -3716,7 +3716,61 @@ export const api = {
     }
     return await res.blob();
   },
+
+  adminAuditGhosts: (params?: {
+    pageSize?: number;
+    usersPageToken?: string;
+    utilisateursPageToken?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.pageSize != null) qs.set('pageSize', String(params.pageSize));
+    if (params?.usersPageToken !== undefined) qs.set('usersPageToken', params.usersPageToken);
+    if (params?.utilisateursPageToken !== undefined) qs.set('utilisateursPageToken', params.utilisateursPageToken);
+    const query = qs.toString();
+    return request<GhostAuditResponse>(`/api/admin/audit-ghosts${query ? `?${query}` : ''}`);
+  },
 };
+
+export type GhostAuditClassification = 'DURABLE OK' | 'FANTÔME' | 'ORPHELIN' | 'DOUBLON';
+
+export interface GhostAuditEntry {
+  userId: string;
+  matricule: string;
+  name: string;
+  maskedPhone: string;
+  role: string;
+  inUsers: boolean;
+  inUtilisateurs: boolean;
+  hasPhone: boolean;
+  phExists: boolean | null;
+  hasMatricule: boolean;
+  mtExists: boolean | null;
+  classification: GhostAuditClassification;
+  issues: string[];
+  createdAt?: string;
+}
+
+export interface GhostAuditResponse {
+  ok: true;
+  pageSize: number;
+  nextUsersPageToken: string | null;
+  nextUtilisateursPageToken: string | null;
+  hasMore: boolean;
+  reads: {
+    usersDocsRead: number;
+    utilisateursDocsRead: number;
+    authLookupGets: number;
+    totalDocsRead: number;
+  };
+  summary: {
+    total: number;
+    durableOk: number;
+    fantomes: number;
+    orphelins: number;
+    doublons: number;
+  };
+  entries: GhostAuditEntry[];
+}
 
 export type CodeSnapshotStateDto =
   | 'accessible_ici'

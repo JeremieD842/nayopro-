@@ -223,7 +223,258 @@ async function runTests() {
     }
   });
 
-  console.log('ALL firebaseServiceAccount + durable registration unit tests passed');
+  // 7. Read-only SA list/get helpers & auditGhostAccountsReadOnly (DURABLE OK / FANTÔME / ORPHELIN / DOUBLON, zero writes, masked phone)
+  await withSavedEnv(async () => {
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON = JSON.stringify({
+      type: 'service_account',
+      project_id: 'nayopro-gratuit',
+      client_email: 'firebase-adminsdk@nayopro-gratuit.iam.gserviceaccount.com',
+      private_key: privateKey,
+    });
+
+    const {
+      firestoreGetDocumentWithServiceAccount,
+      firestoreListCollectionPageWithServiceAccount,
+    } = await import('./firebaseServiceAccount.ts');
+    const { auditGhostAccountsReadOnly, hashLookupKey } = await import('./serverContext.ts');
+
+    const phOk = hashLookupKey('ph', '243853596856');
+    const mtOk = hashLookupKey('mt', 'NAYO-CL-22');
+    const phGhost = hashLookupKey('ph', '243853596857');
+    const mtGhost = hashLookupKey('mt', 'NAYO-CL-21');
+    const phOrphan = hashLookupKey('ph', '243811112222');
+    const mtOrphan = hashLookupKey('mt', 'NAYO-CL-18');
+    const phDup = hashLookupKey('ph', '243899998888');
+    const mtDup1 = hashLookupKey('mt', 'NAYO-CL-30');
+    const mtDup2 = hashLookupKey('mt', 'NAYO-CL-31');
+
+    const usersDocs = [
+      {
+        name: 'projects/nayopro-gratuit/databases/ai-studio-nayoprolexpertis-ba2067fa-7147-4126-907b-5b77b431921a/documents/users/usr-admin-owner',
+        fields: {
+          role: { stringValue: 'ADMIN' },
+          name: { stringValue: 'Boss Nayo' },
+          phone: { stringValue: '+243890000000' },
+        },
+      },
+      {
+        name: 'projects/nayopro-gratuit/databases/ai-studio-nayoprolexpertis-ba2067fa-7147-4126-907b-5b77b431921a/documents/users/usr-ok',
+        fields: {
+          role: { stringValue: 'CLIENT' },
+          name: { stringValue: 'Jean Durable' },
+          matricule: { stringValue: 'NAYO-CL-0022' },
+          phone: { stringValue: '+243853596856' },
+          createdAt: { stringValue: '2026-12-28T10:00:00.000Z' },
+        },
+      },
+      {
+        name: 'projects/nayopro-gratuit/databases/ai-studio-nayoprolexpertis-ba2067fa-7147-4126-907b-5b77b431921a/documents/users/usr-ghost',
+        fields: {
+          role: { stringValue: 'CLIENT' },
+          name: { stringValue: 'Paul Fantome' },
+          matricule: { stringValue: 'NAYO-CL-0021' },
+          phone: { stringValue: '0853596857' },
+        },
+      },
+      {
+        name: 'projects/nayopro-gratuit/databases/ai-studio-nayoprolexpertis-ba2067fa-7147-4126-907b-5b77b431921a/documents/users/usr-orphan',
+        fields: {
+          role: { stringValue: 'CLIENT' },
+          name: { stringValue: 'Marc Orphelin' },
+          matricule: { stringValue: 'NAYO-CL-0018' },
+          phone: { stringValue: '+243811112222' },
+        },
+      },
+      {
+        name: 'projects/nayopro-gratuit/databases/ai-studio-nayoprolexpertis-ba2067fa-7147-4126-907b-5b77b431921a/documents/users/usr-dup-1',
+        fields: {
+          role: { stringValue: 'CLIENT' },
+          name: { stringValue: 'Alice Doublon 1' },
+          matricule: { stringValue: 'NAYO-CL-0030' },
+          phone: { stringValue: '0899998888' },
+        },
+      },
+    ];
+
+    const utilisateursDocs = [
+      {
+        name: 'projects/nayopro-gratuit/databases/ai-studio-nayoprolexpertis-ba2067fa-7147-4126-907b-5b77b431921a/documents/utilisateurs/usr-ok',
+        fields: {
+          role: { stringValue: 'CLIENT' },
+          nom: { stringValue: 'Jean Durable' },
+          matricule: { stringValue: 'NAYO-CL-0022' },
+          telephone: { stringValue: '+243853596856' },
+        },
+      },
+      {
+        name: 'projects/nayopro-gratuit/databases/ai-studio-nayoprolexpertis-ba2067fa-7147-4126-907b-5b77b431921a/documents/utilisateurs/usr-ghost',
+        fields: {
+          role: { stringValue: 'CLIENT' },
+          nom: { stringValue: 'Paul Fantome' },
+          matricule: { stringValue: 'NAYO-CL-0021' },
+          telephone: { stringValue: '0853596857' },
+        },
+      },
+      {
+        name: 'projects/nayopro-gratuit/databases/ai-studio-nayoprolexpertis-ba2067fa-7147-4126-907b-5b77b431921a/documents/utilisateurs/usr-dup-1',
+        fields: {
+          role: { stringValue: 'CLIENT' },
+          nom: { stringValue: 'Alice Doublon 1' },
+          matricule: { stringValue: 'NAYO-CL-0030' },
+          telephone: { stringValue: '0899998888' },
+        },
+      },
+      {
+        name: 'projects/nayopro-gratuit/databases/ai-studio-nayoprolexpertis-ba2067fa-7147-4126-907b-5b77b431921a/documents/utilisateurs/usr-dup-2',
+        fields: {
+          role: { stringValue: 'CLIENT' },
+          nom: { stringValue: 'Alice Doublon 2' },
+          matricule: { stringValue: 'NAYO-CL-0031' },
+          telephone: { stringValue: '+243899998888' },
+        },
+      },
+    ];
+
+    const authLookupDocs = new Map<string, string>([
+      [phOk, 'usr-ok'],
+      [mtOk, 'usr-ok'],
+      [phOrphan, 'usr-orphan'],
+      [mtOrphan, 'usr-orphan'],
+      [phDup, 'usr-dup-1'],
+      [mtDup1, 'usr-dup-1'],
+      [mtDup2, 'usr-dup-2'],
+    ]);
+
+    const origFetch = globalThis.fetch;
+    const firestoreMutations: string[] = [];
+    const requestedUrls: string[] = [];
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method || 'GET').toUpperCase();
+      requestedUrls.push(`${method} ${url}`);
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'mock-sa-read-token', expires_in: 3600 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (method !== 'GET' || url.includes(':commit')) {
+        firestoreMutations.push(`${method} ${url}`);
+        return new Response('{}', { status: 500 });
+      }
+      if (url.includes('/documents/users?')) {
+        return new Response(JSON.stringify({ documents: usersDocs, nextPageToken: 'page-2-users' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/documents/utilisateurs?')) {
+        return new Response(JSON.stringify({ documents: utilisateursDocs }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/documents/users/usr-dup-2')) {
+        return new Response(
+          JSON.stringify({
+            name: 'projects/nayopro-gratuit/databases/ai-studio-nayoprolexpertis-ba2067fa-7147-4126-907b-5b77b431921a/documents/users/usr-dup-2',
+            fields: { role: { stringValue: 'CLIENT' }, name: { stringValue: 'Alice Doublon 2' } },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('/documents/utilisateurs/usr-orphan')) {
+        return new Response(JSON.stringify({ error: { code: 404, status: 'NOT_FOUND' } }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const lookupMatch = url.match(/\/documents\/auth_lookup\/([^?]+)/);
+      if (lookupMatch) {
+        const docId = decodeURIComponent(lookupMatch[1]);
+        const owner = authLookupDocs.get(docId);
+        if (!owner) {
+          return new Response(JSON.stringify({ error: { code: 404, status: 'NOT_FOUND' } }), {
+            status: 404,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            name: `projects/nayopro-gratuit/databases/ai-studio-nayoprolexpertis-ba2067fa-7147-4126-907b-5b77b431921a/documents/auth_lookup/${docId}`,
+            fields: { userId: { stringValue: owner } },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('{}', { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      const pageCheck = await firestoreListCollectionPageWithServiceAccount({
+        projectId: 'nayopro-gratuit',
+        databaseId: 'ai-studio-nayoprolexpertis-ba2067fa-7147-4126-907b-5b77b431921a',
+        collectionId: 'users',
+        pageSize: 120,
+      });
+      assert.equal(pageCheck.ok, true);
+      assert.equal(pageCheck.nextPageToken, 'page-2-users');
+      assert.ok(requestedUrls.some((u) => u.includes('pageSize=50')));
+
+      const missGet = await firestoreGetDocumentWithServiceAccount({
+        projectId: 'nayopro-gratuit',
+        databaseId: 'ai-studio-nayoprolexpertis-ba2067fa-7147-4126-907b-5b77b431921a',
+        collectionId: 'auth_lookup',
+        documentId: phGhost,
+      });
+      assert.equal(missGet.ok, true);
+      assert.equal(missGet.exists, false);
+
+      const report = await auditGhostAccountsReadOnly({ pageSize: 50 });
+      assert.equal(firestoreMutations.length, 0);
+      assert.equal(report.ok, true);
+      assert.equal(report.pageSize, 50);
+      assert.equal(report.hasMore, true);
+      assert.equal(report.nextUsersPageToken, 'page-2-users');
+      assert.equal(report.nextUtilisateursPageToken, null);
+      assert.equal(report.entries.some((e) => e.userId === 'usr-admin-owner'), false);
+
+      const byId = new Map(report.entries.map((e) => [e.userId, e]));
+      assert.equal(byId.get('usr-ok')?.classification, 'DURABLE OK');
+      assert.equal(byId.get('usr-ok')?.maskedPhone, '***6856');
+      assert.equal(byId.get('usr-ghost')?.classification, 'FANTÔME');
+      assert.equal(byId.get('usr-ghost')?.phExists, false);
+      assert.equal(byId.get('usr-ghost')?.mtExists, false);
+      assert.equal(byId.get('usr-orphan')?.classification, 'ORPHELIN');
+      assert.equal(byId.get('usr-orphan')?.inUsers, true);
+      assert.equal(byId.get('usr-orphan')?.inUtilisateurs, false);
+      assert.equal(byId.get('usr-dup-1')?.classification, 'DOUBLON');
+      assert.equal(byId.get('usr-dup-2')?.classification, 'DOUBLON');
+      assert.equal(byId.get('usr-dup-2')?.maskedPhone, '***8888');
+
+      assert.deepEqual(report.summary, {
+        total: 5,
+        durableOk: 1,
+        fantomes: 1,
+        orphelins: 1,
+        doublons: 2,
+      });
+      assert.equal(
+        report.reads.totalDocsRead,
+        report.reads.usersDocsRead + report.reads.utilisateursDocsRead + report.reads.authLookupGets
+      );
+      const serialized = JSON.stringify(report);
+      assert.equal(serialized.includes('0853596857'), false);
+      assert.equal(serialized.includes('243853596856'), false);
+      assert.equal(serialized.includes('0899998888'), false);
+      assert.equal(serialized.includes(phGhost), false);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  console.log('ALL firebaseServiceAccount + durable registration + ghost audit unit tests passed');
 }
 
 runTests().catch((err) => {

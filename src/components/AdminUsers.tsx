@@ -162,6 +162,14 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
     memberCountsByTab,
     filteredMembers,
     subscriptionBuckets,
+    ghostAuditOpen,
+    setGhostAuditOpen,
+    ghostAuditBusy,
+    ghostAuditError,
+    ghostAuditFilter,
+    setGhostAuditFilter,
+    ghostAuditResult,
+    handleRunGhostAudit,
   } = members;
 
   const {
@@ -457,6 +465,15 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
                   loadingText={tx(lang, 'Réparation...', 'Ezali kobongisa...', 'Repairing...', 'Inarekebisha...')}
                   icon={<RefreshCw className="w-3.5 h-3.5" />}
                 />
+              </button>
+              <button
+                type="button"
+                disabled={ghostAuditBusy}
+                onClick={() => void handleRunGhostAudit(false)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#071A3E] text-white border border-[#071A3E] text-xs font-extrabold whitespace-nowrap shrink-0 hover:bg-[#0c275a] disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                <ShieldAlert className="w-3.5 h-3.5 text-[#FFC107]" />
+                <span>{ghostAuditBusy ? 'Audit en cours...' : 'Audit fantômes'}</span>
               </button>
               <button
                 type="button"
@@ -824,6 +841,206 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
               </div>
             )}
           </div>
+
+          {ghostAuditOpen && (
+            <div className="bg-white rounded-2xl border-2 border-[#071A3E]/20 p-4 space-y-3 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <ShieldAlert className="w-4 h-4 text-[#071A3E]" />
+                  <h3 className="text-sm font-extrabold text-[#071A3E]">
+                    Audit comptes fantômes (lecture seule)
+                  </h3>
+                  <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-900 text-[10px] font-extrabold">
+                    Zéro suppression · Zéro réparation auto
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={ghostAuditBusy}
+                    onClick={() => void handleRunGhostAudit(false)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#071A3E] text-white text-xs font-extrabold disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${ghostAuditBusy ? 'animate-spin' : ''}`} />
+                    Actualiser (50)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGhostAuditOpen(false)}
+                    className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-50"
+                  >
+                    Fermer
+                  </button>
+                </div>
+              </div>
+
+              {ghostAuditError && (
+                <div className="rounded-xl bg-rose-50 border border-rose-300 px-3 py-2 text-xs font-bold text-rose-900">
+                  {ghostAuditError}
+                </div>
+              )}
+
+              {ghostAuditBusy && !ghostAuditResult && (
+                <p className="text-xs font-semibold text-slate-600 py-4">
+                  Lecture paginée (50 max) et vérification ciblée ph_ / mt_ en cours...
+                </p>
+              )}
+
+              {ghostAuditResult && (() => {
+                const visibleEntries =
+                  ghostAuditFilter === 'ALL'
+                    ? ghostAuditResult.entries
+                    : ghostAuditResult.entries.filter((e) => e.classification === ghostAuditFilter);
+                const filterButtons: Array<{
+                  id: 'ALL' | 'DURABLE OK' | 'FANTÔME' | 'ORPHELIN' | 'DOUBLON';
+                  label: string;
+                  count: number;
+                  activeCls: string;
+                }> = [
+                  { id: 'ALL', label: 'Tous', count: ghostAuditResult.summary.total, activeCls: 'bg-[#071A3E] text-white border-[#071A3E]' },
+                  { id: 'DURABLE OK', label: 'DURABLE OK', count: ghostAuditResult.summary.durableOk, activeCls: 'bg-emerald-700 text-white border-emerald-700' },
+                  { id: 'FANTÔME', label: 'FANTÔME', count: ghostAuditResult.summary.fantomes, activeCls: 'bg-rose-700 text-white border-rose-700' },
+                  { id: 'ORPHELIN', label: 'ORPHELIN', count: ghostAuditResult.summary.orphelins, activeCls: 'bg-amber-600 text-white border-amber-600' },
+                  { id: 'DOUBLON', label: 'DOUBLON', count: ghostAuditResult.summary.doublons, activeCls: 'bg-purple-700 text-white border-purple-700' },
+                ];
+                return (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap gap-1.5">
+                        {filterButtons.map((fb) => (
+                          <button
+                            key={fb.id}
+                            type="button"
+                            onClick={() => setGhostAuditFilter(fb.id)}
+                            className={`px-2.5 py-1 rounded-lg border text-[11px] font-extrabold transition-colors ${
+                              ghostAuditFilter === fb.id
+                                ? fb.activeCls
+                                : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            {fb.label} ({fb.count})
+                          </button>
+                        ))}
+                      </div>
+                      <span className="text-[11px] font-mono-num text-slate-600">
+                        Lectures Firestore : <strong>{ghostAuditResult.reads.totalDocsRead}</strong> (users:{' '}
+                        {ghostAuditResult.reads.usersDocsRead} · utilisateurs:{' '}
+                        {ghostAuditResult.reads.utilisateursDocsRead} · auth_lookup:{' '}
+                        {ghostAuditResult.reads.authLookupGets})
+                      </span>
+                    </div>
+
+                    <div className="overflow-x-auto rounded-xl border border-slate-200">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600">
+                            <th className="py-2.5 px-3">Matricule</th>
+                            <th className="py-2.5 px-3">Nom</th>
+                            <th className="py-2.5 px-3">Téléphone masqué</th>
+                            <th className="py-2.5 px-2 text-center">users/</th>
+                            <th className="py-2.5 px-2 text-center">utilisateurs/</th>
+                            <th className="py-2.5 px-2 text-center">ph_</th>
+                            <th className="py-2.5 px-2 text-center">mt_</th>
+                            <th className="py-2.5 px-3">Classement</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {visibleEntries.length === 0 ? (
+                            <tr>
+                              <td colSpan={8} className="py-6 text-center text-slate-500">
+                                Aucun compte dans cette catégorie pour les pages chargées.
+                              </td>
+                            </tr>
+                          ) : (
+                            visibleEntries.map((entry) => {
+                              const badgeCls =
+                                entry.classification === 'DURABLE OK'
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                  : entry.classification === 'FANTÔME'
+                                    ? 'bg-rose-50 text-rose-800 border-rose-300'
+                                    : entry.classification === 'ORPHELIN'
+                                      ? 'bg-amber-50 text-amber-900 border-amber-300'
+                                      : 'bg-purple-50 text-purple-900 border-purple-300';
+                              return (
+                                <tr key={entry.userId} className="hover:bg-slate-50/70">
+                                  <td className="py-2.5 px-3 font-mono-num">
+                                    <span className="font-extrabold text-[#071A3E]">{entry.matricule}</span>
+                                    <span className="block text-[10px] text-slate-400 truncate max-w-[140px]">
+                                      {entry.userId}
+                                    </span>
+                                  </td>
+                                  <td className="py-2.5 px-3">
+                                    <span className="font-bold text-[#071A3E]">{entry.name}</span>
+                                    <span className="block text-[10px] text-slate-500">{entry.role}</span>
+                                  </td>
+                                  <td className="py-2.5 px-3 font-mono-num font-bold text-slate-700">
+                                    {entry.maskedPhone}
+                                  </td>
+                                  <td className="py-2.5 px-2 text-center font-extrabold">
+                                    <span className={entry.inUsers ? 'text-emerald-700' : 'text-rose-600'}>
+                                      {entry.inUsers ? '✓' : '✗'}
+                                    </span>
+                                  </td>
+                                  <td className="py-2.5 px-2 text-center font-extrabold">
+                                    <span className={entry.inUtilisateurs ? 'text-emerald-700' : 'text-rose-600'}>
+                                      {entry.inUtilisateurs ? '✓' : '✗'}
+                                    </span>
+                                  </td>
+                                  <td className="py-2.5 px-2 text-center font-extrabold">
+                                    {!entry.hasPhone || entry.phExists === null ? (
+                                      <span className="text-slate-400">—</span>
+                                    ) : (
+                                      <span className={entry.phExists ? 'text-emerald-700' : 'text-rose-600'}>
+                                        {entry.phExists ? '✓' : '✗'}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-2.5 px-2 text-center font-extrabold">
+                                    {!entry.hasMatricule || entry.mtExists === null ? (
+                                      <span className="text-slate-400">—</span>
+                                    ) : (
+                                      <span className={entry.mtExists ? 'text-emerald-700' : 'text-rose-600'}>
+                                        {entry.mtExists ? '✓' : '✗'}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-2.5 px-3">
+                                    <span
+                                      className={`inline-block px-2 py-0.5 rounded border text-[10px] font-extrabold whitespace-nowrap ${badgeCls}`}
+                                    >
+                                      {entry.classification}
+                                    </span>
+                                    {entry.issues.length > 0 && (
+                                      <span className="block text-[10px] text-slate-500 mt-0.5">
+                                        {entry.issues.join(' · ')}
+                                      </span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {ghostAuditResult.hasMore && (
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          disabled={ghostAuditBusy}
+                          onClick={() => void handleRunGhostAudit(true)}
+                          className="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#071A3E] border border-slate-300 text-xs font-extrabold disabled:opacity-60"
+                        >
+                          {ghostAuditBusy ? 'Chargement...' : 'Page suivante (50)'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+          )}
 
           <AdminReconciliationPhase1 />
           <AdminSourcesDiagnostic
