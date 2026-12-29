@@ -170,6 +170,13 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
     setGhostAuditFilter,
     ghostAuditResult,
     handleRunGhostAudit,
+    ghostRepairOpen,
+    setGhostRepairOpen,
+    ghostRepairBusy,
+    ghostRepairError,
+    ghostRepairReport,
+    handleRunGhostRepairPreview,
+    handleExecuteGhostRepair,
   } = members;
 
   const {
@@ -474,6 +481,15 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
               >
                 <ShieldAlert className="w-3.5 h-3.5 text-[#FFC107]" />
                 <span>{ghostAuditBusy ? 'Audit en cours...' : 'Audit fantômes'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={ghostRepairBusy}
+                onClick={() => void handleRunGhostRepairPreview()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500 text-[#071A3E] border border-amber-600 text-xs font-extrabold whitespace-nowrap shrink-0 hover:bg-amber-400 disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>{ghostRepairBusy ? 'Calcul...' : 'Réparer GO 1+2'}</span>
               </button>
               <button
                 type="button"
@@ -841,6 +857,198 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
               </div>
             )}
           </div>
+
+          {ghostRepairOpen && (
+            <div className="bg-white rounded-2xl border-2 border-amber-400 p-4 space-y-3 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <KeyRound className="w-4 h-4 text-amber-700" />
+                  <h3 className="text-sm font-extrabold text-[#071A3E]">
+                    Réparation ciblée GO 1 + GO 2 (CL-0003 ph_ &amp; Maguy CL-0009)
+                  </h3>
+                  <span
+                    className={`px-2 py-0.5 rounded border text-[10px] font-extrabold ${
+                      ghostRepairReport?.mode === 'executed'
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                        : 'bg-amber-50 border-amber-300 text-amber-900'
+                    }`}
+                  >
+                    {ghostRepairReport?.mode === 'executed' ? 'EXÉCUTÉ' : 'APERÇU DRY-RUN'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={ghostRepairBusy}
+                    onClick={() => void handleRunGhostRepairPreview()}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#071A3E] border border-slate-300 text-xs font-extrabold disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${ghostRepairBusy ? 'animate-spin' : ''}`} />
+                    Recalculer dry-run
+                  </button>
+                  {ghostRepairReport &&
+                    ghostRepairReport.mode === 'dry-run' &&
+                    ghostRepairReport.summary.plannedWrites > 0 && (
+                      <button
+                        type="button"
+                        disabled={ghostRepairBusy}
+                        onClick={() => void handleExecuteGhostRepair()}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold disabled:opacity-60"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        {ghostRepairBusy
+                          ? 'Exécution...'
+                          : `Exécuter (${ghostRepairReport.summary.plannedWrites} écriture(s))`}
+                      </button>
+                    )}
+                  <button
+                    type="button"
+                    onClick={() => setGhostRepairOpen(false)}
+                    className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-50"
+                  >
+                    Fermer
+                  </button>
+                </div>
+              </div>
+
+              {ghostRepairError && (
+                <div className="rounded-xl bg-rose-50 border border-rose-300 px-3 py-2 text-xs font-bold text-rose-900">
+                  {ghostRepairError}
+                </div>
+              )}
+
+              {ghostRepairBusy && !ghostRepairReport && (
+                <p className="text-xs font-semibold text-slate-600 py-3">
+                  Chargement de l’aperçu dry-run par GET ciblés...
+                </p>
+              )}
+
+              {ghostRepairReport && (
+                <div className="space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 rounded-xl border border-slate-200 px-3 py-2">
+                    <div className="flex flex-wrap gap-3 font-bold text-[#071A3E]">
+                      <span>Écritures prévues : {ghostRepairReport.summary.plannedWrites}</span>
+                      <span className="text-emerald-700">Appliquées : {ghostRepairReport.summary.appliedWrites}</span>
+                      <span className="text-slate-600">Déjà OK : {ghostRepairReport.summary.skippedOk}</span>
+                      <span className="text-rose-700">Bloquées : {ghostRepairReport.summary.blocked}</span>
+                    </div>
+                    <span className="font-mono-num text-[11px] text-slate-600">
+                      Lectures : {ghostRepairReport.readsCount}
+                      {ghostRepairReport.snapshotId ? ` · Snapshot : ${ghostRepairReport.snapshotId}` : ''}
+                    </span>
+                  </div>
+
+                  <div className="overflow-x-auto rounded-xl border border-slate-200">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600">
+                          <th className="py-2 px-3">Action</th>
+                          <th className="py-2 px-3">Type</th>
+                          <th className="py-2 px-3">Document</th>
+                          <th className="py-2 px-3">Précondition</th>
+                          <th className="py-2 px-3">Détail</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {ghostRepairReport.operations.map((op, idx) => {
+                          const badgeCls =
+                            op.opType === 'CREATE_IF_ABSENT'
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                              : op.opType === 'UPDATE_MATRICULE'
+                                ? 'bg-amber-50 text-amber-900 border-amber-300'
+                                : op.opType === 'SKIP_ALREADY_OK'
+                                  ? 'bg-slate-100 text-slate-700 border-slate-300'
+                                  : 'bg-rose-50 text-rose-800 border-rose-300';
+                          return (
+                            <tr key={`${op.path}-${idx}`}>
+                              <td className="py-2 px-3 font-extrabold whitespace-nowrap text-[#071A3E]">
+                                {op.action === 'ACTION_1_JEREMIE_PH' ? 'Action 1 · CL-0003' : 'Action 2 · Maguy'}
+                              </td>
+                              <td className="py-2 px-3 whitespace-nowrap">
+                                <span className={`px-2 py-0.5 rounded border text-[10px] font-extrabold ${badgeCls}`}>
+                                  {op.opType}
+                                </span>
+                              </td>
+                              <td className="py-2 px-3 font-mono-num text-[11px] break-all max-w-[260px]">
+                                {op.path}
+                              </td>
+                              <td className="py-2 px-3 text-[11px] text-slate-600 whitespace-nowrap">
+                                {op.precondition}
+                              </td>
+                              <td className="py-2 px-3 text-[11px] text-slate-700">{op.detail}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {ghostRepairReport.verification.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-extrabold text-[#071A3E]">
+                        Vérification par GET ciblés ({ghostRepairReport.mode === 'executed' ? 'après exécution' : 'état actuel'})
+                      </p>
+                      <div className="overflow-x-auto rounded-xl border border-slate-200">
+                        <table className="w-full text-left border-collapse text-[11px]">
+                          <thead>
+                            <tr className="bg-slate-50 border-b border-slate-200 font-bold text-slate-600">
+                              <th className="py-2 px-3">Contrôle</th>
+                              <th className="py-2 px-3">Document</th>
+                              <th className="py-2 px-2 text-center">Existe</th>
+                              <th className="py-2 px-3">Matricule</th>
+                              <th className="py-2 px-3">userId</th>
+                              <th className="py-2 px-2 text-center">État</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {ghostRepairReport.verification.map((v) => (
+                              <tr key={v.path}>
+                                <td className="py-1.5 px-3 font-bold text-[#071A3E]">{v.label}</td>
+                                <td className="py-1.5 px-3 font-mono-num text-[10px] break-all max-w-[220px]">{v.path}</td>
+                                <td className="py-1.5 px-2 text-center font-extrabold">
+                                  <span className={v.exists ? 'text-emerald-700' : 'text-rose-600'}>
+                                    {v.exists ? '✓' : '✗'}
+                                  </span>
+                                </td>
+                                <td className="py-1.5 px-3 font-mono-num">{v.matricule || '—'}</td>
+                                <td className="py-1.5 px-3 font-mono-num text-[10px]">{v.ownerUserId || '—'}</td>
+                                <td className="py-1.5 px-2 text-center font-extrabold">
+                                  <span
+                                    className={
+                                      v.status === 'OK'
+                                        ? 'text-emerald-700'
+                                        : v.status === 'WARNING'
+                                          ? 'text-amber-700'
+                                          : 'text-rose-600'
+                                    }
+                                  >
+                                    {v.status}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 text-[11px] text-slate-600">
+                    <p className="font-extrabold text-[#071A3E] mb-1">
+                      IDs enregistrés pour la suite (non exécutés dans GO 1 + GO 2) :
+                    </p>
+                    <ul className="space-y-0.5 font-mono-num text-[10px]">
+                      {ghostRepairReport.pendingRegistry.map((item) => (
+                        <li key={item.group}>
+                          <strong>{item.label}</strong> : {item.userIds.join(', ')}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {ghostAuditOpen && (
             <div className="bg-white rounded-2xl border-2 border-[#071A3E]/20 p-4 space-y-3 shadow-sm">

@@ -6,6 +6,7 @@ import {
   type AdminMemberDossierResponse,
   type GhostAuditClassification,
   type GhostAuditResponse,
+  type GhostRepairResponse,
 } from '../../lib/api.ts';
 import { formatSpaced } from '../../lib/currency.tsx';
 import {
@@ -235,6 +236,51 @@ export function useAdminMembers(core: AdminCoreContext) {
       setGhostAuditError(err instanceof Error ? err.message : 'Erreur audit fantômes (lecture seule).');
     } finally {
       setGhostAuditBusy(false);
+    }
+  };
+
+  // Réparation ciblée GO 1 + GO 2 (aperçu dry-run obligatoire avant bouton Exécuter)
+  const [ghostRepairOpen, setGhostRepairOpen] = useState(false);
+  const [ghostRepairBusy, setGhostRepairBusy] = useState(false);
+  const [ghostRepairError, setGhostRepairError] = useState<string | null>(null);
+  const [ghostRepairReport, setGhostRepairReport] = useState<GhostRepairResponse | null>(null);
+
+  const handleRunGhostRepairPreview = async () => {
+    if (ghostRepairBusy) return;
+    setGhostRepairOpen(true);
+    setGhostRepairBusy(true);
+    setGhostRepairError(null);
+    try {
+      const res = await api.adminRepairGhosts({ dryRun: true });
+      setGhostRepairReport(res);
+    } catch (err) {
+      setGhostRepairError(err instanceof Error ? err.message : 'Erreur aperçu réparation GO 1 + GO 2.');
+    } finally {
+      setGhostRepairBusy(false);
+    }
+  };
+
+  const handleExecuteGhostRepair = async () => {
+    if (ghostRepairBusy) return;
+    if (!ghostRepairReport || ghostRepairReport.mode !== 'dry-run' || ghostRepairReport.summary.plannedWrites === 0) {
+      return;
+    }
+    setGhostRepairBusy(true);
+    setGhostRepairError(null);
+    try {
+      const res = await api.adminRepairGhosts({ dryRun: false });
+      setGhostRepairReport(res);
+      if (res.ok) {
+        notifySuccess(
+          `Réparation GO 1 + GO 2 exécutée : ${res.summary.appliedWrites} écriture(s), snapshot ${res.snapshotId || '—'}.`
+        );
+      } else {
+        setGhostRepairError(res.error || 'Échec réparation Firestore.');
+      }
+    } catch (err) {
+      setGhostRepairError(err instanceof Error ? err.message : 'Erreur exécution réparation GO 1 + GO 2.');
+    } finally {
+      setGhostRepairBusy(false);
     }
   };
 
@@ -1546,5 +1592,12 @@ ${dossier.invoices.map((i) => `<tr><td>${i.invoiceNumber}</td><td>${i.service}</
     setGhostAuditFilter,
     ghostAuditResult,
     handleRunGhostAudit,
+    ghostRepairOpen,
+    setGhostRepairOpen,
+    ghostRepairBusy,
+    ghostRepairError,
+    ghostRepairReport,
+    handleRunGhostRepairPreview,
+    handleExecuteGhostRepair,
   };
 }

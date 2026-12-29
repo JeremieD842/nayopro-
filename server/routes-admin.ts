@@ -128,6 +128,11 @@ import {
   runRule23IsolatedRestoreSelfTest,
 } from './databaseProtectionRule23.ts';
 import { normalizeKinshasaPhone } from '../src/lib/geo.ts';
+import {
+  ALLOWED_GHOST_REPAIR_ACTIONS,
+  runGhostRepairGo1Go2,
+  type GhostRepairActionId,
+} from './ghostRepair.ts';
 
 export function registerAdminRoutes(app: Express): void {
   app.get('/api/admin/boss-verify', requireAuth, requireRole('ADMIN'), (req: AuthenticatedRequest, res) => {
@@ -1257,6 +1262,53 @@ export function registerAdminRoutes(app: Express): void {
       res.json(report);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Erreur audit Firestore lecture seule.';
+      const status = /absent|manquant|non configuré|autorisation/i.test(msg) ? 503 : 500;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  app.post('/api/admin/repair-ghosts', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res) => {
+    if (!isRequestAuthenticatedBoss(req)) {
+      res.status(403).json({ error: 'Accès réservé au Boss Fondateur.' });
+      return;
+    }
+    const rawDryRun = req.body?.dryRun;
+    const dryRun = rawDryRun === false ? false : true;
+    const rawActions = req.body?.actions;
+    let actions: GhostRepairActionId[] = [...ALLOWED_GHOST_REPAIR_ACTIONS];
+    if (Array.isArray(rawActions)) {
+      const invalid = rawActions.find(
+        (a) => typeof a !== 'string' || !ALLOWED_GHOST_REPAIR_ACTIONS.includes(a as GhostRepairActionId)
+      );
+      if (invalid !== undefined || rawActions.length === 0) {
+        res.status(400).json({ error: 'Liste d’actions invalide (ACTION_1_JEREMIE_PH, ACTION_2_MAGUY_CL0009 uniquement).' });
+        return;
+      }
+      actions = Array.from(new Set(rawActions as GhostRepairActionId[]));
+    } else if (rawActions !== undefined) {
+      res.status(400).json({ error: 'Paramètre actions invalide.' });
+      return;
+    }
+
+    try {
+      const report = await runGhostRepairGo1Go2({
+        dryRun,
+        actions,
+        executedBy: req.authUser?.email || 'Boss Fondateur',
+      });
+      if (!dryRun && report.ok && report.summary.appliedWrites > 0) {
+        addAdminLog(
+          'Réparation ciblée comptes fantômes (GO 1 + GO 2)',
+          `Snapshot ${report.snapshotId} · ${report.summary.appliedWrites} écriture(s) · ${report.summary.skippedOk} déjà OK · ${report.summary.blocked} bloqué(s)`,
+          req.authUser?.email || 'Boss Fondateur',
+          getClientIp(req)
+        );
+        saveDatabase();
+      }
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.status(report.ok ? 200 : 500).json(report);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erreur réparation Firestore.';
       const status = /absent|manquant|non configuré|autorisation/i.test(msg) ? 503 : 500;
       res.status(status).json({ error: msg });
     }

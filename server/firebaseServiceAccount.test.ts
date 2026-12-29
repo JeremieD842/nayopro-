@@ -474,7 +474,284 @@ async function runTests() {
     }
   });
 
-  console.log('ALL firebaseServiceAccount + durable registration + ghost audit unit tests passed');
+  // 8. runGhostRepairGo1Go2 (GO 1 CL-0003 ph_ + GO 2 Maguy CL-0009, snapshot first, Benyamin CL-0001 untouched, zero plaintext leaks)
+  await withSavedEnv(async () => {
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON = JSON.stringify({
+      type: 'service_account',
+      project_id: 'nayopro-gratuit',
+      client_email: 'firebase-adminsdk@nayopro-gratuit.iam.gserviceaccount.com',
+      private_key: privateKey,
+    });
+
+    const { hashLookupKey } = await import('./serverContext.ts');
+    const {
+      BENYAMIN_USER_ID,
+      JEREMIE_CL0003_USER_ID,
+      MAGUY_USER_ID,
+      PENDING_GHOST_CLEANUP_REGISTRY,
+      runGhostRepairGo1Go2,
+    } = await import('./ghostRepair.ts');
+
+    const jPhId = hashLookupKey('ph', '243821338794');
+    const jMtCanonId = hashLookupKey('mt', 'NAYO-CL-3');
+    const mPhId = hashLookupKey('ph', '243812345678');
+    const mMtNewId = hashLookupKey('mt', 'NAYO-CL-9');
+    const cl1CanonId = hashLookupKey('mt', 'NAYO-CL-1');
+    const cl1PadId = hashLookupKey('mt', 'NAYO-CL-0001');
+    const dbPrefix =
+      'projects/nayopro-gratuit/databases/ai-studio-nayoprolexpertis-ba2067fa-7147-4126-907b-5b77b431921a/documents';
+
+    const store = new Map<string, { fields: Record<string, unknown> }>([
+      [
+        `users/${JEREMIE_CL0003_USER_ID}`,
+        {
+          fields: {
+            name: { stringValue: 'Jérémie DIMBELE' },
+            matricule: { stringValue: 'NAYO-CL-0003' },
+            role: { stringValue: 'CLIENT' },
+            phone: { stringValue: '+243821338794' },
+            secretCodeHash: { stringValue: 'scrypt:salt:jeremiehash' },
+            passwordHash: { stringValue: 'scrypt:salt:jeremiepw' },
+            codeSecret: { stringValue: '9876' },
+          },
+        },
+      ],
+      [
+        `utilisateurs/${JEREMIE_CL0003_USER_ID}`,
+        {
+          fields: {
+            name: { stringValue: 'Jérémie DIMBELE' },
+            matricule: { stringValue: 'NAYO-CL-0003' },
+            role: { stringValue: 'CLIENT' },
+            phone: { stringValue: '+243821338794' },
+          },
+        },
+      ],
+      [
+        `auth_lookup/${jMtCanonId}`,
+        {
+          fields: {
+            userId: { stringValue: JEREMIE_CL0003_USER_ID },
+            matricule: { stringValue: 'NAYO-CL-0003' },
+          },
+        },
+      ],
+      [
+        `users/${MAGUY_USER_ID}`,
+        {
+          fields: {
+            name: { stringValue: 'Maguy Landa' },
+            matricule: { stringValue: 'NAYO-CL-0001' },
+            role: { stringValue: 'CLIENT' },
+            phone: { stringValue: '+243812345678' },
+            secretHash: { stringValue: 'scrypt:salt:maguyhash' },
+            passwordHash: { stringValue: 'scrypt:salt:maguypw' },
+          },
+        },
+      ],
+      [
+        `utilisateurs/${MAGUY_USER_ID}`,
+        {
+          fields: {
+            name: { stringValue: 'Maguy Landa' },
+            matricule: { stringValue: 'NAYO-CL-0001' },
+            role: { stringValue: 'CLIENT' },
+            phone: { stringValue: '+243812345678' },
+          },
+        },
+      ],
+      [
+        `auth_lookup/${mPhId}`,
+        {
+          fields: {
+            userId: { stringValue: MAGUY_USER_ID },
+            matricule: { stringValue: 'NAYO-CL-0001' },
+            secretHash: { stringValue: 'scrypt:salt:maguyhash' },
+            passwordHash: { stringValue: 'scrypt:salt:maguypw' },
+          },
+        },
+      ],
+      [
+        `auth_lookup/${cl1CanonId}`,
+        {
+          fields: {
+            userId: { stringValue: BENYAMIN_USER_ID },
+            matricule: { stringValue: 'NAYO-CL-0001' },
+          },
+        },
+      ],
+      [
+        `auth_lookup/${cl1PadId}`,
+        {
+          fields: {
+            userId: { stringValue: BENYAMIN_USER_ID },
+            matricule: { stringValue: 'NAYO-CL-0001' },
+          },
+        },
+      ],
+    ]);
+
+    const commitBatches: Array<Array<Record<string, unknown>>> = [];
+    let failSnapshot = false;
+    const origFetch = globalThis.fetch;
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'mock-sa-repair-token', expires_in: 3600 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes(':commit')) {
+        const body = JSON.parse(String(init?.body || '{}')) as { writes: Array<Record<string, unknown>> };
+        const isSnapshot = body.writes.some((w) =>
+          String((w.update as { name?: string })?.name || '').includes('/sauvegardes_admin/')
+        );
+        if (isSnapshot && failSnapshot) {
+          return new Response(JSON.stringify({ error: { code: 500, status: 'INTERNAL' } }), { status: 500 });
+        }
+        commitBatches.push(body.writes);
+        // Apply mutations to in-memory fake Firestore so post-GET verification sees them
+        for (const w of body.writes) {
+          const upd = w.update as { name: string; fields: Record<string, unknown> };
+          const rel = upd.name.replace(`${dbPrefix}/`, '');
+          const prev = store.get(rel);
+          const mask = (w.updateMask as { fieldPaths?: string[] } | undefined)?.fieldPaths;
+          if (mask && prev) {
+            const nextFields = { ...prev.fields };
+            for (const fp of mask) {
+              if (fp in upd.fields) nextFields[fp] = upd.fields[fp];
+            }
+            store.set(rel, { fields: nextFields });
+          } else {
+            store.set(rel, { fields: upd.fields });
+          }
+        }
+        return new Response(JSON.stringify({ writeResults: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const match = url.match(/\/documents\/([^?]+)$/);
+      if (match) {
+        const rel = decodeURIComponent(match[1]);
+        const entry = store.get(rel);
+        if (!entry) {
+          return new Response(JSON.stringify({ error: { code: 404, status: 'NOT_FOUND' } }), { status: 404 });
+        }
+        return new Response(JSON.stringify({ name: `${dbPrefix}/${rel}`, fields: entry.fields }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('{}', { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      // 8a. Dry-run executes ZERO writes and lists 4 planned writes (1 ph_ + 2 matricule + 1 mt_)
+      const dryReport = await runGhostRepairGo1Go2({
+        dryRun: true,
+        actions: ['ACTION_1_JEREMIE_PH', 'ACTION_2_MAGUY_CL0009'],
+        executedBy: 'dimbelejeremie50@gmail.com',
+      });
+      assert.equal(dryReport.ok, true);
+      assert.equal(dryReport.mode, 'dry-run');
+      assert.equal(commitBatches.length, 0);
+      assert.equal(dryReport.summary.plannedWrites, 4);
+      assert.equal(dryReport.summary.appliedWrites, 0);
+      assert.equal(dryReport.pendingRegistry.length, PENDING_GHOST_CLEANUP_REGISTRY.length);
+
+      // 8b. Snapshot failure aborts cleanly with ZERO live mutations
+      failSnapshot = true;
+      const aborted = await runGhostRepairGo1Go2({
+        dryRun: false,
+        actions: ['ACTION_1_JEREMIE_PH', 'ACTION_2_MAGUY_CL0009'],
+        executedBy: 'dimbelejeremie50@gmail.com',
+      });
+      assert.equal(aborted.ok, false);
+      assert.equal(aborted.snapshotWritten, false);
+      assert.equal(commitBatches.length, 0);
+      failSnapshot = false;
+
+      // 8c. Live execution: snapshot FIRST, then 4 writes; Benyamin untouched; zero plaintext leaks
+      const execReport = await runGhostRepairGo1Go2({
+        dryRun: false,
+        actions: ['ACTION_1_JEREMIE_PH', 'ACTION_2_MAGUY_CL0009'],
+        executedBy: 'dimbelejeremie50@gmail.com',
+      });
+      assert.equal(execReport.ok, true);
+      assert.equal(execReport.snapshotWritten, true);
+      assert.equal(commitBatches.length, 2);
+      assert.ok(String((commitBatches[0][0].update as { name: string }).name).includes('/sauvegardes_admin/repair-ghosts-'));
+
+      const liveWrites = commitBatches[1];
+      assert.equal(liveWrites.length, 4);
+      const rawLiveJson = JSON.stringify(liveWrites);
+      assert.equal(rawLiveJson.includes('9876'), false);
+      assert.equal(rawLiveJson.includes('codeSecret'), false);
+      assert.equal(rawLiveJson.includes(BENYAMIN_USER_ID), false);
+      assert.equal(rawLiveJson.includes(cl1CanonId), false);
+      assert.equal(rawLiveJson.includes(cl1PadId), false);
+
+      // Post-execution state checks
+      assert.equal(
+        ((store.get(`auth_lookup/${jPhId}`)?.fields.userId as { stringValue: string })?.stringValue),
+        JEREMIE_CL0003_USER_ID
+      );
+      assert.equal(
+        ((store.get(`auth_lookup/${jPhId}`)?.fields.secretHash as { stringValue: string })?.stringValue),
+        'scrypt:salt:jeremiehash'
+      );
+      assert.equal(
+        ((store.get(`users/${MAGUY_USER_ID}`)?.fields.matricule as { stringValue: string })?.stringValue),
+        'NAYO-CL-0009'
+      );
+      assert.equal(
+        ((store.get(`utilisateurs/${MAGUY_USER_ID}`)?.fields.matricule as { stringValue: string })?.stringValue),
+        'NAYO-CL-0009'
+      );
+      assert.equal(
+        ((store.get(`auth_lookup/${mMtNewId}`)?.fields.userId as { stringValue: string })?.stringValue),
+        MAGUY_USER_ID
+      );
+      // Benyamin's CL-0001 mt_ untouched
+      assert.equal(
+        ((store.get(`auth_lookup/${cl1CanonId}`)?.fields.userId as { stringValue: string })?.stringValue),
+        BENYAMIN_USER_ID
+      );
+      assert.equal(
+        ((store.get(`auth_lookup/${cl1PadId}`)?.fields.userId as { stringValue: string })?.stringValue),
+        BENYAMIN_USER_ID
+      );
+      // No pending IDs touched
+      const allWrittenPaths = liveWrites.map((w) => String((w.update as { name: string }).name)).join(' ');
+      for (const pending of PENDING_GHOST_CLEANUP_REGISTRY) {
+        for (const pid of pending.userIds) {
+          assert.equal(allWrittenPaths.includes(pid), false);
+        }
+      }
+
+      // No secret/raw phone leaked in returned report
+      const reportJson = JSON.stringify(execReport);
+      assert.equal(reportJson.includes('9876'), false);
+      assert.equal(reportJson.includes('scrypt:salt:'), false);
+      assert.equal(reportJson.includes('243821338794'), false);
+      assert.equal(reportJson.includes('243812345678'), false);
+
+      // Verify post-execution targeted GET checks show OK for Jérémie ph_ and Maguy CL-0009
+      const jPhVerify = execReport.verification.find((v) => v.path === `auth_lookup/${jPhId}`);
+      const mMtVerify = execReport.verification.find((v) => v.path === `auth_lookup/${mMtNewId}`);
+      assert.equal(jPhVerify?.status, 'OK');
+      assert.equal(jPhVerify?.ownerUserId, JEREMIE_CL0003_USER_ID);
+      assert.equal(mMtVerify?.status, 'OK');
+      assert.equal(mMtVerify?.ownerUserId, MAGUY_USER_ID);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  console.log('ALL firebaseServiceAccount + durable registration + ghost audit + GO 1/2 repair unit tests passed');
 }
 
 runTests().catch((err) => {

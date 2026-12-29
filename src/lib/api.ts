@@ -3729,7 +3729,67 @@ export const api = {
     const query = qs.toString();
     return request<GhostAuditResponse>(`/api/admin/audit-ghosts${query ? `?${query}` : ''}`);
   },
+
+  adminRepairGhosts: (payload?: {
+    dryRun?: boolean;
+    actions?: GhostRepairActionId[];
+  }) =>
+    request<GhostRepairResponse>('/api/admin/repair-ghosts', {
+      method: 'POST',
+      body: JSON.stringify({
+        dryRun: payload?.dryRun !== false,
+        ...(payload?.actions ? { actions: payload.actions } : {}),
+      }),
+    }),
 };
+
+export type GhostRepairActionId = 'ACTION_1_JEREMIE_PH' | 'ACTION_2_MAGUY_CL0009';
+
+export interface GhostRepairOperation {
+  action: GhostRepairActionId;
+  opType: 'CREATE_IF_ABSENT' | 'UPDATE_MATRICULE' | 'SKIP_ALREADY_OK' | 'BLOCKED';
+  path: string;
+  precondition: string;
+  detail: string;
+  before?: Record<string, string | boolean | null>;
+  after?: Record<string, string | boolean | null>;
+}
+
+export interface GhostRepairVerificationItem {
+  label: string;
+  path: string;
+  exists: boolean;
+  matricule: string | null;
+  ownerUserId: string | null;
+  status: 'OK' | 'WARNING' | 'MISSING';
+}
+
+export interface GhostRepairResponse {
+  ok: boolean;
+  mode: 'dry-run' | 'executed';
+  databaseId: string;
+  snapshotId: string | null;
+  snapshotWritten: boolean;
+  executedAt: string;
+  readsCount: number;
+  summary: {
+    plannedWrites: number;
+    appliedWrites: number;
+    skippedOk: number;
+    blocked: number;
+  };
+  operations: GhostRepairOperation[];
+  verification: GhostRepairVerificationItem[];
+  pendingRegistry: ReadonlyArray<{
+    group: string;
+    label: string;
+    userIds: readonly string[];
+    keepUserId?: string;
+    removeUserId?: string;
+    status: 'EN_ATTENTE_GO';
+  }>;
+  error?: string;
+}
 
 export type GhostAuditClassification = 'DURABLE OK' | 'FANTÔME' | 'ORPHELIN' | 'DOUBLON';
 
