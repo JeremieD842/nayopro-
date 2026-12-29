@@ -2748,12 +2748,7 @@ export function registerPubsRoutes(app: Express): void {
   const MAX_MEDIA_VIDEO_BYTES = 500 * 1024 * 1024;
   const MAX_MEDIA_AUDIO_BYTES = 20 * 1024 * 1024;
   function getCloudinaryConfig(): { cloudName: string; apiKey: string; apiSecret: string; folder: string } | null {
-    let cloudName = (
-      process.env.CLOUDINARY_CLOUD_NAME ||
-      process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME ||
-      process.env.VITE_CLOUDINARY_CLOUD_NAME ||
-      ''
-    ).trim();
+    let cloudName = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
     let apiKey = (process.env.CLOUDINARY_API_KEY || '').trim();
     let apiSecret = (process.env.CLOUDINARY_API_SECRET || '').trim();
     const rawCloudinaryUrl = (process.env.CLOUDINARY_URL || '').trim();
@@ -2774,11 +2769,7 @@ export function registerPubsRoutes(app: Express): void {
         // ignore invalid CLOUDINARY_URL format
       }
     }
-    const rawFolder = (
-      process.env.CLOUDINARY_FOLDER ||
-      process.env.NEXT_PUBLIC_CLOUDINARY_FOLDER ||
-      'panneau_publicitaire'
-    ).trim();
+    const rawFolder = (process.env.CLOUDINARY_FOLDER || 'panneau_publicitaire').trim();
     if (!cloudName || !apiKey || !apiSecret) return null;
     if (/^(TON_API_KEY|TON_API_SECRET|YOUR_API_KEY|YOUR_API_SECRET|API_KEY|API_SECRET)$/i.test(apiKey) ||
         /^(TON_API_KEY|TON_API_SECRET|YOUR_API_KEY|YOUR_API_SECRET|API_KEY|API_SECRET)$/i.test(apiSecret)) {

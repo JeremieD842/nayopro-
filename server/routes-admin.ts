@@ -638,12 +638,7 @@ export function registerAdminRoutes(app: Express): void {
 
       // 1. Si Cloudinary Admin API est configurée côté serveur, lister TOUS les fichiers du compte Cloudinary
       const resolveCloudinaryCreds = (): { cloudName: string; apiKey: string; apiSecret: string } | null => {
-        let cloudName = (
-          process.env.CLOUDINARY_CLOUD_NAME ||
-          process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME ||
-          process.env.VITE_CLOUDINARY_CLOUD_NAME ||
-          ''
-        ).trim();
+        let cloudName = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
         let apiKey = (process.env.CLOUDINARY_API_KEY || '').trim();
         let apiSecret = (process.env.CLOUDINARY_API_SECRET || '').trim();
         const rawUrl = (process.env.CLOUDINARY_URL || '').trim();

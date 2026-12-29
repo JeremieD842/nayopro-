@@ -1450,12 +1450,10 @@ export const bossEmailUnlockTokens = new Map<string, { expiresAt: number; ip: st
 export function verifyBossCredential(password: string, dbState: DatabaseState, user?: StoredUser): boolean {
   if (!password) return false;
   const envPass = !dbState.adminCredentialOverriddenAt ? process.env.ADMIN_PASSCODE?.trim() : '';
-  const envPin = process.env.ADMIN_PIN?.trim();
   if (user?.passwordHash && verifyPassword(password, user.passwordHash)) return true;
   if (envPass && timingSafeEqualSecret(password, envPass)) return true;
   if (dbState.adminCredentialHash && verifyPassword(password, dbState.adminCredentialHash)) return true;
   if (/^\d{4}$/.test(password)) {
-    if (envPin && timingSafeEqualSecret(password, envPin)) return true;
     if (dbState.adminPinHash && verifyPassword(password, dbState.adminPinHash)) return true;
     if (user?.secretCodeHash && verifyPassword(password, user.secretCodeHash)) return true;
   }
@@ -1476,25 +1474,11 @@ export function maskSecretLast4(raw?: string | null): { present: boolean; masked
 }
 
 export function getEnvResendApiKey(): string {
-  return (
-    process.env.RESEND_API_KEY ||
-    process.env.RESEND_KEY ||
-    process.env.RESEND_TOKEN ||
-    process.env.RESEND_SECRET ||
-    process.env.RESEND_API_TOKEN ||
-    process.env.VITE_RESEND_API_KEY ||
-    ''
-  ).trim();
+  return (process.env.RESEND_API_KEY || '').trim();
 }
 
 export function getEnvResendFromEmail(): string {
-  return (
-    process.env.RESEND_FROM_EMAIL ||
-    process.env.RESEND_FROM ||
-    process.env.RESEND_EMAIL ||
-    process.env.VITE_RESEND_FROM_EMAIL ||
-    ''
-  ).trim() || 'contact@nayopro.pro';
+  return (process.env.RESEND_FROM_EMAIL || '').trim() || 'contact@nayopro.pro';
 }
 
 export function getResendApiKeySource(passedState?: DatabaseState): {

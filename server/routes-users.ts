@@ -1490,10 +1490,8 @@ export function registerUsersRoutes(app: Express): void {
     );
 
     if (!validSecret && isBossAccountMatch(db, user, rawIdentifier)) {
-      const envPin = process.env.ADMIN_PIN?.trim();
       const envPass = !db.adminCredentialOverriddenAt ? process.env.ADMIN_PASSCODE?.trim() : '';
       if (
-        (envPin && timingSafeEqualSecret(secretCode, envPin)) ||
         (envPass && timingSafeEqualSecret(secretCode, envPass)) ||
         (db.adminPinHash && verifyPassword(secretCode, db.adminPinHash)) ||
         (db.adminCredentialHash && verifyPassword(secretCode, db.adminCredentialHash)) ||
@@ -2562,11 +2560,9 @@ export function registerUsersRoutes(app: Express): void {
     );
     if (!validPass && isBossCandidate && password.length > 0) {
       const envPass = !db.adminCredentialOverriddenAt ? process.env.ADMIN_PASSCODE?.trim() : '';
-      const envPin = process.env.ADMIN_PIN?.trim();
       if (
         (envPass && timingSafeEqualSecret(password, envPass)) ||
         (db.adminCredentialHash && verifyPassword(password, db.adminCredentialHash)) ||
-        (/^\d{4}$/.test(password) && envPin && timingSafeEqualSecret(password, envPin)) ||
         (/^\d{4}$/.test(password) && db.adminPinHash && verifyPassword(password, db.adminPinHash)) ||
         (/^\d{4}$/.test(password) && user.secretCodeHash && verifyPassword(password, user.secretCodeHash))
       ) {
@@ -2958,7 +2954,6 @@ export function registerUsersRoutes(app: Express): void {
 
       const password = typeof req.body?.password === 'string' ? req.body.password : '';
       const envPass = !db.adminCredentialOverriddenAt ? process.env.ADMIN_PASSCODE?.trim() : '';
-      const envPin = process.env.ADMIN_PIN?.trim();
       let validPass = false;
       if (password.length > 0) {
         if (envPass && timingSafeEqualSecret(password, envPass)) {
@@ -2968,8 +2963,7 @@ export function registerUsersRoutes(app: Express): void {
         } else if (adminUserInDb.passwordHash && verifyPassword(password, adminUserInDb.passwordHash)) {
           validPass = true;
         } else if (/^\d{4}$/.test(password)) {
-          if (envPin && timingSafeEqualSecret(password, envPin)) validPass = true;
-          else if (db.adminPinHash && verifyPassword(password, db.adminPinHash)) validPass = true;
+          if (db.adminPinHash && verifyPassword(password, db.adminPinHash)) validPass = true;
           else if (adminUserInDb.secretCodeHash && verifyPassword(password, adminUserInDb.secretCodeHash)) validPass = true;
         }
       }

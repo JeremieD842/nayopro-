@@ -104,8 +104,7 @@ export function readFirebaseServiceAccountFromEnv(expectedProjectId?: string): P
   const rawJsonEnv = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim() || '';
   const rawClientEmailEnv = process.env.FIREBASE_CLIENT_EMAIL?.trim() || '';
   const rawPrivateKeyEnv = process.env.FIREBASE_PRIVATE_KEY?.trim() || '';
-  const rawProjectIdEnv =
-    process.env.FIREBASE_PROJECT_ID?.trim() || process.env.VITE_FIREBASE_PROJECT_ID?.trim() || '';
+  const rawProjectIdEnv = process.env.FIREBASE_PROJECT_ID?.trim() || '';
 
   let projectId = '';
   let clientEmail = '';

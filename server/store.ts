@@ -613,7 +613,7 @@ function deriveServerlessFallbackVaultKey(): Buffer {
     process.env.VERCEL_PROJECT_ID?.trim() || '',
     process.env.VERCEL_GIT_REPO_ID?.trim() || '',
     process.env.VERCEL_ORG_ID?.trim() || '',
-    process.env.FIREBASE_PROJECT_ID?.trim() || process.env.VITE_FIREBASE_PROJECT_ID?.trim() || '',
+    process.env.FIREBASE_PROJECT_ID?.trim() || '',
     '24h-session-consistency',
   ];
   return crypto.createHash('sha256').update(seedParts.join('|')).digest();
@@ -2376,8 +2376,7 @@ function buildInitialUsers(adminHash: string): StoredUser[] {
 function createInitialState(): DatabaseState {
   const envPass = getEnvAdminPass();
   const adminHash = envPass ? hashPassword(envPass) : null;
-  const envPin = process.env.ADMIN_PIN?.trim();
-  const initialPinHash = envPin && /^\d{4}$/.test(envPin) ? hashPassword(envPin) : null;
+  const initialPinHash = null;
   const state: DatabaseState = {
     adminCredentialHash: adminHash,
     adminPinHash: initialPinHash,
@@ -2534,11 +2533,7 @@ export function hydrateStateFromParsed(
     : envPassOverride
       ? (needsAdminSync ? hashPassword(envPassOverride) : parsed.adminCredentialHash!)
       : (hasExistingAdminHash ? parsed.adminCredentialHash! : null);
-  const envPinOverride = process.env.ADMIN_PIN?.trim();
-  const syncedAdminPinHash =
-    envPinOverride && /^\d{4}$/.test(envPinOverride)
-      ? hashPassword(envPinOverride)
-      : parsed.adminPinHash ?? null;
+  const syncedAdminPinHash = parsed.adminPinHash ?? null;
 
   const rawLoadedUsers = Array.isArray(parsed.users)
     ? [...parsed.users]
