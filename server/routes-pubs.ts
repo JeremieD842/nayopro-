@@ -74,6 +74,12 @@ import {
   sanitizeText,
   triggerAutomaticBackup,
 } from './serverContext.ts';
+import {
+  commitAdActionToFirestore,
+  commitPartnerMutationToFirestore,
+  extractFirebaseIdTokenFromRequest,
+  extractR32ActorFromRequest,
+} from './r32SettingsFirestore.ts';
 
 export function registerPubsRoutes(app: Express): void {
   app.get('/api/provider/dashboard', requireAuth, requireRole('PRESTATAIRE', 'ENTREPRISE'), (req: AuthenticatedRequest, res) => {
@@ -1455,62 +1461,106 @@ export function registerPubsRoutes(app: Express): void {
     return created;
   }
 
-  app.post('/api/admin/ads/:id/action', requireAuth, requireRole('ADMIN'), (req, res) => {
+  app.post('/api/admin/ads/:id/action', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res) => {
     const db = getDb();
+    let wasCreated = false;
     let ad = db.billboardAds.find((a) => a.id === req.params.id);
     if (!ad) {
       ad = upsertMissingBillboardAdFromBody(db, req.params.id, req.body || {}) || undefined;
+      wasCreated = Boolean(ad);
     }
     if (!ad) {
-      res.status(404).json({ error: 'Publicité introuvable.' });
+      res.status(404).json({ error: 'Publicité introuvable.', firestoreConfirmed: false });
       return;
     }
     const action = sanitizeText(req.body?.action, 20).toUpperCase();
     const now = new Date();
+    const oldStatus = ad.status || 'EN ATTENTE';
+    const candidateAd: BillboardAd = { ...ad };
+    let actionLabel = action;
+    let logTitle = '';
+
     if (action === 'ACTIVER') {
-      ad.status = 'ACTIVE';
-      ad.statut = 'actif';
-      ad.startAt = ad.startAt || now.toISOString();
-      ad.endAt = new Date(now.getTime() + ad.durationDays * 86400000).toISOString();
-      addAdminLog(`Activation Pub Panneau (${ad.durationDays}j)`, `${ad.title} — ${ad.providerName}`);
+      candidateAd.status = 'ACTIVE';
+      candidateAd.statut = 'actif';
+      candidateAd.startAt = candidateAd.startAt || now.toISOString();
+      candidateAd.endAt = new Date(now.getTime() + candidateAd.durationDays * 86400000).toISOString();
+      actionLabel = 'Activation';
+      logTitle = `Activation Pub Panneau (${candidateAd.durationDays}j)`;
     } else if (action === 'PAUSER') {
-      ad.status = 'EN PAUSE';
-      ad.statut = 'inactif';
-      addAdminLog('Mise en Pause Pub Panneau', `${ad.title} — ${ad.providerName}`);
+      candidateAd.status = 'EN PAUSE';
+      candidateAd.statut = 'inactif';
+      actionLabel = 'Mise en Pause';
+      logTitle = 'Mise en Pause Pub Panneau';
     } else if (action === 'TERMINER') {
-      ad.status = 'TERMINÉE';
-      ad.statut = 'inactif';
-      ad.endAt = now.toISOString();
-      addAdminLog('Clôture Pub Panneau', `${ad.title} — ${ad.providerName}`);
+      candidateAd.status = 'TERMINÉE';
+      candidateAd.statut = 'inactif';
+      candidateAd.endAt = now.toISOString();
+      actionLabel = 'Clôture';
+      logTitle = 'Clôture Pub Panneau';
     } else if (action === 'PROLONGER') {
-      const baseMs = ad.endAt && Date.parse(ad.endAt) > now.getTime() ? Date.parse(ad.endAt) : now.getTime();
-      if (!ad.startAt) ad.startAt = now.toISOString();
-      ad.status = 'ACTIVE';
-      ad.statut = 'actif';
-      ad.endAt = new Date(baseMs + ad.durationDays * 86400000).toISOString();
-      addAdminLog(`Prolongation Pub Panneau (+${ad.durationDays}j)`, `${ad.title} — ${ad.providerName}`);
+      const baseMs = candidateAd.endAt && Date.parse(candidateAd.endAt) > now.getTime() ? Date.parse(candidateAd.endAt) : now.getTime();
+      if (!candidateAd.startAt) candidateAd.startAt = now.toISOString();
+      candidateAd.status = 'ACTIVE';
+      candidateAd.statut = 'actif';
+      candidateAd.endAt = new Date(baseMs + candidateAd.durationDays * 86400000).toISOString();
+      actionLabel = 'Prolongation';
+      logTitle = `Prolongation Pub Panneau (+${candidateAd.durationDays}j)`;
     } else if (action === 'REFUSER') {
-      ad.status = 'REFUSÉE';
-      ad.statut = 'inactif';
-      addAdminLog('Refus Pub Panneau', `${ad.title} — ${ad.providerName}`);
+      candidateAd.status = 'REFUSÉE';
+      candidateAd.statut = 'inactif';
+      actionLabel = 'Refus';
+      logTitle = 'Refus Pub Panneau';
     } else if (action === 'SUSPENDRE') {
-      ad.status = 'SUSPENDUE';
-      ad.statut = 'inactif';
-      addAdminLog('Suspension Pub Panneau', `${ad.title} — ${ad.providerName}`);
+      candidateAd.status = 'SUSPENDUE';
+      candidateAd.statut = 'inactif';
+      actionLabel = 'Suspension';
+      logTitle = 'Suspension Pub Panneau';
     } else if (action === 'TOGGLE_PIN') {
-      ad.pinnedTop = !ad.pinnedTop;
-      addAdminLog(ad.pinnedTop ? 'Mise en Avant Pub Panneau' : 'Retrait Mise en Avant Pub Panneau', `${ad.title} — ${ad.providerName}`);
+      candidateAd.pinnedTop = !candidateAd.pinnedTop;
+      actionLabel = candidateAd.pinnedTop ? 'Mise en avant' : 'Retrait mise en avant';
+      logTitle = candidateAd.pinnedTop ? 'Mise en Avant Pub Panneau' : 'Retrait Mise en Avant Pub Panneau';
     } else {
-      res.status(400).json({ error: 'Action publicité invalide.' });
+      if (wasCreated) {
+        db.billboardAds = db.billboardAds.filter((a) => a.id !== ad!.id);
+      }
+      res.status(400).json({ error: 'Action publicité invalide.', firestoreConfirmed: false });
       return;
     }
-    ad.updatedAt = new Date().toISOString();
+    candidateAd.updatedAt = now.toISOString();
+
+    const commitRes = await commitAdActionToFirestore({
+      ad: candidateAd,
+      oldStatus,
+      actionLabel,
+      actor: extractR32ActorFromRequest(req),
+      firebaseIdToken: extractFirebaseIdTokenFromRequest(req),
+    });
+
+    if (!commitRes.ok) {
+      if (wasCreated) {
+        db.billboardAds = db.billboardAds.filter((a) => a.id !== ad!.id);
+      }
+      res.status(commitRes.httpStatus || 503).json({
+        error: commitRes.error || 'Enregistrement Firestore non confirmé.',
+        code: commitRes.code,
+        firestoreConfirmed: false,
+      });
+      return;
+    }
+
+    Object.assign(ad, candidateAd);
+    addAdminLog(`${logTitle} (Firestore)`, `${ad.title} — ${ad.providerName}`);
     saveDatabase();
     res.json({
-      ad: resolveBillboardAds(db, false).find((a) => a.id === ad.id) || ad,
+      ad: resolveBillboardAds(db, false).find((a) => a.id === ad!.id) || ad,
       billboardAds: resolveBillboardAds(db, false),
       stats: computePlatformStats(),
       logs: db.adminLogs,
+      firestoreConfirmed: true,
+      confirmedAtIso: commitRes.confirmedAtIso,
+      kinshasaTime: commitRes.kinshasaTime,
+      auditEntry: commitRes.auditEntry,
     });
   });
 
@@ -2198,7 +2248,7 @@ export function registerPubsRoutes(app: Express): void {
     });
   });
 
-  app.post('/api/admin/partners', requireAuth, requireRole('ADMIN'), (req, res) => {
+  app.post('/api/admin/partners', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res) => {
     const db = getDb();
     const name = sanitizeText(req.body?.name, 80);
     const subtitle = sanitizeText(req.body?.subtitle, 100) || undefined;
@@ -2218,7 +2268,7 @@ export function registerPubsRoutes(app: Express): void {
     const partnerPriceCdf = Number(req.body?.partnerPriceCdf) > 0 ? Math.round(Number(req.body.partnerPriceCdf)) : undefined;
     const logoDataUrl = isSafeAttachmentDataUrl(req.body?.logoDataUrl);
     if (name.length < 2) {
-      res.status(400).json({ error: 'Nom du partenaire requis.' });
+      res.status(400).json({ error: 'Nom du partenaire requis.', firestoreConfirmed: false });
       return;
     }
     if (!Array.isArray(db.partners)) db.partners = [];
@@ -2238,8 +2288,28 @@ export function registerPubsRoutes(app: Express): void {
       order: db.partners.length + 1,
       createdAt: new Date().toISOString(),
     };
+
+    const commitRes = await commitPartnerMutationToFirestore({
+      partner,
+      mode: 'upsert',
+      oldSummary: '(nouveau partenaire)',
+      newSummary: `${partner.name} · ACTIF (${partner.partnerPlan || 'MONTH_150K'})`,
+      actionLabel: 'Ajout Partenaire de Confiance',
+      actor: extractR32ActorFromRequest(req),
+      firebaseIdToken: extractFirebaseIdTokenFromRequest(req),
+    });
+
+    if (!commitRes.ok) {
+      res.status(commitRes.httpStatus || 503).json({
+        error: commitRes.error || 'Enregistrement Firestore non confirmé.',
+        code: commitRes.code,
+        firestoreConfirmed: false,
+      });
+      return;
+    }
+
     db.partners.push(partner);
-    addAdminLog('Ajout Partenaire de Confiance', name);
+    addAdminLog('Ajout Partenaire de Confiance (Firestore)', name);
     saveDatabase();
     res.status(201).json({
       partner,
@@ -2247,49 +2317,80 @@ export function registerPubsRoutes(app: Express): void {
       partnerExpiryAlerts: getPartnerExpiryAlerts(db),
       stats: computePlatformStats(),
       logs: db.adminLogs,
+      firestoreConfirmed: true,
+      confirmedAtIso: commitRes.confirmedAtIso,
+      kinshasaTime: commitRes.kinshasaTime,
+      auditEntry: commitRes.auditEntry,
     });
   });
 
-  app.patch('/api/admin/partners/:id', requireAuth, requireRole('ADMIN'), (req, res) => {
+  app.patch('/api/admin/partners/:id', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res) => {
     const db = getDb();
     const partner = (db.partners || []).find((p) => p.id === req.params.id);
     if (!partner) {
-      res.status(404).json({ error: 'Partenaire introuvable.' });
+      res.status(404).json({ error: 'Partenaire introuvable.', firestoreConfirmed: false });
       return;
     }
+    const oldSummary = `${partner.name} · ${partner.status || (partner.active ? 'ACTIF' : 'EN_PAUSE')}`;
+    const candidate: PartnerItem = { ...partner };
+
     if (typeof req.body?.name === 'string' && sanitizeText(req.body.name, 80)) {
-      partner.name = sanitizeText(req.body.name, 80);
+      candidate.name = sanitizeText(req.body.name, 80);
     }
-    if (typeof req.body?.subtitle === 'string') partner.subtitle = sanitizeText(req.body.subtitle, 100) || undefined;
-    if (typeof req.body?.whatsapp === 'string') partner.whatsapp = sanitizeText(req.body.whatsapp, 40) || undefined;
-    if (typeof req.body?.url === 'string') partner.url = sanitizeText(req.body.url, 200) || undefined;
-    if (typeof req.body?.contractStartDate === 'string') partner.contractStartDate = sanitizeText(req.body.contractStartDate, 20) || undefined;
-    if (typeof req.body?.contractEndDate === 'string') partner.contractEndDate = sanitizeText(req.body.contractEndDate, 20) || undefined;
+    if (typeof req.body?.subtitle === 'string') candidate.subtitle = sanitizeText(req.body.subtitle, 100) || undefined;
+    if (typeof req.body?.whatsapp === 'string') candidate.whatsapp = sanitizeText(req.body.whatsapp, 40) || undefined;
+    if (typeof req.body?.url === 'string') candidate.url = sanitizeText(req.body.url, 200) || undefined;
+    if (typeof req.body?.contractStartDate === 'string') candidate.contractStartDate = sanitizeText(req.body.contractStartDate, 20) || undefined;
+    if (typeof req.body?.contractEndDate === 'string') candidate.contractEndDate = sanitizeText(req.body.contractEndDate, 20) || undefined;
     if (typeof req.body?.partnerPlan === 'string') {
       const pp = sanitizeText(req.body.partnerPlan, 20).toUpperCase();
-      if (pp === 'WEEK_50K' || pp === '1_WEEK') partner.partnerPlan = 'WEEK_50K';
-      else if (pp === 'MONTH_150K' || pp === '1_MONTH') partner.partnerPlan = 'MONTH_150K';
-      else if (pp === 'CUSTOM') partner.partnerPlan = 'CUSTOM';
+      if (pp === 'WEEK_50K' || pp === '1_WEEK') candidate.partnerPlan = 'WEEK_50K';
+      else if (pp === 'MONTH_150K' || pp === '1_MONTH') candidate.partnerPlan = 'MONTH_150K';
+      else if (pp === 'CUSTOM') candidate.partnerPlan = 'CUSTOM';
     }
     if (typeof req.body?.partnerPriceCdf === 'number' && req.body.partnerPriceCdf >= 0) {
-      partner.partnerPriceCdf = Math.round(req.body.partnerPriceCdf);
+      candidate.partnerPriceCdf = Math.round(req.body.partnerPriceCdf);
     }
 
     if (typeof req.body?.status === 'string') {
       const s = sanitizeText(req.body.status, 20).toUpperCase();
       if (s === 'ACTIF' || s === 'EN_PAUSE' || s === 'TERMINÉ') {
-        partner.status = s;
-        partner.active = s === 'ACTIF';
+        candidate.status = s;
+        candidate.active = s === 'ACTIF';
       }
     } else if (typeof req.body?.active === 'boolean') {
-      partner.active = req.body.active;
-      partner.status = req.body.active ? 'ACTIF' : 'EN_PAUSE';
+      candidate.active = req.body.active;
+      candidate.status = req.body.active ? 'ACTIF' : 'EN_PAUSE';
     }
     if (req.body?.logoDataUrl) {
       const safe = isSafeAttachmentDataUrl(req.body.logoDataUrl);
-      if (safe) partner.logoDataUrl = safe;
+      if (safe) candidate.logoDataUrl = safe;
     }
-    addAdminLog(partner.active ? 'Activation / Mise à jour Partenaire' : 'Mise en Pause Partenaire', partner.name);
+
+    const commitRes = await commitPartnerMutationToFirestore({
+      partner: candidate,
+      mode: 'upsert',
+      oldSummary,
+      newSummary: `${candidate.name} · ${candidate.status || (candidate.active ? 'ACTIF' : 'EN_PAUSE')}`,
+      actionLabel: candidate.active ? 'Activation / Mise à jour Partenaire' : 'Mise en Pause Partenaire',
+      actor: extractR32ActorFromRequest(req),
+      firebaseIdToken: extractFirebaseIdTokenFromRequest(req),
+    });
+
+    if (!commitRes.ok) {
+      res.status(commitRes.httpStatus || 503).json({
+        error: commitRes.error || 'Enregistrement Firestore non confirmé.',
+        code: commitRes.code,
+        firestoreConfirmed: false,
+      });
+      return;
+    }
+
+    Object.assign(partner, candidate);
+    addAdminLog(
+      partner.active ? 'Activation / Mise à jour Partenaire (Firestore)' : 'Mise en Pause Partenaire (Firestore)',
+      partner.name
+    );
     saveDatabase();
     res.json({
       partner,
@@ -2297,42 +2398,67 @@ export function registerPubsRoutes(app: Express): void {
       partnerExpiryAlerts: getPartnerExpiryAlerts(db),
       stats: computePlatformStats(),
       logs: db.adminLogs,
+      firestoreConfirmed: true,
+      confirmedAtIso: commitRes.confirmedAtIso,
+      kinshasaTime: commitRes.kinshasaTime,
+      auditEntry: commitRes.auditEntry,
     });
   });
 
-  app.post('/api/admin/partners/:id/replace', requireAuth, requireRole('ADMIN'), (req, res) => {
+  app.post('/api/admin/partners/:id/replace', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res) => {
     const db = getDb();
     const oldPartner = (db.partners || []).find((p) => p.id === req.params.id);
     if (!oldPartner) {
-      res.status(404).json({ error: 'Ancien partenaire introuvable.' });
+      res.status(404).json({ error: 'Ancien partenaire introuvable.', firestoreConfirmed: false });
       return;
     }
     const name = sanitizeText(req.body?.name, 80);
     if (name.length < 2) {
-      res.status(400).json({ error: 'Nom du nouveau partenaire requis.' });
+      res.status(400).json({ error: 'Nom du nouveau partenaire requis.', firestoreConfirmed: false });
       return;
     }
     const oldName = oldPartner.name;
-    oldPartner.name = name;
-    oldPartner.subtitle = sanitizeText(req.body?.subtitle, 100) || undefined;
-    oldPartner.whatsapp = sanitizeText(req.body?.whatsapp, 40) || undefined;
-    oldPartner.url = sanitizeText(req.body?.url, 200) || undefined;
-    oldPartner.contractStartDate = sanitizeText(req.body?.contractStartDate, 20) || new Date().toISOString().slice(0, 10);
-    oldPartner.contractEndDate = sanitizeText(req.body?.contractEndDate, 20) || undefined;
+    const candidate: PartnerItem = { ...oldPartner };
+    candidate.name = name;
+    candidate.subtitle = sanitizeText(req.body?.subtitle, 100) || undefined;
+    candidate.whatsapp = sanitizeText(req.body?.whatsapp, 40) || undefined;
+    candidate.url = sanitizeText(req.body?.url, 200) || undefined;
+    candidate.contractStartDate = sanitizeText(req.body?.contractStartDate, 20) || new Date().toISOString().slice(0, 10);
+    candidate.contractEndDate = sanitizeText(req.body?.contractEndDate, 20) || undefined;
     const pp = sanitizeText(req.body?.partnerPlan, 20).toUpperCase();
-    if (pp === 'WEEK_50K' || pp === '1_WEEK') oldPartner.partnerPlan = 'WEEK_50K';
-    else if (pp === 'MONTH_150K' || pp === '1_MONTH') oldPartner.partnerPlan = 'MONTH_150K';
-    else if (pp === 'CUSTOM') oldPartner.partnerPlan = 'CUSTOM';
+    if (pp === 'WEEK_50K' || pp === '1_WEEK') candidate.partnerPlan = 'WEEK_50K';
+    else if (pp === 'MONTH_150K' || pp === '1_MONTH') candidate.partnerPlan = 'MONTH_150K';
+    else if (pp === 'CUSTOM') candidate.partnerPlan = 'CUSTOM';
     if (typeof req.body?.partnerPriceCdf === 'number' && req.body.partnerPriceCdf >= 0) {
-      oldPartner.partnerPriceCdf = Math.round(req.body.partnerPriceCdf);
+      candidate.partnerPriceCdf = Math.round(req.body.partnerPriceCdf);
     }
-    oldPartner.status = 'ACTIF';
-    oldPartner.active = true;
+    candidate.status = 'ACTIF';
+    candidate.active = true;
     const newLogo = isSafeAttachmentDataUrl(req.body?.logoDataUrl);
-    if (newLogo) oldPartner.logoDataUrl = newLogo;
-    else oldPartner.logoDataUrl = undefined;
+    if (newLogo) candidate.logoDataUrl = newLogo;
+    else candidate.logoDataUrl = undefined;
 
-    addAdminLog('Remplacement Partenaire 1-Clic', `${oldName} -> ${name}`);
+    const commitRes = await commitPartnerMutationToFirestore({
+      partner: candidate,
+      mode: 'upsert',
+      oldSummary: `${oldName} · ${oldPartner.status || 'ACTIF'}`,
+      newSummary: `${candidate.name} · ACTIF`,
+      actionLabel: 'Remplacement Partenaire 1-Clic',
+      actor: extractR32ActorFromRequest(req),
+      firebaseIdToken: extractFirebaseIdTokenFromRequest(req),
+    });
+
+    if (!commitRes.ok) {
+      res.status(commitRes.httpStatus || 503).json({
+        error: commitRes.error || 'Enregistrement Firestore non confirmé.',
+        code: commitRes.code,
+        firestoreConfirmed: false,
+      });
+      return;
+    }
+
+    Object.assign(oldPartner, candidate);
+    addAdminLog('Remplacement Partenaire 1-Clic (Firestore)', `${oldName} -> ${name}`);
     saveDatabase();
     res.json({
       partner: oldPartner,
@@ -2340,19 +2466,43 @@ export function registerPubsRoutes(app: Express): void {
       partnerExpiryAlerts: getPartnerExpiryAlerts(db),
       stats: computePlatformStats(),
       logs: db.adminLogs,
+      firestoreConfirmed: true,
+      confirmedAtIso: commitRes.confirmedAtIso,
+      kinshasaTime: commitRes.kinshasaTime,
+      auditEntry: commitRes.auditEntry,
     });
   });
 
-  app.delete('/api/admin/partners/:id', requireAuth, requireRole('ADMIN'), (req, res) => {
+  app.delete('/api/admin/partners/:id', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res) => {
     const db = getDb();
     if (!Array.isArray(db.partners)) db.partners = [];
     const idx = db.partners.findIndex((p) => p.id === req.params.id);
     if (idx === -1) {
-      res.status(404).json({ error: 'Partenaire introuvable.' });
+      res.status(404).json({ error: 'Partenaire introuvable.', firestoreConfirmed: false });
       return;
     }
-    const [removed] = db.partners.splice(idx, 1);
-    addAdminLog('Suppression Partenaire', removed.name);
+    const target = db.partners[idx];
+    const commitRes = await commitPartnerMutationToFirestore({
+      partner: target,
+      mode: 'delete',
+      oldSummary: `${target.name} · ${target.status || (target.active ? 'ACTIF' : 'EN_PAUSE')}`,
+      newSummary: '(supprimé)',
+      actionLabel: 'Suppression Partenaire',
+      actor: extractR32ActorFromRequest(req),
+      firebaseIdToken: extractFirebaseIdTokenFromRequest(req),
+    });
+
+    if (!commitRes.ok) {
+      res.status(commitRes.httpStatus || 503).json({
+        error: commitRes.error || 'Suppression Firestore non confirmée.',
+        code: commitRes.code,
+        firestoreConfirmed: false,
+      });
+      return;
+    }
+
+    db.partners.splice(idx, 1);
+    addAdminLog('Suppression Partenaire (Firestore)', target.name);
     saveDatabase();
     res.json({
       ok: true,
@@ -2360,6 +2510,10 @@ export function registerPubsRoutes(app: Express): void {
       partnerExpiryAlerts: getPartnerExpiryAlerts(db),
       stats: computePlatformStats(),
       logs: db.adminLogs,
+      firestoreConfirmed: true,
+      confirmedAtIso: commitRes.confirmedAtIso,
+      kinshasaTime: commitRes.kinshasaTime,
+      auditEntry: commitRes.auditEntry,
     });
   });
 

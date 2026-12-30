@@ -22,6 +22,7 @@ import { normalizeLoginIdentifierPhone, validateStrictPhone } from '../../shared
 import { tx, useLanguage } from '../lib/i18n.tsx';
 import { Boss2faStepPanel, type Boss2faChallengeState } from './Boss2faStepPanel.tsx';
 import type { ExpertProfile, UserAccount } from '../types.ts';
+import { isRegistrationRoleAllowed, type R32InscriptionsConfig } from '../../shared/r32Settings.ts';
 
 interface AuthBottomDrawerProps {
   isOpen: boolean;
@@ -34,6 +35,7 @@ interface AuthBottomDrawerProps {
     goSubscription?: boolean
   ) => void;
   onOpenConditions?: () => void;
+  inscriptionsConfig?: R32InscriptionsConfig | null;
 }
 
 export const AuthBottomDrawer: React.FC<AuthBottomDrawerProps> = ({
@@ -42,7 +44,9 @@ export const AuthBottomDrawer: React.FC<AuthBottomDrawerProps> = ({
   onClose,
   onAuthenticated,
   onOpenConditions,
+  inscriptionsConfig,
 }) => {
+  const clientSignupStatus = isRegistrationRoleAllowed(inscriptionsConfig, 'CLIENT');
   const { lang } = useLanguage();
   const [mode, setMode] = useState<'client' | 'login'>(initialMode);
   const [name, setName] = useState('');
@@ -80,6 +84,10 @@ export const AuthBottomDrawer: React.FC<AuthBottomDrawerProps> = ({
   const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    if (!clientSignupStatus.allowed) {
+      setErrorMsg(clientSignupStatus.message || 'Les inscriptions clients sont actuellement fermées.');
+      return;
+    }
 
     const hasPhone = phone.trim().length > 0;
     const hasEmail = email.trim().length > 0;
@@ -246,6 +254,11 @@ export const AuthBottomDrawer: React.FC<AuthBottomDrawerProps> = ({
 
         {mode === 'client' ? (
           <form onSubmit={(e) => void handleSignup(e)} className="space-y-3">
+            {!clientSignupStatus.allowed && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-bold">
+                {clientSignupStatus.message || 'Les inscriptions clients sont temporairement fermées par l’administration.'}
+              </div>
+            )}
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 Nom complet (facultatif)
@@ -350,11 +363,17 @@ export const AuthBottomDrawer: React.FC<AuthBottomDrawerProps> = ({
 
             <button
               type="submit"
-              disabled={busy || !conditionsAccepted}
+              disabled={busy || !conditionsAccepted || !clientSignupStatus.allowed}
               className="w-full min-h-[48px] rounded-2xl bg-[#00C2A8] hover:bg-emerald-400 disabled:opacity-50 disabled:cursor-not-allowed text-[#071A3E] font-black text-sm shadow-md flex items-center justify-center gap-2 transition-colors"
             >
               <CheckCircle2 className="w-4 h-4" />
-              <span>{busy ? 'Inscription en cours...' : "S'INSCRIRE"}</span>
+              <span>
+                {!clientSignupStatus.allowed
+                  ? 'INSCRIPTIONS FERMÉES'
+                  : busy
+                    ? 'Inscription en cours...'
+                    : "S'INSCRIRE"}
+              </span>
             </button>
 
             <div className="text-center pt-1">

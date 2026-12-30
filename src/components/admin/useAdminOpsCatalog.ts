@@ -7,6 +7,7 @@ import {
   formatKinshasaClockTime,
   subscribeCielOuvertOnline,
 } from '../../lib/cielOuvertSync.ts';
+import { formatR32SuccessMessage } from '../../lib/r32SettingsSync.ts';
 import {
   DEFAULT_MAX_PRICE_FILTER,
   formatSingleCurrency,
@@ -482,13 +483,13 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
         partnerPriceCdf: newPartnerPriceCdf,
         logoDataUrl: newPartnerLogo || undefined,
       });
-      await publishPartnerOnline(res.partner, { requireGoogleAuth: isFirebaseAdminSignedIn() }).catch(() => null);
+      const okMsg = formatR32SuccessMessage(`Partenaire « ${res.partner.name} » publié`, res);
       setNewPartnerName('');
       setNewPartnerSubtitle('');
       setNewPartnerWhatsapp('');
       setNewPartnerUrl('');
       setNewPartnerLogo('');
-      notifySuccess(tx(lang, `Partenaire « ${res.partner.name} » · Publié avec succès - ${formatHeureCongo()}`, `Moninga « ${res.partner.name} » · Abimi - ${formatHeureCongo()}`, `Partner "${res.partner.name}" · Published - ${formatHeureCongo()}`, `Mshirika "${res.partner.name}" - ${formatHeureCongo()}`));
+      notifySuccess(okMsg);
       loadOverview();
       onDataChanged();
     } catch (err) {
@@ -517,9 +518,9 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
         partnerPriceCdf: editingPartner.partnerPriceCdf,
         logoDataUrl: editingPartner.logoDataUrl || undefined,
       });
-      await publishPartnerOnline(res.partner, { requireGoogleAuth: isFirebaseAdminSignedIn() }).catch(() => null);
+      const okMsg = formatR32SuccessMessage(`Partenaire « ${res.partner.name} » mis à jour`, res);
       setEditingPartner(null);
-      notifySuccess(tx(lang, `Partenaire mis à jour - ${formatHeureCongo()}`, `Moninga abongisami - ${formatHeureCongo()}`, `Partner updated - ${formatHeureCongo()}`, `Mshirika amesasishwa - ${formatHeureCongo()}`));
+      notifySuccess(okMsg);
       loadOverview();
       onDataChanged();
     } catch (err) {
@@ -535,8 +536,8 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
       const currentlyActive = p.active && (p.status || 'ACTIF') === 'ACTIF';
       const nextStatus: PartnerStatus = currentlyActive ? 'EN_PAUSE' : 'ACTIF';
       const res = await api.adminUpdatePartner(p.id, { active: !currentlyActive, status: nextStatus });
-      await publishPartnerOnline(res.partner, { requireGoogleAuth: isFirebaseAdminSignedIn() }).catch(() => null);
-      notifySuccess(tx(lang, `Partenaire « ${p.name} » (${nextStatus}) - ${formatHeureCongo()}`, `Moninga « ${p.name} » (${nextStatus}) - ${formatHeureCongo()}`, `Partner "${p.name}" (${nextStatus}) - ${formatHeureCongo()}`, `Mshirika "${p.name}" (${nextStatus}) - ${formatHeureCongo()}`));
+      const okMsg = formatR32SuccessMessage(`Partenaire « ${p.name} » (${nextStatus})`, res);
+      notifySuccess(okMsg);
       loadOverview();
       onDataChanged();
     } catch (err) {
@@ -559,14 +560,14 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
         contractEndDate: replaceEnd || undefined,
         logoDataUrl: replaceLogo || undefined,
       });
-      await publishPartnerOnline(res.partner, { requireGoogleAuth: isFirebaseAdminSignedIn() }).catch(() => null);
+      const okMsg = formatR32SuccessMessage(`Partenaire « ${res.partner.name} » remplacé`, res);
       setReplacePartnerTarget(null);
       setReplaceName('');
       setReplaceSubtitle('');
       setReplaceWhatsapp('');
       setReplaceUrl('');
       setReplaceLogo('');
-      notifySuccess(tx(lang, `Partenaire remplacé - ${formatHeureCongo()}`, `Moninga akitisami - ${formatHeureCongo()}`, `Partner replaced - ${formatHeureCongo()}`, `Mshirika amebadilishwa - ${formatHeureCongo()}`));
+      notifySuccess(okMsg);
       loadOverview();
       onDataChanged();
     } catch (err) {
@@ -579,9 +580,9 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
   const handleDeletePartner = async (p: PartnerItem) => {
     setActionError(null);
     try {
-      await api.adminDeletePartner(p.id);
-      await deletePartnerOnline(p.id).catch(() => null);
-      notifySuccess(tx(lang, `Partenaire « ${p.name} » supprimé - ${formatHeureCongo()}`, `Moninga « ${p.name} » elongwami - ${formatHeureCongo()}`, `Partner "${p.name}" deleted - ${formatHeureCongo()}`, `Mshirika "${p.name}" amefutwa - ${formatHeureCongo()}`));
+      const res = await api.adminDeletePartner(p.id);
+      const okMsg = formatR32SuccessMessage(`Partenaire « ${p.name} » supprimé`, res);
+      notifySuccess(okMsg);
       loadOverview();
       onDataChanged();
     } catch (err) {
@@ -1293,8 +1294,8 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
       setBroadcasting(true);
       setActionNotice(null);
       try {
-        const srvRes = await api.adminCreateBroadcast(msg).catch(() => null);
-        await saveBroadcastMessageOnline(msg).catch(() => null);
+        const srvRes = await api.adminCreateBroadcast(msg);
+        const okMsg = formatR32SuccessMessage("Message diffusé dans la bande d'annonces", srvRes);
         const fsList = await fetchBroadcastsOnline().catch(() => [] as BroadcastMessageRecord[]);
         const merged = new Map<string, BroadcastMessageRecord>();
         for (const item of [...(srvRes?.broadcasts || []), ...fsList]) {
@@ -1304,7 +1305,7 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
           Array.from(merged.values()).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
         );
         setBroadcastInput('');
-        notifySuccess(tx(lang, 'Message diffusé à tout le monde (visible dans tous les comptes et sur Firebase) !', 'Sango etindami na bato nyonso (na ba comptes nyonso mpe Firebase) !', 'Message broadcast to everyone (visible in all accounts and Firebase)!', 'Ujumbe umetumwa kwa wote!'));
+        notifySuccess(okMsg);
       } catch (err) {
         notifyError(err, tx(lang, 'Erreur diffusion message.', 'Libunga na kotinda sango.', 'Error broadcasting message.', 'Hitilafu ya kutuma ujumbe.'));
       } finally {
@@ -1319,21 +1320,10 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
       setSavingSettings(true);
       try {
         const res = await api.adminUpdateSiteSettings(settingsForm);
+        const okMsg = formatR32SuccessMessage('Paramètres du site', res);
         setSettingsForm(res.siteSettings);
-        await saveSiteSettingsOnline(res.siteSettings, { requireGoogleAuth: isFirebaseAdminSignedIn() }).catch(() => {});
-        await saveRuntimeConfigOnline(
-          { version_site: APP_SITE_VERSION, temps_veille_secondes: DEFAULT_VEILLE_SECONDS },
-          { requireGoogleAuth: isFirebaseAdminSignedIn() }
-        ).catch(() => {});
-        setActionNotice(
-          tx(
-            lang,
-            'Paramètres du site enregistrés dans Firebase et appliqués partout !',
-            'Mabongisi ya site ebombami na Firebase mpe esali bisika nyonso !',
-            'Site settings saved to Firebase and applied everywhere!',
-            'Mipangilio ya tovuti imehifadhiwa kwenye Firebase!'
-          )
-        );
+        // Règle 32 : ne jamais réinitialiser temps_veille_secondes ici.
+        setActionNotice(okMsg);
         loadOverview();
         onDataChanged();
       } catch (err) {
@@ -1377,21 +1367,17 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
             )
           );
         }
+        const rateRes = await api.adminUpdateExchangeRates(tauxUSD, tauxEUR);
+        const rateOkMsg = formatR32SuccessMessage(
+          `Taux & filtre (1 $ = ${tauxUSD} CDF · 1 € = ${tauxEUR} CDF)`,
+          rateRes
+        );
         const saved = await saveAppSettingsDocOnline(
           { maxPriceFilter, tauxUSD, tauxEUR },
           { requireGoogleAuth: isFirebaseAdminSignedIn() }
-        ).catch(() => ({ maxPriceFilter, tauxUSD, tauxEUR } as AppSettingsConfig));
-        await api.adminUpdateExchangeRates(tauxUSD, tauxEUR).catch(() => {});
-        onAppSettingsUpdated?.(saved);
-        setActionNotice(
-          tx(
-            lang,
-            `Enregistré : Moins de ${formatSpaced(saved.maxPriceFilter)} CDF · 1 $ = ${saved.tauxUSD} CDF · 1 € = ${saved.tauxEUR} CDF !`,
-            `Ebombami : Na nse ya ${formatSpaced(saved.maxPriceFilter)} CDF · 1 $ = ${saved.tauxUSD} CDF · 1 € = ${saved.tauxEUR} CDF !`,
-            `Saved: Under ${formatSpaced(saved.maxPriceFilter)} CDF · 1 $ = ${saved.tauxUSD} CDF · 1 € = ${saved.tauxEUR} CDF!`,
-            `Imehifadhiwa: Chini ya ${formatSpaced(saved.maxPriceFilter)} CDF · 1 $ = ${saved.tauxUSD} CDF · 1 € = ${saved.tauxEUR} CDF!`
-          )
         );
+        onAppSettingsUpdated?.(saved);
+        setActionNotice(rateOkMsg);
         loadOverview();
         onDataChanged();
       } catch (err) {
@@ -1535,31 +1521,18 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
       try {
         const cleanName = secCPartnerName.trim();
         const waVal = secCPartnerWhatsapp.trim();
-        const res = await api
-          .adminCreatePartner({
-            name: cleanName,
-            whatsapp: waVal || undefined,
-            url: waVal.startsWith('http') ? waVal : undefined,
-            logoDataUrl: secCPartnerLogo.trim() || undefined,
-          })
-          .catch(() => null);
-        const partnerObj: PartnerItem = res?.partner || {
-          id: `partner_${Date.now()}`,
+        const res = await api.adminCreatePartner({
           name: cleanName,
           whatsapp: waVal || undefined,
-          whatsappUrl: waVal.startsWith('http') ? waVal : undefined,
+          url: waVal.startsWith('http') ? waVal : undefined,
           logoDataUrl: secCPartnerLogo.trim() || undefined,
-          active: true,
-          status: 'ACTIF',
-          order: partnersFirestoreList.length + 1,
-          createdAt: new Date().toISOString(),
-        };
-        await publishPartnerOnline(partnerObj, { requireGoogleAuth: isFirebaseAdminSignedIn() }).catch(() => null);
-        setPartnersFirestoreList((prev) => [partnerObj, ...prev.filter((p) => p.id !== partnerObj.id)]);
+        });
+        const okMsg = formatR32SuccessMessage(`Partenaire « ${res.partner.name} » publié`, res);
+        setPartnersFirestoreList((prev) => [res.partner, ...prev.filter((p) => p.id !== res.partner.id)]);
         setSecCPartnerName('');
         setSecCPartnerLogo('');
         setSecCPartnerWhatsapp('');
-        notifySuccess(tx(lang, `Partenaire « ${partnerObj.name} » publié !`, `Moninga « ${partnerObj.name} » abimi !`, `Partner « ${partnerObj.name} » published!`, `Mshirika « ${partnerObj.name} » amechapishwa!`));
+        notifySuccess(okMsg);
         loadOverview();
         onDataChanged();
       } catch (err) {
@@ -1573,10 +1546,10 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
   const handleDeleteSecCPartner = async (partner: PartnerItem) => {
     await runLocked(`admin-del-sec-c-partner-${partner.id}`, async () => {
       try {
-        await api.adminDeletePartner(partner.id).catch(() => {});
-        await deletePartnerOnline(partner.id).catch(() => null);
+        const res = await api.adminDeletePartner(partner.id);
+        const okMsg = formatR32SuccessMessage(`Partenaire « ${partner.name} » supprimé`, res);
         setPartnersFirestoreList((prev) => prev.filter((p) => p.id !== partner.id));
-        notifySuccess(tx(lang, `Partenaire « ${partner.name} » supprimé.`, `Moninga « ${partner.name} » elongwami.`, `Partner « ${partner.name} » deleted.`, `Mshirika « ${partner.name} » amefutwa.`));
+        notifySuccess(okMsg);
         loadOverview();
         onDataChanged();
       } catch (err) {
@@ -1593,13 +1566,17 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
         const tauxUSD = Math.round(Number(usdRateInput));
         const tauxEUR = Math.round(Number(eurRateInput));
         const maxPriceFilter = Math.round(Number(maxPriceFilterInput)) || DEFAULT_MAX_PRICE_FILTER;
-        await api.adminUpdateExchangeRates(tauxUSD, tauxEUR).catch(() => null);
+        const rateRes = await api.adminUpdateExchangeRates(tauxUSD, tauxEUR);
+        const okMsg = formatR32SuccessMessage(
+          `Taux de change (1 $ = ${tauxUSD} CDF · 1 € = ${tauxEUR} CDF)`,
+          rateRes
+        );
         const saved = await saveAppSettingsDocOnline(
           { maxPriceFilter, tauxUSD, tauxEUR },
           { requireGoogleAuth: isFirebaseAdminSignedIn() }
         ).catch(() => ({ maxPriceFilter, tauxUSD, tauxEUR } as AppSettingsConfig));
         onAppSettingsUpdated?.(saved);
-        setActionNotice(tx(lang, 'Taux de change enregistrés !', 'Taux ya mbongo ebombami !', 'Exchange rates saved!', 'Viwango vya kubadilisha fedha vimehifadhiwa!'));
+        setActionNotice(okMsg);
         loadOverview();
         onDataChanged();
       } catch (err) {
@@ -1632,39 +1609,27 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
         const freeUntilJanuary = globalMsgEnabledInput;
         const maxPriceFilter = Math.round(Number(maxPriceFilterInput)) || DEFAULT_MAX_PRICE_FILTER;
 
-        await api
-          .adminUpdatePricingAndRates({
-            categoryPricing: cleanMatrix,
-            priceExpertCdf,
-            priceVendeurCdf,
-            priceFournisseurCdf,
-            priceEntrepriseCdf,
-            mpesaNumber,
-            mpesaName,
-            freeUntilJanuary,
-            usdToCdf: tauxUSD,
-            eurToCdf: tauxEUR,
-          })
-          .catch(() => {});
-
-        await savePricingRatesOnline(
-          {
-            categoryPricing: cleanMatrix,
-            usdToCdf: tauxUSD,
-            eurToCdf: tauxEUR,
-            freeUntilJanuary,
-          },
-          { requireGoogleAuth: isFirebaseAdminSignedIn() }
-        ).catch(() => null);
-
-        await saveGlobalMessageOnline(
-          {
+        const pricingRes = await api.adminUpdatePricingAndRates({
+          categoryPricing: cleanMatrix,
+          priceExpertCdf,
+          priceVendeurCdf,
+          priceFournisseurCdf,
+          priceEntrepriseCdf,
+          mpesaNumber,
+          mpesaName,
+          freeUntilJanuary,
+          usdToCdf: tauxUSD,
+          eurToCdf: tauxEUR,
+          globalMessage: {
             title: globalMsgTitleInput.trim() || "Période gratuite jusqu'en Janvier",
             subtitle: globalMsgSubtitleInput.trim() || "Inscription gratuite - Abonnement payant à partir de Janvier",
             enabled: globalMsgEnabledInput,
           },
-          { requireGoogleAuth: isFirebaseAdminSignedIn() }
-        ).catch(() => null);
+        });
+        const okMsg = formatR32SuccessMessage(
+          `[ PRIX + TAUX ] (1 $ = ${tauxUSD} CDF · 1 € = ${tauxEUR} CDF)`,
+          pricingRes
+        );
 
         const saved = await saveAppSettingsDocOnline(
           {
@@ -1697,14 +1662,7 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
           categoryPricing: cleanMatrix,
           paymentNumbers: paymentNumbersList,
         });
-        notifySuccess(
-          tx(
-            lang,
-            `[ PRIX + TAUX ] enregistrés (12 tarifs A/B/C + 1$=${tauxUSD} CDF · 1€=${tauxEUR} CDF) !`,
-            `[ PRIX + TAUX ] ebombami (1$=${tauxUSD} CDF · 1€=${tauxEUR} CDF) !`,
-            `[ PRICES + RATES ] saved (12 plans + $1=${tauxUSD} CDF · €1=${tauxEUR} CDF)!`
-          )
-        );
+        notifySuccess(okMsg);
         loadOverview();
         onDataChanged();
       } catch (err) {

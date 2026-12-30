@@ -68,7 +68,8 @@ export type AdminMenu =
   | 'backups'
   | 'boss-alerts'
   | 'bibliotheque-admin'
-  | 'communaute-admin';
+  | 'communaute-admin'
+  | 'journal-r32';
 
 export type MemberTab = 'TOUS' | 'CLIENTS' | 'EXPERTS' | 'VENDEURS' | 'FOURNISSEURS' | 'POSTULANTS' | 'ENTREPRISES';
 export type MemberDateFilter = 'ALL' | 'TODAY' | 'YESTERDAY' | 'WEEK';
@@ -538,6 +539,7 @@ export const ADMIN_I18N: Record<
       backups: 'SAUVEGARDES',
       'bibliotheque-admin': '23. Bibliothèque (Validation)',
       'communaute-admin': '24. Communauté',
+      'journal-r32': '25. Règle 32 & Journal Admin',
     },
     dateFilters: { TODAY: "AUJOURD'HUI", YESTERDAY: 'HIER', WEEK: 'CETTE SEMAINE', ALL: 'TOUT' },
     subTabs: {
@@ -584,6 +586,7 @@ export const ADMIN_I18N: Record<
       backups: 'SAUVEGARDES',
       'bibliotheque-admin': '23. Bibliothèque (Validation)',
       'communaute-admin': '24. Communauté (Lisanga)',
+      'journal-r32': '25. Règle 32 & Journal',
     },
     dateFilters: { TODAY: 'LELO', YESTERDAY: 'LOBI', WEEK: 'POSO OYO', ALL: 'NYONSO' },
     subTabs: {
@@ -630,6 +633,7 @@ export const ADMIN_I18N: Record<
       backups: 'NAKALA ZA AKIBA',
       'bibliotheque-admin': '23. Maktaba (Validation)',
       'communaute-admin': '24. Jumuiya (Communauté)',
+      'journal-r32': '25. Kanuni 32 & Jarida',
     },
     dateFilters: { TODAY: 'LEO', YESTERDAY: 'JANA', WEEK: 'WIKI HII', ALL: 'ZOTE' },
     subTabs: {
@@ -676,6 +680,7 @@ export const ADMIN_I18N: Record<
       backups: 'BACKUPS',
       'bibliotheque-admin': '23. Library (Validation)',
       'communaute-admin': '24. Community',
+      'journal-r32': '25. Rule 32 & Audit Log',
     },
     dateFilters: { TODAY: 'TODAY', YESTERDAY: 'YESTERDAY', WEEK: 'THIS WEEK', ALL: 'ALL' },
     subTabs: {
@@ -722,6 +727,7 @@ export const ADMIN_I18N: Record<
       backups: 'CÓPIAS DE SEGURANÇA',
       'bibliotheque-admin': '23. Biblioteca (Validação)',
       'communaute-admin': '24. Comunidade',
+      'journal-r32': '25. Regra 32 & Registo',
     },
     dateFilters: { TODAY: 'HOJE', YESTERDAY: 'ONTEM', WEEK: 'ESTA SEMANA', ALL: 'TUDO' },
     subTabs: {
@@ -768,6 +774,7 @@ export const ADMIN_I18N: Record<
       backups: 'COPIAS DE SEGURIDAD',
       'bibliotheque-admin': '23. Biblioteca (Validación)',
       'communaute-admin': '24. Comunidad',
+      'journal-r32': '25. Regla 32 y Registro',
     },
     dateFilters: { TODAY: 'HOY', YESTERDAY: 'AYER', WEEK: 'ESTA SEMANA', ALL: 'TODO' },
     subTabs: {

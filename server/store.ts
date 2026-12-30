@@ -118,6 +118,18 @@ import type {
   FileMetadataRecord,
   FileTrashRecord,
 } from '../src/types.ts';
+import type {
+  R32AssistantConfig,
+  R32BandeAnnoncesConfig,
+  R32GlobalMessageConfig,
+  R32InscriptionsConfig,
+  R32MaintenanceStandbyConfig,
+  R32PanneauEtatConfig,
+  R32PartenairesConfig,
+  R32PricingRatesConfig,
+  R32SloganConfig,
+  R32TauxConfig,
+} from '../shared/r32Settings.ts';
 
 export interface StoredPostAccessCode extends PostAccessCodeRecord {
   passwordHash: string;
@@ -303,6 +315,16 @@ export interface DatabaseState {
   nayoCommissionTotalUsd?: number;
   fileMetadata?: FileMetadataRecord[];
   fileTrash?: FileTrashRecord[];
+  r32Taux?: R32TauxConfig;
+  r32PricingRates?: R32PricingRatesConfig;
+  r32GlobalMessage?: R32GlobalMessageConfig;
+  r32BandeAnnonces?: R32BandeAnnoncesConfig;
+  r32Slogan?: R32SloganConfig;
+  r32MaintenanceStandby?: R32MaintenanceStandbyConfig;
+  r32PanneauEtat?: R32PanneauEtatConfig;
+  r32PartenairesConfig?: R32PartenairesConfig;
+  r32InscriptionsConfig?: R32InscriptionsConfig;
+  r32AssistantConfig?: R32AssistantConfig;
 }
 
 export const INITIAL_STAFF_POSTS: StaffPostRecord[] = [

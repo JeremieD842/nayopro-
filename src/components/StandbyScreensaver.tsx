@@ -73,6 +73,12 @@ interface StandbyScreensaverProps {
   onOpenBibliotheque?: () => void;
   onOpenMarket?: () => void;
   globalMessage?: { title: string; subtitle: string; enabled: boolean };
+  panneauEnabled?: boolean;
+  partenairesBannerEnabled?: boolean;
+  tvHeadline?: string;
+  tvTickerText?: string;
+  showSubscriptionsBar?: boolean;
+  latestBroadcast?: string;
 }
 
 function getUsableMediaSrc(val?: string): string {
@@ -185,6 +191,12 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
   onOpenBibliotheque,
   onOpenMarket,
   globalMessage,
+  panneauEnabled = true,
+  partenairesBannerEnabled = true,
+  tvHeadline,
+  tvTickerText,
+  showSubscriptionsBar = true,
+  latestBroadcast,
 }) => {
   const { lang } = useLanguage();
   const { rates } = useCurrency();
@@ -391,29 +403,38 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
     if (featuredExpert) {
       list.push({ id: `expert-${featuredExpert.id}`, kind: 'EXPERT', expert: featuredExpert });
     }
-    if (activeBillboardAds.length > 0) {
-      for (const ad of activeBillboardAds) {
-        const photos = extractStandbyAdPhotos(ad);
-        const videoUrl = extractStandbyAdVideo(ad);
-        const audioUrl = getUsableMediaSrc(ad.audioUrl);
-        const clientLink = normalizeClientLink(ad.lien);
-        list.push({
-          id: `ad-${ad.id}`,
-          kind: 'AD',
-          ad,
-          photos,
-          videoUrl,
-          audioUrl,
-          clientLink,
-        });
+    if (panneauEnabled !== false) {
+      if (activeBillboardAds.length > 0) {
+        for (const ad of activeBillboardAds) {
+          const photos = extractStandbyAdPhotos(ad);
+          const videoUrl = extractStandbyAdVideo(ad);
+          const audioUrl = getUsableMediaSrc(ad.audioUrl);
+          const clientLink = normalizeClientLink(ad.lien);
+          list.push({
+            id: `ad-${ad.id}`,
+            kind: 'AD',
+            ad,
+            photos,
+            videoUrl,
+            audioUrl,
+            clientLink,
+          });
+        }
+      } else {
+        list.push({ id: 'ad-vodacom-airtel-showcase', kind: 'AD' });
       }
-    } else {
-      list.push({ id: 'ad-vodacom-airtel-showcase', kind: 'AD' });
     }
-    list.push({ id: 'partners-showcase', kind: 'PARTNERS', partners: activePartners });
-    list.push({ id: 'ticker-abonnements', kind: 'TICKER' });
+    if (partenairesBannerEnabled !== false) {
+      list.push({ id: 'partners-showcase', kind: 'PARTNERS', partners: activePartners });
+    }
+    if (showSubscriptionsBar !== false) {
+      list.push({ id: 'ticker-abonnements', kind: 'TICKER' });
+    }
+    if (list.length === 0) {
+      list.push({ id: 'partners-showcase', kind: 'PARTNERS', partners: activePartners });
+    }
     return list;
-  }, [activeBillboardAds, activePartners, featuredExpert]);
+  }, [activeBillboardAds, activePartners, featuredExpert, panneauEnabled, partenairesBannerEnabled, showSubscriptionsBar]);
 
   const slidesLengthRef = useRef(slides.length);
   slidesLengthRef.current = slides.length;
@@ -647,7 +668,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
             </p>
             <p className="text-[10px] font-bold uppercase tracking-widest text-[#FFC107] flex items-center gap-1">
               <Moon className="w-3 h-3" />
-              <span>VEILLE AUTOMATIQUE</span>
+              <span>{tvHeadline?.trim() || 'VEILLE AUTOMATIQUE'}</span>
             </p>
           </div>
         </div>
@@ -1119,6 +1140,30 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
                 onOpenSubscription?.();
               },
             },
+            ...(tvTickerText && tvTickerText.trim().length > 0
+              ? [
+                  {
+                    key: 'tv-ticker-custom',
+                    text: tvTickerText.trim(),
+                    onClick: () => {
+                      exitStandby();
+                      onOpenSubscription?.();
+                    },
+                  },
+                ]
+              : []),
+            ...(latestBroadcast && latestBroadcast.trim().length > 0
+              ? [
+                  {
+                    key: 'tv-latest-broadcast',
+                    text: `ANNONCE : ${latestBroadcast.trim()}`,
+                    onClick: () => {
+                      exitStandby();
+                      onOpenSubscription?.();
+                    },
+                  },
+                ]
+              : []),
           ];
 
           return (

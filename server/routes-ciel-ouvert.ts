@@ -42,6 +42,10 @@ import {
   writeCielOuvertScheduleToFirestore,
 } from './cielOuvertFirestore.ts';
 import {
+  appendR32AuditJournalEntry,
+  extractR32ActorFromRequest,
+} from './r32SettingsFirestore.ts';
+import {
   type AuthenticatedRequest,
   checkPublicActionRateLimit,
   clearCodeLoginFailuresForUser,
@@ -778,6 +782,18 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     );
     saveDatabase();
     broadcastLiveLobbyUpdate();
+    await appendR32AuditJournalEntry(
+      {
+        settingKey: 'ciel_ouvert',
+        settingLabel: 'Marché Ciel Ouvert (Configuration)',
+        firestorePath: 'parametres/ciel_ouvert',
+        oldValue: `${prev.enabled ? 'ACTIVÉ' : 'DÉSACTIVÉ'} (${prev.mode}) · ${prev.dailyStartTime}→${prev.dailyEndTime}`,
+        newValue: `${enabled ? 'ACTIVÉ' : 'DÉSACTIVÉ'} (${mode}) · ${dailyStartTime}→${dailyEndTime}`,
+        actor: extractR32ActorFromRequest(req),
+        source: 'admin_ciel_ouvert_schedule',
+      },
+      { firebaseIdToken: extractFirebaseIdTokenFromRequest(req) }
+    ).catch(() => {});
     res.json({
       schedule: nextSchedule,
       marketWindow: computeCielOuvertMarketWindow(nextSchedule),
@@ -861,6 +877,18 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       getClientIp(req)
     );
     saveDatabase();
+    await appendR32AuditJournalEntry(
+      {
+        settingKey: 'ciel_ouvert',
+        settingLabel: 'Marché Ciel Ouvert (Interrupteur)',
+        firestorePath: 'parametres/ciel_ouvert',
+        oldValue: `${prev.enabled ? 'ACTIVÉ' : 'DÉSACTIVÉ'} (${prev.mode})`,
+        newValue: `${enabled ? `ACTIVÉ (${mode})` : 'DÉSACTIVÉ (FERME)'}`,
+        actor: extractR32ActorFromRequest(req),
+        source: 'admin_ciel_ouvert_toggle',
+      },
+      { firebaseIdToken: extractFirebaseIdTokenFromRequest(req) }
+    ).catch(() => {});
     res.json({
       schedule: nextSchedule,
       marketWindow: computeCielOuvertMarketWindow(nextSchedule),

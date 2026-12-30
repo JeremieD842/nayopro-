@@ -23,6 +23,12 @@ import {
   resolveSubscriptionConfig,
   sanitizeCategoryPricing,
 } from '../src/lib/currencyMath.ts';
+import {
+  commitR32DocsWithAudit,
+  extractFirebaseIdTokenFromRequest,
+  extractR32ActorFromRequest,
+  resolveAuthoritativeR32Bundle,
+} from './r32SettingsFirestore.ts';
 import type {
   AccountCategory,
   CountryRestrictionStatus,
@@ -2033,25 +2039,77 @@ export function registerAdminRoutes(app: Express): void {
     res.json({ ok: true, removed, remaining: db.materialOrders.length + db.quotes.length + (db.commerceOrders?.length || 0) });
   });
 
-  app.post('/api/admin/broadcasts', requireAuth, requireRole('ADMIN'), (req, res) => {
+  app.post('/api/admin/broadcasts', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res) => {
     const db = getDb();
     const message = sanitizeText(req.body?.message, 1500);
     if (!message) {
-      res.status(400).json({ error: 'Écrivez un message de diffusion.' });
+      res.status(400).json({ error: 'Écrivez un message de diffusion.', firestoreConfirmed: false });
       return;
     }
-    if (!Array.isArray(db.broadcasts)) db.broadcasts = [];
+    const firebaseIdToken = extractFirebaseIdTokenFromRequest(req);
+    const actor = extractR32ActorFromRequest(req);
+    const prevBundle = await resolveAuthoritativeR32Bundle(db, { firebaseIdToken });
+    const nowIso = new Date().toISOString();
     const broadcast = {
       id: `bc_${Date.now()}`,
       message,
       sender: sanitizeText(req.body?.sender, 120) || 'Adem NAYOpro (Fondateur)',
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
     };
-    db.broadcasts.unshift(broadcast);
-    db.broadcasts = db.broadcasts.slice(0, 100);
-    addAdminLog('Message Diffusion Globale', message.slice(0, 80));
+    const nextItems = [broadcast, ...(prevBundle.bande_annonces.items || [])].slice(0, 30);
+    const nextBande = {
+      id: 'bande_annonces' as const,
+      latestMessage: message,
+      items: nextItems,
+      updatedAt: nowIso,
+      updatedBy: actor.name,
+    };
+
+    const commitRes = await commitR32DocsWithAudit({
+      primaryCollection: 'parametres',
+      primaryDocId: 'bande_annonces',
+      primaryPayload: nextBande as unknown as Record<string, unknown>,
+      companionWrites: [
+        {
+          collectionId: 'broadcasts',
+          docId: broadcast.id,
+          payload: {
+            ...broadcast,
+            createdAtIso: nowIso,
+          },
+        },
+      ],
+      settingKey: 'bande_annonces',
+      settingLabel: "Bande d'annonces globale",
+      oldValue: prevBundle.bande_annonces.latestMessage || '(aucune annonce)',
+      newValue: message,
+      actor,
+      source: 'admin_broadcasts_post',
+      firebaseIdToken,
+    });
+
+    if (!commitRes.ok) {
+      res.status(commitRes.httpStatus || 503).json({
+        error: commitRes.error || 'Enregistrement Firestore non confirmé.',
+        code: commitRes.code,
+        firestoreConfirmed: false,
+      });
+      return;
+    }
+
+    db.r32BandeAnnonces = nextBande;
+    db.broadcasts = nextItems;
+    addAdminLog('Message Diffusion Globale (Firestore)', message.slice(0, 80));
     saveDatabase();
-    res.status(201).json({ broadcast, broadcasts: db.broadcasts, logs: db.adminLogs });
+    res.status(201).json({
+      broadcast,
+      broadcasts: db.broadcasts,
+      logs: db.adminLogs,
+      firestoreConfirmed: true,
+      confirmedAtIso: commitRes.confirmedAtIso,
+      kinshasaTime: commitRes.kinshasaTime,
+      auditEntry: commitRes.auditEntry,
+    });
   });
 
   app.post('/api/admin/sync-firestore-members', requireAuth, requireRole('ADMIN'), (req, res) => {
@@ -2426,25 +2484,67 @@ export function registerAdminRoutes(app: Express): void {
     res.json({ provider, logs: db.adminLogs });
   });
 
-  app.patch('/api/admin/exchange-rates', requireAuth, requireRole('ADMIN'), (req, res) => {
+  app.patch('/api/admin/exchange-rates', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res) => {
     const db = getDb();
     const usdToCdf = Number(req.body?.usdToCdf);
     const eurToCdf = Number(req.body?.eurToCdf);
     if (!Number.isFinite(usdToCdf) || usdToCdf < 100 || usdToCdf > 1_000_000) {
-      res.status(400).json({ error: 'Taux Dollar ($) invalide.' });
+      res.status(400).json({ error: 'Taux Dollar ($) invalide.', firestoreConfirmed: false });
       return;
     }
     if (!Number.isFinite(eurToCdf) || eurToCdf < 100 || eurToCdf > 1_000_000) {
-      res.status(400).json({ error: 'Taux Euro (€) invalide.' });
+      res.status(400).json({ error: 'Taux Euro (€) invalide.', firestoreConfirmed: false });
       return;
     }
-    db.exchangeRates = {
+    const firebaseIdToken = extractFirebaseIdTokenFromRequest(req);
+    const actor = extractR32ActorFromRequest(req);
+    const prevBundle = await resolveAuthoritativeR32Bundle(db, { firebaseIdToken });
+    const nowIso = new Date().toISOString();
+    const nextTaux = {
+      id: 'taux' as const,
       usdToCdf: Math.round(usdToCdf),
       eurToCdf: Math.round(eurToCdf),
-      updatedAt: new Date().toISOString(),
+      updatedAt: nowIso,
+      updatedAtIso: nowIso,
+      updatedBy: actor.name,
+    };
+
+    const commitRes = await commitR32DocsWithAudit({
+      primaryCollection: 'parametres',
+      primaryDocId: 'taux',
+      primaryPayload: nextTaux,
+      settingKey: 'taux',
+      settingLabel: 'Taux de change (USD/EUR -> CDF)',
+      oldValue: `1$=${prevBundle.taux.usdToCdf} CDF | 1€=${prevBundle.taux.eurToCdf} CDF`,
+      newValue: `1$=${nextTaux.usdToCdf} CDF | 1€=${nextTaux.eurToCdf} CDF`,
+      actor,
+      source: 'admin_exchange_rates_patch',
+      firebaseIdToken,
+    });
+
+    if (!commitRes.ok) {
+      res.status(commitRes.httpStatus || 503).json({
+        error: commitRes.error || 'Enregistrement Firestore non confirmé.',
+        code: commitRes.code,
+        firestoreConfirmed: false,
+      });
+      return;
+    }
+
+    db.r32Taux = {
+      id: 'taux',
+      usdToCdf: nextTaux.usdToCdf,
+      eurToCdf: nextTaux.eurToCdf,
+      updatedAt: nowIso,
+      updatedBy: actor.name,
+    };
+    db.exchangeRates = {
+      usdToCdf: nextTaux.usdToCdf,
+      eurToCdf: nextTaux.eurToCdf,
+      updatedAt: nowIso,
     };
     addAdminLog(
-      'Mise à jour Taux de Change',
+      'Mise à jour Taux de Change (Firestore)',
       `1 $ = ${db.exchangeRates.usdToCdf} CDF · 1 € = ${db.exchangeRates.eurToCdf} CDF`
     );
     saveDatabase();
@@ -2452,6 +2552,10 @@ export function registerAdminRoutes(app: Express): void {
       exchangeRates: db.exchangeRates,
       stats: computePlatformStats(),
       logs: db.adminLogs,
+      firestoreConfirmed: true,
+      confirmedAtIso: commitRes.confirmedAtIso,
+      kinshasaTime: commitRes.kinshasaTime,
+      auditEntry: commitRes.auditEntry,
     });
   });
 
@@ -2589,7 +2693,7 @@ export function registerAdminRoutes(app: Express): void {
     });
   });
 
-  app.patch('/api/admin/subscription-config', requireAuth, requireRole('ADMIN'), (req, res) => {
+  app.patch('/api/admin/subscription-config', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res) => {
     const db = getDb();
     const cur = resolveSubscriptionConfig(db.subscriptionConfig);
     const categoryPricing = req.body?.categoryPricing
@@ -2606,7 +2710,100 @@ export function registerAdminRoutes(app: Express): void {
     const days = req.body?.durationDays !== undefined ? Number(req.body.durationDays) : cur.durationDays;
 
     if (!Number.isFinite(nextMonthly) || nextMonthly < 500 || !Number.isFinite(days) || days < 1) {
-      res.status(400).json({ error: 'Tarif ou durée invalide.' });
+      res.status(400).json({ error: 'Tarif ou durée invalide.', firestoreConfirmed: false });
+      return;
+    }
+
+    const firebaseIdToken = extractFirebaseIdTokenFromRequest(req);
+    const actor = extractR32ActorFromRequest(req);
+    const prevBundle = await resolveAuthoritativeR32Bundle(db, { firebaseIdToken });
+    const nowIso = new Date().toISOString();
+
+    const nextUsd =
+      req.body?.usdToCdf !== undefined && Number(req.body.usdToCdf) >= 100
+        ? Math.round(Number(req.body.usdToCdf))
+        : prevBundle.taux.usdToCdf;
+    const nextEur =
+      req.body?.eurToCdf !== undefined && Number(req.body.eurToCdf) >= 100
+        ? Math.round(Number(req.body.eurToCdf))
+        : prevBundle.taux.eurToCdf;
+
+    const nextMpesaNumber =
+      typeof req.body?.mpesaNumber === 'string' && sanitizeText(req.body.mpesaNumber, 40)
+        ? sanitizeText(req.body.mpesaNumber, 40)
+        : cur.mpesaNumber;
+    const nextMpesaName =
+      typeof req.body?.mpesaName === 'string' && sanitizeText(req.body.mpesaName, 80)
+        ? sanitizeText(req.body.mpesaName, 80)
+        : cur.mpesaName;
+    const nextFreeUntilJan =
+      typeof req.body?.freeUntilJanuary === 'boolean' ? req.body.freeUntilJanuary : cur.freeUntilJanuary;
+
+    const nextPricingRates = {
+      id: 'pricing_rates' as const,
+      categoryPricing,
+      usdToCdf: nextUsd,
+      eurToCdf: nextEur,
+      freeUntilJanuary: nextFreeUntilJan,
+      mpesaNumber: nextMpesaNumber,
+      mpesaName: nextMpesaName,
+      updatedAt: nowIso,
+      updatedAtIso: nowIso,
+      updatedBy: actor.name,
+    };
+
+    const companionWrites: Array<{ collectionId: string; docId: string; payload: Record<string, unknown> }> = [
+      {
+        collectionId: 'parametres',
+        docId: 'taux',
+        payload: {
+          id: 'taux',
+          usdToCdf: nextUsd,
+          eurToCdf: nextEur,
+          updatedAt: nowIso,
+          updatedAtIso: nowIso,
+          updatedBy: actor.name,
+        },
+      },
+    ];
+
+    if (req.body?.globalMessage && typeof req.body.globalMessage === 'object') {
+      const gm = req.body.globalMessage as Record<string, unknown>;
+      companionWrites.push({
+        collectionId: 'parametres',
+        docId: 'global_message',
+        payload: {
+          id: 'global_message',
+          title: sanitizeText(gm.title, 200) || prevBundle.global_message.title,
+          subtitle: sanitizeText(gm.subtitle, 400) || prevBundle.global_message.subtitle,
+          enabled: typeof gm.enabled === 'boolean' ? gm.enabled : prevBundle.global_message.enabled,
+          updatedAt: nowIso,
+          updatedAtIso: nowIso,
+          updatedBy: actor.name,
+        },
+      });
+    }
+
+    const commitRes = await commitR32DocsWithAudit({
+      primaryCollection: 'parametres',
+      primaryDocId: 'pricing_rates',
+      primaryPayload: nextPricingRates,
+      companionWrites,
+      settingKey: 'pricing_rates',
+      settingLabel: 'Tarifs Abonnements + Taux',
+      oldValue: `Expert=${prevBundle.pricing_rates.categoryPricing?.EXPERT?.C ?? cur.priceExpertCdf} · 1$=${prevBundle.taux.usdToCdf} CDF`,
+      newValue: `Expert=${categoryPricing.EXPERT.C} · Vendeur=${categoryPricing.VENDEUR.C} · 1$=${nextUsd} | 1€=${nextEur}`,
+      actor,
+      source: 'admin_subscription_config_patch',
+      firebaseIdToken,
+    });
+
+    if (!commitRes.ok) {
+      res.status(commitRes.httpStatus || 503).json({
+        error: commitRes.error || 'Enregistrement Firestore non confirmé.',
+        code: commitRes.code,
+        firestoreConfirmed: false,
+      });
       return;
     }
 
@@ -2619,29 +2816,37 @@ export function registerAdminRoutes(app: Express): void {
       priceVendeurCdf: Math.max(500, Math.round(Number(nextVendeur) || 10000)),
       priceFournisseurCdf: Math.max(500, Math.round(Number(nextFournisseur) || 15000)),
       priceEntrepriseCdf: Math.max(500, Math.round(Number(nextEntreprise) || 25000)),
-      mpesaNumber:
-        typeof req.body?.mpesaNumber === 'string' && sanitizeText(req.body.mpesaNumber, 40)
-          ? sanitizeText(req.body.mpesaNumber, 40)
-          : cur.mpesaNumber,
-      mpesaName:
-        typeof req.body?.mpesaName === 'string' && sanitizeText(req.body.mpesaName, 80)
-          ? sanitizeText(req.body.mpesaName, 80)
-          : cur.mpesaName,
-      freeUntilJanuary:
-        typeof req.body?.freeUntilJanuary === 'boolean' ? req.body.freeUntilJanuary : cur.freeUntilJanuary,
+      mpesaNumber: nextMpesaNumber,
+      mpesaName: nextMpesaName,
+      freeUntilJanuary: nextFreeUntilJan,
     };
 
-    if (req.body?.usdToCdf !== undefined && Number(req.body.usdToCdf) >= 100) {
-      db.exchangeRates.usdToCdf = Math.round(Number(req.body.usdToCdf));
-      db.exchangeRates.updatedAt = new Date().toISOString();
-    }
-    if (req.body?.eurToCdf !== undefined && Number(req.body.eurToCdf) >= 100) {
-      db.exchangeRates.eurToCdf = Math.round(Number(req.body.eurToCdf));
-      db.exchangeRates.updatedAt = new Date().toISOString();
-    }
+    db.exchangeRates = {
+      usdToCdf: nextUsd,
+      eurToCdf: nextEur,
+      updatedAt: nowIso,
+    };
+    db.r32PricingRates = {
+      id: 'pricing_rates',
+      categoryPricing,
+      usdToCdf: nextUsd,
+      eurToCdf: nextEur,
+      freeUntilJanuary: nextFreeUntilJan,
+      mpesaNumber: nextMpesaNumber,
+      mpesaName: nextMpesaName,
+      updatedAt: nowIso,
+      updatedBy: actor.name,
+    };
+    db.r32Taux = {
+      id: 'taux',
+      usdToCdf: nextUsd,
+      eurToCdf: nextEur,
+      updatedAt: nowIso,
+      updatedBy: actor.name,
+    };
 
     addAdminLog(
-      'Mise à jour PRIX + TAUX',
+      'Mise à jour PRIX + TAUX (Firestore)',
       `Expert=${categoryPricing.EXPERT.C} · Vendeur=${categoryPricing.VENDEUR.C} · Fournisseur=${categoryPricing.FOURNISSEUR.C} · Entreprise=${categoryPricing.ENTREPRISE.C} CDF | 1$=${db.exchangeRates.usdToCdf} | 1€=${db.exchangeRates.eurToCdf}`
     );
     saveDatabase();
@@ -2649,6 +2854,10 @@ export function registerAdminRoutes(app: Express): void {
       subscriptionConfig: resolveSubscriptionConfig(db.subscriptionConfig),
       exchangeRates: db.exchangeRates,
       logs: db.adminLogs,
+      firestoreConfirmed: true,
+      confirmedAtIso: commitRes.confirmedAtIso,
+      kinshasaTime: commitRes.kinshasaTime,
+      auditEntry: commitRes.auditEntry,
     });
   });
 

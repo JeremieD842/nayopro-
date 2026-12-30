@@ -2172,6 +2172,16 @@ function buildSafeParametresSnapshot(cleanState: Record<string, unknown>): Recor
     'countryRestrictions',
     'siteContent',
     'broadcastSettings',
+    'r32Taux',
+    'r32PricingRates',
+    'r32GlobalMessage',
+    'r32BandeAnnonces',
+    'r32Slogan',
+    'r32MaintenanceStandby',
+    'r32PanneauEtat',
+    'r32PartenairesConfig',
+    'r32InscriptionsConfig',
+    'r32AssistantConfig',
   ];
   const out: Record<string, unknown> = {};
   for (const k of keys) {

@@ -24,6 +24,7 @@ import {
   recordAssistantInteraction,
   repondreAssistant,
 } from '../lib/nayoAssistantRules.ts';
+import type { R32AssistantConfig } from '../../shared/r32Settings.ts';
 
 interface ChatMessageItem {
   id: string;
@@ -61,20 +62,24 @@ interface NayoAssistantChatProps {
   onOpenAuth?: () => void;
   onOpenConditions?: () => void;
   aboveBottomBar?: boolean;
+  assistantConfig?: R32AssistantConfig | null;
 }
 
 export const NayoAssistantChat: React.FC<NayoAssistantChatProps> = ({
   onOpenAuth,
   onOpenConditions,
   aboveBottomBar = false,
+  assistantConfig,
 }) => {
   const { lang } = useLanguage();
   const assistantLang = lang === 'en' ? 'en' : 'fr';
   const isEn = assistantLang === 'en';
 
-  const welcomeText = isEn
+  const defaultWelcomeText = isEn
     ? 'Hello! I can help with: registration, payments, library, sellers, experts, and markets. For any current amount, please check the updated announcement banner and in-app rates.'
     : "Bonjour ! Je peux t'aider sur : inscription, paiements, bibliothèque, vendeurs, experts et marchés. Pour tout montant, consulte la bande d'annonces actualisée et les tarifs affichés dans l'application.";
+  const customWelcome = assistantConfig?.welcomeMessage?.trim();
+  const welcomeText = !isEn && customWelcome ? customWelcome : defaultWelcomeText;
 
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
@@ -88,6 +93,12 @@ export const NayoAssistantChat: React.FC<NayoAssistantChatProps> = ({
       time: nowTimeLabel(isEn),
     },
   ]);
+
+  useEffect(() => {
+    setMessages((prev) =>
+      prev.map((m) => (m.id === 'welcome-1' ? { ...m, text: welcomeText } : m))
+    );
+  }, [welcomeText]);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -275,6 +286,10 @@ export const NayoAssistantChat: React.FC<NayoAssistantChatProps> = ({
     inputRef.current?.focus();
   };
 
+  if (assistantConfig?.enabled === false) {
+    return null;
+  }
+
   return (
     <>
       {/* Bouton rond Assistant NAYOpro — icône seule, texte en infobulle et aria-label */}
@@ -385,7 +400,7 @@ export const NayoAssistantChat: React.FC<NayoAssistantChatProps> = ({
                       </div>
                     )}
                     <div>{m.text}</div>
-                    {m.whatsappUrl && (
+                    {m.whatsappUrl && assistantConfig?.handoffWhatsappEnabled !== false && (
                       <a
                         href={m.whatsappUrl}
                         target="_blank"

@@ -4945,7 +4945,9 @@ export async function saveExchangeRatesOnline(
 ): Promise<void> {
   if (options.requireGoogleAuth !== false) {
     const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
-    if (!hasFsAdmin) return;
+    if (!hasFsAdmin) {
+      throw new Error('Session Administrateur Firestore requise pour enregistrer les taux (Règle 32).');
+    }
   }
   const usd = Number(rates.usdToCdf);
   const eur = Number(rates.eurToCdf);
@@ -5039,28 +5041,7 @@ export async function saveAppSettingsDocOnline(
   if (options.requireGoogleAuth !== false) {
     const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
     if (!hasFsAdmin) {
-      const existingFallback = await fetchAppSettingsDocOnline().catch(() => null);
-      return {
-        maxPriceFilter: Math.round(Number(config.maxPriceFilter ?? existingFallback?.maxPriceFilter ?? 15000)),
-        tauxUSD: Math.round(Number(config.tauxUSD ?? existingFallback?.tauxUSD ?? DEFAULT_EXCHANGE_RATES.usdToCdf)),
-        tauxEUR: Math.round(Number(config.tauxEUR ?? existingFallback?.tauxEUR ?? DEFAULT_EXCHANGE_RATES.eurToCdf)),
-        priceExpertCdf: Math.round(Number(config.priceExpertCdf ?? existingFallback?.priceExpertCdf ?? 10000)),
-        priceVendeurCdf: Math.round(Number(config.priceVendeurCdf ?? existingFallback?.priceVendeurCdf ?? 10000)),
-        priceFournisseurCdf: Math.round(Number(config.priceFournisseurCdf ?? existingFallback?.priceFournisseurCdf ?? 15000)),
-        priceEntrepriseCdf: Math.round(Number(config.priceEntrepriseCdf ?? existingFallback?.priceEntrepriseCdf ?? 25000)),
-        mpesaNumber: (config.mpesaNumber ?? existingFallback?.mpesaNumber ?? '+243 821 338 794').trim(),
-        mpesaName: (config.mpesaName ?? existingFallback?.mpesaName ?? 'NAYOPRO / Direction').trim(),
-        freeUntilJanuary: config.freeUntilJanuary ?? existingFallback?.freeUntilJanuary ?? true,
-        priorityPhotoUrl: config.priorityPhotoUrl ?? existingFallback?.priorityPhotoUrl,
-        priorityTitle: config.priorityTitle ?? existingFallback?.priorityTitle,
-        priorityLink: config.priorityLink ?? existingFallback?.priorityLink,
-        defaultLanguage: normalizeSiteLanguage(config.defaultLanguage ?? existingFallback?.defaultLanguage ?? 'fr'),
-        enabledLanguages: normalizeEnabledLanguages(
-          config.enabledLanguages ?? existingFallback?.enabledLanguages ?? ['fr', 'ln', 'en'],
-          normalizeSiteLanguage(config.defaultLanguage ?? existingFallback?.defaultLanguage ?? 'fr')
-        ),
-        updatedAt: new Date().toISOString(),
-      };
+      throw new Error('Session Administrateur Firestore requise pour enregistrer les réglages application (Règle 32).');
     }
   }
   const existing = await fetchAppSettingsDocOnline();
@@ -5225,7 +5206,9 @@ export async function saveSiteSettingsOnline(
 ): Promise<void> {
   if (options.requireGoogleAuth !== false) {
     const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
-    if (!hasFsAdmin) return;
+    if (!hasFsAdmin) {
+      throw new Error('Session Administrateur Firestore requise pour enregistrer les paramètres du site (Règle 32).');
+    }
   }
   const safeLogo = await shrinkImageDataUrlIfNeeded(settings.logoDataUrl, 240_000);
   const safeStamp = await shrinkImageDataUrlIfNeeded(settings.invoiceStampDataUrl, 200_000);
@@ -5256,7 +5239,12 @@ export async function saveSiteSettingsOnline(
       promoDuration: settings.promoDuration ? settings.promoDuration.slice(0, 120) : undefined,
       promoStatus: settings.promoStatus === 'EN PAUSE' ? 'EN PAUSE' : 'ACTIF',
       version_site: (settings.version_site || APP_SITE_VERSION).slice(0, 80),
-      temps_veille_secondes: DEFAULT_VEILLE_SECONDS,
+      temps_veille_secondes:
+        typeof settings.temps_veille_secondes === 'number' &&
+        settings.temps_veille_secondes >= 10 &&
+        settings.temps_veille_secondes <= 3600
+          ? Math.round(settings.temps_veille_secondes)
+          : DEFAULT_VEILLE_SECONDS,
       updatedAt: serverTimestamp(),
     }));
   } catch (err) {
@@ -5293,13 +5281,10 @@ export async function fetchSiteSettingsOnline(): Promise<Partial<SiteSettings> |
       ...(d.promoDuration ? { promoDuration: String(d.promoDuration) } : {}),
       ...(d.promoStatus === 'EN PAUSE' || d.promoStatus === 'ACTIF' ? { promoStatus: d.promoStatus } : {}),
       ...(typeof d.version_site === 'string' ? { version_site: d.version_site } : {}),
-      ...(typeof d.temps_veille_secondes === 'number'
-        ? {
-            temps_veille_secondes:
-              d.temps_veille_secondes === 90 || d.temps_veille_secondes === 60
-                ? DEFAULT_VEILLE_SECONDS
-                : d.temps_veille_secondes,
-          }
+      ...(typeof d.temps_veille_secondes === 'number' &&
+      d.temps_veille_secondes >= 10 &&
+      d.temps_veille_secondes <= 3600
+        ? { temps_veille_secondes: Math.round(d.temps_veille_secondes) }
         : {}),
     };
   } catch {
@@ -5339,13 +5324,10 @@ export function subscribeSiteSettingsOnline(
         ...(d.promoDuration ? { promoDuration: String(d.promoDuration) } : {}),
         ...(d.promoStatus === 'EN PAUSE' || d.promoStatus === 'ACTIF' ? { promoStatus: d.promoStatus } : {}),
         ...(typeof d.version_site === 'string' ? { version_site: d.version_site } : {}),
-        ...(typeof d.temps_veille_secondes === 'number'
-          ? {
-              temps_veille_secondes:
-                d.temps_veille_secondes === 90 || d.temps_veille_secondes === 60
-                  ? DEFAULT_VEILLE_SECONDS
-                  : d.temps_veille_secondes,
-            }
+        ...(typeof d.temps_veille_secondes === 'number' &&
+        d.temps_veille_secondes >= 10 &&
+        d.temps_veille_secondes <= 3600
+          ? { temps_veille_secondes: Math.round(d.temps_veille_secondes) }
           : {}),
       });
     },
@@ -5358,7 +5340,7 @@ export function subscribeSiteSettingsOnline(
 function runtimeConfigFromDoc(d: Record<string, unknown>): RuntimeVersionConfig {
   const rawSec = Number(d.temps_veille_secondes);
   const tempsVeille =
-    Number.isFinite(rawSec) && rawSec >= 10 && rawSec <= 3600 && rawSec !== 90 && rawSec !== 60
+    Number.isFinite(rawSec) && rawSec >= 10 && rawSec <= 3600
       ? Math.round(rawSec)
       : DEFAULT_VEILLE_SECONDS;
   const rawVer = typeof d.version_site === 'string' && d.version_site.trim() ? d.version_site.trim() : APP_SITE_VERSION;
@@ -5377,18 +5359,13 @@ export async function saveRuntimeConfigOnline(
   if (options.requireGoogleAuth !== false) {
     const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
     if (!hasFsAdmin) {
-      return {
-        id: 'config',
-        version_site: (cfg.version_site || APP_SITE_VERSION).trim().slice(0, 80) || APP_SITE_VERSION,
-        temps_veille_secondes: DEFAULT_VEILLE_SECONDS,
-        updatedAt: new Date().toISOString(),
-      };
+      throw new Error('Session Google Admin requise pour enregistrer la configuration veille.');
     }
   }
   const versionSite = (cfg.version_site || APP_SITE_VERSION).trim().slice(0, 80) || APP_SITE_VERSION;
   const rawSec = Number(cfg.temps_veille_secondes ?? DEFAULT_VEILLE_SECONDS);
   const tempsVeilleSecondes =
-    Number.isFinite(rawSec) && rawSec >= 10 && rawSec <= 3600 && rawSec !== 90 && rawSec !== 60
+    Number.isFinite(rawSec) && rawSec >= 10 && rawSec <= 3600
       ? Math.round(rawSec)
       : DEFAULT_VEILLE_SECONDS;
   const updatedAtIso = new Date().toISOString();
@@ -5659,7 +5636,9 @@ export async function saveBroadcastMessageOnline(
 ): Promise<string> {
   const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
   const broadcastId = `bc_${Date.now()}`;
-  if (!hasFsAdmin) return broadcastId;
+  if (!hasFsAdmin) {
+    throw new Error('Session Administrateur Firestore requise pour publier une annonce (Règle 32).');
+  }
   await createPublicDocWithServerTimestamps(COLLECTIONS.broadcasts, broadcastId, {
     id: broadcastId,
     message: message.slice(0, 1500),
@@ -6041,13 +6020,7 @@ export async function savePricingRatesOnline(
   if (options.requireGoogleAuth !== false) {
     const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
     if (!hasFsAdmin) {
-      return {
-        categoryPricing: sanitizeCategoryPricing(payload.categoryPricing),
-        usdToCdf: Math.round(Number(payload.usdToCdf)) || DEFAULT_EXCHANGE_RATES.usdToCdf,
-        eurToCdf: Math.round(Number(payload.eurToCdf)) || DEFAULT_EXCHANGE_RATES.eurToCdf,
-        freeUntilJanuary: Boolean(payload.freeUntilJanuary),
-        updatedAt: payload.updatedAt || new Date().toISOString(),
-      };
+      throw new Error('Session Administrateur Firestore requise pour enregistrer les tarifs et taux (Règle 32).');
     }
   }
   const usdToCdf = Math.round(Number(payload.usdToCdf));
@@ -6137,12 +6110,7 @@ export async function saveGlobalMessageOnline(
   if (options.requireGoogleAuth !== false) {
     const hasFsAdmin = await ensureAdminFirestoreOrServerSession();
     if (!hasFsAdmin) {
-      return {
-        title: (payload.title || '').trim() || "Période gratuite jusqu'en Janvier",
-        subtitle: (payload.subtitle || '').trim() || "Inscription gratuite - Abonnement payant à partir de Janvier",
-        enabled: Boolean(payload.enabled),
-        updatedAt: new Date().toISOString(),
-      };
+      throw new Error('Session Administrateur Firestore requise pour enregistrer le message global (Règle 32).');
     }
   }
   const title = (payload.title || '').trim() || "Période gratuite jusqu'en Janvier";

@@ -33,6 +33,7 @@ interface SubscriptionTickerBannerProps {
   onOpenBibliotheque?: () => void;
   onOpenMarket?: () => void;
   globalMessage?: { title: string; subtitle: string; enabled: boolean };
+  latestBroadcast?: string;
 }
 
 interface TickerEntry {
@@ -52,6 +53,7 @@ export const SubscriptionTickerBanner: React.FC<SubscriptionTickerBannerProps> =
   onOpenBibliotheque,
   onOpenMarket,
   globalMessage,
+  latestBroadcast,
 }) => {
   const { lang } = useLanguage();
   const { rates } = useCurrency();
@@ -204,6 +206,16 @@ export const SubscriptionTickerBanner: React.FC<SubscriptionTickerBannerProps> =
             text: globalMessage.subtitle,
             onClick: () => openSub(),
             title: tx(lang, 'Voir les offres', 'Tala ba offres', 'View plans'),
+          },
+        ]
+      : []),
+    ...(latestBroadcast && latestBroadcast.trim().length > 0
+      ? [
+          {
+            key: 'latest-broadcast',
+            text: `ANNONCE : ${latestBroadcast.trim()}`,
+            onClick: () => openSub(),
+            title: tx(lang, 'Annonce officielle NAYOPRO', 'Nsango ya NAYOPRO', 'Official NAYOPRO announcement'),
           },
         ]
       : []),

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { validateStrictPhone } from '../../shared/phoneValidation.ts';
 import {
   AlertTriangle,
@@ -61,6 +61,11 @@ import {
   formatKinshasaClockTime,
   subscribeCielOuvertOnline,
 } from '../lib/cielOuvertSync.ts';
+import {
+  formatR32SuccessMessage,
+  subscribeR32MaintenanceStandbyOnline,
+  subscribeR32SloganOnline,
+} from '../lib/r32SettingsSync.ts';
 import { formatPubDate, formatWhatsappDisplay, buildCardWhatsappUrl, hasCardPhone } from '../lib/cardFormat.ts';
 import { formatSpaced } from '../lib/currency.tsx';
 import { AdminStaffAndBossPanel } from './AdminStaffAndBossPanel.tsx';
@@ -455,34 +460,55 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
   const [tvConfig, setTvConfig] = useState<NayoTvAdminConfig>(() => getNayoTvConfig());
   const [founderSloganInput, setFounderSloganInput] = useState<string>(() => getCustomSlogan());
   const [founderSloganSavedNotice, setFounderSloganSavedNotice] = useState<string | null>(null);
+  const isEditingFounderSloganRef = useRef(false);
+  const isEditingTvConfigRef = useRef(false);
 
   useEffect(() => {
     const handleSloganUpdated = () => {
+      if (isEditingFounderSloganRef.current) return;
       setFounderSloganInput(getCustomSlogan());
     };
     window.addEventListener('nayopro_slogan_updated', handleSloganUpdated);
     window.addEventListener('storage', handleSloganUpdated);
+    const unsubSlogan = subscribeR32SloganOnline((cfg) => {
+      if (isEditingFounderSloganRef.current) return;
+      setFounderSloganInput(cfg.slogan);
+    });
+    const unsubMaint = subscribeR32MaintenanceStandbyOnline((cfg) => {
+      if (isEditingTvConfigRef.current) return;
+      setTvConfig((prev) => ({
+        ...prev,
+        headline: cfg.tvConfig.headline,
+        tickerText: cfg.tvConfig.tickerText,
+        standbySeconds: cfg.temps_veille_secondes,
+        autoPlayVideos: cfg.tvConfig.autoPlayVideos,
+        showSubscriptionsBar: cfg.tvConfig.showSubscriptionsBar,
+        updatedAt: cfg.updatedAt || prev.updatedAt,
+      }));
+    });
     return () => {
       window.removeEventListener('nayopro_slogan_updated', handleSloganUpdated);
       window.removeEventListener('storage', handleSloganUpdated);
+      unsubSlogan();
+      unsubMaint();
     };
   }, []);
 
-  const handleSaveFounderSlogan = () => {
+  const handleSaveFounderSlogan = async () => {
     const clean = (founderSloganInput || '').trim() || DEFAULT_OFFICIAL_SLOGAN;
-    saveCustomSlogan(clean);
-    setFounderSloganInput(clean);
-    setFounderSloganSavedNotice(
-      clean === DEFAULT_OFFICIAL_SLOGAN
-        ? "Slogan officiel par défaut rétabli : L'EXPERTISE SANS FRONTIÈRES"
-        : `Slogan personnalisé enregistré avec succès : "${clean}"`
-    );
-    setFeedbackMsg({
-      text: clean === DEFAULT_OFFICIAL_SLOGAN
-        ? "Slogan officiel par défaut rétabli : L'EXPERTISE SANS FRONTIÈRES"
-        : `Slogan personnalisé enregistré avec succès : "${clean}"`,
-    });
-    setTimeout(() => setFounderSloganSavedNotice(null), 4000);
+    try {
+      const res = await api.updateR32Setting('slogan_defilant', { slogan: clean });
+      const okMsg = formatR32SuccessMessage(`Slogan « ${clean} »`, res);
+      isEditingFounderSloganRef.current = false;
+      saveCustomSlogan(clean);
+      setFounderSloganInput(clean);
+      setFounderSloganSavedNotice(okMsg);
+      setFeedbackMsg({ text: okMsg });
+      setTimeout(() => setFounderSloganSavedNotice(null), 5000);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Échec enregistrement slogan dans Firestore.';
+      setFeedbackMsg({ text: errMsg, isError: true });
+    }
   };
 
   // Modals: Preview, Reject, Resolve Claim, View Details, Universal Full Editor, INSCRIRE 5-Role
@@ -3183,14 +3209,17 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                 <input
                   type="text"
                   value={founderSloganInput}
-                  onChange={(e) => setFounderSloganInput(e.target.value)}
+                  onChange={(e) => {
+                    isEditingFounderSloganRef.current = true;
+                    setFounderSloganInput(e.target.value);
+                  }}
                   placeholder="L'EXPERTISE SANS FRONTIÈRES"
                   aria-label="Slogan défilant"
                   className="flex-1 rounded-xl border-2 border-slate-300 px-4 py-2.5 text-sm sm:text-base font-bold text-slate-900 focus:outline-none focus:border-[#00C2A8] bg-slate-50 focus:bg-white"
                 />
                 <button
                   type="button"
-                  onClick={handleSaveFounderSlogan}
+                  onClick={() => void handleSaveFounderSlogan()}
                   className="px-6 py-2.5 rounded-xl bg-[#00C2A8] hover:bg-[#00a892] text-[#071A3E] font-black text-sm sm:text-base transition-colors whitespace-nowrap shadow-xs"
                 >
                   Enregistrer le slogan
@@ -3952,7 +3981,10 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                     <input
                       type="text"
                       value={tvConfig.tickerText}
-                      onChange={(e) => setTvConfig({ ...tvConfig, tickerText: e.target.value })}
+                      onChange={(e) => {
+                        isEditingTvConfigRef.current = true;
+                        setTvConfig({ ...tvConfig, tickerText: e.target.value });
+                      }}
                       placeholder="Texte bandeau défilant TV"
                       className="rounded-xl bg-white/10 border border-white/20 px-3 py-2 text-white placeholder:text-slate-300"
                     />
@@ -3960,15 +3992,40 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                       <input
                         type="number"
                         min={10}
+                        max={3600}
                         value={tvConfig.standbySeconds}
-                        onChange={(e) => setTvConfig({ ...tvConfig, standbySeconds: Number(e.target.value) || 30 })}
+                        onChange={(e) => {
+                          isEditingTvConfigRef.current = true;
+                          setTvConfig({ ...tvConfig, standbySeconds: Number(e.target.value) || 30 });
+                        }}
                         className="w-24 rounded-xl bg-white/10 border border-white/20 px-3 py-2 text-white font-mono-num"
                       />
                       <button
                         type="button"
-                        onClick={() => {
-                          setTvConfig(saveNayoTvConfig(tvConfig));
-                          setFeedbackMsg({ text: 'Réglages NAYO PRO TV sauvegardés en direct !' });
+                        onClick={async () => {
+                          const clamped = Math.min(3600, Math.max(10, Math.round(Number(tvConfig.standbySeconds) || 30)));
+                          try {
+                            const res = await api.updateR32Setting('maintenance_standby', {
+                              temps_veille_secondes: clamped,
+                              tvConfig: {
+                                headline: tvConfig.headline,
+                                tickerText: tvConfig.tickerText,
+                                standbySeconds: clamped,
+                                autoPlayVideos: tvConfig.autoPlayVideos,
+                                showSubscriptionsBar: tvConfig.showSubscriptionsBar,
+                              },
+                            });
+                            const okMsg = formatR32SuccessMessage('Réglages NAYO PRO TV', res);
+                            isEditingTvConfigRef.current = false;
+                            setTvConfig(saveNayoTvConfig({ ...tvConfig, standbySeconds: clamped }));
+                            setFeedbackMsg({ text: okMsg });
+                            onDataChanged?.();
+                          } catch (err) {
+                            setFeedbackMsg({
+                              text: err instanceof Error ? err.message : 'Échec sauvegarde TV dans Firestore.',
+                              isError: true,
+                            });
+                          }
                         }}
                         className="flex-1 py-2 px-3 rounded-xl bg-[#00C2A8] text-[#071A3E] font-black text-xs"
                       >
@@ -4087,15 +4144,15 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                                 <div className="inline-flex gap-1">
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      void updateBillboardAdOnline(ad.id, {
-                                        title: ad.title,
-                                        description: ad.description || '',
-                                        status: 'ACTIVE',
-                                      }).catch(() => {});
-                                      void api.adminAdAction(ad.id, 'ACTIVER').catch(() => {});
-                                      setFeedbackMsg({ text: `Publicité « ${ad.title} » approuvée.` });
-                                      onDataChanged?.();
+                                    onClick={async () => {
+                                      try {
+                                        const res = await api.adminAdAction(ad.id, 'ACTIVER', ad);
+                                        const okMsg = formatR32SuccessMessage(`Publicité « ${ad.title} » approuvée`, res);
+                                        setFeedbackMsg({ text: okMsg });
+                                        onDataChanged?.();
+                                      } catch (err) {
+                                        setFeedbackMsg({ text: err instanceof Error ? err.message : 'Échec approbation pub.', isError: true });
+                                      }
                                     }}
                                     className="px-2 py-1.5 rounded-lg text-[11px] font-black bg-emerald-600 hover:bg-emerald-700 text-white"
                                   >
@@ -4103,15 +4160,15 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      void updateBillboardAdOnline(ad.id, {
-                                        title: ad.title,
-                                        description: ad.description || '',
-                                        status: 'REFUSÉE',
-                                      }).catch(() => {});
-                                      void api.adminAdAction(ad.id, 'REFUSER').catch(() => {});
-                                      setFeedbackMsg({ text: `Publicité « ${ad.title} » refusée.` });
-                                      onDataChanged?.();
+                                    onClick={async () => {
+                                      try {
+                                        const res = await api.adminAdAction(ad.id, 'REFUSER', ad);
+                                        const okMsg = formatR32SuccessMessage(`Publicité « ${ad.title} » refusée`, res);
+                                        setFeedbackMsg({ text: okMsg });
+                                        onDataChanged?.();
+                                      } catch (err) {
+                                        setFeedbackMsg({ text: err instanceof Error ? err.message : 'Échec refus pub.', isError: true });
+                                      }
                                     }}
                                     className="px-2 py-1.5 rounded-lg text-[11px] font-black bg-red-600 hover:bg-red-700 text-white"
                                   >
@@ -4121,17 +4178,19 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                               ) : (
                                 <button
                                   type="button"
-                                  onClick={() => {
+                                  onClick={async () => {
                                     const nextActive = ad.status !== 'ACTIVE';
-                                    const nextStatus = nextActive ? 'ACTIVE' : 'EN PAUSE';
-                                    void updateBillboardAdOnline(ad.id, {
-                                      title: ad.title,
-                                      description: ad.description || '',
-                                      status: nextStatus,
-                                    }).catch(() => {});
-                                    void api.adminAdAction(ad.id, nextActive ? 'ACTIVER' : 'PAUSER').catch(() => {});
-                                    setFeedbackMsg({ text: `Publicité « ${ad.title} » ${nextActive ? 'activée' : 'désactivée'}.` });
-                                    onDataChanged?.();
+                                    try {
+                                      const res = await api.adminAdAction(ad.id, nextActive ? 'ACTIVER' : 'PAUSER', ad);
+                                      const okMsg = formatR32SuccessMessage(
+                                        `Publicité « ${ad.title} » ${nextActive ? 'activée' : 'mise en pause'}`,
+                                        res
+                                      );
+                                      setFeedbackMsg({ text: okMsg });
+                                      onDataChanged?.();
+                                    } catch (err) {
+                                      setFeedbackMsg({ text: err instanceof Error ? err.message : 'Échec mise à jour pub.', isError: true });
+                                    }
                                   }}
                                   className={`px-2 py-1.5 rounded-lg text-[11px] font-black ${
                                     ad.status === 'ACTIVE'

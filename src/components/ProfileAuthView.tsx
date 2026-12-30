@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { validateStrictPhone } from '../../shared/phoneValidation.ts';
+import { isRegistrationRoleAllowed, type R32InscriptionsConfig } from '../../shared/r32Settings.ts';
 import {
   Award,
   AlertTriangle,
@@ -174,6 +175,7 @@ interface ProfileAuthViewProps {
   onDataChanged: () => void;
   onEmployeeLogin?: (session: EmployeeSessionProfile) => void;
   globalMessage?: { title: string; subtitle: string; enabled: boolean };
+  inscriptionsConfig?: R32InscriptionsConfig | null;
 }
 
 export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
@@ -197,6 +199,7 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
   onDataChanged,
   onEmployeeLogin,
   globalMessage,
+  inscriptionsConfig,
 }) => {
   const { lang, setLang, enabledLanguages, lightMode, setLightMode, darkMode, setDarkMode, t } = useLanguage();
   const [mode, setMode] = useState<'client' | 'login' | 'devenir'>(() => {
@@ -751,6 +754,19 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
     e.preventDefault();
     if (!upgradeMode || !currentUser) return;
     setErrorMsg(null);
+    const desiredUpgradeRole =
+      upgradeMode === 'company'
+        ? 'ENTREPRISE'
+        : upgradeMode === 'seller'
+          ? 'VENDEUR'
+          : upgradeMode === 'supplier'
+            ? 'FOURNISSEUR'
+            : 'EXPERT';
+    const upgradeAllowed = isRegistrationRoleAllowed(inscriptionsConfig, desiredUpgradeRole);
+    if (!upgradeAllowed.allowed) {
+      setErrorMsg(upgradeAllowed.message || 'Ce type de compte est temporairement fermé par l’administration.');
+      return;
+    }
     const nextErrs: Record<string, string> = {};
     let firstId = '';
     if (!upName.trim() || upName.trim().length < 2) {
@@ -2365,6 +2381,14 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
     if (mode === 'client') {
       const nextErrs: Record<string, string> = {};
       let firstId = '';
+      const roleCheck = isRegistrationRoleAllowed(
+        inscriptionsConfig,
+        accountType === 'CV' ? 'CLIENT' : accountType
+      );
+      if (!roleCheck.allowed) {
+        setErrorMsg(roleCheck.message || 'Les inscriptions pour ce type de compte sont actuellement fermées.');
+        return;
+      }
       if (isSelectedCountryBlocked) {
         const blockedMsg = tx(
           lang,
@@ -3031,38 +3055,58 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                 {tx(lang, 'Choisissez votre activité commerciale à Kinshasa (aucune liste complexe) :', 'Pona mosala na yo ya mombongo na Kinshasa :', 'Choose your commercial activity in Kinshasa (no complex forms):', 'Chagua shughuli yako ya biashara Kinshasa:')}
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAccountType('VENDEUR');
-                    setMode('client');
-                  }}
-                  className="p-5 rounded-2xl border-2 border-[#FFC107] bg-amber-50 hover:bg-[#FFC107]/20 text-left space-y-1.5 transition-colors"
-                >
-                  <div className="font-display font-extrabold text-base text-[#0A2A5E] flex items-center gap-2">
-                    <Store className="w-5 h-5 text-[#FFC107]" />
-                    {tx(lang, 'Devenir Vendeur', 'Koma Motekisi', 'Become a Seller', 'Kuwa Muuzaji')}
-                  </div>
-                  <p className="text-xs text-slate-600">
-                    {tx(lang, 'Vendez vos produits, matériaux et équipements directement dans le Marché NAYOPRO.', 'Teka biloko mpe bisaleli na yo mbala moko na Zando ya NAYOPRO.', 'Sell your products, materials and equipment directly on NAYOPRO Market.', 'Uza bidhaa na vifaa vyako moja kwa moja kwenye Soko la NAYOPRO.')}
-                  </p>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAccountType('FOURNISSEUR');
-                    setMode('client');
-                  }}
-                  className="p-5 rounded-2xl border-2 border-[#00C2A8] bg-emerald-50 hover:bg-[#00C2A8]/20 text-left space-y-1.5 transition-colors"
-                >
-                  <div className="font-display font-extrabold text-base text-[#0A2A5E] flex items-center gap-2">
-                    <Building2 className="w-5 h-5 text-[#00C2A8]" />
-                    {tx(lang, 'Devenir Fournisseur', 'Koma Motindi Biloko', 'Become a Supplier', 'Kuwa Msambazaji')}
-                  </div>
-                  <p className="text-xs text-slate-600">
-                    {tx(lang, 'Fournissez en gros chantiers, dépôts et entreprises à Kinshasa avec livraison rapide.', 'Tinda na gros na ba chantiers, ba dépôts mpe ba entreprises na Kinshasa.', 'Supply construction sites, depots and companies in Kinshasa in bulk with fast delivery.', 'Sambaza kwa jumla kwa maeneo ya ujenzi, bohari na kampuni Kinshasa.')}
-                  </p>
-                </button>
+                {(() => {
+                  const vendorStatus = isRegistrationRoleAllowed(inscriptionsConfig, 'VENDEUR');
+                  const supplierStatus = isRegistrationRoleAllowed(inscriptionsConfig, 'FOURNISSEUR');
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        disabled={!vendorStatus.allowed}
+                        onClick={() => {
+                          setAccountType('VENDEUR');
+                          setMode('client');
+                        }}
+                        className="p-5 rounded-2xl border-2 border-[#FFC107] bg-amber-50 hover:bg-[#FFC107]/20 disabled:opacity-50 disabled:cursor-not-allowed text-left space-y-1.5 transition-colors"
+                      >
+                        <div className="font-display font-extrabold text-base text-[#0A2A5E] flex items-center gap-2">
+                          <Store className="w-5 h-5 text-[#FFC107]" />
+                          {tx(lang, 'Devenir Vendeur', 'Koma Motekisi', 'Become a Seller', 'Kuwa Muuzaji')}
+                          {!vendorStatus.allowed && (
+                            <span className="text-[10px] font-black uppercase text-red-700 bg-red-100 px-2 py-0.5 rounded-md">Fermé</span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-600">
+                          {!vendorStatus.allowed
+                            ? vendorStatus.message || 'Inscriptions vendeurs fermées.'
+                            : tx(lang, 'Vendez vos produits, matériaux et équipements directement dans le Marché NAYOPRO.', 'Teka biloko mpe bisaleli na yo mbala moko na Zando ya NAYOPRO.', 'Sell your products, materials and equipment directly on NAYOPRO Market.', 'Uza bidhaa na vifaa vyako moja kwa moja kwenye Soko la NAYOPRO.')}
+                        </p>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!supplierStatus.allowed}
+                        onClick={() => {
+                          setAccountType('FOURNISSEUR');
+                          setMode('client');
+                        }}
+                        className="p-5 rounded-2xl border-2 border-[#00C2A8] bg-emerald-50 hover:bg-[#00C2A8]/20 disabled:opacity-50 disabled:cursor-not-allowed text-left space-y-1.5 transition-colors"
+                      >
+                        <div className="font-display font-extrabold text-base text-[#0A2A5E] flex items-center gap-2">
+                          <Building2 className="w-5 h-5 text-[#00C2A8]" />
+                          {tx(lang, 'Devenir Fournisseur', 'Koma Motindi Biloko', 'Become a Supplier', 'Kuwa Msambazaji')}
+                          {!supplierStatus.allowed && (
+                            <span className="text-[10px] font-black uppercase text-red-700 bg-red-100 px-2 py-0.5 rounded-md">Fermé</span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-600">
+                          {!supplierStatus.allowed
+                            ? supplierStatus.message || 'Inscriptions fournisseurs fermées.'
+                            : tx(lang, 'Fournissez en gros chantiers, dépôts et entreprises à Kinshasa avec livraison rapide.', 'Tinda na gros na ba chantiers, ba dépôts mpe ba entreprises na Kinshasa.', 'Supply construction sites, depots and companies in Kinshasa in bulk with fast delivery.', 'Sambaza kwa jumla kwa maeneo ya ujenzi, bohari na kampuni Kinshasa.')}
+                        </p>
+                      </button>
+                    </>
+                  );
+                })()}
               </div>
             </div>
           )}
@@ -3413,13 +3457,43 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                     onChange={(e) => setAccountType(e.target.value as RegistrationAccountType)}
                     className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm bg-white"
                   >
-                    <option value="CLIENT">{tx(lang, 'Client — Inscription 30s gratuite (NAYO-CL)', 'Client — Bokomi ofele na seconde 30 (NAYO-CL)', 'Client — Free 30s sign up (NAYO-CL)', 'Mteja — Usajili wa bure wa sekunde 30 (NAYO-CL)')}</option>
-                    <option value="EXPERT">{tx(lang, 'Expert / Prestataire Niveau 1 (NAYO-EX)', 'Expert / Mosali Niveau 1 (NAYO-EX)', 'Expert / Provider Level 1 (NAYO-EX)', 'Mtaalamu / Mtoa Huduma Ngazi 1 (NAYO-EX)')}</option>
-                    <option value="VENDEUR">{tx(lang, 'Vendeur Matériaux / Boutique (NAYO-VD)', 'Motekisi Biloko / Butiki (NAYO-VD)', 'Seller / Shop (NAYO-VD)', 'Muuzaji Vifaa / Duka (NAYO-VD)')}</option>
-                    <option value="FOURNISSEUR">{tx(lang, 'Fournisseur Grossiste (NAYO-FO)', 'Motindi ya Gros (NAYO-FO)', 'Wholesale Supplier (NAYO-FO)', 'Msambazaji wa Jumla (NAYO-FO)')}</option>
-                    <option value="ENTREPRISE">{tx(lang, 'Entreprise / Société (NAYO-EN)', 'Entreprise / Sosiyete (NAYO-EN)', 'Company / Business (NAYO-EN)', 'Kampuni / Shirika (NAYO-EN)')}</option>
-                    <option value="CV">{tx(lang, "Chercheur d'Emploi / CV simple (NAYO-CV)", 'Moluki Mosala / CV ya mokuse (NAYO-CV)', 'Job Seeker / Simple CV (NAYO-CV)', 'Mtafuta Kazi / CV Rahisi (NAYO-CV)')}</option>
+                    <option value="CLIENT">
+                      {tx(lang, 'Client — Inscription 30s gratuite (NAYO-CL)', 'Client — Bokomi ofele na seconde 30 (NAYO-CL)', 'Client — Free 30s sign up (NAYO-CL)', 'Mteja — Usajili wa bure wa sekunde 30 (NAYO-CL)')}
+                      {!isRegistrationRoleAllowed(inscriptionsConfig, 'CLIENT').allowed ? ' (fermé)' : ''}
+                    </option>
+                    <option value="EXPERT">
+                      {tx(lang, 'Expert / Prestataire Niveau 1 (NAYO-EX)', 'Expert / Mosali Niveau 1 (NAYO-EX)', 'Expert / Provider Level 1 (NAYO-EX)', 'Mtaalamu / Mtoa Huduma Ngazi 1 (NAYO-EX)')}
+                      {!isRegistrationRoleAllowed(inscriptionsConfig, 'EXPERT').allowed ? ' (fermé)' : ''}
+                    </option>
+                    <option value="VENDEUR">
+                      {tx(lang, 'Vendeur Matériaux / Boutique (NAYO-VD)', 'Motekisi Biloko / Butiki (NAYO-VD)', 'Seller / Shop (NAYO-VD)', 'Muuzaji Vifaa / Duka (NAYO-VD)')}
+                      {!isRegistrationRoleAllowed(inscriptionsConfig, 'VENDEUR').allowed ? ' (fermé)' : ''}
+                    </option>
+                    <option value="FOURNISSEUR">
+                      {tx(lang, 'Fournisseur Grossiste (NAYO-FO)', 'Motindi ya Gros (NAYO-FO)', 'Wholesale Supplier (NAYO-FO)', 'Msambazaji wa Jumla (NAYO-FO)')}
+                      {!isRegistrationRoleAllowed(inscriptionsConfig, 'FOURNISSEUR').allowed ? ' (fermé)' : ''}
+                    </option>
+                    <option value="ENTREPRISE">
+                      {tx(lang, 'Entreprise / Société (NAYO-EN)', 'Entreprise / Sosiyete (NAYO-EN)', 'Company / Business (NAYO-EN)', 'Kampuni / Shirika (NAYO-EN)')}
+                      {!isRegistrationRoleAllowed(inscriptionsConfig, 'ENTREPRISE').allowed ? ' (fermé)' : ''}
+                    </option>
+                    <option value="CV">
+                      {tx(lang, "Chercheur d'Emploi / CV simple (NAYO-CV)", 'Moluki Mosala / CV ya mokuse (NAYO-CV)', 'Job Seeker / Simple CV (NAYO-CV)', 'Mtafuta Kazi / CV Rahisi (NAYO-CV)')}
+                      {!isRegistrationRoleAllowed(inscriptionsConfig, 'CLIENT').allowed ? ' (fermé)' : ''}
+                    </option>
                   </select>
+                  {(() => {
+                    const selectedCheck = isRegistrationRoleAllowed(
+                      inscriptionsConfig,
+                      accountType === 'CV' ? 'CLIENT' : accountType
+                    );
+                    if (selectedCheck.allowed) return null;
+                    return (
+                      <div className="mt-2 p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-bold">
+                        {selectedCheck.message || 'Les inscriptions pour ce type de compte sont actuellement fermées.'}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {accountType === 'CV' && (
@@ -3865,12 +3939,27 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
 
                 <button
                   type="submit"
-                  disabled={loading || isLocked('auth-submit') || isSelectedCountryBlocked}
+                  disabled={
+                    loading ||
+                    isLocked('auth-submit') ||
+                    isSelectedCountryBlocked ||
+                    !isRegistrationRoleAllowed(
+                      inscriptionsConfig,
+                      accountType === 'CV' ? 'CLIENT' : accountType
+                    ).allowed
+                  }
                   className="w-full min-h-[48px] rounded-xl bg-[#00C2A8] text-[#071A3E] text-sm font-extrabold hover:bg-[#00d4b7] transition-colors disabled:opacity-60"
                 >
                   <BusyLabel
                     busy={loading || isLocked('auth-submit')}
-                    label={tx(lang, 'INSCRIPTION UTILISATEUR NAYOPRO', 'BOKOMI YA MOSALELI NAYOPRO', 'CREATE MY NAYOPRO ACCOUNT', 'UNDA AKAUNTI YA NAYOPRO')}
+                    label={
+                      !isRegistrationRoleAllowed(
+                        inscriptionsConfig,
+                        accountType === 'CV' ? 'CLIENT' : accountType
+                      ).allowed
+                        ? 'INSCRIPTIONS FERMÉES'
+                        : tx(lang, 'INSCRIPTION UTILISATEUR NAYOPRO', 'BOKOMI YA MOSALELI NAYOPRO', 'CREATE MY NAYOPRO ACCOUNT', 'UNDA AKAUNTI YA NAYOPRO')
+                    }
                     loadingText={tx(lang, 'Création du compte...', 'Ezali kosala compte...', 'Creating account...', 'Inaunda akaunti...')}
                   />
                 </button>

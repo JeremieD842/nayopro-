@@ -6,6 +6,8 @@ import { classifyPhoneForAudit, maskPhoneForDisplay, normalizeLoginIdentifierPho
 import { inferContinentFromCountry, shouldShowBillboardAdForZone } from '../src/lib/geoZone.ts';
 import { BRAND_INFO } from '../src/data/kinshasaData.ts';
 import { extractCdfFromLabel, normalizePhoneDigits, resolveSubscriptionConfig } from '../src/lib/currencyMath.ts';
+import { isRegistrationRoleAllowed } from '../shared/r32Settings.ts';
+import { resolveAuthoritativeR32Bundle } from './r32SettingsFirestore.ts';
 import {
   estimateDrivingMinutes,
   getCommuneCoords,
@@ -141,8 +143,9 @@ export function registerUsersRoutes(app: Express): void {
   // ========================
   // PUBLIC CATALOG & DATA
   // ========================
-  app.get('/api/public/bootstrap', optionalAuth, (req: AuthenticatedRequest, res) => {
+  app.get('/api/public/bootstrap', optionalAuth, async (req: AuthenticatedRequest, res) => {
     const db = getDb();
+    const r32Settings = await resolveAuthoritativeR32Bundle(db);
     const todayIso = new Date().toISOString().slice(0, 10);
     // RÈGLE D'OR : Seuls les profils ACTIFS sont visibles aux clients (sans avenue ni numéro de parcelle ni téléphone brut)
     const activeProviders = db.providers
@@ -205,10 +208,18 @@ export function registerUsersRoutes(app: Express): void {
         return true;
       })
       .sort((a, b) => a.order - b.order);
-    const safeSiteSettings = { ...db.siteSettings };
+    const safeSiteSettings = {
+      ...db.siteSettings,
+      temps_veille_secondes: r32Settings.maintenance_standby.temps_veille_secondes,
+    };
     if ((safeSiteSettings.heroSubtitle || '').trim().toLowerCase().startsWith('oza na posa ya moto ya musala')) {
       safeSiteSettings.heroSubtitle = 'Trouvez un expert vérifié, matériaux ou emploi près de chez vous.';
     }
+
+    const panneauEnabled = r32Settings.panneau_etat.enabled !== false;
+    const partenairesEnabled = r32Settings.partenaires_config.bannerEnabled !== false;
+    const publicBroadcasts =
+      r32Settings.bande_annonces.items.length > 0 ? r32Settings.bande_annonces.items : db.broadcasts || [];
 
     res.json({
       departments: activeDepartments,
@@ -217,13 +228,19 @@ export function registerUsersRoutes(app: Express): void {
       machineryFleet: db.machineryFleet || [],
       jobs: validatedJobs,
       reviews: publicReviews,
-      billboardAds: visibleAds,
+      billboardAds: isAdminCaller || panneauEnabled ? visibleAds : [],
       deletedBillboardAdIds: Array.isArray(db.deletedBillboardAdIds) ? db.deletedBillboardAdIds : [],
       espacePosts: (db.espacePosts || []).filter((p) => !p.hidden).map(sanitizePublicEspacePost),
-      partners: activePartners,
+      partners: isAdminCaller || partenairesEnabled ? activePartners : [],
       subscriptionConfig: resolveSubscriptionConfig(db.subscriptionConfig),
       siteSettings: safeSiteSettings,
-      exchangeRates: db.exchangeRates,
+      exchangeRates: {
+        usdToCdf: r32Settings.taux.usdToCdf,
+        eurToCdf: r32Settings.taux.eurToCdf,
+        updatedAt: r32Settings.taux.updatedAt || db.exchangeRates.updatedAt,
+      },
+      broadcasts: publicBroadcasts,
+      r32Settings,
     });
   });
 
@@ -249,9 +266,12 @@ export function registerUsersRoutes(app: Express): void {
     res.json({ ok: true });
   });
 
-  app.get('/api/public/broadcasts', (_req, res) => {
+  app.get('/api/public/broadcasts', async (_req, res) => {
     const db = getDb();
-    res.json({ broadcasts: db.broadcasts || [] });
+    const r32Settings = await resolveAuthoritativeR32Bundle(db);
+    const items =
+      r32Settings.bande_annonces.items.length > 0 ? r32Settings.bande_annonces.items : db.broadcasts || [];
+    res.json({ broadcasts: items, bandeAnnonces: r32Settings.bande_annonces });
   });
 
   app.get('/api/public/country-access', async (req, res) => {
@@ -1033,6 +1053,16 @@ export function registerUsersRoutes(app: Express): void {
       accountChoiceRaw === 'CV'
         ? (accountChoiceRaw as 'EXPERT' | 'VENDEUR' | 'FOURNISSEUR' | 'ENTREPRISE' | 'CV')
         : 'CLIENT';
+
+    const r32Bundle = await resolveAuthoritativeR32Bundle(db);
+    const regCheck = isRegistrationRoleAllowed(r32Bundle.inscriptions_config, accountChoice);
+    if (!regCheck.allowed) {
+      res.status(403).json({
+        error: regCheck.message,
+        registrationsClosed: true,
+      });
+      return;
+    }
 
     if (accountChoice === 'ENTREPRISE' && !companyLogoDataUrl) {
       res.status(400).json({ error: "Le logo de l'entreprise est obligatoire pour créer un compte ENTREPRISE." });
@@ -2151,6 +2181,15 @@ export function registerUsersRoutes(app: Express): void {
     const targetRaw = sanitizeText(req.body?.targetType, 20).toUpperCase();
     if (targetRaw !== 'EXPERT' && targetRaw !== 'VENDEUR' && targetRaw !== 'FOURNISSEUR' && targetRaw !== 'ENTREPRISE') {
       res.status(400).json({ error: 'Type de compte invalide (EXPERT, VENDEUR, FOURNISSEUR ou ENTREPRISE).' });
+      return;
+    }
+    const r32Bundle = await resolveAuthoritativeR32Bundle(db);
+    const upgradeAllowed = isRegistrationRoleAllowed(r32Bundle.inscriptions_config, targetRaw);
+    if (!upgradeAllowed.allowed) {
+      res.status(403).json({
+        error: upgradeAllowed.message,
+        registrationsClosed: true,
+      });
       return;
     }
     const accountCategory: AccountCategory = targetRaw as AccountCategory;

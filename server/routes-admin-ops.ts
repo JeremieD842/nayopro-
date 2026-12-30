@@ -20,6 +20,11 @@ import {
   computeSafeBackupSummary,
   stripSecretsDeep,
 } from '../src/lib/safeBackupUtils.ts';
+import {
+  commitR32DocsWithAudit,
+  extractFirebaseIdTokenFromRequest,
+  extractR32ActorFromRequest,
+} from './r32SettingsFirestore.ts';
 import type {
   AccountCategory,
   CurrencyCode,
@@ -2234,68 +2239,115 @@ export function registerAdminOpsRoutes(app: Express): void {
     res.status(201).json({ post, espacePosts: db.espacePosts, logs: db.adminLogs });
   });
 
-  app.patch('/api/admin/site-settings', requireAuth, requireRole('ADMIN'), (req, res) => {
+  app.patch('/api/admin/site-settings', requireAuth, requireRole('ADMIN'), async (req: AuthenticatedRequest, res) => {
     const db = getDb();
-    const cur = db.siteSettings;
+    const prev = { ...db.siteSettings };
+    const nextSite = { ...db.siteSettings };
     if (typeof req.body?.siteName === 'string' && sanitizeText(req.body.siteName, 40)) {
-      cur.siteName = sanitizeText(req.body.siteName, 40);
+      nextSite.siteName = sanitizeText(req.body.siteName, 40);
     }
     if (typeof req.body?.primaryColor === 'string' && /^#[0-9A-Fa-f]{6}$/.test(req.body.primaryColor.trim())) {
-      cur.primaryColor = req.body.primaryColor.trim();
+      nextSite.primaryColor = req.body.primaryColor.trim();
     }
     if (typeof req.body?.accentColor === 'string' && /^#[0-9A-Fa-f]{6}$/.test(req.body.accentColor.trim())) {
-      cur.accentColor = req.body.accentColor.trim();
+      nextSite.accentColor = req.body.accentColor.trim();
     }
     if (typeof req.body?.heroTitle === 'string' && sanitizeText(req.body.heroTitle, 140)) {
-      cur.heroTitle = sanitizeText(req.body.heroTitle, 140);
+      nextSite.heroTitle = sanitizeText(req.body.heroTitle, 140);
     }
     if (typeof req.body?.heroSubtitle === 'string' && sanitizeText(req.body.heroSubtitle, 140)) {
       const nextSub = sanitizeText(req.body.heroSubtitle, 140);
-      cur.heroSubtitle = nextSub.toLowerCase().startsWith('oza na posa ya moto ya musala')
+      nextSite.heroSubtitle = nextSub.toLowerCase().startsWith('oza na posa ya moto ya musala')
         ? 'Trouvez un expert vérifié, matériaux ou emploi près de chez vous.'
         : nextSub;
     }
     if (typeof req.body?.supportWhatsapp === 'string' && sanitizeText(req.body.supportWhatsapp, 40)) {
-      cur.supportWhatsapp = sanitizeText(req.body.supportWhatsapp, 40);
+      nextSite.supportWhatsapp = sanitizeText(req.body.supportWhatsapp, 40);
     }
     if (typeof req.body?.invoiceCompanyName === 'string' && sanitizeText(req.body.invoiceCompanyName, 80)) {
-      cur.invoiceCompanyName = sanitizeText(req.body.invoiceCompanyName, 80);
+      nextSite.invoiceCompanyName = sanitizeText(req.body.invoiceCompanyName, 80);
     }
     if (typeof req.body?.invoiceAddress === 'string' && sanitizeText(req.body.invoiceAddress, 140)) {
-      cur.invoiceAddress = sanitizeText(req.body.invoiceAddress, 140);
+      nextSite.invoiceAddress = sanitizeText(req.body.invoiceAddress, 140);
     }
     if (typeof req.body?.invoiceWhatsapp === 'string' && sanitizeText(req.body.invoiceWhatsapp, 40)) {
-      cur.invoiceWhatsapp = sanitizeText(req.body.invoiceWhatsapp, 40);
+      nextSite.invoiceWhatsapp = sanitizeText(req.body.invoiceWhatsapp, 40);
     }
     if (typeof req.body?.invoiceSignatureLabel === 'string' && sanitizeText(req.body.invoiceSignatureLabel, 80)) {
-      cur.invoiceSignatureLabel = sanitizeText(req.body.invoiceSignatureLabel, 80);
+      nextSite.invoiceSignatureLabel = sanitizeText(req.body.invoiceSignatureLabel, 80);
     }
     if (req.body?.invoiceStampDataUrl === '') {
-      cur.invoiceStampDataUrl = undefined;
+      nextSite.invoiceStampDataUrl = undefined;
     } else if (req.body?.invoiceStampDataUrl) {
       const safeStamp = isSafeAttachmentDataUrl(req.body.invoiceStampDataUrl);
-      if (safeStamp) cur.invoiceStampDataUrl = safeStamp;
+      if (safeStamp) nextSite.invoiceStampDataUrl = safeStamp;
     }
-    if (Number(req.body?.price1WeekCdf) >= 1000) cur.price1WeekCdf = Math.round(Number(req.body.price1WeekCdf));
+    if (Number(req.body?.price1WeekCdf) >= 1000) nextSite.price1WeekCdf = Math.round(Number(req.body.price1WeekCdf));
     if (Number(req.body?.price1MonthCdf) >= 1000) {
-      cur.price1MonthCdf = Math.round(Number(req.body.price1MonthCdf));
-      db.subscriptionConfig.monthlyPriceCdf = cur.price1MonthCdf;
+      nextSite.price1MonthCdf = Math.round(Number(req.body.price1MonthCdf));
     }
-    if (Number(req.body?.price3MonthsCdf) >= 1000) cur.price3MonthsCdf = Math.round(Number(req.body.price3MonthsCdf));
+    if (Number(req.body?.price3MonthsCdf) >= 1000) nextSite.price3MonthsCdf = Math.round(Number(req.body.price3MonthsCdf));
     if (Number(req.body?.inactivityDays) >= 15 && Number(req.body?.inactivityDays) <= 365) {
-      cur.inactivityDays = Math.round(Number(req.body.inactivityDays));
+      nextSite.inactivityDays = Math.round(Number(req.body.inactivityDays));
     }
-    if (typeof req.body?.mapEnabled === 'boolean') cur.mapEnabled = req.body.mapEnabled;
-    if (typeof req.body?.sosEnabled === 'boolean') cur.sosEnabled = req.body.sosEnabled;
+    if (Number(req.body?.temps_veille_secondes) >= 10 && Number(req.body?.temps_veille_secondes) <= 3600) {
+      nextSite.temps_veille_secondes = Math.round(Number(req.body.temps_veille_secondes));
+    }
+    if (typeof req.body?.mapEnabled === 'boolean') nextSite.mapEnabled = req.body.mapEnabled;
+    if (typeof req.body?.sosEnabled === 'boolean') nextSite.sosEnabled = req.body.sosEnabled;
     if (req.body?.logoDataUrl === '') {
-      cur.logoDataUrl = undefined;
+      nextSite.logoDataUrl = undefined;
     } else if (req.body?.logoDataUrl) {
       const safeLogo = isSafeAttachmentDataUrl(req.body.logoDataUrl);
-      if (safeLogo) cur.logoDataUrl = safeLogo;
+      if (safeLogo) nextSite.logoDataUrl = safeLogo;
     }
-    addAdminLog('Mise à jour Paramètres du Site', `${cur.siteName} · 1m=${cur.price1MonthCdf} CDF`);
+
+    const firebaseIdToken = extractFirebaseIdTokenFromRequest(req);
+    const actor = extractR32ActorFromRequest(req);
+    const nowIso = new Date().toISOString();
+    const cleanPayload: Record<string, unknown> = {
+      ...nextSite,
+      updatedAt: nowIso,
+      updatedBy: actor.name,
+    };
+    if (!nextSite.logoDataUrl) delete cleanPayload.logoDataUrl;
+    if (!nextSite.invoiceStampDataUrl) delete cleanPayload.invoiceStampDataUrl;
+
+    const commitRes = await commitR32DocsWithAudit({
+      primaryCollection: 'parametres',
+      primaryDocId: 'site_settings',
+      primaryPayload: cleanPayload,
+      settingKey: 'site_settings',
+      settingLabel: 'Paramètres généraux du site',
+      oldValue: `${prev.siteName} · 1m=${prev.price1MonthCdf} CDF · Veille=${prev.temps_veille_secondes ?? 30}s`,
+      newValue: `${nextSite.siteName} · 1m=${nextSite.price1MonthCdf} CDF · Veille=${nextSite.temps_veille_secondes ?? 30}s`,
+      actor,
+      source: 'admin_site_settings_patch',
+      firebaseIdToken,
+    });
+
+    if (!commitRes.ok) {
+      res.status(commitRes.httpStatus || 503).json({
+        error: commitRes.error || 'Enregistrement Firestore non confirmé.',
+        code: commitRes.code,
+        firestoreConfirmed: false,
+      });
+      return;
+    }
+
+    db.siteSettings = nextSite;
+    db.subscriptionConfig.monthlyPriceCdf = nextSite.price1MonthCdf;
+    addAdminLog('Mise à jour Paramètres du Site (Firestore)', `${nextSite.siteName} · 1m=${nextSite.price1MonthCdf} CDF`);
     saveDatabase();
-    res.json({ siteSettings: db.siteSettings, subscriptionConfig: db.subscriptionConfig, logs: db.adminLogs });
+    res.json({
+      siteSettings: db.siteSettings,
+      subscriptionConfig: db.subscriptionConfig,
+      logs: db.adminLogs,
+      firestoreConfirmed: true,
+      confirmedAtIso: commitRes.confirmedAtIso,
+      kinshasaTime: commitRes.kinshasaTime,
+      auditEntry: commitRes.auditEntry,
+    });
   });
 
   // GESTION ADMIN DES DEMANDES PHOTO PROBLÈME

@@ -16,6 +16,7 @@ import {
   FolderKanban,
   Globe,
   Handshake,
+  History,
   Home,
   Image as ImageIcon,
   LayoutDashboard,
@@ -148,6 +149,7 @@ import { AdminCatalogEspace } from './AdminCatalogEspace.tsx';
 import { AdminCmsVaultPanel } from './AdminCmsVaultPanel.tsx';
 import { AdminModals } from './AdminModals.tsx';
 import { AdminPubs } from './AdminPubs.tsx';
+import { AdminR32ControlsPanel } from './admin/AdminR32ControlsPanel.tsx';
 import { AdminSecuritySettings } from './AdminSecuritySettings.tsx';
 import { AdminStaffAndBossPanel } from './AdminStaffAndBossPanel.tsx';
 import { AdminStats } from './AdminStats.tsx';
@@ -189,7 +191,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       'quotes', 'invoices', 'orders-market', 'machinery', 'ads', 'partenaires',
       'demandes-photo', 'posters', 'catalogue', 'espace', 'security', 'assistant',
       'settings', 'countries', 'cms-public', 'private-vault', 'hierarchy-staff',
-      'identity-checks', 'backups', 'boss-alerts', 'bibliotheque-admin', 'communaute-admin',
+      'identity-checks', 'backups', 'boss-alerts', 'bibliotheque-admin', 'communaute-admin', 'journal-r32',
     ];
     return saved && validMenus.includes(saved as AdminMenu) ? (saved as AdminMenu) : 'dashboard';
   });
@@ -583,7 +585,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (forceAuth) ops.setLoadingFirestoreAdmin(true);
     try {
       await cleanBossPhoneFromDemoFirestoreDocs().catch(() => {});
-      const [sosList, candList, demList, fsUsers, fsProviders, fsAbos, fsSmsList, fsRecList, runtimeCfg] = await Promise.all([
+      const [sosList, candList, demList, fsUsers, fsProviders, fsAbos, fsSmsList, fsRecList] = await Promise.all([
         fetchAdminSosAlertsOnline(),
         fetchAdminCandidatsOnline(),
         fetchAdminDemandesOnline().catch(() => [] as FirestoreDemandeRecord[]),
@@ -592,18 +594,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         fetchAbonnementsOnline().catch(() => [] as SubscriptionPayment[]),
         fetchPaiementsRecusOnline().catch(() => [] as PaiementRecu[]),
         fetchReclamationsOnline().catch(() => [] as ReclamationRecord[]),
-        fetchRuntimeConfigOnline().catch(() => null),
       ]);
-      if (
-        !runtimeCfg ||
-        runtimeCfg.version_site !== APP_SITE_VERSION ||
-        runtimeCfg.temps_veille_secondes !== DEFAULT_VEILLE_SECONDS
-      ) {
-        void saveRuntimeConfigOnline(
-          { version_site: APP_SITE_VERSION, temps_veille_secondes: DEFAULT_VEILLE_SECONDS },
-          { requireGoogleAuth: false }
-        ).catch(() => {});
-      }
+      // Règle 32 : ne jamais écraser temps_veille_secondes au chargement de l'Admin.
       ops.setFirestoreSosAlerts(sosList);
       ops.setFirestoreCandidats(candList);
       ops.setFirestoreDemandes(demList);
@@ -1307,6 +1299,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       label: tr.menus.backups,
       icon: <Archive className="w-4 h-4 text-[#00C2A8]" />,
       badge: boss.backupMeta?.backups.length || 0,
+    },
+    {
+      id: 'journal-r32',
+      label: tr.menus['journal-r32'],
+      icon: <History className="w-4 h-4 text-[#00C2A8]" />,
     },
     {
       id: 'bibliotheque-admin',
@@ -2172,6 +2169,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       )}
 
       {menu === 'countries' && <AdminCountriesSection core={core} ops={ops} />}
+      {menu === 'journal-r32' && (
+        <AdminR32ControlsPanel
+          notifySuccess={notifySuccess}
+          notifyError={notifyError}
+          onDataChanged={onDataChanged}
+        />
+      )}
       {menu === 'bibliotheque-admin' && <AdminBibliothequePanel />}
       {menu === 'communaute-admin' && (
         <AdminBossPowerPanel

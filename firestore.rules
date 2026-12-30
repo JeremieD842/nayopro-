@@ -992,5 +992,41 @@ service cloud.firestore {
         && incoming().newPhLookupId == existing().newPhLookupId;
       allow delete: if isValidId(id) && isAdmin();
     }
+
+    // Règle 32 — Journal d'audit Admin IMMUABLE :
+    // - Lecture, liste et création : Admin uniquement.
+    // - Modification et suppression : STRICTEMENT INTERDITES (immuable).
+    function isValidJournalAdminR32(data, docId) {
+      return !hasSecretAdFields(data)
+        && data.keys().hasAll([
+          'id', 'settingKey', 'settingLabel', 'firestorePath',
+          'oldValue', 'newValue', 'actorEmail', 'actorUid',
+          'actorName', 'kinshasaTime', 'createdAtIso'
+        ])
+        && data.keys().hasOnly([
+          'id', 'settingKey', 'settingLabel', 'firestorePath',
+          'oldValue', 'newValue', 'actorEmail', 'actorUid',
+          'actorName', 'kinshasaTime', 'createdAtIso', 'source'
+        ])
+        && data.id == docId
+        && data.settingKey is string && data.settingKey.size() >= 1 && data.settingKey.size() <= 80
+        && data.settingLabel is string && data.settingLabel.size() >= 1 && data.settingLabel.size() <= 160
+        && data.firestorePath is string && data.firestorePath.size() >= 1 && data.firestorePath.size() <= 160
+        && data.oldValue is string && data.oldValue.size() <= 2000
+        && data.newValue is string && data.newValue.size() <= 2000
+        && data.actorEmail is string && data.actorEmail.size() <= 160
+        && data.actorUid is string && data.actorUid.size() <= 128
+        && data.actorName is string && data.actorName.size() <= 120
+        && data.kinshasaTime is string && data.kinshasaTime.size() >= 1 && data.kinshasaTime.size() <= 80
+        && data.createdAtIso is string && data.createdAtIso.size() >= 10 && data.createdAtIso.size() <= 64
+        && (!('source' in data) || (data.source is string && data.source.size() <= 64));
+    }
+
+    match /journal_admin_r32/{entryId} {
+      allow get: if isValidId(entryId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(entryId) && isAdmin() && isValidJournalAdminR32(incoming(), entryId);
+      allow update, delete: if false;
+    }
   }
 }

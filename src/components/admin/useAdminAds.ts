@@ -1604,43 +1604,22 @@ export function useAdminAds(core: AdminCoreContext, nonAdminUsers: UserAccount[]
     setAdFormError(null);
     try {
       const targetAd = mergedAdminAds.find((a) => a.id === id) || null;
-      const localRes = await api.adminAdAction(id, action, targetAd || undefined).catch(() => null);
-      let updatedAd: BillboardAd | null = localRes?.ad || null;
-      if (!updatedAd && targetAd) {
-        const nextStatus: BillboardAd['status'] =
-          action === 'ACTIVER'
-            ? 'ACTIVE'
-            : action === 'PAUSER'
-              ? 'EN PAUSE'
-              : action === 'TERMINER'
-                ? 'TERMINÉE'
-                : action === 'REFUSER'
-                  ? 'REFUSÉE'
-                  : action === 'SUSPENDRE'
-                    ? 'SUSPENDUE'
-                    : targetAd.status;
-        const nextPinned = action === 'TOGGLE_PIN' ? !Boolean(targetAd.pinnedTop) : Boolean(targetAd.pinnedTop);
-        updatedAd = {
-          ...targetAd,
-          status: nextStatus,
-          pinnedTop: nextPinned,
-        };
+      const localRes = await api.adminAdAction(id, action, targetAd || undefined);
+      if (localRes?.firestoreConfirmed !== true) {
+        throw new Error("Modification de la publicité non confirmée par Firestore (Règle 32).");
       }
+      const updatedAd: BillboardAd | null = localRes?.ad || null;
       if (!updatedAd) {
         setAdFormError("Cette publicité n'existe plus, actualise la liste.");
         return;
       }
-      if (localRes?.ad) {
-        await updateBillboardAdStatusOnline(updatedAd).catch(() => null);
-      } else {
-        await updateBillboardAdStatusOnline(updatedAd);
-      }
+      const timeLabel = localRes.kinshasaTime || formatHeureCongo();
       const msg =
         action === 'TOGGLE_PIN'
           ? updatedAd.pinnedTop
-            ? tx(lang, `Publicité « ${updatedAd.title} » mise en avant ★ - ${formatHeureCongo()}`, `Pub « ${updatedAd.title} » etiami liboso ★ - ${formatHeureCongo()}`, `Ad "${updatedAd.title}" pinned to top ★ - ${formatHeureCongo()}`, `Tangazo "${updatedAd.title}" limebandikwa juu ★ - ${formatHeureCongo()}`)
-            : tx(lang, `Publicité « ${updatedAd.title} » retirée de la une - ${formatHeureCongo()}`, `Pub « ${updatedAd.title} » elongwami na liboso - ${formatHeureCongo()}`, `Ad "${updatedAd.title}" unpinned - ${formatHeureCongo()}`, `Tangazo "${updatedAd.title}" limeondolewa juu - ${formatHeureCongo()}`)
-          : tx(lang, `Publicité « ${updatedAd.title} » (${updatedAd.status}) · Mise à jour effectuée - ${formatHeureCongo()}`, `Pub « ${updatedAd.title} » (${updatedAd.status}) · Ebongisami - ${formatHeureCongo()}`, `Ad "${updatedAd.title}" (${updatedAd.status}) · Updated - ${formatHeureCongo()}`, `Tangazo "${updatedAd.title}" (${updatedAd.status}) - ${formatHeureCongo()}`);
+            ? `Publicité « ${updatedAd.title} » mise en avant ★ — Enregistré pour tout le monde - ${timeLabel}`
+            : `Publicité « ${updatedAd.title} » retirée de la une — Enregistré pour tout le monde - ${timeLabel}`
+          : `Publicité « ${updatedAd.title} » (${updatedAd.status}) — Enregistré pour tout le monde - ${timeLabel}`;
       setAdFormSuccess(msg);
       notifySuccess(msg);
       loadOverview(true);

@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { DRC_PROVINCES } from '../data/kinshasaData.ts';
 import { api, buildWhatsAppLink, uploadMediaToCloudinary } from '../lib/api.ts';
+import { formatR32SuccessMessage, subscribeR32SloganOnline } from '../lib/r32SettingsSync.ts';
 import { AdminMergeTool } from './admin/AdminMergeTool.tsx';
 import { AdminReconciliationPhase1 } from './admin/AdminReconciliationPhase1.tsx';
 import { AdminSourcesDiagnostic } from './admin/AdminSourcesDiagnostic.tsx';
@@ -93,7 +94,7 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
   membersReady = true,
   isAdminVerified = false,
 }) => {
-  const { lang, data, menu, matchesSearch, notifySuccess, runLocked, isLocked } = core;
+  const { lang, data, menu, matchesSearch, notifySuccess, notifyError, runLocked, isLocked } = core;
   const tr = ADMIN_I18N[lang];
   const [brokenPhotoUrls, setBrokenPhotoUrls] = React.useState<Record<string, boolean>>({});
 
@@ -262,34 +263,40 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
 
   const [sloganInput, setSloganInput] = React.useState<string>(() => getCustomSlogan());
   const [sloganSavedNotice, setSloganSavedNotice] = React.useState<string | null>(null);
+  const isEditingSloganRef = React.useRef(false);
 
   React.useEffect(() => {
     const handleSloganUpdated = () => {
+      if (isEditingSloganRef.current) return;
       setSloganInput(getCustomSlogan());
     };
     window.addEventListener('nayopro_slogan_updated', handleSloganUpdated);
     window.addEventListener('storage', handleSloganUpdated);
+    const unsubSlogan = subscribeR32SloganOnline((cfg) => {
+      if (isEditingSloganRef.current) return;
+      setSloganInput(cfg.slogan);
+    });
     return () => {
       window.removeEventListener('nayopro_slogan_updated', handleSloganUpdated);
       window.removeEventListener('storage', handleSloganUpdated);
+      unsubSlogan();
     };
   }, []);
 
-  const handleSaveSlogan = () => {
+  const handleSaveSlogan = async () => {
     const clean = (sloganInput || '').trim() || DEFAULT_OFFICIAL_SLOGAN;
-    saveCustomSlogan(clean);
-    setSloganInput(clean);
-    setSloganSavedNotice(
-      clean === DEFAULT_OFFICIAL_SLOGAN
-        ? "Slogan officiel par défaut rétabli : L'EXPERTISE SANS FRONTIÈRES"
-        : `Slogan personnalisé enregistré avec succès : "${clean}"`
-    );
-    notifySuccess(
-      clean === DEFAULT_OFFICIAL_SLOGAN
-        ? "Slogan par défaut rétabli"
-        : "Slogan enregistré avec succès"
-    );
-    setTimeout(() => setSloganSavedNotice(null), 4000);
+    try {
+      const res = await api.updateR32Setting('slogan_defilant', { slogan: clean });
+      const okMsg = formatR32SuccessMessage(`Slogan « ${clean} »`, res);
+      isEditingSloganRef.current = false;
+      saveCustomSlogan(clean);
+      setSloganInput(clean);
+      setSloganSavedNotice(okMsg);
+      notifySuccess(okMsg);
+      setTimeout(() => setSloganSavedNotice(null), 5000);
+    } catch (err) {
+      notifyError(err, 'Échec enregistrement slogan dans Firestore.');
+    }
   };
 
   const initialFestive = React.useMemo(() => getFestiveAnnouncement(), []);
@@ -327,6 +334,7 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
 
   const handleSaveFestiveAnnouncement = () => {
     isEditingFestiveRef.current = false;
+    const prevFestive = getFestiveAnnouncement();
     const saved = saveFestiveAnnouncement({
       enabled: festiveEnabled,
       text: festiveText.trim().slice(0, FESTIVE_ANNOUNCEMENT_MAX_LENGTH),
@@ -337,6 +345,25 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
     setFestiveText(saved.text);
     setFestiveType(saved.type);
     setFestiveColor(saved.color);
+    void api
+      .logR32ClientEvent({
+        settingKey: 'fetes_annonces',
+        settingLabel: 'Fêtes et annonces',
+        firestorePath: 'parametres/fetes_annonces',
+        oldValue: JSON.stringify({
+          enabled: prevFestive.enabled,
+          text: prevFestive.text,
+          type: prevFestive.type,
+          color: prevFestive.color,
+        }),
+        newValue: JSON.stringify({
+          enabled: saved.enabled,
+          text: saved.text,
+          type: saved.type,
+          color: saved.color,
+        }),
+      })
+      .catch(() => {});
     const timeStr = new Date().toLocaleTimeString();
     const msg = saved.enabled
       ? saved.text
@@ -1869,14 +1896,17 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
               <input
                 type="text"
                 value={sloganInput}
-                onChange={(e) => setSloganInput(e.target.value)}
+                onChange={(e) => {
+                  isEditingSloganRef.current = true;
+                  setSloganInput(e.target.value);
+                }}
                 placeholder="L'EXPERTISE SANS FRONTIÈRES"
                 aria-label="Slogan défilant"
                 className="flex-1 rounded-xl border-2 border-slate-300 px-4 py-2.5 text-sm sm:text-base font-bold text-slate-900 focus:outline-none focus:border-[#00C2A8] bg-slate-50 focus:bg-white"
               />
               <button
                 type="button"
-                onClick={handleSaveSlogan}
+                onClick={() => void handleSaveSlogan()}
                 className="px-6 py-2.5 rounded-xl bg-[#00C2A8] hover:bg-[#00a892] text-[#071A3E] font-black text-sm sm:text-base transition-colors whitespace-nowrap shadow-xs"
               >
                 Enregistrer le slogan

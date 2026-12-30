@@ -7,6 +7,11 @@ import {
   isFirebaseAdminSignedIn,
 } from './firebase.ts';
 import type {
+  R32AuditJournalEntry,
+  R32SettingKey,
+  R32SettingsBundle,
+} from '../../shared/r32Settings.ts';
+import type {
   BackupCategoryCounts,
   BackupRestorePreview,
   BackupRestoreResult,
@@ -477,7 +482,9 @@ export interface PublicBootstrapResponse {
   subscriptionConfig: SubscriptionConfig;
   siteSettings?: SiteSettings;
   exchangeRates: ExchangeRates;
+  broadcasts?: Array<{ id: string; message: string; sender: string; createdAt: string }>;
   adZonePricing?: BillboardZonePricing;
+  r32Settings?: R32SettingsBundle;
 }
 
 export interface AuthResponse {
@@ -1344,7 +1351,16 @@ export const api = {
     action: 'ACTIVER' | 'PAUSER' | 'TERMINER' | 'REFUSER' | 'SUSPENDRE' | 'PROLONGER' | 'TOGGLE_PIN',
     adSnapshot?: BillboardAd
   ) =>
-    request<{ ad: BillboardAd; billboardAds?: BillboardAd[]; stats: PlatformStats; logs: AdminLogEntry[] }>(
+    bossCielOuvertMutation<{
+      ad: BillboardAd;
+      billboardAds?: BillboardAd[];
+      stats: PlatformStats;
+      logs: AdminLogEntry[];
+      firestoreConfirmed?: boolean;
+      confirmedAtIso?: string;
+      kinshasaTime?: string;
+      auditEntry?: R32AuditJournalEntry;
+    }>(
       `/api/admin/ads/${id}/action`,
       {
         method: 'POST',
@@ -1416,7 +1432,14 @@ export const api = {
       { method: 'DELETE' }
     ),
   adminUpdateSubConfig: (monthlyPriceCdf: number, durationDays: number) =>
-    request<{ subscriptionConfig: SubscriptionConfig; exchangeRates?: ExchangeRates; logs: AdminLogEntry[] }>(
+    bossCielOuvertMutation<{
+      subscriptionConfig: SubscriptionConfig;
+      exchangeRates?: ExchangeRates;
+      logs: AdminLogEntry[];
+      firestoreConfirmed?: boolean;
+      confirmedAtIso?: string;
+      kinshasaTime?: string;
+    }>(
       '/api/admin/subscription-config',
       {
         method: 'PATCH',
@@ -1435,8 +1458,17 @@ export const api = {
     durationDays?: number;
     usdToCdf?: number;
     eurToCdf?: number;
+    globalMessage?: { title: string; subtitle: string; enabled: boolean };
   }) =>
-    request<{ subscriptionConfig: SubscriptionConfig; exchangeRates: ExchangeRates; logs: AdminLogEntry[] }>(
+    bossCielOuvertMutation<{
+      subscriptionConfig: SubscriptionConfig;
+      exchangeRates: ExchangeRates;
+      logs: AdminLogEntry[];
+      firestoreConfirmed?: boolean;
+      confirmedAtIso?: string;
+      kinshasaTime?: string;
+      auditEntry?: R32AuditJournalEntry;
+    }>(
       '/api/admin/subscription-config',
       {
         method: 'PATCH',
@@ -1508,7 +1540,15 @@ export const api = {
       body: JSON.stringify({ decision, reason }),
     }),
   adminUpdateExchangeRates: (usdToCdf: number, eurToCdf: number) =>
-    request<{ exchangeRates: ExchangeRates; stats: PlatformStats; logs: AdminLogEntry[] }>('/api/admin/exchange-rates', {
+    bossCielOuvertMutation<{
+      exchangeRates: ExchangeRates;
+      stats: PlatformStats;
+      logs: AdminLogEntry[];
+      firestoreConfirmed?: boolean;
+      confirmedAtIso?: string;
+      kinshasaTime?: string;
+      auditEntry?: R32AuditJournalEntry;
+    }>('/api/admin/exchange-rates', {
       method: 'PATCH',
       body: JSON.stringify({ usdToCdf, eurToCdf }),
     }),
@@ -1882,7 +1922,17 @@ export const api = {
     partnerPriceCdf?: number;
     logoDataUrl?: string;
   }) =>
-    request<{ partner: PartnerItem; partners: PartnerItem[]; partnerExpiryAlerts?: PartnerExpiryAlert[]; stats?: PlatformStats; logs: AdminLogEntry[] }>(
+    bossCielOuvertMutation<{
+      partner: PartnerItem;
+      partners: PartnerItem[];
+      partnerExpiryAlerts?: PartnerExpiryAlert[];
+      stats?: PlatformStats;
+      logs: AdminLogEntry[];
+      firestoreConfirmed?: boolean;
+      confirmedAtIso?: string;
+      kinshasaTime?: string;
+      auditEntry?: R32AuditJournalEntry;
+    }>(
       '/api/admin/partners',
       { method: 'POST', body: JSON.stringify(payload) }
     ),
@@ -1902,7 +1952,17 @@ export const api = {
       logoDataUrl?: string;
     }
   ) =>
-    request<{ partner: PartnerItem; partners: PartnerItem[]; partnerExpiryAlerts?: PartnerExpiryAlert[]; stats?: PlatformStats; logs: AdminLogEntry[] }>(
+    bossCielOuvertMutation<{
+      partner: PartnerItem;
+      partners: PartnerItem[];
+      partnerExpiryAlerts?: PartnerExpiryAlert[];
+      stats?: PlatformStats;
+      logs: AdminLogEntry[];
+      firestoreConfirmed?: boolean;
+      confirmedAtIso?: string;
+      kinshasaTime?: string;
+      auditEntry?: R32AuditJournalEntry;
+    }>(
       `/api/admin/partners/${encodeURIComponent(id)}`,
       { method: 'PATCH', body: JSON.stringify(payload) }
     ),
@@ -1920,12 +1980,32 @@ export const api = {
       logoDataUrl?: string;
     }
   ) =>
-    request<{ partner: PartnerItem; partners: PartnerItem[]; partnerExpiryAlerts?: PartnerExpiryAlert[]; stats?: PlatformStats; logs: AdminLogEntry[] }>(
+    bossCielOuvertMutation<{
+      partner: PartnerItem;
+      partners: PartnerItem[];
+      partnerExpiryAlerts?: PartnerExpiryAlert[];
+      stats?: PlatformStats;
+      logs: AdminLogEntry[];
+      firestoreConfirmed?: boolean;
+      confirmedAtIso?: string;
+      kinshasaTime?: string;
+      auditEntry?: R32AuditJournalEntry;
+    }>(
       `/api/admin/partners/${encodeURIComponent(id)}/replace`,
       { method: 'POST', body: JSON.stringify(payload) }
     ),
   adminDeletePartner: (id: string) =>
-    request<{ ok: boolean; partners: PartnerItem[]; partnerExpiryAlerts?: PartnerExpiryAlert[]; stats?: PlatformStats; logs: AdminLogEntry[] }>(
+    bossCielOuvertMutation<{
+      ok: boolean;
+      partners: PartnerItem[];
+      partnerExpiryAlerts?: PartnerExpiryAlert[];
+      stats?: PlatformStats;
+      logs: AdminLogEntry[];
+      firestoreConfirmed?: boolean;
+      confirmedAtIso?: string;
+      kinshasaTime?: string;
+      auditEntry?: R32AuditJournalEntry;
+    }>(
       `/api/admin/partners/${encodeURIComponent(id)}`,
       { method: 'DELETE' }
     ),
@@ -2087,7 +2167,15 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ text }) }
     ),
   adminUpdateSiteSettings: (payload: Partial<SiteSettings>) =>
-    request<{ siteSettings: SiteSettings; subscriptionConfig: SubscriptionConfig; logs: AdminLogEntry[] }>(
+    bossCielOuvertMutation<{
+      siteSettings: SiteSettings;
+      subscriptionConfig: SubscriptionConfig;
+      logs: AdminLogEntry[];
+      firestoreConfirmed?: boolean;
+      confirmedAtIso?: string;
+      kinshasaTime?: string;
+      auditEntry?: R32AuditJournalEntry;
+    }>(
       '/api/admin/site-settings',
       { method: 'PATCH', body: JSON.stringify(payload) }
     ),
@@ -2127,14 +2215,18 @@ export const api = {
   recordPublicVisit: () =>
     request<{ ok: boolean }>('/api/public/visit', { method: 'POST' }),
   getPublicBroadcasts: () =>
-    request<{ broadcasts: Array<{ id: string; message: string; sender: string; createdAt: string }> }>(
-      '/api/public/broadcasts'
-    ),
-  adminCreateBroadcast: (message: string, sender?: string) =>
     request<{
+      broadcasts: Array<{ id: string; message: string; sender: string; createdAt: string }>;
+    }>('/api/public/broadcasts'),
+  adminCreateBroadcast: (message: string, sender?: string) =>
+    bossCielOuvertMutation<{
       broadcast: { id: string; message: string; sender: string; createdAt: string };
       broadcasts: Array<{ id: string; message: string; sender: string; createdAt: string }>;
       logs: AdminLogEntry[];
+      firestoreConfirmed?: boolean;
+      confirmedAtIso?: string;
+      kinshasaTime?: string;
+      auditEntry?: R32AuditJournalEntry;
     }>('/api/admin/broadcasts', {
       method: 'POST',
       body: JSON.stringify({ message, sender }),
@@ -3719,6 +3811,80 @@ export const api = {
         ...(payload?.actions ? { actions: payload.actions } : {}),
       }),
     }),
+
+  getPublicR32Settings: () =>
+    request<{
+      ok: boolean;
+      bundle: R32SettingsBundle;
+      serverTimeIso: string;
+      kinshasaTime: string;
+    }>('/api/public/r32-settings'),
+
+  getAdminR32Settings: () =>
+    bossCielOuvertMutation<{
+      ok: boolean;
+      bundle: R32SettingsBundle;
+      serverTimeIso: string;
+      kinshasaTime: string;
+    }>('/api/admin/r32-settings', { method: 'GET' }, false),
+
+  updateR32Setting: (key: R32SettingKey, payload: Record<string, unknown>) =>
+    bossCielOuvertMutation<{
+      ok: boolean;
+      settingKey: R32SettingKey;
+      setting: Record<string, unknown>;
+      bundle: R32SettingsBundle;
+      firestoreConfirmed: boolean;
+      confirmedAtIso: string;
+      kinshasaTime: string;
+      auditEntry?: R32AuditJournalEntry;
+      logs?: AdminLogEntry[];
+    }>(`/api/admin/r32-settings/${encodeURIComponent(key)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  seedMissingR32Settings: () =>
+    bossCielOuvertMutation<{
+      ok: boolean;
+      seededKeys: string[];
+      skippedExistingKeys: string[];
+      bundle: R32SettingsBundle;
+      firestoreConfirmed: boolean;
+      kinshasaTime: string;
+    }>('/api/admin/r32-settings/seed-missing', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  getR32AuditJournal: (limit = 120) =>
+    bossCielOuvertMutation<{
+      ok: boolean;
+      entries: R32AuditJournalEntry[];
+      source: string;
+    }>(`/api/admin/r32-audit-log?limit=${Math.max(10, Math.min(200, limit))}`, { method: 'GET' }, false),
+
+  logR32ClientEvent: (payload: {
+    settingKey: string;
+    settingLabel: string;
+    firestorePath: string;
+    oldValue: string;
+    newValue: string;
+  }) =>
+    bossCielOuvertMutation<{
+      ok: boolean;
+      firestoreConfirmed: boolean;
+      confirmedAtIso?: string;
+      kinshasaTime?: string;
+      auditEntry?: R32AuditJournalEntry;
+    }>(
+      '/api/admin/r32-audit-log/client-event',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      false
+    ),
 };
 
 export type GhostGo3ActionId =

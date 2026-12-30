@@ -1515,6 +1515,26 @@
         "resolvedBy": { "type": "string", "maxLength": 128 }
       },
       "required": ["id", "userId", "matricule", "oldPhLookupId", "newPhLookupId", "oldDigitsLength", "newDigitsLength", "newPhoneCanonical", "status", "requestedAt"]
+    },
+    "JournalAdminR32": {
+      "title": "JournalAdminR32",
+      "description": "Immutable Rule 32 audit trail recording Admin configuration changes (who changed what, when in Kinshasa, previous value, new value).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "settingKey": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "settingLabel": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "firestorePath": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "oldValue": { "type": "string", "maxLength": 2000 },
+        "newValue": { "type": "string", "maxLength": 2000 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "kinshasaTime": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAtIso": { "type": "string", "format": "date-time" },
+        "source": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "settingKey", "settingLabel", "firestorePath", "oldValue", "newValue", "actorEmail", "actorUid", "actorName", "kinshasaTime", "createdAtIso"]
     }
   },
   "firestore": {
@@ -1536,7 +1556,7 @@
     },
     "/parametres/{paramId}": {
       "schema": { "$ref": "#/entities/ParametreTaux" },
-      "description": "Global persisted settings (taux, site_settings, departments, pricing_rates, payment_numbers, pub_zone_pricing, config)."
+      "description": "Global persisted settings (taux, site_settings, departments, pricing_rates, payment_numbers, pub_zone_pricing, config, global_message, bande_annonces, slogan_defilant, maintenance_standby, panneau_etat, partenaires_config, inscriptions_config, assistant_config, ciel_ouvert, fetes_annonces)."
     },
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/AppSettings" },
@@ -1801,6 +1821,10 @@
     "/corrections_telephone_attente/{correctionId}": {
       "schema": { "$ref": "#/entities/CorrectionTelephoneAttente" },
       "description": "Durable queue of incomplete +243 phone corrections. Strict schema-bounded create (no free fields, status EN_ATTENTE, server timestamp); read/list/update/delete strictly Admin-only."
+    },
+    "/journal_admin_r32/{entryId}": {
+      "schema": { "$ref": "#/entities/JournalAdminR32" },
+      "description": "Immutable Rule 32 audit journal of Admin settings changes. Admin-only read/create, zero client updates or deletes."
     }
   }
 }

@@ -14,6 +14,7 @@ import { registerCielOuvertRoutes } from './server/routes-ciel-ouvert.ts';
 import { registerCommerceRoutes } from './server/routes-commerce.ts';
 import { registerEmployeeRoutes } from './server/routes-employees.ts';
 import { registerPubsRoutes } from './server/routes-pubs.ts';
+import { registerR32SettingsRoutes } from './server/routes-r32-settings.ts';
 import { registerUsersRoutes } from './server/routes-users.ts';
 import {
   PORT,
@@ -102,6 +103,7 @@ export async function createApp(
     '/api/jobs/',
     '/api/ciel-ouvert',
     '/api/admin/ciel-ouvert',
+    '/api/admin/r32-settings',
   ];
   const standardJsonParser = express.json({ limit: '2mb' });
   const largeJsonParser = express.json({ limit: '60mb' });
@@ -211,6 +213,7 @@ export async function createApp(
   registerAdminOpsRoutes(app);
   registerEmployeeRoutes(app);
   registerCielOuvertRoutes(app, httpServer);
+  registerR32SettingsRoutes(app);
   registerBibliothequeRoutes(app);
 
   app.use('/api', (_req, res) => {

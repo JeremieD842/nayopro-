@@ -5,6 +5,8 @@ import { addAdminLog, generateNextMatricule, getDb, hashPassword, saveDatabase }
 import { normalizeKinshasaPhone } from '../src/lib/geo.ts';
 import { isSamePhoneNumber } from '../shared/boss.ts';
 import { validateStrictPhone } from '../shared/phoneValidation.ts';
+import { isRegistrationRoleAllowed } from '../shared/r32Settings.ts';
+import { resolveAuthoritativeR32Bundle } from './r32SettingsFirestore.ts';
 import type {
   AdminNotificationItem,
   AdminNotificationTargetMenu,
@@ -469,9 +471,17 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
   // =========================================================================
   // PARTIE 1 : ASSISTANT CHAT NAYO.PRO + DOUBLE GARDIEN + 3 COUPS
   // =========================================================================
-  app.post('/api/chat/assistant', optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/chat/assistant', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
     const db = getDb();
     ensureCommerceCollections(db);
+    const r32Bundle = await resolveAuthoritativeR32Bundle(db);
+    if (r32Bundle.assistant_config.enabled === false) {
+      res.status(503).json({
+        error: "L'Assistant NAYO est momentanément désactivé par l'administration.",
+        assistantDisabled: true,
+      });
+      return;
+    }
 
     const messageRaw = sanitizeText(req.body?.message, 600);
     const visitorId = sanitizeText(req.body?.visitorId, 80) || 'anon';
@@ -696,17 +706,19 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
     if (db.remarquesClients!.length > 500) db.remarquesClients = db.remarquesClients!.slice(0, 500);
     saveDatabase(db);
 
+    const handoffAllowed = r32Bundle.assistant_config.handoffWhatsappEnabled !== false;
     const supportWa = (db.siteSettings?.supportWhatsapp || '243850000000').replace(/\D/g, '');
-    const waUrl = needsWhatsappFollowup
-      ? `https://wa.me/${supportWa}?text=${encodeURIComponent(`Bonjour équipe NAYOpro. Question : ${sanitizedQuestion}`)}`
-      : undefined;
+    const waUrl =
+      handoffAllowed && needsWhatsappFollowup
+        ? `https://wa.me/${supportWa}?text=${encodeURIComponent(`Bonjour équipe NAYOpro. Question : ${sanitizedQuestion}`)}`
+        : undefined;
 
     res.json({
       ok: true,
       reply,
       category,
       understood,
-      needsWhatsappFollowup,
+      needsWhatsappFollowup: Boolean(handoffAllowed && needsWhatsappFollowup),
       whatsappUrl: waUrl,
       strikeCount: existingBlock?.strikes || 0,
       blocked: false,
@@ -762,6 +774,15 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
     const validRoles = ['VENDEUR', 'FOURNISSEUR', 'ENTREPRISE', 'EXPERT'];
     if (!validRoles.includes(roleRaw)) {
       res.status(400).json({ error: 'Choisis un rôle : Vendeur, Fournisseur, Entreprise ou Expert.' });
+      return;
+    }
+    const r32Bundle = await resolveAuthoritativeR32Bundle(db);
+    const regCheck = isRegistrationRoleAllowed(r32Bundle.inscriptions_config, roleRaw);
+    if (!regCheck.allowed) {
+      res.status(403).json({
+        error: regCheck.message,
+        registrationsClosed: true,
+      });
       return;
     }
     if (req.body?.conditionsAccepted !== true) {

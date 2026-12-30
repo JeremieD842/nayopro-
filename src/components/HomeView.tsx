@@ -54,6 +54,7 @@ import { CmsPublicShowcaseSection } from './CmsPublicShowcaseSection.tsx';
 import { PartnersBanner } from './PartnersBanner.tsx';
 import { SubscriptionStatusWidget } from './SubscriptionStatusWidget.tsx';
 import type { SubscriptionPlanId } from '../lib/subscriptionSystem.ts';
+import type { R32PanneauEtatConfig, R32PartenairesConfig } from '../../shared/r32Settings.ts';
 
 interface HomeViewProps {
   currentUser: UserAccount | null;
@@ -70,6 +71,8 @@ interface HomeViewProps {
   isAdmin?: boolean;
   onDeleteAd?: (ad: BillboardAd) => void | Promise<void>;
   siteSettings?: SiteSettings;
+  panneauEtat?: R32PanneauEtatConfig | null;
+  partenairesConfig?: R32PartenairesConfig | null;
   maxPriceFilter?: number;
   referenceProvince: string;
   referenceCommune: string;
@@ -116,6 +119,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   isAdmin = false,
   onDeleteAd,
   siteSettings,
+  panneauEtat,
+  partenairesConfig,
   maxPriceFilter = DEFAULT_MAX_PRICE_FILTER,
   referenceProvince,
   referenceCommune,
@@ -430,20 +435,30 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   return (
     <div id="accueil" className="max-w-4xl mx-auto px-3 sm:px-6 pt-3 pb-16 sm:py-5 space-y-6 scroll-mt-24">
-      {/* PANNEAU PUBLICITAIRE + BANNIÈRE PARTENAIRES */}
-      <div className="space-y-3">
-        <BillboardPanel
-          ads={billboardAds}
-          hasMoreAds={hasMoreAds}
-          onLoadMoreAds={onLoadMoreAds}
-          seamlessBottom={false}
-          visitorZone={visitorZone}
-          onAdViewed={onAdViewed}
-          isAdmin={Boolean(isAdmin || currentUser?.role === 'ADMIN')}
-          onDeleteAd={onDeleteAd}
-        />
-        <PartnersBanner partners={partners} seamlessTop={false} />
-      </div>
+      {/* PANNEAU PUBLICITAIRE + BANNIÈRE PARTENAIRES (pilotés en direct par Règle 32) */}
+      {(panneauEtat?.enabled !== false || partenairesConfig?.bannerEnabled !== false) && (
+        <div className="space-y-3">
+          {panneauEtat?.enabled !== false ? (
+            <BillboardPanel
+              ads={billboardAds}
+              hasMoreAds={hasMoreAds}
+              onLoadMoreAds={onLoadMoreAds}
+              seamlessBottom={false}
+              visitorZone={visitorZone}
+              onAdViewed={onAdViewed}
+              isAdmin={Boolean(isAdmin || currentUser?.role === 'ADMIN')}
+              onDeleteAd={onDeleteAd}
+            />
+          ) : panneauEtat?.pauseMessage?.trim() ? (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50/80 dark:bg-amber-950/30 dark:border-amber-800 px-4 py-3 text-center text-xs font-bold text-amber-900 dark:text-amber-200">
+              {panneauEtat.pauseMessage.trim()}
+            </div>
+          ) : null}
+          {partenairesConfig?.bannerEnabled !== false && (
+            <PartnersBanner partners={partners} seamlessTop={false} />
+          )}
+        </div>
+      )}
 
       <CmsPublicShowcaseSection
         items={cmsPublicContents}

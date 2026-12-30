@@ -26,6 +26,7 @@ import { isHttpsStorageUrl } from '../lib/firestoreSync.ts';
 import { formatViewsCountFr } from '../lib/geoZone.ts';
 import { tx } from '../lib/i18n.tsx';
 import { DEFAULT_OFFICIAL_SLOGAN, getCustomSlogan, saveCustomSlogan } from '../lib/adminLiveBridge.ts';
+import { formatR32SuccessMessage, subscribeR32SloganOnline } from '../lib/r32SettingsSync.ts';
 import {
   AUDIO_ONLY_INPUT_ACCEPT,
   DEFAULT_NAYO_AD_IMAGE,
@@ -259,38 +260,44 @@ export const AdminPubs: React.FC<AdminPubsProps> = ({ core, ads, ops }) => {
   const isAdExternal = (a: BillboardAd) =>
     a.adType === 'externe' || a.type === 'externe' || a.transactionRef === 'EXTERNE-DIRECT';
 
-  if (!data) return null;
-
   const [pubsSloganInput, setPubsSloganInput] = React.useState<string>(() => getCustomSlogan());
   const [pubsSloganSavedNotice, setPubsSloganSavedNotice] = React.useState<string | null>(null);
+  const isEditingPubsSloganRef = React.useRef(false);
 
   React.useEffect(() => {
     const handleSloganUpdated = () => {
+      if (isEditingPubsSloganRef.current) return;
       setPubsSloganInput(getCustomSlogan());
     };
     window.addEventListener('nayopro_slogan_updated', handleSloganUpdated);
     window.addEventListener('storage', handleSloganUpdated);
+    const unsubSlogan = subscribeR32SloganOnline((cfg) => {
+      if (isEditingPubsSloganRef.current) return;
+      setPubsSloganInput(cfg.slogan);
+    });
     return () => {
       window.removeEventListener('nayopro_slogan_updated', handleSloganUpdated);
       window.removeEventListener('storage', handleSloganUpdated);
+      unsubSlogan();
     };
   }, []);
 
-  const handleSavePubsSlogan = () => {
+  if (!data) return null;
+
+  const handleSavePubsSlogan = async () => {
     const clean = (pubsSloganInput || '').trim() || DEFAULT_OFFICIAL_SLOGAN;
-    saveCustomSlogan(clean);
-    setPubsSloganInput(clean);
-    setPubsSloganSavedNotice(
-      clean === DEFAULT_OFFICIAL_SLOGAN
-        ? "Slogan officiel par défaut rétabli : L'EXPERTISE SANS FRONTIÈRES"
-        : `Slogan personnalisé enregistré avec succès : "${clean}"`
-    );
-    setActionNotice(
-      clean === DEFAULT_OFFICIAL_SLOGAN
-        ? "Slogan officiel par défaut rétabli : L'EXPERTISE SANS FRONTIÈRES"
-        : `Slogan personnalisé enregistré avec succès : "${clean}"`
-    );
-    setTimeout(() => setPubsSloganSavedNotice(null), 4000);
+    try {
+      const res = await api.updateR32Setting('slogan_defilant', { slogan: clean });
+      const okMsg = formatR32SuccessMessage(`Slogan « ${clean} »`, res);
+      isEditingPubsSloganRef.current = false;
+      saveCustomSlogan(clean);
+      setPubsSloganInput(clean);
+      setPubsSloganSavedNotice(okMsg);
+      setActionNotice(okMsg);
+      setTimeout(() => setPubsSloganSavedNotice(null), 5000);
+    } catch (err) {
+      core.notifyError(err, 'Échec enregistrement slogan dans Firestore.');
+    }
   };
 
   return (
@@ -328,14 +335,17 @@ export const AdminPubs: React.FC<AdminPubsProps> = ({ core, ads, ops }) => {
               <input
                 type="text"
                 value={pubsSloganInput}
-                onChange={(e) => setPubsSloganInput(e.target.value)}
+                onChange={(e) => {
+                  isEditingPubsSloganRef.current = true;
+                  setPubsSloganInput(e.target.value);
+                }}
                 placeholder="L'EXPERTISE SANS FRONTIÈRES"
                 aria-label="Slogan défilant"
                 className="flex-1 rounded-xl border-2 border-slate-300 px-4 py-2.5 text-sm sm:text-base font-bold text-slate-900 focus:outline-none focus:border-[#00C2A8] bg-slate-50 focus:bg-white"
               />
               <button
                 type="button"
-                onClick={handleSavePubsSlogan}
+                onClick={() => void handleSavePubsSlogan()}
                 className="px-6 py-2.5 rounded-xl bg-[#00C2A8] hover:bg-[#00a892] text-[#071A3E] font-black text-sm sm:text-base transition-colors whitespace-nowrap shadow-xs"
               >
                 Enregistrer le slogan

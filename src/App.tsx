@@ -137,6 +137,15 @@ import {
   isCielOuvertClientOpen,
   subscribeCielOuvertOnline,
 } from './lib/cielOuvertSync.ts';
+import { subscribeR32AllLiveOnline } from './lib/r32SettingsSync.ts';
+import type {
+  R32AssistantConfig,
+  R32BandeAnnoncesConfig,
+  R32InscriptionsConfig,
+  R32MaintenanceStandbyConfig,
+  R32PanneauEtatConfig,
+  R32PartenairesConfig,
+} from '../shared/r32Settings.ts';
 import type { GeoPoint } from './lib/geo.ts';
 import { detectVisitorZoneSilent } from './lib/geoZone.ts';
 import { tx, useLanguage } from './lib/i18n.tsx';
@@ -399,6 +408,12 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     subtitle: "Inscription gratuite - Abonnement payant à partir de Janvier",
     enabled: true,
   });
+  const [r32Maintenance, setR32Maintenance] = useState<R32MaintenanceStandbyConfig | null>(null);
+  const [r32PanneauEtat, setR32PanneauEtat] = useState<R32PanneauEtatConfig | null>(null);
+  const [r32PartenairesConfig, setR32PartenairesConfig] = useState<R32PartenairesConfig | null>(null);
+  const [r32InscriptionsConfig, setR32InscriptionsConfig] = useState<R32InscriptionsConfig | null>(null);
+  const [r32AssistantConfig, setR32AssistantConfig] = useState<R32AssistantConfig | null>(null);
+  const [r32BandeAnnonces, setR32BandeAnnonces] = useState<R32BandeAnnoncesConfig | null>(null);
   const [showStandby, setShowStandby] = useState(false);
   const lastActivityAtRef = useRef<number>(Date.now());
   const [maxPriceFilter, setMaxPriceFilter] = useState<number>(DEFAULT_MAX_PRICE_FILTER);
@@ -929,7 +944,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         setBillboardAds((prev) => {
           const allPrevDeleted = prev.length > 0 && prev.every((item) => deletedAdSet.has(item.id));
           return mergePreserveRealOnEmptyOrError(prev, sortedAds, {
-            allowIntentionalEmpty: allPrevDeleted,
+            allowIntentionalEmpty: allPrevDeleted || Boolean(online?.meta?.adsSynced),
             cacheKey: 'billboardAds',
           }).items;
         });
@@ -944,7 +959,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         setBillboardAds((prev) => {
           const allPrevDeleted = prev.length > 0 && prev.every((item) => deletedAdSet.has(item.id));
           return mergePreserveRealOnEmptyOrError(prev, sortedAds, {
-            allowIntentionalEmpty: allPrevDeleted,
+            allowIntentionalEmpty: allPrevDeleted || firestoreAdsLiveRef.current,
             cacheKey: 'billboardAds',
           }).items;
         });
@@ -954,7 +969,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         const nextPartners = filterRealPublicItems(Array.isArray(online.partners) ? online.partners : []);
         setPartners((prev) =>
           mergePreserveRealOnEmptyOrError(prev, nextPartners, {
-            allowIntentionalEmpty: false,
+            allowIntentionalEmpty: Boolean(online.meta.partnersSynced),
             cacheKey: 'partners',
           }).items
         );
@@ -962,7 +977,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         const nextPartners = filterRealPublicItems(data.partners);
         setPartners((prev) =>
           mergePreserveRealOnEmptyOrError(prev, nextPartners, {
-            allowIntentionalEmpty: false,
+            allowIntentionalEmpty: Boolean(onlineFlagsRef.current.partnersSynced),
             cacheKey: 'partners',
           }).items
         );
@@ -1095,7 +1110,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         setBillboardAds((prev) => {
           const allPrevDeleted = prev.length > 0 && prev.every((item) => deletedAdSet.has(item.id));
           return mergePreserveRealOnEmptyOrError(prev, nextAds, {
-            allowIntentionalEmpty: allPrevDeleted,
+            allowIntentionalEmpty: allPrevDeleted || firestoreAdsLiveRef.current,
             cacheKey: 'billboardAds',
           }).items;
         });
@@ -1243,6 +1258,43 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     const unsubscribeGlobalMsg = subscribeGlobalMessageOnline((msg) => {
       setGlobalMessage(msg);
     });
+    const unsubscribeR32All = subscribeR32AllLiveOnline({
+      onTaux: (cfg) => {
+        if (!hasAppSettingsRef.current) {
+          onRatesUpdated({
+            usdToCdf: cfg.usdToCdf,
+            eurToCdf: cfg.eurToCdf,
+            updatedAt: cfg.updatedAt || new Date().toISOString(),
+          });
+        }
+      },
+      onPricingRates: (data) => {
+        setSubscriptionConfig((prev) => ({
+          ...prev,
+          categoryPricing: (data.categoryPricing as SubscriptionConfig['categoryPricing']) || prev.categoryPricing,
+          priceExpertCdf: data.categoryPricing?.EXPERT?.C ?? prev.priceExpertCdf,
+          priceVendeurCdf: data.categoryPricing?.VENDEUR?.C ?? prev.priceVendeurCdf,
+          priceFournisseurCdf: data.categoryPricing?.FOURNISSEUR?.C ?? prev.priceFournisseurCdf,
+          priceEntrepriseCdf: data.categoryPricing?.ENTREPRISE?.C ?? prev.priceEntrepriseCdf,
+          freeUntilJanuary: typeof data.freeUntilJanuary === 'boolean' ? data.freeUntilJanuary : prev.freeUntilJanuary,
+        }));
+      },
+      onGlobalMessage: (msg) => {
+        setGlobalMessage({ title: msg.title, subtitle: msg.subtitle, enabled: msg.enabled });
+      },
+      onBandeAnnonces: (cfg) => setR32BandeAnnonces(cfg),
+      onMaintenanceStandby: (cfg) => {
+        setR32Maintenance(cfg);
+        setRuntimeConfig((prev) => ({
+          ...prev,
+          temps_veille_secondes: cfg.temps_veille_secondes,
+        }));
+      },
+      onPanneauEtat: (cfg) => setR32PanneauEtat(cfg),
+      onPartenairesConfig: (cfg) => setR32PartenairesConfig(cfg),
+      onInscriptionsConfig: (cfg) => setR32InscriptionsConfig(cfg),
+      onAssistantConfig: (cfg) => setR32AssistantConfig(cfg),
+    });
     const unsubscribeCmsPublic = subscribePublishedCmsContents(
       (items) => {
         setCmsPublicContents(items);
@@ -1263,10 +1315,74 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       unsubscribeRuntimeConfig();
       unsubscribePubZonePricing();
       unsubscribeGlobalMsg();
+      unsubscribeR32All();
       unsubscribeCmsPublic();
       window.removeEventListener('nayopro-security-blocked', onSecurityBlocked);
     };
   }, [fetchBootstrap, firebaseAuthReady, firestoreReachable, onRatesUpdated, syncAppSettingsLive]);
+
+  // Hydratation serveur publique des réglages Règle 32 (garantit la lecture même sans auth Firebase)
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getPublicR32Settings()
+      .then((res) => {
+        if (cancelled || !res?.bundle) return;
+        const b = res.bundle;
+        if (b.taux && !hasAppSettingsRef.current) {
+          onRatesUpdated({
+            usdToCdf: b.taux.usdToCdf,
+            eurToCdf: b.taux.eurToCdf,
+            updatedAt: b.taux.updatedAt || new Date().toISOString(),
+          });
+        }
+        if (b.pricing_rates) {
+          setSubscriptionConfig((prev) => ({
+            ...prev,
+            categoryPricing: (b.pricing_rates.categoryPricing as SubscriptionConfig['categoryPricing']) || prev.categoryPricing,
+            priceExpertCdf: b.pricing_rates.categoryPricing?.EXPERT?.C ?? prev.priceExpertCdf,
+            priceVendeurCdf: b.pricing_rates.categoryPricing?.VENDEUR?.C ?? prev.priceVendeurCdf,
+            priceFournisseurCdf: b.pricing_rates.categoryPricing?.FOURNISSEUR?.C ?? prev.priceFournisseurCdf,
+            priceEntrepriseCdf: b.pricing_rates.categoryPricing?.ENTREPRISE?.C ?? prev.priceEntrepriseCdf,
+            freeUntilJanuary:
+              typeof b.pricing_rates.freeUntilJanuary === 'boolean'
+                ? b.pricing_rates.freeUntilJanuary
+                : prev.freeUntilJanuary,
+          }));
+        }
+        if (b.global_message) {
+          setGlobalMessage({
+            title: b.global_message.title,
+            subtitle: b.global_message.subtitle,
+            enabled: b.global_message.enabled,
+          });
+        }
+        if (b.bande_annonces) setR32BandeAnnonces(b.bande_annonces);
+        if (b.maintenance_standby) {
+          setR32Maintenance(b.maintenance_standby);
+          setRuntimeConfig((prev) => ({
+            ...prev,
+            temps_veille_secondes: b.maintenance_standby.temps_veille_secondes,
+          }));
+        }
+        if (b.panneau_etat) setR32PanneauEtat(b.panneau_etat);
+        if (b.partenaires_config) setR32PartenairesConfig(b.partenaires_config);
+        if (b.inscriptions_config) setR32InscriptionsConfig(b.inscriptions_config);
+        if (b.assistant_config) setR32AssistantConfig(b.assistant_config);
+        if (b.slogan_defilant?.slogan && typeof window !== 'undefined') {
+          try {
+            localStorage.setItem('nayopro_custom_slogan', b.slogan_defilant.slogan);
+          } catch {
+            // ignore
+          }
+          window.dispatchEvent(new CustomEvent('nayopro_slogan_updated', { detail: b.slogan_defilant.slogan }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [onRatesUpdated]);
 
   // Signal sonore doux pour un Expert/Entreprise lorsqu'un nouveau devis ou demande urgente arrive
   const lastAlertCountsRef = useRef<{ quotes: number; urgent: number } | null>(null);
@@ -1784,14 +1900,14 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     Boolean(savedAdminSession || getSavedAdminSession());
   const isLocked = isSecretAdminRoute && !isAuthenticatedAdmin && !isAdminInClientPreview;
 
-  // Veille Automatique après 30 secondes d'inactivité (touche l'écran pour sortir)
-  const configuredVeilleSec =
-    runtimeConfig.temps_veille_secondes === 60 || runtimeConfig.temps_veille_secondes === 90
-      ? DEFAULT_VEILLE_SECONDS
-      : runtimeConfig.temps_veille_secondes || DEFAULT_VEILLE_SECONDS;
-  const veilleDurationMs = Math.max(10_000, configuredVeilleSec * 1000);
+  // Veille Automatique Règle 32 : respecte exactement la durée choisie par le Boss (y compris 60s / 90s)
+  const rawVeilleSec =
+    r32Maintenance?.temps_veille_secondes ?? runtimeConfig.temps_veille_secondes ?? DEFAULT_VEILLE_SECONDS;
+  const configuredVeilleSec = Math.min(3600, Math.max(10, Math.round(Number(rawVeilleSec) || DEFAULT_VEILLE_SECONDS)));
+  const veilleDurationMs = configuredVeilleSec * 1000;
+  const isStandbyEnabled = r32Maintenance?.standbyEnabled !== false;
   useEffect(() => {
-    if (isLocked || (isAuthenticatedAdmin && !inAdminClientMode)) return;
+    if (!isStandbyEnabled || isLocked || (isAuthenticatedAdmin && !inAdminClientMode)) return;
 
     const recordActivity = () => {
       lastActivityAtRef.current = Date.now();
@@ -1843,7 +1959,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       window.removeEventListener('mousemove', onMouseMove);
       document.removeEventListener('scroll', recordActivity, { capture: true });
     };
-  }, [isLocked, quoteFlowProvider, showConversations, showProblemModal, showStandby, sosContext, veilleDurationMs]);
+  }, [isStandbyEnabled, isLocked, quoteFlowProvider, showConversations, showProblemModal, showStandby, sosContext, veilleDurationMs]);
 
   const splashPhotoSrc =
     prioritySplash.photoUrl ||
@@ -1951,6 +2067,36 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
           <div className="pt-4 border-t border-slate-800 text-[11px] text-slate-400 font-mono">
             NAYOPRO · {effectiveCountryInfo.code} · {effectiveCountryInfo.dialCode}
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Règle 32 : Mode maintenance public (jamais bloquant pour la route secrète Admin ni pour le Boss connecté)
+  if (
+    r32Maintenance?.maintenanceEnabled &&
+    !isSecretAdminRoute &&
+    !isAuthenticatedAdmin &&
+    !isAdminInClientPreview
+  ) {
+    return (
+      <div className="min-h-screen bg-[#071A3E] text-white flex items-center justify-center p-6 text-center">
+        <div className="max-w-lg w-full bg-slate-900/90 border-2 border-[#FFC107] rounded-3xl p-8 space-y-5 shadow-2xl">
+          <div className="w-16 h-16 rounded-2xl bg-[#FFC107] text-[#071A3E] font-display font-black text-2xl flex items-center justify-center mx-auto shadow-lg">
+            NP
+          </div>
+          <div className="space-y-2">
+            <h1 className="font-display font-black text-2xl text-[#FFC107]">
+              NAYOPRO en maintenance
+            </h1>
+            <p className="text-sm sm:text-base font-semibold text-slate-100 leading-relaxed">
+              {r32Maintenance.maintenanceMessage ||
+                'La plateforme NAYOPRO est momentanément en maintenance. Merci de revenir dans quelques instants.'}
+            </p>
+          </div>
+          <p className="text-xs text-slate-400">
+            Pour toute urgence : {siteSettings.supportWhatsapp || '+243 841 150 076'}
+          </p>
         </div>
       </div>
     );
@@ -2066,6 +2212,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
               navigateTo('conditions');
             }
           }}
+          inscriptionsConfig={r32InscriptionsConfig}
         />
       )}
 
@@ -2172,6 +2319,12 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
             }
           }}
           globalMessage={globalMessage}
+          panneauEnabled={r32PanneauEtat?.enabled !== false}
+          partenairesBannerEnabled={r32PartenairesConfig?.bannerEnabled !== false}
+          tvHeadline={r32Maintenance?.tvConfig?.headline}
+          tvTickerText={r32Maintenance?.tvConfig?.tickerText}
+          showSubscriptionsBar={r32Maintenance?.tvConfig?.showSubscriptionsBar !== false}
+          latestBroadcast={r32BandeAnnonces?.latestMessage || undefined}
         />
       )}
     </>
@@ -2294,6 +2447,8 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                     setBillboardAds((prev) => prev.filter((item) => item.id !== ad.id));
                   }}
                   siteSettings={siteSettings}
+                  panneauEtat={r32PanneauEtat}
+                  partenairesConfig={r32PartenairesConfig}
                   maxPriceFilter={maxPriceFilter}
                   referenceProvince={referenceProvince}
                   referenceCommune={referenceCommune}
@@ -2489,6 +2644,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                     setActiveTab('profile');
                   }}
                   globalMessage={globalMessage}
+                  inscriptionsConfig={r32InscriptionsConfig}
                 />
               )}
 
@@ -2514,6 +2670,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         />
         <NayoAssistantChat
           aboveBottomBar
+          assistantConfig={r32AssistantConfig}
           onOpenAuth={() => void handleEnterAdminClientMode({ tab: 'profile' })}
           onOpenConditions={() => void handleEnterAdminClientMode({ tab: 'conditions' })}
         />
@@ -2798,6 +2955,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
           onOpenBibliotheque={() => navigateTo('bibliotheque')}
           onOpenMarket={() => navigateTo('market')}
           globalMessage={globalMessage}
+          latestBroadcast={r32BandeAnnonces?.latestMessage || undefined}
         />
       )}
 
@@ -2848,6 +3006,8 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                   setBillboardAds((prev) => prev.filter((item) => item.id !== ad.id));
                 }}
                 siteSettings={siteSettings}
+                panneauEtat={r32PanneauEtat}
+                partenairesConfig={r32PartenairesConfig}
                 maxPriceFilter={maxPriceFilter}
                 referenceProvince={referenceProvince}
                 referenceCommune={referenceCommune}
@@ -3175,6 +3335,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                     setActiveTab('profile');
                   }}
                   globalMessage={globalMessage}
+                  inscriptionsConfig={r32InscriptionsConfig}
                 />
               )
             )}
@@ -3277,6 +3438,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
 
       {!isLocked && (
         <NayoAssistantChat
+          assistantConfig={r32AssistantConfig}
           onOpenAuth={() => navigateTo('profile')}
           onOpenConditions={() => navigateTo('conditions')}
         />
