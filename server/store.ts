@@ -2020,11 +2020,8 @@ function syncMatriculesAndProvinces(state: DatabaseState, isNewStore: boolean = 
         ...(state.cielOuvertSchedule.formulaPricesUsd || {}),
       },
     };
-    if (!state.cielOuvertSchedule.updatedBy && state.cielOuvertSchedule.enabled) {
-      state.cielOuvertSchedule.enabled = false;
-      state.cielOuvertSchedule.mode = 'FERME';
-      changed = true;
-    }
+    // Respect absolute persistence of Boss choice (Rule 32)
+
   }
   if (!Array.isArray(state.cielOuvertTables)) {
     state.cielOuvertTables = [];
