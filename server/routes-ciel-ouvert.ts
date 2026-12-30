@@ -37,6 +37,11 @@ import type {
   InvoiceRecord,
 } from '../src/types.ts';
 import {
+  extractFirebaseIdTokenFromRequest,
+  resolveAuthoritativeCielOuvertSchedule,
+  writeCielOuvertScheduleToFirestore,
+} from './cielOuvertFirestore.ts';
+import {
   type AuthenticatedRequest,
   checkPublicActionRateLimit,
   clearCodeLoginFailuresForUser,
@@ -73,12 +78,12 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     return !schedule.enabled || schedule.mode === 'FERME';
   }
 
-  function blockIfCielOuvertClosed(
+  async function blockIfCielOuvertClosed(
     req: AuthenticatedRequest,
     res: import('express').Response,
     db: ReturnType<typeof getDb>
-  ): boolean {
-    const schedule = db.cielOuvertSchedule || getDefaultCielOuvertSchedule();
+  ): Promise<boolean> {
+    const { schedule } = await resolveAuthoritativeCielOuvertSchedule(db);
     if (!isBossCaller(req) && isCielOuvertDisabled(schedule)) {
       res.status(403).json({
         closed: true,
@@ -210,7 +215,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       let joinedPeerId: string | null = null;
       let isBroadcaster = false;
 
-      ws.on('message', (raw) => {
+      ws.on('message', async (raw) => {
         let msg: Record<string, unknown>;
         try {
           msg = JSON.parse(String(raw || '{}')) as Record<string, unknown>;
@@ -220,10 +225,11 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
         const type = typeof msg.type === 'string' ? msg.type : '';
         const tableId = typeof msg.tableId === 'string' ? msg.tableId : '';
         const db = getDb();
+        const { schedule: authSchedule } = await resolveAuthoritativeCielOuvertSchedule(db);
 
         if (type === 'live:subscribe-lobby') {
           lobbySubscribers.add(ws);
-          const disabled = isCielOuvertDisabled(db.cielOuvertSchedule);
+          const disabled = isCielOuvertDisabled(authSchedule);
           const sessions = disabled
             ? []
             : (db.cielOuvertTables || [])
@@ -233,7 +239,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
           return;
         }
 
-        if (isCielOuvertDisabled(db.cielOuvertSchedule) && type !== 'live:stop' && type !== 'live:start') {
+        if (isCielOuvertDisabled(authSchedule) && type !== 'live:stop' && type !== 'live:start') {
           wsSendJson(ws, {
             type: 'live:error',
             code: 'CIEL_OUVERT_CLOSED',
@@ -261,12 +267,12 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
             wsSendJson(ws, { type: 'live:error', error: 'Accès refusé à cette table.' });
             return;
           }
-          const marketWindow = computeCielOuvertMarketWindow(db.cielOuvertSchedule);
-          if ((isCielOuvertDisabled(db.cielOuvertSchedule) || !marketWindow.isOpen) && actor.role !== 'ADMIN') {
+          const marketWindow = computeCielOuvertMarketWindow(authSchedule);
+          if ((isCielOuvertDisabled(authSchedule) || !marketWindow.isOpen) && actor.role !== 'ADMIN') {
             wsSendJson(ws, {
               type: 'live:error',
               code: 'CIEL_OUVERT_CLOSED',
-              error: isCielOuvertDisabled(db.cielOuvertSchedule) ? CIEL_OUVERT_CLOSED_MESSAGE : marketWindow.reason,
+              error: isCielOuvertDisabled(authSchedule) ? CIEL_OUVERT_CLOSED_MESSAGE : marketWindow.reason,
             });
             return;
           }
@@ -501,9 +507,10 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     liveLimitTimer.unref?.();
   }
 
-  app.get('/api/ciel-ouvert/access', optionalAuth, (req: AuthenticatedRequest, res) => {
+  app.get('/api/ciel-ouvert/access', optionalAuth, async (req: AuthenticatedRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     const db = getDb();
-    const schedule = db.cielOuvertSchedule || getDefaultCielOuvertSchedule();
+    const { schedule, source } = await resolveAuthoritativeCielOuvertSchedule(db);
     const closed = isCielOuvertDisabled(schedule);
     if (!isBossCaller(req) && closed) {
       res.status(403).json({
@@ -511,6 +518,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
         open: false,
         code: 'CIEL_OUVERT_CLOSED',
         error: CIEL_OUVERT_CLOSED_MESSAGE,
+        source,
       });
       return;
     }
@@ -522,13 +530,15 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       mode: schedule.mode,
       marketWindow,
       usdToCdf: db.exchangeRates?.usdToCdf || 2300,
+      source,
     });
   });
 
-  app.get('/api/ciel-ouvert/state', optionalAuth, (req: AuthenticatedRequest, res) => {
+  app.get('/api/ciel-ouvert/state', optionalAuth, async (req: AuthenticatedRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     const db = getDb();
     const usdToCdf = db.exchangeRates?.usdToCdf || 2300;
-    const schedule = db.cielOuvertSchedule || getDefaultCielOuvertSchedule();
+    const { schedule, source } = await resolveAuthoritativeCielOuvertSchedule(db);
     const marketWindow = computeCielOuvertMarketWindow(schedule);
     const closed = isCielOuvertDisabled(schedule);
     const boss = isBossCaller(req);
@@ -536,6 +546,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     if (!boss && closed) {
       res.json({
         closed: true,
+        source,
         message: CIEL_OUVERT_CLOSED_MESSAGE,
         schedule: {
           enabled: false,
@@ -581,6 +592,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       : [];
     res.json({
       closed,
+      source,
       message: closed ? CIEL_OUVERT_CLOSED_MESSAGE : undefined,
       schedule,
       marketWindow,
@@ -594,9 +606,9 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     });
   });
 
-  app.put('/api/admin/ciel-ouvert/schedule', requireAuth, requireRole('ADMIN'), (req, res) => {
+  app.put('/api/admin/ciel-ouvert/schedule', requireAuth, requireRole('ADMIN'), async (req, res) => {
     const db = getDb();
-    const prev = db.cielOuvertSchedule || getDefaultCielOuvertSchedule();
+    const { schedule: prev } = await resolveAuthoritativeCielOuvertSchedule(db);
     const rawMode = sanitizeText(req.body?.mode, 20).toUpperCase();
     const incomingMode = rawMode === 'PROGRAMME' || rawMode === 'FERME' || rawMode === 'OUVERT' ? rawMode : undefined;
     const enabled =
@@ -608,8 +620,8 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     const mode = !enabled
       ? 'FERME'
       : incomingMode !== undefined
-        ? (incomingMode === 'FERME' ? 'PROGRAMME' : incomingMode)
-        : (prev.mode === 'FERME' ? 'PROGRAMME' : prev.mode);
+        ? (incomingMode === 'FERME' ? 'OUVERT' : incomingMode)
+        : (prev.mode === 'FERME' ? 'OUVERT' : prev.mode);
     const dailyStartTime = /^\d{2}:\d{2}$/.test(String(req.body?.dailyStartTime || ''))
       ? String(req.body.dailyStartTime)
       : prev.dailyStartTime;
@@ -712,7 +724,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     const bannerText = req.body?.bannerText !== undefined
       ? (sanitizeText(req.body.bannerText, 120) || 'MARCHÉ CIEL OUVERT - EN DIRECT')
       : (prev.bannerText || 'MARCHÉ CIEL OUVERT - EN DIRECT');
-    db.cielOuvertSchedule = {
+    const nextSchedule: CielOuvertScheduleConfig = {
       enabled,
       mode,
       dailyStartTime,
@@ -731,6 +743,20 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       updatedAt: new Date().toISOString(),
       updatedBy: BRAND_INFO.founder,
     };
+
+    const writeRes = await writeCielOuvertScheduleToFirestore(nextSchedule, {
+      firebaseIdToken: extractFirebaseIdTokenFromRequest(req),
+    });
+    if (!writeRes.ok) {
+      res.status(writeRes.httpStatus || 503).json({
+        error: writeRes.error || 'Enregistrement Firestore non confirmé.',
+        code: writeRes.code,
+        firestoreConfirmed: false,
+      });
+      return;
+    }
+
+    db.cielOuvertSchedule = nextSchedule;
     // Propagation immédiate et non-destructive des limites sur les tables actives (aucune donnée supprimée)
     if (Array.isArray(db.cielOuvertTables)) {
       for (const tbl of db.cielOuvertTables) {
@@ -745,21 +771,26 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       }
     }
     addAdminLog(
-      'Modification Marché Ciel Ouvert',
-      `${enabled ? 'ACTIVÉ' : 'DÉSACTIVÉ'} · ${mode} · ${dailyStartTime}→${dailyEndTime} · ${priceCurrency} (${formulaPrices['2H']}/${formulaPrices['6H']}/${formulaPrices['10H']}/${formulaPrices['24H']}) · Comm: ${commissionPercent}%`
+      'Modification Marché Ciel Ouvert (Firestore)',
+      `Ancien: ${prev.enabled ? 'ACTIVÉ' : 'DÉSACTIVÉ'} (${prev.mode}) -> Nouveau: ${enabled ? 'ACTIVÉ' : 'DÉSACTIVÉ'} (${mode}) · ${dailyStartTime}→${dailyEndTime} · ${priceCurrency} (${formulaPrices['2H']}/${formulaPrices['6H']}/${formulaPrices['10H']}/${formulaPrices['24H']}) · Comm: ${commissionPercent}%`,
+      BRAND_INFO.founder,
+      getClientIp(req)
     );
     saveDatabase();
+    broadcastLiveLobbyUpdate();
     res.json({
-      schedule: db.cielOuvertSchedule,
-      marketWindow: computeCielOuvertMarketWindow(db.cielOuvertSchedule),
-      formulas: getCielOuvertFormulasList(db.cielOuvertSchedule, db.exchangeRates?.usdToCdf || 2300),
+      schedule: nextSchedule,
+      marketWindow: computeCielOuvertMarketWindow(nextSchedule),
+      formulas: getCielOuvertFormulasList(nextSchedule, db.exchangeRates?.usdToCdf || 2300),
+      firestoreConfirmed: true,
+      confirmedAtIso: writeRes.confirmedAtIso,
     });
   });
 
-  // BOUTON MARCHÉ CIEL OUVERT : [ ACTIVER / DÉSACTIVER ] (Interrupteur Maître Boss)
-  app.post('/api/admin/ciel-ouvert/toggle', requireAuth, requireRole('ADMIN'), (req, res) => {
+  // BOUTON MARCHÉ CIEL OUVERT : [ ACTIVER / DÉSACTIVER ] (Interrupteur Maître Boss -> Firestore parametres/ciel_ouvert)
+  app.post('/api/admin/ciel-ouvert/toggle', requireAuth, requireRole('ADMIN'), async (req, res) => {
     const db = getDb();
-    const prev = db.cielOuvertSchedule || getDefaultCielOuvertSchedule();
+    const { schedule: prev } = await resolveAuthoritativeCielOuvertSchedule(db);
     const enabled = req.body?.enabled !== undefined ? Boolean(req.body.enabled) : !prev.enabled;
     const requestedModeRaw = sanitizeText(req.body?.mode, 20).toUpperCase();
     const requestedMode =
@@ -771,19 +802,34 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       mode = 'FERME';
     } else if (requestedMode && requestedMode !== 'FERME') {
       mode = requestedMode;
-    } else if (prev.mode === 'FERME') {
-      const progWindow = computeCielOuvertMarketWindow({ ...prev, enabled: true, mode: 'PROGRAMME' });
-      mode = progWindow.isOpen ? 'PROGRAMME' : 'OUVERT';
+    } else if (prev.mode === 'FERME' || !prev.mode) {
+      // Règle 32 : un clic explicite sur ACTIVER ouvre le marché durablement jusqu'à désactivation explicite
+      // (aucune expiration silencieuse sur date ou heure tant que le Boss n'a pas choisi PROGRAMME).
+      mode = 'OUVERT';
     } else {
       mode = prev.mode;
     }
-    db.cielOuvertSchedule = {
+    const nextSchedule: CielOuvertScheduleConfig = {
       ...prev,
       enabled,
       mode,
       updatedAt: new Date().toISOString(),
       updatedBy: BRAND_INFO.founder,
     };
+
+    const writeRes = await writeCielOuvertScheduleToFirestore(nextSchedule, {
+      firebaseIdToken: extractFirebaseIdTokenFromRequest(req),
+    });
+    if (!writeRes.ok) {
+      res.status(writeRes.httpStatus || 503).json({
+        error: writeRes.error || 'Enregistrement Firestore non confirmé.',
+        code: writeRes.code,
+        firestoreConfirmed: false,
+      });
+      return;
+    }
+
+    db.cielOuvertSchedule = nextSchedule;
     if (!enabled) {
       // Arrêter proprement les directs en cours sans supprimer ni table ni commande ni historique
       for (const tbl of db.cielOuvertTables || []) {
@@ -806,18 +852,22 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
           }
         }
       }
-      broadcastLiveLobbyUpdate();
     }
+    broadcastLiveLobbyUpdate();
     addAdminLog(
-      'Bouton Marché Ciel Ouvert',
-      enabled ? `ACTIVÉ (mode ${mode})` : 'DÉSACTIVÉ (Marché fermé — données conservées)'
+      'Bouton Marché Ciel Ouvert (Firestore parametres/ciel_ouvert)',
+      `Ancien: ${prev.enabled ? 'ACTIVÉ' : 'DÉSACTIVÉ'} (${prev.mode}) -> Nouveau: ${enabled ? `ACTIVÉ (${mode})` : 'DÉSACTIVÉ (FERME)'}`,
+      BRAND_INFO.founder,
+      getClientIp(req)
     );
     saveDatabase();
     res.json({
-      schedule: db.cielOuvertSchedule,
-      marketWindow: computeCielOuvertMarketWindow(db.cielOuvertSchedule),
-      formulas: getCielOuvertFormulasList(db.cielOuvertSchedule, db.exchangeRates?.usdToCdf || 2300),
+      schedule: nextSchedule,
+      marketWindow: computeCielOuvertMarketWindow(nextSchedule),
+      formulas: getCielOuvertFormulasList(nextSchedule, db.exchangeRates?.usdToCdf || 2300),
       usdToCdf: db.exchangeRates?.usdToCdf || 2300,
+      firestoreConfirmed: true,
+      confirmedAtIso: writeRes.confirmedAtIso,
     });
   });
 
@@ -1174,9 +1224,9 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
   });
 
   // RÉSERVER UNE TABLE = DEVENIR VENDEUR AUTOMATIQUEMENT (avec carte d'électeur, vraie photo, conditions cochées, paiement)
-  app.post('/api/ciel-ouvert/reserve-table', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/ciel-ouvert/reserve-table', requireAuth, async (req: AuthenticatedRequest, res) => {
     const db = getDb();
-    if (blockIfCielOuvertClosed(req, res, db)) return;
+    if (await blockIfCielOuvertClosed(req, res, db)) return;
     const user = db.users.find((u) => u.id === req.authUser!.id);
     if (!user) {
       res.status(404).json({ error: 'Utilisateur introuvable.' });
@@ -1374,9 +1424,9 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     });
   });
 
-  app.post('/api/ciel-ouvert/tables/:tableId/media', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/ciel-ouvert/tables/:tableId/media', requireAuth, async (req: AuthenticatedRequest, res) => {
     const db = getDb();
-    if (blockIfCielOuvertClosed(req, res, db)) return;
+    if (await blockIfCielOuvertClosed(req, res, db)) return;
     const table = (db.cielOuvertTables || []).find((t) => t.id === req.params.tableId);
     if (!table) {
       res.status(404).json({ error: 'Table introuvable.' });
@@ -1419,9 +1469,9 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     res.json({ table });
   });
 
-  app.post('/api/ciel-ouvert/tables/:tableId/products', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/ciel-ouvert/tables/:tableId/products', requireAuth, async (req: AuthenticatedRequest, res) => {
     const db = getDb();
-    if (blockIfCielOuvertClosed(req, res, db)) return;
+    if (await blockIfCielOuvertClosed(req, res, db)) return;
     const table = (db.cielOuvertTables || []).find((t) => t.id === req.params.tableId);
     if (!table) {
       res.status(404).json({ error: 'Table introuvable.' });
@@ -1471,9 +1521,9 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     res.status(201).json({ product, table });
   });
 
-  app.patch('/api/ciel-ouvert/tables/:tableId/products/:productId', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.patch('/api/ciel-ouvert/tables/:tableId/products/:productId', requireAuth, async (req: AuthenticatedRequest, res) => {
     const db = getDb();
-    if (blockIfCielOuvertClosed(req, res, db)) return;
+    if (await blockIfCielOuvertClosed(req, res, db)) return;
     const table = (db.cielOuvertTables || []).find((t) => t.id === req.params.tableId);
     if (!table) {
       res.status(404).json({ error: 'Table introuvable.' });
@@ -1508,9 +1558,9 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     res.json({ product, table });
   });
 
-  app.delete('/api/ciel-ouvert/tables/:tableId/products/:productId', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.delete('/api/ciel-ouvert/tables/:tableId/products/:productId', requireAuth, async (req: AuthenticatedRequest, res) => {
     const db = getDb();
-    if (blockIfCielOuvertClosed(req, res, db)) return;
+    if (await blockIfCielOuvertClosed(req, res, db)) return;
     const table = (db.cielOuvertTables || []).find((t) => t.id === req.params.tableId);
     if (!table) {
       res.status(404).json({ error: 'Table introuvable.' });
@@ -1525,9 +1575,9 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     res.json({ table });
   });
 
-  app.post('/api/ciel-ouvert/tables/:tableId/live/start', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/ciel-ouvert/tables/:tableId/live/start', requireAuth, async (req: AuthenticatedRequest, res) => {
     const db = getDb();
-    if (blockIfCielOuvertClosed(req, res, db)) return;
+    if (await blockIfCielOuvertClosed(req, res, db)) return;
     const table = (db.cielOuvertTables || []).find((t) => t.id === req.params.tableId);
     if (!table) {
       res.status(404).json({ error: 'Table introuvable.' });
@@ -1593,7 +1643,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
   });
 
   // COMMANDE + PAIEMENT EN LIGNE + STOCK AUTOMATIQUE + CODE UNIQUE + FACTURE OFFICIELLE
-  app.post('/api/ciel-ouvert/orders', optionalAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/ciel-ouvert/orders', optionalAuth, async (req: AuthenticatedRequest, res) => {
     const ip = getClientIp(req);
     const ordLimit = checkPublicActionRateLimit(`co-order:${ip}`, 10, 15 * 60 * 1000);
     if (!ordLimit.allowed) {
@@ -1602,7 +1652,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       return;
     }
     const db = getDb();
-    if (blockIfCielOuvertClosed(req, res, db)) return;
+    if (await blockIfCielOuvertClosed(req, res, db)) return;
     const tableId = sanitizeText(req.body?.tableId, 128);
     const productId = sanitizeText(req.body?.productId, 128);
     const quantity = Math.max(1, Math.min(500, Math.round(Number(req.body?.quantity) || 1)));

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -15,6 +15,11 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
+import {
+  broadcastCielOuvertSchedule,
+  formatKinshasaClockTime,
+  subscribeCielOuvertOnline,
+} from '../lib/cielOuvertSync.ts';
 import {
   DEFAULT_EXCHANGE_RATES,
   WORLD_CURRENCIES,
@@ -100,6 +105,8 @@ export const BossCielOuvertEditor: React.FC<BossCielOuvertEditorProps> = ({
   const [commissionPercent, setCommissionPercent] = useState('0');
   const [lastUpdatedLabel, setLastUpdatedLabel] = useState<string | null>(null);
 
+  const lastSyncedUpdatedAtRef = useRef<string | null>(null);
+
   const hydrateFromSchedule = (s: CielOuvertScheduleConfig) => {
     setEnabled(Boolean(s.enabled));
     setMode(s.mode || 'FERME');
@@ -141,6 +148,7 @@ export const BossCielOuvertEditor: React.FC<BossCielOuvertEditorProps> = ({
     setSubtitle(s.subtitle || 'Ventes en direct TikTok-Live, stock automatique & factures certifiées');
     setBannerText(globalBanner);
     setCommissionPercent(String(s.commissionPercent ?? 0));
+    lastSyncedUpdatedAtRef.current = s.updatedAt || null;
     if (s.updatedAt) {
       setLastUpdatedLabel(new Date(s.updatedAt).toLocaleString('fr-FR'));
     }
@@ -148,25 +156,32 @@ export const BossCielOuvertEditor: React.FC<BossCielOuvertEditorProps> = ({
 
   useEffect(() => {
     let active = true;
-    const load = () => {
-      api
-        .getCielOuvertState()
-        .then((res) => {
-          if (active) {
-            if (res?.usdToCdf) setServerUsdToCdf(res.usdToCdf);
-            if (res?.schedule) hydrateFromSchedule(res.schedule);
-          }
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (active) setLoading(false);
-        });
+    const applyIfNewer = (schedule: CielOuvertScheduleConfig) => {
+      if (!active) return;
+      if (lastSyncedUpdatedAtRef.current && schedule.updatedAt === lastSyncedUpdatedAtRef.current) {
+        return;
+      }
+      hydrateFromSchedule(schedule);
+      setLoading(false);
     };
-    load();
-    window.addEventListener('nayopro_ciel_ouvert_updated', load);
+    const unsubRealtime = subscribeCielOuvertOnline(({ schedule }) => {
+      applyIfNewer(schedule);
+    });
+    api
+      .getCielOuvertState()
+      .then((res) => {
+        if (active) {
+          if (res?.usdToCdf) setServerUsdToCdf(res.usdToCdf);
+          if (res?.schedule) applyIfNewer(res.schedule);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoading(false);
+      });
     return () => {
       active = false;
-      window.removeEventListener('nayopro_ciel_ouvert_updated', load);
+      unsubRealtime();
     };
   }, []);
 
@@ -223,19 +238,22 @@ export const BossCielOuvertEditor: React.FC<BossCielOuvertEditorProps> = ({
         bannerText: bannerText.trim() || 'MARCHÉ CIEL OUVERT - EN DIRECT',
         commissionPercent: parsedComm,
       });
+      if (!res?.firestoreConfirmed || !res?.schedule) {
+        throw new Error(
+          'Enregistrement Firestore non confirmé. Les modifications n’ont pas été appliquées.'
+        );
+      }
       hydrateFromSchedule(res.schedule);
-      const isClientOpen =
-        Boolean(res.schedule.enabled) &&
-        res.schedule.mode !== 'FERME' &&
-        Boolean(res.marketWindow?.isOpen);
-      localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
-      window.dispatchEvent(new Event('nayopro_ciel_ouvert_updated'));
+      broadcastCielOuvertSchedule(res.schedule, res.marketWindow);
       onSaved?.(res.schedule);
+      const timeStr = formatKinshasaClockTime(
+        res.confirmedAtIso ? Date.parse(res.confirmedAtIso) : Date.now()
+      );
       setSuccessMsg(
-        `MODIFICATION ENREGISTRÉE ! Nouveaux prix (${priceCurrency} : ${parsedPrices['2H']} / ${parsedPrices['6H']} / ${parsedPrices['10H']} / ${parsedPrices['24H']} · taux 1 USD = ${usdToCdf.toLocaleString('fr-FR')} FC), heures (${dailyStartTime} → ${dailyEndTime} Kinshasa), limites, bandeaux et commission (${parsedComm}%) appliqués immédiatement partout sans aucune donnée effacée.`
+        `Enregistré pour tout le monde - ${timeStr} (Kinshasa) ! Nouveaux prix (${priceCurrency} : ${parsedPrices['2H']} / ${parsedPrices['6H']} / ${parsedPrices['10H']} / ${parsedPrices['24H']} · taux 1 USD = ${usdToCdf.toLocaleString('fr-FR')} FC), mode (${res.schedule.mode}), heures (${dailyStartTime} → ${dailyEndTime} Kinshasa), limites, bandeaux et commission (${parsedComm}%) confirmés dans Firestore.`
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde.');
+      setErrorMsg(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde Firestore.');
     } finally {
       setSaving(false);
     }

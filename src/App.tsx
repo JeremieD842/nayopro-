@@ -133,7 +133,10 @@ import {
   isCommunautePublicationPubliclyVisible,
 } from './lib/communauteService.ts';
 import { subscribePublishedCmsContents } from './lib/cmsService.ts';
-import { getCielOuvertSessionState } from './lib/adminLiveBridge.ts';
+import {
+  isCielOuvertClientOpen,
+  subscribeCielOuvertOnline,
+} from './lib/cielOuvertSync.ts';
 import type { GeoPoint } from './lib/geo.ts';
 import { detectVisitorZoneSilent } from './lib/geoZone.ts';
 import { tx, useLanguage } from './lib/i18n.tsx';
@@ -512,7 +515,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   });
   const [authDrawerOpen, setAuthDrawerOpen] = useState(false);
   const [authDrawerMode, setAuthDrawerMode] = useState<'client' | 'login'>('client');
-  const [cielOuvertActive, setCielOuvertActive] = useState<boolean>(() => getCielOuvertSessionState().active);
+  const [cielOuvertActive, setCielOuvertActive] = useState(false);
   const [detectedCityLabel, setDetectedCityLabel] = useState('Kinshasa - RDC');
   const [upgradeMode, setUpgradeMode] = useState<UpgradeMode>(null);
   const [standbySubTier, setStandbySubTier] = useState<'A' | 'B' | 'C' | undefined>(undefined);
@@ -533,29 +536,24 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   }, []);
 
   useEffect(() => {
-    const syncCielOuvert = () => {
-      const next = getCielOuvertSessionState().active;
-      setCielOuvertActive(next);
-    };
+    let active = true;
+    const unsubRealtime = subscribeCielOuvertOnline(({ schedule, marketWindow }) => {
+      if (!active) return;
+      setCielOuvertActive(isCielOuvertClientOpen(schedule, marketWindow));
+    });
     api
       .getCielOuvertState()
       .then((res) => {
-        if (res?.schedule) {
-          const isClientOpen =
-            !res.closed &&
-            Boolean(res.schedule.enabled) &&
-            res.schedule.mode !== 'FERME' &&
-            Boolean(res.marketWindow?.isOpen);
-          setCielOuvertActive(isClientOpen);
-          localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
+        if (active && res?.schedule) {
+          setCielOuvertActive(
+            !res.closed && isCielOuvertClientOpen(res.schedule, res.marketWindow)
+          );
         }
       })
       .catch(() => {});
-    window.addEventListener('nayopro_ciel_ouvert_updated', syncCielOuvert);
-    window.addEventListener('storage', syncCielOuvert);
     return () => {
-      window.removeEventListener('nayopro_ciel_ouvert_updated', syncCielOuvert);
-      window.removeEventListener('storage', syncCielOuvert);
+      active = false;
+      unsubRealtime();
     };
   }, []);
 

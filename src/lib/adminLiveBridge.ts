@@ -429,8 +429,8 @@ export interface CielOuvertSessionState {
 }
 
 export function getCielOuvertSessionState(): CielOuvertSessionState {
-  const active = localStorage.getItem('nayopro_ciel_ouvert_active') === 'true';
-  const scheduledAt = localStorage.getItem('nayopro_ciel_ouvert_scheduled') || undefined;
+  // L'état d'ouverture réel vit désormais exclusivement dans Firestore parametres/ciel_ouvert.
+  // Ce helper ne conserve que les prix locaux de secours (tablePrices).
   let tablePrices: CielOuvertSessionState['tablePrices'] = {
     table2h: 5,
     table6h: 12,
@@ -455,17 +455,19 @@ export function getCielOuvertSessionState(): CielOuvertSessionState {
   } catch {
     // fallback
   }
-  return { active, scheduledAt, tablePrices };
+  return { active: false, scheduledAt: undefined, tablePrices };
 }
 
 export function setCielOuvertSessionState(state: Partial<CielOuvertSessionState>): CielOuvertSessionState {
   const current = getCielOuvertSessionState();
   const next = { ...current, ...state };
-  localStorage.setItem('nayopro_ciel_ouvert_active', String(next.active));
-  if (next.scheduledAt) localStorage.setItem('nayopro_ciel_ouvert_scheduled', next.scheduledAt);
-  else localStorage.removeItem('nayopro_ciel_ouvert_scheduled');
-  localStorage.setItem('nayopro_ciel_ouvert_prices', JSON.stringify(next.tablePrices));
-  window.dispatchEvent(new CustomEvent('nayopro_ciel_ouvert_updated', { detail: next }));
+  try {
+    localStorage.removeItem('nayopro_ciel_ouvert_active');
+    localStorage.removeItem('nayopro_ciel_ouvert_scheduled');
+    localStorage.setItem('nayopro_ciel_ouvert_prices', JSON.stringify(next.tablePrices));
+  } catch {
+    // ignore storage errors
+  }
   return next;
 }
 

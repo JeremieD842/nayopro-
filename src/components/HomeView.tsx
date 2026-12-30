@@ -26,6 +26,10 @@ import {
 } from '../data/kinshasaData.ts';
 import { api, buildWhatsAppLink, getContactGoUrl } from '../lib/api.ts';
 import { resolveEffectiveSlogan } from '../lib/adminLiveBridge.ts';
+import {
+  isCielOuvertClientOpen,
+  subscribeCielOuvertOnline,
+} from '../lib/cielOuvertSync.ts';
 import { hasCardPhone } from '../lib/cardFormat.ts';
 import { DEFAULT_MAX_PRICE_FILTER, MultiPrice, formatSpaced, useCurrency } from '../lib/currency.tsx';
 import { LANGUAGE_LABELS, tx, useLanguage } from '../lib/i18n.tsx';
@@ -134,9 +138,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [assistStatus, setAssistStatus] = useState<string | null>(null);
   const [showPwaInfo, setShowPwaInfo] = useState(false);
   const [expertFilter, setExpertFilter] = useState<'all' | 'dispo' | 'proche' | 'pascher'>('all');
-  const [cielOuvertActive, setCielOuvertActive] = useState<boolean>(() => {
-    return typeof localStorage !== 'undefined' && localStorage.getItem('nayopro_ciel_ouvert_active') === 'true';
-  });
+  const [cielOuvertActive, setCielOuvertActive] = useState(false);
   const [cielOuvertLiveCount, setCielOuvertLiveCount] = useState(0);
   const [cielOuvertHoursLabel, setCielOuvertHoursLabel] = useState<string>('08:00 - 22:00 (Kinshasa)');
   const [cielOuvertBannerText, setCielOuvertBannerText] = useState<string>('MARCHÉ CIEL OUVERT - EN DIRECT');
@@ -157,34 +159,44 @@ export const HomeView: React.FC<HomeViewProps> = ({
   }, [lang]);
 
   useEffect(() => {
-    const refreshFromApi = () => {
-      api
-        .getCielOuvertState()
-        .then((res) => {
-          const isClientOpen =
-            !res.closed &&
-            Boolean(res.schedule?.enabled) &&
-            res.schedule.mode !== 'FERME' &&
-            Boolean(res.marketWindow?.isOpen);
-          setCielOuvertActive(isClientOpen);
-          localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
-          setCielOuvertLiveCount(res.liveSessions?.length || 0);
-          setCielOuvertHoursLabel(`${res.schedule.dailyStartTime} - ${res.schedule.dailyEndTime} (Kinshasa)`);
-          setCielOuvertBannerText(res.schedule.bannerText || 'MARCHÉ CIEL OUVERT - EN DIRECT');
-          setCielOuvertCommission(Number(res.schedule.commissionPercent ?? 0));
-        })
-        .catch(() => {});
+    let active = true;
+    const applySchedule = (
+      schedule: import('../types.ts').CielOuvertScheduleConfig,
+      marketWindow?: import('../types.ts').CielOuvertMarketWindow,
+      closed?: boolean,
+      liveSessions?: unknown[]
+    ) => {
+      if (!active) return;
+      const isClientOpen = !closed && isCielOuvertClientOpen(schedule, marketWindow);
+      setCielOuvertActive(isClientOpen);
+      if (Array.isArray(liveSessions)) {
+        setCielOuvertLiveCount(liveSessions.length);
+      }
+      setCielOuvertHoursLabel(
+        schedule.mode === 'OUVERT'
+          ? 'Ouvert en continu (Kinshasa)'
+          : `${schedule.dailyStartTime} - ${schedule.dailyEndTime} (Kinshasa)`
+      );
+      setCielOuvertBannerText(schedule.bannerText || 'MARCHÉ CIEL OUVERT - EN DIRECT');
+      setCielOuvertCommission(Number(schedule.commissionPercent ?? 0));
     };
-    const handleUpdate = () => {
-      setCielOuvertActive(localStorage.getItem('nayopro_ciel_ouvert_active') === 'true');
-      refreshFromApi();
-    };
-    refreshFromApi();
-    window.addEventListener('nayopro_ciel_ouvert_updated', handleUpdate);
-    window.addEventListener('storage', handleUpdate);
+
+    const unsubRealtime = subscribeCielOuvertOnline(({ schedule, marketWindow }) => {
+      applySchedule(schedule, marketWindow);
+    });
+
+    api
+      .getCielOuvertState()
+      .then((res) => {
+        if (res?.schedule) {
+          applySchedule(res.schedule, res.marketWindow, res.closed, res.liveSessions);
+        }
+      })
+      .catch(() => {});
+
     return () => {
-      window.removeEventListener('nayopro_ciel_ouvert_updated', handleUpdate);
-      window.removeEventListener('storage', handleUpdate);
+      active = false;
+      unsubRealtime();
     };
   }, []);
 

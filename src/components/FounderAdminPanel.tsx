@@ -56,6 +56,11 @@ import type {
   UserAccount,
 } from '../types.ts';
 import { api, getAuthToken } from '../lib/api.ts';
+import {
+  broadcastCielOuvertSchedule,
+  formatKinshasaClockTime,
+  subscribeCielOuvertOnline,
+} from '../lib/cielOuvertSync.ts';
 import { formatPubDate, formatWhatsappDisplay, buildCardWhatsappUrl, hasCardPhone } from '../lib/cardFormat.ts';
 import { formatSpaced } from '../lib/currency.tsx';
 import { AdminStaffAndBossPanel } from './AdminStaffAndBossPanel.tsx';
@@ -132,7 +137,6 @@ import {
   deleteNayoClaim,
   cancelNayoClaim,
   getCielOuvertSessionState,
-  setCielOuvertSessionState,
   getCielOuvertVendors,
   upsertCielOuvertVendor,
   deleteCielOuvertVendor,
@@ -428,24 +432,20 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
   const [togglingCo, setTogglingCo] = useState(false);
 
   useEffect(() => {
-    const syncCo = () => {
-      api.getCielOuvertState()
-        .then((res) => {
-          if (res?.schedule) {
-            setCielOuvertSchedule(res.schedule);
-            const isClientOpen = Boolean(res.schedule.enabled) && Boolean(res.marketWindow?.isOpen);
-            setCielOuvertState((prev) => ({ ...prev, active: Boolean(res.schedule.enabled) }));
-            if (typeof localStorage !== 'undefined') {
-              localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
-            }
-          }
-        })
-        .catch(() => {});
-    };
-    syncCo();
-    window.addEventListener('nayopro_ciel_ouvert_updated', syncCo);
+    let active = true;
+    const unsubRealtime = subscribeCielOuvertOnline(({ schedule }) => {
+      if (active) setCielOuvertSchedule(schedule);
+    });
+    api.getCielOuvertState()
+      .then((res) => {
+        if (active && res?.schedule) {
+          setCielOuvertSchedule(res.schedule);
+        }
+      })
+      .catch(() => {});
     return () => {
-      window.removeEventListener('nayopro_ciel_ouvert_updated', syncCo);
+      active = false;
+      unsubRealtime();
     };
   }, []);
   const [cielOuvertVendors, setCielOuvertVendors] = useState<CielOuvertVendorRecord[]>(() => getCielOuvertVendors());
@@ -528,7 +528,6 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
     const handleCaps = (e: Event) => setPaymentCaptures((e as CustomEvent).detail || getPaymentCaptures());
     const handleDebts = (e: Event) => setVendorDebts((e as CustomEvent).detail || getVendorDebts());
     const handleClaims = (e: Event) => setNayoClaims((e as CustomEvent).detail || getNayoClaims());
-    const handleCo = (e: Event) => setCielOuvertState((e as CustomEvent).detail || getCielOuvertSessionState());
     const handleCoVendors = (e: Event) => setCielOuvertVendors((e as CustomEvent).detail || getCielOuvertVendors());
     const handleCtrl = (e: Event) => setControls((e as CustomEvent).detail || getGlobalAdminControls());
     const handleAccounts = (e: Event) => setAdminAccounts((e as CustomEvent).detail || getAdminRegisteredAccounts());
@@ -539,7 +538,6 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
     window.addEventListener('nayopro_captures_updated', handleCaps);
     window.addEventListener('nayopro_debts_updated', handleDebts);
     window.addEventListener('nayopro_claims_updated', handleClaims);
-    window.addEventListener('nayopro_ciel_ouvert_updated', handleCo);
     window.addEventListener('nayopro_ciel_ouvert_vendors_updated', handleCoVendors);
     window.addEventListener('nayopro_controls_updated', handleCtrl);
     window.addEventListener('nayopro_admin_accounts_updated', handleAccounts);
@@ -551,7 +549,6 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
       window.removeEventListener('nayopro_captures_updated', handleCaps);
       window.removeEventListener('nayopro_debts_updated', handleDebts);
       window.removeEventListener('nayopro_claims_updated', handleClaims);
-      window.removeEventListener('nayopro_ciel_ouvert_updated', handleCo);
       window.removeEventListener('nayopro_ciel_ouvert_vendors_updated', handleCoVendors);
       window.removeEventListener('nayopro_controls_updated', handleCtrl);
       window.removeEventListener('nayopro_admin_accounts_updated', handleAccounts);
@@ -1151,27 +1148,35 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
   };
 
   const handleToggleCielOuvert = async (targetActive?: boolean) => {
+    if (targetActive === undefined && !cielOuvertSchedule) {
+      setFeedbackMsg({
+        text: 'Lecture de l’état réel Firestore en cours, patientez un instant.',
+        isError: true,
+      });
+      return;
+    }
     setTogglingCo(true);
     try {
       const nextActive = targetActive !== undefined ? targetActive : !cielOuvertSchedule?.enabled;
       const res = await api.adminToggleCielOuvert(nextActive);
+      if (!res?.firestoreConfirmed || !res?.schedule) {
+        throw new Error(
+          'Enregistrement Firestore non confirmé. L’état du Marché Ciel Ouvert n’a pas été modifié.'
+        );
+      }
       setCielOuvertSchedule(res.schedule);
-      const isClientOpen =
-        Boolean(res.schedule.enabled) &&
-        res.schedule.mode !== 'FERME' &&
-        Boolean(res.marketWindow?.isOpen);
-      localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
-      setCielOuvertSessionState({ active: isClientOpen });
-      setCielOuvertState((prev) => ({ ...prev, active: Boolean(res.schedule.enabled) }));
-      window.dispatchEvent(new Event('nayopro_ciel_ouvert_updated'));
+      broadcastCielOuvertSchedule(res.schedule, res.marketWindow);
+      const timeStr = formatKinshasaClockTime(
+        res.confirmedAtIso ? Date.parse(res.confirmedAtIso) : Date.now()
+      );
       setFeedbackMsg({
         text: res.schedule.enabled
-          ? `BOUTON MARCHÉ CIEL OUVERT : ACTIVÉ (${res.schedule.mode} · ${res.schedule.dailyStartTime} - ${res.schedule.dailyEndTime} Kinshasa).`
-          : 'BOUTON MARCHÉ CIEL OUVERT : DÉSACTIVÉ — Le marché et le bouton d’entrée sont retirés pour le public (données conservées).',
+          ? `Enregistré pour tout le monde - ${timeStr} (Kinshasa) : MARCHÉ CIEL OUVERT ACTIVÉ (${res.schedule.mode}).`
+          : `Enregistré pour tout le monde - ${timeStr} (Kinshasa) : MARCHÉ CIEL OUVERT DÉSACTIVÉ — Le marché et le bouton d’entrée sont retirés pour le public (données conservées).`,
       });
     } catch (e) {
       setFeedbackMsg({
-        text: e instanceof Error ? e.message : 'Erreur lors du basculement Ciel Ouvert',
+        text: e instanceof Error ? e.message : 'Erreur lors du basculement Ciel Ouvert Firestore',
         isError: true,
       });
     } finally {
@@ -2012,7 +2017,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
             </div>
             <h2 className="font-display font-black text-xl sm:text-2xl tracking-tight text-white flex flex-wrap items-center gap-2">
               ADMIN FONDATEUR - NAYOPRO
-              {cielOuvertState.active && (
+              {Boolean(cielOuvertSchedule?.enabled) && (
                 <span className="px-2 py-0.5 rounded-full bg-amber-400 text-[#071A3E] text-[11px] font-black animate-pulse">
                   CIEL OUVERT EN DIRECT
                 </span>
@@ -2043,18 +2048,22 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
             </button>
             <button
               type="button"
-              disabled={togglingCo}
+              disabled={togglingCo || !cielOuvertSchedule}
               onClick={() => handleToggleCielOuvert()}
-              className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-black whitespace-nowrap shrink-0 shadow-lg ring-2 ring-white/20 transition-all ${
-                (cielOuvertSchedule?.enabled ?? cielOuvertState.active)
-                  ? 'bg-amber-400 hover:bg-amber-300 text-[#071A3E]'
-                  : 'bg-red-600 hover:bg-red-500 text-white'
+              className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-black whitespace-nowrap shrink-0 shadow-lg ring-2 ring-white/20 transition-all disabled:opacity-60 ${
+                !cielOuvertSchedule
+                  ? 'bg-slate-700 text-white'
+                  : cielOuvertSchedule.enabled
+                    ? 'bg-amber-400 hover:bg-amber-300 text-[#071A3E]'
+                    : 'bg-red-600 hover:bg-red-500 text-white'
               }`}
               title="BOUTON MARCHÉ CIEL OUVERT : [ ACTIVER / DÉSACTIVER ]"
             >
-              <Radio className={`w-3.5 h-3.5 ${(cielOuvertSchedule?.enabled ?? cielOuvertState.active) ? 'animate-pulse text-red-600' : ''}`} />
+              <Radio className={`w-3.5 h-3.5 ${cielOuvertSchedule?.enabled ? 'animate-pulse text-red-600' : ''}`} />
               <span>
-                MARCHÉ : {(cielOuvertSchedule?.enabled ?? cielOuvertState.active) ? 'ACTIVÉ' : 'DÉSACTIVÉ'}
+                {!cielOuvertSchedule
+                  ? 'MARCHÉ : CHARGEMENT...'
+                  : `MARCHÉ : ${cielOuvertSchedule.enabled ? 'ACTIVÉ' : 'DÉSACTIVÉ'}`}
               </span>
             </button>
             <div className="relative w-full sm:w-64 lg:w-72">
@@ -2260,10 +2269,14 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
               <span className={activeTab === 'ciel-ouvert' ? 'text-amber-400' : 'text-amber-700'}>
                 5. CIEL OUVERT
               </span>
-              <Radio className={`w-4 h-4 ${cielOuvertState.active ? 'text-amber-500 animate-pulse' : ''}`} />
+              <Radio className={`w-4 h-4 ${cielOuvertSchedule?.enabled ? 'text-amber-500 animate-pulse' : ''}`} />
             </div>
             <p className="font-mono-num font-black text-lg mt-1 truncate">
-              {cielOuvertState.active ? 'EN DIRECT (OR)' : 'Désactivé'}
+              {!cielOuvertSchedule
+                ? 'Lecture...'
+                : cielOuvertSchedule.enabled
+                  ? 'EN DIRECT (OR)'
+                  : 'Désactivé'}
             </p>
             <p className={`text-[10px] mt-0.5 ${activeTab === 'ciel-ouvert' ? 'text-slate-300' : 'text-slate-500'}`}>
               0% comm. · {cielOuvertVendors.length} tables
@@ -2281,7 +2294,11 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
             }`}
           >
             <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+              {feedbackMsg.isError ? (
+                <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+              )}
               <span className="break-words">{feedbackMsg.text}</span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -2858,20 +2875,24 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
             {/* BOUTON MARCHÉ CIEL OUVERT : [ ACTIVER / DÉSACTIVER ] */}
             <div
               className={`p-5 rounded-3xl border-2 transition-all shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4 ${
-                cielOuvertSchedule?.enabled ?? cielOuvertState.active
-                  ? 'bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 border-amber-300 text-[#071A3E]'
-                  : 'bg-slate-900 border-red-500/70 text-white'
+                !cielOuvertSchedule
+                  ? 'bg-slate-800 border-slate-600 text-white'
+                  : cielOuvertSchedule.enabled
+                    ? 'bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 border-amber-300 text-[#071A3E]'
+                    : 'bg-slate-900 border-red-500/70 text-white'
               }`}
             >
               <div className="flex items-start sm:items-center gap-3">
                 <div
                   className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 shadow ${
-                    cielOuvertSchedule?.enabled ?? cielOuvertState.active
-                      ? 'bg-[#071A3E] text-[#FFC107] ring-2 ring-amber-300'
-                      : 'bg-red-500/20 text-red-400 border border-red-500/40'
+                    !cielOuvertSchedule
+                      ? 'bg-white/10 text-slate-300 border border-white/20'
+                      : cielOuvertSchedule.enabled
+                        ? 'bg-[#071A3E] text-[#FFC107] ring-2 ring-amber-300'
+                        : 'bg-red-500/20 text-red-400 border border-red-500/40'
                   }`}
                 >
-                  <Radio className={`w-6 h-6 ${(cielOuvertSchedule?.enabled ?? cielOuvertState.active) ? 'animate-pulse' : ''}`} />
+                  <Radio className={`w-6 h-6 ${cielOuvertSchedule?.enabled ? 'animate-pulse' : ''}`} />
                 </div>
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -2880,27 +2901,41 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                     </span>
                     <span
                       className={`px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wide ${
-                        cielOuvertSchedule?.enabled ?? cielOuvertState.active
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-red-600 text-white'
+                        !cielOuvertSchedule
+                          ? 'bg-slate-600 text-white'
+                          : cielOuvertSchedule.enabled
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-red-600 text-white'
                       }`}
                     >
-                      {(cielOuvertSchedule?.enabled ?? cielOuvertState.active) ? '● MARCHÉ ACTIVÉ' : '○ MARCHÉ DÉSACTIVÉ'}
+                      {!cielOuvertSchedule
+                        ? '⏳ LECTURE FIRESTORE...'
+                        : cielOuvertSchedule.enabled
+                          ? '● MARCHÉ ACTIVÉ'
+                          : '○ MARCHÉ DÉSACTIVÉ'}
                     </span>
                   </div>
                   <h3 className="font-display font-black text-xl mt-1">
-                    {(cielOuvertSchedule?.enabled ?? cielOuvertState.active)
-                      ? 'MARCHÉ CIEL OUVERT : ACTIVÉ — Programmation Automatique en vigueur'
-                      : 'MARCHÉ CIEL OUVERT : DÉSACTIVÉ — Marché coupé pour tous les clients'}
+                    {!cielOuvertSchedule
+                      ? 'Lecture de l’état réel Firestore (parametres/ciel_ouvert)...'
+                      : cielOuvertSchedule.enabled
+                        ? cielOuvertSchedule.mode === 'OUVERT'
+                          ? 'MARCHÉ CIEL OUVERT : ACTIVÉ — Ouvert en continu (Règle 32)'
+                          : 'MARCHÉ CIEL OUVERT : ACTIVÉ — Programmation Automatique en vigueur'
+                        : 'MARCHÉ CIEL OUVERT : DÉSACTIVÉ — Marché coupé pour tous les clients'}
                   </h3>
                   <p
                     className={`text-xs mt-0.5 font-bold ${
-                      cielOuvertSchedule?.enabled ?? cielOuvertState.active ? 'text-[#071A3E]/90' : 'text-slate-300'
+                      cielOuvertSchedule?.enabled ? 'text-[#071A3E]/90' : 'text-slate-300'
                     }`}
                   >
-                    {(cielOuvertSchedule?.enabled ?? cielOuvertState.active)
-                      ? `Programmation automatique : ${cielOuvertSchedule?.dailyStartTime || '08:00'} → ${cielOuvertSchedule?.dailyEndTime || '22:00'} (Kinshasa UTC+1) · Bande dorée et Tables actives`
-                      : 'Interrupteur Général Coupé : aucun bandeau, aucun bouton ENTRER chez les clients'}
+                    {!cielOuvertSchedule
+                      ? 'Patientez pendant la lecture Firestore.'
+                      : cielOuvertSchedule.enabled
+                        ? cielOuvertSchedule.mode === 'OUVERT'
+                          ? 'Mode OUVERT permanent : reste activé à toute heure jusqu’à votre prochain clic explicite (Firestore confirmé).'
+                          : `Programmation automatique : ${cielOuvertSchedule.dailyStartTime || '08:00'} → ${cielOuvertSchedule.dailyEndTime || '22:00'} (Kinshasa UTC+1) · Bande dorée et Tables actives`
+                        : 'Interrupteur Général Coupé : aucun bandeau, aucun bouton ENTRER chez les clients'}
                   </p>
                 </div>
               </div>
@@ -2916,17 +2951,17 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                 )}
                 <button
                   type="button"
-                  disabled={togglingCo}
+                  disabled={togglingCo || !cielOuvertSchedule}
                   onClick={() => handleToggleCielOuvert()}
-                  className={`min-h-[46px] px-5 py-3 rounded-2xl text-xs font-black shadow-lg flex items-center gap-2 ${
-                    cielOuvertSchedule?.enabled ?? cielOuvertState.active
+                  className={`min-h-[46px] px-5 py-3 rounded-2xl text-xs font-black shadow-lg flex items-center gap-2 disabled:opacity-60 ${
+                    cielOuvertSchedule?.enabled
                       ? 'bg-[#071A3E] text-white hover:bg-black hover:text-red-300'
                       : 'bg-emerald-500 text-[#071A3E] hover:bg-emerald-400'
                   }`}
                 >
-                  {togglingCo ? (
+                  {togglingCo || !cielOuvertSchedule ? (
                     <RefreshCw className="w-4 h-4 animate-spin" />
-                  ) : (cielOuvertSchedule?.enabled ?? cielOuvertState.active) ? (
+                  ) : cielOuvertSchedule.enabled ? (
                     <>
                       <Power className="w-4 h-4 text-red-400" />
                       <span>DÉSACTIVER LE MARCHÉ</span>
@@ -2948,7 +2983,6 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                 setCielOuvertSchedule(nextSchedule);
                 setCielOuvertState((prev) => ({
                   ...prev,
-                  active: nextSchedule.enabled,
                   tablePrices: {
                     ...prev.tablePrices,
                     table2h: nextSchedule.formulaPricesUsd?.['2H'] ?? prev.tablePrices.table2h,
@@ -2958,7 +2992,7 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                   },
                 }));
                 setFeedbackMsg({
-                  text: `MODIFIER MARCHÉ CIEL OUVERT enregistré : ${nextSchedule.dailyStartTime} → ${nextSchedule.dailyEndTime} Kinshasa · Commission ${nextSchedule.commissionPercent ?? 0}%.`,
+                  text: `Enregistré pour tout le monde · MODIFIER MARCHÉ CIEL OUVERT (${nextSchedule.mode} · ${nextSchedule.dailyStartTime} → ${nextSchedule.dailyEndTime} Kinshasa · Commission ${nextSchedule.commissionPercent ?? 0}%).`,
                 });
               }}
             />

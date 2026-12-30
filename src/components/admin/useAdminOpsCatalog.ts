@@ -3,6 +3,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { INITIAL_SITE_SETTINGS } from '../../data/kinshasaData.ts';
 import { api } from '../../lib/api.ts';
 import {
+  broadcastCielOuvertSchedule,
+  formatKinshasaClockTime,
+  subscribeCielOuvertOnline,
+} from '../../lib/cielOuvertSync.ts';
+import {
   DEFAULT_MAX_PRICE_FILTER,
   formatSingleCurrency,
   formatSpaced,
@@ -135,39 +140,52 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
   const [firebaseSyncReport, setFirebaseSyncReport] = useState<FirebaseSyncExecutionReport | null>(null);
 
   useEffect(() => {
-    const syncSchedule = () => {
-      api
-        .getCielOuvertState()
-        .then((res) => {
-          if (res?.schedule) setCielOuvertSchedule(res.schedule);
-        })
-        .catch(() => {});
-    };
-    syncSchedule();
-    window.addEventListener('nayopro_ciel_ouvert_updated', syncSchedule);
+    let active = true;
+    const unsubRealtime = subscribeCielOuvertOnline(({ schedule }) => {
+      if (active) setCielOuvertSchedule(schedule);
+    });
+    api
+      .getCielOuvertState()
+      .then((res) => {
+        if (active && res?.schedule) setCielOuvertSchedule(res.schedule);
+      })
+      .catch(() => {});
     return () => {
-      window.removeEventListener('nayopro_ciel_ouvert_updated', syncSchedule);
+      active = false;
+      unsubRealtime();
     };
   }, []);
 
   const handleToggleCielOuvertMaster = async () => {
+    if (!cielOuvertSchedule) {
+      setActionError('Chargement de l’état réel Firestore en cours, patientez un instant.');
+      return;
+    }
     try {
       setTogglingCielOuvert(true);
-      const nextTarget = !cielOuvertSchedule?.enabled;
+      const nextTarget = !cielOuvertSchedule.enabled;
       const res = await api.adminToggleCielOuvert(nextTarget);
+      if (!res?.firestoreConfirmed || !res?.schedule) {
+        throw new Error(
+          'Enregistrement Firestore non confirmé. L’état du Marché Ciel Ouvert n’a pas été modifié.'
+        );
+      }
       setCielOuvertSchedule(res.schedule);
-      const isClientOpen =
-        Boolean(res.schedule.enabled) &&
-        res.schedule.mode !== 'FERME' &&
-        Boolean(res.marketWindow?.isOpen);
-      localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
-      window.dispatchEvent(new Event('nayopro_ciel_ouvert_updated'));
-      const timeStr = new Date().toLocaleTimeString();
+      broadcastCielOuvertSchedule(res.schedule, res.marketWindow);
+      const timeStr = formatKinshasaClockTime(
+        res.confirmedAtIso ? Date.parse(res.confirmedAtIso) : Date.now()
+      );
       setActionNotice(
-        `Enregistré pour tout le monde - ${timeStr} : ${res.schedule.enabled ? 'MARCHÉ ACTIVÉ' : 'MARCHÉ DÉSACTIVÉ'}`
+        `Enregistré pour tout le monde - ${timeStr} (Kinshasa) : ${
+          res.schedule.enabled ? 'MARCHÉ ACTIVÉ' : 'MARCHÉ DÉSACTIVÉ'
+        }`
       );
     } catch (e) {
-      setActionError(e instanceof Error ? e.message : 'Erreur lors du basculement du marché Ciel Ouvert');
+      setActionError(
+        e instanceof Error
+          ? e.message
+          : 'Erreur lors de la sauvegarde Firestore du marché Ciel Ouvert'
+      );
     } finally {
       setTogglingCielOuvert(false);
     }

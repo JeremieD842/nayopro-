@@ -4,6 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { BOSS_EMAIL, BOSS_UID, isBossEmail, isSamePhoneNumber } from '../shared/boss.ts';
 import {
+  buildDefaultCielOuvertSchedule,
+  computeCielOuvertMarketWindow,
+  getKinshasaTimeParts,
+  parseHhMmToMinutes,
+} from '../shared/cielOuvertWindow.ts';
+import {
   isForbiddenDefaultDatabaseId,
   isForbiddenFirebaseProjectId,
 } from '../shared/databaseProtectionRule23.ts';
@@ -914,184 +920,9 @@ export function getDefaultCielOuvertLimits(): Record<CielOuvertFormulaId, CielOu
   };
 }
 
-export function getKinshasaTimeParts(nowMs = Date.now()): {
-  dateIso: string;
-  hour: number;
-  minute: number;
-  minutesOfDay: number;
-  timeLabel: string;
-} {
-  // Kinshasa (WAT) = UTC+1 toute l'année
-  const kinMs = nowMs + 3600 * 1000;
-  const d = new Date(kinMs);
-  const year = d.getUTCFullYear();
-  const month = String(d.getUTCMonth() + 1).padStart(2, '0');
-  const day = String(d.getUTCDate()).padStart(2, '0');
-  const hour = d.getUTCHours();
-  const minute = d.getUTCMinutes();
-  const dateIso = `${year}-${month}-${day}`;
-  const timeLabel = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
-  return { dateIso, hour, minute, minutesOfDay: hour * 60 + minute, timeLabel };
-}
+export { getKinshasaTimeParts, computeCielOuvertMarketWindow };
 
-function parseHhMmToMinutes(raw: string | undefined, fallbackMinutes: number, treatZeroAsEnd = false): number {
-  const m = /^(\d{1,2}):(\d{2})$/.exec((raw || '').trim());
-  if (!m) return fallbackMinutes;
-  const h = Number(m[1]);
-  const min = Number(m[2]);
-  if (!Number.isFinite(h) || !Number.isFinite(min) || h < 0 || h > 24 || min < 0 || min > 59) {
-    return fallbackMinutes;
-  }
-  const total = h * 60 + min;
-  if (treatZeroAsEnd && total === 0) return 24 * 60;
-  return Math.min(24 * 60, total);
-}
-
-export function getDefaultCielOuvertSchedule(nowMs = Date.now()): CielOuvertScheduleConfig {
-  const { dateIso } = getKinshasaTimeParts(nowMs);
-  return {
-    enabled: false,
-    mode: 'FERME',
-    dailyStartTime: '08:00',
-    dailyEndTime: '22:00',
-    startDateIso: dateIso,
-    durationDays: 7,
-    title: 'Grand Marché Ciel Ouvert NAYOpro',
-    subtitle: 'Ventes en direct TikTok-Live, stock automatique & factures certifiées',
-    bannerText: 'MARCHÉ CIEL OUVERT - EN DIRECT',
-    commissionPercent: 0,
-    priceCurrency: 'USD',
-    formulaPriceCurrencies: { '2H': 'USD', '6H': 'USD', '10H': 'USD', '24H': 'USD' },
-    formulaPrices: { ...DEFAULT_CIEL_OUVERT_PRICES_USD },
-    formulaPricesUsd: { ...DEFAULT_CIEL_OUVERT_PRICES_USD },
-    formulaLimits: getDefaultCielOuvertLimits(),
-    updatedAt: new Date(nowMs).toISOString(),
-  };
-}
-
-export function computeCielOuvertMarketWindow(
-  schedule: CielOuvertScheduleConfig,
-  nowMs = Date.now()
-): CielOuvertMarketWindow {
-  const kin = getKinshasaTimeParts(nowMs);
-  const dailyStartTime = /^\d{2}:\d{2}$/.test(schedule.dailyStartTime || '') ? schedule.dailyStartTime : '08:00';
-  const dailyEndTime = /^\d{2}:\d{2}$/.test(schedule.dailyEndTime || '') ? schedule.dailyEndTime : '22:00';
-  const durationDays = Math.max(1, Math.min(30, Math.round(Number(schedule.durationDays) || 1)));
-  const startDateIso = /^\d{4}-\d{2}-\d{2}$/.test(schedule.startDateIso || '')
-    ? schedule.startDateIso
-    : kin.dateIso;
-
-  if (!schedule.enabled || schedule.mode === 'FERME') {
-    return {
-      isOpen: false,
-      status: 'FERME',
-      reason: 'Le Marché Ciel Ouvert est actuellement fermé par l’Administrateur.',
-      kinshasaNowLabel: kin.timeLabel,
-      kinshasaDateIso: kin.dateIso,
-      dailyStartTime,
-      dailyEndTime,
-      durationDays,
-      currentDayIndex: 0,
-      remainingMinutesToday: 0,
-    };
-  }
-
-  if (schedule.mode === 'OUVERT') {
-    const startMin = parseHhMmToMinutes(dailyStartTime, 0, false);
-    const endMin = parseHhMmToMinutes(dailyEndTime, 24 * 60, true);
-    const spanMin = Math.max(60, endMin > startMin ? endMin - startMin : 24 * 60 - startMin);
-    return {
-      isOpen: true,
-      status: 'OUVERT',
-      reason: 'Marché Ciel Ouvert en direct maintenant.',
-      kinshasaNowLabel: kin.timeLabel,
-      kinshasaDateIso: kin.dateIso,
-      dailyStartTime,
-      dailyEndTime,
-      durationDays,
-      currentDayIndex: 1,
-      remainingMinutesToday: spanMin,
-      windowEndAtIso: new Date(nowMs + spanMin * 60000).toISOString(),
-    };
-  }
-
-  // Mode PROGRAMME : respect strict des heures de début et de fin par jour (ex: 09:30 -> 22:00 ou 00:00) × durationDays
-  const startDayMs = Date.parse(`${startDateIso}T00:00:00.000Z`);
-  const todayMs = Date.parse(`${kin.dateIso}T00:00:00.000Z`);
-  const dayDiff = Math.floor((todayMs - startDayMs) / 86400000);
-  const startMin = parseHhMmToMinutes(dailyStartTime, 8 * 60, false);
-  const endMin = parseHhMmToMinutes(dailyEndTime, 22 * 60, true);
-
-  if (dayDiff < 0) {
-    return {
-      isOpen: false,
-      status: 'PROGRAMME_ATTENTE',
-      reason: `Ouverture programmée le ${startDateIso} de ${dailyStartTime} à ${dailyEndTime} (heure de Kinshasa).`,
-      kinshasaNowLabel: kin.timeLabel,
-      kinshasaDateIso: kin.dateIso,
-      dailyStartTime,
-      dailyEndTime,
-      durationDays,
-      currentDayIndex: 0,
-      remainingMinutesToday: 0,
-    };
-  }
-  if (dayDiff >= durationDays) {
-    return {
-      isOpen: false,
-      status: 'FERME',
-      reason: `Session programmée terminée (${durationDays} jour(s) écoulé(s)). La vérification des codes reste active.`,
-      kinshasaNowLabel: kin.timeLabel,
-      kinshasaDateIso: kin.dateIso,
-      dailyStartTime,
-      dailyEndTime,
-      durationDays,
-      currentDayIndex: durationDays,
-      remainingMinutesToday: 0,
-    };
-  }
-
-  const inWindow =
-    endMin > startMin
-      ? kin.minutesOfDay >= startMin && kin.minutesOfDay < endMin
-      : kin.minutesOfDay >= startMin || kin.minutesOfDay < endMin;
-
-  if (!inWindow) {
-    return {
-      isOpen: false,
-      status: 'PROGRAMME_ATTENTE',
-      reason: `Jour ${dayDiff + 1}/${durationDays} — Horaires programmés : ${dailyStartTime} à ${dailyEndTime} (Kinshasa, il est ${kin.timeLabel}).`,
-      kinshasaNowLabel: kin.timeLabel,
-      kinshasaDateIso: kin.dateIso,
-      dailyStartTime,
-      dailyEndTime,
-      durationDays,
-      currentDayIndex: dayDiff + 1,
-      remainingMinutesToday: 0,
-    };
-  }
-
-  const remainingMin =
-    endMin > startMin
-      ? Math.max(0, endMin - kin.minutesOfDay)
-      : kin.minutesOfDay >= startMin
-        ? 24 * 60 - kin.minutesOfDay + endMin
-        : Math.max(0, endMin - kin.minutesOfDay);
-
-  return {
-    isOpen: true,
-    status: 'PROGRAMME_EN_COURS',
-    reason: `Jour ${dayDiff + 1}/${durationDays} en cours (${dailyStartTime} → ${dailyEndTime}, Kinshasa).`,
-    kinshasaNowLabel: kin.timeLabel,
-    kinshasaDateIso: kin.dateIso,
-    dailyStartTime,
-    dailyEndTime,
-    durationDays,
-    currentDayIndex: dayDiff + 1,
-    remainingMinutesToday: remainingMin,
-    windowEndAtIso: new Date(nowMs + remainingMin * 60000).toISOString(),
-  };
-}
+export const getDefaultCielOuvertSchedule = buildDefaultCielOuvertSchedule;
 
 export function getCielOuvertDailyWindowMinutes(schedule?: Partial<CielOuvertScheduleConfig> | null): number {
   const dailyStartTime = /^\d{2}:\d{2}$/.test(schedule?.dailyStartTime || '') ? schedule!.dailyStartTime! : '08:00';

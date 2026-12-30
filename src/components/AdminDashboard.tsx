@@ -1785,93 +1785,120 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       <AdminRule28ControlCenterPanel />
 
       {/* BOUTON MARCHÉ CIEL OUVERT : [ ACTIVER / DÉSACTIVER ] — INTERRUPTEUR MAÎTRE BOSS */}
-      <div
-        className={`rounded-3xl border-2 p-4 sm:p-5 transition-all shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4 ${
-          ops.cielOuvertSchedule?.enabled
-            ? 'bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 border-amber-300 text-[#071A3E]'
-            : 'bg-slate-900 border-red-500/70 text-white'
-        }`}
-      >
-        <div className="flex items-start sm:items-center gap-3.5">
+      {(() => {
+        const coLoaded = Boolean(ops.cielOuvertSchedule);
+        const coEnabled = Boolean(ops.cielOuvertSchedule?.enabled);
+        const coMode = ops.cielOuvertSchedule?.mode;
+        return (
           <div
-            className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 shadow ${
-              ops.cielOuvertSchedule?.enabled
-                ? 'bg-[#071A3E] text-[#FFC107] ring-2 ring-amber-300'
-                : 'bg-red-500/20 text-red-400 border border-red-500/40'
+            className={`rounded-3xl border-2 p-4 sm:p-5 transition-all shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4 ${
+              !coLoaded
+                ? 'bg-slate-800 border-slate-600 text-white'
+                : coEnabled
+                  ? 'bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 border-amber-300 text-[#071A3E]'
+                  : 'bg-slate-900 border-red-500/70 text-white'
             }`}
           >
-            <Radio className={`w-6 h-6 ${ops.cielOuvertSchedule?.enabled ? 'animate-pulse' : ''}`} />
-          </div>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-[11px] sm:text-xs font-black tracking-wider uppercase px-2.5 py-0.5 rounded-full bg-[#071A3E] text-[#FFC107]">
-                BOUTON MARCHÉ CIEL OUVERT : [ ACTIVER / DÉSACTIVER ]
-              </span>
-              <span
-                className={`px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wide ${
-                  ops.cielOuvertSchedule?.enabled ? 'bg-emerald-600 text-white shadow-sm' : 'bg-red-600 text-white shadow-sm'
+            <div className="flex items-start sm:items-center gap-3.5">
+              <div
+                className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 shadow ${
+                  !coLoaded
+                    ? 'bg-white/10 text-slate-300 border border-white/20'
+                    : coEnabled
+                      ? 'bg-[#071A3E] text-[#FFC107] ring-2 ring-amber-300'
+                      : 'bg-red-500/20 text-red-400 border border-red-500/40'
                 }`}
               >
-                {ops.cielOuvertSchedule?.enabled ? '● MARCHÉ ACTIVÉ' : '○ MARCHÉ DÉSACTIVÉ'}
-              </span>
+                <Radio className={`w-6 h-6 ${coEnabled ? 'animate-pulse' : ''}`} />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-[11px] sm:text-xs font-black tracking-wider uppercase px-2.5 py-0.5 rounded-full bg-[#071A3E] text-[#FFC107]">
+                    BOUTON MARCHÉ CIEL OUVERT : [ ACTIVER / DÉSACTIVER ]
+                  </span>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wide ${
+                      !coLoaded
+                        ? 'bg-slate-600 text-white shadow-sm'
+                        : coEnabled
+                          ? 'bg-emerald-600 text-white shadow-sm'
+                          : 'bg-red-600 text-white shadow-sm'
+                    }`}
+                  >
+                    {!coLoaded
+                      ? '⏳ LECTURE FIRESTORE...'
+                      : coEnabled
+                        ? '● MARCHÉ ACTIVÉ'
+                        : '○ MARCHÉ DÉSACTIVÉ'}
+                  </span>
+                </div>
+                <h3 className="font-display font-black text-lg sm:text-xl mt-1.5 leading-tight">
+                  {!coLoaded
+                    ? 'Lecture de l’état réel Firestore (parametres/ciel_ouvert)...'
+                    : coEnabled
+                      ? coMode === 'OUVERT'
+                        ? 'MARCHÉ CIEL OUVERT : ACTIVÉ — Ouvert en continu (Règle 32)'
+                        : 'MARCHÉ CIEL OUVERT : ACTIVÉ — Programmation Automatique en vigueur'
+                      : 'MARCHÉ CIEL OUVERT : DÉSACTIVÉ — Marché coupé pour tous les clients'}
+                </h3>
+                <p
+                  className={`text-xs mt-0.5 font-bold ${
+                    coLoaded && coEnabled ? 'text-[#071A3E]/90' : 'text-slate-300'
+                  }`}
+                >
+                  {!coLoaded
+                    ? 'Aucune valeur par défaut n’écrase votre choix en attente de réponse serveur/Firestore.'
+                    : coEnabled
+                      ? coMode === 'OUVERT'
+                        ? 'Mode OUVERT permanent : reste activé à toute heure jusqu’à votre prochain clic explicite (Firestore confirmé).'
+                        : `Horaires programmés : ${ops.cielOuvertSchedule?.dailyStartTime} → ${ops.cielOuvertSchedule?.dailyEndTime} (Kinshasa UTC+1) · Bande dorée et Tables visibles aux heures prévues`
+                      : 'Interrupteur Général Coupé : aucun bandeau, aucun bouton ENTRER chez les clients même pendant les heures programmées'}
+                </p>
+              </div>
             </div>
-            <h3 className="font-display font-black text-lg sm:text-xl mt-1.5 leading-tight">
-              {ops.cielOuvertSchedule?.enabled
-                ? 'MARCHÉ CIEL OUVERT : ACTIVÉ — Programmation Automatique en vigueur'
-                : 'MARCHÉ CIEL OUVERT : DÉSACTIVÉ — Marché coupé pour tous les clients'}
-            </h3>
-            <p
-              className={`text-xs mt-0.5 font-bold ${
-                ops.cielOuvertSchedule?.enabled ? 'text-[#071A3E]/90' : 'text-slate-300'
-              }`}
-            >
-              {ops.cielOuvertSchedule?.enabled
-                ? `Horaires programmés : ${ops.cielOuvertSchedule.dailyStartTime} → ${ops.cielOuvertSchedule.dailyEndTime} (Kinshasa UTC+1) · Bande dorée et Tables visibles aux heures prévues`
-                : 'Interrupteur Général Coupé : aucun bandeau, aucun bouton ENTRER chez les clients même pendant les heures programmées'}
-            </p>
-          </div>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            disabled={ops.togglingCielOuvert}
-            onClick={ops.handleToggleCielOuvertMaster}
-            className={`min-h-[48px] px-6 py-3 rounded-2xl text-xs sm:text-sm font-black shadow-lg transition-transform active:scale-95 flex items-center justify-center gap-2 ${
-              ops.cielOuvertSchedule?.enabled
-                ? 'bg-[#071A3E] hover:bg-black text-white hover:text-red-300'
-                : 'bg-emerald-500 hover:bg-emerald-400 text-[#071A3E]'
-            }`}
-          >
-            {ops.togglingCielOuvert ? (
-              <RefreshCw className="w-4 h-4 animate-spin" />
-            ) : ops.cielOuvertSchedule?.enabled ? (
-              <>
-                <Power className="w-4 h-4 text-red-400" />
-                <span>DÉSACTIVER LE MARCHÉ</span>
-              </>
-            ) : (
-              <>
-                <Radio className="w-4 h-4 text-[#071A3E]" />
-                <span>ACTIVER LE MARCHÉ</span>
-              </>
-            )}
-          </button>
-          {onOpenSitePage && (
-            <button
-              type="button"
-              onClick={() => onOpenSitePage('ciel-ouvert')}
-              className={`min-h-[48px] px-4 py-3 rounded-2xl text-xs font-black shadow border transition-colors ${
-                ops.cielOuvertSchedule?.enabled
-                  ? 'bg-white hover:bg-slate-100 text-[#071A3E] border-amber-300'
-                  : 'bg-white/10 hover:bg-white/20 text-white border-white/20'
-              }`}
-            >
-              Ouvrir Ciel Ouvert
-            </button>
-          )}
-        </div>
-      </div>
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                disabled={ops.togglingCielOuvert || !coLoaded}
+                onClick={ops.handleToggleCielOuvertMaster}
+                className={`min-h-[48px] px-6 py-3 rounded-2xl text-xs sm:text-sm font-black shadow-lg transition-transform active:scale-95 flex items-center justify-center gap-2 disabled:opacity-60 ${
+                  coEnabled
+                    ? 'bg-[#071A3E] hover:bg-black text-white hover:text-red-300'
+                    : 'bg-emerald-500 hover:bg-emerald-400 text-[#071A3E]'
+                }`}
+              >
+                {ops.togglingCielOuvert || !coLoaded ? (
+                  <RefreshCw className="w-4 h-4 animate-spin" />
+                ) : coEnabled ? (
+                  <>
+                    <Power className="w-4 h-4 text-red-400" />
+                    <span>DÉSACTIVER LE MARCHÉ</span>
+                  </>
+                ) : (
+                  <>
+                    <Radio className="w-4 h-4 text-[#071A3E]" />
+                    <span>ACTIVER LE MARCHÉ</span>
+                  </>
+                )}
+              </button>
+              {onOpenSitePage && (
+                <button
+                  type="button"
+                  onClick={() => onOpenSitePage('ciel-ouvert')}
+                  className={`min-h-[48px] px-4 py-3 rounded-2xl text-xs font-black shadow border transition-colors ${
+                    coEnabled
+                      ? 'bg-white hover:bg-slate-100 text-[#071A3E] border-amber-300'
+                      : 'bg-white/10 hover:bg-white/20 text-white border-white/20'
+                  }`}
+                >
+                  Ouvrir Ciel Ouvert
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* MODIFIER MARCHÉ CIEL OUVERT */}
       <BossCielOuvertEditor
@@ -1879,7 +1906,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         onSaved={(nextSchedule) => {
           ops.setCielOuvertSchedule(nextSchedule);
           setActionNotice(
-            `MODIFIER MARCHÉ CIEL OUVERT : enregistré (${nextSchedule.dailyStartTime} → ${nextSchedule.dailyEndTime} Kinshasa · ${nextSchedule.priceCurrency || 'USD'} · Comm: ${nextSchedule.commissionPercent ?? 0}%).`
+            `Enregistré pour tout le monde · MODIFIER MARCHÉ CIEL OUVERT (${nextSchedule.mode} · ${nextSchedule.dailyStartTime} → ${nextSchedule.dailyEndTime} Kinshasa · ${nextSchedule.priceCurrency || 'USD'} · Comm: ${nextSchedule.commissionPercent ?? 0}%).`
           );
         }}
       />

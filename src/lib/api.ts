@@ -1,6 +1,11 @@
 // VERROU BOSS - NE JAMAIS MODIFIER SANS ORDRE DU BOSS - Voir ADMIN_LOCK.md - Ne jamais perdre fichiers, clients, vues, visites, panneaux, TV.
 import { getOrCreateVisitorClientId } from './security.ts';
 import { BRAND_INFO } from '../data/kinshasaData.ts';
+import {
+  ensureFreshFirebaseAdminToken,
+  firebaseAuth,
+  isFirebaseAdminSignedIn,
+} from './firebase.ts';
 import type {
   BackupCategoryCounts,
   BackupRestorePreview,
@@ -386,14 +391,18 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       status?: number;
       httpStatus?: number;
       code?: string;
+      serverCode?: string;
       blockTier?: '30m' | '24h';
       lockedUntil?: number;
       bannedUntil?: number;
     };
     err.status = res.status;
     err.httpStatus = res.status;
+    const rawServerCode = typeof (data as { code?: unknown }).code === 'string' ? (data as { code: string }).code : undefined;
+    if (rawServerCode) err.serverCode = rawServerCode;
     if (res.status === 401) err.code = 'storage/unauthenticated';
     else if (res.status === 403) err.code = 'storage/unauthorized';
+    else if (rawServerCode) err.code = rawServerCode;
     if (typeof (data as { blockTier?: unknown }).blockTier === 'string') {
       err.blockTier = (data as { blockTier: '30m' | '24h' }).blockTier;
     }
@@ -406,6 +415,52 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     throw err;
   }
   return data as T;
+}
+
+async function getOptionalBossFirebaseIdToken(interactive = false): Promise<string | undefined> {
+  if (typeof window === 'undefined') return undefined;
+  try {
+    if (interactive) {
+      const { idToken } = await ensureFreshFirebaseAdminToken({ interactive: true });
+      return idToken || undefined;
+    }
+    const current = firebaseAuth.currentUser;
+    if (current && isFirebaseAdminSignedIn(current)) {
+      const token = await current.getIdToken(false).catch(() => '');
+      return token || undefined;
+    }
+  } catch {
+    // laissez le backend gérer l'erreur explicite ou déclencher le repli interactif
+  }
+  return undefined;
+}
+
+async function bossCielOuvertMutation<T>(
+  path: string,
+  options: RequestInit,
+  interactiveRetry = true
+): Promise<T> {
+  const token = await getOptionalBossFirebaseIdToken(false);
+  const firstHeaders = new Headers(options.headers || {});
+  if (token) {
+    firstHeaders.set('X-Firebase-Id-Token', token);
+  }
+  try {
+    return await request<T>(path, { ...options, headers: firstHeaders });
+  } catch (err) {
+    const serverCode = (err as { serverCode?: string })?.serverCode;
+    const needsFirebaseAuthRetry =
+      serverCode === 'SERVICE_ACCOUNT_MISSING' ||
+      serverCode === 'UNAUTHENTICATED' ||
+      serverCode === 'PERMISSION_DENIED';
+    if (interactiveRetry && needsFirebaseAuthRetry) {
+      const { idToken } = await ensureFreshFirebaseAdminToken({ interactive: true });
+      const retryHeaders = new Headers(options.headers || {});
+      retryHeaders.set('X-Firebase-Id-Token', idToken);
+      return await request<T>(path, { ...options, headers: retryHeaders });
+    }
+    throw err;
+  }
 }
 
 export interface PublicBootstrapResponse {
@@ -3092,21 +3147,25 @@ export const api = {
     }>('/api/ciel-ouvert/state'),
 
   adminUpdateCielOuvertSchedule: (payload: Partial<CielOuvertScheduleConfig>) =>
-    request<{
+    bossCielOuvertMutation<{
       schedule: CielOuvertScheduleConfig;
       marketWindow: CielOuvertMarketWindow;
       formulas: CielOuvertFormulaConfig[];
+      firestoreConfirmed?: boolean;
+      confirmedAtIso?: string;
     }>('/api/admin/ciel-ouvert/schedule', {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
 
   adminToggleCielOuvert: (enabled?: boolean, mode?: 'OUVERT' | 'PROGRAMME' | 'FERME') =>
-    request<{
+    bossCielOuvertMutation<{
       schedule: CielOuvertScheduleConfig;
       marketWindow: CielOuvertMarketWindow;
       formulas: CielOuvertFormulaConfig[];
       usdToCdf?: number;
+      firestoreConfirmed?: boolean;
+      confirmedAtIso?: string;
     }>('/api/admin/ciel-ouvert/toggle', {
       method: 'POST',
       body: JSON.stringify(mode ? { enabled, mode } : { enabled }),

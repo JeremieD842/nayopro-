@@ -28,6 +28,11 @@ import {
   X,
 } from 'lucide-react';
 import { api, uploadMediaToCloudinary } from '../lib/api.ts';
+import {
+  broadcastCielOuvertSchedule,
+  formatKinshasaClockTime,
+  subscribeCielOuvertOnline,
+} from '../lib/cielOuvertSync.ts';
 import { WORLD_CURRENCIES, useCurrency } from '../lib/currency.tsx';
 import { AI_PHOTO_REJECT_MESSAGE, verifyRealProfilePhotoFile } from '../lib/documentAuthenticity.ts';
 import { isFounderAdminEmail } from '../lib/firebase.ts';
@@ -234,12 +239,6 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
       setMyOrders(data.myOrders);
       setSellerOrders(data.sellerOrders);
       if (data.usdToCdf) setUsdToCdf(data.usdToCdf);
-      const isClientOpen =
-        !isClosedNow &&
-        Boolean(data.schedule?.enabled) &&
-        data.schedule?.mode !== 'FERME' &&
-        Boolean(data.marketWindow?.isOpen);
-      localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
       if (data.schedule) {
         setSchedMode(data.schedule.mode);
         setSchedStart(data.schedule.dailyStartTime);
@@ -278,20 +277,27 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
       void loadState();
     };
     runLoad();
-    const onUpdated = () => runLoad();
+    const unsubRealtime = subscribeCielOuvertOnline(({ schedule: fsSchedule, marketWindow: fsWindow }) => {
+      const isClosedNow = !fsSchedule.enabled || fsSchedule.mode === 'FERME';
+      setClosedByServer(isClosedNow);
+      setSchedule(fsSchedule);
+      setMarketWindow(fsWindow);
+      if (!isClosedNow) {
+        runLoad();
+      }
+    });
     const onVisibility = () => {
       if (!document.hidden && Date.now() - lastLoadAt >= 60_000) {
         runLoad();
       }
     };
-    window.addEventListener('nayopro_ciel_ouvert_updated', onUpdated);
     document.addEventListener('visibilitychange', onVisibility);
     const poll = window.setInterval(() => {
       if (document.hidden) return;
       runLoad();
     }, 60_000);
     return () => {
-      window.removeEventListener('nayopro_ciel_ouvert_updated', onUpdated);
+      unsubRealtime();
       document.removeEventListener('visibilitychange', onVisibility);
       window.clearInterval(poll);
     };
@@ -587,8 +593,9 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
   const handleSaveBossSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
     setBossBusy(true);
+    setBannerErr(null);
     try {
-      await api.adminUpdateCielOuvertSchedule({
+      const res = await api.adminUpdateCielOuvertSchedule({
         enabled: schedMode !== 'FERME',
         mode: schedMode,
         dailyStartTime: schedStart,
@@ -596,11 +603,22 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
         startDateIso: schedDate,
         durationDays: schedDays,
       });
-      setBannerMsg(`Programmation Marché mise à jour (${schedMode} · ${schedStart}→${schedEnd} · ${schedDays}j).`);
-      window.dispatchEvent(new Event('nayopro_ciel_ouvert_updated'));
+      if (!res?.firestoreConfirmed || !res?.schedule) {
+        throw new Error('Enregistrement Firestore non confirmé. Programmation non modifiée.');
+      }
+      setSchedule(res.schedule);
+      setMarketWindow(res.marketWindow);
+      setFormulas(res.formulas);
+      broadcastCielOuvertSchedule(res.schedule, res.marketWindow);
+      const timeStr = formatKinshasaClockTime(
+        res.confirmedAtIso ? Date.parse(res.confirmedAtIso) : Date.now()
+      );
+      setBannerMsg(
+        `Enregistré pour tout le monde - ${timeStr} (Kinshasa) · Programmation Marché (${res.schedule.mode} · ${schedStart}→${schedEnd} · ${schedDays}j).`
+      );
       await loadState();
     } catch (err) {
-      setBannerErr(err instanceof Error ? err.message : 'Erreur programmation marché.');
+      setBannerErr(err instanceof Error ? err.message : 'Erreur programmation marché Firestore.');
     } finally {
       setBossBusy(false);
     }
@@ -623,45 +641,57 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
         formulaPriceCurrencies: bossPriceCurrencies,
         formulaPrices,
       });
+      if (!res?.firestoreConfirmed || !res?.schedule) {
+        throw new Error('Enregistrement Firestore non confirmé. Prix non modifiés.');
+      }
       setSchedule(res.schedule);
       setMarketWindow(res.marketWindow);
       setFormulas(res.formulas);
-      window.dispatchEvent(new Event('nayopro_ciel_ouvert_updated'));
+      broadcastCielOuvertSchedule(res.schedule, res.marketWindow);
+      const timeStr = formatKinshasaClockTime(
+        res.confirmedAtIso ? Date.parse(res.confirmedAtIso) : Date.now()
+      );
       const summary = (['2H', '6H', '10H', '24H'] as CielOuvertFormulaId[])
         .map((id) => `${id}: ${formulaPrices[id]} ${bossPriceCurrencies[id]}`)
         .join(' · ');
-      const msg = `Nouveaux prix enregistrés et actifs immédiatement partout : ${summary}`;
+      const msg = `Enregistré pour tout le monde - ${timeStr} (Kinshasa) · Nouveaux prix actifs : ${summary}`;
       setPriceSaveSuccess(msg);
       setBannerMsg(msg);
     } catch (err) {
-      setBannerErr(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde des prix.');
+      setBannerErr(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde des prix Firestore.');
     } finally {
       setBossBusy(false);
     }
   };
 
   const handleToggleBossMasterSwitch = async () => {
+    if (!schedule) {
+      setBannerErr('Chargement de l’état réel Firestore en cours, patientez un instant.');
+      return;
+    }
     setBossBusy(true);
+    setBannerErr(null);
     try {
-      const nextTarget = !schedule?.enabled;
+      const nextTarget = !schedule.enabled;
       const res = await api.adminToggleCielOuvert(nextTarget);
+      if (!res?.firestoreConfirmed || !res?.schedule) {
+        throw new Error('Enregistrement Firestore non confirmé. État du Marché inchangé.');
+      }
       setSchedule(res.schedule);
       setMarketWindow(res.marketWindow);
       setFormulas(res.formulas);
       if (res.usdToCdf) setUsdToCdf(res.usdToCdf);
-      const isClientOpen =
-        Boolean(res.schedule.enabled) &&
-        res.schedule.mode !== 'FERME' &&
-        Boolean(res.marketWindow?.isOpen);
-      localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
-      window.dispatchEvent(new Event('nayopro_ciel_ouvert_updated'));
+      broadcastCielOuvertSchedule(res.schedule, res.marketWindow);
+      const timeStr = formatKinshasaClockTime(
+        res.confirmedAtIso ? Date.parse(res.confirmedAtIso) : Date.now()
+      );
       setBannerMsg(
         res.schedule.enabled
-          ? `BOUTON MARCHÉ CIEL OUVERT : ACTIVÉ (${res.schedule.mode} · ${res.schedule.dailyStartTime} - ${res.schedule.dailyEndTime} Kinshasa).`
-          : 'BOUTON MARCHÉ CIEL OUVERT : DÉSACTIVÉ — Le marché est immédiatement fermé pour le public (données conservées).'
+          ? `Enregistré pour tout le monde - ${timeStr} (Kinshasa) : MARCHÉ CIEL OUVERT ACTIVÉ (${res.schedule.mode}).`
+          : `Enregistré pour tout le monde - ${timeStr} (Kinshasa) : MARCHÉ CIEL OUVERT DÉSACTIVÉ — Le marché est immédiatement fermé pour le public (données conservées).`
       );
     } catch (err) {
-      setBannerErr(err instanceof Error ? err.message : 'Erreur lors du basculement.');
+      setBannerErr(err instanceof Error ? err.message : 'Erreur lors du basculement Firestore.');
     } finally {
       setBossBusy(false);
     }

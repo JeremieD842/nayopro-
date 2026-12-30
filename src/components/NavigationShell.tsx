@@ -32,12 +32,15 @@ import {
 } from 'lucide-react';
 import { BRAND_INFO } from '../data/kinshasaData.ts';
 import {
-  getCielOuvertSessionState,
   getFestiveAnnouncement,
   resolveEffectiveSlogan,
   subscribeFestiveAnnouncementOnline,
   type FestiveAnnouncementConfig,
 } from '../lib/adminLiveBridge.ts';
+import {
+  isCielOuvertClientOpen,
+  subscribeCielOuvertOnline,
+} from '../lib/cielOuvertSync.ts';
 import { FestiveBanner } from './FestiveBanner.tsx';
 import { api, buildWhatsAppLink } from '../lib/api.ts';
 import { CurrencySelector } from '../lib/currency.tsx';
@@ -118,44 +121,44 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [showInstallModal, setShowInstallModal] = useState(false);
   const [showCityModal, setShowCityModal] = useState(false);
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
-  const [cielOuvertActive, setCielOuvertActive] = useState(() => getCielOuvertSessionState().active);
+  const [cielOuvertActive, setCielOuvertActive] = useState(false);
 
   useEffect(() => {
+    let active = true;
     const goOnline = () => setIsOnline(true);
     const goOffline = () => setIsOnline(false);
-    const syncCielOuvert = () => setCielOuvertActive(getCielOuvertSessionState().active);
 
     const checkState = () => {
       api
         .getCielOuvertState()
         .then((res) => {
-          if (res?.schedule) {
-            const isClientOpen =
-              !res.closed &&
-              Boolean(res.schedule.enabled) &&
-              res.schedule.mode !== 'FERME' &&
-              Boolean(res.marketWindow?.isOpen);
-            setCielOuvertActive(isClientOpen);
-            localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
-            window.dispatchEvent(new Event('nayopro_ciel_ouvert_updated'));
-          }
+          if (!active || !res?.schedule) return;
+          setCielOuvertActive(
+            !res.closed && isCielOuvertClientOpen(res.schedule, res.marketWindow)
+          );
         })
         .catch(() => {});
     };
 
+    const unsubRealtime = subscribeCielOuvertOnline(({ schedule, marketWindow }) => {
+      if (!active) return;
+      setCielOuvertActive(isCielOuvertClientOpen(schedule, marketWindow));
+    });
+
     checkState();
-    const intervalTimer = setInterval(checkState, 10000);
+    const intervalTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      checkState();
+    }, 60_000);
 
     window.addEventListener('online', goOnline);
     window.addEventListener('offline', goOffline);
-    window.addEventListener('nayopro_ciel_ouvert_updated', syncCielOuvert);
-    window.addEventListener('storage', syncCielOuvert);
     return () => {
+      active = false;
+      unsubRealtime();
       clearInterval(intervalTimer);
       window.removeEventListener('online', goOnline);
       window.removeEventListener('offline', goOffline);
-      window.removeEventListener('nayopro_ciel_ouvert_updated', syncCielOuvert);
-      window.removeEventListener('storage', syncCielOuvert);
     };
   }, []);
 
@@ -833,33 +836,26 @@ export const BottomNav: React.FC<{ activeTab: MainTab; onNavigate: (tab: MainTab
   onNavigate,
 }) => {
   const { t, tr } = useLanguage();
-  const [cielOuvertActive, setCielOuvertActive] = useState<boolean>(() => {
-    return typeof localStorage !== 'undefined' && localStorage.getItem('nayopro_ciel_ouvert_active') === 'true';
-  });
+  const [cielOuvertActive, setCielOuvertActive] = useState(false);
 
   useEffect(() => {
-    const handleUpdate = () => {
-      setCielOuvertActive(localStorage.getItem('nayopro_ciel_ouvert_active') === 'true');
-    };
+    let active = true;
+    const unsubRealtime = subscribeCielOuvertOnline(({ schedule, marketWindow }) => {
+      if (!active) return;
+      setCielOuvertActive(isCielOuvertClientOpen(schedule, marketWindow));
+    });
     api
       .getCielOuvertState()
       .then((res) => {
-        if (res?.schedule) {
-          const isClientOpen =
-            !res.closed &&
-            Boolean(res.schedule.enabled) &&
-            res.schedule.mode !== 'FERME' &&
-            Boolean(res.marketWindow?.isOpen);
-          setCielOuvertActive(isClientOpen);
-          localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
-        }
+        if (!active || !res?.schedule) return;
+        setCielOuvertActive(
+          !res.closed && isCielOuvertClientOpen(res.schedule, res.marketWindow)
+        );
       })
       .catch(() => {});
-    window.addEventListener('nayopro_ciel_ouvert_updated', handleUpdate);
-    window.addEventListener('storage', handleUpdate);
     return () => {
-      window.removeEventListener('nayopro_ciel_ouvert_updated', handleUpdate);
-      window.removeEventListener('storage', handleUpdate);
+      active = false;
+      unsubRealtime();
     };
   }, []);
 
@@ -955,19 +951,24 @@ export const AdminBottomBar: React.FC<{
   activeTarget: AdminBottomTarget;
   onSelect: (target: AdminBottomTarget) => void;
 }> = ({ activeTarget, onSelect }) => {
-  const [cielOuvertActive, setCielOuvertActive] = useState<boolean>(() => {
-    return typeof localStorage !== 'undefined' && localStorage.getItem('nayopro_ciel_ouvert_active') === 'true';
-  });
+  const [cielOuvertActive, setCielOuvertActive] = useState(false);
 
   useEffect(() => {
-    const handleUpdate = () => {
-      setCielOuvertActive(localStorage.getItem('nayopro_ciel_ouvert_active') === 'true');
-    };
-    window.addEventListener('nayopro_ciel_ouvert_updated', handleUpdate);
-    window.addEventListener('storage', handleUpdate);
+    let active = true;
+    const unsubRealtime = subscribeCielOuvertOnline(({ schedule }) => {
+      if (!active) return;
+      setCielOuvertActive(Boolean(schedule?.enabled) && schedule.mode !== 'FERME');
+    });
+    api
+      .getCielOuvertState()
+      .then((res) => {
+        if (!active || !res?.schedule) return;
+        setCielOuvertActive(Boolean(res.schedule.enabled) && res.schedule.mode !== 'FERME');
+      })
+      .catch(() => {});
     return () => {
-      window.removeEventListener('nayopro_ciel_ouvert_updated', handleUpdate);
-      window.removeEventListener('storage', handleUpdate);
+      active = false;
+      unsubRealtime();
     };
   }, []);
 
