@@ -1195,6 +1195,9 @@ export function registerUsersRoutes(app: Express): void {
         subscriptionStatus: 'EN ATTENTE',
         subscriptionStartAt: null,
         subscriptionEndAt: null,
+        activationSource: 'EN_ATTENTE',
+        activatedAt: null,
+        activatedBy: null,
         createdAt: now,
       };
       provider = createdProvider;
@@ -1260,6 +1263,12 @@ export function registerUsersRoutes(app: Express): void {
       providerId: provider?.id,
       companyId: accountChoice === 'ENTREPRISE' ? provider?.id : undefined,
       suspended: false,
+      subscriptionStatus: 'EN ATTENTE',
+      subscriptionStartAt: null,
+      subscriptionEndAt: null,
+      activationSource: 'EN_ATTENTE',
+      activatedAt: null,
+      activatedBy: null,
       lastActiveAt: now,
       createdAt: now,
       passwordHash: hashPassword(password),

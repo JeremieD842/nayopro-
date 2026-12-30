@@ -1246,6 +1246,44 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
             </div>
           </div>
 
+          {(currentUser.subscriptionStatus === 'EN ATTENTE' ||
+            currentUser.subscriptionStatus === 'INACTIF') && (
+            <div className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950">
+              <div className="space-y-0.5 max-w-2xl">
+                <div className="font-display font-black text-sm flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>
+                    {currentUser.subscriptionStatus === 'INACTIF'
+                      ? tx(lang, 'Compte non activé / refusé', 'Compte efungwami te', 'Account not activated', 'Akaunti haijawashwa')
+                      : tx(lang, "En attente d'activation", "Kozela kofungwama (En attente d'activation)", 'Pending activation', 'Inasubiri kuwashwa')}
+                  </span>
+                </div>
+                <p>
+                  {tx(
+                    lang,
+                    "Vos informations sont bien enregistrées. Votre compte reste en attente jusqu'au paiement ou à l'activation manuelle par le Boss.",
+                    "Ba infos na yo ekomami. Compte na yo ezali kozela paiement to activation ya Boss.",
+                    'Your details are saved. Your account remains pending until payment or manual activation by the Boss.'
+                  )}
+                </p>
+                {currentUser.activationRejectedReason && (
+                  <p className="font-bold text-rose-700">
+                    Motif : {currentUser.activationRejectedReason}
+                  </p>
+                )}
+              </div>
+              {onOpenSubscription && (
+                <button
+                  type="button"
+                  onClick={onOpenSubscription}
+                  className="px-4 py-2 rounded-xl bg-[#071A3E] text-[#FFC107] font-black text-xs cursor-pointer shrink-0"
+                >
+                  {tx(lang, 'Payer et activer directement', 'Futa mpe fungola mbala moko', 'Pay & activate directly')}
+                </button>
+              )}
+            </div>
+          )}
+
           {(clientAvatarError || clientAvatarSuccess) && (
             <p
               className={`text-xs font-semibold ${

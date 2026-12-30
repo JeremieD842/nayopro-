@@ -28,6 +28,7 @@ export interface Rule33ProviderInput {
   isBossOrAdmin?: boolean;
   subscriptionStatus?: string;
   subscriptionEndAt?: string | null;
+  activationSource?: string | null;
   createdAt?: string;
   reviewCount: number;
   commentsCount: number;
@@ -147,11 +148,20 @@ export function normalizeRule33Category(raw?: string | null): Rule33ProviderCate
 }
 
 export function evaluateRule33PaymentState(
-  input: Pick<Rule33ProviderInput, 'isBossOrAdmin' | 'subscriptionStatus' | 'subscriptionEndAt' | 'createdAt'>,
+  input: Pick<
+    Rule33ProviderInput,
+    'isBossOrAdmin' | 'subscriptionStatus' | 'subscriptionEndAt' | 'activationSource' | 'createdAt'
+  >,
   nowMs = Date.now()
 ): { state: Rule33AccountPaymentState; subscriptionPaidActive: boolean; daysUnpaid: number } {
   if (input.isBossOrAdmin) {
     return { state: 'EXEMPT_ADMIN', subscriptionPaidActive: true, daysUnpaid: 0 };
+  }
+
+  // Règle d'activation Boss #6 : activé gratuitement par le Boss != abonnement payé / vérifié / panneau
+  const source = String(input.activationSource || '').trim().toUpperCase();
+  if (source === 'MANUEL_BOSS') {
+    return { state: 'AVERTISSEMENT', subscriptionPaidActive: false, daysUnpaid: 0 };
   }
 
   const st = String(input.subscriptionStatus || '').trim().toUpperCase();
@@ -204,7 +214,10 @@ export function evaluateProviderMerit(
   const meritEligibleForBillboard = subscriptionPaidActive && meritScore > RULE33_SCORE_WEIGHTS.subscriptionActive;
 
   let reason = '';
-  if (!subscriptionPaidActive) {
+  const source = String(input.activationSource || '').trim().toUpperCase();
+  if (source === 'MANUEL_BOSS' && !input.isBossOrAdmin) {
+    reason = 'Activé gratuitement par le Boss — visible sans badge vérifié ni panneau tant qu’aucun abonnement n’est payé';
+  } else if (!subscriptionPaidActive) {
     reason =
       paymentState === 'DESACTIVE'
         ? `Désactivé (${daysUnpaid}j sans abonnement payé)`
@@ -382,6 +395,7 @@ export interface Rule33CleanupProviderInput {
   category: Rule33ProviderCategory;
   subscriptionStatus?: string;
   subscriptionEndAt?: string | null;
+  activationSource?: string | null;
   createdAt?: string;
   verified?: boolean;
   idVerified?: boolean;
@@ -418,13 +432,88 @@ export interface Rule33CleanupCandidate {
   reasons: string[];
 }
 
+export interface Rule33ExemptAdminAccount {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  source: 'USER_ADMIN' | 'PROVIDER_ADMIN';
+}
+
 export interface Rule33CleanupPreviewReport {
   generatedAtIso: string;
   totalScanned: number;
   exemptAdminCount: number;
+  exemptAdminAccounts?: Rule33ExemptAdminAccount[];
   compliantCount: number;
   flaggedCount: number;
   candidates: Rule33CleanupCandidate[];
+}
+
+export type Rule33AccountCategoryLabel =
+  | 'EXPERT'
+  | 'VENDEUR'
+  | 'FOURNISSEUR'
+  | 'ENTREPRISE'
+  | 'CLIENT';
+
+export interface Rule33PendingAccountItem {
+  id: string;
+  userId?: string;
+  providerId?: string;
+  name: string;
+  category: Rule33AccountCategoryLabel;
+  phone: string;
+  email: string;
+  province: string;
+  commune: string;
+  matricule: string;
+  createdAt: string;
+  subscriptionStatus: string;
+  hasPendingPayment: boolean;
+  rejectionReason?: string;
+}
+
+export interface Rule33UnpaidActiveAuditItem {
+  id: string;
+  userId?: string;
+  providerId?: string;
+  name: string;
+  category: Rule33AccountCategoryLabel;
+  phone: string;
+  email: string;
+  createdAt: string;
+  subscriptionStatus: string;
+  activationSource: string;
+  verified: boolean;
+  rating: number;
+  reviewCount: number;
+  hasRealPayment: boolean;
+  reason: string;
+}
+
+export interface AccountActivationLogEntry {
+  id: string;
+  targetUserId?: string;
+  targetProviderId?: string;
+  targetName: string;
+  targetCategory: string;
+  source: 'AUTO_PAIEMENT' | 'MANUEL_BOSS' | 'PASSAGE_EN_ATTENTE' | 'REFUSE_BOSS';
+  actorName: string;
+  actorEmail?: string;
+  reference?: string;
+  note?: string;
+  createdAtIso: string;
+}
+
+export interface Rule33ActivationOverview {
+  generatedAtIso: string;
+  exemptAdminCount: number;
+  exemptAdminAccounts: Rule33ExemptAdminAccount[];
+  pendingAccounts: Rule33PendingAccountItem[];
+  activeWithoutRealPayment: Rule33UnpaidActiveAuditItem[];
+  activeWithRealPaymentCount: number;
+  activationLogs: AccountActivationLogEntry[];
 }
 
 export function evaluateRule33CleanupCandidate(
@@ -443,6 +532,7 @@ export function evaluateRule33CleanupCandidate(
       isBossOrAdmin: false,
       subscriptionStatus: provider.subscriptionStatus,
       subscriptionEndAt: provider.subscriptionEndAt,
+      activationSource: provider.activationSource,
       createdAt: provider.createdAt,
     },
     nowMs

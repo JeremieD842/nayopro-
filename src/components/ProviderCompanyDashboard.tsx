@@ -1468,20 +1468,26 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
           effectiveSub.status === 'EXPIRÉ' ||
           effectiveSub.status === 'INACTIF' ||
           (isActive && Boolean(effectiveSub.endAt) && countdown.expired);
+        const isBossFreeActive = isActive && provider.activationSource === 'MANUEL_BOSS';
         const exactStatusTitle = currentUser.suspended
           ? tx(lang, 'Compte Bloqué - Tentative de fraude', 'Compte Ekangami - Momekano ya kobuba', 'Account Blocked - Fraud attempt')
           : isActive && !countdown.expired
-            ? `Abonnement Validé - Catégorie ${catLabel} jusqu'au ${endDateExact} - Compte Actif`
+            ? isBossFreeActive
+              ? tx(
+                  lang,
+                  'Compte Activé gratuitement par le Boss (non vérifié)',
+                  'Compte efungwami ofele na Boss (etalami nanu te)',
+                  'Account Activated free by Boss (unverified)'
+                )
+              : `Abonnement Validé - Catégorie ${catLabel} jusqu'au ${endDateExact} - Compte Actif`
             : hasPendingPayment
-              ? tx(lang, 'Abonnement en attente de validation', 'Abonnement ezali kozela kondimama', 'Subscription pending validation')
-                : isExpiredOrInactive
-                ? tx(lang, 'Abonnement Expiré - Payez pour réactiver', 'Abonnement Esili - Futa mpo na kofungola lisusu', 'Subscription Expired - Pay to reactivate')
-                : (globalMessage?.enabled !== false && globalMessage?.title
-                    ? globalMessage.title
-                    : tx(lang, 'Compte Gratuit - En attente Janvier', 'Compte Ofele - Kozela Janvier', 'Free Account - Pending January'));
+              ? tx(lang, 'En attente d’activation — Paiement en cours de vérification', 'En attente d’activation — Futa ezali kotalama', 'Pending activation — Payment under review')
+              : isExpiredOrInactive
+                ? tx(lang, 'En attente d’activation — Abonnement expiré', 'En attente d’activation — Abonnement esili', 'Pending activation — Subscription expired')
+                : tx(lang, "En attente d'activation", "Kozela kofungwama (En attente d'activation)", 'Pending activation');
 
         const needsRenewalAlert =
-          (isActive && !countdown.expired && countdown.days <= 2) || isExpiredOrInactive;
+          (isActive && !countdown.expired && countdown.days <= 2 && !isBossFreeActive) || isExpiredOrInactive;
 
         return (
           <div
@@ -1507,14 +1513,23 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
                 </div>
                 {isActive && !countdown.expired ? (
                   <div className="space-y-0.5 text-xs">
-                    <p className="font-bold text-emerald-800 dark:text-emerald-300">
-                      Ton abonnement Catégorie {catLabel} finit le {endDateExact} - Il te reste{' '}
-                      <strong className="font-mono-num">{countdown.days} Jours et {countdown.hours} Heures</strong>.
-                    </p>
-                    {provider.subscriptionStartAt && (
-                      <p className="text-[11px] text-slate-600 font-mono-num">
-                        Début exact : {startDateExact} · Fin exacte : {endDateExact}
+                    {isBossFreeActive ? (
+                      <p className="font-bold text-amber-900">
+                        Votre compte est actif sur la plateforme grâce au Boss,{' '}
+                        <strong>sans badge vérifié ni panneau publicitaire</strong> tant qu’aucun abonnement payé et avis clients réels ne sont réunis (Règle 33).
                       </p>
+                    ) : (
+                      <>
+                        <p className="font-bold text-emerald-800 dark:text-emerald-300">
+                          Ton abonnement Catégorie {catLabel} finit le {endDateExact} - Il te reste{' '}
+                          <strong className="font-mono-num">{countdown.days} Jours et {countdown.hours} Heures</strong>.
+                        </p>
+                        {provider.subscriptionStartAt && (
+                          <p className="text-[11px] text-slate-600 font-mono-num">
+                            Début exact : {startDateExact} · Fin exacte : {endDateExact}
+                          </p>
+                        )}
+                      </>
                     )}
                     <p className="text-[11px] text-slate-600">
                       Votre profil est <strong>VISIBLE et ACTIF</strong> pour tous les clients de Kinshasa et de la RDC.
@@ -1522,14 +1537,17 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
                   </div>
                 ) : (
                   <p className="text-xs leading-relaxed">
-                    {globalMessage?.enabled !== false
-                      ? `${globalMessage?.subtitle || 'Inscription gratuite - Abonnement payant à partir de Janvier'} · Tant que votre abonnement n’est pas validé par l’Admin, votre profil reste caché.`
-                      : 'Tant que votre abonnement n’est pas validé par l’Admin, votre profil reste caché.'}
+                    {tx(
+                      lang,
+                      "Votre compte est enregistré mais invisible au public (Experts, Marché, Panneau, Veille TV). Payez votre abonnement pour une activation automatique directe, ou attendez une activation manuelle par le Boss.",
+                      "Compte na yo ekomami kasi emonani nanu te. Futa abonnement mpo efungwama mbala moko, to zela Boss afungola yango.",
+                      'Your account is saved but hidden from the public (Experts, Market, Billboard, TV Standby). Pay your subscription to activate automatically, or wait for manual Boss activation.'
+                    )}
                   </p>
                 )}
-                {provider.subscriptionRejectionReason && !isActive && (
+                {(provider.activationRejectedReason || provider.subscriptionRejectionReason) && !isActive && (
                   <p className="text-xs font-bold text-red-700">
-                    Motif du refus : {provider.subscriptionRejectionReason}
+                    Motif du refus : {provider.activationRejectedReason || provider.subscriptionRejectionReason}
                   </p>
                 )}
               </div>
@@ -1538,12 +1556,12 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
                 <button
                   type="button"
                   onClick={onOpenSubscription}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#071A3E] text-white text-xs font-bold whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#071A3E] text-white text-xs font-bold whitespace-nowrap cursor-pointer"
                 >
                   <CreditCard className="w-4 h-4 text-[#FFC107]" />
-                  {isActive && !countdown.expired
+                  {isActive && !countdown.expired && !isBossFreeActive
                     ? tx(lang, 'Abonnement (Actif)', 'Abonnement (Ezali kopela)', 'Subscription (Active)')
-                    : tx(lang, 'Payer / Envoyer ma Capture (CDF)', 'Futa / Tinda Fɔtɔ (CDF)', 'Pay / Send Screenshot (CDF)')}
+                    : tx(lang, 'Payer et activer directement', 'Futa mpe fungola mbala moko', 'Pay & activate directly')}
                 </button>
                 <button
                   type="button"

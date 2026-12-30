@@ -239,6 +239,7 @@ export interface DatabaseState {
   applications: JobApplication[];
   portfolio: PortfolioEntry[];
   adminLogs: AdminLogEntry[];
+  activationLogs?: import('../shared/rule33Merit.ts').AccountActivationLogEntry[];
   billboardAds: BillboardAd[];
   deletedBillboardAdIds?: string[];
   deletedUserIds?: string[];
@@ -3883,11 +3884,11 @@ export function resolveBillboardAds(state: DatabaseState, publicOnly: boolean): 
     );
 
     const ownerSuspended = Boolean(linkedUser?.suspended);
-    const provBlockedOrExpired = Boolean(
-      linkedProvider && (linkedProvider.subscriptionStatus === 'SUSPENDU' || linkedProvider.subscriptionStatus === 'EXPIRÉ')
+    const provBlockedOrNotActive = Boolean(
+      linkedProvider && linkedProvider.subscriptionStatus !== 'ACTIF'
     );
     let effectiveStatus = ad.status;
-    if (ad.status === 'ACTIVE' && (ownerSuspended || provBlockedOrExpired)) {
+    if (ad.status === 'ACTIVE' && (ownerSuspended || provBlockedOrNotActive)) {
       effectiveStatus = 'EN PAUSE';
     }
     const accountName = linkedProvider?.name || linkedUser?.name || ad.nomCompte || ad.providerName;
@@ -4098,6 +4099,25 @@ export function addAdminLog(
   if (!isBackupSelfLog && historyChangeBackupHook) {
     historyChangeBackupHook('ADMIN_LOG', `${action}: ${targetLabel}`.slice(0, 120));
   }
+}
+
+export function recordAccountActivationLog(
+  entry: Omit<import('../shared/rule33Merit.ts').AccountActivationLogEntry, 'id' | 'createdAtIso'>
+): import('../shared/rule33Merit.ts').AccountActivationLogEntry {
+  const store = activeDb();
+  if (!Array.isArray(store.activationLogs)) {
+    store.activationLogs = [];
+  }
+  const fullEntry: import('../shared/rule33Merit.ts').AccountActivationLogEntry = {
+    id: `act-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    ...entry,
+    createdAtIso: new Date().toISOString(),
+  };
+  store.activationLogs.unshift(fullEntry);
+  if (store.activationLogs.length > 500) {
+    store.activationLogs = store.activationLogs.slice(0, 500);
+  }
+  return fullEntry;
 }
 
 export function recordTraceability(

@@ -1032,9 +1032,9 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       } else {
         provider.accountCategory = 'VENDEUR';
         provider.subscriptionStatus = 'ACTIF';
+        provider.activationSource = provider.activationSource === 'AUTO_PAIEMENT' ? 'AUTO_PAIEMENT' : 'MANUEL_BOSS';
         provider.photoUrl = photoUrl;
         provider.avatarDataUrl = photoUrl;
-        provider.verified = true;
       }
 
       const fDef = getEffectiveCielOuvertFormulaDef(db.cielOuvertSchedule, formulaId);
@@ -1182,7 +1182,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     } else if (provider) {
       provider.accountCategory = category;
       provider.subscriptionStatus = 'ACTIF';
-      provider.verified = true;
+      provider.activationSource = provider.activationSource === 'AUTO_PAIEMENT' ? 'AUTO_PAIEMENT' : 'MANUEL_BOSS';
     }
 
     const liveMinutes =
@@ -1376,8 +1376,6 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       provider.subscriptionStatus = 'ACTIF';
       provider.photoUrl = sellerPhotoUrl;
       provider.avatarDataUrl = sellerPhotoUrl;
-      provider.verified = true;
-      provider.idVerified = true;
     }
 
     const liveMinutes =

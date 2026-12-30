@@ -245,6 +245,49 @@ function runTests() {
   );
   assert.equal(validMerited, null);
 
+  // 7. Règle d'activation Boss #6 : activé gratuitement par le Boss != vérifié ni panneau
+  const bossFreeAccount = evaluateProviderMerit(
+    {
+      id: 'free-boss-1',
+      name: 'Expert Activé Gratuit',
+      profession: 'Maçon',
+      category: 'EXPERT',
+      subscriptionStatus: 'ACTIF',
+      activationSource: 'MANUEL_BOSS',
+      reviewCount: 12,
+      commentsCount: 6,
+      ratingAverage: 5,
+      likesCount: 20,
+    },
+    now
+  );
+  assert.equal(bossFreeAccount.subscriptionPaidActive, false);
+  assert.equal(bossFreeAccount.meritEligibleForVerification, false);
+  assert.equal(bossFreeAccount.meritEligibleForBillboard, false);
+  assert.equal(bossFreeAccount.meritScore, 0);
+  assert.ok(bossFreeAccount.reason.includes('gratuitement par le Boss'));
+
+  const bossFreeWithSneakyBadge = evaluateRule33CleanupCandidate(
+    {
+      id: 'free-boss-2',
+      name: 'Expert Gratuit Avec Badge',
+      category: 'EXPERT',
+      subscriptionStatus: 'ACTIF',
+      activationSource: 'MANUEL_BOSS',
+      verified: true,
+      idVerified: true,
+      verificationTier: 'VERIFIE',
+      rating: 4.8,
+      reviewCount: 5,
+    },
+    { count: 5, sumRating: 24 },
+    false,
+    now
+  );
+  assert.ok(bossFreeWithSneakyBadge);
+  assert.equal(bossFreeWithSneakyBadge.proposedActions.verified, false);
+  assert.equal(bossFreeWithSneakyBadge.proposedActions.verificationTier, 'NIVEAU_1');
+
   console.log('rule33Merit.test.ts: PASS');
 }
 

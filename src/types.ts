@@ -66,6 +66,13 @@ export type UserRole = 'CLIENT' | 'PRESTATAIRE' | 'ENTREPRISE' | 'ADMIN';
 export type AccountCategory = 'EXPERT' | 'VENDEUR' | 'FOURNISSEUR' | 'ENTREPRISE';
 
 export type SubscriptionStatus = 'EN ATTENTE' | 'ACTIF' | 'EXPIRÉ' | 'SUSPENDU' | 'INACTIF';
+export type AccountActivationSource =
+  | 'AUTO_PAIEMENT'
+  | 'MANUEL_BOSS'
+  | 'EN_ATTENTE'
+  | 'EXEMPT_ADMIN'
+  | 'HISTORIQUE_SANS_PREUVE'
+  | 'REFUSE_BOSS';
 
 export type AvailabilityStatus = 'Disponible' | 'Occupé';
 
@@ -207,6 +214,10 @@ export interface UserAccount {
   subscriptionStartAt?: string | null;
   subscriptionEndAt?: string | null;
   subscriptionCategory?: SubscriptionCategoryCode;
+  activationSource?: AccountActivationSource;
+  activatedAt?: string | null;
+  activatedBy?: string | null;
+  activationRejectedReason?: string;
 }
 
 export interface IndustrialSubcategory {
@@ -311,6 +322,10 @@ export interface ExpertProfile {
   subscriptionStartAt: string | null;
   subscriptionEndAt: string | null;
   subscriptionRejectionReason?: string;
+  activationSource?: AccountActivationSource;
+  activatedAt?: string | null;
+  activatedBy?: string | null;
+  activationRejectedReason?: string;
   reminderSent2dAt?: string;
   reminderSent0dAt?: string;
   mergedInto?: string;

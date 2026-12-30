@@ -118,6 +118,7 @@ import {
   getMachineryExpiryAlerts,
   getPartnerExpiryAlerts,
   hashPassword,
+  recordAccountActivationLog,
   normalizeCountryRestrictions,
   repairDuplicateMatricules,
   repairMemberPhotos,
@@ -2572,16 +2573,41 @@ export function registerAdminRoutes(app: Express): void {
 
     if (action === 'ACTIVER') {
       const end = new Date(now.getTime() + days * 86400000);
+      const nowIso = now.toISOString();
       provider.subscriptionStatus = 'ACTIF';
-      provider.subscriptionStartAt = now.toISOString();
+      provider.subscriptionStartAt = nowIso;
       provider.subscriptionEndAt = end.toISOString();
-      provider.verified = true;
+      // Règle d'activation Boss #6 : activé par le Boss != vérifié
+      provider.verified = false;
+      provider.idVerified = false;
+      provider.verificationTier = 'NIVEAU_1';
+      provider.activationSource = 'MANUEL_BOSS';
+      provider.activatedAt = nowIso;
+      provider.activatedBy = 'Boss NAYOpro';
+      const linkedUser = provider.userId ? db.users.find((u) => u.id === provider.userId) : undefined;
+      if (linkedUser) {
+        linkedUser.subscriptionStatus = 'ACTIF';
+        linkedUser.subscriptionStartAt = nowIso;
+        linkedUser.subscriptionEndAt = end.toISOString();
+        linkedUser.activationSource = 'MANUEL_BOSS';
+        linkedUser.activatedAt = nowIso;
+        linkedUser.activatedBy = 'Boss NAYOpro';
+      }
       for (const pay of db.payments) {
         if (pay.providerId === provider.id && pay.status === 'En attente') {
           pay.status = 'Validé';
-          pay.validatedAt = now.toISOString();
+          pay.validatedAt = nowIso;
         }
       }
+      recordAccountActivationLog({
+        targetUserId: provider.userId,
+        targetProviderId: provider.id,
+        targetName: provider.name,
+        targetCategory: provider.accountCategory || 'EXPERT',
+        source: 'MANUEL_BOSS',
+        actorName: 'Boss NAYOpro',
+        note: `Activation manuelle ${days} jours (sans badge vérifié)`,
+      });
       addAdminLog(`Activation Abonnement ${days} jours`, `${provider.name} (${provider.commune})`);
     } else if (action === 'PROLONGER') {
       const baseTime =
@@ -2592,7 +2618,19 @@ export function registerAdminRoutes(app: Express): void {
       if (!provider.subscriptionStartAt) provider.subscriptionStartAt = now.toISOString();
       provider.subscriptionStatus = 'ACTIF';
       provider.subscriptionEndAt = end.toISOString();
-      provider.verified = true;
+      if (provider.activationSource !== 'AUTO_PAIEMENT') {
+        provider.verified = false;
+        provider.activationSource = 'MANUEL_BOSS';
+      }
+      recordAccountActivationLog({
+        targetUserId: provider.userId,
+        targetProviderId: provider.id,
+        targetName: provider.name,
+        targetCategory: provider.accountCategory || 'EXPERT',
+        source: 'MANUEL_BOSS',
+        actorName: 'Boss NAYOpro',
+        note: `Prolongation manuelle +${days} jours`,
+      });
       addAdminLog(`Prolongation Abonnement +${days} jours`, `${provider.name}`);
     } else if (action === 'SUSPENDRE') {
       provider.subscriptionStatus = 'SUSPENDU';

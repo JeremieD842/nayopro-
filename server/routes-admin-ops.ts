@@ -80,6 +80,7 @@ import {
   getEffectiveFounderEmail,
   getMachineryExpiryAlerts,
   hashPassword,
+  recordAccountActivationLog,
   recordTraceability,
   repairMemberPhotos,
   resolveBillboardAds,
@@ -331,16 +332,31 @@ export function registerAdminOpsRoutes(app: Express): void {
       res.status(400).json({ error: 'Action impossible sur cet utilisateur.' });
       return;
     }
-    user.suspended = false;
     const now = new Date();
     const days = db.subscriptionConfig.durationDays || 30;
+    const nowIso = now.toISOString();
+    user.suspended = false;
+    user.subscriptionStatus = 'ACTIF';
+    user.subscriptionStartAt = nowIso;
+    user.subscriptionEndAt = new Date(now.getTime() + days * 86400000).toISOString();
+    user.activationSource = 'MANUEL_BOSS';
+    user.activatedAt = nowIso;
+    user.activatedBy = 'Boss NAYOpro';
+    let targetCategory: string = user.role;
     if (user.providerId) {
       const prov = db.providers.find((p) => p.id === user.providerId);
       if (prov) {
         prov.subscriptionStatus = 'ACTIF';
-        prov.subscriptionStartAt = now.toISOString();
+        prov.subscriptionStartAt = nowIso;
         prov.subscriptionEndAt = new Date(now.getTime() + days * 86400000).toISOString();
-        prov.verified = true;
+        // Règle d'activation Boss #6 : activé gratuitement par le Boss != vérifié
+        prov.verified = false;
+        prov.idVerified = false;
+        prov.verificationTier = 'NIVEAU_1';
+        prov.activationSource = 'MANUEL_BOSS';
+        prov.activatedAt = nowIso;
+        prov.activatedBy = 'Boss NAYOpro';
+        targetCategory = prov.accountCategory || user.role;
       }
     }
     if (user.jobMatricule) {
@@ -351,7 +367,16 @@ export function registerAdminOpsRoutes(app: Express): void {
         }
       }
     }
-    addAdminLog('Activation Profil par Administrateur NAYOpro', `${user.name} (${user.matricule || user.jobMatricule || user.role})`);
+    recordAccountActivationLog({
+      targetUserId: user.id,
+      targetProviderId: user.providerId,
+      targetName: user.name,
+      targetCategory,
+      source: 'MANUEL_BOSS',
+      actorName: 'Boss NAYOpro',
+      note: `Activation gratuite manuelle (${days}j) — sans badge vérifié ni panneau`,
+    });
+    addAdminLog('Activation gratuite par le Boss (sans badge vérifié)', `${user.name} (${user.matricule || user.jobMatricule || user.role})`);
     saveDatabase();
     res.json({
       user: sanitizeUserForAdmin(user),
@@ -395,9 +420,13 @@ export function registerAdminOpsRoutes(app: Express): void {
 
     if (actionRaw === 'DESACTIVER') {
       if (provider) {
-        provider.subscriptionStatus = 'INACTIF';
+        provider.subscriptionStatus = 'EN ATTENTE';
+        provider.activationSource = 'EN_ATTENTE';
+        provider.verified = false;
         provider.dispoNow = false;
       }
+      user.subscriptionStatus = 'EN ATTENTE';
+      user.activationSource = 'EN_ATTENTE';
       if (user.jobMatricule) {
         user.jobStatus = 'EN ATTENTE';
         for (const appItem of db.applications) {
@@ -406,6 +435,15 @@ export function registerAdminOpsRoutes(app: Express): void {
           }
         }
       }
+      recordAccountActivationLog({
+        targetUserId: user.id,
+        targetProviderId: provider?.id,
+        targetName: user.name,
+        targetCategory: provider?.accountCategory || user.role,
+        source: 'PASSAGE_EN_ATTENTE',
+        actorName: 'Boss NAYOpro',
+        note: 'Compte repassé EN ATTENTE par le Boss',
+      });
       addAdminLog('Désactivation immédiate Membre', `${user.name} (${user.matricule || user.role})`);
       saveDatabase();
       res.json({ user: sanitizeUserForAdmin(user), provider, stats: computePlatformStats(), logs: db.adminLogs });
@@ -443,11 +481,26 @@ export function registerAdminOpsRoutes(app: Express): void {
     const startIso = new Date(startMs).toISOString();
     const endIso = new Date(endMs).toISOString();
 
+    const nowIsoAct = new Date(nowMs).toISOString();
+    user.subscriptionStatus = 'ACTIF';
+    user.subscriptionStartAt = startIso;
+    user.subscriptionEndAt = endIso;
+    user.activationSource = user.activationSource === 'AUTO_PAIEMENT' ? 'AUTO_PAIEMENT' : 'MANUEL_BOSS';
+    user.activatedAt = nowIsoAct;
+    user.activatedBy = 'Boss NAYOpro';
     if (provider) {
       provider.subscriptionStatus = 'ACTIF';
       provider.subscriptionStartAt = startIso;
       provider.subscriptionEndAt = endIso;
-      provider.verified = true;
+      // Règle d'activation Boss #6 : activation manuelle Boss != badge vérifié
+      if (provider.activationSource !== 'AUTO_PAIEMENT') {
+        provider.verified = false;
+        provider.idVerified = false;
+        provider.verificationTier = 'NIVEAU_1';
+        provider.activationSource = 'MANUEL_BOSS';
+      }
+      provider.activatedAt = nowIsoAct;
+      provider.activatedBy = 'Boss NAYOpro';
     }
     if (user.jobMatricule) {
       user.jobStatus = 'ACTIF';
@@ -459,6 +512,15 @@ export function registerAdminOpsRoutes(app: Express): void {
     }
 
     const verb = actionRaw === 'PROLONGER' ? 'Prolongation' : actionRaw === 'RACCOURCIR' ? 'Raccourcissement' : 'Activation';
+    recordAccountActivationLog({
+      targetUserId: user.id,
+      targetProviderId: provider?.id,
+      targetName: user.name,
+      targetCategory: provider?.accountCategory || user.role,
+      source: 'MANUEL_BOSS',
+      actorName: 'Boss NAYOpro',
+      note: `${verb} manuelle (${label}, jusqu'au ${endIso.slice(0, 10)})`,
+    });
     addAdminLog(`${verb} Abonnement (${label})`, `${user.name} (${user.matricule || user.role})`);
     recordTraceability({
       category: 'ABONNEMENT',
@@ -591,10 +653,36 @@ export function registerAdminOpsRoutes(app: Express): void {
     db.payments.unshift(payment);
     db.paiementsRecus.unshift(paiementRecu);
 
+    const paidEndIso = new Date(Date.now() + (db.subscriptionConfig.durationDays || 30) * 86400000).toISOString();
+    user.subscriptionStatus = 'ACTIF';
+    user.subscriptionStartAt = nowIso;
+    user.subscriptionEndAt = paidEndIso;
+    user.activationSource = 'AUTO_PAIEMENT';
+    user.activatedAt = nowIso;
+    user.activatedBy = 'Système (Paiement vérifié)';
+    if (provider) {
+      provider.subscriptionStatus = 'ACTIF';
+      provider.subscriptionStartAt = nowIso;
+      provider.subscriptionEndAt = paidEndIso;
+      provider.activationSource = 'AUTO_PAIEMENT';
+      provider.activatedAt = nowIso;
+      provider.activatedBy = 'Système (Paiement vérifié)';
+    }
+
     syncLinkedClientExpertRecords(db, {
       userId: user.id,
       providerId: provider?.id,
       forceSubscriptionFromProvider: true,
+    });
+    recordAccountActivationLog({
+      targetUserId: user.id,
+      targetProviderId: provider?.id,
+      targetName: user.name,
+      targetCategory: provider?.accountCategory || user.role,
+      source: 'AUTO_PAIEMENT',
+      actorName: 'Système (Paiement)',
+      reference: effectiveRef,
+      note: `${operatorRaw} — ${amountCdf.toLocaleString('fr-FR')} CDF`,
     });
     addAdminLog('Validation Paiement Administrateur', `${user.name} — ${operatorRaw} (${amountCdf.toLocaleString('fr-FR')} CDF) [Réf: ${effectiveRef}]`);
     saveDatabase();
@@ -639,15 +727,40 @@ export function registerAdminOpsRoutes(app: Express): void {
       payment.categoryCode = catCode;
       payment.categoryLabel = payment.categoryLabel || catMeta.shortLabel;
 
+      const linkedUserForPay = db.users.find(
+        (u) => u.id === payment.accountUserId || u.id === payment.userId || (provider && u.id === provider.userId)
+      );
+      if (linkedUserForPay) {
+        linkedUserForPay.subscriptionStatus = 'ACTIF';
+        linkedUserForPay.subscriptionCategory = catCode;
+        linkedUserForPay.subscriptionStartAt = nowIso;
+        linkedUserForPay.subscriptionEndAt = endIso;
+        linkedUserForPay.activationSource = 'AUTO_PAIEMENT';
+        linkedUserForPay.activatedAt = nowIso;
+        linkedUserForPay.activatedBy = 'Système (Paiement vérifié)';
+      }
       if (provider) {
         provider.subscriptionStatus = 'ACTIF';
         provider.subscriptionCategory = catCode;
         provider.subscriptionStartAt = nowIso;
         provider.subscriptionEndAt = endIso;
         provider.subscriptionRejectionReason = undefined;
-        provider.verified = true;
+        // Règle 33 : le paiement active le compte, le badge vérifié vient uniquement du mérite (avis réels)
+        provider.activationSource = 'AUTO_PAIEMENT';
+        provider.activatedAt = nowIso;
+        provider.activatedBy = 'Système (Paiement vérifié)';
         provider.dispoNow = true;
       }
+      recordAccountActivationLog({
+        targetUserId: linkedUserForPay?.id || payment.userId,
+        targetProviderId: provider?.id,
+        targetName: payment.providerName || linkedUserForPay?.name || 'Membre',
+        targetCategory: provider?.accountCategory || payment.accountCategory || 'EXPERT',
+        source: 'AUTO_PAIEMENT',
+        actorName: 'Système (Paiement)',
+        reference: payment.transactionRef,
+        note: `${payment.amountCdf.toLocaleString('fr-FR')} CDF [${catMeta.shortLabel}]`,
+      });
 
       const effectiveRef = normalizeRefKey(payment.referenceTransaction || payment.transactionRef) || payment.transactionRef;
       const existingTrace = db.paiementsRecus.find(
@@ -942,7 +1055,9 @@ export function registerAdminOpsRoutes(app: Express): void {
       provider.subscriptionStatus = 'ACTIF';
       provider.subscriptionStartAt = nowIso;
       provider.subscriptionEndAt = endIso;
-      provider.verified = true;
+      provider.activationSource = 'AUTO_PAIEMENT';
+      provider.activatedAt = nowIso;
+      provider.activatedBy = 'Système (Réclamation vérifiée)';
       syncLinkedClientExpertRecords(db, {
         userId: provider.userId,
         providerId: provider.id,
@@ -1229,13 +1344,14 @@ export function registerAdminOpsRoutes(app: Express): void {
         priceCdf: null,
         priceLabel: 'Sur devis',
         description: `${profession} à ${commune}, ${province}`,
-        verified: true,
+        verified: false,
         dispoNow: true,
-        idVerified: true,
+        idVerified: false,
+        verificationTier: 'NIVEAU_1',
         whatsappVerified: true,
         availability: 'Disponible',
-        rating: 5.0,
-        reviewCount: 1,
+        rating: 0,
+        reviewCount: 0,
         viewsCount: 0,
         requestsCount: 0,
         declaredRevenueCdf: 0,
@@ -1245,6 +1361,9 @@ export function registerAdminOpsRoutes(app: Express): void {
         subscriptionCategory: catCode,
         subscriptionStartAt: nowIso,
         subscriptionEndAt: endIso,
+        activationSource: amountCdf > 0 ? 'AUTO_PAIEMENT' : 'MANUEL_BOSS',
+        activatedAt: nowIso,
+        activatedBy: amountCdf > 0 ? 'Système (Paiement)' : 'Boss NAYOpro',
         createdAt: nowIso,
       };
       db.providers.push(targetProvider);
@@ -1259,7 +1378,9 @@ export function registerAdminOpsRoutes(app: Express): void {
       targetProvider.subscriptionStartAt = nowIso;
       targetProvider.subscriptionEndAt = endIso;
       targetProvider.subscriptionRejectionReason = undefined;
-      targetProvider.verified = true;
+      targetProvider.activationSource = amountCdf > 0 ? 'AUTO_PAIEMENT' : 'MANUEL_BOSS';
+      targetProvider.activatedAt = nowIso;
+      targetProvider.activatedBy = amountCdf > 0 ? 'Système (Paiement)' : 'Boss NAYOpro';
       targetProvider.dispoNow = true;
     }
 
@@ -3454,7 +3575,6 @@ export function registerAdminOpsRoutes(app: Express): void {
     masterProvider.subscriptionStatus = bestStatus;
     masterProvider.subscriptionStartAt = bestStartAt;
     masterProvider.subscriptionEndAt = bestEndAt;
-    if (bestStatus === 'ACTIF') masterProvider.verified = true;
     masterProvider.mergedFrom = Array.from(
       new Set([
         ...(masterProvider.mergedFrom || []),

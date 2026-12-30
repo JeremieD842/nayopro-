@@ -4,16 +4,23 @@ import {
   Award,
   BookOpen,
   CheckCircle2,
+  Clock,
+  History,
   RefreshCw,
   Search,
   ShieldAlert,
+  ShieldCheck,
   Star,
   ThumbsUp,
   Trophy,
+  UserCheck,
+  XCircle,
 } from 'lucide-react';
 import type {
+  Rule33ActivationOverview,
   Rule33CleanupPreviewReport,
   Rule33MonthlyReport,
+  Rule33PendingAccountItem,
   Rule33ProviderCategory,
 } from '../../../shared/rule33Merit.ts';
 import { getAuthToken, getOptionalBossFirebaseIdToken } from '../../lib/api.ts';
@@ -25,6 +32,14 @@ const CATEGORY_LABELS: Record<Rule33ProviderCategory, string> = {
   ENTREPRISE: 'Entreprises',
 };
 
+const ALL_CATEGORY_LABELS: Record<string, string> = {
+  EXPERT: 'Expert',
+  VENDEUR: 'Vendeur',
+  FOURNISSEUR: 'Fournisseur',
+  ENTREPRISE: 'Entreprise',
+  CLIENT: 'Client',
+};
+
 const PAYMENT_BADGE_STYLE: Record<string, string> = {
   EXEMPT_ADMIN: 'bg-indigo-100 text-indigo-800',
   ACTIF: 'bg-emerald-100 text-emerald-800',
@@ -33,11 +48,42 @@ const PAYMENT_BADGE_STYLE: Record<string, string> = {
   DESACTIVE: 'bg-rose-100 text-rose-800',
 };
 
+const ACTIVATION_SOURCE_BADGE: Record<string, { label: string; cls: string }> = {
+  AUTO_PAIEMENT: { label: 'AUTO · Paiement', cls: 'bg-emerald-100 text-emerald-800' },
+  MANUEL_BOSS: { label: 'MANUEL · Boss (gratuit)', cls: 'bg-indigo-100 text-indigo-800' },
+  PASSAGE_EN_ATTENTE: { label: 'EN ATTENTE', cls: 'bg-amber-100 text-amber-800' },
+  REFUSE_BOSS: { label: 'REFUSÉ · Boss', cls: 'bg-rose-100 text-rose-800' },
+};
+
+function formatShortDate(iso?: string): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString('fr-FR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 export const AdminRule33Panel: React.FC = () => {
   const [report, setReport] = useState<Rule33MonthlyReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeCat, setActiveCat] = useState<Rule33ProviderCategory>('EXPERT');
+
+  const [overview, setOverview] = useState<Rule33ActivationOverview | null>(null);
+  const [overviewLoading, setOverviewLoading] = useState(false);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
+  const [overviewNotice, setOverviewNotice] = useState<string | null>(null);
+  const [busyAccountId, setBusyAccountId] = useState<string | null>(null);
+  const [auditChoices, setAuditChoices] = useState<
+    Record<string, 'GARDER_BOSS_GRATUIT' | 'PASSER_EN_ATTENTE'>
+  >({});
+  const [auditConfirmed, setAuditConfirmed] = useState(false);
+  const [auditApplying, setAuditApplying] = useState(false);
 
   const [cleanupPreview, setCleanupPreview] = useState<Rule33CleanupPreviewReport | null>(null);
   const [cleanupLoading, setCleanupLoading] = useState(false);
@@ -67,6 +113,124 @@ export const AdminRule33Panel: React.FC = () => {
       setLoading(false);
     }
   }, []);
+
+  const fetchActivationOverview = useCallback(async () => {
+    setOverviewLoading(true);
+    setOverviewError(null);
+    try {
+      const token = getAuthToken();
+      const res = await fetch('/api/admin/rule33/activation-overview', {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error || `HTTP ${res.status}`);
+      }
+      const data = (await res.json()) as { ok?: boolean; overview?: Rule33ActivationOverview };
+      if (!data.overview) throw new Error('Vue activation absente.');
+      setOverview(data.overview);
+      setAuditChoices((prev) => {
+        const next = { ...prev };
+        for (const item of data.overview!.activeWithoutRealPayment) {
+          if (!next[item.id]) {
+            next[item.id] = 'GARDER_BOSS_GRATUIT';
+          }
+        }
+        return next;
+      });
+    } catch (err) {
+      setOverviewError(
+        err instanceof Error ? err.message : 'Erreur chargement des comptes EN ATTENTE.'
+      );
+    } finally {
+      setOverviewLoading(false);
+    }
+  }, []);
+
+  const handlePendingDecision = useCallback(
+    async (item: Rule33PendingAccountItem, decision: 'ACTIVER_GRATUIT' | 'REFUSER') => {
+      setBusyAccountId(item.id);
+      setOverviewError(null);
+      setOverviewNotice(null);
+      try {
+        const token = getAuthToken();
+        const fbToken = await getOptionalBossFirebaseIdToken(false);
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (token) headers.Authorization = `Bearer ${token}`;
+        if (fbToken) headers['X-Firebase-Id-Token'] = fbToken;
+        const res = await fetch('/api/admin/rule33/accounts/decision', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            userId: item.userId,
+            providerId: item.providerId,
+            decision,
+          }),
+        });
+        if (!res.ok) {
+          const body = (await res.json().catch(() => null)) as { error?: string } | null;
+          throw new Error(body?.error || `HTTP ${res.status}`);
+        }
+        const data = (await res.json()) as { overview?: Rule33ActivationOverview };
+        if (data.overview) setOverview(data.overview);
+        setOverviewNotice(
+          decision === 'ACTIVER_GRATUIT'
+            ? `${item.name} activé gratuitement par le Boss (visible sans badge vérifié ni panneau).`
+            : `${item.name} refusé.`
+        );
+        await fetchReport();
+      } catch (err) {
+        setOverviewError(err instanceof Error ? err.message : 'Action impossible.');
+      } finally {
+        setBusyAccountId(null);
+      }
+    },
+    [fetchReport]
+  );
+
+  const handleApplyUnpaidAudit = useCallback(async () => {
+    if (!overview || overview.activeWithoutRealPayment.length === 0 || !auditConfirmed) return;
+    setAuditApplying(true);
+    setOverviewError(null);
+    setOverviewNotice(null);
+    try {
+      const token = getAuthToken();
+      const res = await fetch('/api/admin/rule33/unpaid-active/apply', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          confirmBossValidation: true,
+          decisions: overview.activeWithoutRealPayment.map((item) => ({
+            userId: item.userId,
+            providerId: item.providerId,
+            action: auditChoices[item.id] || 'GARDER_BOSS_GRATUIT',
+          })),
+        }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error || `HTTP ${res.status}`);
+      }
+      const data = (await res.json()) as {
+        keptFreeCount?: number;
+        movedPendingCount?: number;
+        overview?: Rule33ActivationOverview;
+      };
+      if (data.overview) setOverview(data.overview);
+      setAuditConfirmed(false);
+      setOverviewNotice(
+        `Décision appliquée : ${data.keptFreeCount || 0} gardé(s) activé(s) gratuitement par le Boss (sans badge), ${data.movedPendingCount || 0} passé(s) EN ATTENTE.`
+      );
+      await fetchReport();
+    } catch (err) {
+      setOverviewError(err instanceof Error ? err.message : 'Erreur application audit.');
+    } finally {
+      setAuditApplying(false);
+    }
+  }, [overview, auditChoices, auditConfirmed, fetchReport]);
 
   const fetchCleanupPreview = useCallback(async () => {
     setCleanupLoading(true);
@@ -146,7 +310,8 @@ export const AdminRule33Panel: React.FC = () => {
 
   useEffect(() => {
     void fetchReport();
-  }, [fetchReport]);
+    void fetchActivationOverview();
+  }, [fetchReport, fetchActivationOverview]);
 
   return (
     <section
@@ -168,11 +333,14 @@ export const AdminRule33Panel: React.FC = () => {
         </div>
         <button
           type="button"
-          onClick={() => void fetchReport()}
-          disabled={loading}
+          onClick={() => {
+            void fetchReport();
+            void fetchActivationOverview();
+          }}
+          disabled={loading || overviewLoading}
           className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-60 text-[#071A3E] text-xs font-black inline-flex items-center gap-1.5 cursor-pointer"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          <RefreshCw className={`w-3.5 h-3.5 ${loading || overviewLoading ? 'animate-spin' : ''}`} />
           <span>Actualiser</span>
         </button>
       </div>
@@ -422,6 +590,16 @@ export const AdminRule33Panel: React.FC = () => {
               </div>
             </div>
 
+            {Array.isArray(cleanupPreview.exemptAdminAccounts) &&
+              cleanupPreview.exemptAdminAccounts.length > 0 && (
+                <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-[11px] text-indigo-900">
+                  <strong>Comptes Boss/Admin exemptés ({cleanupPreview.exemptAdminAccounts.length}) :</strong>{' '}
+                  {cleanupPreview.exemptAdminAccounts
+                    .map((a) => `${a.name}${a.email ? ` (${a.email})` : ''}`)
+                    .join(', ')}
+                </div>
+              )}
+
             {cleanupPreview.candidates.length === 0 ? (
               <div className="rounded-xl border border-emerald-200 bg-white px-3 py-3 text-xs font-bold text-emerald-800">
                 Aucun ancien compte non conforme détecté.
@@ -504,6 +682,308 @@ export const AdminRule33Panel: React.FC = () => {
                 </div>
               </>
             )}
+          </div>
+        )}
+      </div>
+
+      {/* CENTRE D'ACTIVATION DES COMPTES — PAIEMENT AUTO SINON DÉCISION DU BOSS */}
+      <div className="rounded-2xl border-2 border-[#071A3E]/20 bg-slate-50/70 p-4 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-0.5">
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-indigo-700">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              Règle d’activation Boss · Le paiement active, sinon le Boss décide
+            </span>
+            <h4 className="font-display font-black text-sm sm:text-base text-[#071A3E]">
+              Comptes EN ATTENTE, Audit ACTIF sans paiement &amp; Journal des activations
+            </h4>
+            <p className="text-[11px] text-slate-600">
+              Un compte activé gratuitement par le Boss peut travailler sur la plateforme,{' '}
+              <strong>mais sans badge vérifié ni panneau</strong> tant qu’il n’a pas payé et mérité (Règle 33).
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void fetchActivationOverview()}
+            disabled={overviewLoading}
+            className="px-3 py-1.5 rounded-xl bg-[#071A3E] text-[#FFC107] text-xs font-black inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${overviewLoading ? 'animate-spin' : ''}`} />
+            <span>Recharger</span>
+          </button>
+        </div>
+
+        {overviewError && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-800">
+            ✕ {overviewError}
+          </div>
+        )}
+        {overviewNotice && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 flex items-center gap-1.5">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{overviewNotice}</span>
+          </div>
+        )}
+
+        {overview && (
+          <div className="space-y-4">
+            {/* Résumé chiffré */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              <div className="rounded-xl bg-indigo-50 border border-indigo-200 p-2.5">
+                <div className="text-[10px] font-bold text-indigo-700">Boss/Admin exemptés</div>
+                <div className="font-black text-indigo-900 font-mono-num">{overview.exemptAdminCount}</div>
+              </div>
+              <div className="rounded-xl bg-amber-50 border border-amber-200 p-2.5">
+                <div className="text-[10px] font-bold text-amber-700">Comptes EN ATTENTE</div>
+                <div className="font-black text-amber-900 font-mono-num">{overview.pendingAccounts.length}</div>
+              </div>
+              <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-2.5">
+                <div className="text-[10px] font-bold text-emerald-700">ACTIF avec paiement réel</div>
+                <div className="font-black text-emerald-900 font-mono-num">{overview.activeWithRealPaymentCount}</div>
+              </div>
+              <div className="rounded-xl bg-rose-50 border border-rose-200 p-2.5">
+                <div className="text-[10px] font-bold text-rose-700">ACTIF sans paiement réel</div>
+                <div className="font-black text-rose-900 font-mono-num">{overview.activeWithoutRealPayment.length}</div>
+              </div>
+            </div>
+
+            {overview.exemptAdminAccounts.length > 0 && (
+              <div className="rounded-xl border border-indigo-200 bg-white px-3 py-2 text-[11px] text-indigo-900">
+                <strong>Exemptés partout (nettoyage, impayés, désactivation) :</strong>{' '}
+                {overview.exemptAdminAccounts
+                  .map((a) => `${a.name}${a.email ? ` (${a.email})` : ''}`)
+                  .join(', ')}
+              </div>
+            )}
+
+            {/* 1. Liste des comptes EN ATTENTE */}
+            <div className="space-y-2">
+              <h5 className="text-xs font-black text-[#071A3E] flex items-center gap-1.5">
+                <Clock className="w-4 h-4 text-amber-600" />
+                Comptes EN ATTENTE d’activation ({overview.pendingAccounts.length})
+              </h5>
+              {overview.pendingAccounts.length === 0 ? (
+                <div className="rounded-xl border border-slate-200 bg-white px-3 py-3 text-xs text-slate-600">
+                  Aucun compte en attente d’activation actuellement.
+                </div>
+              ) : (
+                <div className="overflow-x-auto rounded-xl border border-amber-200 bg-white">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-amber-50 border-b border-amber-200 text-[10px] font-black uppercase text-[#071A3E]">
+                        <th className="py-2 px-3">Nom / Matricule</th>
+                        <th className="py-2 px-3">Catégorie</th>
+                        <th className="py-2 px-3">Inscription</th>
+                        <th className="py-2 px-3">Coordonnées</th>
+                        <th className="py-2 px-3 text-right">Décision Boss</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {overview.pendingAccounts.map((acc) => (
+                        <tr key={acc.id} className="align-top hover:bg-amber-50/40">
+                          <td className="py-2 px-3">
+                            <div className="font-bold text-[#071A3E]">{acc.name}</div>
+                            <div className="text-[10px] text-slate-500 font-mono-num">
+                              {acc.matricule || acc.id}
+                              {acc.hasPendingPayment ? ' · Preuve paiement en attente' : ''}
+                            </div>
+                          </td>
+                          <td className="py-2 px-3">
+                            <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 text-[10px] font-black">
+                              {ALL_CATEGORY_LABELS[acc.category] || acc.category}
+                            </span>
+                          </td>
+                          <td className="py-2 px-3 text-[11px] font-mono-num whitespace-nowrap">
+                            {formatShortDate(acc.createdAt)}
+                          </td>
+                          <td className="py-2 px-3 text-[11px] text-slate-700">
+                            <div>{acc.phone || '—'}</div>
+                            <div className="text-slate-500">{acc.email || '—'}</div>
+                            <div className="text-[10px] text-slate-500">
+                              {[acc.province, acc.commune].filter(Boolean).join(' · ') || '—'}
+                            </div>
+                          </td>
+                          <td className="py-2 px-3 text-right whitespace-nowrap space-x-1.5">
+                            <button
+                              type="button"
+                              disabled={busyAccountId === acc.id}
+                              onClick={() => void handlePendingDecision(acc, 'ACTIVER_GRATUIT')}
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <UserCheck className="w-3.5 h-3.5" />
+                              Activer
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyAccountId === acc.id}
+                              onClick={() => void handlePendingDecision(acc, 'REFUSER')}
+                              className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <XCircle className="w-3.5 h-3.5" />
+                              Refuser
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* 2. Audit des comptes existants ACTIF sans paiement réel */}
+            <div className="space-y-2">
+              <h5 className="text-xs font-black text-[#071A3E] flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 text-rose-600" />
+                Comptes ACTIF sans paiement réel ({overview.activeWithoutRealPayment.length})
+              </h5>
+              {overview.activeWithoutRealPayment.length === 0 ? (
+                <div className="rounded-xl border border-emerald-200 bg-white px-3 py-3 text-xs font-bold text-emerald-800">
+                  Tous les comptes actifs ont un paiement réel confirmé.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <div className="overflow-x-auto rounded-xl border border-rose-200 bg-white">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-rose-50 border-b border-rose-200 text-[10px] font-black uppercase text-[#071A3E]">
+                          <th className="py-2 px-3">Compte</th>
+                          <th className="py-2 px-3">Coordonnées</th>
+                          <th className="py-2 px-3">Statut actuel</th>
+                          <th className="py-2 px-3">Choix du Boss</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {overview.activeWithoutRealPayment.map((item) => (
+                          <tr key={item.id} className="align-top hover:bg-slate-50">
+                            <td className="py-2 px-3">
+                              <div className="font-bold text-[#071A3E]">{item.name}</div>
+                              <div className="text-[10px] text-slate-500">
+                                {ALL_CATEGORY_LABELS[item.category] || item.category}
+                              </div>
+                            </td>
+                            <td className="py-2 px-3 text-[11px] text-slate-700">
+                              <div>{item.phone || '—'}</div>
+                              <div className="text-slate-500">{item.email || '—'}</div>
+                            </td>
+                            <td className="py-2 px-3 text-[11px]">
+                              <div>{item.reason}</div>
+                              {item.verified && (
+                                <div className="text-rose-700 font-bold text-[10px]">
+                                  Badge vérifié sera retiré (gratuit ≠ vérifié)
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-2 px-3">
+                              <select
+                                value={auditChoices[item.id] || 'GARDER_BOSS_GRATUIT'}
+                                onChange={(e) =>
+                                  setAuditChoices((prev) => ({
+                                    ...prev,
+                                    [item.id]: e.target.value as
+                                      | 'GARDER_BOSS_GRATUIT'
+                                      | 'PASSER_EN_ATTENTE',
+                                  }))
+                                }
+                                className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-bold text-[#071A3E]"
+                              >
+                                <option value="GARDER_BOSS_GRATUIT">
+                                  Garder activé (gratuit Boss, sans badge)
+                                </option>
+                                <option value="PASSER_EN_ATTENTE">
+                                  Passer EN ATTENTE (paiement requis)
+                                </option>
+                              </select>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <label className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs text-[#071A3E] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={auditConfirmed}
+                      onChange={(e) => setAuditConfirmed(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 accent-[#071A3E] shrink-0"
+                    />
+                    <span>
+                      Je confirme mes choix ci-dessus pour les{' '}
+                      <strong>{overview.activeWithoutRealPayment.length} compte(s)</strong> ACTIF sans paiement réel. Aucun compte n’est modifié sans mon clic.
+                    </span>
+                  </label>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={!auditConfirmed || auditApplying}
+                      onClick={() => void handleApplyUnpaidAudit()}
+                      className="px-4 py-2 rounded-xl bg-[#071A3E] hover:bg-[#0c2758] disabled:opacity-50 disabled:cursor-not-allowed text-[#FFC107] text-xs font-black cursor-pointer"
+                    >
+                      {auditApplying ? 'Application…' : 'Appliquer mes décisions Boss'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* 3. Journal des activations */}
+            <div className="space-y-2">
+              <h5 className="text-xs font-black text-[#071A3E] flex items-center gap-1.5">
+                <History className="w-4 h-4 text-[#009482]" />
+                Journal des activations ({overview.activationLogs.length})
+              </h5>
+              {overview.activationLogs.length === 0 ? (
+                <div className="rounded-xl border border-slate-200 bg-white px-3 py-3 text-xs text-slate-500">
+                  Aucune activation enregistrée depuis la mise en place du journal.
+                </div>
+              ) : (
+                <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-black uppercase text-slate-600">
+                        <th className="py-2 px-3">Date</th>
+                        <th className="py-2 px-3">Compte</th>
+                        <th className="py-2 px-3">Origine</th>
+                        <th className="py-2 px-3">Acteur / Détail</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {overview.activationLogs.slice(0, 40).map((entry) => {
+                        const badge = ACTIVATION_SOURCE_BADGE[entry.source] || {
+                          label: entry.source,
+                          cls: 'bg-slate-100 text-slate-700',
+                        };
+                        return (
+                          <tr key={entry.id} className="hover:bg-slate-50">
+                            <td className="py-2 px-3 font-mono-num text-[11px] whitespace-nowrap">
+                              {formatShortDate(entry.createdAtIso)}
+                            </td>
+                            <td className="py-2 px-3">
+                              <div className="font-bold text-[#071A3E]">{entry.targetName}</div>
+                              <div className="text-[10px] text-slate-500">
+                                {ALL_CATEGORY_LABELS[entry.targetCategory] || entry.targetCategory}
+                              </div>
+                            </td>
+                            <td className="py-2 px-3 whitespace-nowrap">
+                              <span className={`px-2 py-0.5 rounded-md text-[10px] font-black ${badge.cls}`}>
+                                {badge.label}
+                              </span>
+                            </td>
+                            <td className="py-2 px-3 text-[11px] text-slate-700">
+                              <span className="font-bold">{entry.actorName}</span>
+                              {entry.reference ? ` · Réf ${entry.reference}` : ''}
+                              {entry.note ? ` — ${entry.note}` : ''}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>
