@@ -1174,10 +1174,11 @@ export function registerUsersRoutes(app: Express): void {
         priceCdf: null,
         priceLabel: 'Prix sur devis',
         description: sanitizeText(req.body?.description, 400) || `${profession} disponible à ${commune} (${province}).`,
-        verified: diplomaAuthentic,
+        // Règle 33 : personne n'obtient le badge vérifié à l'inscription — mérite uniquement
+        verified: false,
         idVerified: false,
         whatsappVerified,
-        verificationTier: diplomaAuthentic ? 'NIVEAU_2' : 'NIVEAU_1',
+        verificationTier: 'NIVEAU_1',
         idDocumentDataUrl: idDocPhotoUrl || undefined,
         regulatedCertDataUrl: diplomaDocUrl || undefined,
         availability: 'Disponible',
@@ -1212,7 +1213,7 @@ export function registerUsersRoutes(app: Express): void {
           idDocType,
           idDocPhotoUrl,
           diplomaDocUrl: diplomaDocUrl || undefined,
-          diplomaAutoVerified: diplomaAuthentic,
+          diplomaAutoVerified: false,
           authenticity: clientAuthVerdict || {
             verdict: 'EN_ATTENTE_VERIFICATION_MANUELLE',
             confidence: 0.75,
@@ -2363,9 +2364,10 @@ export function registerUsersRoutes(app: Express): void {
           ? `${numericPrice.toLocaleString('fr-FR')} CDF`
           : 'Prix sur devis'),
       description,
-      verified: diplomaAuthentic,
+      // Règle 33 : personne n'obtient le badge vérifié automatiquement lors de la mise à niveau
+      verified: false,
       idVerified: false,
-      verificationTier: diplomaAuthentic ? 'NIVEAU_2' : 'NIVEAU_1',
+      verificationTier: 'NIVEAU_1',
       idDocumentDataUrl: idDocPhotoUrl || undefined,
       regulatedCertDataUrl: diplomaDocUrl || undefined,
       availability: 'Disponible',

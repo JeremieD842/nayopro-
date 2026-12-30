@@ -69,9 +69,27 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
   const [newLangInput, setNewLangInput] = useState('');
   const [aiInsights, setAiInsights] = useState<string | null>(null);
   const [suggestedGroupNames, setSuggestedGroupNames] = useState<Record<string, string>>({});
+  const [bestReader, setBestReader] = useState<{
+    readerName: string;
+    booksOpened: number;
+    booksCompleted: number;
+    readingMinutes: number;
+    readerScore: number;
+  } | null>(null);
 
   useEffect(() => {
     fetchBooks();
+    let cancelled = false;
+    fetch('/api/public/rule33/winners')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.bestReader) return;
+        setBestReader(data.bestReader);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -286,6 +304,15 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
               </div>
               <h1 className="text-2xl md:text-4xl font-black text-white mt-1.5">La Connaissance sans Frontières</h1>
               <p className="text-sm text-slate-300">Relié aux 20 départements et sous-services Nayo Pro • Multilingue sans limite</p>
+              {bestReader && (
+                <div className="mt-3 inline-flex flex-wrap items-center gap-2 px-3.5 py-2 rounded-xl bg-amber-400/15 border border-amber-400/40 text-amber-200 text-xs font-bold">
+                  <span>🏆 MEILLEUR LECTEUR DU MOIS :</span>
+                  <strong className="text-white">{bestReader.readerName}</strong>
+                  <span className="text-amber-300/90">
+                    ({bestReader.booksOpened} ouvert(s) · {bestReader.booksCompleted} terminé(s) · {bestReader.readingMinutes.toFixed(1)} min lues)
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 

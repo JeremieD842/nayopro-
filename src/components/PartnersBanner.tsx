@@ -102,7 +102,7 @@ export const PartnersBanner: React.FC<PartnersBannerProps> = ({ partners, seamle
         </div>
 
         <div className="relative w-full overflow-hidden py-2.5 bg-white dark:bg-slate-900">
-          <div className={lightMode ? 'flex items-center gap-3 overflow-x-auto px-3 no-scrollbar' : 'animate-nayo-marquee items-center gap-3 px-3'}>
+          <div className={lightMode ? 'flex items-center gap-3 overflow-x-auto px-3 no-scrollbar' : 'animate-nayo-marquee inline-flex flex-nowrap items-center gap-3 px-3 w-max'}>
             {marqueeList.map((partner, idx) => {
               const href = resolvePartnerHref(partner, lang);
               return (

@@ -233,17 +233,18 @@ export const SubscriptionTickerBanner: React.FC<SubscriptionTickerBannerProps> =
   ];
 
   const renderStrip = (keyPrefix: string) => (
-    <div className="flex items-center gap-6 pr-8 shrink-0">
+    <div className="inline-flex flex-nowrap items-center gap-8 pr-10 shrink-0 w-max">
       {items.map((entry) => (
         <button
           key={`${keyPrefix}-${entry.key}`}
           type="button"
           onClick={entry.onClick}
           title={entry.title}
-          className="inline-flex items-center gap-2 text-xs font-extrabold whitespace-nowrap cursor-pointer hover:text-[#FFC107] hover:underline underline-offset-2 transition-colors focus:outline-none focus:text-[#FFC107]"
+          className="inline-flex shrink-0 items-center gap-2 text-xs leading-none font-extrabold whitespace-nowrap cursor-pointer hover:text-[#FFC107] hover:underline underline-offset-2 transition-colors focus:outline-none focus:text-[#FFC107]"
         >
           <Sparkles className="w-3.5 h-3.5 text-[#FFC107] shrink-0" />
-          <span>{entry.text}</span>
+          <span className="whitespace-nowrap">{entry.text}</span>
+          <span aria-hidden="true" className="text-[#00C2A8]/60 pl-4 select-none">•</span>
         </button>
       ))}
     </div>
@@ -251,13 +252,13 @@ export const SubscriptionTickerBanner: React.FC<SubscriptionTickerBannerProps> =
 
   return (
     <div
-      className="bg-[#071A3E] text-white border-b border-[#00C2A8]/40 overflow-hidden select-none"
+      className="bg-[#071A3E] text-white border-b border-[#00C2A8]/40 overflow-hidden select-none w-full"
       role="region"
       aria-label={tx(lang, 'Informations tarifs et taux du jour', 'Bansango ya ntalo mpe taux ya lelo', 'Daily rates and subscription pricing')}
     >
-      <div className="max-w-7xl mx-auto flex items-center">
-        <div className="flex-1 overflow-hidden py-2 text-left">
-          <div className="animate-nayo-marquee hover:[animation-play-state:paused] flex items-center text-slate-100">
+      <div className="w-full flex items-center overflow-hidden">
+        <div className="w-full overflow-hidden py-2.5 text-left min-h-[34px] flex items-center">
+          <div className="animate-nayo-marquee hover:[animation-play-state:paused] inline-flex flex-nowrap items-center text-slate-100">
             {renderStrip('a')}
             {renderStrip('b')}
           </div>

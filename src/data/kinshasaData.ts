@@ -2949,8 +2949,8 @@ export const INITIAL_BILLBOARD_ADS: BillboardAd[] = [
     mediaUrl: 'https://res.cloudinary.com/ryu8v8c1/video/upload/v1797784008/panneau_publicitaire/1797784002634_08db178f_VID-20261205-WA0033.mp4?v=3',
     videoUrl: 'https://res.cloudinary.com/ryu8v8c1/video/upload/v1797784008/panneau_publicitaire/1797784002634_08db178f_VID-20261205-WA0033.mp4?v=3',
     videoDataUrl: 'https://res.cloudinary.com/ryu8v8c1/video/upload/v1797784008/panneau_publicitaire/1797784002634_08db178f_VID-20261205-WA0033.mp4?v=3',
-    imageUrl: '/icon-512.png',
-    photoDataUrl: '/icon-512.png',
+    imageUrl: '',
+    photoDataUrl: '',
     mediaType: 'VIDEO',
     mediaItems: [
       {

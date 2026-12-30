@@ -24,8 +24,8 @@ export const FESTIVE_TYPE_OPTIONS: Array<{
   {
     value: 'NOUVEL_AN',
     label: 'Nouvel An',
-    leftIcon: '🎆',
-    rightIcon: '✨',
+    leftIcon: '⭐',
+    rightIcon: '🎆',
     leftAnim: 'animate-festive-float',
     rightAnim: 'animate-festive-sway',
   },

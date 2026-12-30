@@ -43,7 +43,7 @@ import {
   getCustomSlogan,
   getFestiveAnnouncement,
   saveCustomSlogan,
-  saveFestiveAnnouncement,
+  saveFestiveAnnouncementConfirmed,
   subscribeFestiveAnnouncementOnline,
   type FestiveColorTheme,
   type FestiveEventType,
@@ -332,47 +332,43 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
     };
   }, []);
 
-  const handleSaveFestiveAnnouncement = () => {
+  const handleSaveFestiveAnnouncement = async () => {
     isEditingFestiveRef.current = false;
-    const prevFestive = getFestiveAnnouncement();
-    const saved = saveFestiveAnnouncement({
+    const targetPayload = {
       enabled: festiveEnabled,
       text: festiveText.trim().slice(0, FESTIVE_ANNOUNCEMENT_MAX_LENGTH),
       type: festiveType,
       color: festiveColor,
-    });
-    setFestiveEnabled(saved.enabled);
-    setFestiveText(saved.text);
-    setFestiveType(saved.type);
-    setFestiveColor(saved.color);
-    void api
-      .logR32ClientEvent({
-        settingKey: 'fetes_annonces',
-        settingLabel: 'Fêtes et annonces',
-        firestorePath: 'parametres/fetes_annonces',
-        oldValue: JSON.stringify({
-          enabled: prevFestive.enabled,
-          text: prevFestive.text,
-          type: prevFestive.type,
-          color: prevFestive.color,
-        }),
-        newValue: JSON.stringify({
-          enabled: saved.enabled,
-          text: saved.text,
-          type: saved.type,
-          color: saved.color,
-        }),
-      })
-      .catch(() => {});
-    const timeStr = new Date().toLocaleTimeString();
-    const msg = saved.enabled
-      ? saved.text
-        ? `Publié pour tout le monde - ${timeStr} : "${saved.text}"`
-        : `Publié pour tout le monde - ${timeStr} (Annonce activée sans texte).`
-      : `Enregistré et masqué sur l'accueil - ${timeStr}.`;
-    setFestiveSavedNotice(msg);
-    notifySuccess(saved.enabled ? 'Annonce Fêtes publiée pour tout le monde' : 'Annonce Fêtes masquée');
-    setTimeout(() => setFestiveSavedNotice(null), 6000);
+    };
+    try {
+      const result = await saveFestiveAnnouncementConfirmed(targetPayload, (payload) =>
+        api.updateR32Setting('fetes_annonces', payload)
+      );
+      if (!result.firestoreConfirmed) {
+        throw new Error('Écriture Firestore (parametres/fetes_annonces) non confirmée.');
+      }
+      const saved = result.config;
+      setFestiveEnabled(saved.enabled);
+      setFestiveText(saved.text);
+      setFestiveType(saved.type);
+      setFestiveColor(saved.color);
+      const timeStr = result.kinshasaTime || new Date().toLocaleTimeString();
+      const msg = saved.enabled
+        ? saved.text
+          ? `Publié pour tout le monde (Firestore confirmé) - ${timeStr} : "${saved.text}"`
+          : `Publié pour tout le monde (Firestore confirmé) - ${timeStr} (Annonce activée sans texte).`
+        : `Enregistré et masqué sur l'accueil (Firestore confirmé) - ${timeStr}.`;
+      setFestiveSavedNotice(msg);
+      notifySuccess(saved.enabled ? 'Annonce Fêtes publiée pour tout le monde' : 'Annonce Fêtes masquée');
+      setTimeout(() => setFestiveSavedNotice(null), 6000);
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Erreur réseau ou permissions : annonce Fêtes non enregistrée dans Firestore.';
+      setFestiveSavedNotice(`ÉCHEC : ${message}`);
+      notifyError(`Annonce Fêtes non publiée : ${message}`);
+    }
   };
 
   const [assistantReport, setAssistantReport] = React.useState<AssistantReportSummary>(() =>
@@ -2081,8 +2077,14 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
             </div>
 
             {festiveSavedNotice && (
-              <p className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5">
-                ✓ {festiveSavedNotice}
+              <p
+                className={`text-xs font-bold rounded-xl px-3.5 py-2.5 border ${
+                  festiveSavedNotice.startsWith('ÉCHEC')
+                    ? 'text-rose-800 bg-rose-50 border-rose-200'
+                    : 'text-emerald-800 bg-emerald-50 border-emerald-200'
+                }`}
+              >
+                {festiveSavedNotice.startsWith('ÉCHEC') ? `✕ ${festiveSavedNotice}` : `✓ ${festiveSavedNotice}`}
               </p>
             )}
           </div>

@@ -1082,6 +1082,70 @@ export function getFestiveAnnouncement(): FestiveAnnouncementConfig {
   return { ...DEFAULT_FESTIVE_ANNOUNCEMENT };
 }
 
+export function applyRemoteFestiveAnnouncementCache(
+  raw: unknown
+): FestiveAnnouncementConfig {
+  const remote = normalizeFestiveAnnouncement(raw);
+  try {
+    const serialized = JSON.stringify(remote);
+    if (localStorage.getItem(LS_FESTIVE_ANNOUNCEMENT_KEY) !== serialized) {
+      localStorage.setItem(LS_FESTIVE_ANNOUNCEMENT_KEY, serialized);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('nayopro_festive_announcement_updated', { detail: remote }));
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return remote;
+}
+
+export async function saveFestiveAnnouncementConfirmed(
+  config: Partial<FestiveAnnouncementConfig>,
+  serverSaveFn?: (payload: {
+    enabled: boolean;
+    text: string;
+    type: FestiveEventType;
+    color: FestiveColorTheme;
+  }) => Promise<{ firestoreConfirmed?: boolean; setting?: Record<string, unknown>; kinshasaTime?: string }>
+): Promise<{ config: FestiveAnnouncementConfig; firestoreConfirmed: boolean; kinshasaTime?: string }> {
+  const current = getFestiveAnnouncement();
+  const next = normalizeFestiveAnnouncement({
+    ...current,
+    ...config,
+    updatedAt: new Date().toISOString(),
+  });
+
+  // Chemin prioritaire : écriture serveur autoritaire (Service Account + journal R32 atomique)
+  if (serverSaveFn) {
+    const res = await serverSaveFn({
+      enabled: next.enabled,
+      text: next.text,
+      type: next.type,
+      color: next.color,
+    });
+    if (!res || res.firestoreConfirmed !== true) {
+      throw new Error("Enregistrement Firestore (parametres/fetes_annonces) non confirmé.");
+    }
+    const confirmed = normalizeFestiveAnnouncement(res.setting || next);
+    applyRemoteFestiveAnnouncementCache(confirmed);
+    return { config: confirmed, firestoreConfirmed: true, kinshasaTime: res.kinshasaTime };
+  }
+
+  // Secours : écriture directe Firestore attendue (jamais fire-and-forget)
+  const refDoc = doc(firestoreDb, 'parametres', 'fetes_annonces');
+  await setDoc(refDoc, {
+    id: 'fetes_annonces',
+    enabled: next.enabled,
+    text: next.text,
+    type: next.type,
+    color: next.color,
+    updatedAt: next.updatedAt,
+  });
+  applyRemoteFestiveAnnouncementCache(next);
+  return { config: next, firestoreConfirmed: true };
+}
+
 export function saveFestiveAnnouncement(
   config: Partial<FestiveAnnouncementConfig>
 ): FestiveAnnouncementConfig {
@@ -1099,22 +1163,6 @@ export function saveFestiveAnnouncement(
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('nayopro_festive_announcement_updated', { detail: next }));
   }
-  // Synchronisation Firestore (parametres/fetes_annonces) pour les visiteurs publics
-  try {
-    const refDoc = doc(firestoreDb, 'parametres', 'fetes_annonces');
-    void setDoc(refDoc, {
-      id: 'fetes_annonces',
-      enabled: next.enabled,
-      text: next.text,
-      type: next.type,
-      color: next.color,
-      updatedAt: next.updatedAt,
-    }).catch((err) => {
-      console.warn('Firestore fetes_annonces save notice:', err);
-    });
-  } catch {
-    // offline safe
-  }
   return next;
 }
 
@@ -1127,16 +1175,9 @@ export function subscribeFestiveAnnouncementOnline(
       refDoc,
       (snap) => {
         if (!snap.exists()) return;
-        const remote = normalizeFestiveAnnouncement(snap.data());
-        const local = getFestiveAnnouncement();
-        if (!local.updatedAt || (remote.updatedAt && remote.updatedAt >= local.updatedAt)) {
-          try {
-            localStorage.setItem(LS_FESTIVE_ANNOUNCEMENT_KEY, JSON.stringify(remote));
-          } catch {
-            // ignore
-          }
-          onUpdate(remote);
-        }
+        // Règle 32 : le document Firestore autoritaire gagne TOUJOURS sur un cache local obsolète ou décalé
+        const remote = applyRemoteFestiveAnnouncementCache(snap.data());
+        onUpdate(remote);
       },
       (err) => {
         console.warn('Firestore fetes_annonces listener notice:', err);

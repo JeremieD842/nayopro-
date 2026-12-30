@@ -46,11 +46,19 @@ export function usePWAInstall() {
       // Ignore storage errors
     }
 
+    let activeReg: ServiceWorkerRegistration | null = null;
+    const triggerSwUpdate = () => {
+      if (document.visibilityState === 'visible' && activeReg) {
+        activeReg.update().catch(() => {});
+      }
+    };
+
     if ('serviceWorker' in navigator && import.meta.env.PROD) {
       navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
       navigator.serviceWorker
         .register('/sw.js', { updateViaCache: 'none' })
         .then((reg) => {
+          activeReg = reg;
           reg.update().catch(() => {});
           if (reg.waiting) {
             reg.waiting.postMessage({ type: 'SKIP_WAITING' });
@@ -66,6 +74,8 @@ export function usePWAInstall() {
           });
         })
         .catch(() => {});
+      document.addEventListener('visibilitychange', triggerSwUpdate);
+      window.addEventListener('focus', triggerSwUpdate);
     }
 
     const standalone =
@@ -91,6 +101,8 @@ export function usePWAInstall() {
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
       }
+      document.removeEventListener('visibilitychange', triggerSwUpdate);
+      window.removeEventListener('focus', triggerSwUpdate);
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.removeEventListener('appinstalled', onInstalled);
     };

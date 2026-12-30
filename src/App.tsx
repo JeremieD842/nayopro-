@@ -137,6 +137,7 @@ import {
   isCielOuvertClientOpen,
   subscribeCielOuvertOnline,
 } from './lib/cielOuvertSync.ts';
+import { applyRemoteFestiveAnnouncementCache } from './lib/adminLiveBridge.ts';
 import { subscribeR32AllLiveOnline } from './lib/r32SettingsSync.ts';
 import type {
   R32AssistantConfig,
@@ -414,6 +415,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   const [r32InscriptionsConfig, setR32InscriptionsConfig] = useState<R32InscriptionsConfig | null>(null);
   const [r32AssistantConfig, setR32AssistantConfig] = useState<R32AssistantConfig | null>(null);
   const [r32BandeAnnonces, setR32BandeAnnonces] = useState<R32BandeAnnoncesConfig | null>(null);
+  const [r32SloganText, setR32SloganText] = useState<string>('');
   const [showStandby, setShowStandby] = useState(false);
   const lastActivityAtRef = useRef<number>(Date.now());
   const [maxPriceFilter, setMaxPriceFilter] = useState<number>(DEFAULT_MAX_PRICE_FILTER);
@@ -1294,6 +1296,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       onPartenairesConfig: (cfg) => setR32PartenairesConfig(cfg),
       onInscriptionsConfig: (cfg) => setR32InscriptionsConfig(cfg),
       onAssistantConfig: (cfg) => setR32AssistantConfig(cfg),
+      onSlogan: (cfg) => setR32SloganText(cfg.slogan || ''),
     });
     const unsubscribeCmsPublic = subscribePublishedCmsContents(
       (items) => {
@@ -1369,7 +1372,11 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         if (b.partenaires_config) setR32PartenairesConfig(b.partenaires_config);
         if (b.inscriptions_config) setR32InscriptionsConfig(b.inscriptions_config);
         if (b.assistant_config) setR32AssistantConfig(b.assistant_config);
+        if (b.fetes_annonces) {
+          applyRemoteFestiveAnnouncementCache(b.fetes_annonces);
+        }
         if (b.slogan_defilant?.slogan && typeof window !== 'undefined') {
+          setR32SloganText(b.slogan_defilant.slogan);
           try {
             localStorage.setItem('nayopro_custom_slogan', b.slogan_defilant.slogan);
           } catch {
@@ -2325,6 +2332,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
           tvTickerText={r32Maintenance?.tvConfig?.tickerText}
           showSubscriptionsBar={r32Maintenance?.tvConfig?.showSubscriptionsBar !== false}
           latestBroadcast={r32BandeAnnonces?.latestMessage || undefined}
+          officialSlogan={r32SloganText || undefined}
         />
       )}
     </>

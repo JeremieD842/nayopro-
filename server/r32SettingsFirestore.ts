@@ -5,6 +5,7 @@ import {
   R32_PARAMETRES_COLLECTION,
   buildDefaultR32AssistantConfig,
   buildDefaultR32BandeAnnoncesConfig,
+  buildDefaultR32FetesAnnoncesConfig,
   buildDefaultR32GlobalMessageConfig,
   buildDefaultR32InscriptionsConfig,
   buildDefaultR32MaintenanceStandbyConfig,
@@ -16,6 +17,7 @@ import {
   formatKinshasaTimestampLabel,
   normalizeR32AssistantConfig,
   normalizeR32BandeAnnoncesConfig,
+  normalizeR32FetesAnnoncesConfig,
   normalizeR32GlobalMessageConfig,
   normalizeR32InscriptionsConfig,
   normalizeR32MaintenanceStandbyConfig,
@@ -27,6 +29,7 @@ import {
   type R32AssistantConfig,
   type R32AuditJournalEntry,
   type R32BandeAnnoncesConfig,
+  type R32FetesAnnoncesConfig,
   type R32GlobalMessageConfig,
   type R32InscriptionsConfig,
   type R32MaintenanceStandbyConfig,
@@ -536,6 +539,7 @@ export function buildFallbackR32FromDb(db: DatabaseState): Omit<R32SettingsBundl
     partenaires_config: normalizeR32PartenairesConfig(db.r32PartenairesConfig as unknown as Record<string, unknown> | undefined, buildDefaultR32PartenairesConfig()),
     inscriptions_config: normalizeR32InscriptionsConfig(db.r32InscriptionsConfig as unknown as Record<string, unknown> | undefined, buildDefaultR32InscriptionsConfig()),
     assistant_config: normalizeR32AssistantConfig(db.r32AssistantConfig as unknown as Record<string, unknown> | undefined, buildDefaultR32AssistantConfig()),
+    fetes_annonces: normalizeR32FetesAnnoncesConfig(db.r32FetesAnnonces as unknown as Record<string, unknown> | undefined, buildDefaultR32FetesAnnoncesConfig()),
   };
 }
 
@@ -550,6 +554,9 @@ export function applyResolvedR32ToDbMirror(db: DatabaseState, bundle: R32Setting
   db.r32PartenairesConfig = bundle.partenaires_config;
   db.r32InscriptionsConfig = bundle.inscriptions_config;
   db.r32AssistantConfig = bundle.assistant_config;
+  if (bundle.fetes_annonces) {
+    db.r32FetesAnnonces = bundle.fetes_annonces;
+  }
 
   if (bundle.meta.taux?.exists) {
     db.exchangeRates = {
@@ -594,6 +601,7 @@ export async function resolveAuthoritativeR32Bundle(
     'partenaires_config',
     'inscriptions_config',
     'assistant_config',
+    'fetes_annonces',
   ] as const;
 
   const reads = await Promise.all(
@@ -624,6 +632,7 @@ export async function resolveAuthoritativeR32Bundle(
     partenaires_config: normalizeR32PartenairesConfig(byKey.get('partenaires_config'), fb.partenaires_config),
     inscriptions_config: normalizeR32InscriptionsConfig(byKey.get('inscriptions_config'), fb.inscriptions_config),
     assistant_config: normalizeR32AssistantConfig(byKey.get('assistant_config'), fb.assistant_config),
+    fetes_annonces: normalizeR32FetesAnnoncesConfig(byKey.get('fetes_annonces'), fb.fetes_annonces),
     loadedAtIso: new Date().toISOString(),
     meta,
   };

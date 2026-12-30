@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { BRAND_INFO } from '../data/kinshasaData.ts';
 import {
+  applyRemoteFestiveAnnouncementCache,
   getFestiveAnnouncement,
   resolveEffectiveSlogan,
   subscribeFestiveAnnouncementOnline,
@@ -182,17 +183,37 @@ export const TopBar: React.FC<TopBarProps> = ({
   );
 
   useEffect(() => {
+    let cancelled = false;
     const syncFestive = () => {
       setFestiveBanner(getFestiveAnnouncement());
     };
+    const refreshFromServer = () => {
+      void api
+        .getPublicR32Settings()
+        .then((res) => {
+          if (cancelled || !res?.bundle?.fetes_annonces) return;
+          const remote = applyRemoteFestiveAnnouncementCache(res.bundle.fetes_annonces);
+          setFestiveBanner(remote);
+        })
+        .catch(() => {});
+    };
+    refreshFromServer();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        refreshFromServer();
+      }
+    };
     window.addEventListener('nayopro_festive_announcement_updated', syncFestive);
     window.addEventListener('storage', syncFestive);
+    document.addEventListener('visibilitychange', onVisibility);
     const unsubFirestore = subscribeFestiveAnnouncementOnline((remoteCfg) => {
       setFestiveBanner(remoteCfg);
     });
     return () => {
+      cancelled = true;
       window.removeEventListener('nayopro_festive_announcement_updated', syncFestive);
       window.removeEventListener('storage', syncFestive);
+      document.removeEventListener('visibilitychange', onVisibility);
       unsubFirestore();
     };
   }, []);

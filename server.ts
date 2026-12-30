@@ -15,6 +15,7 @@ import { registerCommerceRoutes } from './server/routes-commerce.ts';
 import { registerEmployeeRoutes } from './server/routes-employees.ts';
 import { registerPubsRoutes } from './server/routes-pubs.ts';
 import { registerR32SettingsRoutes } from './server/routes-r32-settings.ts';
+import { registerRule33MeritRoutes } from './server/routes-r33-merit.ts';
 import { registerUsersRoutes } from './server/routes-users.ts';
 import {
   PORT,
@@ -214,6 +215,7 @@ export async function createApp(
   registerEmployeeRoutes(app);
   registerCielOuvertRoutes(app, httpServer);
   registerR32SettingsRoutes(app);
+  registerRule33MeritRoutes(app);
   registerBibliothequeRoutes(app);
 
   app.use('/api', (_req, res) => {

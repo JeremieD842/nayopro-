@@ -121,6 +121,7 @@ import type {
 import type {
   R32AssistantConfig,
   R32BandeAnnoncesConfig,
+  R32FetesAnnoncesConfig,
   R32GlobalMessageConfig,
   R32InscriptionsConfig,
   R32MaintenanceStandbyConfig,
@@ -325,6 +326,19 @@ export interface DatabaseState {
   r32PartenairesConfig?: R32PartenairesConfig;
   r32InscriptionsConfig?: R32InscriptionsConfig;
   r32AssistantConfig?: R32AssistantConfig;
+  r32FetesAnnonces?: R32FetesAnnoncesConfig;
+  bibliothequeReadingStats?: Record<
+    string,
+    {
+      readerId: string;
+      readerName: string;
+      openedBookIds: string[];
+      completedBookIds: string[];
+      readingSeconds: number;
+      librarySubscriptionActive: boolean;
+      lastReadAt: string;
+    }
+  >;
 }
 
 export const INITIAL_STAFF_POSTS: StaffPostRecord[] = [

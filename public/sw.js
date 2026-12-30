@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nayopro-v18-autoupdate';
+const CACHE_NAME = 'nayopro-v19-r33-autoupdate';
 const SHELL_ASSETS = ['/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (event) => {

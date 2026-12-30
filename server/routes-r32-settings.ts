@@ -3,6 +3,7 @@ import {
   formatKinshasaTimestampLabel,
   normalizeR32AssistantConfig,
   normalizeR32BandeAnnoncesConfig,
+  normalizeR32FetesAnnoncesConfig,
   normalizeR32GlobalMessageConfig,
   normalizeR32InscriptionsConfig,
   normalizeR32MaintenanceStandbyConfig,
@@ -291,6 +292,23 @@ export function registerR32SettingsRoutes(app: Express): void {
         updatedAtIso: nowIso,
       };
       updatedSetting = nextPr;
+    } else if (key === 'fetes_annonces') {
+      const prevFetes = prevBundle.fetes_annonces;
+      const nextFetes = normalizeR32FetesAnnoncesConfig(
+        {
+          ...(prevFetes || {}),
+          ...body,
+          text: typeof body.text === 'string' ? sanitizeText(body.text, 200) : prevFetes?.text || '',
+          updatedAt: nowIso,
+          updatedBy: actor.name,
+        },
+        prevFetes
+      );
+      settingLabel = 'Fêtes et annonces';
+      oldValue = `${prevFetes?.enabled ? 'ACTIVÉ' : 'MASQUÉ'} · ${prevFetes?.type || 'ANNONCE_SIMPLE'} · ${prevFetes?.color || 'BLEU_NAYOPRO'} · "${prevFetes?.text || ''}"`;
+      newValue = `${nextFetes.enabled ? 'ACTIVÉ' : 'MASQUÉ'} · ${nextFetes.type} · ${nextFetes.color} · "${nextFetes.text}"`;
+      primaryPayload = nextFetes as unknown as Record<string, unknown>;
+      updatedSetting = nextFetes;
     } else {
       res.status(400).json({ error: `Clé paramètre R32 inconnue: ${key}`, firestoreConfirmed: false });
       return;

@@ -1229,7 +1229,11 @@ export function registerPubsRoutes(app: Express): void {
       (isRealVideoUrl(mediaUrl) ? mediaUrl : '');
     const resolvedMediaType: 'PHOTO' | 'VIDEO' =
       resolvedVideoUrl || mediaTypeRaw === 'VIDEO' ? 'VIDEO' : 'PHOTO';
-    const resolvedImageUrl = imageUrl || imageUrls[0] || (!isRealVideoUrl(mediaUrl) ? mediaUrl : '') || '/icon-512.png';
+    const resolvedImageUrl =
+      imageUrl ||
+      imageUrls[0] ||
+      (!isRealVideoUrl(mediaUrl) ? mediaUrl : '') ||
+      (resolvedVideoUrl ? '' : '/icon-192.png');
     const resolvedPrimaryMediaUrl = resolvedVideoUrl || mediaUrl || resolvedImageUrl;
 
     if (resolvedVideoUrl && !mediaItems.some((m) => m.type === 'VIDEO' || isRealVideoUrl(m.mediaUrl || m.dataUrl))) {

@@ -129,6 +129,19 @@ export interface R32PricingRatesConfig {
   updatedBy: string;
 }
 
+export type R32FestiveEventType = 'NOEL' | 'NOUVEL_AN' | 'ANNIVERSAIRE' | 'ANNONCE_SIMPLE';
+export type R32FestiveColorTheme = 'BLEU_NAYOPRO' | 'ROUGE_NOEL' | 'OR_NOUVEL_AN' | 'VERT';
+
+export interface R32FetesAnnoncesConfig {
+  id: 'fetes_annonces';
+  enabled: boolean;
+  text: string;
+  type: R32FestiveEventType;
+  color: R32FestiveColorTheme;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
 export interface R32SettingsMetaEntry {
   exists: boolean;
   source: 'firestore' | 'fallback_not_found' | 'fallback_error';
@@ -145,6 +158,7 @@ export interface R32SettingsBundle {
   partenaires_config: R32PartenairesConfig;
   inscriptions_config: R32InscriptionsConfig;
   assistant_config: R32AssistantConfig;
+  fetes_annonces?: R32FetesAnnoncesConfig;
   loadedAtIso: string;
   meta: Record<string, R32SettingsMetaEntry>;
 }
@@ -249,7 +263,7 @@ export function buildDefaultR32MaintenanceStandbyConfig(): R32MaintenanceStandby
     standbyEnabled: true,
     temps_veille_secondes: 30,
     tvConfig: {
-      headline: 'NAYO PRO TV — EN DIRECT DE KINSHASA',
+      headline: 'NAYO PRO TV',
       tickerText: "Bienvenue sur NAYOpro · L'expertise sans frontières · Service Client +243 82 13 38 794",
       standbySeconds: 30,
       autoPlayVideos: true,
@@ -258,6 +272,14 @@ export function buildDefaultR32MaintenanceStandbyConfig(): R32MaintenanceStandby
     updatedAt: '',
     updatedBy: '',
   };
+}
+
+export function stripLiveKinshasaHeadline(raw: string): string {
+  const cleaned = String(raw || '')
+    .replace(/\s*[—–·|\-]\s*en\s+direct\s+de\s+kinshasa\b/gi, '')
+    .replace(/\ben\s+direct\s+de\s+kinshasa\b/gi, '')
+    .trim();
+  return cleaned || 'NAYO PRO TV';
 }
 
 export function buildDefaultR32PanneauEtatConfig(): R32PanneauEtatConfig {
@@ -316,6 +338,18 @@ export function buildDefaultR32PricingRatesConfig(): R32PricingRatesConfig {
     freeUntilJanuary: false,
     mpesaNumber: '+243 82 13 38 794',
     mpesaName: 'GADI EZRA',
+    updatedAt: '',
+    updatedBy: '',
+  };
+}
+
+export function buildDefaultR32FetesAnnoncesConfig(): R32FetesAnnoncesConfig {
+  return {
+    id: 'fetes_annonces',
+    enabled: false,
+    text: '',
+    type: 'ANNONCE_SIMPLE',
+    color: 'BLEU_NAYOPRO',
     updatedAt: '',
     updatedBy: '',
   };
@@ -441,10 +475,11 @@ export function normalizeR32MaintenanceStandbyConfig(
     standbyEnabled: typeof raw.standbyEnabled === 'boolean' ? raw.standbyEnabled : base.standbyEnabled,
     temps_veille_secondes: tempsVeille,
     tvConfig: {
-      headline:
+      headline: stripLiveKinshasaHeadline(
         typeof rawTv.headline === 'string' && rawTv.headline.trim()
           ? rawTv.headline.trim().slice(0, 160)
-          : base.tvConfig.headline,
+          : base.tvConfig.headline
+      ),
       tickerText:
         typeof rawTv.tickerText === 'string' && rawTv.tickerText.trim()
           ? rawTv.tickerText.trim().slice(0, 400)
@@ -583,6 +618,28 @@ export function normalizeR32PricingRatesConfig(
         : typeof raw.updatedAt === 'string'
           ? raw.updatedAt
           : base.updatedAt,
+    updatedBy: typeof raw.updatedBy === 'string' ? raw.updatedBy : base.updatedBy,
+  };
+}
+
+const VALID_R32_FESTIVE_TYPES: R32FestiveEventType[] = ['NOEL', 'NOUVEL_AN', 'ANNIVERSAIRE', 'ANNONCE_SIMPLE'];
+const VALID_R32_FESTIVE_COLORS: R32FestiveColorTheme[] = ['BLEU_NAYOPRO', 'ROUGE_NOEL', 'OR_NOUVEL_AN', 'VERT'];
+
+export function normalizeR32FetesAnnoncesConfig(
+  raw: Record<string, unknown> | null | undefined,
+  fallback?: R32FetesAnnoncesConfig
+): R32FetesAnnoncesConfig {
+  const base = fallback || buildDefaultR32FetesAnnoncesConfig();
+  if (!raw) return base;
+  const rawType = String(raw.type || base.type) as R32FestiveEventType;
+  const rawColor = String(raw.color || base.color) as R32FestiveColorTheme;
+  return {
+    id: 'fetes_annonces',
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : base.enabled,
+    text: typeof raw.text === 'string' ? raw.text.trim().slice(0, 200) : base.text,
+    type: VALID_R32_FESTIVE_TYPES.includes(rawType) ? rawType : 'ANNONCE_SIMPLE',
+    color: VALID_R32_FESTIVE_COLORS.includes(rawColor) ? rawColor : 'BLEU_NAYOPRO',
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : base.updatedAt,
     updatedBy: typeof raw.updatedBy === 'string' ? raw.updatedBy : base.updatedBy,
   };
 }

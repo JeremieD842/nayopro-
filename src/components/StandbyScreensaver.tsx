@@ -18,8 +18,16 @@ import {
   Wifi,
   X,
 } from 'lucide-react';
+import { FestiveBanner } from './FestiveBanner.tsx';
 import { ExpertAvatar } from './BrandVisuals.tsx';
 import { NetflixVideoPlayer } from './NetflixVideoPlayer.tsx';
+import {
+  getFestiveAnnouncement,
+  resolveEffectiveSlogan,
+  subscribeFestiveAnnouncementOnline,
+  type FestiveAnnouncementConfig,
+} from '../lib/adminLiveBridge.ts';
+import { stripLiveKinshasaHeadline } from '../../shared/r32Settings.ts';
 import { formatPriceInCurrency, formatSpaced, resolveSubscriptionConfig, useCurrency } from '../lib/currency.tsx';
 import {
   getCategoryPriceForProfile,
@@ -79,6 +87,7 @@ interface StandbyScreensaverProps {
   tvTickerText?: string;
   showSubscriptionsBar?: boolean;
   latestBroadcast?: string;
+  officialSlogan?: string;
 }
 
 function getUsableMediaSrc(val?: string): string {
@@ -100,13 +109,17 @@ function getUsableMediaSrc(val?: string): string {
   return '';
 }
 
+function isBrandAppIconSrc(src: string): boolean {
+  return /^\/(icon(-[0-9]+)?\.(png|svg|jpe?g|webp))(\?.*)?$/i.test(src.trim());
+}
+
 function extractStandbyAdPhotos(ad: BillboardAd): string[] {
   const rawAny = ad as unknown as Record<string, unknown>;
   const seen = new Set<string>();
   const out: string[] = [];
   const push = (val?: string) => {
     const src = getUsableMediaSrc(val);
-    if (!src || seen.has(src)) return;
+    if (!src || isBrandAppIconSrc(src) || seen.has(src)) return;
     seen.add(src);
     out.push(src);
   };
@@ -169,6 +182,7 @@ type StandbySlide =
       clientLink?: string;
     }
   | { id: string; kind: 'PARTNERS'; partners: PartnerItem[] }
+  | { id: string; kind: 'NAYO_INFO' }
   | { id: string; kind: 'TICKER' };
 
 const SLIDE_DURATION_MS = 10_000;
@@ -197,9 +211,23 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
   tvTickerText,
   showSubscriptionsBar = true,
   latestBroadcast,
+  officialSlogan,
 }) => {
   const { lang } = useLanguage();
   const { rates } = useCurrency();
+  const [festiveBanner, setFestiveBanner] = useState<FestiveAnnouncementConfig>(() =>
+    getFestiveAnnouncement()
+  );
+  useEffect(() => {
+    if (!isOpen) return;
+    const syncFestive = () => setFestiveBanner(getFestiveAnnouncement());
+    window.addEventListener('nayopro_festive_announcement_updated', syncFestive);
+    const unsub = subscribeFestiveAnnouncementOnline((remoteCfg) => setFestiveBanner(remoteCfg));
+    return () => {
+      window.removeEventListener('nayopro_festive_announcement_updated', syncFestive);
+      unsub();
+    };
+  }, [isOpen]);
   const [slideIndex, setSlideIndex] = useState(0);
   const [adPhotoIdx, setAdPhotoIdx] = useState(0);
   const [sonTVActive, setSonTVActive] = useState(false);
@@ -400,9 +428,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
 
   const slides: StandbySlide[] = useMemo(() => {
     const list: StandbySlide[] = [];
-    if (featuredExpert) {
-      list.push({ id: `expert-${featuredExpert.id}`, kind: 'EXPERT', expert: featuredExpert });
-    }
+    const adSlides: StandbySlide[] = [];
     if (panneauEnabled !== false) {
       if (activeBillboardAds.length > 0) {
         for (const ad of activeBillboardAds) {
@@ -410,7 +436,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
           const videoUrl = extractStandbyAdVideo(ad);
           const audioUrl = getUsableMediaSrc(ad.audioUrl);
           const clientLink = normalizeClientLink(ad.lien);
-          list.push({
+          adSlides.push({
             id: `ad-${ad.id}`,
             kind: 'AD',
             ad,
@@ -420,9 +446,23 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
             clientLink,
           });
         }
-      } else {
-        list.push({ id: 'ad-vodacom-airtel-showcase', kind: 'AD' });
       }
+    }
+
+    // Rotation combinée : alternance plein écran vidéos clients + fiches infos NAYOpro
+    if (adSlides.length > 0) {
+      adSlides.forEach((adSlide, idx) => {
+        list.push(adSlide);
+        if (idx === 0) {
+          list.push({ id: 'nayopro-info-primary', kind: 'NAYO_INFO' });
+        }
+      });
+    } else {
+      list.push({ id: 'nayopro-info-primary', kind: 'NAYO_INFO' });
+    }
+
+    if (featuredExpert) {
+      list.push({ id: `expert-${featuredExpert.id}`, kind: 'EXPERT', expert: featuredExpert });
     }
     if (partenairesBannerEnabled !== false) {
       list.push({ id: 'partners-showcase', kind: 'PARTNERS', partners: activePartners });
@@ -431,7 +471,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
       list.push({ id: 'ticker-abonnements', kind: 'TICKER' });
     }
     if (list.length === 0) {
-      list.push({ id: 'partners-showcase', kind: 'PARTNERS', partners: activePartners });
+      list.push({ id: 'nayopro-info-fallback', kind: 'NAYO_INFO' });
     }
     return list;
   }, [activeBillboardAds, activePartners, featuredExpert, panneauEnabled, partenairesBannerEnabled, showSubscriptionsBar]);
@@ -668,7 +708,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
             </p>
             <p className="text-[10px] font-bold uppercase tracking-widest text-[#FFC107] flex items-center gap-1">
               <Moon className="w-3 h-3" />
-              <span>{tvHeadline?.trim() || 'VEILLE AUTOMATIQUE'}</span>
+              <span>{tvHeadline?.trim() ? stripLiveKinshasaHeadline(tvHeadline) : 'VEILLE AUTOMATIQUE'}</span>
             </p>
           </div>
         </div>
@@ -783,7 +823,9 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
         {currentSlide.kind === 'AD' && (
           <div className="w-full max-w-5xl mx-auto h-full max-h-[68vh] rounded-3xl overflow-hidden border-2 border-[#FFC107]/60 bg-[#071A3E] shadow-2xl relative flex items-center justify-center">
             {currentSlide.ad ? (() => {
-              const photos = Array.isArray(currentSlide.photos) ? currentSlide.photos : [];
+              const photos = (Array.isArray(currentSlide.photos) ? currentSlide.photos : []).filter(
+                (src) => !isBrandAppIconSrc(src)
+              );
               const safePhotoIdx = photos.length > 0 ? adPhotoIdx % photos.length : 0;
               const activePhotoSrc = photos.length > 0 ? (photos[safePhotoIdx] || '') : '';
               const posterUrl = photos[0] || undefined;
@@ -1281,9 +1323,9 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
               </div>
 
               <div className="rounded-2xl bg-black/50 border border-[#00C2A8]/40 px-4 py-3 overflow-hidden">
-                <div className="animate-nayo-marquee hover:[animation-play-state:paused] flex items-center gap-8 text-xs sm:text-sm font-black text-white whitespace-nowrap">
+                <div className="animate-nayo-marquee hover:[animation-play-state:paused] inline-flex flex-nowrap items-center text-xs sm:text-sm font-black text-white whitespace-nowrap">
                   {['a', 'b'].map((prefix) => (
-                    <div key={prefix} className="flex items-center gap-8 shrink-0">
+                    <div key={prefix} className="inline-flex flex-nowrap items-center gap-8 pr-10 shrink-0 w-max">
                       {tickerLinks.map((entry) => (
                         <button
                           key={`${prefix}-${entry.key}`}
@@ -1293,9 +1335,10 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
                             e.stopPropagation();
                             entry.onClick();
                           }}
-                          className="cursor-pointer hover:text-[#FFC107] hover:underline underline-offset-2 transition-colors whitespace-nowrap"
+                          className="shrink-0 inline-flex items-center gap-3 cursor-pointer hover:text-[#FFC107] hover:underline underline-offset-2 transition-colors whitespace-nowrap"
                         >
-                          {entry.text}
+                          <span>{entry.text}</span>
+                          <span aria-hidden="true" className="text-[#00C2A8]/60">•</span>
                         </button>
                       ))}
                     </div>
@@ -1305,6 +1348,80 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
             </div>
           );
         })()}
+
+        {currentSlide.kind === 'NAYO_INFO' && (
+          <div className="w-full max-w-4xl mx-auto rounded-3xl border-2 border-[#00C2A8]/60 bg-gradient-to-br from-[#071A3E] via-[#0B2A63] to-[#041026] p-6 sm:p-10 shadow-2xl space-y-6 text-center">
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 border border-[#FFC107]/50 text-[#FFC107] text-[11px] font-black uppercase tracking-widest">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>NAYOPRO · PLATEFORME OFFICIELLE</span>
+            </div>
+
+            <div className="space-y-2">
+              <h2 className="font-display font-black text-2xl sm:text-4xl text-white leading-tight">
+                {officialSlogan?.trim() || resolveEffectiveSlogan(lang)}
+              </h2>
+              {latestBroadcast && latestBroadcast.trim().length > 0 && (
+                <p className="text-sm sm:text-base font-bold text-[#00C2A8] max-w-2xl mx-auto">
+                  {latestBroadcast.trim()}
+                </p>
+              )}
+            </div>
+
+            {festiveBanner.enabled && festiveBanner.text.trim().length > 0 && (
+              <div className="flex justify-center">
+                <FestiveBanner config={festiveBanner} className="max-w-xl px-5 py-2.5 shadow-lg" />
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-left">
+              <div className="rounded-2xl bg-black/35 border border-white/15 p-4 space-y-1">
+                <p className="text-[10px] font-black uppercase tracking-wider text-[#FFC107]">Taux du jour</p>
+                <p className="text-sm sm:text-base font-black text-white font-mono-num">
+                  1 $ = {formatSpaced(rates.usdToCdf)} FC
+                </p>
+                <p className="text-xs font-bold text-slate-300 font-mono-num">
+                  1 € = {formatSpaced(rates.eurToCdf)} FC
+                </p>
+              </div>
+              <div className="rounded-2xl bg-black/35 border border-white/15 p-4 space-y-1 sm:col-span-2">
+                <p className="text-[10px] font-black uppercase tracking-wider text-[#00C2A8]">
+                  Rejoignez NAYOpro &amp; devenez partenaire
+                </p>
+                <p className="text-xs sm:text-sm font-semibold text-slate-200 leading-snug">
+                  Experts, vendeurs, fournisseurs, entreprises et auteurs : publiez vos services, vos produits, vos livres et vos campagnes publicitaires.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+              <button
+                type="button"
+                onTouchStart={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  exitStandby();
+                  onOpenSubscription?.();
+                }}
+                className="px-5 py-3 rounded-2xl bg-[#FFC107] hover:bg-amber-300 text-[#071A3E] text-xs sm:text-sm font-black shadow-lg cursor-pointer"
+              >
+                Rejoindre / S&apos;abonner
+              </button>
+              <button
+                type="button"
+                onTouchStart={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  exitStandby();
+                  if (onOpenPubs) onOpenPubs();
+                  else onOpenSubscription?.();
+                }}
+                className="px-5 py-3 rounded-2xl bg-[#00C2A8] hover:bg-[#00a892] text-[#071A3E] text-xs sm:text-sm font-black shadow-lg cursor-pointer"
+              >
+                Devenir partenaire / Publier une pub
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Bottom Slide Dots & Loop Bar */}

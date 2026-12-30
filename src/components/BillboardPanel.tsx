@@ -197,6 +197,10 @@ function getCampaignBannerMedias(ad: BillboardAd, brokenUrls?: Record<string, tr
   const videoSrc = getCampaignVideoSrc(ad, brokenUrls);
   const items: BannerMediaItem[] = [];
 
+  const realPhotosNoIcon = realPhotos.filter(
+    (src) => !/^\/icon(-[0-9]+)?\.(png|svg|jpe?g|webp)(\?.*)?$/i.test(src)
+  );
+
   if (videoSrc) {
     items.push({
       id: `${ad.id}-video`,
@@ -204,13 +208,11 @@ function getCampaignBannerMedias(ad: BillboardAd, brokenUrls?: Record<string, tr
       dataUrl: videoSrc,
       ...(videoSrc.startsWith('http') || videoSrc.startsWith('/media/') ? { mediaUrl: videoSrc } : {}),
       durationSec: ad.videoDurationSec,
-      ...(realPhotos[0] ? { posterUrl: realPhotos[0] } : {}),
+      ...(realPhotosNoIcon[0] ? { posterUrl: realPhotosNoIcon[0] } : {}),
     });
   }
 
-  const extraPhotos = videoSrc
-    ? realPhotos.filter((src) => !/^\/icon(-[0-9]+)?\.(png|svg)(\?.*)?$/i.test(src))
-    : realPhotos;
+  const extraPhotos = realPhotosNoIcon;
 
   extraPhotos.slice(0, 10).forEach((src, idx) => {
     items.push({
@@ -225,8 +227,8 @@ function getCampaignBannerMedias(ad: BillboardAd, brokenUrls?: Record<string, tr
     items.push({
       id: `${ad.id}-photo-fallback`,
       type: 'PHOTO',
-      dataUrl: '/icon-512.png',
-      mediaUrl: '/icon-512.png',
+      dataUrl: '/icon-192.png',
+      mediaUrl: '/icon-192.png',
     });
   }
 

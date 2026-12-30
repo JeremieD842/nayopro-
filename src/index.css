@@ -55,17 +55,22 @@
 
 @keyframes nayo-marquee {
   0% {
-    transform: translateX(0%);
+    transform: translate3d(0, 0, 0);
   }
   100% {
-    transform: translateX(-50%);
+    transform: translate3d(-50%, 0, 0);
   }
 }
 
 .animate-nayo-marquee {
-  display: flex;
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
   width: max-content;
-  animation: nayo-marquee 26s linear infinite;
+  min-width: max-content;
+  white-space: nowrap;
+  will-change: transform;
+  animation: nayo-marquee 58s linear infinite;
 }
 
 .animate-nayo-marquee:hover {

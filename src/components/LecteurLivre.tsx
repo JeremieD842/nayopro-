@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
-import { BookOpen, ArrowLeft, ShieldCheck, Sparkles, Globe, Lock, Share2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { BookOpen, ArrowLeft, ShieldCheck, Sparkles, CheckCircle2 } from 'lucide-react';
 import { compterVue } from '../lib/livresVuesService.ts';
+import { getAuthToken } from '../lib/api.ts';
 
 interface BookItem {
   id: string;
@@ -35,6 +36,27 @@ export const LecteurLivre: React.FC<LecteurLivreProps> = ({ book, userEmail, onB
   const [translatedSummary, setTranslatedSummary] = useState<string>(book.summary);
   const [translating, setTranslating] = useState<boolean>(false);
   const [liveViews, setLiveViews] = useState<number>(book.vues_total ?? 0);
+  const [markedCompleted, setMarkedCompleted] = useState<boolean>(false);
+  const lastFlushRef = useRef<number>(Date.now());
+
+  const sendReadingHeartbeat = (elapsedSeconds: number, completed = false) => {
+    const token = getAuthToken();
+    const safeEmail = (userEmail || '').trim();
+    if (!token && (!safeEmail || safeEmail === 'visiteur')) return;
+    fetch('/api/bibliotheque/reading-session', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({
+        bookId: book.id,
+        elapsedSeconds: Math.max(0, Math.round(elapsedSeconds)),
+        completed,
+        readerEmail: safeEmail,
+      }),
+    }).catch(() => {});
+  };
 
   useEffect(() => {
     const isAuthor =
@@ -59,6 +81,39 @@ export const LecteurLivre: React.FC<LecteurLivreProps> = ({ book, userEmail, onB
       cancelled = true;
     };
   }, [book.id, book.authorEmail, book.title, book.authorName, book.coverUrl, userEmail]);
+
+  // Règle 33 : enregistre l'ouverture et le temps réel lu (même si un grand livre n'est pas terminé)
+  useEffect(() => {
+    lastFlushRef.current = Date.now();
+    sendReadingHeartbeat(0, false);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') {
+        lastFlushRef.current = Date.now();
+        return;
+      }
+      const now = Date.now();
+      const deltaSec = Math.min(300, Math.max(0, Math.round((now - lastFlushRef.current) / 1000)));
+      lastFlushRef.current = now;
+      if (deltaSec > 0) {
+        sendReadingHeartbeat(deltaSec, false);
+      }
+    }, 30_000);
+    return () => {
+      window.clearInterval(interval);
+      const deltaSec = Math.min(300, Math.max(0, Math.round((Date.now() - lastFlushRef.current) / 1000)));
+      if (deltaSec > 0) {
+        sendReadingHeartbeat(deltaSec, false);
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [book.id, userEmail]);
+
+  const handleMarkCompleted = () => {
+    const deltaSec = Math.min(300, Math.max(0, Math.round((Date.now() - lastFlushRef.current) / 1000)));
+    lastFlushRef.current = Date.now();
+    setMarkedCompleted(true);
+    sendReadingHeartbeat(deltaSec, true);
+  };
 
   const handleAiTranslate = (lang: string) => {
     setAiTranslateLang(lang);
@@ -86,7 +141,7 @@ export const LecteurLivre: React.FC<LecteurLivreProps> = ({ book, userEmail, onB
           <ArrowLeft className="w-4 h-4" /> Retour Catalogue
         </button>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 flex-wrap">
           <div className="flex items-center bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-800 text-xs gap-2">
             <span className="text-slate-400">Police :</span>
             <button onClick={() => setFontSize(Math.max(12, fontSize - 2))} className="px-2 py-0.5 bg-slate-800 rounded font-bold">-</button>
@@ -99,6 +154,20 @@ export const LecteurLivre: React.FC<LecteurLivreProps> = ({ book, userEmail, onB
             <button onClick={() => setTheme('sepia')} className={`px-2.5 py-1 rounded-lg font-bold ${theme === 'sepia' ? 'bg-amber-600 text-white' : 'text-slate-400'}`}>Sépia</button>
             <button onClick={() => setTheme('light')} className={`px-2.5 py-1 rounded-lg font-bold ${theme === 'light' ? 'bg-slate-200 text-slate-900' : 'text-slate-400'}`}>Clair</button>
           </div>
+
+          <button
+            type="button"
+            onClick={handleMarkCompleted}
+            disabled={markedCompleted}
+            className={`px-3 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 transition cursor-pointer ${
+              markedCompleted
+                ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/40'
+                : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+            }`}
+          >
+            <CheckCircle2 className="w-4 h-4" />
+            <span>{markedCompleted ? 'Livre terminé' : 'Marquer terminé'}</span>
+          </button>
         </div>
       </div>
 

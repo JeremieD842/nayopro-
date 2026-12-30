@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { api } from '../../lib/api.ts';
 import { formatR32SuccessMessage, subscribeR32AllLiveOnline } from '../../lib/r32SettingsSync.ts';
+import { AdminRule33Panel } from './AdminRule33Panel.tsx';
 import type {
   R32AssistantConfig,
   R32AuditJournalEntry,
@@ -625,6 +626,11 @@ export const AdminR32ControlsPanel: React.FC<AdminR32ControlsPanelProps> = ({
                 {panneauDraft.enabled ? 'ACTIVÉ' : 'EN PAUSE'}
               </span>
             </div>
+            <div className={`rounded-xl border px-3 py-2 text-[11px] font-bold ${panneauDraft.enabled ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-amber-50 border-amber-200 text-amber-900'}`}>
+              {panneauDraft.enabled
+                ? "État affiché au public : Le panneau publicitaire est actuellement ACTIVÉ et visible sur l'accueil et en mode TV."
+                : `État affiché au public : ${panneauDraft.pauseMessage?.trim() || 'Le panneau publicitaire est momentanément en pause par l’administration.'}`}
+            </div>
             <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs cursor-pointer">
               <span className="font-bold text-[#071A3E]">Afficher le Panneau publicitaire au public &amp; en TV</span>
               <input
@@ -637,16 +643,23 @@ export const AdminR32ControlsPanel: React.FC<AdminR32ControlsPanelProps> = ({
                 className="w-4 h-4 accent-[#00C2A8]"
               />
             </label>
-            <input
-              type="text"
-              value={panneauDraft.pauseMessage}
-              onChange={(e) => {
-                editingRef.current.panneau = true;
-                setPanneauDraft({ ...panneauDraft, pauseMessage: e.target.value });
-              }}
-              placeholder="Message optionnel quand le panneau est en pause"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-            />
+            <div className="space-y-1">
+              <label className="block text-[10px] font-bold text-slate-500">
+                {panneauDraft.enabled
+                  ? 'Texte de secours (inactif tant que ACTIVÉ — affiché uniquement si vous mettez en pause)'
+                  : 'Message affiché au public pendant la pause'}
+              </label>
+              <input
+                type="text"
+                value={panneauDraft.pauseMessage}
+                onChange={(e) => {
+                  editingRef.current.panneau = true;
+                  setPanneauDraft({ ...panneauDraft, pauseMessage: e.target.value });
+                }}
+                placeholder="Message optionnel quand le panneau est en pause"
+                className={`w-full rounded-xl border px-3 py-2 text-xs ${panneauDraft.enabled ? 'border-slate-200 bg-slate-50 text-slate-500' : 'border-amber-300 bg-white text-[#071A3E]'}`}
+              />
+            </div>
             <button
               type="button"
               disabled={savingKey === 'panneau_etat'}
@@ -678,6 +691,11 @@ export const AdminR32ControlsPanel: React.FC<AdminR32ControlsPanelProps> = ({
                 {partenairesDraft.bannerEnabled ? 'VISIBLE' : 'MASQUÉE'}
               </span>
             </div>
+            <div className={`rounded-xl border px-3 py-2 text-[11px] font-bold ${partenairesDraft.bannerEnabled ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-amber-50 border-amber-200 text-amber-900'}`}>
+              {partenairesDraft.bannerEnabled
+                ? "État affiché au public : La bannière Partenaires est actuellement VISIBLE sur l'accueil et en mode TV."
+                : `État affiché au public : ${partenairesDraft.pauseMessage?.trim() || 'La bannière partenaires est momentanément masquée par l’administration.'}`}
+            </div>
             <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs cursor-pointer">
               <span className="font-bold text-[#071A3E]">Afficher la bannière Partenaires sur l&apos;accueil &amp; en TV</span>
               <input
@@ -690,16 +708,23 @@ export const AdminR32ControlsPanel: React.FC<AdminR32ControlsPanelProps> = ({
                 className="w-4 h-4 accent-[#00C2A8]"
               />
             </label>
-            <input
-              type="text"
-              value={partenairesDraft.pauseMessage}
-              onChange={(e) => {
-                editingRef.current.partenaires = true;
-                setPartenairesDraft({ ...partenairesDraft, pauseMessage: e.target.value });
-              }}
-              placeholder="Message optionnel quand la bannière est masquée"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-            />
+            <div className="space-y-1">
+              <label className="block text-[10px] font-bold text-slate-500">
+                {partenairesDraft.bannerEnabled
+                  ? 'Texte de secours (inactif tant que VISIBLE — affiché uniquement si vous masquez la bannière)'
+                  : 'Message affiché au public quand la bannière est masquée'}
+              </label>
+              <input
+                type="text"
+                value={partenairesDraft.pauseMessage}
+                onChange={(e) => {
+                  editingRef.current.partenaires = true;
+                  setPartenairesDraft({ ...partenairesDraft, pauseMessage: e.target.value });
+                }}
+                placeholder="Message optionnel quand la bannière est masquée"
+                className={`w-full rounded-xl border px-3 py-2 text-xs ${partenairesDraft.bannerEnabled ? 'border-slate-200 bg-slate-50 text-slate-500' : 'border-amber-300 bg-white text-[#071A3E]'}`}
+              />
+            </div>
             <button
               type="button"
               disabled={savingKey === 'partenaires_config'}
@@ -1009,6 +1034,9 @@ export const AdminR32ControlsPanel: React.FC<AdminR32ControlsPanelProps> = ({
           </table>
         </div>
       </div>
+
+      {/* RÈGLE 33 — RECONNAISSANCE PAR LE MÉRITE (Le système seul décide ; le Boss consulte) */}
+      <AdminRule33Panel />
     </div>
   );
 };
