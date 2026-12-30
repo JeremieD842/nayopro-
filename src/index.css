@@ -389,12 +389,38 @@
   }
 }
 
+@keyframes nayoLivingWheelSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes nayoLivingHandsSway {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-1.5px) rotate(2.5deg);
+  }
+}
+
 .animate-nayo-living-blue {
-  animation: nayoLivingBlue 1.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: nayoLivingBlue 1s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .animate-nayo-living-black {
-  animation: nayoLivingBlack 1.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: nayoLivingBlack 1s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-nayo-living-wheel {
+  animation: nayoLivingBlue 1s cubic-bezier(0.22, 1, 0.36, 1) forwards, nayoLivingWheelSpin 9s linear 1s infinite;
+}
+
+.animate-nayo-living-hands {
+  animation: nayoLivingBlack 1s cubic-bezier(0.22, 1, 0.36, 1) forwards, nayoLivingHandsSway 3.4s ease-in-out 1s infinite;
 }
 
 .animate-nayo-living-glow {
@@ -419,19 +445,28 @@
   animation: nayoWaveLetter 2.6s ease-in-out infinite;
 }
 
-@keyframes nayoWavyGlow {
+/* Trait ondulé sous le slogan — mouvement de vague visible en continu */
+@keyframes nayoWavyBarWave {
   0%, 100% {
-    filter: drop-shadow(0 0 3px rgba(0, 194, 168, 0.4));
-    opacity: 0.9;
+    transform: translateY(0px) scaleY(1);
+    filter: drop-shadow(0 0 3px rgba(0, 194, 168, 0.45));
+  }
+  25% {
+    transform: translateY(-2.5px) scaleY(1.08) skewX(-1.5deg);
+    filter: drop-shadow(0 0 7px rgba(0, 194, 168, 0.8));
   }
   50% {
-    filter: drop-shadow(0 0 8px rgba(0, 194, 168, 0.8)) drop-shadow(0 0 6px rgba(255, 193, 7, 0.5));
-    opacity: 1;
+    transform: translateY(1.8px) scaleY(0.94);
+    filter: drop-shadow(0 0 10px rgba(0, 194, 168, 0.95)) drop-shadow(0 0 5px rgba(255, 193, 7, 0.6));
+  }
+  75% {
+    transform: translateY(-1.2px) scaleY(1.04) skewX(1.5deg);
+    filter: drop-shadow(0 0 7px rgba(0, 194, 168, 0.8));
   }
 }
 
 .animate-nayo-wavy-glow {
-  animation: nayoWavyGlow 3.2s ease-in-out infinite;
+  animation: nayoWavyBarWave 3.2s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -439,10 +474,15 @@
   .animate-nayo-tv-hands,
   .animate-nayo-living-blue,
   .animate-nayo-living-black,
+  .animate-nayo-living-wheel,
+  .animate-nayo-living-hands,
   .animate-nayo-living-glow,
   .animate-nayo-living-text,
   .animate-nayo-wave-letter,
-  .animate-nayo-wavy-glow {
+  .animate-nayo-wavy-glow,
+  .animate-festive-float,
+  .animate-festive-sway,
+  .animate-festive-glow {
     animation: none !important;
     opacity: 1 !important;
     transform: none !important;
@@ -450,22 +490,11 @@
   }
 }
 
-/* Mode Léger 2G : effet réel visible — arrêt des animations décoratives, flous et ombres lourdes */
-html.nayo-light-mode .animate-nayo-marquee,
-html.nayo-light-mode .animate-slogan-marquee,
-html.nayo-light-mode .animate-festive-float,
-html.nayo-light-mode .animate-festive-sway,
-html.nayo-light-mode .animate-festive-glow,
-html.nayo-light-mode .animate-pulse,
-html.nayo-light-mode .animate-bounce,
-html.nayo-light-mode .animate-nayo-tv-wheel,
-html.nayo-light-mode .animate-nayo-tv-hands,
-html.nayo-light-mode .animate-nayo-living-blue,
-html.nayo-light-mode .animate-nayo-living-black,
-html.nayo-light-mode .animate-nayo-living-glow,
-html.nayo-light-mode .animate-nayo-living-text,
+/* Mode Léger choisi par l'utilisateur : allègement des effets lourds pour optimiser la fluidité */
 html.nayo-light-mode .animate-nayo-wave-letter,
-html.nayo-light-mode .animate-nayo-wavy-glow {
+html.nayo-light-mode .animate-nayo-wavy-glow,
+html.nayo-light-mode .animate-nayo-living-glow,
+html.nayo-light-mode .animate-nayo-living-text {
   animation: none !important;
   opacity: 1 !important;
   transform: none !important;

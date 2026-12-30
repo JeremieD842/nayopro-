@@ -1248,7 +1248,7 @@ export const LANGUAGE_LABELS: Record<AppLanguage, string> = {
   es: 'Español',
 };
 
-const LIGHT_MODE_PREF_KEY = 'nayopro_light_mode_override_v1';
+const LIGHT_MODE_PREF_KEY = 'nayopro_light_mode_user_v2';
 
 function readLightModeOverride(): boolean | null {
   try {
@@ -1266,9 +1266,11 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [lang, setLangState] = useState<AppLanguage>(() => readCookieLang());
   const [defaultLanguage, setDefaultLanguage] = useState<SiteLanguage>('fr');
   const [enabledLanguages, setEnabledLanguages] = useState<SiteLanguage[]>(['fr', 'en', 'ln', 'sw', 'pt', 'es']);
+  // Décision stricte du Boss : Haute Qualité par défaut (false), TOUTES les animations bougent.
+  // Le Mode Léger ne s'active QUE si l'utilisateur l'a explicitement choisi dans l'interface.
   const [lightMode, setLightModeState] = useState<boolean>(() => {
     const override = readLightModeOverride();
-    return override !== null ? override : detectWeakNetwork();
+    return override === true;
   });
   const [darkMode, setDarkModeState] = useState<boolean>(false);
   const [weakConnection, setWeakConnection] = useState<boolean>(() => detectWeakNetwork());
@@ -1305,10 +1307,7 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const onChange = () => {
       const weak = detectWeakNetwork();
       setWeakConnection(weak);
-      // Only auto-enable Mode Léger if the user has not explicitly picked a mode.
-      if (weak && readLightModeOverride() === null) {
-        setLightModeState(true);
-      }
+      // Règle Boss : Ne jamais forcer lightMode automatiquement. Le choix utilisateur prime toujours.
     };
     conn.addEventListener('change', onChange);
     return () => conn.removeEventListener?.('change', onChange);

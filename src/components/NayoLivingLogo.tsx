@@ -95,7 +95,7 @@ export const NayoLivingLogo: React.FC<NayoLivingLogoProps> = ({
           loading="eager"
           decoding="async"
           className={`object-contain select-none z-10 ${iconConfig.blue} ${
-            isReduced ? '' : 'animate-nayo-living-blue'
+            isReduced ? '' : 'animate-nayo-living-wheel'
           }`}
         />
         <img
@@ -104,7 +104,7 @@ export const NayoLivingLogo: React.FC<NayoLivingLogoProps> = ({
           loading="eager"
           decoding="async"
           className={`object-contain select-none z-0 ${iconConfig.black} ${
-            isReduced ? '' : 'animate-nayo-living-black'
+            isReduced ? '' : 'animate-nayo-living-hands'
           }`}
         />
       </div>
