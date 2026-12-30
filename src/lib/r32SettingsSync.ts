@@ -49,9 +49,11 @@ export function formatR32SuccessMessage(
 function hydrateSloganCacheFromFirestore(slogan: string): void {
   if (typeof window === 'undefined') return;
   try {
+    const prev = localStorage.getItem('nayopro_custom_slogan');
+    if (prev === slogan) return;
     localStorage.setItem('nayopro_custom_slogan', slogan);
   } catch {
-    // ignore
+    return;
   }
   window.dispatchEvent(new CustomEvent('nayopro_slogan_updated', { detail: slogan }));
 }
@@ -64,12 +66,15 @@ function hydrateTvCacheFromFirestore(maint: R32MaintenanceStandbyConfig): void {
     standbySeconds: maint.temps_veille_secondes,
     autoPlayVideos: maint.tvConfig.autoPlayVideos,
     showSubscriptionsBar: maint.tvConfig.showSubscriptionsBar,
-    updatedAt: maint.updatedAt || new Date().toISOString(),
+    updatedAt: maint.updatedAt || '',
   };
+  const serialized = JSON.stringify(tvPayload);
   try {
-    localStorage.setItem('nayopro_tv_admin_config', JSON.stringify(tvPayload));
+    const prev = localStorage.getItem('nayopro_tv_admin_config');
+    if (prev === serialized) return;
+    localStorage.setItem('nayopro_tv_admin_config', serialized);
   } catch {
-    // ignore
+    return;
   }
   window.dispatchEvent(new CustomEvent('nayopro_tv_config_updated', { detail: tvPayload }));
 }

@@ -57,6 +57,7 @@ export const AdminR32ControlsPanel: React.FC<AdminR32ControlsPanelProps> = ({
   onDataChanged,
 }) => {
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [bundle, setBundle] = useState<R32SettingsBundle | null>(null);
   const [savingKey, setSavingKey] = useState<string | null>(null);
@@ -71,13 +72,35 @@ export const AdminR32ControlsPanel: React.FC<AdminR32ControlsPanelProps> = ({
   const [assistantDraft, setAssistantDraft] = useState<R32AssistantConfig | null>(null);
 
   const editingRef = useRef<Record<string, boolean>>({});
+  const hasLoadedOnceRef = useRef(false);
+  const isFetchingSettingsRef = useRef(false);
+  const isFetchingJournalRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  const notifySuccessRef = useRef(notifySuccess);
+  const notifyErrorRef = useRef(notifyError);
+  const onDataChangedRef = useRef(onDataChanged);
+  useEffect(() => {
+    notifySuccessRef.current = notifySuccess;
+    notifyErrorRef.current = notifyError;
+    onDataChangedRef.current = onDataChanged;
+  }, [notifySuccess, notifyError, onDataChanged]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Read-only immutable journal
   const [journalEntries, setJournalEntries] = useState<R32AuditJournalEntry[]>([]);
   const [journalLoading, setJournalLoading] = useState(true);
+  const [journalError, setJournalError] = useState<string | null>(null);
   const [journalSource, setJournalSource] = useState<string>('');
   const [journalFilterKey, setJournalFilterKey] = useState<'ALL' | R32SettingKey>('ALL');
   const [journalQuery, setJournalQuery] = useState('');
+  const journalLoadedOnceRef = useRef(false);
 
   const applyBundle = useCallback((b: R32SettingsBundle, force = false) => {
     setBundle(b);
@@ -101,70 +124,165 @@ export const AdminR32ControlsPanel: React.FC<AdminR32ControlsPanelProps> = ({
     }
   }, []);
 
-  const loadSettings = useCallback(async () => {
-    setLoading(true);
-    setLoadError(null);
+  const loadSettings = useCallback(async (opts?: { manual?: boolean }) => {
+    if (isFetchingSettingsRef.current) return;
+    isFetchingSettingsRef.current = true;
+    const isFirstLoad = !hasLoadedOnceRef.current;
+    if (isFirstLoad) {
+      setLoading(true);
+      setLoadError(null);
+    } else if (opts?.manual) {
+      setRefreshing(true);
+    }
     try {
       const res = await api.getAdminR32Settings();
+      if (!mountedRef.current) return;
       if (!res?.bundle) {
         throw new Error('Réponse serveur incomplète pour les réglages Règle 32.');
       }
-      applyBundle(res.bundle, true);
+      hasLoadedOnceRef.current = true;
+      setLoadError(null);
+      applyBundle(res.bundle, isFirstLoad);
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Impossible de charger les réglages Firestore.');
+      if (!mountedRef.current) return;
+      const msg = err instanceof Error ? err.message : 'Impossible de charger les réglages Firestore.';
+      if (isFirstLoad) {
+        setLoadError(msg);
+      } else if (opts?.manual) {
+        notifyErrorRef.current(err, msg);
+      }
     } finally {
-      setLoading(false);
+      isFetchingSettingsRef.current = false;
+      if (mountedRef.current) {
+        if (isFirstLoad) setLoading(false);
+        if (opts?.manual) setRefreshing(false);
+      }
     }
   }, [applyBundle]);
 
-  const loadJournal = useCallback(async () => {
-    setJournalLoading(true);
+  const loadJournal = useCallback(async (opts?: { manual?: boolean }) => {
+    if (isFetchingJournalRef.current) return;
+    isFetchingJournalRef.current = true;
+    if (!journalLoadedOnceRef.current || opts?.manual) {
+      setJournalLoading(true);
+    }
     try {
       const res = await api.getR32AuditJournal(150);
+      if (!mountedRef.current) return;
+      journalLoadedOnceRef.current = true;
+      setJournalError(null);
       setJournalEntries(Array.isArray(res?.entries) ? res.entries : []);
       setJournalSource(res?.source || 'firestore');
     } catch (err) {
-      notifyError(err, 'Impossible de charger le journal Admin Règle 32.');
+      if (!mountedRef.current) return;
+      const msg = err instanceof Error ? err.message : 'Impossible de charger le journal Admin Règle 32.';
+      setJournalError(msg);
+      if (opts?.manual) {
+        notifyErrorRef.current(err, msg);
+      }
     } finally {
-      setJournalLoading(false);
+      isFetchingJournalRef.current = false;
+      if (mountedRef.current) {
+        setJournalLoading(false);
+      }
     }
-  }, [notifyError]);
+  }, []);
 
+  // Strict single initial read on mount (zero re-run on parent re-renders)
   useEffect(() => {
     void loadSettings();
     void loadJournal();
-  }, [loadSettings, loadJournal]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
+  const hasBundle = Boolean(bundle);
   useEffect(() => {
-    if (!bundle) return;
+    if (!hasBundle) return;
     const unsub = subscribeR32AllLiveOnline({
+      onTaux: (cfg) => {
+        setBundle((prev) =>
+          prev && JSON.stringify(prev.taux) !== JSON.stringify(cfg)
+            ? { ...prev, taux: cfg }
+            : prev
+        );
+      },
+      onGlobalMessage: (cfg) => {
+        setBundle((prev) =>
+          prev && JSON.stringify(prev.global_message) !== JSON.stringify(cfg)
+            ? { ...prev, global_message: cfg }
+            : prev
+        );
+      },
+      onBandeAnnonces: (cfg) => {
+        setBundle((prev) =>
+          prev && JSON.stringify(prev.bande_annonces) !== JSON.stringify(cfg)
+            ? { ...prev, bande_annonces: cfg }
+            : prev
+        );
+      },
       onSlogan: (cfg: R32SloganConfig) => {
-        if (!editingRef.current.slogan) setSloganDraft(cfg.slogan);
-        setBundle((prev) => (prev ? { ...prev, slogan_defilant: cfg } : prev));
+        if (!editingRef.current.slogan) {
+          setSloganDraft((prev) => (prev === cfg.slogan ? prev : cfg.slogan));
+        }
+        setBundle((prev) =>
+          prev && (prev.slogan_defilant?.slogan !== cfg.slogan || prev.slogan_defilant?.updatedAt !== cfg.updatedAt)
+            ? { ...prev, slogan_defilant: cfg }
+            : prev
+        );
       },
       onMaintenanceStandby: (cfg) => {
-        if (!editingRef.current.maintenance) setMaintenanceDraft(cfg);
-        setBundle((prev) => (prev ? { ...prev, maintenance_standby: cfg } : prev));
+        if (!editingRef.current.maintenance) {
+          setMaintenanceDraft((prev) => (prev && JSON.stringify(prev) === JSON.stringify(cfg) ? prev : cfg));
+        }
+        setBundle((prev) =>
+          prev && JSON.stringify(prev.maintenance_standby) !== JSON.stringify(cfg)
+            ? { ...prev, maintenance_standby: cfg }
+            : prev
+        );
       },
       onPanneauEtat: (cfg) => {
-        if (!editingRef.current.panneau) setPanneauDraft(cfg);
-        setBundle((prev) => (prev ? { ...prev, panneau_etat: cfg } : prev));
+        if (!editingRef.current.panneau) {
+          setPanneauDraft((prev) => (prev && JSON.stringify(prev) === JSON.stringify(cfg) ? prev : cfg));
+        }
+        setBundle((prev) =>
+          prev && JSON.stringify(prev.panneau_etat) !== JSON.stringify(cfg)
+            ? { ...prev, panneau_etat: cfg }
+            : prev
+        );
       },
       onPartenairesConfig: (cfg) => {
-        if (!editingRef.current.partenaires) setPartenairesDraft(cfg);
-        setBundle((prev) => (prev ? { ...prev, partenaires_config: cfg } : prev));
+        if (!editingRef.current.partenaires) {
+          setPartenairesDraft((prev) => (prev && JSON.stringify(prev) === JSON.stringify(cfg) ? prev : cfg));
+        }
+        setBundle((prev) =>
+          prev && JSON.stringify(prev.partenaires_config) !== JSON.stringify(cfg)
+            ? { ...prev, partenaires_config: cfg }
+            : prev
+        );
       },
       onInscriptionsConfig: (cfg) => {
-        if (!editingRef.current.inscriptions) setInscriptionsDraft(cfg);
-        setBundle((prev) => (prev ? { ...prev, inscriptions_config: cfg } : prev));
+        if (!editingRef.current.inscriptions) {
+          setInscriptionsDraft((prev) => (prev && JSON.stringify(prev) === JSON.stringify(cfg) ? prev : cfg));
+        }
+        setBundle((prev) =>
+          prev && JSON.stringify(prev.inscriptions_config) !== JSON.stringify(cfg)
+            ? { ...prev, inscriptions_config: cfg }
+            : prev
+        );
       },
       onAssistantConfig: (cfg) => {
-        if (!editingRef.current.assistant) setAssistantDraft(cfg);
-        setBundle((prev) => (prev ? { ...prev, assistant_config: cfg } : prev));
+        if (!editingRef.current.assistant) {
+          setAssistantDraft((prev) => (prev && JSON.stringify(prev) === JSON.stringify(cfg) ? prev : cfg));
+        }
+        setBundle((prev) =>
+          prev && JSON.stringify(prev.assistant_config) !== JSON.stringify(cfg)
+            ? { ...prev, assistant_config: cfg }
+            : prev
+        );
       },
     });
     return () => unsub();
-  }, [Boolean(bundle)]);
+  }, [hasBundle]);
 
   const saveSetting = async (
     key: R32SettingKey,
@@ -180,11 +298,11 @@ export const AdminR32ControlsPanel: React.FC<AdminR32ControlsPanelProps> = ({
       if (res.bundle) {
         applyBundle(res.bundle, true);
       }
-      notifySuccess(okMsg);
+      notifySuccessRef.current(okMsg);
       void loadJournal();
-      onDataChanged();
+      onDataChangedRef.current();
     } catch (err) {
-      notifyError(err, `Échec d'enregistrement Firestore : ${label}`);
+      notifyErrorRef.current(err, `Échec d'enregistrement Firestore : ${label}`);
     } finally {
       setSavingKey(null);
     }
@@ -200,13 +318,13 @@ export const AdminR32ControlsPanel: React.FC<AdminR32ControlsPanelProps> = ({
       if (res.bundle) applyBundle(res.bundle, true);
       const seededCount = res.seededKeys?.length || 0;
       const skippedCount = res.skippedExistingKeys?.length || 0;
-      notifySuccess(
+      notifySuccessRef.current(
         `Initialisation terminée (${seededCount} créé(s), ${skippedCount} déjà présent(s) non écrasé(s)) - ${res.kinshasaTime}`
       );
       void loadJournal();
-      onDataChanged();
+      onDataChangedRef.current();
     } catch (err) {
-      notifyError(err, "Échec de l'initialisation des documents Firestore manquants.");
+      notifyErrorRef.current(err, "Échec de l'initialisation des documents Firestore manquants.");
     } finally {
       setSeeding(false);
     }
@@ -232,7 +350,7 @@ export const AdminR32ControlsPanel: React.FC<AdminR32ControlsPanelProps> = ({
     });
   }, [journalEntries, journalFilterKey, journalQuery]);
 
-  if (loading) {
+  if (loading && !hasLoadedOnceRef.current) {
     return (
       <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center space-y-3 shadow-sm">
         <RefreshCw className="w-6 h-6 text-[#00C2A8] animate-spin mx-auto" />
@@ -290,14 +408,15 @@ export const AdminR32ControlsPanel: React.FC<AdminR32ControlsPanelProps> = ({
           </button>
           <button
             type="button"
+            disabled={refreshing}
             onClick={() => {
-              void loadSettings();
-              void loadJournal();
+              void loadSettings({ manual: true });
+              void loadJournal({ manual: true });
             }}
-            className="px-3.5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer"
+            className="px-3.5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 disabled:opacity-60 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <RefreshCw className="w-4 h-4" />
-            Actualiser
+            <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+            {refreshing ? 'Actualisation...' : 'Actualiser'}
           </button>
         </div>
       </div>
@@ -821,7 +940,7 @@ export const AdminR32ControlsPanel: React.FC<AdminR32ControlsPanelProps> = ({
             />
             <button
               type="button"
-              onClick={() => void loadJournal()}
+              onClick={() => void loadJournal({ manual: true })}
               className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#071A3E] text-xs font-black inline-flex items-center gap-1.5 cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${journalLoading ? 'animate-spin' : ''}`} />
@@ -843,10 +962,16 @@ export const AdminR32ControlsPanel: React.FC<AdminR32ControlsPanelProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {journalLoading ? (
+              {journalLoading && !journalLoadedOnceRef.current ? (
                 <tr>
                   <td colSpan={6} className="py-8 text-center text-slate-500 font-semibold">
                     Chargement du journal...
+                  </td>
+                </tr>
+              ) : journalError && filteredJournal.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-6 text-center text-amber-800 bg-amber-50 font-semibold">
+                    {journalError}
                   </td>
                 </tr>
               ) : filteredJournal.length === 0 ? (

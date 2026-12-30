@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArrowRightLeft,
@@ -261,12 +261,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     };
   }, [serverVerifiedAdmin, firebaseAdminConnected]);
 
-  const notifySuccess = (msg: string) => {
+  const notifySuccess = useCallback((msg: string) => {
     setActionError(null);
     setActionNotice(msg);
-  };
+  }, []);
 
-  const toCleanFrenchError = (err: unknown, fallback: string): string => {
+  const toCleanFrenchError = useCallback((err: unknown, fallback: string): string => {
     let raw = err instanceof Error ? err.message : String(err || '');
     if (/^\s*\{/.test(raw)) {
       try {
@@ -283,15 +283,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return 'Session Firebase à rafraîchir ou connexion instable. Vos droits Boss serveur restent actifs — réessayez.';
     }
     return raw || fallback;
-  };
+  }, []);
 
-  const notifyError = (
+  const notifyError = useCallback((
     err: unknown,
     fallback = 'Action interrompue — vérifiez votre connexion ou rafraîchissez votre session Boss.'
   ) => {
     setActionNotice(null);
     setActionError(toCleanFrenchError(err, fallback));
-  };
+  }, [toCleanFrenchError]);
 
   const searchNeedle = globalSearch.trim().toLowerCase();
   const matchesSearch = (items: Array<string | undefined | null>) =>
