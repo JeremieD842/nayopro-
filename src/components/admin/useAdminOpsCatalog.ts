@@ -162,10 +162,9 @@ export function useAdminOpsCatalog(core: AdminCoreContext) {
         Boolean(res.marketWindow?.isOpen);
       localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
       window.dispatchEvent(new Event('nayopro_ciel_ouvert_updated'));
+      const timeStr = new Date().toLocaleTimeString();
       setActionNotice(
-        res.schedule.enabled
-          ? `BOUTON MARCHÉ CIEL OUVERT : ACTIVÉ (${res.schedule.mode} · ${res.schedule.dailyStartTime} - ${res.schedule.dailyEndTime} Kinshasa).`
-          : 'BOUTON MARCHÉ CIEL OUVERT : DÉSACTIVÉ — Le marché est immédiatement fermé pour le public (données conservées).'
+        `Enregistré pour tout le monde - ${timeStr} : ${res.schedule.enabled ? 'MARCHÉ ACTIVÉ' : 'MARCHÉ DÉSACTIVÉ'}`
       );
     } catch (e) {
       setActionError(e instanceof Error ? e.message : 'Erreur lors du basculement du marché Ciel Ouvert');
