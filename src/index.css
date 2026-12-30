@@ -304,3 +304,35 @@
   animation: colle 0.3s ease-in-out 1.8s;
 }
 
+@keyframes nayoTvWheelSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes nayoTvHandsSway {
+  0%, 100% {
+    transform: translateY(0px) rotate(-2deg);
+  }
+  50% {
+    transform: translateY(-1px) rotate(2deg);
+  }
+}
+
+.animate-nayo-tv-wheel {
+  animation: nayoTvWheelSpin 9s linear infinite;
+}
+
+.animate-nayo-tv-hands {
+  animation: nayoTvHandsSway 3.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-nayo-tv-wheel,
+  .animate-nayo-tv-hands {
+    animation: none;
+  }
+}

@@ -374,3 +374,166 @@ export function computeRule33MonthlyReport(params: {
     },
   };
 }
+
+export interface Rule33CleanupProviderInput {
+  id: string;
+  name: string;
+  profession?: string;
+  category: Rule33ProviderCategory;
+  subscriptionStatus?: string;
+  subscriptionEndAt?: string | null;
+  createdAt?: string;
+  verified?: boolean;
+  idVerified?: boolean;
+  verificationTier?: string;
+  rating?: number;
+  reviewCount?: number;
+}
+
+export interface Rule33CleanupCandidate {
+  id: string;
+  name: string;
+  profession: string;
+  category: Rule33ProviderCategory;
+  paymentState: Rule33AccountPaymentState;
+  subscriptionPaidActive: boolean;
+  current: {
+    verified: boolean;
+    idVerified: boolean;
+    verificationTier: string;
+    rating: number;
+    reviewCount: number;
+  };
+  realReviews: {
+    reviewCount: number;
+    ratingAverage: number;
+  };
+  proposedActions: {
+    verified: boolean;
+    idVerified: boolean;
+    verificationTier: string;
+    rating: number;
+    reviewCount: number;
+  };
+  reasons: string[];
+}
+
+export interface Rule33CleanupPreviewReport {
+  generatedAtIso: string;
+  totalScanned: number;
+  exemptAdminCount: number;
+  compliantCount: number;
+  flaggedCount: number;
+  candidates: Rule33CleanupCandidate[];
+}
+
+export function evaluateRule33CleanupCandidate(
+  provider: Rule33CleanupProviderInput,
+  reviewsStats: { count: number; sumRating: number } | undefined,
+  isBossOrAdmin: boolean,
+  nowMs = Date.now()
+): Rule33CleanupCandidate | null {
+  if (isBossOrAdmin) {
+    return null;
+  }
+
+  const category = normalizeRule33Category(provider.category);
+  const { state: paymentState, subscriptionPaidActive } = evaluateRule33PaymentState(
+    {
+      isBossOrAdmin: false,
+      subscriptionStatus: provider.subscriptionStatus,
+      subscriptionEndAt: provider.subscriptionEndAt,
+      createdAt: provider.createdAt,
+    },
+    nowMs
+  );
+
+  const currentVerified = Boolean(provider.verified);
+  const currentIdVerified = Boolean(provider.idVerified);
+  const currentTier = String(provider.verificationTier || 'NIVEAU_1').trim().toUpperCase() || 'NIVEAU_1';
+  const currentRating = Math.max(0, Math.min(5, Number(provider.rating) || 0));
+  const currentReviewCount = Math.max(0, Math.round(Number(provider.reviewCount) || 0));
+
+  const realReviewCount = Math.max(0, Math.round(Number(reviewsStats?.count) || 0));
+  const realRatingAverage =
+    realReviewCount > 0
+      ? Math.round(
+          (Math.max(0, Math.min(5 * realReviewCount, Number(reviewsStats?.sumRating) || 0)) / realReviewCount) * 10
+        ) / 10
+      : 0;
+
+  const meritEligibleForBadge = subscriptionPaidActive && realReviewCount > 0 && realRatingAverage >= 3.5;
+
+  const hasElevatedTier = currentTier !== 'NIVEAU_1' && currentTier !== 'EN_ATTENTE';
+  const hasAnyVerifiedFlag = currentVerified || currentIdVerified || hasElevatedTier;
+  const hasFabricatedRating = realReviewCount === 0 && currentRating > 0;
+  const hasRatingMismatch = realReviewCount > 0 && Math.abs(currentRating - realRatingAverage) > 0.05;
+  const hasReviewCountMismatch = currentReviewCount !== realReviewCount;
+
+  const reasons: string[] = [];
+  let nextVerified = currentVerified;
+  let nextIdVerified = currentIdVerified;
+  let nextTier = currentTier;
+  let nextRating = currentRating;
+  let nextReviewCount = currentReviewCount;
+
+  if (hasAnyVerifiedFlag && !meritEligibleForBadge) {
+    nextVerified = false;
+    nextIdVerified = false;
+    nextTier = 'NIVEAU_1';
+    if (!subscriptionPaidActive) {
+      reasons.push(`Badge vérifié retiré : aucun abonnement payé actif (${paymentState})`);
+    }
+    if (realReviewCount === 0) {
+      reasons.push('Badge vérifié retiré : 0 avis client réel enregistré');
+    } else if (realRatingAverage < 3.5) {
+      reasons.push(`Badge vérifié retiré : moyenne réelle insuffisante (${realRatingAverage.toFixed(1)}★ < 3,5★)`);
+    }
+  }
+
+  if (hasFabricatedRating) {
+    nextRating = 0;
+    reasons.push(`Fausse note retirée : ${currentRating.toFixed(1)}★ affichée avec 0 avis réel`);
+  } else if (hasRatingMismatch) {
+    nextRating = realRatingAverage;
+    reasons.push(`Note recalculée selon les avis réels (${currentRating.toFixed(1)}★ → ${realRatingAverage.toFixed(1)}★)`);
+  }
+
+  if (hasReviewCountMismatch) {
+    nextReviewCount = realReviewCount;
+    reasons.push(`Compteur d’avis aligné sur les avis réels (${currentReviewCount} → ${realReviewCount})`);
+  }
+
+  if (reasons.length === 0) {
+    return null;
+  }
+
+  return {
+    id: provider.id,
+    name: provider.name || 'Prestataire',
+    profession: provider.profession || '',
+    category,
+    paymentState,
+    subscriptionPaidActive,
+    current: {
+      verified: currentVerified,
+      idVerified: currentIdVerified,
+      verificationTier: currentTier,
+      rating: Math.round(currentRating * 10) / 10,
+      reviewCount: currentReviewCount,
+    },
+    realReviews: {
+      reviewCount: realReviewCount,
+      ratingAverage: realRatingAverage,
+    },
+    proposedActions: {
+      verified: nextVerified,
+      idVerified: nextIdVerified,
+      verificationTier: nextTier,
+      rating: Math.round(nextRating * 10) / 10,
+      reviewCount: nextReviewCount,
+    },
+    reasons,
+  };
+}
+

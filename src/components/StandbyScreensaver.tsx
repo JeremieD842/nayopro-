@@ -8,7 +8,6 @@ import {
   Eye,
   MapPin,
   Megaphone,
-  Moon,
   ShieldCheck,
   Sparkles,
   Square,
@@ -27,7 +26,6 @@ import {
   subscribeFestiveAnnouncementOnline,
   type FestiveAnnouncementConfig,
 } from '../lib/adminLiveBridge.ts';
-import { stripLiveKinshasaHeadline } from '../../shared/r32Settings.ts';
 import { formatPriceInCurrency, formatSpaced, resolveSubscriptionConfig, useCurrency } from '../lib/currency.tsx';
 import {
   getCategoryPriceForProfile,
@@ -235,11 +233,28 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
   const [brokenVideoUrls, setBrokenVideoUrls] = useState<Record<string, true>>({});
   const [isTvVideoPaused, setIsTvVideoPaused] = useState(false);
   const [isTvVideoScrubbing, setIsTvVideoScrubbing] = useState(false);
+  const [tvOverlayVisible, setTvOverlayVisible] = useState(true);
   const openedAtRef = useRef<number>(0);
   const standbyVideoRef = useRef<HTMLVideoElement | null>(null);
   const standbyAudioRef = useRef<HTMLAudioElement | null>(null);
   const tvRotationTimerRef = useRef<number | null>(null);
+  const tvOverlayHideTimerRef = useRef<number | null>(null);
   const tvSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const clearTvOverlayHideTimer = useCallback(() => {
+    if (tvOverlayHideTimerRef.current !== null) {
+      window.clearTimeout(tvOverlayHideTimerRef.current);
+      tvOverlayHideTimerRef.current = null;
+    }
+  }, []);
+
+  const revealTvOverlayFor3s = useCallback(() => {
+    setTvOverlayVisible(true);
+    clearTvOverlayHideTimer();
+    tvOverlayHideTimerRef.current = window.setTimeout(() => {
+      setTvOverlayVisible(false);
+    }, 3000);
+  }, [clearTvOverlayHideTimer]);
 
   const clearTvRotationTimer = useCallback(() => {
     if (tvRotationTimerRef.current !== null) {
@@ -332,16 +347,22 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
     onExitRef.current();
   }, []);
 
+  // Règle 33 : en veille, seul un compte avec abonnement ACTIF + vrais avis clients (≥ 3.5★) peut apparaître
   const featuredExpert = useMemo(() => {
-    const active = (experts || []).filter((e) => e.subscriptionStatus === 'ACTIF');
-    if (active.length === 0) return null;
-    const sorted = [...active].sort((a, b) => {
-      const aHasPhoto = Number(Boolean(getUsableMediaSrc(a.avatarDataUrl) || getUsableMediaSrc(a.photoUrl)));
-      const bHasPhoto = Number(Boolean(getUsableMediaSrc(b.avatarDataUrl) || getUsableMediaSrc(b.photoUrl)));
-      if (aHasPhoto !== bHasPhoto) return bHasPhoto - aHasPhoto;
+    const qualified = (experts || []).filter(
+      (e) =>
+        e.subscriptionStatus === 'ACTIF' &&
+        Number(e.reviewCount || 0) > 0 &&
+        Number(e.rating || 0) >= 3.5
+    );
+    if (qualified.length === 0) return null;
+    const sorted = [...qualified].sort((a, b) => {
       const aVer = Number(Boolean(a.verified));
       const bVer = Number(Boolean(b.verified));
       if (aVer !== bVer) return bVer - aVer;
+      if (Number(b.reviewCount || 0) !== Number(a.reviewCount || 0)) {
+        return Number(b.reviewCount || 0) - Number(a.reviewCount || 0);
+      }
       return (b.rating || 0) - (a.rating || 0);
     });
     return sorted[0] || null;
@@ -488,6 +509,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
   useEffect(() => {
     if (!isOpen) {
       setStandbyActive(false);
+      clearTvOverlayHideTimer();
       stopAllStandbyMediaRef.current();
       return;
     }
@@ -496,6 +518,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
     setSlideIndex(0);
     setAdPhotoIdx(0);
     setSonTVActive(false);
+    revealTvOverlayFor3s();
     if (typeof document !== 'undefined') {
       document.querySelectorAll('video').forEach((v) => {
         if (!v.paused) {
@@ -531,10 +554,11 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
 
     return () => {
       window.removeEventListener('keydown', onKeyDown);
+      clearTvOverlayHideTimer();
       stopAllStandbyMediaRef.current();
       setStandbyActive(false);
     };
-  }, [isOpen, exitStandby]);
+  }, [isOpen, exitStandby, clearTvOverlayHideTimer, revealTvOverlayFor3s]);
 
   const safeSlideIndex = slides.length > 0 ? slideIndex % slides.length : 0;
   const currentSlide = slides.length > 0 ? slides[safeSlideIndex] : undefined;
@@ -692,50 +716,52 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Mode Veille NAYOPRO"
-      onTouchStart={handleTvTouchStart}
+      onMouseMove={revealTvOverlayFor3s}
+      onClick={revealTvOverlayFor3s}
+      onTouchStart={(e) => {
+        revealTvOverlayFor3s();
+        handleTvTouchStart(e);
+      }}
       onTouchEnd={handleTvTouchEnd}
       className="fixed inset-0 z-[150] bg-[#041026] text-white flex flex-col justify-between overflow-hidden select-none"
     >
-      {/* Top TV Status Bar */}
-      <div className="relative z-20 flex flex-wrap items-center justify-between gap-2 px-4 sm:px-8 pt-4 pb-2 bg-gradient-to-b from-black/75 to-transparent">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-[#FFC107] text-[#071A3E] font-display font-black text-sm flex items-center justify-center shadow">
-            NP
-          </div>
-          <div>
-            <p className="font-display font-black text-sm sm:text-base tracking-tight text-white">
-              <span className="text-[#00C2A8]">NAYO</span><span className="text-[#FFC107]">PRO</span> · TV
-            </p>
-            <p className="text-[10px] font-bold uppercase tracking-widest text-[#FFC107] flex items-center gap-1">
-              <Moon className="w-3 h-3" />
-              <span>{tvHeadline?.trim() ? stripLiveKinshasaHeadline(tvHeadline) : 'VEILLE AUTOMATIQUE'}</span>
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onTouchStart={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              exitStandby();
-            }}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#FFC107] hover:bg-amber-300 text-[#071A3E] text-sm font-black shadow-lg transition-transform active:scale-95"
-          >
-            <X className="w-5 h-5" />
-            <span>
-              {tx(
-                lang,
-                'X QUITTER LA VEILLE',
-                'X BIMA NA VEILLE',
-                'X EXIT STANDBY',
-                'X TOKA STANDBY'
-              )}
-            </span>
-          </button>
+      {/* Logo animé discret seul en haut à gauche (roue + main, sans aucun texte) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed top-3 left-3 sm:top-4 sm:left-5 z-30 flex items-center justify-center opacity-75"
+      >
+        <div className="relative flex items-center w-12 h-7 rounded-lg bg-black/25 backdrop-blur-[2px] px-1">
+          <img
+            src="/assets/splash/bulle-bleue.png"
+            alt=""
+            className="w-6 h-6 object-contain animate-nayo-tv-wheel will-change-transform"
+          />
+          <img
+            src="/assets/splash/bulle-noire.png"
+            alt=""
+            className="w-6 h-6 object-contain -ml-1.5 animate-nayo-tv-hands will-change-transform"
+          />
         </div>
       </div>
+
+      {/* Bouton Quitter : un seul petit rond ✕ sans texte, auto-masqué après 3s d'inactivité */}
+      <button
+        type="button"
+        aria-label={tx(lang, 'Quitter la veille', 'Bima na veille', 'Exit standby', 'Toka standby')}
+        onTouchStart={(e) => {
+          e.stopPropagation();
+          revealTvOverlayFor3s();
+        }}
+        onClick={(e) => {
+          e.stopPropagation();
+          exitStandby();
+        }}
+        className={`fixed top-3 right-3 sm:top-4 sm:right-5 z-30 w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-sm border border-white/30 text-white flex items-center justify-center shadow-lg transition-opacity duration-300 cursor-pointer ${
+          tvOverlayVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+        }`}
+      >
+        <X className="w-4 h-4" />
+      </button>
 
       {/* Main Active Slide Content (Only 1 slide rendered at a time — toucher interagit avec les contrôles sans quitter) */}
       <div
@@ -760,7 +786,10 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
                     <ExpertAvatar name={exp.name} avatarKey={exp.avatarKey} size="lg" />
                   </div>
                 )}
-                {exp.verified && (
+                {exp.verified &&
+                  exp.subscriptionStatus === 'ACTIF' &&
+                  Number(exp.reviewCount || 0) > 0 &&
+                  Number(exp.rating || 0) >= 3.5 && (
                   <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-3 py-1 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-black shadow">
                     <BadgeCheck className="w-4 h-4" />
                     EXPERT VÉRIFIÉ
@@ -771,7 +800,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
               <div className="space-y-4 text-center md:text-left">
                 <div className="inline-flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-[#FFC107]">
                   <Sparkles className="w-4 h-4" />
-                  <span>EXPERT PRINCIPAL · NAYOPRO</span>
+                  <span>LAURÉAT MÉRITE · NAYOPRO</span>
                 </div>
 
                 <h2 className="font-display font-black text-2xl sm:text-4xl text-white leading-tight">
@@ -787,10 +816,12 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
                     <MapPin className="w-4 h-4 text-[#FFC107]" />
                     {exp.province ? `${exp.province} · ` : ''}{exp.commune}
                   </span>
-                  <span className="inline-flex items-center gap-1">
-                    <Star className="w-4 h-4 text-[#FFC107] fill-[#FFC107]" />
-                    {(exp.rating || 4.8).toFixed(1)} ({exp.reviewCount || 0} avis)
-                  </span>
+                  {Number(exp.reviewCount || 0) > 0 && Number(exp.rating || 0) > 0 && (
+                    <span className="inline-flex items-center gap-1">
+                      <Star className="w-4 h-4 text-[#FFC107] fill-[#FFC107]" />
+                      {Number(exp.rating).toFixed(1)} ({Number(exp.reviewCount)} avis)
+                    </span>
+                  )}
                 </div>
 
                 {exp.description && (
@@ -1424,8 +1455,8 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
         )}
       </div>
 
-      {/* Bottom Slide Dots & Loop Bar */}
-      <div className="relative z-20 px-4 sm:px-8 pb-5 pt-2 flex flex-col items-center gap-2 bg-gradient-to-t from-black/80 to-transparent">
+      {/* Bottom Slide Dots (discrets uniquement, sans phrase permanente) */}
+      <div className="relative z-20 px-4 sm:px-8 pb-4 pt-1 flex items-center justify-center">
         <div className="flex items-center gap-2">
           {slides.map((s, idx) => (
             <button
@@ -1433,21 +1464,19 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
+                revealTvOverlayFor3s();
                 stopAllStandbyMedia();
                 setIsTvVideoPaused(false);
                 setIsTvVideoScrubbing(false);
                 setSlideIndex(idx);
               }}
               aria-label={`Diapositive ${idx + 1}`}
-              className={`h-2 rounded-full transition-all ${
-                idx === safeSlideIndex ? 'w-8 bg-[#FFC107]' : 'w-2 bg-white/35 hover:bg-white/60'
+              className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                idx === safeSlideIndex ? 'w-7 bg-[#FFC107]' : 'w-1.5 bg-white/35 hover:bg-white/60'
               }`}
             />
           ))}
         </div>
-        <p className="text-[11px] font-bold text-slate-300 text-center">
-          VEILLE NAYOPRO · Touchez la vidéo pour les contrôles · Glissez gauche/droite pour changer de pub
-        </p>
       </div>
     </div>
   );

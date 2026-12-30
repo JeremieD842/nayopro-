@@ -2030,10 +2030,12 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                                   <h4 className="font-display font-bold text-sm text-[#071A3E] dark:text-white truncate">
                                     {exp.name || 'Expert NAYOPRO'}
                                   </h4>
-                                  <span className="inline-flex items-center gap-0.5 text-xs font-bold text-amber-600 shrink-0">
-                                    <Star className="w-3.5 h-3.5 fill-[#FFC107] text-[#FFC107]" />
-                                    {Number(exp.rating || 0) > 0 ? Number(exp.rating).toFixed(1) : '5.0'}
-                                  </span>
+                                  {Number(exp.reviewCount || 0) > 0 && Number(exp.rating || 0) > 0 && (
+                                    <span className="inline-flex items-center gap-0.5 text-xs font-bold text-amber-600 shrink-0">
+                                      <Star className="w-3.5 h-3.5 fill-[#FFC107] text-[#FFC107]" />
+                                      {Number(exp.rating).toFixed(1)}
+                                    </span>
+                                  )}
                                 </div>
                                 <p className="text-xs font-bold text-[#00C2A8] truncate">{exp.profession || 'Prestataire'}</p>
                                 <p className="text-[11px] text-slate-500 truncate">

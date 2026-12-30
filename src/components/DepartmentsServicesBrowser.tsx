@@ -382,10 +382,12 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-600 dark:text-slate-300 pt-0.5">
-                          <span className="inline-flex items-center gap-1 font-bold text-amber-500">
-                            <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                            {Number(exp.rating || 0) > 0 ? Number(exp.rating).toFixed(1) : '5.0'} ({Number(exp.reviewCount) || 0})
-                          </span>
+                          {Number(exp.reviewCount || 0) > 0 && Number(exp.rating || 0) > 0 && (
+                            <span className="inline-flex items-center gap-1 font-bold text-amber-500">
+                              <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                              {Number(exp.rating).toFixed(1)} ({Number(exp.reviewCount)})
+                            </span>
+                          )}
                           <span className="inline-flex items-center gap-1">
                             <MapPin className="w-3.5 h-3.5 text-slate-400" />
                             {exp.commune}

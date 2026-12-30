@@ -4783,7 +4783,9 @@ export async function verifyClientModeFromServer(): Promise<ClientVerificationSn
     ads,
     partners,
     products: products.filter((m) => m.featuredHome !== false),
-    featuredExperts: providers.filter((p) => (p.rating || 5) >= 3).slice(0, 12),
+    featuredExperts: providers
+      .filter((p) => Number(p.reviewCount || 0) > 0 && Number(p.rating || 0) >= 3.5)
+      .slice(0, 12),
     companies,
     checkedAtHeure: formatHeureCongo(),
   };

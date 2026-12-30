@@ -388,7 +388,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
   // UNIQUEMENT les Prestataires 3 à 5 étoiles en vedette (jamais toute la liste des experts sur l'accueil)
   const featuredTopProviders = useMemo(() => {
     const active = experts.filter(
-      (e) => e.subscriptionStatus === 'ACTIF' && (e.rating || 5) >= 3
+      (e) =>
+        e.subscriptionStatus === 'ACTIF' &&
+        Number(e.reviewCount || 0) > 0 &&
+        Number(e.rating || 0) >= 3.5
     );
     const sorted = [...active].sort((a, b) => {
       const aV = isExpertVerifiedStrict(a) ? 1 : 0;
@@ -1048,13 +1051,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         </button>
                         <p className="text-xs font-extrabold text-[#1490A8] truncate">{expert.profession}</p>
                         <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-slate-600 dark:text-slate-300">
-                          <span className="inline-flex items-center gap-1 font-bold text-amber-500 tabular-nums">
-                            <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                            {expert.rating > 0 ? expert.rating.toFixed(1) : '5.0'}
-                          </span>
+                          {Number(expert.reviewCount || 0) > 0 && Number(expert.rating || 0) > 0 && (
+                            <span className="inline-flex items-center gap-1 font-bold text-amber-500 tabular-nums">
+                              <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                              {Number(expert.rating).toFixed(1)}
+                            </span>
+                          )}
                           {isVerified && (
                             <>
-                              <span aria-hidden="true">·</span>
+                              {Number(expert.reviewCount || 0) > 0 && Number(expert.rating || 0) > 0 && (
+                                <span aria-hidden="true">·</span>
+                              )}
                               <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-bold">
                                 <CheckCircle2 className="w-3.5 h-3.5" />
                                 {t.verifiedBadgeLabel}

@@ -1,7 +1,22 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Award, BookOpen, RefreshCw, ShieldAlert, Star, ThumbsUp, Trophy } from 'lucide-react';
-import type { Rule33MonthlyReport, Rule33ProviderCategory } from '../../../shared/rule33Merit.ts';
-import { getAuthToken } from '../../lib/api.ts';
+import {
+  AlertTriangle,
+  Award,
+  BookOpen,
+  CheckCircle2,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  Star,
+  ThumbsUp,
+  Trophy,
+} from 'lucide-react';
+import type {
+  Rule33CleanupPreviewReport,
+  Rule33MonthlyReport,
+  Rule33ProviderCategory,
+} from '../../../shared/rule33Merit.ts';
+import { getAuthToken, getOptionalBossFirebaseIdToken } from '../../lib/api.ts';
 
 const CATEGORY_LABELS: Record<Rule33ProviderCategory, string> = {
   EXPERT: 'Experts',
@@ -24,6 +39,13 @@ export const AdminRule33Panel: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [activeCat, setActiveCat] = useState<Rule33ProviderCategory>('EXPERT');
 
+  const [cleanupPreview, setCleanupPreview] = useState<Rule33CleanupPreviewReport | null>(null);
+  const [cleanupLoading, setCleanupLoading] = useState(false);
+  const [cleanupApplying, setCleanupApplying] = useState(false);
+  const [cleanupConfirmed, setCleanupConfirmed] = useState(false);
+  const [cleanupError, setCleanupError] = useState<string | null>(null);
+  const [cleanupNotice, setCleanupNotice] = useState<string | null>(null);
+
   const fetchReport = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -45,6 +67,82 @@ export const AdminRule33Panel: React.FC = () => {
       setLoading(false);
     }
   }, []);
+
+  const fetchCleanupPreview = useCallback(async () => {
+    setCleanupLoading(true);
+    setCleanupError(null);
+    setCleanupNotice(null);
+    setCleanupConfirmed(false);
+    try {
+      const token = getAuthToken();
+      const res = await fetch('/api/admin/rule33/cleanup-preview', {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error || `HTTP ${res.status}`);
+      }
+      const data = (await res.json()) as { ok?: boolean; report?: Rule33CleanupPreviewReport };
+      if (!data.report) throw new Error('Rapport d’analyse absent.');
+      setCleanupPreview(data.report);
+    } catch (err) {
+      setCleanupError(
+        err instanceof Error ? err.message : 'Erreur lors de l’analyse des anciens comptes.'
+      );
+    } finally {
+      setCleanupLoading(false);
+    }
+  }, []);
+
+  const applyCleanup = useCallback(async () => {
+    if (!cleanupPreview || cleanupPreview.candidates.length === 0 || !cleanupConfirmed) return;
+    setCleanupApplying(true);
+    setCleanupError(null);
+    setCleanupNotice(null);
+    try {
+      const token = getAuthToken();
+      const fbToken = await getOptionalBossFirebaseIdToken(false);
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      if (fbToken) headers['X-Firebase-Id-Token'] = fbToken;
+
+      const res = await fetch('/api/admin/rule33/cleanup-apply', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          confirmBossValidation: true,
+          selectedIds: cleanupPreview.candidates.map((c) => c.id),
+        }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error || `HTTP ${res.status}`);
+      }
+      const data = (await res.json()) as {
+        ok?: boolean;
+        updatedCount?: number;
+        auditConfirmed?: boolean;
+        auditError?: string;
+      };
+      const count = Number(data.updatedCount || 0);
+      const journalNote = data.auditConfirmed
+        ? ' · Trace écrite dans journal_admin_r32.'
+        : data.auditError
+          ? ` · Trace serveur enregistrée (journal Firestore non confirmé : ${data.auditError}).`
+          : ' · Trace serveur enregistrée.';
+      setCleanupNotice(`${count} compte(s) nettoyé(s) selon la Règle 33${journalNote}`);
+      setCleanupConfirmed(false);
+      await Promise.all([fetchCleanupPreview(), fetchReport()]);
+    } catch (err) {
+      setCleanupError(
+        err instanceof Error ? err.message : 'Échec du nettoyage rétroactif Règle 33.'
+      );
+    } finally {
+      setCleanupApplying(false);
+    }
+  }, [cleanupPreview, cleanupConfirmed, fetchCleanupPreview, fetchReport]);
 
   useEffect(() => {
     void fetchReport();
@@ -193,10 +291,14 @@ export const AdminRule33Panel: React.FC = () => {
                         </span>
                       </td>
                       <td className="py-2 px-3 whitespace-nowrap font-mono-num">
-                        <span className="inline-flex items-center gap-1">
-                          <Star className="w-3 h-3 text-[#FFC107] fill-[#FFC107]" />
-                          {row.ratingAverage.toFixed(1)} ({row.reviewCount})
-                        </span>
+                        {row.reviewCount > 0 && row.ratingAverage > 0 ? (
+                          <span className="inline-flex items-center gap-1">
+                            <Star className="w-3 h-3 text-[#FFC107] fill-[#FFC107]" />
+                            {row.ratingAverage.toFixed(1)} ({row.reviewCount})
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">Aucun avis</span>
+                        )}
                       </td>
                       <td className="py-2 px-3 whitespace-nowrap font-mono-num">
                         <span className="inline-flex items-center gap-1">
@@ -260,6 +362,152 @@ export const AdminRule33Panel: React.FC = () => {
           )}
         </>
       )}
+
+      {/* Nettoyage rétroactif des anciens comptes — validation Boss obligatoire */}
+      <div className="rounded-2xl border-2 border-amber-300 bg-amber-50/60 p-4 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-0.5">
+            <h4 className="font-display font-black text-sm text-[#071A3E] flex items-center gap-1.5">
+              <AlertTriangle className="w-4 h-4 text-amber-600" />
+              Nettoyage rétroactif anciens comptes (validation Boss requise)
+            </h4>
+            <p className="text-[11px] text-slate-700">
+              Détecte les anciens comptes affichant un badge vérifié ou une fausse note (ex. 4,8★ avec 0 avis) sans abonnement payé actif ni avis clients réels.{' '}
+              <strong>Aucune modification n&apos;est appliquée avant votre clic de validation.</strong>{' '}
+              Les comptes Boss/Admin sont toujours exemptés.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void fetchCleanupPreview()}
+            disabled={cleanupLoading || cleanupApplying}
+            className="px-3.5 py-2 rounded-xl bg-[#071A3E] hover:bg-[#0c2758] disabled:opacity-60 text-[#FFC107] text-xs font-black inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+          >
+            <Search className={`w-3.5 h-3.5 ${cleanupLoading ? 'animate-pulse' : ''}`} />
+            <span>{cleanupLoading ? 'Analyse…' : 'Analyser les anciens comptes'}</span>
+          </button>
+        </div>
+
+        {cleanupError && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-800">
+            ✕ {cleanupError}
+          </div>
+        )}
+
+        {cleanupNotice && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 flex items-center gap-1.5">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{cleanupNotice}</span>
+          </div>
+        )}
+
+        {cleanupPreview && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              <div className="rounded-xl bg-white border border-slate-200 p-2.5">
+                <div className="text-[10px] font-bold text-slate-500">Comptes analysés</div>
+                <div className="font-black text-[#071A3E] font-mono-num">{cleanupPreview.totalScanned}</div>
+              </div>
+              <div className="rounded-xl bg-indigo-50 border border-indigo-200 p-2.5">
+                <div className="text-[10px] font-bold text-indigo-700">Boss/Admin exemptés</div>
+                <div className="font-black text-indigo-900 font-mono-num">{cleanupPreview.exemptAdminCount}</div>
+              </div>
+              <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-2.5">
+                <div className="text-[10px] font-bold text-emerald-700">Déjà conformes</div>
+                <div className="font-black text-emerald-900 font-mono-num">{cleanupPreview.compliantCount}</div>
+              </div>
+              <div className="rounded-xl bg-rose-50 border border-rose-200 p-2.5">
+                <div className="text-[10px] font-bold text-rose-700">À nettoyer</div>
+                <div className="font-black text-rose-900 font-mono-num">{cleanupPreview.flaggedCount}</div>
+              </div>
+            </div>
+
+            {cleanupPreview.candidates.length === 0 ? (
+              <div className="rounded-xl border border-emerald-200 bg-white px-3 py-3 text-xs font-bold text-emerald-800">
+                Aucun ancien compte non conforme détecté.
+              </div>
+            ) : (
+              <>
+                <div className="overflow-x-auto rounded-xl border border-amber-200 bg-white">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-amber-100/70 border-b border-amber-200 text-[10px] font-black uppercase text-[#071A3E]">
+                        <th className="py-2 px-3">Compte</th>
+                        <th className="py-2 px-3">État actuel</th>
+                        <th className="py-2 px-3">Raisons précises</th>
+                        <th className="py-2 px-3">Après correction</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {cleanupPreview.candidates.map((cand) => (
+                        <tr key={cand.id} className="align-top hover:bg-amber-50/40">
+                          <td className="py-2.5 px-3">
+                            <div className="font-bold text-[#071A3E]">{cand.name}</div>
+                            <div className="text-[10px] text-slate-500">
+                              {CATEGORY_LABELS[cand.category]} · {cand.profession || '—'}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-[11px] whitespace-nowrap">
+                            <div>
+                              Abo : <strong>{cand.paymentState}</strong>
+                            </div>
+                            <div>
+                              Badge : <strong>{cand.current.verified || cand.current.idVerified ? 'OUI' : 'NON'}</strong> ({cand.current.verificationTier})
+                            </div>
+                            <div>
+                              Note : <strong>{cand.current.rating > 0 ? `${cand.current.rating.toFixed(1)}★` : 'Aucune'}</strong> ({cand.current.reviewCount} avis stocké / {cand.realReviews.reviewCount} réel)
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-[11px] text-rose-800 space-y-0.5">
+                            {cand.reasons.map((reason, idx) => (
+                              <div key={idx}>• {reason}</div>
+                            ))}
+                          </td>
+                          <td className="py-2.5 px-3 text-[11px] text-slate-700 whitespace-nowrap">
+                            <div>
+                              Badge : <strong>{cand.proposedActions.verified ? 'OUI' : 'RETIRÉ'}</strong> ({cand.proposedActions.verificationTier})
+                            </div>
+                            <div>
+                              Note : <strong>{cand.proposedActions.rating > 0 ? `${cand.proposedActions.rating.toFixed(1)}★` : 'Masquée (0)'}</strong> ({cand.proposedActions.reviewCount} avis)
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <label className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-white px-3 py-2.5 text-xs text-[#071A3E] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={cleanupConfirmed}
+                    onChange={(e) => setCleanupConfirmed(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-[#071A3E] shrink-0"
+                  />
+                  <span>
+                    Je valide en tant que Boss le nettoyage des{' '}
+                    <strong>{cleanupPreview.candidates.length} compte(s)</strong> listés ci-dessus conformément à la Règle 33 (les comptes Boss/Admin restent exemptés).
+                  </span>
+                </label>
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={!cleanupConfirmed || cleanupApplying}
+                    onClick={() => void applyCleanup()}
+                    className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-black cursor-pointer transition-colors"
+                  >
+                    {cleanupApplying
+                      ? 'Application en cours…'
+                      : `Valider et appliquer le nettoyage (${cleanupPreview.candidates.length})`}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </div>
     </section>
   );
 };
+

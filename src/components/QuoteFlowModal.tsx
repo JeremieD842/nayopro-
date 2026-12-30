@@ -846,8 +846,14 @@ export const QuoteFlowModal: React.FC<QuoteFlowModalProps> = ({
                     <div className="min-w-0">
                       <p className="text-sm font-extrabold truncate">{provider.name}</p>
                       <p className="text-xs text-slate-300 flex items-center gap-1">
-                        <Star className="w-3.5 h-3.5 fill-[#FFC107] text-[#FFC107]" />
-                        {(provider.rating || 5).toFixed(1)} ★ · {provider.profession}
+                        {Number(provider.reviewCount || 0) > 0 && Number(provider.rating || 0) > 0 ? (
+                          <>
+                            <Star className="w-3.5 h-3.5 fill-[#FFC107] text-[#FFC107]" />
+                            {Number(provider.rating).toFixed(1)} ★ · {provider.profession}
+                          </>
+                        ) : (
+                          provider.profession
+                        )}
                       </p>
                     </div>
                   </div>

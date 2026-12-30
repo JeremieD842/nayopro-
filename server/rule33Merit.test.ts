@@ -9,6 +9,7 @@ import {
   computeRule33MonthlyReport,
   evaluateBestReaderMerit,
   evaluateProviderMerit,
+  evaluateRule33CleanupCandidate,
 } from '../shared/rule33Merit.ts';
 
 function runTests() {
@@ -178,7 +179,74 @@ function runTests() {
   assert.ok(bigReader.scoreBreakdown.timePoints > 0);
   assert.equal(bigReader.readingMinutes, 120);
 
+  // 6. Règle 33 — Nettoyage rétroactif des anciens comptes (validation Boss requise)
+  const legacyUnpaidFakeRating = evaluateRule33CleanupCandidate(
+    {
+      id: 'legacy-1',
+      name: 'Jérémie DIMBELE',
+      profession: 'Expert',
+      category: 'EXPERT',
+      subscriptionStatus: 'EN ATTENTE',
+      verified: true,
+      idVerified: true,
+      verificationTier: 'VERIFIE',
+      rating: 4.8,
+      reviewCount: 0,
+    },
+    undefined,
+    false,
+    now
+  );
+  assert.ok(legacyUnpaidFakeRating);
+  assert.equal(legacyUnpaidFakeRating.proposedActions.verified, false);
+  assert.equal(legacyUnpaidFakeRating.proposedActions.idVerified, false);
+  assert.equal(legacyUnpaidFakeRating.proposedActions.verificationTier, 'NIVEAU_1');
+  assert.equal(legacyUnpaidFakeRating.proposedActions.rating, 0);
+  assert.equal(legacyUnpaidFakeRating.proposedActions.reviewCount, 0);
+  assert.ok(legacyUnpaidFakeRating.reasons.some((r) => r.includes('4.8★')));
+  assert.ok(legacyUnpaidFakeRating.reasons.some((r) => r.includes('abonnement payé actif')));
+
+  // Boss/Admin toujours exempté
+  const exemptBoss = evaluateRule33CleanupCandidate(
+    {
+      id: 'boss-prov',
+      name: 'Boss Admin',
+      category: 'EXPERT',
+      subscriptionStatus: 'EN ATTENTE',
+      verified: true,
+      idVerified: true,
+      verificationTier: 'VERIFIE',
+      rating: 4.8,
+      reviewCount: 0,
+    },
+    undefined,
+    true,
+    now
+  );
+  assert.equal(exemptBoss, null);
+
+  // Compte payé actif avec vrais avis >= 3.5 et note cohérente : intouchable
+  const validMerited = evaluateRule33CleanupCandidate(
+    {
+      id: 'merit-ok',
+      name: 'Expert Méritant',
+      category: 'EXPERT',
+      subscriptionStatus: 'ACTIF',
+      subscriptionEndAt: '2027-02-01T00:00:00.000Z',
+      verified: true,
+      idVerified: true,
+      verificationTier: 'VERIFIE',
+      rating: 4.6,
+      reviewCount: 3,
+    },
+    { count: 3, sumRating: 13.8 },
+    false,
+    now
+  );
+  assert.equal(validMerited, null);
+
   console.log('rule33Merit.test.ts: PASS');
 }
 
 runTests();
+

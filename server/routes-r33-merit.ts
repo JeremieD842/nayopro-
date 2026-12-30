@@ -2,10 +2,15 @@ import type { Express, Request, Response } from 'express';
 import { isBossEmail } from '../shared/boss.ts';
 import {
   computeRule33MonthlyReport,
+  evaluateRule33CleanupCandidate,
   normalizeRule33Category,
+  type Rule33CleanupCandidate,
+  type Rule33CleanupPreviewReport,
   type Rule33ProviderInput,
   type Rule33ReaderStatsInput,
 } from '../shared/rule33Merit.ts';
+import { extractFirebaseIdTokenFromRequest } from './cielOuvertFirestore.ts';
+import { appendR32AuditJournalEntry } from './r32SettingsFirestore.ts';
 import {
   type AuthenticatedRequest,
   optionalAuth,
@@ -13,7 +18,7 @@ import {
   requireRole,
   sanitizeText,
 } from './serverContext.ts';
-import { getDb, saveDatabase } from './store.ts';
+import { addAdminLog, getDb, saveDatabase } from './store.ts';
 
 function buildRule33ReportFromDb() {
   const db = getDb();
@@ -107,6 +112,80 @@ function buildRule33ReportFromDb() {
   });
 }
 
+function buildRule33CleanupPreviewFromDb(): {
+  report: Rule33CleanupPreviewReport;
+  providersById: Map<string, ReturnType<typeof getDb>['providers'][number]>;
+} {
+  const db = getDb();
+  const usersById = new Map((db.users || []).map((u) => [u.id, u]));
+  const reviewsByProvider = new Map<string, { count: number; sumRating: number }>();
+
+  for (const rev of db.reviews || []) {
+    const pid = String(rev.providerId || '');
+    if (!pid) continue;
+    const prev = reviewsByProvider.get(pid) || { count: 0, sumRating: 0 };
+    prev.count += 1;
+    prev.sumRating += Math.max(0, Math.min(5, Number(rev.rating) || 0));
+    reviewsByProvider.set(pid, prev);
+  }
+
+  const providers = db.providers || [];
+  const providersById = new Map(providers.map((p) => [p.id, p]));
+  const candidates: Rule33CleanupCandidate[] = [];
+  let exemptAdminCount = 0;
+  let compliantCount = 0;
+  const nowMs = Date.now();
+
+  for (const p of providers) {
+    const owner = p.userId ? usersById.get(p.userId) : undefined;
+    const isBossOrAdmin = Boolean(
+      owner?.role === 'ADMIN' || isBossEmail(owner?.email) || isBossEmail(p.email)
+    );
+    if (isBossOrAdmin) {
+      exemptAdminCount += 1;
+      continue;
+    }
+
+    const candidate = evaluateRule33CleanupCandidate(
+      {
+        id: p.id,
+        name: p.name || 'Prestataire',
+        profession: p.profession || '',
+        category: normalizeRule33Category(p.accountCategory || p.accountType),
+        subscriptionStatus: p.subscriptionStatus || 'EN ATTENTE',
+        subscriptionEndAt: p.subscriptionEndAt || null,
+        createdAt: p.createdAt || '',
+        verified: Boolean(p.verified),
+        idVerified: Boolean(p.idVerified),
+        verificationTier: p.verificationTier || 'NIVEAU_1',
+        rating: Number(p.rating) || 0,
+        reviewCount: Number(p.reviewCount) || 0,
+      },
+      reviewsByProvider.get(p.id),
+      false,
+      nowMs
+    );
+
+    if (candidate) {
+      candidates.push(candidate);
+    } else {
+      compliantCount += 1;
+    }
+  }
+
+  return {
+    report: {
+      generatedAtIso: new Date(nowMs).toISOString(),
+      totalScanned: providers.length,
+      exemptAdminCount,
+      compliantCount,
+      flaggedCount: candidates.length,
+      candidates,
+    },
+    providersById,
+  };
+}
+
 export function registerRule33MeritRoutes(app: Express): void {
   // LECTURE PUBLIQUE DES GAGNANTS DU MOIS (sans email ni téléphone privé)
   app.get('/api/public/rule33/winners', (_req: Request, res: Response) => {
@@ -165,6 +244,128 @@ export function registerRule33MeritRoutes(app: Express): void {
       res.status(500).json({ error: 'Erreur chargement rapport Règle 33.' });
     }
   });
+
+  // APERÇU NETTOYAGE RÉTROACTIF RÈGLE 33 (ne modifie rien tant que le Boss n'a pas validé)
+  app.get(
+    '/api/admin/rule33/cleanup-preview',
+    requireAuth,
+    requireRole('ADMIN'),
+    (_req: AuthenticatedRequest, res: Response) => {
+      try {
+        const { report } = buildRule33CleanupPreviewFromDb();
+        res.json({ ok: true, report });
+      } catch (err) {
+        console.error('Erreur GET /api/admin/rule33/cleanup-preview:', err);
+        res.status(500).json({ error: 'Erreur analyse des anciens comptes Règle 33.' });
+      }
+    }
+  );
+
+  // APPLICATION NETTOYAGE RÉTROACTIF RÈGLE 33 (uniquement après validation explicite du Boss)
+  app.post(
+    '/api/admin/rule33/cleanup-apply',
+    requireAuth,
+    requireRole('ADMIN'),
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        if (req.body?.confirmBossValidation !== true) {
+          res.status(400).json({
+            error: 'Validation explicite du Boss requise avant toute modification des anciens comptes.',
+          });
+          return;
+        }
+
+        const requestedIds = Array.isArray(req.body?.selectedIds)
+          ? new Set(req.body.selectedIds.map((v: unknown) => String(v || '').trim()).filter(Boolean))
+          : null;
+
+        const db = getDb();
+        const { report, providersById } = buildRule33CleanupPreviewFromDb();
+        const targets = requestedIds
+          ? report.candidates.filter((c) => requestedIds.has(c.id))
+          : report.candidates;
+
+        if (targets.length === 0) {
+          res.json({
+            ok: true,
+            updatedCount: 0,
+            updatedIds: [],
+            auditConfirmed: false,
+            message: 'Aucun compte non conforme à nettoyer.',
+          });
+          return;
+        }
+
+        const updatedIds: string[] = [];
+        const updatedNames: string[] = [];
+        for (const candidate of targets) {
+          const prov = providersById.get(candidate.id);
+          if (!prov) continue;
+          prov.verified = candidate.proposedActions.verified;
+          prov.idVerified = candidate.proposedActions.idVerified;
+          prov.verificationTier = candidate.proposedActions.verificationTier as typeof prov.verificationTier;
+          prov.rating = candidate.proposedActions.rating;
+          prov.reviewCount = candidate.proposedActions.reviewCount;
+          updatedIds.push(candidate.id);
+          updatedNames.push(candidate.name);
+        }
+
+        if (updatedIds.length > 0) {
+          saveDatabase(db);
+          const storedAdmin = req.authUser?.id
+            ? db.users?.find((u) => u.id === req.authUser?.id)
+            : undefined;
+          const actorName = storedAdmin?.name || req.authUser?.email || 'Boss NAYOpro';
+          const summaryNames = updatedNames.slice(0, 6).join(', ');
+          const extraCount = updatedNames.length > 6 ? ` (+${updatedNames.length - 6})` : '';
+          addAdminLog(
+            'Nettoyage rétroactif Règle 33 (validé par le Boss)',
+            `${updatedIds.length} compte(s) nettoyé(s) : ${summaryNames}${extraCount}`,
+            actorName
+          );
+
+          let auditConfirmed = false;
+          let auditError: string | undefined;
+          try {
+            const auditRes = await appendR32AuditJournalEntry(
+              {
+                settingKey: 'regle33_cleanup',
+                settingLabel: 'Nettoyage rétroactif anciens comptes (Règle 33)',
+                firestorePath: 'providers (serveur)',
+                oldValue: `${updatedIds.length} compte(s) avec badges ou fausses notes sans mérite`,
+                newValue: `Nettoyés sur validation Boss : ${summaryNames}${extraCount}`,
+                actor: {
+                  uid: req.authUser?.id || 'admin',
+                  email: req.authUser?.email || storedAdmin?.email || 'admin@nayopro.pro',
+                  name: actorName,
+                },
+                source: 'admin_rule33_cleanup_apply',
+              },
+              { firebaseIdToken: extractFirebaseIdTokenFromRequest(req) }
+            );
+            auditConfirmed = Boolean(auditRes.ok && auditRes.firestoreConfirmed);
+            if (!auditConfirmed) auditError = auditRes.error;
+          } catch (err) {
+            auditError = err instanceof Error ? err.message : 'Journal Firestore indisponible.';
+          }
+
+          res.json({
+            ok: true,
+            updatedCount: updatedIds.length,
+            updatedIds,
+            auditConfirmed,
+            ...(auditError ? { auditError } : {}),
+          });
+          return;
+        }
+
+        res.json({ ok: true, updatedCount: 0, updatedIds: [], auditConfirmed: false });
+      } catch (err) {
+        console.error('Erreur POST /api/admin/rule33/cleanup-apply:', err);
+        res.status(500).json({ error: 'Erreur lors du nettoyage rétroactif Règle 33.' });
+      }
+    }
+  );
 
   // ENREGISTREMENT RÉEL DE LECTURE BIBLIOTHÈQUE (temps lu même pour un grand livre non terminé)
   app.post('/api/bibliotheque/reading-session', optionalAuth, (req: AuthenticatedRequest, res: Response) => {

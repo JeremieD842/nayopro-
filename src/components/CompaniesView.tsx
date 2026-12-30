@@ -298,7 +298,8 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
             const cat = inferCategory(comp);
             const isRecruitment = cat === 'RECRUTEMENT' || comp.pricingMode === 'NO_PRICE';
             const isProduct = cat === 'VENTE';
-            const stars = Math.min(5, Math.max(1, Math.round(comp.rating || 5)));
+            const hasRealRating = Number(comp.reviewCount || 0) > 0 && Number(comp.rating || 0) > 0;
+            const stars = hasRealRating ? Math.min(5, Math.max(1, Math.round(Number(comp.rating)))) : 0;
 
             return (
             <div
@@ -332,15 +333,17 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
                     </div>
                     <p className="text-sm font-semibold text-slate-700 mt-0.5">{comp.profession}</p>
                     <div className="flex items-center gap-2 mt-1 flex-wrap">
-                      <span className="inline-flex items-center gap-0.5 text-xs font-bold text-[#0A2A5E]">
-                        {Array.from({ length: 5 }).map((_, idx) => (
-                          <Star
-                            key={idx}
-                            className={`w-3.5 h-3.5 ${idx < stars ? 'fill-[#FFC107] text-[#FFC107]' : 'text-slate-300'}`}
-                          />
-                        ))}
-                        <span className="ml-1">{(comp.rating || 5).toFixed(1)}</span>
-                      </span>
+                      {hasRealRating && (
+                        <span className="inline-flex items-center gap-0.5 text-xs font-bold text-[#0A2A5E]">
+                          {Array.from({ length: 5 }).map((_, idx) => (
+                            <Star
+                              key={idx}
+                              className={`w-3.5 h-3.5 ${idx < stars ? 'fill-[#FFC107] text-[#FFC107]' : 'text-slate-300'}`}
+                            />
+                          ))}
+                          <span className="ml-1">{Number(comp.rating).toFixed(1)}</span>
+                        </span>
+                      )}
                       <span className="text-xs text-slate-500 flex items-center gap-1">
                         <MapPin className="w-3.5 h-3.5 text-[#00C2A8]" />
                         {comp.province ? `${comp.province} · ` : ''}

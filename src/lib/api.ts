@@ -422,7 +422,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   return data as T;
 }
 
-async function getOptionalBossFirebaseIdToken(interactive = false): Promise<string | undefined> {
+export async function getOptionalBossFirebaseIdToken(interactive = false): Promise<string | undefined> {
   if (typeof window === 'undefined') return undefined;
   try {
     if (interactive) {
