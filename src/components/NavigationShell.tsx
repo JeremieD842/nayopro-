@@ -124,26 +124,34 @@ export const TopBar: React.FC<TopBarProps> = ({
     const goOnline = () => setIsOnline(true);
     const goOffline = () => setIsOnline(false);
     const syncCielOuvert = () => setCielOuvertActive(getCielOuvertSessionState().active);
-    api
-      .getCielOuvertState()
-      .then((res) => {
-        if (res?.schedule) {
-          const isClientOpen =
-            !res.closed &&
-            Boolean(res.schedule.enabled) &&
-            res.schedule.mode !== 'FERME' &&
-            Boolean(res.marketWindow?.isOpen);
-          setCielOuvertActive(isClientOpen);
-          localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
-          window.dispatchEvent(new Event('nayopro_ciel_ouvert_updated'));
-        }
-      })
-      .catch(() => {});
+
+    const checkState = () => {
+      api
+        .getCielOuvertState()
+        .then((res) => {
+          if (res?.schedule) {
+            const isClientOpen =
+              !res.closed &&
+              Boolean(res.schedule.enabled) &&
+              res.schedule.mode !== 'FERME' &&
+              Boolean(res.marketWindow?.isOpen);
+            setCielOuvertActive(isClientOpen);
+            localStorage.setItem('nayopro_ciel_ouvert_active', isClientOpen ? 'true' : 'false');
+            window.dispatchEvent(new Event('nayopro_ciel_ouvert_updated'));
+          }
+        })
+        .catch(() => {});
+    };
+
+    checkState();
+    const intervalTimer = setInterval(checkState, 10000);
+
     window.addEventListener('online', goOnline);
     window.addEventListener('offline', goOffline);
     window.addEventListener('nayopro_ciel_ouvert_updated', syncCielOuvert);
     window.addEventListener('storage', syncCielOuvert);
     return () => {
+      clearInterval(intervalTimer);
       window.removeEventListener('online', goOnline);
       window.removeEventListener('offline', goOffline);
       window.removeEventListener('nayopro_ciel_ouvert_updated', syncCielOuvert);

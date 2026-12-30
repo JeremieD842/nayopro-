@@ -298,9 +298,11 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
   const [festiveType, setFestiveType] = React.useState<FestiveEventType>(initialFestive.type);
   const [festiveColor, setFestiveColor] = React.useState<FestiveColorTheme>(initialFestive.color);
   const [festiveSavedNotice, setFestiveSavedNotice] = React.useState<string | null>(null);
+  const isEditingFestiveRef = React.useRef(false);
 
   React.useEffect(() => {
     const syncFestiveFromStorage = () => {
+      if (isEditingFestiveRef.current) return;
       const cfg = getFestiveAnnouncement();
       setFestiveEnabled(cfg.enabled);
       setFestiveText(cfg.text);
@@ -310,6 +312,7 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
     window.addEventListener('nayopro_festive_announcement_updated', syncFestiveFromStorage);
     window.addEventListener('storage', syncFestiveFromStorage);
     const unsubFirestore = subscribeFestiveAnnouncementOnline((cfg) => {
+      if (isEditingFestiveRef.current) return;
       setFestiveEnabled(cfg.enabled);
       setFestiveText(cfg.text);
       setFestiveType(cfg.type);
@@ -323,6 +326,7 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
   }, []);
 
   const handleSaveFestiveAnnouncement = () => {
+    isEditingFestiveRef.current = false;
     const saved = saveFestiveAnnouncement({
       enabled: festiveEnabled,
       text: festiveText.trim().slice(0, FESTIVE_ANNOUNCEMENT_MAX_LENGTH),
@@ -333,15 +337,15 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
     setFestiveText(saved.text);
     setFestiveType(saved.type);
     setFestiveColor(saved.color);
-    const typeLabel = FESTIVE_TYPE_OPTIONS.find((o) => o.value === saved.type)?.label || 'Annonce simple';
+    const timeStr = new Date().toLocaleTimeString();
     const msg = saved.enabled
       ? saved.text
-        ? `Annonce enregistrée et activée (${typeLabel}) : "${saved.text}"`
-        : 'Annonce enregistrée (ajoutez un texte pour la rendre visible sur l’accueil public).'
-      : 'Annonce enregistrée et désactivée : l’espace est masqué sur l’accueil public.';
+        ? `Publié pour tout le monde - ${timeStr} : "${saved.text}"`
+        : `Publié pour tout le monde - ${timeStr} (Annonce activée sans texte).`
+      : `Enregistré et masqué sur l'accueil - ${timeStr}.`;
     setFestiveSavedNotice(msg);
-    notifySuccess(saved.enabled ? 'Annonce Fêtes activée et enregistrée' : 'Annonce Fêtes désactivée et enregistrée');
-    setTimeout(() => setFestiveSavedNotice(null), 5000);
+    notifySuccess(saved.enabled ? 'Annonce Fêtes publiée pour tout le monde' : 'Annonce Fêtes masquée');
+    setTimeout(() => setFestiveSavedNotice(null), 6000);
   };
 
   const [assistantReport, setAssistantReport] = React.useState<AssistantReportSummary>(() =>
@@ -1942,7 +1946,10 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
                   type="text"
                   maxLength={FESTIVE_ANNOUNCEMENT_MAX_LENGTH}
                   value={festiveText}
-                  onChange={(e) => setFestiveText(e.target.value)}
+                  onChange={(e) => {
+                    isEditingFestiveRef.current = true;
+                    setFestiveText(e.target.value);
+                  }}
                   placeholder="Ex. : Joyeux Noël et Bonne Année à tous sur NAYOpro !"
                   className="w-full rounded-xl border-2 border-slate-300 px-4 py-2.5 text-sm sm:text-base font-bold text-slate-900 focus:outline-none focus:border-[#00C2A8] bg-slate-50 focus:bg-white"
                 />
@@ -2038,7 +2045,7 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
                   onClick={handleSaveFestiveAnnouncement}
                   className="px-6 py-2.5 rounded-xl bg-[#00C2A8] hover:bg-[#00a892] text-[#071A3E] font-black text-sm sm:text-base transition-colors whitespace-nowrap shadow-xs"
                 >
-                  Enregistrer l&apos;annonce
+                  Enregistrer et publier pour tout le monde
                 </button>
               </div>
             </div>
