@@ -2983,9 +2983,9 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                   ? `${globalMessage.subtitle} · ${globalMessage.title || 'Statut : Compte Gratuit'}`
                   : tx(
                       lang,
-                      'Inscription gratuite - Abonnement payant à partir de Janvier · Statut : Compte Gratuit - En attente Janvier',
-                      'Bokomi ofele - Abonnement ya kofuta ekobanda na Janvier · Compte Ofele - Kozela Janvier',
-                      'Free registration - Paid subscription starts in January · Status: Free Account - Pending January'
+                      'Inscription gratuite · Statut : Compte en attente d\'activation, paiement non effectué',
+                      'Bokomi ofele · Compte ezali kozela kofungwama, lifuti esalami nanu te',
+                      'Free registration · Status: Account pending activation, payment not completed'
                     )}
               </p>
             )}

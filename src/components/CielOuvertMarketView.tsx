@@ -29,6 +29,11 @@ import {
 } from 'lucide-react';
 import { api, uploadMediaToCloudinary } from '../lib/api.ts';
 import {
+  sanitizePayerNameForPrefill,
+  sanitizePayerPhoneForPrefill,
+  validatePayerIdentity,
+} from '../../shared/paymentValidation.ts';
+import {
   broadcastCielOuvertSchedule,
   formatKinshasaClockTime,
   subscribeCielOuvertOnline,
@@ -148,8 +153,8 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
   const [showReserveModal, setShowReserveModal] = useState(false);
   const [resFormulaId, setResFormulaId] = useState<CielOuvertFormulaId>('6H');
   const [resDurationDays, setResDurationDays] = useState(1);
-  const [resName, setResName] = useState(currentUser?.name || '');
-  const [resPhone, setResPhone] = useState(currentUser?.phone || '');
+  const [resName, setResName] = useState(() => sanitizePayerNameForPrefill(currentUser?.name));
+  const [resPhone, setResPhone] = useState(() => sanitizePayerPhoneForPrefill(currentUser?.phone));
   const [resProvince, setResProvince] = useState(currentUser?.province || 'Kinshasa');
   const [resCommune, setResCommune] = useState(currentUser?.commune || 'Gombe');
   const [resVoterRef, setResVoterRef] = useState('');
@@ -187,8 +192,8 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
   const [viewingTable, setViewingTable] = useState<CielOuvertTableRecord | null>(null);
   const [checkoutProduct, setCheckoutProduct] = useState<CielOuvertProduct | null>(null);
   const [checkoutQty, setCheckoutQty] = useState(1);
-  const [checkoutBuyerName, setCheckoutBuyerName] = useState(currentUser?.name || '');
-  const [checkoutBuyerPhone, setCheckoutBuyerPhone] = useState(currentUser?.phone || '');
+  const [checkoutBuyerName, setCheckoutBuyerName] = useState(() => sanitizePayerNameForPrefill(currentUser?.name));
+  const [checkoutBuyerPhone, setCheckoutBuyerPhone] = useState(() => sanitizePayerPhoneForPrefill(currentUser?.phone));
   const [checkoutOperator, setCheckoutOperator] = useState('M-Pesa');
   const [checkoutRef, setCheckoutRef] = useState('');
   const [checkoutBusy, setCheckoutBusy] = useState(false);
@@ -380,8 +385,8 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
       onRequireAuth();
       return;
     }
-    setResName(currentUser.name || '');
-    setResPhone(currentUser.phone || '');
+    setResName(sanitizePayerNameForPrefill(currentUser.name));
+    setResPhone(sanitizePayerPhoneForPrefill(currentUser.phone));
     setResProvince(currentUser.province || 'Kinshasa');
     setResCommune(currentUser.commune || 'Gombe');
     setResPhotoUrl(currentUser.avatarDataUrl || '');
@@ -404,9 +409,16 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
       setResError('Prenez une vraie photo avec votre appareil photo (photo obligatoire).');
       return;
     }
-    if (!isBoss && resTxRef.trim().length < 3) {
-      setResError('Entrez la référence Mobile Money du paiement.');
-      return;
+    if (!isBoss) {
+      const idCheck = validatePayerIdentity({ fullName: resName, phone: resPhone });
+      if (!idCheck.ok) {
+        setResError(idCheck.message || 'Vérifiez votre nom complet et VOTRE numéro Mobile Money.');
+        return;
+      }
+      if (resTxRef.trim().length < 3) {
+        setResError('Entrez la référence Mobile Money du paiement.');
+        return;
+      }
     }
 
     setResBusy(true);
@@ -546,14 +558,22 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
     e.preventDefault();
     if (!viewingTable || !checkoutProduct) return;
     setCheckoutErr(null);
+    const buyerCheck = validatePayerIdentity({
+      fullName: checkoutBuyerName,
+      phone: checkoutBuyerPhone,
+    });
+    if (!buyerCheck.ok) {
+      setCheckoutErr(buyerCheck.message || 'Vérifiez votre nom complet et VOTRE numéro Mobile Money.');
+      return;
+    }
     setCheckoutBusy(true);
     try {
       const res = await api.placeCielOuvertOrder({
         tableId: viewingTable.id,
         productId: checkoutProduct.id,
         quantity: checkoutQty,
-        buyerName: checkoutBuyerName.trim() || currentUser?.name || 'Client NAYOpro',
-        buyerPhone: checkoutBuyerPhone.trim() || currentUser?.phone || '+243000000000',
+        buyerName: buyerCheck.cleanName || checkoutBuyerName.trim(),
+        buyerPhone: buyerCheck.normalizedPhone || checkoutBuyerPhone.trim(),
         operator: checkoutOperator,
         transactionRef: checkoutRef.trim() || `PAY-${Date.now().toString(36).toUpperCase()}`,
       });

@@ -2,6 +2,7 @@
 import crypto from 'node:crypto';
 import type { Express } from 'express';
 import { extractCdfFromLabel } from '../src/lib/currencyMath.ts';
+import { validatePayerIdentity } from '../shared/paymentValidation.ts';
 import {
   getCommuneCoords,
   getProviderCoords,
@@ -1598,6 +1599,23 @@ export function registerCommerceRoutes(app: Express): void {
     const apiToken = typeof body.apiToken === 'string' ? body.apiToken.trim() : '';
     const merchantId = typeof body.merchantId === 'string' ? body.merchantId.trim() : '';
     const mode = body.mode === 'PAWAPAY_AUTO' ? 'PAWAPAY_AUTO' : 'MANUEL';
+    const payerName = typeof body.payerName === 'string' ? body.payerName.trim() : '';
+    const payerPhone = typeof body.payerPhone === 'string' ? body.payerPhone.trim() : '';
+
+    const db = getDb();
+    const identityCheck = validatePayerIdentity({
+      fullName: payerName,
+      phone: payerPhone,
+      paymentNumbers: db.paymentNumbers || db.subscriptionConfig?.paymentNumbers,
+    });
+    if (!identityCheck.ok) {
+      res.status(400).json({
+        ok: false,
+        unavailable: false,
+        message: identityCheck.message,
+      });
+      return;
+    }
 
     if (
       mode !== 'PAWAPAY_AUTO' ||

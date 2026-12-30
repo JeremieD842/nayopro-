@@ -59,7 +59,7 @@ export const NayoLogo: React.FC<{ compact?: boolean; dark?: boolean; showSlogan?
       </div>
       {showSlogan && (
         <span
-          className={`text-[9px] font-display font-extrabold tracking-[0.14em] uppercase mt-1 whitespace-nowrap ${
+          className={`text-[8px] sm:text-[9px] font-display font-extrabold tracking-[0.06em] sm:tracking-[0.12em] uppercase mt-1 leading-tight break-words max-w-full ${
             dark ? 'text-[#00C2A8]' : 'text-[#071A3E]'
           }`}
         >

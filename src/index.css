@@ -336,3 +336,34 @@
     animation: none;
   }
 }
+
+/* Mode Léger 2G : effet réel visible — arrêt des animations décoratives, flous et ombres lourdes */
+html.nayo-light-mode .animate-nayo-marquee,
+html.nayo-light-mode .animate-slogan-marquee,
+html.nayo-light-mode .animate-festive-float,
+html.nayo-light-mode .animate-festive-sway,
+html.nayo-light-mode .animate-festive-glow,
+html.nayo-light-mode .animate-pulse,
+html.nayo-light-mode .animate-bounce,
+html.nayo-light-mode .animate-nayo-tv-wheel,
+html.nayo-light-mode .animate-nayo-tv-hands {
+  animation: none !important;
+}
+
+html.nayo-light-mode .backdrop-blur-md,
+html.nayo-light-mode .backdrop-blur-sm,
+html.nayo-light-mode .backdrop-blur-xs {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html.nayo-light-mode img {
+  image-rendering: auto;
+}
+
+html.nayo-light-mode .shadow-2xl,
+html.nayo-light-mode .shadow-xl,
+html.nayo-light-mode .shadow-lg {
+  box-shadow: 0 1px 3px rgba(7, 26, 62, 0.1) !important;
+}
+

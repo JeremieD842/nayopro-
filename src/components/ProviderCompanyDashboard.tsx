@@ -139,20 +139,94 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
   globalMessage,
 }) => {
   const { currency: globalCurrency, formatTriple, rates } = useCurrency();
-  const { lang, t } = useLanguage();
+  const { lang, t, lightMode } = useLanguage();
 
-  const [provider, setProvider] = useState<ExpertProfile | null>(null);
-  const [quotes, setQuotes] = useState<QuoteRequest[]>([]);
-  const [reviews, setReviews] = useState<Review[]>([]);
-  const [payments, setPayments] = useState<SubscriptionPayment[]>([]);
-  const [jobs, setJobs] = useState<JobOffer[]>([]);
-  const [applications, setApplications] = useState<JobApplication[]>([]);
-  const [products, setProducts] = useState<MaterialItem[]>([]);
-  const [ads, setAds] = useState<BillboardAd[]>([]);
-  const [urgentDemands, setUrgentDemands] = useState<WaitingDemand[]>([]);
-  const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
+  const dashboardCacheKey = `nayopro_provider_dashboard_cache_v1:${currentUser.id}`;
+  const buildSessionFallbackProvider = (): ExpertProfile => {
+    const inferredAccountType: 'PRESTATAIRE' | 'ENTREPRISE' =
+      currentUser.role === 'ENTREPRISE' ? 'ENTREPRISE' : 'PRESTATAIRE';
+    const inferredCategory =
+      currentUser.role === 'ENTREPRISE' ? 'ENTREPRISE' : 'EXPERT';
+    const defaultCommune = currentUser.commune || 'Gombe';
+    return {
+      id: currentUser.providerId || currentUser.id,
+      userId: currentUser.id,
+      accountType: inferredAccountType,
+      accountCategory: inferredCategory,
+      matricule: currentUser.matricule,
+      name: currentUser.name || currentUser.matricule || 'Compte NAYOPRO',
+      profession: inferredCategory === 'ENTREPRISE' ? 'Entreprise' : 'Expert',
+      departmentId: 'batiment',
+      province: currentUser.province || 'Kinshasa',
+      commune: defaultCommune,
+      quartier: '',
+      zones: [defaultCommune],
+      phone: currentUser.phone || '',
+      whatsapp: currentUser.phone || '',
+      email: currentUser.email || '',
+      priceCdf: null,
+      priceLabel: '',
+      description: '',
+      rating: 0,
+      reviewCount: 0,
+      viewsCount: 0,
+      requestsCount: 0,
+      declaredRevenueCdf: 0,
+      verified: false,
+      availability: 'Disponible',
+      subscriptionStatus: currentUser.subscriptionStatus || 'EN ATTENTE',
+      subscriptionStartAt: currentUser.subscriptionStartAt ?? null,
+      subscriptionEndAt: currentUser.subscriptionEndAt ?? null,
+      subscriptionCategory: currentUser.subscriptionCategory,
+      activationSource: currentUser.activationSource,
+      avatarKey: 'batiment',
+      avatarDataUrl: currentUser.avatarDataUrl,
+      realizations: [],
+      createdAt: currentUser.createdAt || new Date().toISOString(),
+    };
+  };
+
+  const readCachedDashboard = (): {
+    provider?: ExpertProfile;
+    quotes?: QuoteRequest[];
+    reviews?: Review[];
+    payments?: SubscriptionPayment[];
+    jobs?: JobOffer[];
+    applications?: JobApplication[];
+    products?: MaterialItem[];
+    ads?: BillboardAd[];
+    urgentDemands?: WaitingDemand[];
+    invoices?: InvoiceRecord[];
+    savedAt?: string;
+  } | null => {
+    try {
+      if (typeof window === 'undefined' || !window.localStorage) return null;
+      const raw = window.localStorage.getItem(dashboardCacheKey);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const initialCached = readCachedDashboard();
+  const [provider, setProvider] = useState<ExpertProfile>(
+    () => initialCached?.provider || buildSessionFallbackProvider()
+  );
+  const [quotes, setQuotes] = useState<QuoteRequest[]>(() => initialCached?.quotes || []);
+  const [reviews, setReviews] = useState<Review[]>(() => initialCached?.reviews || []);
+  const [payments, setPayments] = useState<SubscriptionPayment[]>(() => initialCached?.payments || []);
+  const [jobs, setJobs] = useState<JobOffer[]>(() => initialCached?.jobs || []);
+  const [applications, setApplications] = useState<JobApplication[]>(() => initialCached?.applications || []);
+  const [products, setProducts] = useState<MaterialItem[]>(() => initialCached?.products || []);
+  const [ads, setAds] = useState<BillboardAd[]>(() => initialCached?.ads || []);
+  const [urgentDemands, setUrgentDemands] = useState<WaitingDemand[]>(() => initialCached?.urgentDemands || []);
+  const [invoices, setInvoices] = useState<InvoiceRecord[]>(() => initialCached?.invoices || []);
   const [selectedInvoice, setSelectedInvoice] = useState<InvoiceRecord | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [weakConnFallback, setWeakConnFallback] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(initialCached?.savedAt || null);
   const [previewCvApp, setPreviewCvApp] = useState<JobApplication | null>(null);
   const [broadcasts, setBroadcasts] = useState<BroadcastMessageRecord[]>([]);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -283,9 +357,22 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
   const [locGpsMsg, setLocGpsMsg] = useState<string | null>(null);
 
   const loadDashboard = () => {
-    setLoading(true);
-    Promise.all([api.getProviderDashboard(), api.getMyInvoices()])
-      .then(([res, invRes]) => {
+    setRefreshing(true);
+    setWeakConnFallback(false);
+    let settled = false;
+    const hardTimeoutId = window.setTimeout(() => {
+      if (!settled) {
+        setRefreshing(false);
+        setWeakConnFallback(true);
+      }
+    }, 6500);
+
+    api
+      .getProviderDashboard()
+      .then((res) => {
+        settled = true;
+        window.clearTimeout(hardTimeoutId);
+        const syncedAt = new Date().toISOString();
         setProvider(res.provider);
         setLocProvince(res.provider.province || currentUser.province || 'Kinshasa');
         setLocCommune(res.provider.commune || 'Gombe');
@@ -307,14 +394,71 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
         setProducts(res.products);
         setAds(res.ads || []);
         setUrgentDemands(res.urgentDemands || []);
-        setInvoices(invRes.invoices || []);
+        if (Array.isArray(res.invoices)) {
+          setInvoices(res.invoices);
+        }
+        setWeakConnFallback(false);
+        setLastSyncedAt(syncedAt);
+        try {
+          window.localStorage.setItem(
+            dashboardCacheKey,
+            JSON.stringify({
+              provider: res.provider,
+              quotes: res.quotes,
+              reviews: res.reviews,
+              payments: res.payments,
+              jobs: res.jobs,
+              applications: res.applications,
+              products: res.products,
+              ads: res.ads || [],
+              urgentDemands: res.urgentDemands || [],
+              invoices: Array.isArray(res.invoices) ? res.invoices : undefined,
+              savedAt: syncedAt,
+            })
+          );
+        } catch {
+          // ignore quota errors
+        }
       })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+      .catch(() => {
+        settled = true;
+        window.clearTimeout(hardTimeoutId);
+        setWeakConnFallback(true);
+      })
+      .finally(() => {
+        setRefreshing(false);
+      });
+
+    // Factures chargées indépendamment pour ne jamais bloquer le tableau de bord
+    api
+      .getMyInvoices()
+      .then((invRes) => {
+        if (Array.isArray(invRes.invoices)) {
+          setInvoices(invRes.invoices);
+        }
+      })
+      .catch(() => {});
   };
 
   useEffect(() => {
+    const cached = readCachedDashboard();
+    setProvider(cached?.provider || buildSessionFallbackProvider());
+    if (cached?.quotes) setQuotes(cached.quotes);
+    if (cached?.reviews) setReviews(cached.reviews);
+    if (cached?.payments) setPayments(cached.payments);
+    if (cached?.jobs) setJobs(cached.jobs);
+    if (cached?.applications) setApplications(cached.applications);
+    if (cached?.products) setProducts(cached.products);
+    if (cached?.ads) setAds(cached.ads);
+    if (cached?.urgentDemands) setUrgentDemands(cached.urgentDemands);
+    if (cached?.invoices) setInvoices(cached.invoices);
+    setLastSyncedAt(cached?.savedAt || null);
     loadDashboard();
+
+    // En Mode Léger 2G, on donne la priorité au tableau de bord avant les annonces secondaires
+    if (lightMode) {
+      return;
+    }
     let active = true;
     Promise.all([
       fetchBroadcastsOnline().catch(() => [] as BroadcastMessageRecord[]),
@@ -342,7 +486,7 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentUser.id]);
+  }, [currentUser.id, lightMode]);
 
   const handleToggleDispo = async (nextActive: boolean) => {
     if (!provider) return;
@@ -1057,14 +1201,6 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
     });
   };
 
-  if (loading || !provider) {
-    return (
-      <div className="max-w-5xl mx-auto px-4 py-10 text-sm text-slate-500">
-        {tx(lang, 'Chargement de votre tableau de bord...', 'Ezali kofungola tableau de bord na yo...', 'Loading your dashboard...', 'Inapakia dashibodi yako...')}
-      </div>
-    );
-  }
-
   const effectiveSub = resolveEffectiveSubscription(currentUser, provider);
   const isActive = effectiveSub.isActive;
   const canSellInMarket = provider.accountCategory === 'VENDEUR' || provider.accountCategory === 'ENTREPRISE';
@@ -1081,7 +1217,47 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
   const dateLocale = lang === 'en' ? 'en-GB' : 'fr-FR';
 
   return (
-    <div className="max-w-6xl mx-auto px-4 lg:px-8 py-6 space-y-6">
+    <div className="max-w-6xl mx-auto px-4 lg:px-8 py-6 pb-24 lg:pb-8 space-y-6">
+      {(weakConnFallback || refreshing) && (
+        <div
+          className={`rounded-2xl border px-4 py-3 text-xs sm:text-sm font-bold flex flex-wrap items-center justify-between gap-3 ${
+            weakConnFallback
+              ? 'bg-amber-50 border-amber-400 text-amber-950'
+              : 'bg-sky-50 border-sky-200 text-[#071A3E]'
+          }`}
+        >
+          <span className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className={`w-4 h-4 shrink-0 ${weakConnFallback ? 'text-amber-600' : 'text-sky-600'}`} />
+            <span>
+              {weakConnFallback
+                ? tx(
+                    lang,
+                    'Connexion faible, données affichées depuis la mémoire',
+                    'Réseau elɛmbi, makambo oyo ezali na mémoire',
+                    'Weak connection, showing cached data'
+                  )
+                : tx(
+                    lang,
+                    'Mise à jour en arrière-plan...',
+                    'Ezali kobongisa na sima...',
+                    'Refreshing in background...'
+                  )}
+              {lastSyncedAt && weakConnFallback && (
+                <span className="font-normal text-amber-800 ml-1">
+                  ({new Date(lastSyncedAt).toLocaleTimeString(dateLocale, { hour: '2-digit', minute: '2-digit' })})
+                </span>
+              )}
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={loadDashboard}
+            className="px-3.5 py-1.5 rounded-xl bg-[#071A3E] text-[#FFC107] text-xs font-black hover:bg-[#0A2A5E] shrink-0 cursor-pointer"
+          >
+            {tx(lang, 'Réessayer', 'Meka lisusu', 'Retry')}
+          </button>
+        </div>
+      )}
       <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-700 p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <p className="text-xs font-semibold text-[#00C2A8] flex flex-wrap items-center gap-2">

@@ -23,6 +23,10 @@ import {
 } from 'lucide-react';
 import { api, buildWhatsAppLink, getContactGoUrl, isClientPreviewUser } from '../lib/api.ts';
 import {
+  sanitizePayerPhoneForPrefill,
+  validatePayerIdentity,
+} from '../../shared/paymentValidation.ts';
+import {
   publishProductDirectOnline,
   saveDemandeOnline,
   uploadUserMediaToStorage,
@@ -164,7 +168,9 @@ export const MarketView: React.FC<MarketViewProps> = ({
   const [reserveItem, setReserveItem] = useState<MaterialItem | null>(initialReserveItem);
   const [reserveQty, setReserveQty] = useState(1);
   const [reserveCommune, setReserveCommune] = useState(currentUser?.commune || 'Gombe');
-  const [reservePhone, setReservePhone] = useState(currentUser?.phone || '');
+  const [reservePhone, setReservePhone] = useState(() =>
+    sanitizePayerPhoneForPrefill(currentUser?.phone)
+  );
   const [reserveOperator, setReserveOperator] = useState<PaymentOperator>('M-Pesa');
   const [reserveBusy, setReserveBusy] = useState(false);
   const [reserveSuccess, setReserveSuccess] = useState<string | null>(null);
@@ -328,6 +334,14 @@ export const MarketView: React.FC<MarketViewProps> = ({
     }
     if (!reservePhone.trim()) {
       errs['reserve-phone'] = tx(lang, 'Indiquez votre numéro WhatsApp.', 'Koma nimero na yo ya WhatsApp.', 'Enter your WhatsApp number.', 'Weka nambari yako ya WhatsApp.');
+    } else if (reservePayByNayo) {
+      const payCheck = validatePayerIdentity({
+        phone: reservePhone,
+        requireName: false,
+      });
+      if (!payCheck.ok) {
+        errs['reserve-phone'] = payCheck.phoneError || payCheck.message || 'Numéro Mobile Money invalide.';
+      }
     }
     if (Object.keys(errs).length > 0) {
       setFieldErrors((prev) => ({ ...prev, ...errs }));

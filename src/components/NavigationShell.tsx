@@ -275,14 +275,14 @@ export const TopBar: React.FC<TopBarProps> = ({
                   <span style={{ color: '#1490A8' }}>nayo</span>.<span style={{ color: '#111111' }}>PRO</span>
                 </span>
                 <div
-                  className="w-[140px] sm:w-[195px] overflow-hidden whitespace-nowrap mt-0.5"
+                  className="max-w-[168px] sm:max-w-[230px] overflow-hidden whitespace-nowrap mt-0.5"
                   title={effectiveSlogan}
                 >
-                  <div className="animate-slogan-marquee inline-flex items-center text-[8.5px] sm:text-[9px] font-bold text-[#666666] uppercase tracking-wider">
-                    <span className="pr-3">{effectiveSlogan}</span>
-                    <span className="pr-3 text-[#1490A8]" aria-hidden="true">•</span>
-                    <span className="pr-3">{effectiveSlogan}</span>
-                    <span className="pr-3 text-[#1490A8]" aria-hidden="true">•</span>
+                  <div className="animate-slogan-marquee inline-flex items-center text-[8px] sm:text-[9px] font-bold text-[#666666] uppercase tracking-normal sm:tracking-wider">
+                    <span className="pr-4">{effectiveSlogan}</span>
+                    <span className="pr-4 text-[#1490A8]" aria-hidden="true">•</span>
+                    <span className="pr-4">{effectiveSlogan}</span>
+                    <span className="pr-4 text-[#1490A8]" aria-hidden="true">•</span>
                   </div>
                 </div>
               </div>
@@ -422,13 +422,22 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
         )}
         {isOnline && weakConnection && !locked && (
-          <div className="bg-[#FFC107] text-[#071A3E] px-4 py-1 text-xs font-extrabold flex flex-wrap items-center justify-center gap-2">
+          <div className="bg-[#FFC107] text-[#071A3E] px-3 sm:px-4 py-1.5 text-[11px] sm:text-xs font-extrabold flex flex-wrap items-center justify-center gap-2 text-center">
             <Zap className="w-3.5 h-3.5 shrink-0" />
-            <span>{t.weakConnBanner}</span>
+            <span>
+              {lightMode
+                ? t.weakConnBanner
+                : tx(
+                    lang,
+                    'Connexion faible détectée · Mode Haute Qualité actif',
+                    'Réseau elɛmbi · Mode Haute Qualité ezali kosala',
+                    'Slow connection detected · High Quality mode active'
+                  )}
+            </span>
             <button
               type="button"
               onClick={() => setLightMode(!lightMode)}
-              className="underline font-extrabold ml-1"
+              className="underline font-black ml-1 cursor-pointer whitespace-nowrap"
             >
               {lightMode ? t.seeHighQualityBtn : t.lightModeLabel}
             </button>

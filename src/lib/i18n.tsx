@@ -1248,11 +1248,28 @@ export const LANGUAGE_LABELS: Record<AppLanguage, string> = {
   es: 'Español',
 };
 
+const LIGHT_MODE_PREF_KEY = 'nayopro_light_mode_override_v1';
+
+function readLightModeOverride(): boolean | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(LIGHT_MODE_PREF_KEY);
+    if (raw === '1') return true;
+    if (raw === '0') return false;
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [lang, setLangState] = useState<AppLanguage>(() => readCookieLang());
   const [defaultLanguage, setDefaultLanguage] = useState<SiteLanguage>('fr');
   const [enabledLanguages, setEnabledLanguages] = useState<SiteLanguage[]>(['fr', 'en', 'ln', 'sw', 'pt', 'es']);
-  const [lightMode, setLightModeState] = useState<boolean>(() => detectWeakNetwork());
+  const [lightMode, setLightModeState] = useState<boolean>(() => {
+    const override = readLightModeOverride();
+    return override !== null ? override : detectWeakNetwork();
+  });
   const [darkMode, setDarkModeState] = useState<boolean>(false);
   const [weakConnection, setWeakConnection] = useState<boolean>(() => detectWeakNetwork());
 
@@ -1261,6 +1278,13 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       document.documentElement.classList.toggle('dark', darkMode);
     }
   }, [darkMode]);
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('nayo-light-mode', lightMode);
+      document.documentElement.setAttribute('data-nayo-light-mode', lightMode ? 'true' : 'false');
+    }
+  }, [lightMode]);
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
@@ -1281,7 +1305,8 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const onChange = () => {
       const weak = detectWeakNetwork();
       setWeakConnection(weak);
-      if (weak) {
+      // Only auto-enable Mode Léger if the user has not explicitly picked a mode.
+      if (weak && readLightModeOverride() === null) {
         setLightModeState(true);
       }
     };
@@ -1337,6 +1362,13 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const setLightMode = (enabled: boolean) => {
     setLightModeState(enabled);
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(LIGHT_MODE_PREF_KEY, enabled ? '1' : '0');
+      }
+    } catch {
+      // ignore storage errors
+    }
   };
 
   const setDarkMode = (enabled: boolean) => {

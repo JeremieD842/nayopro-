@@ -362,9 +362,13 @@ export function getContactGoUrl(
   return `/api/contact/go/${encodeURIComponent(kind)}/${encodeURIComponent(id)}?${qs.toString()}`;
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const headers = new Headers(options.headers || {});
-  if (!headers.has('Content-Type') && options.body) {
+async function request<T>(
+  path: string,
+  options: RequestInit & { timeoutMs?: number } = {}
+): Promise<T> {
+  const { timeoutMs = 12_000, signal: externalSignal, ...fetchOptions } = options;
+  const headers = new Headers(fetchOptions.headers || {});
+  if (!headers.has('Content-Type') && fetchOptions.body) {
     headers.set('Content-Type', 'application/json');
   }
   const isEmployeePath = path.startsWith('/api/employee/');
@@ -381,7 +385,44 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     }
   }
 
-  const res = await fetch(path, { ...options, headers });
+  const controller = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  const timeoutId =
+    timeoutMs > 0
+      ? globalThis.setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : undefined;
+
+  let res: Response;
+  try {
+    res = await fetch(path, { ...fetchOptions, headers, signal: controller.signal });
+  } catch (fetchErr) {
+    if (timedOut) {
+      const err = new Error('Connexion trop lente (délai dépassé).') as Error & {
+        code?: string;
+        isTimeout?: boolean;
+      };
+      err.code = 'network/timeout';
+      err.isTimeout = true;
+      throw err;
+    }
+    throw fetchErr;
+  } finally {
+    if (timeoutId !== undefined) globalThis.clearTimeout(timeoutId);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
   const refreshedToken = res.headers.get('X-Admin-Session-Token');
   if (res.ok && refreshedToken && memoryAuthToken) {
     memoryAuthToken = refreshedToken;
@@ -1129,7 +1170,7 @@ export const api = {
       urgentDemands?: WaitingDemand[];
       subscriptionConfig: SubscriptionConfig;
       exchangeRates: ExchangeRates;
-    }>('/api/provider/dashboard'),
+    }>('/api/provider/dashboard', { timeoutMs: 6000 }),
   createSellerProduct: (payload: Record<string, unknown>) =>
     request<{ material: MaterialItem }>('/api/seller/products', { method: 'POST', body: JSON.stringify(payload) }),
   updateSellerProduct: (id: string, payload: Record<string, unknown>) =>

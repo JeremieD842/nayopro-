@@ -2688,7 +2688,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F5F7FB] dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
+    <div className="min-h-screen flex flex-col bg-[#F5F7FB] dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors pb-24 lg:pb-0">
       {showIconSplash && !isLocked && (
         <IntroIconSplash onComplete={handleIconSplashComplete} />
       )}

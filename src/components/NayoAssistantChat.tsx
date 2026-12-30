@@ -301,8 +301,8 @@ export const NayoAssistantChat: React.FC<NayoAssistantChatProps> = ({
           onClick={() => setOpen(true)}
           title={isEn ? 'NAYOpro Assistant — Questions & help' : 'Assistant NAYOpro — Questions & aide'}
           aria-label={isEn ? 'NAYOpro Assistant — Questions & help' : 'Assistant NAYOpro — Questions & aide'}
-          className={`fixed right-3 sm:right-5 z-[9990] group w-13 h-13 sm:w-14 sm:h-14 p-1 rounded-full bg-[#071A3E] text-white border-2 border-[#00C2A8] shadow-[0_10px_30px_rgba(10,140,166,0.45)] hover:bg-[#0A2557] hover:scale-[1.06] active:scale-95 transition-all flex items-center justify-center cursor-pointer ${
-            aboveBottomBar ? 'bottom-20 sm:bottom-20' : 'bottom-20 sm:bottom-5'
+          className={`fixed right-2.5 sm:right-5 z-[9990] group w-11 h-11 sm:w-14 sm:h-14 p-0.5 sm:p-1 rounded-full bg-[#071A3E] text-white border-2 border-[#00C2A8] shadow-[0_6px_18px_rgba(10,140,166,0.35)] hover:bg-[#0A2557] hover:scale-[1.06] active:scale-95 opacity-90 hover:opacity-100 transition-all flex items-center justify-center cursor-pointer ${
+            aboveBottomBar ? 'bottom-[72px] sm:bottom-20' : 'bottom-[72px] sm:bottom-5'
           }`}
         >
           <span className="relative w-full h-full rounded-full overflow-hidden flex items-center justify-center bg-gradient-to-br from-[#0A8CA6] via-[#0A8CA6] to-[#1A1A1A] border border-white/80">

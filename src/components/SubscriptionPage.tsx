@@ -18,6 +18,11 @@ import {
 import { BRAND_INFO } from '../data/kinshasaData.ts';
 import { api, buildWhatsAppLink } from '../lib/api.ts';
 import { resolveEffectiveSubscription } from '../lib/effectiveSubscription.ts';
+import {
+  sanitizePayerNameForPrefill,
+  sanitizePayerPhoneForPrefill,
+  validatePayerIdentity,
+} from '../../shared/paymentValidation.ts';
 import { formatSpaced, resolveSubscriptionConfig, useCurrency } from '../lib/currency.tsx';
 import { PaymentLogo } from './PaymentLogo.tsx';
 import {
@@ -172,9 +177,13 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
   }, [resolvedCfg, effAccountCategory, selectedCategoryCode, appSettings]);
 
   const [operator, setOperator] = useState<PaymentOperator>('M-Pesa');
-  const [payerFullName, setPayerFullName] = useState<string>(currentProvider?.name || currentUser?.name || '');
+  const [payerFullName, setPayerFullName] = useState<string>(() =>
+    sanitizePayerNameForPrefill(currentProvider?.name || currentUser?.name)
+  );
   const [paidAmountInput, setPaidAmountInput] = useState<string>(() => String(expectedAmountCdf));
-  const [payerPhone, setPayerPhone] = useState<string>(currentProvider?.phone || currentUser?.phone || '');
+  const [payerPhone, setPayerPhone] = useState<string>(() =>
+    sanitizePayerPhoneForPrefill(currentProvider?.phone || currentUser?.phone, activeNumbers)
+  );
   const [recipientPhone, setRecipientPhone] = useState<string>('');
   const [recipientName, setRecipientName] = useState<string>('');
   const [transactionRef, setTransactionRef] = useState('');
@@ -183,6 +192,12 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
   const [showAdvancedScreenshotSecours, setShowAdvancedScreenshotSecours] = useState(false);
   const [pawaPayAlertMsg, setPawaPayAlertMsg] = useState<string | null>(null);
   const [pawaPayBusy, setPawaPayBusy] = useState(false);
+  const [pawaPayConfirmOpen, setPawaPayConfirmOpen] = useState(false);
+  const [pawaPayConfirmData, setPawaPayConfirmData] = useState<{
+    name: string;
+    phone: string;
+    amountCdf: number;
+  } | null>(null);
   const [manualRefBusy, setManualRefBusy] = useState(false);
   const [manualRefNotice, setManualRefNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [proofImageName, setProofImageName] = useState('');
@@ -221,13 +236,22 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
   const canPay = Boolean(currentUser && (currentUser.role === 'PRESTATAIRE' || currentUser.role === 'ENTREPRISE'));
 
   useEffect(() => {
-    if (currentProvider?.name || currentUser?.name) {
-      setPayerFullName((prev) => prev || currentProvider?.name || currentUser?.name || '');
+    const safeName = sanitizePayerNameForPrefill(currentProvider?.name || currentUser?.name);
+    if (safeName) {
+      setPayerFullName((prev) => sanitizePayerNameForPrefill(prev) || safeName);
+    } else {
+      setPayerFullName((prev) => sanitizePayerNameForPrefill(prev));
     }
-    if (currentProvider?.phone || currentUser?.phone) {
-      setPayerPhone((prev) => prev || currentProvider?.phone || currentUser?.phone || '');
+    const safePhone = sanitizePayerPhoneForPrefill(
+      currentProvider?.phone || currentUser?.phone,
+      activeNumbers
+    );
+    if (safePhone) {
+      setPayerPhone((prev) => sanitizePayerPhoneForPrefill(prev, activeNumbers) || safePhone);
+    } else {
+      setPayerPhone((prev) => sanitizePayerPhoneForPrefill(prev, activeNumbers));
     }
-  }, [currentProvider?.name, currentProvider?.phone, currentUser?.name, currentUser?.phone]);
+  }, [currentProvider?.name, currentProvider?.phone, currentUser?.name, currentUser?.phone, activeNumbers]);
 
   const handlePawaPayPrimaryPay = async () => {
     setPawaPayAlertMsg(null);
@@ -236,10 +260,31 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
       onGoToProfile();
       return;
     }
-    if (!payerFullName.trim() || payerPhone.replace(/\D/g, '').length < 8) {
-      setPawaPayAlertMsg('Veuillez indiquer votre Nom complet et votre numéro Mobile Money valide.');
+    const identityCheck = validatePayerIdentity({
+      fullName: payerFullName,
+      phone: payerPhone,
+      paymentNumbers: activeNumbers,
+    });
+    if (!identityCheck.ok) {
+      setPawaPayAlertMsg(
+        identityCheck.message || 'Veuillez indiquer votre vrai Nom complet et VOTRE numéro Mobile Money valide.'
+      );
       return;
     }
+
+    setPawaPayConfirmData({
+      name: identityCheck.cleanName || payerFullName.trim(),
+      phone: identityCheck.normalizedPhone || payerPhone.trim(),
+      amountCdf: selectedPlanPriceCdf,
+    });
+    setPawaPayConfirmOpen(true);
+  };
+
+  const executeConfirmedPawaPay = async () => {
+    if (!currentUser || !pawaPayConfirmData) return;
+    setPawaPayConfirmOpen(false);
+    setPawaPayAlertMsg(null);
+    setManualRefNotice(null);
 
     const cfg = getPawaPayConfig();
     if (!isPawaPayOperational(cfg)) {
@@ -258,10 +303,10 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
           apiToken: cfg.apiToken,
           merchantId: cfg.merchantId,
           planId: selectedPlanId,
-          amountCdf: selectedPlanPriceCdf,
+          amountCdf: pawaPayConfirmData.amountCdf,
           operator,
-          payerName: payerFullName.trim(),
-          payerPhone: payerPhone.trim(),
+          payerName: pawaPayConfirmData.name,
+          payerPhone: pawaPayConfirmData.phone,
         }),
       });
       const json = await resp.json().catch(() => ({}));
@@ -269,17 +314,19 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
         setPawaPayAlertMsg(
           json.message || 'PawaPay est indisponible pour le moment, utilise le paiement manuel par référence.'
         );
-        setShowManualFallback(true);
+        if (json.unavailable !== false) {
+          setShowManualFallback(true);
+        }
         return;
       }
 
       const { invoice } = activateSubscriptionExact({
         userId: currentUser.id,
-        userName: payerFullName.trim(),
-        userPhone: payerPhone.trim(),
+        userName: pawaPayConfirmData.name,
+        userPhone: pawaPayConfirmData.phone,
         accountCategory: effAccountCategory,
         planId: selectedPlanId,
-        amountCdf: selectedPlanPriceCdf,
+        amountCdf: pawaPayConfirmData.amountCdf,
         operator,
         transactionRef: String(json.depositId || `PWP-${Date.now()}`),
         paymentMode: 'PAWAPAY_AUTO',
@@ -303,19 +350,20 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
       onGoToProfile();
       return;
     }
-    if (payerFullName.trim().length < 2) {
-      setManualRefNotice({ type: 'err', text: 'Veuillez entrer votre Nom complet.' });
-      return;
-    }
-    const cleanPayPhone = payerPhone.trim();
-    const normPayPhone = normalizePhoneDigits(cleanPayPhone);
-    if (normPayPhone.length < 8) {
+    const identityCheck = validatePayerIdentity({
+      fullName: payerFullName,
+      phone: payerPhone,
+      paymentNumbers: activeNumbers,
+    });
+    if (!identityCheck.ok) {
       setManualRefNotice({
         type: 'err',
-        text: 'Veuillez entrer le numéro Mobile Money QUI A PAYÉ (obligatoire, au moins 8 chiffres).',
+        text: identityCheck.message || 'Veuillez vérifier votre Nom complet et VOTRE numéro Mobile Money.',
       });
       return;
     }
+    const cleanPayPhone = payerPhone.trim();
+    const normPayPhone = normalizePhoneDigits(identityCheck.normalizedPhone || cleanPayPhone);
     const cleanRef = normalizeRefKey(manualSmsRefInput.trim()) || manualSmsRefInput.trim().toUpperCase();
     if (cleanRef.length < 4) {
       setManualRefNotice({
@@ -329,7 +377,11 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
     const aboId = `abo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const receiptCode = `NAYO-SUB-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 899)}`;
     const expertId = currentProvider?.id || currentUser.providerId || currentUser.id;
-    const nomExpert = currentProvider?.name || currentUser.name || payerFullName.trim();
+    const nomExpert =
+      identityCheck.cleanName ||
+      sanitizePayerNameForPrefill(currentProvider?.name) ||
+      sanitizePayerNameForPrefill(currentUser.name) ||
+      payerFullName.trim();
     const telephoneInscription = currentUser.phone || currentProvider?.phone || '';
     const telephonePaiement = normPayPhone.length >= 9 ? `+${normPayPhone}` : cleanPayPhone;
     const durationDays =
@@ -815,8 +867,16 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
       }
     }
 
-    if (payerPhone.replace(/\D/g, '').length < 8) {
-      const msg = tx(lang, 'Entrez votre numéro Mobile Money.', 'Koma nimero ya solo ya Mobile Money.', 'Enter a valid Mobile Money number.');
+    const proofPhoneCheck = validatePayerIdentity({
+      fullName: payerFullName,
+      phone: payerPhone,
+      paymentNumbers: activeNumbers,
+      requireName: false,
+    });
+    if (!proofPhoneCheck.ok) {
+      const msg =
+        proofPhoneCheck.phoneError ||
+        tx(lang, 'Entrez votre numéro Mobile Money.', 'Koma nimero ya solo ya Mobile Money.', 'Enter a valid Mobile Money number.');
       nextErrors['sub-payer-phone'] = msg;
       if (!firstInvalidId) firstInvalidId = 'sub-payer-phone';
     }
@@ -1129,12 +1189,12 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
 
     if (resolvedCfg.freeUntilJanuary) {
       return {
-        tone: 'bg-[#00C2A8]/15 border-[#00C2A8]/40 text-[#071A3E] dark:text-[#00C2A8]',
+        tone: 'bg-amber-50 border-amber-300 text-amber-950 dark:bg-amber-950/40 dark:border-amber-700 dark:text-amber-200',
         text: tx(
           lang,
-          'Compte Gratuit - En attente Janvier',
-          'Compte Ofele - Kozela Janvier',
-          'Free Account - Pending January'
+          "Compte en attente d'activation, paiement non effectué",
+          "Compte ezali kozela kofungwama, lifuti esalami nanu te",
+          'Account pending activation, payment not completed'
         ),
         isFree: true,
       };
@@ -1303,8 +1363,8 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
               type="text"
               value={payerFullName}
               onChange={(e) => setPayerFullName(e.target.value)}
-              placeholder="Votre Nom complet"
-              className="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 dark:text-white px-3.5 py-2.5 text-sm font-bold"
+              placeholder="Ex. Jean Kabamba (votre vrai nom)"
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 dark:text-white px-3.5 py-2.5 text-sm font-bold placeholder:text-slate-400 placeholder:font-normal"
             />
           </div>
 
@@ -1316,8 +1376,8 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
               type="tel"
               value={payerPhone}
               onChange={(e) => setPayerPhone(e.target.value)}
-              placeholder="+243 82 000 0000"
-              className="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 dark:text-white px-3.5 py-2.5 text-sm font-mono-num font-bold"
+              placeholder="Votre numéro (ex. +243 81 234 56 78)"
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 dark:text-white px-3.5 py-2.5 text-sm font-mono-num font-bold placeholder:text-slate-400 placeholder:font-normal"
             />
           </div>
         </div>
@@ -1570,11 +1630,11 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
       )}
 
       {/* Point 3 : NUMÉROS OFFICIELS DE PAIEMENT NAYOPRO */}
-      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 space-y-4 shadow-sm">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Smartphone className="w-5 h-5 text-[#00C2A8]" />
-            <h2 className="font-display font-extrabold text-base text-[#071A3E] dark:text-white uppercase tracking-wider">
+      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-4 sm:p-6 space-y-4 shadow-sm overflow-hidden">
+        <div className="flex flex-wrap items-start sm:items-center justify-between gap-2">
+          <div className="flex items-start sm:items-center gap-2 min-w-0 flex-1">
+            <Smartphone className="w-5 h-5 text-[#00C2A8] shrink-0 mt-0.5 sm:mt-0" />
+            <h2 className="font-display font-extrabold text-sm sm:text-base text-[#071A3E] dark:text-white uppercase tracking-wide sm:tracking-wider leading-snug break-words min-w-0">
               {tx(
                 lang,
                 'Numéros Officiels de Paiement NAYOPRO',
@@ -1583,7 +1643,7 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
               )}
             </h2>
           </div>
-          <span className="text-xs font-bold text-[#FFC107] bg-[#071A3E] px-3 py-1 rounded-xl">
+          <span className="text-[11px] sm:text-xs font-bold text-[#FFC107] bg-[#071A3E] px-2.5 sm:px-3 py-1 rounded-xl shrink-0 whitespace-nowrap">
             CDF UNIQUEMENT
           </span>
         </div>
@@ -2313,6 +2373,60 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
           </a>
         </div>
       </div>
+      {pawaPayConfirmOpen && pawaPayConfirmData && (
+        <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl border-2 border-[#071A3E] dark:border-[#00C2A8] max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <h3 className="font-display font-black text-lg text-[#071A3E] dark:text-white">
+                Confirmer votre paiement
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPawaPayConfirmOpen(false)}
+                className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer"
+                aria-label="Fermer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-sm text-slate-800 dark:text-slate-100 leading-relaxed">
+              Vous allez payer{' '}
+              <strong className="font-mono-num text-[#071A3E] dark:text-[#FFC107]">
+                {formatSpaced(pawaPayConfirmData.amountCdf)} CDF
+              </strong>{' '}
+              depuis le numéro{' '}
+              <strong className="font-mono-num text-[#071A3E] dark:text-[#00C2A8]">
+                {pawaPayConfirmData.phone}
+              </strong>{' '}
+              au nom de{' '}
+              <strong className="text-[#071A3E] dark:text-white">
+                {pawaPayConfirmData.name}
+              </strong>
+              . Confirmer ?
+            </p>
+            <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">
+              Vérifiez que c&apos;est bien <strong>VOTRE</strong> numéro Mobile Money qui recevra la demande de code PIN ({operator}).
+            </p>
+            <div className="flex flex-col-reverse sm:flex-row gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setPawaPayConfirmOpen(false)}
+                className="flex-1 min-h-[46px] rounded-xl border border-slate-300 dark:border-slate-600 font-bold text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 cursor-pointer"
+              >
+                Modifier
+              </button>
+              <button
+                type="button"
+                disabled={pawaPayBusy}
+                onClick={() => void executeConfirmedPawaPay()}
+                className="flex-1 min-h-[46px] rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] font-black text-sm shadow-sm cursor-pointer disabled:opacity-60"
+              >
+                Confirmer et payer
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
