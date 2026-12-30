@@ -1203,7 +1203,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
                 <div className="space-y-3">
                   <div className="flex items-start gap-3">
                     <div className="w-12 h-12 rounded-xl bg-[#0A2A5E] text-[#FFC107] font-display font-extrabold text-base flex items-center justify-center shrink-0">
-                      {job.companyLogoKey || 'NP'}
+                      {job.companyLogoKey || (job.companyName ? job.companyName.trim().charAt(0).toUpperCase() : 'N')}
                     </div>
                     <div className="min-w-0">
                       <h2 className="font-display font-bold text-base text-slate-900 leading-snug">{job.title}</h2>

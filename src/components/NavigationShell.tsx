@@ -43,6 +43,7 @@ import {
   subscribeCielOuvertOnline,
 } from '../lib/cielOuvertSync.ts';
 import { FestiveBanner } from './FestiveBanner.tsx';
+import { NayoLivingLogo } from './NayoLivingLogo.tsx';
 import { api, buildWhatsAppLink } from '../lib/api.ts';
 import { CurrencySelector } from '../lib/currency.tsx';
 import { useLanguage, tx } from '../lib/i18n.tsx';
@@ -260,19 +261,15 @@ export const TopBar: React.FC<TopBarProps> = ({
               onClick={() => {
                 if (!locked) onNavigate('home');
               }}
-              className="flex items-center gap-2 text-left focus:outline-none min-w-0"
+              className="flex items-center gap-2.5 text-left focus:outline-none min-w-0"
+              aria-label="nayo.PRO Accueil"
             >
-              <div className="hidden min-[380px]:flex items-center gap-1.5 shrink-0">
-                <div className="w-8 h-8 rounded-xl bg-[#1490A8] flex items-center justify-center text-white shadow-sm">
-                  <Wrench className="w-4 h-4" />
-                </div>
-                <div className="w-8 h-8 rounded-xl bg-[#111111] flex items-center justify-center text-white shadow-sm">
-                  <Building2 className="w-4 h-4" />
-                </div>
+              <div className="hidden min-[380px]:flex items-center shrink-0">
+                <NayoLivingLogo size="header" variant="light" showText={false} />
               </div>
               <div className="flex flex-col leading-none min-w-0">
                 <span className="font-display font-black text-base sm:text-lg tracking-tight">
-                  <span style={{ color: '#1490A8' }}>nayo</span>.<span style={{ color: '#111111' }}>PRO</span>
+                  <span className="text-[#071A3E] dark:text-white">nayo</span>.<span className="text-[#00C2A8]">PRO</span>
                 </span>
                 <div
                   className="max-w-[168px] sm:max-w-[230px] overflow-hidden whitespace-nowrap mt-0.5"
@@ -280,9 +277,9 @@ export const TopBar: React.FC<TopBarProps> = ({
                 >
                   <div className="animate-slogan-marquee inline-flex items-center text-[8px] sm:text-[9px] font-bold text-[#666666] uppercase tracking-normal sm:tracking-wider">
                     <span className="pr-4">{effectiveSlogan}</span>
-                    <span className="pr-4 text-[#1490A8]" aria-hidden="true">•</span>
+                    <span className="pr-4 text-[#00C2A8]" aria-hidden="true">•</span>
                     <span className="pr-4">{effectiveSlogan}</span>
-                    <span className="pr-4 text-[#1490A8]" aria-hidden="true">•</span>
+                    <span className="pr-4 text-[#00C2A8]" aria-hidden="true">•</span>
                   </div>
                 </div>
               </div>
@@ -459,13 +456,16 @@ export const TopBar: React.FC<TopBarProps> = ({
           >
             {/* Entête Tiroir */}
             <div className="bg-[#071A3E] text-white px-4 py-4 flex items-center justify-between gap-2 shrink-0">
-              <div>
-                <div className="font-display font-black text-lg leading-none">
-                  nayo.<span className="text-[#FFC107]">PRO</span>
+              <div className="flex items-center gap-2.5">
+                <NayoLivingLogo size="sm" variant="splash" showText={false} />
+                <div>
+                  <div className="font-display font-black text-lg leading-none">
+                    <span className="text-white">nayo</span>.<span className="text-[#00C2A8]">PRO</span>
+                  </div>
+                  <p className="text-[10px] font-bold text-[#00C2A8] tracking-wider uppercase mt-1">
+                    {effectiveSlogan}
+                  </p>
                 </div>
-                <p className="text-[10px] font-bold text-[#00C2A8] tracking-wider uppercase mt-1">
-                  {effectiveSlogan}
-                </p>
               </div>
               <button
                 type="button"
@@ -1116,8 +1116,9 @@ export const Footer: React.FC<{
       <div className="max-w-7xl mx-auto px-4 lg:px-8 pt-8 pb-6 flex flex-col md:flex-row items-center justify-between gap-6">
         <div className="flex flex-col items-center md:items-start text-center md:text-left">
           <div className="flex items-center gap-3">
+            <NayoLivingLogo size="sm" variant="splash" showText={false} />
             <span className="font-display font-black text-xl tracking-tight text-white">
-              <span style={{ color: '#1490A8' }}>nayo</span>.<span className="text-white">PRO</span>
+              <span className="text-white">nayo</span>.<span className="text-[#00C2A8]">PRO</span>
             </span>
             <img
               src="/assets/aistudio/t_l_chargement_65007543.png"

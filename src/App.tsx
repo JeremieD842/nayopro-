@@ -31,6 +31,8 @@ import { IntroIconSplash } from './components/IntroIconSplash.tsx';
 import { JobsView } from './components/JobsView.tsx';
 import { MarketView } from './components/MarketView.tsx';
 import { NayoAssistantChat } from './components/NayoAssistantChat.tsx';
+import { NayoLivingLogo } from './components/NayoLivingLogo.tsx';
+import { NayoWaveSlogan } from './components/NayoWaveSlogan.tsx';
 import { NayoWalletDebtModule } from './components/NayoWalletDebtModule.tsx';
 import { AdminBottomBar, BottomNav, Footer, TopBar, type MainTab } from './components/NavigationShell.tsx';
 import { OrdersView } from './components/OrdersView.tsx';
@@ -2089,8 +2091,8 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     return (
       <div className="min-h-screen bg-[#071A3E] text-white flex items-center justify-center p-6 text-center">
         <div className="max-w-lg w-full bg-slate-900/90 border-2 border-[#FFC107] rounded-3xl p-8 space-y-5 shadow-2xl">
-          <div className="w-16 h-16 rounded-2xl bg-[#FFC107] text-[#071A3E] font-display font-black text-2xl flex items-center justify-center mx-auto shadow-lg">
-            NP
+          <div className="flex justify-center mx-auto py-1">
+            <NayoLivingLogo size="lg-icon" showText={false} />
           </div>
           <div className="space-y-2">
             <h1 className="font-display font-black text-2xl text-[#FFC107]">
@@ -2706,26 +2708,8 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
           <div className="absolute inset-0 bg-gradient-to-t from-[#071A3E]/95 via-[#071A3E]/55 to-[#071A3E]/40" />
 
           <div className="relative z-10 flex items-center justify-between px-4 sm:px-8 pt-5">
-            <div className="inline-flex items-center gap-2.5 bg-[#071A3E]/80 backdrop-blur-md px-3.5 py-2 rounded-2xl border border-white/20 shadow-lg">
-              {siteSettings.logoDataUrl ? (
-                <img
-                  src={siteSettings.logoDataUrl}
-                  alt="NAYOPRO"
-                  className="w-9 h-9 rounded-xl object-contain bg-white p-0.5"
-                />
-              ) : (
-                <div className="w-9 h-9 rounded-xl bg-[#FFC107] text-[#071A3E] font-display font-black text-base flex items-center justify-center">
-                  NP
-                </div>
-              )}
-              <div className="leading-tight">
-                <p className="font-display font-black text-sm sm:text-base text-white tracking-tight">
-                  NAYOPRO
-                </p>
-                <p className="text-[11px] font-bold text-[#FFC107]">
-                  {tr.splash_tagline}
-                </p>
-              </div>
+            <div className="inline-flex items-center gap-2.5 bg-[#071A3E]/85 backdrop-blur-md px-3 sm:px-4 py-2 sm:py-2.5 rounded-2xl border border-white/20 shadow-xl">
+              <NayoLivingLogo size="splash" variant="splash" showText={true} />
             </div>
 
             <button
@@ -2738,10 +2722,8 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
           </div>
 
           <div className="relative z-10 px-6 pb-10 sm:pb-14 max-w-2xl mx-auto w-full text-center space-y-4">
-            <div className="space-y-2">
-              <p className="font-display font-black text-2xl sm:text-4xl text-white drop-shadow-md">
-                {tr.splash_title}
-              </p>
+            <div className="space-y-3">
+              <NayoWaveSlogan text={tr.splash_tagline} />
               {prioritySplash.title && (
                 <p className="text-sm sm:text-lg font-bold text-[#FFC107] drop-shadow">
                   {prioritySplash.title}

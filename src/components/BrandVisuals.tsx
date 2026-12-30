@@ -22,6 +22,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useLanguage, tx } from '../lib/i18n.tsx';
+import { NayoLivingLogo } from './NayoLivingLogo.tsx';
 import type { MaterialVisualKey } from '../types.ts';
 
 export const NayoLogo: React.FC<{ compact?: boolean; dark?: boolean; showSlogan?: boolean }> = ({
@@ -30,33 +31,14 @@ export const NayoLogo: React.FC<{ compact?: boolean; dark?: boolean; showSlogan?
   showSlogan = false,
 }) => {
   const { lang } = useLanguage();
-  const [imgFailed, setImgFailed] = useState(false);
 
   return (
     <div className="inline-flex flex-col items-start shrink-0 leading-none">
-      <div className="flex items-center gap-2">
-        {!imgFailed ? (
-          <img
-            src="/assets/aistudio/IMG-20260816-WA0021_4a51f0b5.jpg"
-            alt="Logo NAYOPRO"
-            referrerPolicy="no-referrer"
-            onError={() => setImgFailed(true)}
-            className={
-              compact
-                ? 'h-8 sm:h-9 w-auto rounded-lg object-contain bg-white px-1 py-0.5 border border-slate-200'
-                : 'h-10 sm:h-11 w-auto rounded-lg object-contain bg-white px-1.5 py-0.5 border border-slate-200'
-            }
-          />
-        ) : (
-          <span
-            className={`font-display font-extrabold tracking-tight text-base whitespace-nowrap ${
-              dark ? 'text-white' : 'text-[#0A2A5E]'
-            }`}
-          >
-            NAYO<span className="text-[#00C2A8]">PRO</span>
-          </span>
-        )}
-      </div>
+      <NayoLivingLogo
+        size={compact ? 'header' : 'splash'}
+        variant={dark ? 'dark' : 'light'}
+        showText={true}
+      />
       {showSlogan && (
         <span
           className={`text-[8px] sm:text-[9px] font-display font-extrabold tracking-[0.06em] sm:tracking-[0.12em] uppercase mt-1 leading-tight break-words max-w-full ${
@@ -149,7 +131,7 @@ export const ExpertAvatar: React.FC<{
       .filter(Boolean)
       .slice(0, 2)
       .map((n) => n[0]?.toUpperCase() || '')
-      .join('') || 'NP';
+      .join('') || 'NA';
 
   const sizeClass =
     size === 'lg' ? 'w-20 h-20 text-xl rounded-2xl' : size === 'sm' ? 'w-11 h-11 text-sm rounded-xl' : 'w-14 h-14 text-base rounded-2xl';

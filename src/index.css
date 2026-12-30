@@ -330,10 +330,123 @@
   animation: nayoTvHandsSway 3.4s ease-in-out infinite;
 }
 
+/* Logo Vivant NAYOpro — Animation bulle turquoise roue + bulle noire main */
+@keyframes nayoLivingBlue {
+  0% {
+    transform: translateX(-35px) rotate(-360deg) scale(0.65);
+    opacity: 0;
+  }
+  60% {
+    transform: translateX(3px) rotate(-10deg) scale(1.05);
+    opacity: 1;
+  }
+  85% {
+    transform: translateX(1px) rotate(0deg) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(0px) rotate(0deg) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes nayoLivingBlack {
+  0% {
+    transform: translateX(35px) rotate(15deg) scale(0.65);
+    opacity: 0;
+  }
+  60% {
+    transform: translateX(-3px) rotate(0deg) scale(1.05);
+    opacity: 1;
+  }
+  85% {
+    transform: translateX(-1px) rotate(0deg) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(0px) rotate(0deg) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes nayoLivingGlow {
+  0%, 100% {
+    filter: drop-shadow(0 0 3px rgba(0, 194, 168, 0.35));
+    transform: scale(1);
+  }
+  50% {
+    filter: drop-shadow(0 0 10px rgba(0, 194, 168, 0.75));
+    transform: scale(1.02);
+  }
+}
+
+@keyframes nayoLivingTextGlow {
+  0%, 100% {
+    filter: drop-shadow(0 0 2px rgba(0, 194, 168, 0.25));
+  }
+  50% {
+    filter: drop-shadow(0 0 8px rgba(0, 194, 168, 0.7));
+  }
+}
+
+.animate-nayo-living-blue {
+  animation: nayoLivingBlue 1.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-nayo-living-black {
+  animation: nayoLivingBlack 1.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-nayo-living-glow {
+  animation: nayoLivingGlow 3.5s ease-in-out infinite;
+}
+
+.animate-nayo-living-text {
+  animation: nayoLivingTextGlow 3.5s ease-in-out infinite;
+}
+
+/* Slogan Vivant en vagues douces */
+@keyframes nayoWaveLetter {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+.animate-nayo-wave-letter {
+  animation: nayoWaveLetter 2.6s ease-in-out infinite;
+}
+
+@keyframes nayoWavyGlow {
+  0%, 100% {
+    filter: drop-shadow(0 0 3px rgba(0, 194, 168, 0.4));
+    opacity: 0.9;
+  }
+  50% {
+    filter: drop-shadow(0 0 8px rgba(0, 194, 168, 0.8)) drop-shadow(0 0 6px rgba(255, 193, 7, 0.5));
+    opacity: 1;
+  }
+}
+
+.animate-nayo-wavy-glow {
+  animation: nayoWavyGlow 3.2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-nayo-tv-wheel,
-  .animate-nayo-tv-hands {
-    animation: none;
+  .animate-nayo-tv-hands,
+  .animate-nayo-living-blue,
+  .animate-nayo-living-black,
+  .animate-nayo-living-glow,
+  .animate-nayo-living-text,
+  .animate-nayo-wave-letter,
+  .animate-nayo-wavy-glow {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
   }
 }
 
@@ -346,8 +459,17 @@ html.nayo-light-mode .animate-festive-glow,
 html.nayo-light-mode .animate-pulse,
 html.nayo-light-mode .animate-bounce,
 html.nayo-light-mode .animate-nayo-tv-wheel,
-html.nayo-light-mode .animate-nayo-tv-hands {
+html.nayo-light-mode .animate-nayo-tv-hands,
+html.nayo-light-mode .animate-nayo-living-blue,
+html.nayo-light-mode .animate-nayo-living-black,
+html.nayo-light-mode .animate-nayo-living-glow,
+html.nayo-light-mode .animate-nayo-living-text,
+html.nayo-light-mode .animate-nayo-wave-letter,
+html.nayo-light-mode .animate-nayo-wavy-glow {
   animation: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+  filter: none !important;
 }
 
 html.nayo-light-mode .backdrop-blur-md,
@@ -366,4 +488,5 @@ html.nayo-light-mode .shadow-xl,
 html.nayo-light-mode .shadow-lg {
   box-shadow: 0 1px 3px rgba(7, 26, 62, 0.1) !important;
 }
+
 

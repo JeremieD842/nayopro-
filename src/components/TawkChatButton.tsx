@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { MessageCircle, Send, X } from 'lucide-react';
 import { useLanguage } from '../lib/i18n.tsx';
+import { NayoLivingLogo } from './NayoLivingLogo.tsx';
 
 const SUPPORT_STRINGS: Record<
   string,
@@ -145,8 +146,8 @@ export const TawkChatButton: React.FC = () => {
         <div className="fixed bottom-[140px] right-4 z-50 w-[340px] sm:w-[380px] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-4">
           <div className="bg-[#071A3E] text-white px-4 py-3.5 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-full bg-[#00C2A8] text-[#071A3E] font-black flex items-center justify-center text-xs">
-                NP
+              <div className="w-8 h-8 rounded-full bg-slate-900 flex items-center justify-center shrink-0 overflow-hidden border border-white/20 p-0.5">
+                <NayoLivingLogo size="sm" showText={false} />
               </div>
               <div>
                 <h4 className="font-display font-black text-sm">{t.title}</h4>
@@ -181,8 +182,8 @@ export const TawkChatButton: React.FC = () => {
                 className={`flex items-start gap-2 ${m.sender === 'user' ? 'flex-row-reverse' : ''}`}
               >
                 {m.sender === 'support' && (
-                  <div className="w-7 h-7 rounded-full bg-[#071A3E] text-[#FFC107] font-bold text-xs flex items-center justify-center shrink-0">
-                    NP
+                  <div className="w-7 h-7 rounded-full bg-slate-900 flex items-center justify-center shrink-0 overflow-hidden border border-white/20 p-0.5">
+                    <NayoLivingLogo size="sm" showText={false} />
                   </div>
                 )}
                 <div
