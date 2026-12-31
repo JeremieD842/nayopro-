@@ -45,8 +45,16 @@ import type {
 } from '../src/types.ts';
 import {
   extractFirebaseIdTokenFromRequest,
+  hydrateCielOuvertOrderByCodeFromFirestore,
+  hydrateCielOuvertOrderByIdFromFirestore,
+  hydrateCielOuvertTableByIdFromFirestore,
   resolveAuthoritativeCielOuvertSchedule,
+  syncCielOuvertOrdersFromFirestore,
+  syncCielOuvertTablesFromFirestore,
+  writeCielOuvertOrderToFirestore,
   writeCielOuvertScheduleToFirestore,
+  writeCielOuvertTableToFirestore,
+  writeCielOuvertTablesBatchToFirestore,
 } from './cielOuvertFirestore.ts';
 import {
   appendR32AuditJournalEntry,
@@ -110,6 +118,34 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       return true;
     }
     return false;
+  }
+
+  function reconcileTableLiveTime(
+    table: CielOuvertTableRecord,
+    schedule: CielOuvertScheduleConfig | undefined,
+    isAdminActor = false
+  ): { changed: boolean; limitReached: boolean; marketClosedReason?: string } {
+    if (!table.isLiveNow || !table.liveStartedAt) {
+      return {
+        changed: false,
+        limitReached: (table.maxLiveMinutes || 0) > 0 && (table.usedLiveMinutes || 0) >= table.maxLiveMinutes,
+      };
+    }
+    const startedMs = Date.parse(table.liveStartedAt);
+    const elapsedMin = Number.isFinite(startedMs) ? Math.max(0, (Date.now() - startedMs) / 60000) : 0;
+    const totalMin = (table.usedLiveMinutes || 0) + elapsedMin;
+    const marketWindow = computeCielOuvertMarketWindow(schedule || getDefaultCielOuvertSchedule());
+    if (totalMin >= table.maxLiveMinutes || (!isAdminActor && !marketWindow.isOpen)) {
+      table.usedLiveMinutes = Math.min(table.maxLiveMinutes, Math.round(totalMin * 100) / 100);
+      table.isLiveNow = false;
+      table.liveStartedAt = null;
+      return {
+        changed: true,
+        limitReached: totalMin >= table.maxLiveMinutes,
+        marketClosedReason: !isAdminActor && !marketWindow.isOpen ? marketWindow.reason : undefined,
+      };
+    }
+    return { changed: false, limitReached: false };
   }
 
   interface LiveRoomRuntime {
@@ -247,6 +283,9 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
         if (type === 'live:subscribe-lobby') {
           lobbySubscribers.add(ws);
           const disabled = isCielOuvertDisabled(authSchedule);
+          if (!disabled) {
+            await syncCielOuvertTablesFromFirestore(db);
+          }
           const sessions = disabled
             ? []
             : (db.cielOuvertTables || [])
@@ -265,7 +304,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
           return;
         }
 
-        const table = (db.cielOuvertTables || []).find((t) => t.id === tableId);
+        const table = await hydrateCielOuvertTableByIdFromFirestore(tableId, db);
         if (!table) {
           wsSendJson(ws, { type: 'live:error', error: 'Table introuvable.' });
           return;
@@ -313,17 +352,38 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
             });
             return;
           }
+          if (table.status !== 'ACTIF' && actor.role !== 'ADMIN') {
+            wsSendJson(ws, {
+              type: 'live:error',
+              error: 'Cette table n’est pas encore activée.',
+            });
+            return;
+          }
           if ((table.maxLiveMinutes || 0) <= 0) {
             wsSendJson(ws, { type: 'live:error', code: 'LIVE_NOT_ALLOWED', error: 'Le Live n’est pas inclus dans cette formule.' });
             return;
           }
-          if ((table.usedLiveMinutes || 0) >= table.maxLiveMinutes) {
+          const reconciled = reconcileTableLiveTime(table, authSchedule, actor.role === 'ADMIN');
+          if (reconciled.changed) {
+            saveDatabase();
+            void writeCielOuvertTableToFirestore(table);
+          }
+          if ((table.usedLiveMinutes || 0) >= table.maxLiveMinutes || reconciled.limitReached) {
             wsSendJson(ws, { type: 'live:error', code: 'UPGRADE_REQUIRED', error: 'Passe à 6h, 10h ou 24h' });
             return;
           }
           const title = sanitizeText(msg.title, 120) || table.liveTitle || `Live ${table.tableNumber} — ${table.sellerName}`;
+          if (table.isLiveNow && table.liveStartedAt && room.broadcaster !== ws) {
+            const elapsed = Math.max(0, (Date.now() - Date.parse(table.liveStartedAt)) / 60000);
+            table.usedLiveMinutes = Math.min(
+              table.maxLiveMinutes,
+              Math.round(((table.usedLiveMinutes || 0) + elapsed) * 100) / 100
+            );
+            table.liveStartedAt = new Date().toISOString();
+          } else {
+            table.liveStartedAt = table.liveStartedAt || new Date().toISOString();
+          }
           table.isLiveNow = true;
-          table.liveStartedAt = table.liveStartedAt || new Date().toISOString();
           table.liveTitle = title;
           room.isLive = true;
           room.title = title;
@@ -333,6 +393,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
           joinedRoomId = table.id;
           isBroadcaster = true;
           saveDatabase();
+          void writeCielOuvertTableToFirestore(table);
           const summary = computeRoomSummary(table, room);
           wsSendJson(ws, { type: 'live:state', summary, comments: room.comments });
           broadcastToLiveRoom(room, { type: 'live:state', summary, comments: room.comments });
@@ -432,6 +493,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
         if (type === 'live:like') {
           table.likesCount = (table.likesCount || 0) + 1;
           saveDatabase();
+          void writeCielOuvertTableToFirestore(table);
           const summary = computeRoomSummary(table, room);
           broadcastToLiveRoom(room, {
             type: 'live:stats',
@@ -452,6 +514,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
             table.followerUserIds.push(followerKey);
             table.followersCount = Math.max(table.followersCount || 0, table.followerUserIds.length);
             saveDatabase();
+            void writeCielOuvertTableToFirestore(table);
           }
           const summary = computeRoomSummary(table, room);
           broadcastToLiveRoom(room, {
@@ -471,13 +534,17 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
           if (ws !== room.broadcaster && joinedRoomId !== table.id) return;
           if (table.liveStartedAt) {
             const elapsed = Math.max(0, (Date.now() - Date.parse(table.liveStartedAt)) / 60000);
-            table.usedLiveMinutes = Math.round(((table.usedLiveMinutes || 0) + elapsed) * 100) / 100;
+            table.usedLiveMinutes = Math.min(
+              table.maxLiveMinutes || Number.MAX_SAFE_INTEGER,
+              Math.round(((table.usedLiveMinutes || 0) + elapsed) * 100) / 100
+            );
           }
           table.isLiveNow = false;
           table.liveStartedAt = null;
           room.isLive = false;
           room.latestFrame = undefined;
           saveDatabase();
+          void writeCielOuvertTableToFirestore(table);
           broadcastToLiveRoom(room, { type: 'live:stopped', tableId: table.id });
           broadcastLiveLobbyUpdate();
         }
@@ -514,7 +581,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     const liveLimitTimer = setInterval(() => {
       const db = getDb();
       const marketWindow = computeCielOuvertMarketWindow(db.cielOuvertSchedule);
-      let modified = false;
+      const stoppedTables: CielOuvertTableRecord[] = [];
       for (const table of db.cielOuvertTables || []) {
         if (!table.isLiveNow || !table.liveStartedAt) continue;
         const elapsedMin = Math.max(0, (Date.now() - Date.parse(table.liveStartedAt)) / 60000);
@@ -523,7 +590,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
           table.usedLiveMinutes = Math.min(table.maxLiveMinutes, Math.round(totalMin * 100) / 100);
           table.isLiveNow = false;
           table.liveStartedAt = null;
-          modified = true;
+          stoppedTables.push(table);
           const room = liveRooms.get(table.id);
           if (room) {
             room.isLive = false;
@@ -536,8 +603,9 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
           }
         }
       }
-      if (modified) {
+      if (stoppedTables.length > 0) {
         saveDatabase();
+        void writeCielOuvertTablesBatchToFirestore(stoppedTables);
         broadcastLiveLobbyUpdate();
       }
     }, 10000);
@@ -609,11 +677,28 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       return;
     }
 
+    const authId = req.authUser?.id;
+    await Promise.all([
+      syncCielOuvertTablesFromFirestore(db),
+      authId || (Array.isArray(db.cielOuvertOrders) && db.cielOuvertOrders.length > 0)
+        ? syncCielOuvertOrdersFromFirestore(db)
+        : Promise.resolve(),
+    ]);
+
+    const reconciledTables: CielOuvertTableRecord[] = [];
+    for (const tbl of db.cielOuvertTables || []) {
+      const rec = reconcileTableLiveTime(tbl, schedule, false);
+      if (rec.changed) reconciledTables.push(tbl);
+    }
+    if (reconciledTables.length > 0) {
+      saveDatabase();
+      void writeCielOuvertTablesBatchToFirestore(reconciledTables);
+    }
+
     const formulas = getCielOuvertFormulasList(schedule, usdToCdf);
     const activeTables = (db.cielOuvertTables || [])
       .filter((t) => t.status === 'ACTIF')
       .map((t) => sanitizePublicCielOuvertTable(t));
-    const authId = req.authUser?.id;
     const myTables = authId
       ? (db.cielOuvertTables || []).filter((t) => t.userId === authId || boss)
       : [];
@@ -794,7 +879,9 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     }
 
     db.cielOuvertSchedule = nextSchedule;
+    await syncCielOuvertTablesFromFirestore(db);
     // Propagation immédiate et non-destructive des limites sur les tables actives (aucune donnée supprimée)
+    const updatedTables: CielOuvertTableRecord[] = [];
     if (Array.isArray(db.cielOuvertTables)) {
       for (const tbl of db.cielOuvertTables) {
         if (tbl.status === 'ACTIF' && formulaLimits[tbl.formulaId]) {
@@ -804,8 +891,12 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
             tbl.usedLiveMinutes || 0,
             tbl.formulaId === '24H' ? formulaLimits['24H'].maxLiveMinutes * (tbl.durationDays || 1) : formulaLimits[tbl.formulaId].maxLiveMinutes
           );
+          updatedTables.push(tbl);
         }
       }
+    }
+    if (updatedTables.length > 0) {
+      await writeCielOuvertTablesBatchToFirestore(updatedTables);
     }
     addAdminLog(
       'Modification Marché Ciel Ouvert (Firestore)',
@@ -880,15 +971,21 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
 
     db.cielOuvertSchedule = nextSchedule;
     if (!enabled) {
+      await syncCielOuvertTablesFromFirestore(db);
+      const stoppedTables: CielOuvertTableRecord[] = [];
       // Arrêter proprement les directs en cours sans supprimer ni table ni commande ni historique
       for (const tbl of db.cielOuvertTables || []) {
         if (tbl.isLiveNow) {
           if (tbl.liveStartedAt) {
             const elapsed = Math.max(0, (Date.now() - Date.parse(tbl.liveStartedAt)) / 60000);
-            tbl.usedLiveMinutes = Math.round(((tbl.usedLiveMinutes || 0) + elapsed) * 100) / 100;
+            tbl.usedLiveMinutes = Math.min(
+              tbl.maxLiveMinutes || Number.MAX_SAFE_INTEGER,
+              Math.round(((tbl.usedLiveMinutes || 0) + elapsed) * 100) / 100
+            );
           }
           tbl.isLiveNow = false;
           tbl.liveStartedAt = null;
+          stoppedTables.push(tbl);
           const room = liveRooms.get(tbl.id);
           if (room) {
             room.isLive = false;
@@ -900,6 +997,9 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
             });
           }
         }
+      }
+      if (stoppedTables.length > 0) {
+        await writeCielOuvertTablesBatchToFirestore(stoppedTables);
       }
     }
     broadcastLiveLobbyUpdate();
@@ -933,8 +1033,9 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
   });
 
   // Boss Compte Moteur : création GRATUITE de Vendeur ou Client (matricule + Code Secret + Table + Photo)
-  app.post('/api/admin/ciel-ouvert/create-member', requireAuth, requireRole('ADMIN'), (req, res) => {
+  app.post('/api/admin/ciel-ouvert/create-member', requireAuth, requireRole('ADMIN'), async (req, res) => {
     const db = getDb();
+    await syncCielOuvertTablesFromFirestore(db);
     const name = sanitizeText(req.body?.name, 120);
     const phoneRaw = sanitizeText(req.body?.phone, 40) || `+2438${crypto.randomInt(10000000, 99999999)}`;
     const emailRaw = sanitizeText(req.body?.email, 160).toLowerCase();
@@ -1117,6 +1218,10 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       db.cielOuvertTables.unshift(table);
     }
 
+    if (table) {
+      await writeCielOuvertTableToFirestore(table);
+    }
+
     addAdminLog('Inscription Gratuite Boss (Compte Moteur)', `${user.name} (${user.matricule}) — ${isSeller ? `Vendeur + ${table?.tableNumber}` : 'Client'} · 0 FC`);
     saveDatabase();
     res.status(201).json({
@@ -1128,8 +1233,9 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
   });
 
   // Boss Compte Moteur : attribuer une table, changer formule/rôle, débloquer GRATUITEMENT (0 FC)
-  app.post('/api/admin/ciel-ouvert/assign-table', requireAuth, requireRole('ADMIN'), (req, res) => {
+  app.post('/api/admin/ciel-ouvert/assign-table', requireAuth, requireRole('ADMIN'), async (req, res) => {
     const db = getDb();
+    await syncCielOuvertTablesFromFirestore(db);
     const rawId = sanitizeText(req.body?.identifier || req.body?.userId || req.body?.matricule, 128);
     if (!rawId) {
       res.status(400).json({ error: 'Identifiant / Matricule requis.' });
@@ -1281,6 +1387,8 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       table.isFreeFounderReservation = true;
     }
 
+    await writeCielOuvertTableToFirestore(table);
+
     addAdminLog('Attribution Table Gratuite (Compte Moteur)', `${user.name} (${user.matricule}) -> ${table.tableNumber} · Formule ${formulaId}`);
     saveDatabase();
     res.json({ user: sanitizeUserForAdmin(user), provider, table });
@@ -1290,6 +1398,10 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
   app.post('/api/ciel-ouvert/reserve-table', requireAuth, async (req: AuthenticatedRequest, res) => {
     const db = getDb();
     if (await blockIfCielOuvertClosed(req, res, db)) return;
+    await Promise.all([
+      syncCielOuvertTablesFromFirestore(db),
+      syncCielOuvertOrdersFromFirestore(db),
+    ]);
     const user = db.users.find((u) => u.id === req.authUser!.id);
     if (!user) {
       res.status(404).json({ error: 'Utilisateur introuvable.' });
@@ -1489,21 +1601,33 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       liveStartedAt: null,
     };
     db.cielOuvertTables.unshift(table);
+    try {
+      const fsWrite = await writeCielOuvertTableToFirestore(table);
+      if (!fsWrite.ok && fsWrite.code !== 'SERVICE_ACCOUNT_MISSING' && fsWrite.code !== 'FIREBASE_CONFIG_MISSING') {
+        db.cielOuvertTables = db.cielOuvertTables.filter((t) => t.id !== table.id);
+        res.status(fsWrite.httpStatus || 503).json({
+          error: fsWrite.error || 'Enregistrement Firestore de la table non confirmé. Réessayez.',
+          code: fsWrite.code,
+        });
+        return;
+      }
 
-    recordTraceability({
-      category: 'ABONNEMENT',
-      actorUserId: user.id,
-      actorName: sellerName,
-      actorMatricule: user.matricule,
-      province,
-      commune,
-      summary: isFounderFree
-        ? `Réservation Table Fondateur ${tableNumber} (${formulaId}) — gratuite.`
-        : `Demande réservation Table ${tableNumber} (${formulaId}) — EN ATTENTE de validation Admin (${pricePaidUsd} USD / ${pricePaidCdf} CDF).`,
-      refCode: normTblRef,
-    });
-    saveDatabase();
-    if (tblRefLock) releasePaymentRefLock(tblRefLock);
+      recordTraceability({
+        category: 'ABONNEMENT',
+        actorUserId: user.id,
+        actorName: sellerName,
+        actorMatricule: user.matricule,
+        province,
+        commune,
+        summary: isFounderFree
+          ? `Réservation Table Fondateur ${tableNumber} (${formulaId}) — gratuite.`
+          : `Demande réservation Table ${tableNumber} (${formulaId}) — EN ATTENTE de validation Admin (${pricePaidUsd} USD / ${pricePaidCdf} CDF).`,
+        refCode: normTblRef,
+      });
+      saveDatabase();
+    } finally {
+      if (tblRefLock) releasePaymentRefLock(tblRefLock);
+    }
 
     const refreshedToken =
       user.role === 'ADMIN'
@@ -1525,7 +1649,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
   app.post('/api/ciel-ouvert/tables/:tableId/media', requireAuth, async (req: AuthenticatedRequest, res) => {
     const db = getDb();
     if (await blockIfCielOuvertClosed(req, res, db)) return;
-    const table = (db.cielOuvertTables || []).find((t) => t.id === req.params.tableId);
+    const table = await hydrateCielOuvertTableByIdFromFirestore(req.params.tableId, db);
     if (!table) {
       res.status(404).json({ error: 'Table introuvable.' });
       return;
@@ -1564,13 +1688,14 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       table.photos.push(url);
     }
     saveDatabase();
+    await writeCielOuvertTableToFirestore(table);
     res.json({ table });
   });
 
   app.post('/api/ciel-ouvert/tables/:tableId/products', requireAuth, async (req: AuthenticatedRequest, res) => {
     const db = getDb();
     if (await blockIfCielOuvertClosed(req, res, db)) return;
-    const table = (db.cielOuvertTables || []).find((t) => t.id === req.params.tableId);
+    const table = await hydrateCielOuvertTableByIdFromFirestore(req.params.tableId, db);
     if (!table) {
       res.status(404).json({ error: 'Table introuvable.' });
       return;
@@ -1616,13 +1741,14 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     };
     table.products.unshift(product);
     saveDatabase();
+    await writeCielOuvertTableToFirestore(table);
     res.status(201).json({ product, table });
   });
 
   app.patch('/api/ciel-ouvert/tables/:tableId/products/:productId', requireAuth, async (req: AuthenticatedRequest, res) => {
     const db = getDb();
     if (await blockIfCielOuvertClosed(req, res, db)) return;
-    const table = (db.cielOuvertTables || []).find((t) => t.id === req.params.tableId);
+    const table = await hydrateCielOuvertTableByIdFromFirestore(req.params.tableId, db);
     if (!table) {
       res.status(404).json({ error: 'Table introuvable.' });
       return;
@@ -1653,13 +1779,14 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     }
     product.updatedAt = new Date().toISOString();
     saveDatabase();
+    await writeCielOuvertTableToFirestore(table);
     res.json({ product, table });
   });
 
   app.delete('/api/ciel-ouvert/tables/:tableId/products/:productId', requireAuth, async (req: AuthenticatedRequest, res) => {
     const db = getDb();
     if (await blockIfCielOuvertClosed(req, res, db)) return;
-    const table = (db.cielOuvertTables || []).find((t) => t.id === req.params.tableId);
+    const table = await hydrateCielOuvertTableByIdFromFirestore(req.params.tableId, db);
     if (!table) {
       res.status(404).json({ error: 'Table introuvable.' });
       return;
@@ -1670,19 +1797,24 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     }
     table.products = table.products.filter((p) => p.id !== req.params.productId);
     saveDatabase();
+    await writeCielOuvertTableToFirestore(table);
     res.json({ table });
   });
 
   app.post('/api/ciel-ouvert/tables/:tableId/live/start', requireAuth, async (req: AuthenticatedRequest, res) => {
     const db = getDb();
     if (await blockIfCielOuvertClosed(req, res, db)) return;
-    const table = (db.cielOuvertTables || []).find((t) => t.id === req.params.tableId);
+    const table = await hydrateCielOuvertTableByIdFromFirestore(req.params.tableId, db);
     if (!table) {
       res.status(404).json({ error: 'Table introuvable.' });
       return;
     }
     if (table.userId !== req.authUser!.id && req.authUser!.role !== 'ADMIN') {
       res.status(403).json({ error: 'Accès refusé à cette table.' });
+      return;
+    }
+    if (table.status !== 'ACTIF' && req.authUser!.role !== 'ADMIN') {
+      res.status(403).json({ error: 'Cette table n’est pas encore activée.' });
       return;
     }
     const marketWindow = computeCielOuvertMarketWindow(db.cielOuvertSchedule);
@@ -1694,13 +1826,27 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       res.status(403).json({ error: 'Le Live n’est pas inclus dans cette formule.', code: 'LIVE_NOT_ALLOWED' });
       return;
     }
-    if ((table.usedLiveMinutes || 0) >= table.maxLiveMinutes) {
+    const reconciled = reconcileTableLiveTime(table, db.cielOuvertSchedule, req.authUser!.role === 'ADMIN');
+    if (reconciled.changed) {
+      saveDatabase();
+      await writeCielOuvertTableToFirestore(table);
+    }
+    if ((table.usedLiveMinutes || 0) >= table.maxLiveMinutes || reconciled.limitReached) {
       res.status(403).json({ error: 'Passe à 6h, 10h ou 24h', code: 'QUOTA_EXCEEDED' });
       return;
     }
     const title = sanitizeText(req.body?.title, 120) || table.liveTitle || `Live ${table.tableNumber} — ${table.sellerName}`;
+    if (table.isLiveNow && table.liveStartedAt) {
+      const elapsed = Math.max(0, (Date.now() - Date.parse(table.liveStartedAt)) / 60000);
+      table.usedLiveMinutes = Math.min(
+        table.maxLiveMinutes,
+        Math.round(((table.usedLiveMinutes || 0) + elapsed) * 100) / 100
+      );
+      table.liveStartedAt = new Date().toISOString();
+    } else {
+      table.liveStartedAt = new Date().toISOString();
+    }
     table.isLiveNow = true;
-    table.liveStartedAt = table.liveStartedAt || new Date().toISOString();
     table.liveTitle = title;
     const room = getOrCreateLiveRoom(table);
     room.isLive = true;
@@ -1708,13 +1854,14 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     room.startedAt = table.liveStartedAt;
     room.startedAtMs = Date.parse(table.liveStartedAt) || Date.now();
     saveDatabase();
+    await writeCielOuvertTableToFirestore(table);
     broadcastLiveLobbyUpdate();
     res.json({ table, summary: computeRoomSummary(table, room) });
   });
 
-  app.post('/api/ciel-ouvert/tables/:tableId/live/stop', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/ciel-ouvert/tables/:tableId/live/stop', requireAuth, async (req: AuthenticatedRequest, res) => {
     const db = getDb();
-    const table = (db.cielOuvertTables || []).find((t) => t.id === req.params.tableId);
+    const table = await hydrateCielOuvertTableByIdFromFirestore(req.params.tableId, db);
     if (!table) {
       res.status(404).json({ error: 'Table introuvable.' });
       return;
@@ -1725,7 +1872,10 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     }
     if (table.liveStartedAt) {
       const elapsed = Math.max(0, (Date.now() - Date.parse(table.liveStartedAt)) / 60000);
-      table.usedLiveMinutes = Math.round(((table.usedLiveMinutes || 0) + elapsed) * 100) / 100;
+      table.usedLiveMinutes = Math.min(
+        table.maxLiveMinutes || Number.MAX_SAFE_INTEGER,
+        Math.round(((table.usedLiveMinutes || 0) + elapsed) * 100) / 100
+      );
     }
     table.isLiveNow = false;
     table.liveStartedAt = null;
@@ -1736,6 +1886,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       broadcastToLiveRoom(room, { type: 'live:stopped', tableId: table.id });
     }
     saveDatabase();
+    await writeCielOuvertTableToFirestore(table);
     broadcastLiveLobbyUpdate();
     res.json({ table });
   });
@@ -1754,7 +1905,8 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     const tableId = sanitizeText(req.body?.tableId, 128);
     const productId = sanitizeText(req.body?.productId, 128);
     const quantity = Math.max(1, Math.min(500, Math.round(Number(req.body?.quantity) || 1)));
-    const table = (db.cielOuvertTables || []).find((t) => t.id === tableId && t.status === 'ACTIF');
+    const hydratedTable = await hydrateCielOuvertTableByIdFromFirestore(tableId, db);
+    const table = hydratedTable && hydratedTable.status === 'ACTIF' ? hydratedTable : null;
     if (!table) {
       res.status(404).json({ error: 'Stand / Table vendeur introuvable.' });
       return;
@@ -1776,6 +1928,8 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
         return;
       }
     }
+
+    await syncCielOuvertOrdersFromFirestore(db);
 
     const ALLOWED_OPERATORS = new Set([
       'M-Pesa',
@@ -1820,111 +1974,131 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       }
     }
 
-    const authUser = req.authUser ? db.users.find((u) => u.id === req.authUser!.id) : undefined;
-    const buyerName = sanitizeText(req.body?.buyerName, 120) || authUser?.name || 'Client NAYOpro';
-    const buyerPhone = sanitizeText(req.body?.buyerPhone, 40) || authUser?.phone || '+243000000000';
+    let order!: CielOuvertOrderRecord;
+    let invoice!: InvoiceRecord;
+    let remainingAfterOrder: number | null = null;
+    try {
+      const authUser = req.authUser ? db.users.find((u) => u.id === req.authUser!.id) : undefined;
+      const buyerName = sanitizeText(req.body?.buyerName, 120) || authUser?.name || 'Client NAYOpro';
+      const buyerPhone = sanitizeText(req.body?.buyerPhone, 40) || authUser?.phone || '+243000000000';
 
-    const totalAmountCdf = product.priceCdf * quantity;
-    // Vérification paiement côté serveur : désactivée par défaut jusqu'à intégration vérifiée
-    const matchedReceipt =
-      submittedRef && isCielOuvertAutoPayVerifyEnabled()
-        ? (db.payments || []).find(
-            (r) =>
-              r.status === 'Validé' &&
-              normalizePaymentRefKey(r.referenceTransaction || r.transactionRef) === normRef &&
-              Number(r.paidAmountCdf || r.amountCdf || 0) >= totalAmountCdf
-          )
-        : undefined;
-    const verifiedPaymentStatus: 'PAYÉ' | 'EN ATTENTE' = matchedReceipt ? 'PAYÉ' : 'EN ATTENTE';
+      const totalAmountCdf = product.priceCdf * quantity;
+      // Vérification paiement côté serveur : désactivée par défaut jusqu'à intégration vérifiée
+      const matchedReceipt =
+        submittedRef && isCielOuvertAutoPayVerifyEnabled()
+          ? (db.payments || []).find(
+              (r) =>
+                r.status === 'Validé' &&
+                normalizePaymentRefKey(r.referenceTransaction || r.transactionRef) === normRef &&
+                Number(r.paidAmountCdf || r.amountCdf || 0) >= totalAmountCdf
+            )
+          : undefined;
+      const verifiedPaymentStatus: 'PAYÉ' | 'EN ATTENTE' = matchedReceipt ? 'PAYÉ' : 'EN ATTENTE';
 
-    if (verifiedPaymentStatus === 'PAYÉ') {
-      product.soldQuantity = (product.soldQuantity || 0) + quantity;
-      product.updatedAt = new Date().toISOString();
+      if (verifiedPaymentStatus === 'PAYÉ') {
+        product.soldQuantity = (product.soldQuantity || 0) + quantity;
+        product.updatedAt = new Date().toISOString();
+      }
+      remainingAfterOrder =
+        product.stockQuantity === null
+          ? null
+          : Math.max(0, product.stockQuantity - (product.soldQuantity || 0));
+
+      const isClientPreview = Boolean(req.authUser?.isClientPreview);
+      const nowIso = new Date().toISOString();
+      const rawOrderNumber = generateNextMatricule('COCMD', db);
+      const rawInvoiceNumber = generateNextMatricule('COFAC', db);
+      const orderNumber = isClientPreview ? `TEST-${rawOrderNumber}` : rawOrderNumber;
+      const invoiceNumber = isClientPreview ? `TEST-${rawInvoiceNumber}` : rawInvoiceNumber;
+      const pickupCode = isClientPreview ? `TEST-${generateUniquePickupCode(db.cielOuvertOrders)}` : generateUniquePickupCode(db.cielOuvertOrders);
+
+      invoice = {
+        id: `${isClientPreview ? 'test-inv-co' : 'inv-co'}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+        invoiceNumber,
+        quoteId: orderNumber,
+        clientId: authUser?.id || buyerPhone,
+        clientName: buyerName,
+        clientMatricule: authUser?.matricule || (isClientPreview ? 'TEST-CL-APERCU' : 'CLIENT-CO'),
+        clientPhone: buyerPhone,
+        providerId: table.providerId || table.userId,
+        providerName: table.sellerName,
+        providerMatricule: table.sellerMatricule,
+        providerPhone: isClientPreview ? '' : table.sellerPhone,
+        service: `[Ciel Ouvert ${table.tableNumber}] ${product.name}`,
+        description: `${isClientPreview ? '[SIMULATION TEST] ' : ''}Achat Marché Ciel Ouvert · ${product.name} × ${quantity} · Code retrait ${pickupCode} · Statut paiement: ${isClientPreview ? 'EN ATTENTE' : verifiedPaymentStatus}`,
+        quantity,
+        unitPriceCdf: product.priceCdf,
+        amountCdf: totalAmountCdf,
+        currency: 'CDF',
+        paymentMethod: operator === 'M-Pesa' || operator === 'Orange Money' || operator === 'Airtel Money' ? operator : 'Mobile Money',
+        tvaApplicable: false,
+        beforePhotos: [],
+        afterPhotos: [],
+        locked: true,
+        createdAt: nowIso,
+      };
+      db.invoices.unshift(invoice);
+
+      order = {
+        id: `${isClientPreview ? 'test-co-ord' : 'co-ord'}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+        orderNumber,
+        tableId: table.id,
+        tableNumber: table.tableNumber,
+        sellerUserId: table.userId,
+        sellerName: table.sellerName,
+        sellerMatricule: table.sellerMatricule,
+        sellerPhone: isClientPreview ? '' : table.sellerPhone,
+        productId: product.id,
+        productName: product.name,
+        quantity,
+        unitPriceCdf: product.priceCdf,
+        totalAmountCdf,
+        remainingAfterOrder,
+        buyerUserId: authUser?.id,
+        buyerName,
+        buyerPhone,
+        operator,
+        transactionRef: isClientPreview ? `TEST-${transactionRef}` : transactionRef,
+        paymentStatus: isClientPreview ? 'EN ATTENTE' : verifiedPaymentStatus,
+        pickupCode,
+        codeStatus: 'VALIDE',
+        invoiceId: invoice.id,
+        invoiceNumber,
+        createdAt: nowIso,
+        paidAt: !isClientPreview && verifiedPaymentStatus === 'PAYÉ' ? nowIso : '',
+      };
+      db.cielOuvertOrders.unshift(order);
+
+      const fsOrdWrite = await writeCielOuvertOrderToFirestore(order);
+      if (!fsOrdWrite.ok && fsOrdWrite.code !== 'SERVICE_ACCOUNT_MISSING' && fsOrdWrite.code !== 'FIREBASE_CONFIG_MISSING') {
+        db.cielOuvertOrders = db.cielOuvertOrders.filter((o) => o.id !== order.id);
+        db.invoices = db.invoices.filter((inv) => inv.id !== invoice.id);
+        res.status(fsOrdWrite.httpStatus || 503).json({
+          error: fsOrdWrite.error || 'Enregistrement Firestore de la commande non confirmé. Réessayez.',
+          code: fsOrdWrite.code,
+        });
+        return;
+      }
+      if (verifiedPaymentStatus === 'PAYÉ') {
+        await writeCielOuvertTableToFirestore(table);
+      }
+
+      recordTraceability({
+        category: 'FACTURE',
+        actorUserId: authUser?.id,
+        actorName: buyerName,
+        actorMatricule: authUser?.matricule,
+        targetName: table.sellerName,
+        targetMatricule: table.sellerMatricule,
+        province: table.province,
+        commune: table.commune,
+        summary: `Achat Ciel Ouvert (${table.tableNumber}) : ${product.name} × ${quantity} (${totalAmountCdf.toLocaleString('fr-FR')} CDF) — Statut: ${order.paymentStatus} · Code ${pickupCode} · Facture ${invoiceNumber}.`,
+        refCode: pickupCode,
+      });
+      saveDatabase();
+    } finally {
+      if (orderRefLock) releasePaymentRefLock(orderRefLock);
     }
-    const remainingAfterOrder =
-      product.stockQuantity === null
-        ? null
-        : Math.max(0, product.stockQuantity - (product.soldQuantity || 0));
-
-    const isClientPreview = Boolean(req.authUser?.isClientPreview);
-    const nowIso = new Date().toISOString();
-    const rawOrderNumber = generateNextMatricule('COCMD', db);
-    const rawInvoiceNumber = generateNextMatricule('COFAC', db);
-    const orderNumber = isClientPreview ? `TEST-${rawOrderNumber}` : rawOrderNumber;
-    const invoiceNumber = isClientPreview ? `TEST-${rawInvoiceNumber}` : rawInvoiceNumber;
-    const pickupCode = isClientPreview ? `TEST-${generateUniquePickupCode(db.cielOuvertOrders)}` : generateUniquePickupCode(db.cielOuvertOrders);
-
-    const invoice: InvoiceRecord = {
-      id: `${isClientPreview ? 'test-inv-co' : 'inv-co'}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
-      invoiceNumber,
-      quoteId: orderNumber,
-      clientId: authUser?.id || buyerPhone,
-      clientName: buyerName,
-      clientMatricule: authUser?.matricule || (isClientPreview ? 'TEST-CL-APERCU' : 'CLIENT-CO'),
-      clientPhone: buyerPhone,
-      providerId: table.providerId || table.userId,
-      providerName: table.sellerName,
-      providerMatricule: table.sellerMatricule,
-      providerPhone: isClientPreview ? '' : table.sellerPhone,
-      service: `[Ciel Ouvert ${table.tableNumber}] ${product.name}`,
-      description: `${isClientPreview ? '[SIMULATION TEST] ' : ''}Achat Marché Ciel Ouvert · ${product.name} × ${quantity} · Code retrait ${pickupCode} · Statut paiement: ${isClientPreview ? 'EN ATTENTE' : verifiedPaymentStatus}`,
-      quantity,
-      unitPriceCdf: product.priceCdf,
-      amountCdf: totalAmountCdf,
-      currency: 'CDF',
-      paymentMethod: operator === 'M-Pesa' || operator === 'Orange Money' || operator === 'Airtel Money' ? operator : 'Mobile Money',
-      tvaApplicable: false,
-      beforePhotos: [],
-      afterPhotos: [],
-      locked: true,
-      createdAt: nowIso,
-    };
-    db.invoices.unshift(invoice);
-
-    const order: CielOuvertOrderRecord = {
-      id: `${isClientPreview ? 'test-co-ord' : 'co-ord'}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
-      orderNumber,
-      tableId: table.id,
-      tableNumber: table.tableNumber,
-      sellerUserId: table.userId,
-      sellerName: table.sellerName,
-      sellerMatricule: table.sellerMatricule,
-      sellerPhone: isClientPreview ? '' : table.sellerPhone,
-      productId: product.id,
-      productName: product.name,
-      quantity,
-      unitPriceCdf: product.priceCdf,
-      totalAmountCdf,
-      remainingAfterOrder,
-      buyerUserId: authUser?.id,
-      buyerName,
-      buyerPhone,
-      operator,
-      transactionRef: isClientPreview ? `TEST-${transactionRef}` : transactionRef,
-      paymentStatus: isClientPreview ? 'EN ATTENTE' : verifiedPaymentStatus,
-      pickupCode,
-      codeStatus: 'VALIDE',
-      invoiceId: invoice.id,
-      invoiceNumber,
-      createdAt: nowIso,
-      paidAt: !isClientPreview && verifiedPaymentStatus === 'PAYÉ' ? nowIso : '',
-    };
-    db.cielOuvertOrders.unshift(order);
-
-    recordTraceability({
-      category: 'FACTURE',
-      actorUserId: authUser?.id,
-      actorName: buyerName,
-      actorMatricule: authUser?.matricule,
-      targetName: table.sellerName,
-      targetMatricule: table.sellerMatricule,
-      province: table.province,
-      commune: table.commune,
-      summary: `Achat Ciel Ouvert (${table.tableNumber}) : ${product.name} × ${quantity} (${totalAmountCdf.toLocaleString('fr-FR')} CDF) — Statut: ${order.paymentStatus} · Code ${pickupCode} · Facture ${invoiceNumber}.`,
-      refCode: pickupCode,
-    });
-    saveDatabase();
-    if (orderRefLock) releasePaymentRefLock(orderRefLock);
 
     res.status(201).json({
       order,
@@ -1942,7 +2116,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
   });
 
   // VÉRIFIER UN CODE (fonctionne MÊME APRÈS la fin du marché) -> 1re fois "Code valide", 2e fois "Code déjà utilisé"
-  app.post('/api/ciel-ouvert/verify-code', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/ciel-ouvert/verify-code', requireAuth, async (req: AuthenticatedRequest, res) => {
     const db = getDb();
     const rawCode = sanitizeText(req.body?.code || req.body?.pickupCode, 40).replace(/\s+/g, '').toUpperCase();
     if (!rawCode) {
@@ -1951,7 +2125,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     }
     const actor = db.users.find((u) => u.id === req.authUser!.id);
     const isAdmin = req.authUser!.role === 'ADMIN';
-    const order = (db.cielOuvertOrders || []).find((o) => o.pickupCode.toUpperCase() === rawCode);
+    const order = await hydrateCielOuvertOrderByCodeFromFirestore(rawCode, db);
     if (!order) {
       res.status(404).json({ valid: false, status: 'INCONNU', message: 'Code introuvable.' });
       return;
@@ -1974,6 +2148,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     order.verifiedAt = new Date().toISOString();
     order.verifiedByName = actor?.name || 'Vendeur NAYOpro';
     saveDatabase();
+    await writeCielOuvertOrderToFirestore(order);
     res.json({
       valid: true,
       alreadyUsed: false,
@@ -1988,13 +2163,13 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     '/api/admin/ciel-ouvert/tables/:tableId/validate-payment',
     requireAuth,
     requireRole('ADMIN'),
-    (req: AuthenticatedRequest, res) => {
+    async (req: AuthenticatedRequest, res) => {
       if (!isBossCaller(req)) {
         res.status(403).json({ error: 'Action réservée exclusivement au Boss Admin.' });
         return;
       }
       const db = getDb();
-      const table = (db.cielOuvertTables || []).find((t) => t.id === req.params.tableId);
+      const table = await hydrateCielOuvertTableByIdFromFirestore(req.params.tableId, db);
       if (!table) {
         res.status(404).json({ error: 'Réservation de table introuvable.' });
         return;
@@ -2030,6 +2205,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
           refCode: normRef || table.tableNumber,
         });
         saveDatabase();
+        await writeCielOuvertTableToFirestore(table);
         broadcastLiveLobbyUpdate();
         res.json({ ok: true, table, decision: 'REFUSER' });
         return;
@@ -2043,6 +2219,10 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
         res.status(400).json({ error: 'Référence de paiement valide requise avant validation.' });
         return;
       }
+      await Promise.all([
+        syncCielOuvertTablesFromFirestore(db),
+        syncCielOuvertOrdersFromFirestore(db),
+      ]);
       const refLock = acquirePaymentRefLock(normRef);
       if (!refLock) {
         res.status(409).json({ error: 'Cette référence est déjà en cours de validation.' });
@@ -2118,6 +2298,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
           refCode: normRef,
         });
         saveDatabase();
+        await writeCielOuvertTableToFirestore(table);
         broadcastLiveLobbyUpdate();
         res.json({ ok: true, table, decision: 'VALIDER', validationSource: 'ADMIN_MANUAL' });
       } finally {
@@ -2131,13 +2312,13 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     '/api/admin/ciel-ouvert/orders/:orderId/validate-payment',
     requireAuth,
     requireRole('ADMIN'),
-    (req: AuthenticatedRequest, res) => {
+    async (req: AuthenticatedRequest, res) => {
       if (!isBossCaller(req)) {
         res.status(403).json({ error: 'Action réservée exclusivement au Boss Admin.' });
         return;
       }
       const db = getDb();
-      const order = (db.cielOuvertOrders || []).find((o) => o.id === req.params.orderId);
+      const order = await hydrateCielOuvertOrderByIdFromFirestore(req.params.orderId, db);
       if (!order) {
         res.status(404).json({ error: 'Commande Ciel Ouvert introuvable.' });
         return;
@@ -2176,6 +2357,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
           refCode: order.orderNumber,
         });
         saveDatabase();
+        await writeCielOuvertOrderToFirestore(order);
         res.json({ ok: true, order, decision: 'REFUSER' });
         return;
       }
@@ -2188,6 +2370,10 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
         res.status(400).json({ error: 'Référence de paiement valide requise avant validation.' });
         return;
       }
+      await Promise.all([
+        syncCielOuvertTablesFromFirestore(db),
+        syncCielOuvertOrdersFromFirestore(db),
+      ]);
       const refLock = acquirePaymentRefLock(normRef);
       if (!refLock) {
         res.status(409).json({ error: 'Cette référence est déjà en cours de validation.' });
@@ -2205,7 +2391,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
           });
           return;
         }
-        const table = (db.cielOuvertTables || []).find((t) => t.id === order.tableId);
+        const table = await hydrateCielOuvertTableByIdFromFirestore(order.tableId, db);
         const product = table?.products.find((p) => p.id === order.productId);
         if (product && product.stockQuantity !== null) {
           const remaining = Math.max(0, product.stockQuantity - (product.soldQuantity || 0));
@@ -2250,6 +2436,10 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
           refCode: normRef,
         });
         saveDatabase();
+        await Promise.all([
+          writeCielOuvertOrderToFirestore(order),
+          table && product ? writeCielOuvertTableToFirestore(table) : Promise.resolve(),
+        ]);
         res.json({ ok: true, order, decision: 'VALIDER', validationSource: 'ADMIN_MANUAL' });
       } finally {
         releasePaymentRefLock(refLock);

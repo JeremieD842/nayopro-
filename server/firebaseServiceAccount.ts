@@ -686,3 +686,126 @@ export async function firestoreGetDocumentWithServiceAccount(params: {
   return result;
 }
 
+export async function firestoreRunStructuredQueryWithServiceAccount(params: {
+  projectId: string;
+  databaseId: string;
+  collectionId: string;
+  fieldPath: string;
+  value: string;
+  limit?: number;
+  timeoutMs?: number;
+}): Promise<FirestoreListPageResult> {
+  const { projectId, databaseId, collectionId, fieldPath, value, limit = 10, timeoutMs = 5500 } = params;
+  const safeCol = String(collectionId || '').trim();
+  const safeField = String(fieldPath || '').trim();
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(safeCol) || !/^[a-zA-Z0-9_.-]{1,64}$/.test(safeField)) {
+    return {
+      ok: false,
+      code: 'FIRESTORE_ERROR',
+      httpStatus: 400,
+      message: 'Paramètres de requête Firestore invalides.',
+      documents: [],
+      nextPageToken: null,
+    };
+  }
+
+  let accessToken: string;
+  try {
+    accessToken = await getFirebaseServiceAccountAccessToken(projectId);
+  } catch (err) {
+    if (err instanceof FirebaseServiceAccountError) {
+      return { ok: false, code: err.code, httpStatus: 503, message: err.message, documents: [], nextPageToken: null };
+    }
+    return {
+      ok: false,
+      code: 'SERVICE_ACCOUNT_TOKEN_FAILED',
+      httpStatus: 503,
+      message: 'Échec initialisation jeton Compte de Service.',
+      documents: [],
+      nextPageToken: null,
+    };
+  }
+
+  const queryUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(databaseId)}/documents:runQuery`;
+  const bodyPayload = JSON.stringify({
+    structuredQuery: {
+      from: [{ collectionId: safeCol }],
+      where: {
+        fieldFilter: {
+          field: { fieldPath: safeField },
+          op: 'EQUAL',
+          value: { stringValue: String(value ?? '') },
+        },
+      },
+      limit: Math.min(50, Math.max(1, Math.floor(Number(limit) || 10))),
+    },
+  });
+
+  const attemptQuery = async (bearerToken: string): Promise<FirestoreListPageResult> => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(queryUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${bearerToken}`,
+        },
+        body: bodyPayload,
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        const rows = (await res.json().catch(() => null)) as Array<{ document?: FirestoreRestDocument }> | null;
+        const documents = Array.isArray(rows)
+          ? rows.map((r) => r?.document).filter((d): d is FirestoreRestDocument => Boolean(d?.name))
+          : [];
+        return {
+          ok: true,
+          code: 'OK',
+          httpStatus: res.status,
+          message: 'OK',
+          documents,
+          nextPageToken: null,
+        };
+      }
+      const errJson = (await res.json().catch(() => null)) as { error?: { status?: string } } | null;
+      const fsStatus = String(errJson?.error?.status || '').toUpperCase();
+      const mapped = mapFirestoreHttpFailure(res.status, fsStatus);
+      return {
+        ok: false,
+        code: mapped.code,
+        httpStatus: mapped.httpStatus,
+        message: mapped.message,
+        documents: [],
+        nextPageToken: null,
+      };
+    } catch {
+      return {
+        ok: false,
+        code: 'NETWORK_ERROR',
+        httpStatus: 503,
+        message: 'Erreur réseau lors de la requête ciblée Firestore.',
+        documents: [],
+        nextPageToken: null,
+      };
+    } finally {
+      clearTimeout(timeout);
+    }
+  };
+
+  let result = await attemptQuery(accessToken);
+  if (!result.ok && result.code === 'UNAUTHENTICATED') {
+    clearServiceAccountTokenCache();
+    try {
+      const freshToken = await getFirebaseServiceAccountAccessToken(projectId, { forceRefresh: true });
+      result = await attemptQuery(freshToken);
+    } catch (err) {
+      if (err instanceof FirebaseServiceAccountError) {
+        return { ok: false, code: err.code, httpStatus: 503, message: err.message, documents: [], nextPageToken: null };
+      }
+    }
+  }
+  return result;
+}
+
+

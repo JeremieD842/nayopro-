@@ -73,13 +73,17 @@ export const CielOuvertLiveModal: React.FC<CielOuvertLiveModalProps> = ({
   const viewerPeerIdRef = useRef<string>(`v-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
   const frameCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const heartSeqRef = useRef(0);
+  const wsOpenedRef = useRef(false);
+  const wsUnavailableRef = useRef(false);
+  const endedExplicitlyRef = useRef(false);
 
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('user');
   const [micMuted, setMicMuted] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [liveTitle, setLiveTitle] = useState(table.liveTitle || `Live ${table.tableNumber} — ${table.sellerName}`);
-  const [isStreaming, setIsStreaming] = useState(mode === 'VIEWER');
+  const [isStreaming, setIsStreaming] = useState(true);
   const [wsConnected, setWsConnected] = useState(false);
+  const [wsUnavailable, setWsUnavailable] = useState(false);
   const [remoteFrameUrl, setRemoteFrameUrl] = useState<string | null>(null);
   const [hasWebRtcStream, setHasWebRtcStream] = useState(false);
   const [viewerCount, setViewerCount] = useState(0);
@@ -207,8 +211,14 @@ export const CielOuvertLiveModal: React.FC<CielOuvertLiveModalProps> = ({
       }
     };
 
+    wsOpenedRef.current = false;
+    wsUnavailableRef.current = false;
+
     ws.onopen = () => {
       if (!active) return;
+      wsOpenedRef.current = true;
+      wsUnavailableRef.current = false;
+      setWsUnavailable(false);
       setWsConnected(true);
       if (mode === 'VIEWER') {
         ws.send(
@@ -310,8 +320,19 @@ export const CielOuvertLiveModal: React.FC<CielOuvertLiveModalProps> = ({
       }
     };
 
+    ws.onerror = () => {
+      if (!active || wsOpenedRef.current) return;
+      wsUnavailableRef.current = true;
+      setWsUnavailable(true);
+    };
+
     ws.onclose = () => {
-      if (active) setWsConnected(false);
+      if (!active) return;
+      setWsConnected(false);
+      if (!wsOpenedRef.current) {
+        wsUnavailableRef.current = true;
+        setWsUnavailable(true);
+      }
     };
 
     return () => {
@@ -322,8 +343,12 @@ export const CielOuvertLiveModal: React.FC<CielOuvertLiveModalProps> = ({
         viewerPcRef.current.close();
         viewerPcRef.current = null;
       }
-      if (ws.readyState === WebSocket.OPEN && mode === 'BROADCASTER') {
-        ws.send(JSON.stringify({ type: 'live:stop', tableId: table.id }));
+      if (mode === 'BROADCASTER' && !endedExplicitlyRef.current) {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'live:stop', tableId: table.id }));
+        } else if (wsUnavailableRef.current) {
+          void api.stopCielOuvertLive(table.id).catch(() => {});
+        }
       }
       ws.close();
     };
@@ -407,6 +432,7 @@ export const CielOuvertLiveModal: React.FC<CielOuvertLiveModalProps> = ({
 
   const handleEndLive = async () => {
     if (mode === 'BROADCASTER') {
+      endedExplicitlyRef.current = true;
       if (wsRef.current?.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify({ type: 'live:stop', tableId: table.id }));
       }
@@ -485,10 +511,12 @@ export const CielOuvertLiveModal: React.FC<CielOuvertLiveModalProps> = ({
                     className="w-24 h-24 rounded-full object-cover border-4 border-rose-500 animate-pulse"
                   />
                   <p className="font-bold text-base">{table.sellerName}</p>
-                  <p className="text-xs text-slate-300">
-                    {table.isLiveNow
-                      ? 'Connexion au flux caméra/audio en direct...'
-                      : 'En attente de la caméra du vendeur...'}
+                  <p className="text-xs text-slate-300 max-w-xs">
+                    {wsUnavailable
+                      ? 'Flux vidéo live temps réel indisponible sur cet hébergement (WebSocket non supporté en serverless).'
+                      : table.isLiveNow
+                        ? 'Connexion au flux caméra/audio en direct...'
+                        : 'En attente de la caméra du vendeur...'}
                   </p>
                 </div>
               )}
@@ -499,6 +527,12 @@ export const CielOuvertLiveModal: React.FC<CielOuvertLiveModalProps> = ({
             <div className="absolute inset-x-4 top-24 z-30 bg-red-600/95 text-white text-xs font-semibold p-3 rounded-2xl shadow-lg flex items-center gap-2">
               <VideoOff className="w-4 h-4 shrink-0" />
               <span>{cameraError}</span>
+            </div>
+          )}
+
+          {!cameraError && mode === 'BROADCASTER' && wsUnavailable && (
+            <div className="absolute inset-x-4 top-20 z-20 bg-amber-500/90 text-[#071A3E] text-[11px] font-bold px-3 py-2 rounded-xl shadow-md">
+              Caméra locale active — la diffusion temps réel aux acheteurs requiert un serveur vidéo/WebSocket dédié (Vercel serverless bloque WebSocket).
             </div>
           )}
 
@@ -699,12 +733,20 @@ export const CielOuvertLiveModal: React.FC<CielOuvertLiveModalProps> = ({
                 type="text"
                 value={commentInput}
                 onChange={(e) => setCommentInput(e.target.value)}
-                placeholder={wsConnected ? 'Écrire un commentaire en direct...' : 'Connexion live...'}
-                className="flex-1 bg-black/60 backdrop-blur-md border border-white/20 rounded-full px-3.5 py-2 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-[#00C2A8]"
+                disabled={wsUnavailable}
+                placeholder={
+                  wsConnected
+                    ? 'Écrire un commentaire en direct...'
+                    : wsUnavailable
+                      ? 'Chat direct indisponible (WebSocket bloqué)'
+                      : 'Connexion live...'
+                }
+                className="flex-1 bg-black/60 backdrop-blur-md border border-white/20 rounded-full px-3.5 py-2 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-[#00C2A8] disabled:opacity-60"
               />
               <button
                 type="submit"
-                className="w-9 h-9 rounded-full bg-[#00C2A8] text-[#071A3E] flex items-center justify-center shrink-0"
+                disabled={wsUnavailable}
+                className="w-9 h-9 rounded-full bg-[#00C2A8] text-[#071A3E] flex items-center justify-center shrink-0 disabled:opacity-50"
               >
                 <Send className="w-4 h-4" />
               </button>
