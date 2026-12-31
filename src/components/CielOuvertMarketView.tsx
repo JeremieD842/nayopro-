@@ -876,14 +876,18 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
             <button
               type="button"
               onClick={handleOpenReserveModal}
-              className="px-5 py-3 rounded-2xl bg-[#FFC107] hover:bg-amber-300 text-[#071A3E] font-black text-sm shadow-lg inline-flex items-center gap-2 transition-transform active:scale-95"
+              className={`px-5 py-3 rounded-2xl font-black text-sm shadow-lg inline-flex items-center gap-2 transition-transform active:scale-95 ${
+                userActiveTable
+                  ? 'bg-emerald-500 hover:bg-emerald-400 text-[#071A3E] ring-2 ring-emerald-300 animate-pulse'
+                  : 'bg-[#FFC107] hover:bg-amber-300 text-[#071A3E]'
+              }`}
             >
               <Store className="w-4 h-4" />
               <span>
                 {!currentUser
                   ? 'Se connecter / Réserver'
                   : userActiveTable
-                  ? "Reprendre l'activité (Table active)"
+                  ? "Reprendre l'activité (Accès direct)"
                   : isBoss
                   ? 'Réserver une Table (0 FC Boss)'
                   : 'Réserver une Table (Devenir Vendeur)'}
