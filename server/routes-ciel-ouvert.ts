@@ -1859,6 +1859,77 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     res.json({ table, summary: computeRoomSummary(table, room) });
   });
 
+  // LIVEKIT TOKEN GENERATION ENDPOINT FOR WEB/MOBILE VIDEO SFU
+  app.post('/api/ciel-ouvert/tables/:tableId/livekit-token', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const db = getDb();
+    const table = await hydrateCielOuvertTableByIdFromFirestore(req.params.tableId, db);
+    if (!table) {
+      res.status(404).json({ error: 'Table introuvable.' });
+      return;
+    }
+    const apiKey = process.env.LIVEKIT_API_KEY;
+    const apiSecret = process.env.LIVEKIT_API_SECRET;
+    const livekitUrl = process.env.LIVEKIT_URL;
+
+    if (!apiKey || !apiSecret || !livekitUrl) {
+      res.status(503).json({ error: 'LiveKit Cloud non configuré sur ce serveur (LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET requis).' });
+      return;
+    }
+
+    const authUser = db.users.find((u) => u.id === req.authUser!.id);
+    const now = Date.now();
+    const isExpired =
+      (table.usedLiveMinutes || 0) >= table.maxLiveMinutes ||
+      (table.expiresAt && Date.parse(table.expiresAt) < now);
+
+    // Seul le propriétaire de la table peut publier (canPublish). L'Admin non propriétaire modère en spectateur sans publier sa caméra.
+    const isBroadcaster = Boolean(
+      authUser &&
+      authUser.id === table.userId &&
+      table.status === 'ACTIF' &&
+      !isExpired
+    );
+
+    if (authUser && authUser.id === table.userId && (table.status !== 'ACTIF' || isExpired)) {
+      res.status(403).json({
+        error: table.status !== 'ACTIF' ? 'Cette table n’est pas active.' : 'Formule expirée ou épuisée. Passez à 6h, 10h ou 24h.',
+        code: 'EXPIRED_OR_INACTIVE',
+      });
+      return;
+    }
+
+    const elapsedMin = table.isLiveNow && table.liveStartedAt ? Math.max(0, (now - Date.parse(table.liveStartedAt)) / 60000) : 0;
+    const totalUsedMin = (table.usedLiveMinutes || 0) + elapsedMin;
+    const remainingSec = Math.max(60, Math.round((table.maxLiveMinutes - totalUsedMin) * 60));
+    // TTL explicite : minimum entre temps de formule restant et 2h (7200s) pour vendeur, 2h max pour spectateur
+    const tokenTtlSec = isBroadcaster ? Math.min(7200, remainingSec) : 7200;
+
+    const roomName = `ciel-ouvert-${table.id}`;
+    const participantIdentity = authUser ? `user-${authUser.id}` : `viewer-${crypto.randomBytes(4).toString('hex')}`;
+    const participantName = authUser?.name || 'Client NAYOpro';
+
+    try {
+      const { AccessToken } = await import('livekit-server-sdk');
+      const at = new AccessToken(apiKey, apiSecret, {
+        identity: participantIdentity,
+        name: participantName,
+        ttl: tokenTtlSec,
+      });
+      at.addGrant({
+        roomJoin: true,
+        room: roomName,
+        canPublish: isBroadcaster,
+        canSubscribe: true,
+        canPublishData: true,
+      });
+      const token = await at.toJwt();
+      res.json({ url: livekitUrl, token, isBroadcaster });
+    } catch (err) {
+      console.error('LiveKit token generation error:', err);
+      res.status(500).json({ error: 'Impossible de générer le jeton LiveKit.' });
+    }
+  });
+
   app.post('/api/ciel-ouvert/tables/:tableId/live/stop', requireAuth, async (req: AuthenticatedRequest, res) => {
     const db = getDb();
     const table = await hydrateCielOuvertTableByIdFromFirestore(req.params.tableId, db);

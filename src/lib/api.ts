@@ -3417,6 +3417,12 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ title }) }
     ),
 
+  getLiveKitToken: (tableId: string) =>
+    request<{ url: string; token: string; isBroadcaster: boolean }>(
+      `/api/ciel-ouvert/tables/${encodeURIComponent(tableId)}/livekit-token`,
+      { method: 'POST' }
+    ),
+
   stopCielOuvertLive: (tableId: string) =>
     request<{ table: CielOuvertTableRecord }>(
       `/api/ciel-ouvert/tables/${encodeURIComponent(tableId)}/live/stop`,
