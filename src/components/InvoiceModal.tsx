@@ -131,8 +131,8 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-      <div className="w-full max-w-2xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden my-6">
+    <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+      <div className="w-full max-w-2xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden my-auto sm:my-6">
         {/* Top bar avec Logo & Nom Entreprise */}
         <div className="bg-[#071A3E] text-white px-6 py-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">

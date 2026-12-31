@@ -1356,8 +1356,8 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
               </div>
 
               {ghostGo3ConfirmModalOpen && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-                  <div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl space-y-4 border-2 border-rose-500">
+                <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-black/60 p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+                  <div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl space-y-4 border-2 border-rose-500 my-auto">
                     <div className="flex items-center gap-2 text-rose-700">
                       <ShieldAlert className="w-6 h-6 shrink-0" />
                       <h3 className="text-base font-extrabold text-[#071A3E]">

@@ -702,8 +702,8 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
 
       {/* Modal avis rapide */}
       {reviewingQuote && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <form noValidate onSubmit={handleLeaveReview} className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 border border-slate-200">
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <form noValidate onSubmit={handleLeaveReview} className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 border border-slate-200 my-auto">
             <h3 className="font-display font-bold text-lg text-[#071A3E]">
               {tx(lang, 'Noter', 'Pesa note na', 'Rate', 'Kadiria')} {reviewingQuote.providerName}
             </h3>

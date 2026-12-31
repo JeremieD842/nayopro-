@@ -491,13 +491,19 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       }
     }
     const savedUserRaw = localStorage.getItem('nayopro_current_user');
+    const savedToken = localStorage.getItem('nayopro_auth_token');
     if (savedUserRaw) {
+      if (!savedToken) {
+        localStorage.removeItem('nayopro_current_user');
+        return null;
+      }
       try {
         const parsedUser = JSON.parse(savedUserRaw);
-        if (parsedUser && parsedUser.id) {
+        if (parsedUser && parsedUser.id && parsedUser.role !== 'ADMIN') {
           return parsedUser;
         }
       } catch {}
+      localStorage.removeItem('nayopro_current_user');
     }
     return null;
   });
@@ -528,6 +534,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   });
   const [authDrawerOpen, setAuthDrawerOpen] = useState(false);
   const [authDrawerMode, setAuthDrawerMode] = useState<'client' | 'login'>('client');
+  const keepCielOuvertOnAuthRef = useRef(false);
   const [cielOuvertActive, setCielOuvertActive] = useState(false);
   const [detectedCityLabel, setDetectedCityLabel] = useState('Kinshasa - RDC');
   const [upgradeMode, setUpgradeMode] = useState<UpgradeMode>(null);
@@ -1540,6 +1547,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
+    keepCielOuvertOnAuthRef.current = false;
     setNavAuthNotice(null);
     setActiveTab(tab);
     if (
@@ -1721,12 +1729,16 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     if (user.commune) {
       setReferenceCommune(user.commune);
     }
-    if (goSubscription && (user.role === 'PRESTATAIRE' || user.role === 'ENTREPRISE')) {
-      navigateTo('subscription');
-    } else if (user.role === 'CLIENT') {
-      navigateTo('home');
-    } else {
-      navigateTo('profile');
+    const stayOnCielOuvert = keepCielOuvertOnAuthRef.current;
+    keepCielOuvertOnAuthRef.current = false;
+    if (!stayOnCielOuvert) {
+      if (goSubscription && (user.role === 'PRESTATAIRE' || user.role === 'ENTREPRISE')) {
+        navigateTo('subscription');
+      } else if (user.role === 'CLIENT') {
+        navigateTo('home');
+      } else {
+        navigateTo('profile');
+      }
     }
     void fetchBootstrap();
   };
@@ -1846,19 +1858,31 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     referenceCommune: cityManuallySelected ? referenceCommune : undefined,
   });
 
-  // Vérification douce de la session Admin persistée au montage / rechargement (24h)
+  // Vérification douce de la session persistée au montage / rechargement (Admin et Membre)
   useEffect(() => {
-    if (currentUser?.role !== 'ADMIN' || inAdminClientMode) return;
+    if (!currentUser || inAdminClientMode) return;
     const token = getAuthToken();
-    if (!token) return;
+    if (!token) {
+      if (currentUser.role !== 'ADMIN') {
+        handleLogout();
+      }
+      return;
+    }
     let cancelled = false;
     api
       .getMe()
       .then((res) => {
         if (cancelled) return;
-        if (res?.user?.role === 'ADMIN') {
+        if (currentUser.role === 'ADMIN') {
+          if (res?.user?.role === 'ADMIN') {
+            setCurrentUser(res.user);
+            refreshSavedAdminSessionToken(undefined, res.user);
+          }
+        } else if (res?.user && res.user.role !== 'ADMIN') {
           setCurrentUser(res.user);
-          refreshSavedAdminSessionToken(undefined, res.user);
+          if (res.provider !== undefined) {
+            setCurrentProvider(res.provider);
+          }
         }
       })
       .catch((err) => {
@@ -2045,10 +2069,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   if (isBlockedTotal) {
     return (
       <div
-        className="fixed inset-0 z-[200] bg-[#071A3E] flex items-center justify-center p-6 pt-safe pb-safe text-white text-center"
+        className="fixed inset-0 z-[200] bg-[#071A3E] flex items-start sm:items-center justify-center p-6 pt-safe pb-safe overflow-y-auto overscroll-contain text-white text-center"
         dir={String(lang) === 'ar' ? 'rtl' : 'ltr'}
       >
-        <div className="max-w-md w-full bg-slate-900 border-2 border-red-500 rounded-3xl p-8 space-y-6 shadow-2xl">
+        <div className="max-w-md w-full bg-slate-900 border-2 border-red-500 rounded-3xl p-8 space-y-6 shadow-2xl my-auto">
           <div className="w-16 h-16 rounded-full bg-red-500/20 text-red-400 flex items-center justify-center mx-auto text-3xl font-black">
             🚫
           </div>
@@ -2827,8 +2851,8 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       )}
 
       {securityBlockedMsg && (
-        <div className="fixed inset-0 z-[100] bg-[#071A3E]/95 text-white flex items-center justify-center p-6 pt-safe pb-safe">
-          <div className="max-w-md w-full rounded-3xl bg-red-600/95 border-2 border-white/30 p-7 text-center space-y-4 shadow-2xl">
+        <div className="fixed inset-0 z-[100] bg-[#071A3E]/95 text-white flex items-start sm:items-center justify-center p-6 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="max-w-md w-full rounded-3xl bg-red-600/95 border-2 border-white/30 p-7 text-center space-y-4 shadow-2xl my-auto">
             <ShieldAlert className="w-12 h-12 mx-auto text-white" />
             <h2 className="font-display font-black text-2xl">Accès refusé. Compte bloqué.</h2>
             <p className="text-sm text-red-50 font-semibold">{securityBlockedMsg}</p>
@@ -3165,7 +3189,8 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                 )}
                 onGoHome={() => navigateTo('home', 'accueil')}
                 onRequireAuth={() => {
-                  setAuthDrawerMode('client');
+                  keepCielOuvertOnAuthRef.current = true;
+                  setAuthDrawerMode(currentUser ? 'login' : 'client');
                   setAuthDrawerOpen(true);
                 }}
                 onSellerUpgraded={(nextUser, nextProv) => {
@@ -3429,10 +3454,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       {viewOnlyBlockedOpen && (
         <div
           data-allow-view-only="true"
-          className="fixed inset-0 z-[220] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4 pt-safe pb-safe"
+          className="fixed inset-0 z-[220] bg-slate-950/70 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain"
           dir={String(lang) === 'ar' ? 'rtl' : 'ltr'}
         >
-          <div className="max-w-md w-full bg-white dark:bg-slate-900 border-2 border-amber-500 rounded-3xl p-6 sm:p-7 text-center shadow-2xl space-y-4">
+          <div className="max-w-md w-full bg-white dark:bg-slate-900 border-2 border-amber-500 rounded-3xl p-6 sm:p-7 text-center shadow-2xl space-y-4 my-auto">
             <div className="w-14 h-14 rounded-full bg-amber-100 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto text-2xl">
               👁️
             </div>

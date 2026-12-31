@@ -4335,8 +4335,8 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
       </div>
 
       {boss2faChallenge && (
-        <div className="fixed inset-0 z-[90] bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white rounded-3xl border border-slate-200 p-6 shadow-2xl">
+        <div className="fixed inset-0 z-[90] bg-black/70 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="w-full max-w-md bg-white rounded-3xl border border-slate-200 p-6 shadow-2xl my-auto">
             <Boss2faStepPanel
               challenge={boss2faChallenge}
               onUpdateChallenge={setBoss2faChallenge}

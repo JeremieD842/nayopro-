@@ -1234,9 +1234,9 @@ export const PremiumBillboard: React.FC<PremiumBillboardProps> = ({
 
       {/* MODAL VOIR TOUTES LES PUBS */}
       {showAllAdsModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden">
-            <div className="bg-[#071A3E] text-white px-5 py-4 flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 pt-safe pb-safe overscroll-contain">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-3xl max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-h-[88vh] flex flex-col overflow-hidden">
+            <div className="bg-[#071A3E] text-white px-5 py-4 flex items-center justify-between shrink-0">
               <h3 className="font-display font-extrabold text-sm sm:text-base">
                 {t.seeAllAdsBtn} ({allActiveAds.length})
               </h3>
@@ -1249,7 +1249,7 @@ export const PremiumBillboard: React.FC<PremiumBillboardProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-4 sm:p-5 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="p-4 sm:p-5 overflow-y-auto overscroll-contain grid grid-cols-1 sm:grid-cols-2 gap-4">
               {allActiveAds.map((ad) => {
                 const list = getAdMediaList(ad);
                 const thumb = list.find((m) => m.type === 'PHOTO')?.dataUrl || ad.photoDataUrl;

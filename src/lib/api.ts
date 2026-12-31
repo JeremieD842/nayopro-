@@ -428,6 +428,10 @@ async function request<T>(
     memoryAuthToken = refreshedToken;
     refreshSavedAdminSessionToken(refreshedToken);
   }
+  const refreshedMemberToken = res.headers.get('X-Member-Session-Token');
+  if (res.ok && refreshedMemberToken && !isClientPreviewTokenActive()) {
+    setAuthToken(refreshedMemberToken);
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (isEmployeePath && res.status === 401) {

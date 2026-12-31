@@ -4303,8 +4303,8 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
 
       {/* MODAL VOIR DÉTAILS COMPLETS */}
       {viewModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl border-2 border-[#071A3E] max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl border-2 border-[#071A3E] my-auto max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-h-[90vh] overflow-y-auto overscroll-contain">
             <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
               <div>
                 <h3 className="font-display font-black text-lg text-[#071A3E]">{viewModal.title}</h3>
@@ -4376,10 +4376,10 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
 
       {/* MODAL PLEIN POUVOIR : ÉCRIRE / MODIFIER / AJOUTER TOUS CHAMPS DÉBLOQUÉS */}
       {editorTarget && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
           <form
             onSubmit={handleSaveEditor}
-            className="bg-white rounded-3xl max-w-xl w-full p-6 space-y-4 shadow-2xl border-2 border-[#071A3E] text-xs max-h-[92vh] overflow-y-auto"
+            className="bg-white rounded-3xl max-w-xl w-full p-6 space-y-4 shadow-2xl border-2 border-[#071A3E] text-xs my-auto max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-h-[92vh] overflow-y-auto overscroll-contain"
           >
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div>
@@ -5345,10 +5345,10 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
 
       {/* MODAL INSCRIRE (ENTREPRISE / CLIENT / VENDEUR / FOURNISSEUR / EXPERT) */}
       {inscrireOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
           <form
             onSubmit={handleSubmitInscrire}
-            className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl border-2 border-[#071A3E] text-xs max-h-[92vh] overflow-y-auto"
+            className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl border-2 border-[#071A3E] text-xs my-auto max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-h-[92vh] overflow-y-auto overscroll-contain"
           >
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div>
@@ -5518,8 +5518,8 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
 
       {/* MODAL ZOOM PHOTO / CAPTURE DE PAIEMENT */}
       {previewImageUrl && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-2xl w-full p-4 space-y-3 shadow-2xl border border-white/20">
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white rounded-3xl max-w-2xl w-full p-4 space-y-3 shadow-2xl border border-white/20 my-auto">
             <div className="flex items-center justify-between">
               <span className="font-display font-extrabold text-sm text-[#071A3E] flex items-center gap-2">
                 <ZoomIn className="w-4 h-4 text-[#00C2A8]" />
@@ -5542,8 +5542,8 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
 
       {/* MODAL MOTIF DE REJET */}
       {rejectModalTarget && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200">
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 my-auto">
             <h3 className="font-display font-extrabold text-base text-red-600 flex items-center gap-2">
               <AlertTriangle className="w-5 h-5" />
               Motif du Refus
@@ -5577,8 +5577,8 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
 
       {/* MODAL RÉSOLUTION CONVOCATION AU CENTRE */}
       {resolveClaimTarget && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200">
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 my-auto">
             <h3 className="font-display font-extrabold text-base text-[#071A3E] flex items-center gap-2">
               <ShieldCheck className="w-5 h-5 text-emerald-600" />
               Validation de Comparution au Centre NAYO PRO

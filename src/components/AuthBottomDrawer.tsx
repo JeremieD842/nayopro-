@@ -222,9 +222,9 @@ export const AuthBottomDrawer: React.FC<AuthBottomDrawerProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/60 backdrop-blur-xs pt-safe">
+    <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/60 backdrop-blur-xs pt-safe overscroll-contain">
       <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
-      <div className="relative z-10 w-full max-w-lg bg-white dark:bg-slate-900 rounded-t-3xl border-t-4 border-[#00C2A8] shadow-2xl p-5 sm:p-6 pb-safe max-h-[90vh] overflow-y-auto space-y-4">
+      <div className="relative z-10 w-full max-w-lg bg-white dark:bg-slate-900 rounded-t-3xl border-t-4 border-[#00C2A8] shadow-2xl p-5 sm:p-6 pb-safe max-h-[calc(100dvh-env(safe-area-inset-top,0px))] sm:max-h-[90vh] overflow-y-auto overscroll-contain space-y-4">
         <div className="w-12 h-1.5 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto -mt-2" />
 
         <div className="flex items-start justify-between gap-3">

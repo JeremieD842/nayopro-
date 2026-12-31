@@ -223,10 +223,10 @@ export const ConversationModal: React.FC<ConversationModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
-      <div className="bg-white w-full sm:max-w-4xl h-[90vh] sm:h-[82vh] rounded-t-3xl sm:rounded-3xl overflow-hidden flex flex-col border border-slate-200 shadow-2xl">
+    <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 pt-safe">
+      <div className="bg-white w-full sm:max-w-4xl h-[calc(100dvh-env(safe-area-inset-top,0px))] max-h-[calc(100dvh-env(safe-area-inset-top,0px))] sm:h-[82vh] sm:max-h-[82vh] rounded-t-3xl sm:rounded-3xl overflow-hidden flex flex-col border border-slate-200 shadow-2xl pb-safe sm:pb-0">
         {/* Header */}
-        <div className="px-5 py-3.5 bg-[#071A3E] text-white flex items-center justify-between gap-3">
+        <div className="px-5 py-3.5 bg-[#071A3E] text-white flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <MessageCircle className="w-5 h-5 text-[#00C2A8] shrink-0" />
             <div className="min-w-0">

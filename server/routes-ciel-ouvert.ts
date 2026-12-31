@@ -54,10 +54,12 @@ import {
 } from './r32SettingsFirestore.ts';
 import {
   type AuthenticatedRequest,
+  MEMBER_MAX_SESSION_AGE_MS,
   checkPublicActionRateLimit,
   clearCodeLoginFailuresForUser,
   getClientIp,
   getUserSessionVersion,
+  hydrateAuthenticatedMemberFromFirestore,
   isSafeAttachmentDataUrl,
   isSafeRemoteMediaUrl,
   optionalAuth,
@@ -277,8 +279,28 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
             wsSendJson(ws, { type: 'live:error', error: 'Authentification requise pour démarrer le live.' });
             return;
           }
-          const actor = db.users.find((u) => u.id === payload.sub && !u.suspended);
-          if (!actor || (actor.id !== table.userId && actor.role !== 'ADMIN')) {
+          if (payload.role !== 'ADMIN') {
+            const now = Date.now();
+            const originIat =
+              typeof payload.originIat === 'number' && Number.isFinite(payload.originIat)
+                ? payload.originIat
+                : payload.iat || now;
+            if (now - originIat > MEMBER_MAX_SESSION_AGE_MS) {
+              wsSendJson(ws, { type: 'live:error', error: 'Session expirée. Veuillez vous reconnecter.' });
+              return;
+            }
+          }
+          let actor = db.users.find((u) => u.id === payload.sub && !u.suspended);
+          if (!actor && payload.role !== 'ADMIN') {
+            const hydrated = await hydrateAuthenticatedMemberFromFirestore(payload.sub, db);
+            if (hydrated.status === 'FOUND') {
+              actor = hydrated.user;
+            } else if (hydrated.status === 'UNAVAILABLE') {
+              wsSendJson(ws, { type: 'live:error', error: 'Vérification de session momentanément indisponible. Réessayez.' });
+              return;
+            }
+          }
+          if (!actor || (payload.v ?? 1) !== getUserSessionVersion(actor) || (actor.id !== table.userId && actor.role !== 'ADMIN')) {
             wsSendJson(ws, { type: 'live:error', error: 'Accès refusé à cette table.' });
             return;
           }

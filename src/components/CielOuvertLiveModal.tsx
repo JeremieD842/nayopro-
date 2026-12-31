@@ -454,7 +454,7 @@ export const CielOuvertLiveModal: React.FC<CielOuvertLiveModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-0 sm:p-4">
+    <div className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-0 pt-safe pb-safe sm:p-4">
       <div className="relative w-full h-full sm:max-w-md sm:h-[88vh] sm:rounded-3xl overflow-hidden bg-slate-950 text-white shadow-2xl border border-white/10 flex flex-col">
         {/* Flux vidéo plein écran style TikTok Live */}
         <div className="relative flex-1 bg-slate-900 overflow-hidden">

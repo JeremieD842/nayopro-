@@ -617,8 +617,8 @@ export const AdminCodeVersionsPanel: React.FC = () => {
 
       {/* Modale obligatoire de revue des changements avant tout retour arrière */}
       {pendingDiff && (
-        <div className="fixed inset-0 z-[120] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[88vh] overflow-y-auto shadow-2xl border border-slate-200 p-5 sm:p-6 space-y-4">
+        <div className="fixed inset-0 z-[120] bg-slate-950/70 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white rounded-3xl max-w-2xl w-full my-auto max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-h-[88vh] overflow-y-auto overscroll-contain shadow-2xl border border-slate-200 p-5 sm:p-6 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h4 className="font-display font-black text-base text-[#071A3E] flex items-center gap-2">

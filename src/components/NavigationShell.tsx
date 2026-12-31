@@ -772,8 +772,8 @@ export const TopBar: React.FC<TopBarProps> = ({
       )}
 
       {showCityModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 pt-safe pb-safe">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-sm w-full p-5 border border-slate-200 dark:border-slate-700 shadow-xl space-y-3">
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-sm w-full p-5 border border-slate-200 dark:border-slate-700 shadow-xl space-y-3 my-auto">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-base text-[#071A3E] dark:text-white">
                 {tx(
@@ -825,8 +825,8 @@ export const TopBar: React.FC<TopBarProps> = ({
       )}
 
       {showInstallModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 pt-safe pb-safe">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-sm w-full p-6 border border-slate-200 dark:border-slate-700 shadow-xl">
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-sm w-full p-6 border border-slate-200 dark:border-slate-700 shadow-xl my-auto">
             <h3 className="font-display font-bold text-lg text-[#071A3E] dark:text-white">
               {t.installAppBtn} (NAYOPRO)
             </h3>

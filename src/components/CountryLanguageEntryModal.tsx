@@ -60,9 +60,9 @@ export const CountryLanguageEntryModal: React.FC = () => {
   return (
     <div
       data-allow-view-only="true"
-      className="fixed inset-0 z-[100] bg-[#071A3E]/80 backdrop-blur-md flex items-center justify-center p-4 pt-safe pb-safe"
+      className="fixed inset-0 z-[100] bg-[#071A3E]/80 backdrop-blur-md flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain"
     >
-      <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 max-w-xl w-full p-6 sm:p-8 space-y-6 overflow-hidden relative">
+      <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 max-w-xl w-full p-6 sm:p-8 space-y-6 overflow-hidden relative my-auto">
         <div className="absolute top-0 left-0 right-0 h-2 bg-gradient-to-r from-[#1490A8] via-[#FFC107] to-[#00C2A8]" />
 
         <div className="text-center space-y-2">

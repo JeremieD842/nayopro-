@@ -352,8 +352,8 @@ export const EmployeeWorkspaceView: React.FC<EmployeeWorkspaceViewProps> = ({
     <div className="min-h-screen bg-[#F5F7FB] text-slate-900 relative">
       {/* OVERLAY FLOU + CADENAS : VUE BOSS NON AUTORISÉE */}
       {bossLockOverlay.visible && (
-        <div className="fixed inset-0 z-50 backdrop-blur-md bg-[#071A3E]/80 flex items-center justify-center p-4">
-          <div className="max-w-md w-full rounded-3xl bg-white border-4 border-red-600 p-6 text-center space-y-4 shadow-2xl">
+        <div className="fixed inset-0 z-50 backdrop-blur-md bg-[#071A3E]/80 flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="max-w-md w-full rounded-3xl bg-white border-4 border-red-600 p-6 text-center space-y-4 shadow-2xl my-auto">
             <div className="w-16 h-16 rounded-2xl bg-red-100 text-red-600 flex items-center justify-center mx-auto">
               <Lock className="w-9 h-9" />
             </div>

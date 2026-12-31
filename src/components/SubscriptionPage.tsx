@@ -2220,9 +2220,9 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
 
           {/* Modale Conditions Générales NAYO PRO */}
           {showConditionsModal && (
-            <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-              <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-700 max-w-2xl w-full max-h-[85vh] flex flex-col overflow-hidden shadow-2xl">
-                <div className="bg-[#071A3E] text-white px-5 py-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4 pt-safe pb-safe overscroll-contain">
+              <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-700 max-w-2xl w-full max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-h-[85vh] flex flex-col overflow-hidden shadow-2xl">
+                <div className="bg-[#071A3E] text-white px-5 py-4 flex flex-wrap items-center justify-between gap-2 shrink-0">
                   <div>
                     <h4 className="font-display font-black text-base">
                       {(CONDITIONS_ARTICLES[lang] || CONDITIONS_ARTICLES.fr).title}
@@ -2254,7 +2254,7 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
                     </button>
                   </div>
                 </div>
-                <div className="p-5 overflow-y-auto space-y-3 text-xs text-slate-700 dark:text-slate-300">
+                <div className="p-5 overflow-y-auto overscroll-contain space-y-3 text-xs text-slate-700 dark:text-slate-300">
                   <p className="font-bold text-[#071A3E] dark:text-white">
                     {(CONDITIONS_ARTICLES[lang] || CONDITIONS_ARTICLES.fr).intro}
                   </p>
@@ -2268,7 +2268,7 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
                     {(CONDITIONS_ARTICLES[lang] || CONDITIONS_ARTICLES.fr).closing}
                   </p>
                 </div>
-                <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-700 flex flex-wrap justify-end gap-2 bg-slate-50 dark:bg-slate-800">
+                <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-700 flex flex-wrap justify-end gap-2 bg-slate-50 dark:bg-slate-800 shrink-0">
                   <button
                     type="button"
                     onClick={() => setShowConditionsModal(false)}
@@ -2355,8 +2355,8 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
         </div>
       </div>
       {pawaPayConfirmOpen && pawaPayConfirmData && (
-        <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl border-2 border-[#071A3E] dark:border-[#00C2A8] max-w-md w-full p-6 space-y-4 shadow-2xl">
+        <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl border-2 border-[#071A3E] dark:border-[#00C2A8] max-w-md w-full p-6 space-y-4 shadow-2xl my-auto">
             <div className="flex items-start justify-between gap-2">
               <h3 className="font-display font-black text-lg text-[#071A3E] dark:text-white">
                 Confirmer votre paiement

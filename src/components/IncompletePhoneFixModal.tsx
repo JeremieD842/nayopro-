@@ -101,12 +101,12 @@ export const IncompletePhoneFixModal: React.FC<IncompletePhoneFixModalProps> = (
 
   return (
     <div
-      className="fixed inset-0 z-[240] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 pt-safe pb-safe"
+      className="fixed inset-0 z-[240] bg-slate-950/75 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain"
       role="dialog"
       aria-modal="true"
       aria-labelledby="incomplete-phone-title"
     >
-      <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#00C2A8] shadow-2xl p-6 space-y-4">
+      <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#00C2A8] shadow-2xl p-6 space-y-4 my-auto">
         <div className="flex items-start gap-3">
           <div className="w-11 h-11 rounded-2xl bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
             <AlertTriangle className="w-6 h-6" />

@@ -1982,10 +1982,10 @@ export const AdminStaffAndBossPanel: React.FC<AdminStaffAndBossPanelProps> = ({
       {/* MODAL EMBAUCHE PRÉ-POSTE (CV OBLIGATOIRE)                           */}
       {/* =================================================================== */}
       {hiringPost && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
           <form
             onSubmit={handleSubmitHire}
-            className="bg-white rounded-3xl max-w-xl w-full p-5 sm:p-6 space-y-3.5 shadow-2xl border-2 border-[#071A3E] max-h-[92vh] overflow-y-auto text-xs"
+            className="bg-white rounded-3xl max-w-xl w-full p-5 sm:p-6 space-y-3.5 shadow-2xl border-2 border-[#071A3E] my-auto max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-h-[92vh] overflow-y-auto overscroll-contain text-xs"
           >
             <div className="flex items-start justify-between gap-2 border-b border-slate-200 pb-3">
               <div>
@@ -2173,10 +2173,10 @@ export const AdminStaffAndBossPanel: React.FC<AdminStaffAndBossPanelProps> = ({
       {/* MODAL ROTATION CODE (001 -> 002)                                    */}
       {/* =================================================================== */}
       {rotatingCodeItem && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
           <form
             onSubmit={handleRotateCode}
-            className="bg-white rounded-3xl max-w-md w-full p-5 space-y-3 shadow-2xl border-2 border-[#071A3E] text-xs"
+            className="bg-white rounded-3xl max-w-md w-full p-5 space-y-3 shadow-2xl border-2 border-[#071A3E] my-auto text-xs"
           >
             <h3 className="font-display font-black text-base text-[#071A3E]">
               Générer Nouveau Code ({rotatingCodeItem.postTitle})
@@ -2221,10 +2221,10 @@ export const AdminStaffAndBossPanel: React.FC<AdminStaffAndBossPanelProps> = ({
       {/* MODAL PAIEMENT EMPLOYÉ TRACÉ                                        */}
       {/* =================================================================== */}
       {showPayModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
           <form
             onSubmit={handleCreatePayment}
-            className="bg-white rounded-3xl max-w-md w-full p-5 space-y-3 shadow-2xl border-2 border-emerald-600 text-xs"
+            className="bg-white rounded-3xl max-w-md w-full p-5 space-y-3 shadow-2xl border-2 border-emerald-600 my-auto text-xs"
           >
             <div className="flex items-center justify-between border-b border-slate-200 pb-2">
               <h3 className="font-display font-black text-base text-[#071A3E]">Payer un Employé (Traçabilité Patron)</h3>
@@ -2341,8 +2341,8 @@ export const AdminStaffAndBossPanel: React.FC<AdminStaffAndBossPanelProps> = ({
       {/* MODAL ZOOM DOCUMENT / DIPLÔME                                       */}
       {/* =================================================================== */}
       {previewDocModal && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-2xl w-full p-5 space-y-3 shadow-2xl border-2 border-[#071A3E] max-h-[92vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white rounded-3xl max-w-2xl w-full p-5 space-y-3 shadow-2xl border-2 border-[#071A3E] my-auto max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-h-[92vh] overflow-y-auto overscroll-contain">
             <div className="flex items-start justify-between gap-2 border-b border-slate-200 pb-2">
               <div>
                 <h3 className="font-display font-black text-base text-[#071A3E]">{previewDocModal.title}</h3>

@@ -3144,11 +3144,11 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
 
       {/* Modal Émission Facture Officielle NAYO-FAC */}
       {invoiceQuoteTarget && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
           <form
             noValidate
             onSubmit={handleCreateOfficialInvoice}
-            className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 border border-slate-200"
+            className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 border border-slate-200 my-auto"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-lg text-[#071A3E]">
@@ -3245,8 +3245,8 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
 
       {/* Modal Aperçu CV Candidat */}
       {previewCvApp && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 border border-slate-200">
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 border border-slate-200 my-auto">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-lg text-[#071A3E]">
                 {tx(lang, 'Dossier Candidat', 'Dossier ya Mokandidat', 'Candidate File', 'Jalada la Mwombaji')} — {previewCvApp.fullName}

@@ -941,9 +941,9 @@ export const AdminBackupsCenter: React.FC<AdminBackupsCenterProps> = ({
 
       {/* Modale de Restauration Contrôlée avec Aperçu et Confirmation Explicite */}
       {pendingRestore && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-slate-200 overflow-hidden max-h-[92vh] flex flex-col">
-            <div className="px-6 py-4 bg-[#071A3E] text-white flex items-center justify-between gap-3">
+        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-slate-200 overflow-hidden my-auto max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-h-[92vh] flex flex-col">
+            <div className="px-6 py-4 bg-[#071A3E] text-white flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2.5">
                 <RotateCcw className="w-5 h-5 text-[#D4AF37]" />
                 <div>
@@ -970,7 +970,7 @@ export const AdminBackupsCenter: React.FC<AdminBackupsCenterProps> = ({
               </button>
             </div>
 
-            <div className="p-6 overflow-y-auto space-y-4">
+            <div className="p-6 flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-4">
               <div className="bg-blue-50 border border-blue-200 rounded-2xl p-3.5 text-xs text-blue-950 space-y-1">
                 <div className="font-bold">Protection automatique activée :</div>
                 <p>

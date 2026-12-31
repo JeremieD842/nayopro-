@@ -190,6 +190,7 @@ dotenv.config();
 
 export const PORT = Number(process.env.PORT) || 3000;
 export const TOKEN_TTL_MS = 1000 * 60 * 60 * 24; // 24 heures
+export const MEMBER_MAX_SESSION_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 jours maximum absolu par session membre
 
 export const ADMIN_IDLE_TIMEOUT_MS = 24 * 60 * 60 * 1000; // 24 heures de session Admin persistante
 export const EMPLOYEE_IDLE_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes d'inactivité employé
@@ -277,6 +278,7 @@ export interface TokenPayload {
   role: UserRole;
   exp: number;
   iat?: number;
+  originIat?: number;
   jti?: string;
   v?: number;
   isClientPreview?: boolean;
@@ -346,7 +348,7 @@ export function signSessionToken(
   userId: string,
   role: UserRole,
   sessionVersion = 1,
-  options?: { isClientPreview?: boolean; ttlMs?: number; jti?: string }
+  options?: { isClientPreview?: boolean; ttlMs?: number; jti?: string; originIat?: number }
 ): string {
   const now = Date.now();
   const jti = options?.jti || crypto.randomBytes(12).toString('hex');
@@ -359,6 +361,7 @@ export function signSessionToken(
     sub: userId,
     role,
     iat: now,
+    originIat: typeof options?.originIat === 'number' && Number.isFinite(options.originIat) ? options.originIat : now,
     exp: now + (options?.ttlMs ?? defaultTtl),
     jti,
     v: sessionVersion,
@@ -371,38 +374,23 @@ export function signSessionToken(
 
 export function verifySessionToken(token: string): TokenPayload | null {
   const parts = token.split('.');
-  if (parts.length === 2) {
-    const [encoded, sig] = parts;
-    if (encoded && sig) {
-      const expectedSig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
-      const a = Buffer.from(sig);
-      const b = Buffer.from(expectedSig);
-      if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
-        try {
-          const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as TokenPayload;
-          if (parsed.sub && parsed.role && typeof parsed.exp === 'number' && Date.now() <= parsed.exp) {
-            return parsed;
-          }
-        } catch {}
-      }
-    }
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  if (!encoded || !sig) return null;
+  const expectedSig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expectedSig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return null;
   }
   try {
-    const rawPayload = parts.length === 2 ? parts[0] : token;
-    const parsed = JSON.parse(Buffer.from(rawPayload, 'base64url').toString('utf8')) as TokenPayload;
-    if (parsed && parsed.sub && parsed.role && parsed.role !== 'ADMIN') {
-      const db = getDb();
-      const u = db.users.find((user) => user.id === parsed.sub && !user.suspended && user.role !== 'ADMIN');
-      if (u) {
-        return {
-          sub: u.id,
-          role: u.role,
-          exp: Date.now() + 86400000,
-          v: u.sessionVersion || 1,
-        };
-      }
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as TokenPayload;
+    if (parsed.sub && parsed.role && typeof parsed.exp === 'number' && Date.now() <= parsed.exp) {
+      return parsed;
     }
-  } catch {}
+  } catch {
+    return null;
+  }
   return null;
 }
 
@@ -3001,135 +2989,171 @@ export function escapeHtmlSafe(val: string): string {
     .replace(/'/g, '&#39;');
 }
 
-export function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
-  const empAttempt = extractEmployeeTokenFromReq(req);
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    if (empAttempt) {
+export async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const empAttempt = extractEmployeeTokenFromReq(req);
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      if (empAttempt) {
+        recordPatronSecurityAlert({
+          actorName: empAttempt.dossierId,
+          actorRoleCode: empAttempt.roleCode,
+          accessCode: empAttempt.accessCode,
+          attemptedAction: `Tentative d'accès route protégée ${req.method} ${req.path}`,
+        });
+        res.status(403).json({ error: 'VUE BOSS - NON AUTORISÉE', code: 'BOSS_VIEW_FORBIDDEN' });
+        return;
+      }
+      res.status(401).json({ error: 'Authentification requise.' });
+      return;
+    }
+    const token = authHeader.slice(7).trim();
+    const empDirect = verifyEmployeeToken(token);
+    if (empDirect) {
       recordPatronSecurityAlert({
-        actorName: empAttempt.dossierId,
-        actorRoleCode: empAttempt.roleCode,
-        accessCode: empAttempt.accessCode,
-        attemptedAction: `Tentative d'accès route protégée ${req.method} ${req.path}`,
+        actorName: empDirect.dossierId,
+        actorRoleCode: empDirect.roleCode,
+        accessCode: empDirect.accessCode,
+        attemptedAction: `Tentative d'accès non autorisé route ${req.method} ${req.path}`,
       });
       res.status(403).json({ error: 'VUE BOSS - NON AUTORISÉE', code: 'BOSS_VIEW_FORBIDDEN' });
       return;
     }
-    res.status(401).json({ error: 'Authentification requise.' });
-    return;
-  }
-  const token = authHeader.slice(7).trim();
-  const empDirect = verifyEmployeeToken(token);
-  if (empDirect) {
-    recordPatronSecurityAlert({
-      actorName: empDirect.dossierId,
-      actorRoleCode: empDirect.roleCode,
-      accessCode: empDirect.accessCode,
-      attemptedAction: `Tentative d'accès non autorisé route ${req.method} ${req.path}`,
-    });
-    res.status(403).json({ error: 'VUE BOSS - NON AUTORISÉE', code: 'BOSS_VIEW_FORBIDDEN' });
-    return;
-  }
-  const payload = verifySessionToken(token);
-  if (!payload) {
-    const staleAdminToken = isStaleAdminTokenShape(token);
-    if (!staleAdminToken && (req.path.startsWith('/admin') || req.originalUrl.startsWith('/api/admin'))) {
-      recordPlanetaryAttack(req, 'Jeton Admin falsifié ou invalide', false);
-      emitBossRealtimeAlert({
-        type: 'ADMIN_URL_ATTACK',
-        severity: 'CRITICAL',
-        title: 'Tentative d’accès Admin avec jeton invalide',
-        message: `Requête ${req.method} ${req.originalUrl || req.path} rejetée.`,
-        ip: getClientIp(req),
-        country: detectCountryHeaderSync(req),
-        device: formatDeviceLabel(req),
-      });
-    }
-    res.status(401).json({ error: 'Session expirée ou invalide. Veuillez vous reconnecter.' });
-    return;
-  }
-  if (payload.isClientPreview) {
-    const previewState = resolvePreviewSandbox(payload);
-    if (!previewState) {
-      res.status(401).json({ error: 'Session Aperçu Client expirée ou révoquée.' });
+    const payload = verifySessionToken(token);
+    if (!payload) {
+      const staleAdminToken = isStaleAdminTokenShape(token);
+      if (!staleAdminToken && (req.path.startsWith('/admin') || req.originalUrl.startsWith('/api/admin'))) {
+        recordPlanetaryAttack(req, 'Jeton Admin falsifié ou invalide', false);
+        emitBossRealtimeAlert({
+          type: 'ADMIN_URL_ATTACK',
+          severity: 'CRITICAL',
+          title: 'Tentative d’accès Admin avec jeton invalide',
+          message: `Requête ${req.method} ${req.originalUrl || req.path} rejetée.`,
+          ip: getClientIp(req),
+          country: detectCountryHeaderSync(req),
+          device: formatDeviceLabel(req),
+        });
+      }
+      res.status(401).json({ error: 'Session expirée ou invalide. Veuillez vous reconnecter.' });
       return;
     }
-    const previewUser = previewState.users.find((u) => u.id === CLIENT_PREVIEW_USER_ID && !u.suspended);
-    if (!previewUser) {
-      res.status(401).json({ error: 'Compte Aperçu Client introuvable.' });
+    if (payload.isClientPreview) {
+      const previewState = resolvePreviewSandbox(payload);
+      if (!previewState) {
+        res.status(401).json({ error: 'Session Aperçu Client expirée ou révoquée.' });
+        return;
+      }
+      const previewUser = previewState.users.find((u) => u.id === CLIENT_PREVIEW_USER_ID && !u.suspended);
+      if (!previewUser) {
+        res.status(401).json({ error: 'Compte Aperçu Client introuvable.' });
+        return;
+      }
+      previewUser.lastActiveAt = new Date().toISOString();
+      req.authUser = { id: previewUser.id, role: 'CLIENT', jti: payload.jti, isClientPreview: true };
+      runInPreviewStore(previewState, () => next());
       return;
     }
-    previewUser.lastActiveAt = new Date().toISOString();
-    req.authUser = { id: previewUser.id, role: 'CLIENT', jti: payload.jti, isClientPreview: true };
-    runInPreviewStore(previewState, () => next());
-    return;
-  }
-  const db = getDb();
-  const user = db.users.find((u) => u.id === payload.sub);
-  if (!user) {
-    res.status(401).json({ error: 'Session invalide ou expirée. Veuillez vous reconnecter.' });
-    return;
-  }
-  const isBossCaller = user.role === 'ADMIN' && isBossUserIdentity(user);
-  if (user.suspended) {
-    if (isBossCaller) {
-      user.suspended = false;
-      saveDatabase(db);
-    } else {
-      res.status(403).json({
-        error: 'Compte Bloqué - Tentative de fraude',
-        code: 'ACCOUNT_BLOCKED_FRAUD',
-      });
+    const db = getDb();
+    let user = db.users.find((u) => u.id === payload.sub);
+    if (!user && payload.role !== 'ADMIN') {
+      const hydrated = await hydrateAuthenticatedMemberFromFirestore(payload.sub, db);
+      if (hydrated.status === 'FOUND') {
+        user = hydrated.user;
+      } else if (hydrated.status === 'UNAVAILABLE') {
+        res.status(503).json({
+          error: 'Vérification de session momentanément indisponible. Réessayez dans un instant.',
+          code: 'SESSION_BACKEND_UNAVAILABLE',
+        });
+        return;
+      }
+    }
+    if (!user) {
+      res.status(401).json({ error: 'Session invalide ou expirée. Veuillez vous reconnecter.' });
       return;
     }
-  }
-  if ((payload.v ?? 1) !== getUserSessionVersion(user)) {
-    if (payload.jti) adminSessionActivity.delete(payload.jti);
-    res.status(401).json({ error: 'Session révoquée ou expirée. Veuillez vous reconnecter.' });
-    return;
-  }
-  if (payload.role === 'ADMIN' && user.role === 'ADMIN') {
-    const now = Date.now();
-    if (
-      payload.jti &&
-      Array.isArray(db.revokedAdminJtis) &&
-      db.revokedAdminJtis.some((entry) => entry && entry.jti === payload.jti && entry.exp > now)
-    ) {
-      adminSessionActivity.delete(payload.jti);
+    const isBossCaller = user.role === 'ADMIN' && isBossUserIdentity(user);
+    if (user.suspended) {
+      if (isBossCaller) {
+        user.suspended = false;
+        saveDatabase(db);
+      } else {
+        res.status(403).json({
+          error: 'Compte Bloqué - Tentative de fraude',
+          code: 'ACCOUNT_BLOCKED_FRAUD',
+        });
+        return;
+      }
+    }
+    if ((payload.v ?? 1) !== getUserSessionVersion(user)) {
+      if (payload.jti) adminSessionActivity.delete(payload.jti);
       res.status(401).json({ error: 'Session révoquée ou expirée. Veuillez vous reconnecter.' });
       return;
     }
-    const lastActivity = (payload.jti ? adminSessionActivity.get(payload.jti) : undefined) ?? payload.iat;
-    if (!lastActivity || now - lastActivity > ADMIN_IDLE_TIMEOUT_MS) {
-      if (payload.jti) adminSessionActivity.delete(payload.jti);
-      res.status(401).json({ error: "Session administrateur expirée après 24 heures d'inactivité." });
-      return;
+    const now = Date.now();
+    if (payload.role === 'ADMIN' && user.role === 'ADMIN') {
+      if (
+        payload.jti &&
+        Array.isArray(db.revokedAdminJtis) &&
+        db.revokedAdminJtis.some((entry) => entry && entry.jti === payload.jti && entry.exp > now)
+      ) {
+        adminSessionActivity.delete(payload.jti);
+        res.status(401).json({ error: 'Session révoquée ou expirée. Veuillez vous reconnecter.' });
+        return;
+      }
+      const lastActivity = (payload.jti ? adminSessionActivity.get(payload.jti) : undefined) ?? payload.iat;
+      if (!lastActivity || now - lastActivity > ADMIN_IDLE_TIMEOUT_MS) {
+        if (payload.jti) adminSessionActivity.delete(payload.jti);
+        res.status(401).json({ error: "Session administrateur expirée après 24 heures d'inactivité." });
+        return;
+      }
+      if (payload.jti) {
+        adminSessionActivity.set(payload.jti, now);
+      }
+      if (!payload.iat || now - payload.iat >= 60_000) {
+        const refreshedToken = signSessionToken(user.id, 'ADMIN', getUserSessionVersion(user), {
+          jti: payload.jti,
+          ttlMs: ADMIN_IDLE_TIMEOUT_MS,
+          originIat: typeof payload.originIat === 'number' ? payload.originIat : (payload.iat || now),
+        });
+        res.setHeader('X-Admin-Session-Token', refreshedToken);
+        res.setHeader('Access-Control-Expose-Headers', 'X-Admin-Session-Token, X-Member-Session-Token');
+      }
+    } else if (user.role !== 'ADMIN') {
+      const sessionOriginAt =
+        typeof payload.originIat === 'number' && Number.isFinite(payload.originIat)
+          ? payload.originIat
+          : payload.iat || now;
+      if (now - sessionOriginAt > MEMBER_MAX_SESSION_AGE_MS) {
+        res.status(401).json({ error: 'Session expirée après 7 jours. Veuillez vous reconnecter.' });
+        return;
+      }
+      const remainingMaxMs = Math.max(0, sessionOriginAt + MEMBER_MAX_SESSION_AGE_MS - now);
+      if (remainingMaxMs > 60_000 && (!payload.iat || now - payload.iat >= 5 * 60 * 1000)) {
+        const refreshedMemberToken = signSessionToken(user.id, user.role, getUserSessionVersion(user), {
+          jti: payload.jti,
+          ttlMs: Math.min(TOKEN_TTL_MS, remainingMaxMs),
+          originIat: sessionOriginAt,
+        });
+        res.setHeader('X-Member-Session-Token', refreshedMemberToken);
+        res.setHeader('Access-Control-Expose-Headers', 'X-Admin-Session-Token, X-Member-Session-Token');
+      }
     }
-    if (payload.jti) {
-      adminSessionActivity.set(payload.jti, now);
+    if (isBossCaller) {
+      whitelistBossIp(getClientIp(req), db);
     }
-    if (!payload.iat || now - payload.iat >= 60_000) {
-      const refreshedToken = signSessionToken(user.id, 'ADMIN', getUserSessionVersion(user), {
-        jti: payload.jti,
-        ttlMs: ADMIN_IDLE_TIMEOUT_MS,
-      });
-      res.setHeader('X-Admin-Session-Token', refreshedToken);
-      res.setHeader('Access-Control-Expose-Headers', 'X-Admin-Session-Token');
-    }
+    user.lastActiveAt = new Date().toISOString();
+    user.warned55At = null;
+    req.authUser = {
+      id: user.id,
+      role: user.role,
+      email: user.email,
+      isBoss: isBossCaller,
+      jti: payload.jti,
+    };
+    next();
+  } catch (err) {
+    next(err);
   }
-  if (isBossCaller) {
-    whitelistBossIp(getClientIp(req), db);
-  }
-  user.lastActiveAt = new Date().toISOString();
-  user.warned55At = null;
-  req.authUser = {
-    id: user.id,
-    role: user.role,
-    email: user.email,
-    isBoss: isBossCaller,
-    jti: payload.jti,
-  };
-  next();
 }
 
 export function requireRole(...roles: UserRole[]) {
@@ -3211,38 +3235,48 @@ export function requireRole(...roles: UserRole[]) {
   };
 }
 
-export function optionalAuth(req: AuthenticatedRequest, _res: Response, next: NextFunction): void {
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    const payload = verifySessionToken(authHeader.slice(7).trim());
-    if (payload) {
-      if (payload.isClientPreview) {
-        const previewState = resolvePreviewSandbox(payload);
-        if (previewState) {
-          const previewUser = previewState.users.find((u) => u.id === CLIENT_PREVIEW_USER_ID && !u.suspended);
-          if (previewUser) {
-            req.authUser = { id: previewUser.id, role: 'CLIENT', jti: payload.jti, isClientPreview: true };
-            runInPreviewStore(previewState, () => next());
-            return;
+export async function optionalAuth(req: AuthenticatedRequest, _res: Response, next: NextFunction): Promise<void> {
+  try {
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const payload = verifySessionToken(authHeader.slice(7).trim());
+      if (payload) {
+        if (payload.isClientPreview) {
+          const previewState = resolvePreviewSandbox(payload);
+          if (previewState) {
+            const previewUser = previewState.users.find((u) => u.id === CLIENT_PREVIEW_USER_ID && !u.suspended);
+            if (previewUser) {
+              req.authUser = { id: previewUser.id, role: 'CLIENT', jti: payload.jti, isClientPreview: true };
+              runInPreviewStore(previewState, () => next());
+              return;
+            }
+          }
+          next();
+          return;
+        }
+        const db = getDb();
+        let user = db.users.find((u) => u.id === payload.sub && !u.suspended);
+        if (!user && payload.role !== 'ADMIN') {
+          const hydrated = await hydrateAuthenticatedMemberFromFirestore(payload.sub, db);
+          if (hydrated.status === 'FOUND' && !hydrated.user.suspended) {
+            user = hydrated.user;
           }
         }
-        next();
-        return;
-      }
-      const db = getDb();
-      const user = db.users.find((u) => u.id === payload.sub && !u.suspended);
-      if (user && (payload.v ?? 1) === getUserSessionVersion(user)) {
-        req.authUser = {
-          id: user.id,
-          role: user.role,
-          email: user.email,
-          isBoss: user.role === 'ADMIN' && isBossUserIdentity(user),
-          jti: payload.jti,
-        };
+        if (user && (payload.v ?? 1) === getUserSessionVersion(user)) {
+          req.authUser = {
+            id: user.id,
+            role: user.role,
+            email: user.email,
+            isBoss: user.role === 'ADMIN' && isBossUserIdentity(user),
+            jti: payload.jti,
+          };
+        }
       }
     }
+    next();
+  } catch {
+    next();
   }
-  next();
 }
 
 export function isPhoneBlocked(state: DatabaseState, normalizedPhone: string): boolean {
@@ -4570,6 +4604,161 @@ export async function lookupFirestoreUserForLogin(rawIdentifier: string): Promis
     }
   }
   return null;
+}
+
+export async function hydrateAuthenticatedMemberFromFirestore(
+  userId: string,
+  db: DatabaseState
+): Promise<{ status: 'FOUND'; user: StoredUser } | { status: 'NOT_FOUND' } | { status: 'UNAVAILABLE' }> {
+  const cleanId = String(userId || '').trim();
+  if (!cleanId || cleanId === 'usr-admin-owner' || cleanId === CLIENT_PREVIEW_USER_ID) {
+    return { status: 'NOT_FOUND' };
+  }
+  if (Array.isArray(db.deletedUserIds) && db.deletedUserIds.includes(cleanId)) {
+    return { status: 'NOT_FOUND' };
+  }
+  const existing = db.users.find((u) => u.id === cleanId);
+  if (existing) {
+    return { status: 'FOUND', user: existing };
+  }
+  const fbCfg = readServerFirebaseConfig();
+  if (!fbCfg || !hasFirebaseServiceAccountConfigured(fbCfg.projectId)) {
+    return { status: 'NOT_FOUND' };
+  }
+
+  const [uRes, utilRes] = await Promise.all([
+    firestoreGetDocumentWithServiceAccount({
+      projectId: fbCfg.projectId,
+      databaseId: fbCfg.databaseId,
+      collectionId: 'users',
+      documentId: cleanId,
+      timeoutMs: 4500,
+    }),
+    firestoreGetDocumentWithServiceAccount({
+      projectId: fbCfg.projectId,
+      databaseId: fbCfg.databaseId,
+      collectionId: 'utilisateurs',
+      documentId: cleanId,
+      timeoutMs: 4500,
+    }),
+  ]);
+
+  if (!uRes.ok && !utilRes.ok) {
+    return { status: 'UNAVAILABLE' };
+  }
+  if (!uRes.exists && !utilRes.exists) {
+    return { status: 'NOT_FOUND' };
+  }
+
+  const uf = (uRes.document?.fields || {}) as Record<string, unknown>;
+  const utf = (utilRes.document?.fields || {}) as Record<string, unknown>;
+
+  const rawRole = (extractFsString(utf.role) || extractFsString(uf.role) || 'CLIENT').toUpperCase();
+  const role: UserRole =
+    rawRole === 'ENTREPRISE'
+      ? 'ENTREPRISE'
+      : rawRole === 'PRESTATAIRE' || rawRole === 'VENDEUR' || rawRole === 'EXPERT' || rawRole === 'FOURNISSEUR'
+        ? 'PRESTATAIRE'
+        : 'CLIENT';
+
+  const rawStatus = (extractFsString(uf.status) || extractFsString(utf.status)).toUpperCase();
+  const suspended = extractFsBool(uf.suspended) || extractFsBool(utf.suspended) || rawStatus === 'BLOQUÉ';
+
+  const rawPhone = extractFsString(utf.phone) || extractFsString(uf.telephone) || extractFsString(uf.phone);
+  const normDigits = rawPhone ? normalizeKinshasaPhone(rawPhone) : '';
+  const phone = normDigits.length >= 9 ? `+${normDigits}` : rawPhone;
+  const audit = phone ? classifyPhoneForAudit(phone) : null;
+  const matriculeRaw = extractFsString(utf.matricule) || extractFsString(uf.matricule) || 'NAYO-CL';
+  const matricule = normalizeCodeLoginId(matriculeRaw);
+  const jobMatricule = normalizeCodeLoginId(extractFsString(uf.jobMatricule)) || undefined;
+  const email = (extractFsString(utf.email) || extractFsString(uf.email)).toLowerCase();
+  const name = extractFsString(utf.name) || extractFsString(uf.nom) || extractFsString(uf.name) || matricule || cleanId;
+  const province = extractFsString(utf.province) || extractFsString(uf.province) || 'Kinshasa';
+  const commune = extractFsString(utf.commune) || extractFsString(uf.commune) || 'Gombe';
+  const quartier = extractFsString(utf.quartier) || extractFsString(uf.quartier) || undefined;
+  const avenue = extractFsString(utf.avenue) || extractFsString(uf.avenue) || undefined;
+  const parcelNumber = extractFsString(utf.parcelNumber) || extractFsString(uf.parcelNumber) || undefined;
+
+  let passwordHash = '';
+  let secretCodeHash: string | undefined;
+  const lookupIds = [
+    ...(normDigits.length >= 8 ? [hashLookupKey('ph', normDigits.slice(-9))] : []),
+    ...(matricule ? [hashLookupKey('mt', canonicalMatriculeCompareKey(matricule))] : []),
+  ];
+  for (const lookupId of lookupIds) {
+    const lkRes = await firestoreGetDocumentWithServiceAccount({
+      projectId: fbCfg.projectId,
+      databaseId: fbCfg.databaseId,
+      collectionId: 'auth_lookup',
+      documentId: lookupId,
+      timeoutMs: 3000,
+    });
+    if (lkRes.ok && lkRes.exists && lkRes.document?.fields) {
+      const lkf = lkRes.document.fields;
+      if (extractFsString(lkf.userId) === cleanId) {
+        passwordHash = extractFsString(lkf.passwordHash) || passwordHash;
+        secretCodeHash = extractFsString(lkf.secretHash) || secretCodeHash;
+        break;
+      }
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const linkedProvider = db.providers.find((p) => p.userId === cleanId);
+  const hasPendingFix = (db.pendingPhoneFixes || []).some((item) => item.userId === cleanId && !item.resolvedAt);
+  const avatarDataUrl =
+    isSafeRemoteMediaUrl(extractFsString(utf.avatarDataUrl) || extractFsString(uf.avatarDataUrl)) ||
+    isSafeAttachmentDataUrl(extractFsString(utf.avatarDataUrl) || extractFsString(uf.avatarDataUrl));
+  const companyLogoDataUrl =
+    isSafeRemoteMediaUrl(extractFsString(utf.companyLogoDataUrl) || extractFsString(uf.companyLogoDataUrl)) ||
+    isSafeAttachmentDataUrl(extractFsString(utf.companyLogoDataUrl) || extractFsString(uf.companyLogoDataUrl));
+
+  const recheck = db.users.find((u) => u.id === cleanId);
+  if (recheck) {
+    return { status: 'FOUND', user: recheck };
+  }
+
+  const hydratedUser: StoredUser = {
+    id: cleanId,
+    role,
+    name,
+    email,
+    phone,
+    phoneStatus: audit?.classification === 'ABNORMAL_243' ? 'ABNORMAL_243' : phone ? 'OK' : undefined,
+    phoneDigitsLength: audit && audit.digitsLength > 0 ? audit.digitsLength : undefined,
+    pendingPhoneFix: hasPendingFix || undefined,
+    whatsappVerified: extractFsBool(utf.whatsappVerified) || extractFsBool(uf.whatsappVerified),
+    hasSecretCode: Boolean(secretCodeHash || extractFsBool(uf.hasSecretCode)),
+    conditionsAccepted: true,
+    conditionsAcceptedAt: extractFsString(uf.createdAt) || nowIso,
+    province,
+    commune,
+    quartier,
+    avenue,
+    parcelNumber,
+    currentProvince: province,
+    currentCommune: commune,
+    avatarDataUrl,
+    companyLogoDataUrl,
+    matricule,
+    jobMatricule,
+    providerId: linkedProvider?.id,
+    companyId: role === 'ENTREPRISE' ? linkedProvider?.id : undefined,
+    suspended,
+    subscriptionStatus:
+      rawStatus === 'ACTIF' || rawStatus === 'INACTIF' || rawStatus === 'EN ATTENTE' || rawStatus === 'BLOQUÉ'
+        ? (rawStatus as StoredUser['subscriptionStatus'])
+        : 'EN ATTENTE',
+    lastActiveAt: nowIso,
+    createdAt: extractFsString(uf.createdAt) || extractFsString(utf.createdAt) || String(uRes.document?.createTime || nowIso),
+    passwordHash,
+    secretCodeHash,
+    sessionVersion: 1,
+  };
+
+  db.users.unshift(hydratedUser);
+  saveDatabase(db);
+  return { status: 'FOUND', user: hydratedUser };
 }
 
 export type GhostAuditClassification = 'DURABLE OK' | 'FANTÔME' | 'ORPHELIN' | 'DOUBLON';

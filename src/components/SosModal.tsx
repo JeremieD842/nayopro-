@@ -190,10 +190,10 @@ export const SosModal: React.FC<SosModalProps> = ({
   }, [autoSendOnOpen]);
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-4 pt-safe pb-safe">
+    <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
       <div
         id="sos"
-        className="w-full max-w-lg bg-white rounded-3xl shadow-2xl border-2 border-red-600 overflow-hidden scroll-mt-24"
+        className="w-full max-w-lg bg-white rounded-3xl shadow-2xl border-2 border-red-600 overflow-hidden scroll-mt-24 my-auto"
       >
         <div className="bg-red-600 text-white px-5 py-4 flex items-center justify-between">
           <div className="flex items-center gap-2.5">

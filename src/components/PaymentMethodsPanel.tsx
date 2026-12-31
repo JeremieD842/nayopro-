@@ -229,8 +229,8 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
 
       {/* CASE DE PAIEMENT MODAL (ABONNEMENT / ACHAT / VENDRE) */}
       {activeModalOp && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border-2 border-[#071A3E]">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border-2 border-[#071A3E] my-auto">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <PaymentLogoSvg operator={activeModalOp} className="w-10 h-7" />

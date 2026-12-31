@@ -1061,14 +1061,14 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
         const viewerAudioSrc = getUsableMediaSrc(viewerAd.audioUrl);
         return (
           <div
-            className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 pt-safe pb-safe"
+            className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 pt-safe pb-safe overscroll-contain"
             onClick={() => {
               stopPanelAudio();
               setViewerAd(null);
             }}
           >
             <div
-              className="bg-[#071A3E] text-white rounded-2xl max-w-4xl w-full max-h-[94vh] overflow-y-auto border border-white/20 shadow-2xl"
+              className="bg-[#071A3E] text-white rounded-2xl max-w-4xl w-full max-h-[calc(100dvh-1.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-h-[94vh] overflow-y-auto overscroll-contain border border-white/20 shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="px-4 py-3 border-b border-white/15 flex items-center justify-between gap-2">

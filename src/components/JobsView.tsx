@@ -1706,10 +1706,10 @@ export const JobsView: React.FC<JobsViewProps> = ({
 
       {/* MODAL PUBLIER MON CV (COLLECTION FIRESTORE 'cvs') */}
       {showPublishCvModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center pt-safe sm:p-4 sm:pb-safe overflow-y-auto overscroll-contain">
           <form
             onSubmit={(e) => void handlePublishCvSubmit(e)}
-            className="bg-white dark:bg-slate-900 w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-700 my-auto"
+            className="bg-white dark:bg-slate-900 w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl p-5 pb-safe sm:p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-700 mt-auto sm:my-auto max-h-[calc(100dvh-env(safe-area-inset-top,0px))] sm:max-h-none overflow-y-auto sm:overflow-visible overscroll-contain"
           >
             <div className="flex items-center justify-between gap-2">
               <div>
@@ -1860,9 +1860,9 @@ export const JobsView: React.FC<JobsViewProps> = ({
 
       {/* MODAL DÉTAIL OFFRE & CANDIDATURE */}
       {selectedJob && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
-          <div className="bg-white w-full sm:max-w-2xl max-h-[92vh] rounded-t-3xl sm:rounded-3xl overflow-hidden flex flex-col shadow-2xl border border-slate-200">
-            <div className="px-5 py-4 bg-[#0A2A5E] text-white flex items-center justify-between gap-3">
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 pt-safe">
+          <div className="bg-white w-full sm:max-w-2xl max-h-[calc(100dvh-env(safe-area-inset-top,0px))] sm:max-h-[92vh] rounded-t-3xl sm:rounded-3xl overflow-hidden flex flex-col shadow-2xl border border-slate-200 pb-safe sm:pb-0">
+            <div className="px-5 py-4 bg-[#0A2A5E] text-white flex items-center justify-between gap-3 shrink-0">
               <div className="min-w-0">
                 <p className="text-xs text-[#00C2A8] font-semibold">
                   {selectedJob.companyName} · {selectedJob.commune}
@@ -1879,7 +1879,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+            <div className="flex-1 overflow-y-auto overscroll-contain p-5 space-y-5">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
                   <p className="text-slate-500">{tx(lang, 'Type', 'Lolenge', 'Type', 'Aina')}</p>

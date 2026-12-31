@@ -141,9 +141,9 @@ export function PublishSellAdModal({ onClose, onPublish, tauxUSD }: PublishSellA
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
-      <div className="bg-white dark:bg-zinc-900 w-full max-w-lg rounded-3xl shadow-2xl border border-zinc-200 dark:border-zinc-800 overflow-hidden max-h-[90vh] flex flex-col">
-        <div className="p-6 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between">
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 pt-safe pb-safe overscroll-contain animate-fadeIn">
+      <div className="bg-white dark:bg-zinc-900 w-full max-w-lg rounded-3xl shadow-2xl border border-zinc-200 dark:border-zinc-800 overflow-hidden max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-h-[90vh] flex flex-col">
+        <div className="p-6 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-orange-500/10 text-orange-600 flex items-center justify-center">
               <Store className="w-5 h-5" />
@@ -160,7 +160,7 @@ export function PublishSellAdModal({ onClose, onPublish, tauxUSD }: PublishSellA
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-4">
+        <form onSubmit={handleSubmit} className="p-6 overflow-y-auto overscroll-contain space-y-4">
           {uploadError && (
             <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-700">
               {uploadError}

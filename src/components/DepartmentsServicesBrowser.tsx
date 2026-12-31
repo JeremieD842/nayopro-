@@ -515,13 +515,13 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
 
       {/* CLIC 1 -> BANDE QUI MONTE EN BAS AVEC LISTE DES SERVICES + BOUTON VOIR TOUS LES EXPERTS */}
       {bandDept && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 backdrop-blur-xs pt-safe">
           <div
             className="absolute inset-0"
             onClick={() => setBandDeptId(null)}
             aria-hidden="true"
           />
-          <div className="relative z-10 w-full max-w-3xl bg-white dark:bg-slate-900 rounded-t-3xl border-t-4 border-[#00C2A8] shadow-2xl p-5 sm:p-6 max-h-[82vh] flex flex-col gap-4 animate-in slide-in-from-bottom duration-200">
+          <div className="relative z-10 w-full max-w-3xl bg-white dark:bg-slate-900 rounded-t-3xl border-t-4 border-[#00C2A8] shadow-2xl p-5 pb-safe sm:p-6 max-h-[calc(100dvh-env(safe-area-inset-top,0px))] sm:max-h-[82vh] flex flex-col gap-4 overflow-y-auto overscroll-contain animate-in slide-in-from-bottom duration-200">
             <div className="w-12 h-1.5 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto -mt-2 shrink-0" />
             <div className="flex items-start justify-between gap-3 shrink-0">
               <div>

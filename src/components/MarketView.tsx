@@ -1515,11 +1515,11 @@ export const MarketView: React.FC<MarketViewProps> = ({
 
       {/* Modal Réservation Engin */}
       {bookingMachine && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
           <form
             noValidate
             onSubmit={(e) => void handleConfirmMachineryBooking(e)}
-            className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-4 border border-slate-200 dark:border-slate-700 shadow-2xl text-xs"
+            className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-4 border border-slate-200 dark:border-slate-700 shadow-2xl text-xs my-auto"
           >
             <div className="flex items-center justify-between">
               <div>
@@ -1674,7 +1674,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
 
       {/* Modal Ajouter / Réserver Produit avec 5 Moyens de Paiement + Cash */}
       {reserveItem && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
           <form
             noValidate
             onSubmit={(e) => void handleConfirmReserve(e)}
@@ -1959,10 +1959,10 @@ export const MarketView: React.FC<MarketViewProps> = ({
 
       {/* Modal Vendre un produit (Direct Firestore collection 'produits_marche') */}
       {showSellModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center pt-safe sm:p-4 sm:pb-safe overflow-y-auto overscroll-contain">
           <form
             onSubmit={(e) => void handleDirectSellSubmit(e)}
-            className="bg-white dark:bg-slate-900 w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-700 my-auto text-xs"
+            className="bg-white dark:bg-slate-900 w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl p-5 pb-safe sm:p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-700 mt-auto sm:my-auto text-xs max-h-[calc(100dvh-env(safe-area-inset-top,0px))] sm:max-h-none overflow-y-auto sm:overflow-visible overscroll-contain"
           >
             <div className="flex items-center justify-between gap-2">
               <div>

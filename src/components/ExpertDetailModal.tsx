@@ -223,9 +223,9 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 pt-safe">
-      <div className="bg-white w-full sm:max-w-2xl max-h-[92vh] rounded-t-3xl sm:rounded-3xl overflow-hidden flex flex-col shadow-2xl border border-slate-200 pb-safe">
+      <div className="bg-white w-full sm:max-w-2xl max-h-[calc(100dvh-env(safe-area-inset-top,0px))] sm:max-h-[92vh] rounded-t-3xl sm:rounded-3xl overflow-hidden flex flex-col shadow-2xl border border-slate-200 pb-safe sm:pb-0">
         {/* Header modal */}
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-[#0A2A5E] text-white">
+        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-[#0A2A5E] text-white shrink-0">
           <div className="min-w-0">
             <p className="text-xs text-[#00C2A8] font-semibold">
               {expert.accountType === 'ENTREPRISE'
@@ -247,7 +247,7 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
         </div>
 
         {/* Contenu défilant */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-6">
+        <div className="flex-1 overflow-y-auto overscroll-contain p-5 space-y-6">
           {/* Résumé haut de fiche */}
           <div className="flex items-start gap-4">
             <ExpertAvatar name={expert.name} avatarKey={expert.avatarKey} size="lg" />

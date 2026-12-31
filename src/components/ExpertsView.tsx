@@ -3034,8 +3034,8 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
 
       {/* Modal direct "Devenir Expert" -> collection Firestore 'experts' */}
       {showExpertModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-slate-800 max-w-lg w-full p-5 sm:p-6 space-y-4 my-auto max-h-[92vh] overflow-y-auto shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 pt-safe sm:p-4 sm:pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-slate-800 max-w-lg w-full p-5 pb-safe sm:p-6 space-y-4 my-auto max-h-[calc(100dvh-env(safe-area-inset-top,0px))] sm:max-h-[92vh] overflow-y-auto overscroll-contain shadow-2xl">
             <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-center gap-2">
                 <Wrench className="w-5 h-5 text-[#00C2A8]" />

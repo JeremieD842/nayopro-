@@ -237,13 +237,13 @@ export const AdminGlobalSearchPanel: React.FC<AdminGlobalSearchPanelProps> = ({
       {/* Fiche détaillée exacte pour les éléments hors Dossier Membre (Devis, Facture, Commande, CV, Demande, Autre) */}
       {selectedDetail && (
         <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain"
           role="dialog"
           aria-modal="true"
           aria-label={`Fiche ${selectedDetail.typeLabel} ${selectedDetail.reference}`}
         >
-          <div className="bg-white rounded-3xl max-w-lg w-full border border-slate-200 shadow-2xl overflow-hidden">
-            <div className="bg-[#071A3E] text-white px-5 py-4 flex items-start justify-between gap-3">
+          <div className="bg-white rounded-3xl max-w-lg w-full border border-slate-200 shadow-2xl overflow-hidden my-auto max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-h-[90vh] flex flex-col">
+            <div className="bg-[#071A3E] text-white px-5 py-4 flex items-start justify-between gap-3 shrink-0">
               <div className="min-w-0">
                 <p className="text-[11px] font-black uppercase tracking-wider text-[#00C2A8]">
                   {selectedDetail.typeLabel}
@@ -266,7 +266,7 @@ export const AdminGlobalSearchPanel: React.FC<AdminGlobalSearchPanelProps> = ({
               </button>
             </div>
 
-            <div className="p-5 space-y-2.5 max-h-[65vh] overflow-y-auto">
+            <div className="p-5 space-y-2.5 flex-1 min-h-0 overflow-y-auto overscroll-contain">
               {selectedDetail.details.map((row, idx) => (
                 <div
                   key={`${row.label}-${idx}`}
@@ -282,7 +282,7 @@ export const AdminGlobalSearchPanel: React.FC<AdminGlobalSearchPanelProps> = ({
               ))}
             </div>
 
-            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-end gap-2">
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-end gap-2 shrink-0">
               {selectedDetail.userId && onOpenMemberDossier && (
                 <button
                   type="button"

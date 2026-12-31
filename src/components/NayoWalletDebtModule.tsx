@@ -369,8 +369,8 @@ export const NayoWalletDebtModule: React.FC<NayoWalletDebtModuleProps> = ({
 
       {/* MODAL PAIEMENT DETTE & PREUVE CAPTURE */}
       {selectedDebt && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 sm:p-7 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 pt-safe pb-safe overscroll-contain">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 sm:p-7 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4 max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-h-[92vh] overflow-y-auto overscroll-contain">
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-xs font-black text-[#00C2A8] uppercase">Paiement 20% Obligatoire</p>

@@ -1525,8 +1525,8 @@ export const GlobalCommerceHub: React.FC<GlobalCommerceHubProps> = ({
 
       {/* MODAL DÉTAIL + ACHAT PRODUIT */}
       {selectedProduct && (
-        <div className="fixed inset-0 z-[9990] bg-black/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-5 space-y-3.5 shadow-2xl max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-[9990] bg-black/60 flex items-center justify-center p-4 pt-safe pb-safe overscroll-contain">
+          <div className="bg-white rounded-3xl max-w-md w-full p-5 space-y-3.5 shadow-2xl max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-h-[90vh] overflow-y-auto overscroll-contain">
             <div className="flex items-start justify-between gap-2">
               <h3 className="font-black text-lg text-[#1A1A1A]">
                 {translatedDesc?.name || selectedProduct.name}
@@ -1658,8 +1658,8 @@ export const GlobalCommerceHub: React.FC<GlobalCommerceHubProps> = ({
 
       {/* MODAL MODIFIER PRODUIT (PROMPT 2) */}
       {editingProd && (
-        <div className="fixed inset-0 z-[9990] bg-black/60 flex items-center justify-center p-4">
-          <form onSubmit={handleSaveEditProduct} className="bg-white rounded-3xl max-w-sm w-full p-5 space-y-3 shadow-2xl">
+        <div className="fixed inset-0 z-[9990] bg-black/60 flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <form onSubmit={handleSaveEditProduct} className="bg-white rounded-3xl max-w-sm w-full p-5 space-y-3 shadow-2xl my-auto">
             <h3 className="font-black text-base text-[#1A1A1A]">Modifier le produit</h3>
             <input
               required
@@ -1704,8 +1704,8 @@ export const GlobalCommerceHub: React.FC<GlobalCommerceHubProps> = ({
 
       {/* MODAL EXPÉDITION (PROMPT 5) */}
       {shipOrderId && (
-        <div className="fixed inset-0 z-[9990] bg-black/60 flex items-center justify-center p-4">
-          <form onSubmit={handleShip} className="bg-white rounded-3xl max-w-sm w-full p-5 space-y-3 shadow-2xl">
+        <div className="fixed inset-0 z-[9990] bg-black/60 flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <form onSubmit={handleShip} className="bg-white rounded-3xl max-w-sm w-full p-5 space-y-3 shadow-2xl my-auto">
             <h3 className="font-black text-base text-[#1A1A1A]">Expédier la commande</h3>
             <select
               value={shipCarrier}
@@ -1748,8 +1748,8 @@ export const GlobalCommerceHub: React.FC<GlobalCommerceHubProps> = ({
 
       {/* MODAL LITIGE (PROMPT 7) */}
       {disputeOrderId && (
-        <div className="fixed inset-0 z-[9990] bg-black/60 flex items-center justify-center p-4">
-          <form onSubmit={handleDisputeSubmit} className="bg-white rounded-3xl max-w-sm w-full p-5 space-y-3 shadow-2xl">
+        <div className="fixed inset-0 z-[9990] bg-black/60 flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <form onSubmit={handleDisputeSubmit} className="bg-white rounded-3xl max-w-sm w-full p-5 space-y-3 shadow-2xl my-auto">
             <h3 className="font-black text-base text-red-700">Problème — Ouvrir un litige (72h)</h3>
             <select
               value={disputeReason}
@@ -1795,8 +1795,8 @@ export const GlobalCommerceHub: React.FC<GlobalCommerceHubProps> = ({
 
       {/* MODAL NOTATION 1-5 (PROMPT 8) */}
       {reviewOrderId && (
-        <div className="fixed inset-0 z-[9990] bg-black/60 flex items-center justify-center p-4">
-          <form onSubmit={handleReviewSubmit} className="bg-white rounded-3xl max-w-sm w-full p-5 space-y-3 shadow-2xl">
+        <div className="fixed inset-0 z-[9990] bg-black/60 flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <form onSubmit={handleReviewSubmit} className="bg-white rounded-3xl max-w-sm w-full p-5 space-y-3 shadow-2xl my-auto">
             <h3 className="font-black text-base text-[#1A1A1A]">Noter le vendeur (1 à 5 étoiles)</h3>
             <div className="flex justify-center gap-2 py-2">
               {[1, 2, 3, 4, 5].map((n) => (

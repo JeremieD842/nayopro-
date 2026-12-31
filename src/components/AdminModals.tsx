@@ -251,12 +251,12 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
   return (
     <>
       {editingMember && (
-        <div className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
           <form
             onSubmit={handleSaveMemberEdit}
-            className="bg-white w-full max-w-2xl max-h-[92vh] rounded-3xl overflow-hidden flex flex-col border-2 border-[#071A3E] shadow-2xl text-xs"
+            className="bg-white w-full max-w-2xl my-auto max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-h-[92vh] rounded-3xl overflow-hidden flex flex-col border-2 border-[#071A3E] shadow-2xl text-xs"
           >
-            <div className="px-5 py-4 bg-[#071A3E] text-white flex items-center justify-between gap-2">
+            <div className="px-5 py-4 bg-[#071A3E] text-white flex items-center justify-between gap-2 shrink-0">
               <div>
                 <p className="text-[11px] font-bold text-[#00C2A8] uppercase">Contrôle Total Administrateur</p>
                 <h3 className="font-display font-extrabold text-base">Modifier le compte : {editingMember.name}</h3>
@@ -265,7 +265,7 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto p-5 space-y-3">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <input
                   type="text"
@@ -452,7 +452,7 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
                 </div>
               )}
             </div>
-            <div className="p-4 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
+            <div className="p-4 border-t border-slate-200 bg-slate-50 flex justify-end gap-2 shrink-0">
               <button type="button" onClick={() => setEditingMember(null)} className="px-4 py-2 rounded-xl border border-slate-300 font-bold">
                 Annuler
               </button>
@@ -469,9 +469,9 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
         const dossierPhoto = m.avatarUrl || resolveMemberPhotoUrl(m.user, m.provider);
         const showDossierPhoto = Boolean(dossierPhoto && !brokenPhotoUrls[dossierPhoto]);
         return (
-          <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
-            <div className="bg-white w-full sm:max-w-3xl max-h-[92vh] rounded-t-3xl sm:rounded-3xl overflow-hidden flex flex-col border border-slate-200 shadow-2xl">
-              <div className="px-5 py-4 bg-[#071A3E] text-white flex items-center justify-between gap-3">
+          <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 pt-safe sm:p-4 sm:pb-safe overflow-y-auto overscroll-contain">
+            <div className="bg-white w-full sm:max-w-3xl my-auto max-h-[calc(100dvh-env(safe-area-inset-top,0px))] sm:max-h-[92vh] rounded-t-3xl sm:rounded-3xl overflow-hidden flex flex-col border border-slate-200 shadow-2xl">
+              <div className="px-5 py-4 bg-[#071A3E] text-white flex items-center justify-between gap-3 shrink-0">
                 <div className="flex items-center gap-3 min-w-0">
                   {showDossierPhoto && dossierPhoto ? (
                     <img
@@ -509,7 +509,7 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
                 </button>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 space-y-4 text-xs">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 rounded-2xl p-4 border border-slate-200">
                   <div>
                     <p><strong>WhatsApp :</strong> <span className="font-mono-num">{m.user.phone}</span></p>
@@ -705,7 +705,7 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
                 </div>
               </div>
 
-              <div className="p-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+              <div className="p-4 pb-safe sm:pb-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 shrink-0">
                 <div className="flex flex-wrap gap-2">
                   <a
                     href={`tel:${m.user.phone.replace(/[^\d+]/g, '')}`}
@@ -775,8 +775,8 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
       })()}
 
       {resetCodeTarget && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <form onSubmit={handleResetSecretCode} className="bg-white rounded-2xl max-w-sm w-full p-5 space-y-3 border border-slate-200">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <form onSubmit={handleResetSecretCode} className="bg-white rounded-2xl max-w-sm w-full p-5 space-y-3 border border-slate-200 my-auto">
             <h3 className="font-display font-bold text-base text-[#071A3E]">
               {tx(lang, 'Réinitialiser Code Secret', 'Zongisa Code ya Sekele', 'Reset Secret Code', 'Weka Upya Nambari ya Siri')} — {resetCodeTarget.name}
             </h3>
@@ -813,8 +813,8 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
       )}
 
       {deleteConfirmUser && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 border-2 border-red-500 space-y-4 shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 border-2 border-red-500 space-y-4 shadow-2xl my-auto">
             <h3 className="font-display font-extrabold text-lg text-red-700">
               {tx(lang, 'Supprimer Définitivement ?', 'Longola Libela ?', 'Permanently Delete?', 'Futa Kabisa?')}
             </h3>
@@ -849,8 +849,8 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
         const qProv = data.providers.find((p) => p.id === quoteDetailModal.providerId);
         const qAmount = quoteDetailModal.proposal?.totalCdf ?? (Number(quoteDetailModal.budgetCdf) || 0);
         return (
-          <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-3 border border-slate-200 text-xs">
+          <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+            <div className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-3 border border-slate-200 text-xs my-auto">
               <div className="flex items-center justify-between">
                 <h3 className="font-display font-bold text-base text-[#071A3E]">
                   {tx(lang, 'Devis', 'Devis', 'Quote', 'Nukuu')} {quoteDetailModal.quoteNumber || quoteDetailModal.id}
@@ -868,8 +868,8 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
       })()}
 
       {quotePhotosModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-3 border border-slate-200 text-xs">
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-3 border border-slate-200 text-xs my-auto">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-base text-[#071A3E]">
                 {tx(lang, 'Photos du Problème', 'Bafɔtɔ ya Likambo', 'Problem Photos', 'Picha za Tatizo')} — {quotePhotosModal.quoteNumber || quotePhotosModal.id}
@@ -892,8 +892,8 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
       {quoteCallPairModal && (() => {
         const qProvPhone = data.providers.find((p) => p.id === quoteCallPairModal.providerId)?.phone || '';
         return (
-          <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 border border-slate-200 text-xs">
+          <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+            <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 border border-slate-200 text-xs my-auto">
               <div className="flex items-center justify-between">
                 <h3 className="font-display font-bold text-base text-[#071A3E]">
                   {tx(lang, 'Appeler les 2', 'Benga bango mibale', 'Call Both', 'Piga Wote Wawili')} — {quoteCallPairModal.quoteNumber || quoteCallPairModal.id}
@@ -926,8 +926,8 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
       })()}
 
       {invoicePdfModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-xl w-full overflow-hidden border-2 border-[#071A3E] text-xs shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white rounded-2xl max-w-xl w-full overflow-hidden border-2 border-[#071A3E] text-xs shadow-2xl my-auto">
             <div className="px-5 py-4 bg-[#071A3E] text-white flex items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 {settingsForm.logoDataUrl ? (
@@ -1071,8 +1071,8 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
         const modalAudioUrl = typeof previewAdModal.audioUrl === 'string' ? previewAdModal.audioUrl.trim() : '';
         const modalClientLink = normalizeClientLink(previewAdModal.lien);
         return (
-          <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[92vh] overflow-y-auto border border-slate-200 text-xs shadow-2xl">
+          <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+            <div className="bg-white rounded-2xl max-w-3xl w-full my-auto max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-h-[92vh] overflow-y-auto overscroll-contain border border-slate-200 text-xs shadow-2xl">
               <div className="px-4 py-3 bg-[#071A3E] text-white flex items-center justify-between gap-2">
                 <div className="min-w-0 flex flex-wrap items-center gap-2">
                   <strong className="text-sm whitespace-normal break-words">{previewAdModal.title}</strong>
@@ -1234,8 +1234,8 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
         const safeIdx = Math.min(draftPreviewIdx, adMediaItems.length - 1);
         const cur = adMediaItems[safeIdx];
         return (
-          <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[92vh] overflow-y-auto border border-slate-200 text-xs shadow-2xl">
+          <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+            <div className="bg-white rounded-2xl max-w-3xl w-full my-auto max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-h-[92vh] overflow-y-auto overscroll-contain border border-slate-200 text-xs shadow-2xl">
               <div className="px-4 py-3 bg-[#071A3E] text-white flex items-center justify-between">
                 <strong>{tx(lang, 'Aperçu Campagne', 'Botali Kampanye', 'Campaign Preview', 'Hakikisho la Kampeni')} ({safeIdx + 1} / {adMediaItems.length})</strong>
                 <button type="button" onClick={() => setDraftAdPreviewOpen(false)}>
@@ -1311,8 +1311,8 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
       })()}
 
       {activationTargetUser && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-4 border border-slate-200 text-xs shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-4 border border-slate-200 text-xs shadow-2xl my-auto">
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-[11px] font-bold text-[#00C2A8] uppercase">
@@ -1400,8 +1400,8 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
       )}
 
       {paymentModalUser && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
-          <form onSubmit={handleValidatePaymentSubmit} className="bg-white rounded-3xl max-w-md w-full p-6 space-y-3 border border-slate-200 text-xs shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <form onSubmit={handleValidatePaymentSubmit} className="bg-white rounded-3xl max-w-md w-full p-6 space-y-3 border border-slate-200 text-xs shadow-2xl my-auto">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-extrabold text-base text-[#071A3E]">
                 {tx(lang, 'Valider Paiement', 'Ndima Lifuti', 'Validate Payment', 'Thibitisha Malipo')} — {paymentModalUser.name}
@@ -1495,8 +1495,8 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
       )}
 
       {permBlockTargetUser && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
-          <form onSubmit={handlePermanentBlockSubmit} className="bg-white rounded-3xl max-w-md w-full p-6 space-y-3 border-2 border-red-600 text-xs shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <form onSubmit={handlePermanentBlockSubmit} className="bg-white rounded-3xl max-w-md w-full p-6 space-y-3 border-2 border-red-600 text-xs shadow-2xl my-auto">
             <h3 className="font-display font-extrabold text-base text-red-700">
               {tx(lang, 'Bloquer Définitivement ce Numéro ?', 'Kanga Nimero oyo Libela ?', 'Permanently Block This Number?', 'Zuia Namba Hii Kabisa?')}
             </h3>
@@ -1524,8 +1524,8 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
       )}
 
       {problemZoomPhoto && (
-        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onClick={() => setProblemZoomPhoto(null)}>
-          <div className="max-w-2xl w-full bg-white rounded-2xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain" onClick={() => setProblemZoomPhoto(null)}>
+          <div className="max-w-2xl w-full bg-white rounded-2xl overflow-hidden my-auto" onClick={(e) => e.stopPropagation()}>
             <div className="px-4 py-2.5 bg-[#071A3E] text-white flex justify-between items-center text-xs">
               <strong>{tx(lang, 'Photo du Problème', 'Fɔtɔ ya Likambo', 'Problem Photo', 'Picha ya Tatizo')}</strong>
               <button type="button" onClick={() => setProblemZoomPhoto(null)}><X className="w-4 h-4" /></button>
@@ -1536,8 +1536,8 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
       )}
 
       {likersAdModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 border border-slate-200 text-xs">
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 border border-slate-200 text-xs my-auto">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-base text-[#071A3E]">
                 {tx(lang, "J'aime sur", 'Likes na', 'Likes on', 'Waliopenda')} « {likersAdModal.title} » ({likersAdModal.likesCount ?? (likersAdModal.likedBy?.length || 0)})
@@ -1561,8 +1561,8 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
       )}
 
       {espaceDetailModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-5 space-y-3 border border-slate-200 text-xs">
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-5 space-y-3 border border-slate-200 text-xs my-auto">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-base text-[#071A3E]">{espaceDetailModal.title}</h3>
               <button type="button" onClick={() => setEspaceDetailModal(null)}><X className="w-5 h-5" /></button>
@@ -1576,8 +1576,8 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
       )}
 
       {sosMapModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-xl w-full p-5 space-y-3 border border-red-400 text-xs">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white rounded-2xl max-w-xl w-full p-5 space-y-3 border border-red-400 text-xs my-auto">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-extrabold text-base text-red-700">
                 {tx(lang, 'Position SOS', 'Esika ya SOS', 'SOS Location', 'Mahali pa SOS')} — {sosMapModal.sosNumber} ({sosMapModal.userName})
@@ -1597,15 +1597,15 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
       )}
 
       {conversationModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
-          <div className="bg-white w-full sm:max-w-2xl max-h-[88vh] rounded-t-3xl sm:rounded-3xl overflow-hidden flex flex-col border border-slate-200">
-            <div className="px-5 py-4 bg-[#071A3E] text-white flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 pt-safe sm:p-4 sm:pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white w-full sm:max-w-2xl my-auto max-h-[calc(100dvh-env(safe-area-inset-top,0px))] sm:max-h-[88vh] rounded-t-3xl sm:rounded-3xl overflow-hidden flex flex-col border border-slate-200">
+            <div className="px-5 py-4 bg-[#071A3E] text-white flex items-center justify-between shrink-0">
               <strong className="text-sm">
                 {conversationModal.clientName} ↔ {conversationModal.partnerName}
               </strong>
               <button type="button" onClick={() => setConversationModal(null)}><X className="w-5 h-5" /></button>
             </div>
-            <div className="flex-1 overflow-y-auto p-4 space-y-2 bg-slate-50 text-xs">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 pb-safe sm:pb-4 space-y-2 bg-slate-50 text-xs">
               {conversationModal.messages.map((msg) => (
                 <div key={msg.id} className="rounded-xl bg-white border border-slate-200 p-3">
                   <p className="font-bold text-[#071A3E]">{msg.senderName} ({msg.senderMatricule})</p>
@@ -1618,8 +1618,8 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
       )}
 
       {proofModalProvider && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 border border-slate-200 text-xs">
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 border border-slate-200 text-xs my-auto">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-base text-[#071A3E]">
                 {tx(lang, 'Preuves Paiement', 'Bilembo ya Lifuti', 'Payment Proofs', 'Uthibitisho wa Malipo')} — {proofModalProvider.provider.name}
@@ -1641,14 +1641,14 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
 
       {capturePreviewPayment && (
         <div
-          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/80 flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain"
           onClick={() => {
             setCapturePreviewPayment(null);
             setCaptureZoomed(false);
           }}
         >
           <div
-            className="max-w-3xl w-full bg-white rounded-3xl overflow-hidden shadow-2xl border border-slate-200 text-xs"
+            className="max-w-3xl w-full bg-white rounded-3xl overflow-hidden shadow-2xl border border-slate-200 text-xs my-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-3 bg-[#071A3E] text-white flex items-center justify-between gap-2">
@@ -1721,8 +1721,8 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
       )}
 
       {orderDetailModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 border border-slate-200 text-xs">
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 border border-slate-200 text-xs my-auto">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-base text-[#071A3E]">
                 {tx(lang, 'Commande', 'Komande', 'Order', 'Agizo')} {orderDetailModal.orderNumber || orderDetailModal.id}
@@ -1745,8 +1745,8 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
       )}
 
       {rentTargetMach && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <form onSubmit={handleRentMachinerySubmit} className="bg-white rounded-3xl max-w-md w-full p-6 space-y-3 border border-slate-200 text-xs shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <form onSubmit={handleRentMachinerySubmit} className="bg-white rounded-3xl max-w-md w-full p-6 space-y-3 border border-slate-200 text-xs shadow-2xl my-auto">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-extrabold text-base text-[#071A3E]">
                 {tx(lang, 'Louer :', 'Futa :', 'Rent:', 'Kodisha:')} {rentTargetMach.name}
@@ -1832,8 +1832,8 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
       {calendarMach && (() => {
         const machRentals = (data.machineryRentals || []).filter((r) => r.machineryId === calendarMach.id);
         return (
-          <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl max-w-lg w-full p-5 space-y-3 border border-slate-200 text-xs">
+          <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+            <div className="bg-white rounded-2xl max-w-lg w-full p-5 space-y-3 border border-slate-200 text-xs my-auto">
               <div className="flex items-center justify-between">
                 <h3 className="font-display font-bold text-base text-[#071A3E]">
                   {tx(lang, 'Calendrier', 'Manaka', 'Calendar', 'Kalenda')} — {calendarMach.name}
@@ -1865,8 +1865,8 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
       })()}
 
       {replacePartnerTarget && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <form onSubmit={handleReplacePartnerSubmit} className="bg-white rounded-3xl max-w-md w-full p-6 space-y-3 border border-slate-200 text-xs shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <form onSubmit={handleReplacePartnerSubmit} className="bg-white rounded-3xl max-w-md w-full p-6 space-y-3 border border-slate-200 text-xs shadow-2xl my-auto">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-extrabold text-base text-[#071A3E]">
                 {tx(lang, 'Remplacer en 1 clic :', 'Kitisa na klik moko :', 'Replace in 1 click:', 'Badilisha kwa kubofya 1:')} {replacePartnerTarget.name}
@@ -1935,8 +1935,8 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
       )}
 
       {pendingBackupImport && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 border border-slate-200 text-xs shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 border border-slate-200 text-xs shadow-2xl my-auto">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-extrabold text-base text-[#071A3E] flex items-center gap-2">
                 <AlertTriangle className="w-5 h-5 text-amber-600" />
@@ -2008,10 +2008,10 @@ export const AdminModals: React.FC<AdminModalsProps> = ({ core, ops, members, bo
       )}
 
       {showCreateMemberModal && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
           <form
             onSubmit={handleCreateAndActivateMember}
-            className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-3 border-2 border-[#071A3E] text-xs shadow-2xl max-h-[90vh] overflow-y-auto"
+            className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-3 border-2 border-[#071A3E] text-xs shadow-2xl my-auto max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-h-[90vh] overflow-y-auto overscroll-contain"
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>

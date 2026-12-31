@@ -233,9 +233,9 @@ export const CmsPublicShowcaseSection: React.FC<CmsPublicShowcaseSectionProps> =
       </div>
 
       {selectedItem && (
-        <div className="fixed inset-0 z-[125] bg-black/70 flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-2xl w-full max-h-[88vh] overflow-hidden flex flex-col border border-slate-200 dark:border-slate-700 shadow-2xl">
-            <div className="px-5 py-4 bg-[#071A3E] text-white flex items-center justify-between gap-3">
+        <div className="fixed inset-0 z-[125] bg-black/70 flex items-center justify-center p-4 pt-safe pb-safe overscroll-contain">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-2xl w-full max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-h-[88vh] overflow-hidden flex flex-col border border-slate-200 dark:border-slate-700 shadow-2xl">
+            <div className="px-5 py-4 bg-[#071A3E] text-white flex items-center justify-between gap-3 shrink-0">
               <div className="min-w-0">
                 <p className="text-[11px] font-black text-[#00C2A8] uppercase">
                   {typeLabel(selectedItem.contentType)}
@@ -252,7 +252,7 @@ export const CmsPublicShowcaseSection: React.FC<CmsPublicShowcaseSectionProps> =
               </button>
             </div>
 
-            <div className="p-5 overflow-y-auto space-y-4 text-xs sm:text-sm">
+            <div className="p-5 overflow-y-auto overscroll-contain space-y-4 text-xs sm:text-sm">
               {selectedItem.summary && (
                 <p className="font-bold text-[#071A3E] dark:text-white">{selectedItem.summary}</p>
               )}

@@ -27,7 +27,7 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { api, uploadMediaToCloudinary } from '../lib/api.ts';
+import { api, getAuthToken, uploadMediaToCloudinary } from '../lib/api.ts';
 import {
   sanitizePayerNameForPrefill,
   sanitizePayerPhoneForPrefill,
@@ -165,6 +165,14 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
   const [resConditionsAccepted, setResConditionsAccepted] = useState(false);
   const [resBusy, setResBusy] = useState(false);
   const [resError, setResError] = useState<string | null>(null);
+  const [resNeedsReauth, setResNeedsReauth] = useState(false);
+
+  useEffect(() => {
+    if (currentUser && getAuthToken() && resNeedsReauth) {
+      setResNeedsReauth(false);
+      setResError(null);
+    }
+  }, [currentUser, resNeedsReauth]);
 
   // Seller Dashboard (gestion table, produits, vidéos, vérification code)
   const [activeSellerTab, setActiveSellerTab] = useState<'STAND' | 'ORDERS' | 'VERIFY'>('STAND');
@@ -381,7 +389,7 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
   };
 
   const handleOpenReserveModal = () => {
-    if (!currentUser) {
+    if (!currentUser || (!isBoss && !getAuthToken())) {
       onRequireAuth();
       return;
     }
@@ -391,12 +399,14 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
     setResCommune(currentUser.commune || 'Gombe');
     setResPhotoUrl(currentUser.avatarDataUrl || '');
     setResError(null);
+    setResNeedsReauth(false);
     setShowReserveModal(true);
   };
 
   const handleSubmitReserveTable = async (e: React.FormEvent) => {
     e.preventDefault();
     setResError(null);
+    setResNeedsReauth(false);
     if (!resConditionsAccepted) {
       setResError("Veuillez lire et cocher l'acceptation des Conditions NAYOpro avant de payer.");
       return;
@@ -417,6 +427,11 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
       }
       if (resTxRef.trim().length < 3) {
         setResError('Entrez la référence Mobile Money du paiement.');
+        return;
+      }
+      if (!getAuthToken()) {
+        setResNeedsReauth(true);
+        setResError('Session invalide ou expirée. Reconnectez-vous ci-dessous sans perdre ce formulaire.');
         return;
       }
     }
@@ -444,7 +459,15 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
       onSellerUpgraded?.(res.user, res.provider);
       await loadState();
     } catch (err) {
-      setResError(err instanceof Error ? err.message : 'Erreur lors de la réservation.');
+      const status = (err as { status?: number })?.status;
+      const msg = err instanceof Error ? err.message : 'Erreur lors de la réservation.';
+      const looksLikeAuth =
+        status === 401 ||
+        /session\s+(invalide|expir|r[eé]voqu)|authentification requise|veuillez vous reconnecter/i.test(msg);
+      if (looksLikeAuth) {
+        setResNeedsReauth(true);
+      }
+      setResError(msg);
     } finally {
       setResBusy(false);
     }
@@ -1833,16 +1856,21 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
 
       {/* MODAL RÉSERVER UNE TABLE = DEVENIR VENDEUR (CARTE ÉLECTEUR + VRAIE PHOTO + CONDITIONS OBLIGATOIRES + PAIEMENT) */}
       {showReserveModal && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
           <form
             onSubmit={handleSubmitReserveTable}
-            className="bg-white dark:bg-slate-900 w-full max-w-lg rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 my-6"
+            className="bg-white dark:bg-slate-900 w-full max-w-lg rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 my-auto"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h3 className="font-display font-black text-lg text-[#071A3E] dark:text-white">
                 Réserver une Table = Devenir Vendeur
               </h3>
-              <button type="button" onClick={() => setShowReserveModal(false)}>
+              <button
+                type="button"
+                onClick={() => setShowReserveModal(false)}
+                aria-label="Fermer"
+                className="p-2 -mr-1 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -2031,7 +2059,20 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
               </span>
             </label>
 
-            {resError && <p className="text-xs font-bold text-red-600">{resError}</p>}
+            {resError && (
+              <div className="space-y-2 rounded-xl bg-red-50 border border-red-200 p-3">
+                <p className="text-xs font-bold text-red-600">{resError}</p>
+                {resNeedsReauth && (
+                  <button
+                    type="button"
+                    onClick={onRequireAuth}
+                    className="w-full py-2 px-3 rounded-xl bg-[#071A3E] text-[#FFC107] font-black text-xs"
+                  >
+                    Se reconnecter sans perdre mes informations
+                  </button>
+                )}
+              </div>
+            )}
 
             <button
               type="submit"
@@ -2050,8 +2091,8 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
 
       {/* MODAL PROFIL VENDEUR FACILE + COMMANDE/PAIEMENT + CODE & FACTURE AUTOMATIQUE */}
       {viewingTable && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-slate-900 w-full max-w-2xl rounded-3xl p-5 sm:p-6 shadow-2xl space-y-5 my-6">
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white dark:bg-slate-900 w-full max-w-2xl rounded-3xl p-5 sm:p-6 shadow-2xl space-y-5 my-auto">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <img
@@ -2070,7 +2111,12 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
                   </p>
                 </div>
               </div>
-              <button type="button" onClick={() => setViewingTable(null)}>
+              <button
+                type="button"
+                onClick={() => setViewingTable(null)}
+                aria-label="Fermer"
+                className="p-2 -mr-1 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>

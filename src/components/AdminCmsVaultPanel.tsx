@@ -1790,9 +1790,9 @@ export const AdminCmsVaultPanel: React.FC<AdminCmsVaultPanelProps> = ({ initialT
 
       {/* MODAL APERÇU ÉPHÉMÈRE COFFRE PRIVÉ (BLOB EN MÉMOIRE UNIQUEMENT) */}
       {previewBlobModal && (
-        <div className="fixed inset-0 z-[130] bg-black/75 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
-            <div className="px-5 py-3.5 bg-[#071A3E] text-white flex items-center justify-between gap-3">
+        <div className="fixed inset-0 z-[130] bg-black/75 flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white rounded-3xl max-w-4xl w-full my-auto max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-5 py-3.5 bg-[#071A3E] text-white flex items-center justify-between gap-3 shrink-0">
               <div className="min-w-0">
                 <p className="font-display font-black text-sm truncate">{previewBlobModal.title}</p>
                 <p className="text-[11px] text-[#FFC107] truncate">
@@ -2157,8 +2157,8 @@ export const AdminCmsVaultPanel: React.FC<AdminCmsVaultPanelProps> = ({ initialT
 
       {/* MODAL DE CONFIRMATION EXPLICITE DE SUPPRESSION DÉFINITIVE (RÈGLE 22) */}
       {permanentDeleteModal && (
-        <div className="fixed inset-0 z-[140] bg-black/75 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 space-y-4 shadow-2xl border-2 border-red-600">
+        <div className="fixed inset-0 z-[140] bg-black/75 flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 space-y-4 shadow-2xl border-2 border-red-600 my-auto">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5 text-red-700">
                 <AlertTriangle className="w-6 h-6 shrink-0" />
