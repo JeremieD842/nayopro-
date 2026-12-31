@@ -352,6 +352,18 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
     return myTables.find((t) => t.userId === currentUser.id) || myTables[0] || null;
   }, [myTables, currentUser]);
 
+  const userActiveTable = useMemo(() => {
+    if (!currentUser) return null;
+    return (
+      myTables.find(
+        (t) =>
+          t.userId === currentUser.id &&
+          t.status === 'ACTIF' &&
+          (!t.expiresAt || Date.parse(t.expiresAt) > Date.now())
+      ) || null
+    );
+  }, [myTables, currentUser]);
+
   const liveMap = useMemo(() => {
     const m = new Map<string, CielOuvertLiveSessionSummary>();
     for (const s of liveSessions) m.set(s.tableId, s);
@@ -392,6 +404,12 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
   const handleOpenReserveModal = () => {
     if (!currentUser || (!isBoss && !getAuthToken())) {
       onRequireAuth();
+      return;
+    }
+    if (userActiveTable) {
+      setActiveSellerTab('STAND');
+      window.scrollTo({ top: 300, behavior: 'smooth' });
+      setBannerMsg(`Votre table ${userActiveTable.tableNumber} est active (Abonnement valide). Reprenez votre activité ou relancez un live.`);
       return;
     }
     setResName(sanitizePayerNameForPrefill(currentUser.name));
@@ -861,7 +879,15 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
               className="px-5 py-3 rounded-2xl bg-[#FFC107] hover:bg-amber-300 text-[#071A3E] font-black text-sm shadow-lg inline-flex items-center gap-2 transition-transform active:scale-95"
             >
               <Store className="w-4 h-4" />
-              <span>{isBoss ? 'Réserver une Table (0 FC Boss)' : 'Réserver une Table (Devenir Vendeur)'}</span>
+              <span>
+                {!currentUser
+                  ? 'Se connecter / Réserver'
+                  : userActiveTable
+                  ? "Reprendre l'activité (Table active)"
+                  : isBoss
+                  ? 'Réserver une Table (0 FC Boss)'
+                  : 'Réserver une Table (Devenir Vendeur)'}
+              </span>
             </button>
             {isBoss && (
               <>

@@ -9,13 +9,14 @@ import {
 import { Track, RoomEvent } from 'livekit-client';
 import '@livekit/components-styles/index.css';
 import {
-  CheckCircle2,
+  AlertTriangle,
   Clock,
   Eye,
   Heart,
   Mic,
   MicOff,
   Radio,
+  RefreshCw,
   Send,
   ShoppingBag,
   UserCheck,
@@ -79,6 +80,9 @@ const LiveRoomInner: React.FC<LiveRoomInnerProps> = ({
 
   const [micMuted, setMicMuted] = useState(!isBroadcaster);
   const [camMuted, setCamMuted] = useState(!isBroadcaster);
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
+  const [cameraErrorMsg, setCameraErrorMsg] = useState<string | null>(null);
+
   const [likesCount, setLikesCount] = useState(table.likesCount || 0);
   const [followersCount, setFollowersCount] = useState(table.followersCount || 0);
   const [followed, setFollowed] = useState(() =>
@@ -96,6 +100,30 @@ const LiveRoomInner: React.FC<LiveRoomInnerProps> = ({
   const [cohostRequested, setCohostRequested] = useState(false);
   const [isCoHost, setIsCoHost] = useState(false);
   const [cohostRequests, setCohostRequests] = useState<Array<{ peerId: string; viewerName: string }>>([]);
+
+  // Auto-enable camera and mic for broadcaster on mount with permission check
+  useEffect(() => {
+    if (!room || !isBroadcaster) return;
+    let active = true;
+    const initBroadcasterMedia = async () => {
+      try {
+        setCameraErrorMsg(null);
+        await room.localParticipant.setMicrophoneEnabled(true);
+        await room.localParticipant.setCameraEnabled(true, { facingMode });
+      } catch (err) {
+        if (!active) return;
+        setCamMuted(true);
+        setMicMuted(true);
+        setCameraErrorMsg(
+          'Permission caméra/micro refusée ou appareil indisponible. Veuillez autoriser l’accès dans les paramètres du navigateur.'
+        );
+      }
+    };
+    void initBroadcasterMedia();
+    return () => {
+      active = false;
+    };
+  }, [room, isBroadcaster, facingMode]);
 
   const spawnFloatingHeart = () => {
     heartSeqRef.current += 1;
@@ -141,7 +169,7 @@ const LiveRoomInner: React.FC<LiveRoomInnerProps> = ({
           setMicMuted(false);
           setCamMuted(false);
           void room.localParticipant.setMicrophoneEnabled(true);
-          void room.localParticipant.setCameraEnabled(true);
+          void room.localParticipant.setCameraEnabled(true, { facingMode });
         } else if (data.type === 'cohost-reject' && data.targetPeerId === room.localParticipant.identity) {
           setCohostRequested(false);
         }
@@ -153,7 +181,7 @@ const LiveRoomInner: React.FC<LiveRoomInnerProps> = ({
     return () => {
       room.off(RoomEvent.DataReceived, handleData);
     };
-  }, [room, isBroadcaster]);
+  }, [room, isBroadcaster, facingMode]);
 
   const publishCustomData = (payload: unknown) => {
     if (!room) return;
@@ -177,7 +205,29 @@ const LiveRoomInner: React.FC<LiveRoomInnerProps> = ({
     const next = !camMuted;
     setCamMuted(next);
     if (room) {
-      await room.localParticipant.setCameraEnabled(!next);
+      try {
+        setCameraErrorMsg(null);
+        await room.localParticipant.setCameraEnabled(!next, { facingMode });
+      } catch {
+        setCamMuted(true);
+        setCameraErrorMsg(
+          'Impossible d’activer la caméra. Vérifiez les permissions de votre navigateur.'
+        );
+      }
+    }
+  };
+
+  const handleFlipCamera = async () => {
+    const nextFacing = facingMode === 'user' ? 'environment' : 'user';
+    setFacingMode(nextFacing);
+    if (room && !camMuted) {
+      try {
+        setCameraErrorMsg(null);
+        await room.localParticipant.setCameraEnabled(false);
+        await room.localParticipant.setCameraEnabled(true, { facingMode: nextFacing });
+      } catch {
+        setCameraErrorMsg('Impossible de basculer la caméra.');
+      }
     }
   };
 
@@ -258,8 +308,25 @@ const LiveRoomInner: React.FC<LiveRoomInnerProps> = ({
             />
             <p className="font-bold text-base">{table.sellerName}</p>
             <p className="text-xs text-slate-300">
-              {isBroadcaster || isCoHost ? 'Votre flux vidéo LiveKit est actif.' : 'En attente de la vidéo du vendeur...'}
+              {isBroadcaster || isCoHost
+                ? camMuted
+                  ? 'Votre caméra est actuellement coupée (vous pouvez la réactiver).'
+                  : 'Connexion de la caméra en cours...'
+                : 'En attente de la vidéo du vendeur...'}
             </p>
+          </div>
+        )}
+
+        {/* Message d'erreur permission caméra */}
+        {cameraErrorMsg && (
+          <div className="absolute top-20 inset-x-4 z-40 bg-red-600/90 backdrop-blur-md text-white px-4 py-2.5 rounded-2xl text-xs font-bold flex items-center justify-between gap-2 shadow-lg border border-red-400">
+            <span className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              {cameraErrorMsg}
+            </span>
+            <button type="button" onClick={() => setCameraErrorMsg(null)}>
+              <X className="w-4 h-4" />
+            </button>
           </div>
         )}
 
@@ -331,7 +398,7 @@ const LiveRoomInner: React.FC<LiveRoomInnerProps> = ({
           </div>
         </div>
 
-        {/* Contrôles Vendeur / Co-host (Caméra & Micro indépendants) */}
+        {/* Contrôles Vendeur / Co-host (Caméra, Bascule Avant/Arrière, Micro) */}
         {(isBroadcaster || isCoHost) && (
           <div className="absolute top-16 right-3 z-20 flex flex-col gap-2">
             <button
@@ -343,6 +410,14 @@ const LiveRoomInner: React.FC<LiveRoomInnerProps> = ({
               title={camMuted ? 'Activer caméra' : 'Couper caméra'}
             >
               {camMuted ? <VideoOff className="w-4 h-4" /> : <Video className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={handleFlipCamera}
+              className="w-10 h-10 rounded-full bg-black/60 hover:bg-black/80 flex items-center justify-center border border-white/20 text-[#FFC107]"
+              title="Basculer caméra avant / arrière"
+            >
+              <RefreshCw className="w-4 h-4" />
             </button>
             <button
               type="button"
