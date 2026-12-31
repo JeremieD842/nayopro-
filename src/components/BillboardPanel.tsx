@@ -759,7 +759,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
               href={href}
               target="_blank"
               rel="noopener noreferrer"
-              className="shrink-0 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-xs sm:text-sm font-black shadow-md transition-colors whitespace-nowrap"
+              className="shrink-0 inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] sm:min-h-0 rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-xs sm:text-sm font-black shadow-md transition-colors whitespace-nowrap"
             >
               <MessageCircle className="w-4 h-4 shrink-0" />
               <span>{tx(lang, 'Publier une pub', 'Tia publicité', 'Post an Ad', 'Weka Tangazo')}</span>
@@ -785,7 +785,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                       revealPanelControlsFor3s();
                     }}
                     aria-label={tx(lang, 'Précédent', 'Liboso', 'Previous', 'Iliyopita')}
-                    className={`absolute left-2 top-1/2 -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 text-white flex items-center justify-center border border-white/25 shadow transition-opacity duration-200 ${
+                    className={`absolute left-2 top-1/2 -translate-y-1/2 z-30 w-11 h-11 sm:w-9 sm:h-9 rounded-full bg-black/55 hover:bg-black/80 text-white flex items-center justify-center border border-white/25 shadow transition-opacity duration-200 ${
                       panelControlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
                     }`}
                   >
@@ -800,7 +800,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                       revealPanelControlsFor3s();
                     }}
                     aria-label={tx(lang, 'Suivant', 'Oyo elandi', 'Next', 'Ifuatayo')}
-                    className={`absolute right-2 top-1/2 -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 text-white flex items-center justify-center border border-white/25 shadow transition-opacity duration-200 ${
+                    className={`absolute right-2 top-1/2 -translate-y-1/2 z-30 w-11 h-11 sm:w-9 sm:h-9 rounded-full bg-black/55 hover:bg-black/80 text-white flex items-center justify-center border border-white/25 shadow transition-opacity duration-200 ${
                       panelControlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
                     }`}
                   >
@@ -912,7 +912,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => togglePlayAudio(currentAudioSrc)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black shadow-sm transition-colors ${
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] sm:min-h-0 rounded-xl text-xs font-black shadow-sm transition-colors ${
                       isPlayingAdAudio && playingAudioUrl === currentAudioSrc
                         ? 'bg-red-500 hover:bg-red-600 text-white'
                         : 'bg-[#FFC107] hover:bg-amber-300 text-[#071A3E]'
@@ -938,7 +938,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => handleTrackAdAction(current.id, 'CLICK')}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 text-xs font-black shadow-sm transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] sm:min-h-0 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 text-xs font-black shadow-sm transition-colors"
                   >
                     <Eye className="w-3.5 h-3.5 shrink-0" />
                     <span>{tx(lang, 'VOIR', 'TALA', 'VIEW', 'TAZAMA')}</span>
@@ -951,7 +951,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                       handleTrackAdAction(current.id, 'CLICK');
                       openFullscreenViewer(current, safeMediaIdx);
                     }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 text-xs font-black shadow-sm transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] sm:min-h-0 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 text-xs font-black shadow-sm transition-colors"
                   >
                     <Eye className="w-3.5 h-3.5 shrink-0" />
                     <span>{tx(lang, 'VOIR', 'TALA', 'VIEW', 'TAZAMA')}</span>
@@ -970,7 +970,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={() => handleTrackAdAction(current.id, 'WHATSAPP')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-xs font-black shadow-sm transition-colors min-h-[38px]"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-xs font-black shadow-sm transition-colors min-h-[44px] sm:min-h-[38px]"
                 >
                   <MessageCircle className="w-3.5 h-3.5 shrink-0" />
                   <span>{tx(lang, 'Contacter', 'Benga', 'Contact', 'Wasiliana')}</span>
@@ -982,7 +982,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                     type="button"
                     disabled={deletingAdId === current.id}
                     onClick={() => void handleAdminDeleteAd(current)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black shadow-sm transition-colors min-h-[38px] ${
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black shadow-sm transition-colors min-h-[44px] sm:min-h-[38px] ${
                       confirmDeleteAdId === current.id
                         ? 'bg-red-700 hover:bg-red-800 text-white ring-2 ring-white'
                         : 'bg-red-600/90 hover:bg-red-600 text-white'
@@ -1061,7 +1061,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
         const viewerAudioSrc = getUsableMediaSrc(viewerAd.audioUrl);
         return (
           <div
-            className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
+            className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 pt-safe pb-safe"
             onClick={() => {
               stopPanelAudio();
               setViewerAd(null);
@@ -1096,7 +1096,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                     stopPanelAudio();
                     setViewerAd(null);
                   }}
-                  className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white"
+                  className="p-1.5 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 flex items-center justify-center rounded-lg bg-white/10 hover:bg-white/20 text-white"
                   aria-label={tx(lang, 'Fermer', 'Kanga', 'Close', 'Funga')}
                 >
                   <X className="w-5 h-5" />
@@ -1138,14 +1138,14 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => setViewerMediaIdx((safeIdx - 1 + viewerMedias.length) % viewerMedias.length)}
-                      className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/70 text-white flex items-center justify-center border border-white/25"
+                      className="absolute left-3 top-1/2 -translate-y-1/2 w-11 h-11 sm:w-10 sm:h-10 rounded-full bg-black/70 text-white flex items-center justify-center border border-white/25"
                     >
                       <ChevronLeft className="w-5 h-5" />
                     </button>
                     <button
                       type="button"
                       onClick={() => setViewerMediaIdx((safeIdx + 1) % viewerMedias.length)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/70 text-white flex items-center justify-center border border-white/25"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 w-11 h-11 sm:w-10 sm:h-10 rounded-full bg-black/70 text-white flex items-center justify-center border border-white/25"
                     >
                       <ChevronRight className="w-5 h-5" />
                     </button>
@@ -1168,7 +1168,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => togglePlayAudio(viewerAudioSrc)}
-                      className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-black shadow-md ${
+                      className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] sm:min-h-0 rounded-xl text-sm font-black shadow-md ${
                         isPlayingAdAudio && playingAudioUrl === viewerAudioSrc
                           ? 'bg-red-500 hover:bg-red-600 text-white'
                           : 'bg-[#FFC107] hover:bg-amber-300 text-[#071A3E]'
@@ -1193,7 +1193,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={() => handleTrackAdAction(viewerAd.id, 'CLICK')}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 text-sm font-black shadow-md"
+                      className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] sm:min-h-0 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 text-sm font-black shadow-md"
                     >
                       <ExternalLink className="w-4 h-4 shrink-0" />
                       <span>{tx(lang, 'Ouvrir le lien', 'Fungola nzela', 'Open link', 'Fungua kiungo')}</span>
@@ -1205,7 +1205,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={() => handleTrackAdAction(viewerAd.id, 'WHATSAPP')}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-sm font-black shadow-md"
+                      className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] sm:min-h-0 rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-sm font-black shadow-md"
                     >
                       <MessageCircle className="w-4 h-4 shrink-0" />
                       <span>WhatsApp</span>
@@ -1217,7 +1217,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                       type="button"
                       disabled={deletingAdId === viewerAd.id}
                       onClick={() => void handleAdminDeleteAd(viewerAd)}
-                      className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-black shadow-md transition-colors ${
+                      className={`inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] sm:min-h-0 rounded-xl text-sm font-black shadow-md transition-colors ${
                         confirmDeleteAdId === viewerAd.id
                           ? 'bg-red-700 hover:bg-red-800 text-white ring-2 ring-white'
                           : 'bg-red-600 hover:bg-red-700 text-white'

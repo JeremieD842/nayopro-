@@ -301,8 +301,10 @@ export const NayoAssistantChat: React.FC<NayoAssistantChatProps> = ({
           onClick={() => setOpen(true)}
           title={isEn ? 'NAYOpro Assistant — Questions & help' : 'Assistant NAYOpro — Questions & aide'}
           aria-label={isEn ? 'NAYOpro Assistant — Questions & help' : 'Assistant NAYOpro — Questions & aide'}
-          className={`fixed right-2.5 sm:right-5 z-[9990] group w-11 h-11 sm:w-14 sm:h-14 p-0.5 sm:p-1 rounded-full bg-[#071A3E] text-white border-2 border-[#00C2A8] shadow-[0_6px_18px_rgba(10,140,166,0.35)] hover:bg-[#0A2557] hover:scale-[1.06] active:scale-95 opacity-90 hover:opacity-100 transition-all flex items-center justify-center cursor-pointer ${
-            aboveBottomBar ? 'bottom-[72px] sm:bottom-20' : 'bottom-[72px] sm:bottom-5'
+          className={`fixed right-[calc(0.625rem+env(safe-area-inset-right,0px))] sm:right-5 z-[9990] group w-11 h-11 sm:w-14 sm:h-14 p-0.5 sm:p-1 rounded-full bg-[#071A3E] text-white border-2 border-[#00C2A8] shadow-[0_6px_18px_rgba(10,140,166,0.35)] hover:bg-[#0A2557] hover:scale-[1.06] active:scale-95 opacity-90 hover:opacity-100 transition-all flex items-center justify-center cursor-pointer ${
+            aboveBottomBar
+              ? 'bottom-[calc(76px+env(safe-area-inset-bottom,0px))] sm:bottom-20'
+              : 'bottom-[calc(76px+env(safe-area-inset-bottom,0px))] sm:bottom-5'
           }`}
         >
           <span className="relative w-full h-full rounded-full overflow-hidden flex items-center justify-center bg-gradient-to-br from-[#0A8CA6] via-[#0A8CA6] to-[#1A1A1A] border border-white/80">
@@ -326,8 +328,10 @@ export const NayoAssistantChat: React.FC<NayoAssistantChatProps> = ({
       {open && (
         <div
           id="nayo-assistant-window"
-          className={`fixed right-4 z-[9995] w-[calc(100vw-2rem)] max-w-[395px] h-[585px] max-h-[84vh] bg-white rounded-3xl shadow-[0_20px_60px_rgba(0,0,0,0.32)] border border-slate-200 flex flex-col overflow-hidden transition-all duration-300 ${
-            aboveBottomBar ? 'bottom-20' : 'bottom-4'
+          className={`fixed right-[calc(1rem+env(safe-area-inset-right,0px))] sm:right-4 z-[9995] w-[calc(100vw-2rem-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px))] sm:w-[calc(100vw-2rem)] max-w-[395px] h-[585px] max-h-[calc(100dvh-11.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-h-[84vh] bg-white rounded-3xl shadow-[0_20px_60px_rgba(0,0,0,0.32)] border border-slate-200 flex flex-col overflow-hidden transition-all duration-300 ${
+            aboveBottomBar
+              ? 'bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] sm:bottom-20'
+              : 'bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] sm:bottom-4'
           }`}
           role="dialog"
           aria-label={isEn ? 'NAYOpro Assistant' : 'Assistant NAYOpro'}

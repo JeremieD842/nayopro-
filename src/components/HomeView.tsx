@@ -711,23 +711,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
         }}
       />
 
-      {/* CARTE BLANCHE QR CODE OFFICIEL */}
-      <section className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm text-center space-y-4">
-        <h2 className="font-display font-black text-lg text-[#071A3E] dark:text-white">
-          Scannez pour ouvrir NAYOPRO
-        </h2>
-        <div className="flex justify-center">
-          <img
-            src="/assets/aistudio/t_l_chargement_65007543.png"
-            alt="QR Code officiel NAYOPRO"
-            className="w-48 h-48 sm:w-56 sm:h-56 object-contain rounded-2xl border border-slate-100 p-2 bg-white shadow-sm"
-          />
-        </div>
-        <p className="text-xs sm:text-sm font-semibold text-slate-500 dark:text-slate-400">
-          Scannez avec l'appareil photo - www.nayopro.pro
-        </p>
-      </section>
-
       {/* 3. GUIDE RAPIDE EN 3 ÉTAPES POUR DÉBUTANTS */}
       <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -856,7 +839,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <button
                 type="button"
                 onClick={() => onSearchSubmit(svc.searchTerm, 'experts', undefined, referenceProvince, referenceCommune)}
-                className="w-full min-h-[40px] bg-[#071A3E] hover:bg-[#0A2A5E] text-white font-display font-bold py-2 px-3 rounded-xl text-xs text-center transition-colors"
+                className="w-full min-h-[44px] sm:min-h-[40px] bg-[#071A3E] hover:bg-[#0A2A5E] text-white font-display font-bold py-2 px-3 rounded-xl text-xs text-center transition-colors"
               >
                 {tr.service_btn_find_nayo}
               </button>
@@ -890,7 +873,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
       {/* 6. PRODUITS DU MARCHÉ */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-display font-black text-base sm:text-lg text-[#071A3E] dark:text-white tracking-tight">
             {tx(
               lang,
@@ -959,7 +942,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <button
                 type="button"
                 onClick={() => onReserveMarketItem(mat)}
-                className="w-full min-h-[40px] px-2.5 py-2 rounded-xl bg-[#FFC107] hover:bg-amber-300 text-[#071A3E] text-xs font-black transition-colors"
+                className="w-full min-h-[44px] sm:min-h-[40px] px-2.5 py-2 rounded-xl bg-[#FFC107] hover:bg-amber-300 text-[#071A3E] text-xs font-black transition-colors"
               >
                 {t.addReserveBtn}
               </button>
@@ -1089,7 +1072,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         <button
                           type="button"
                           disabled
-                          className="min-h-[42px] rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-xs font-black flex items-center justify-center gap-1 cursor-not-allowed"
+                          className="min-h-[44px] sm:min-h-[42px] rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-xs font-black flex items-center justify-center gap-1 cursor-not-allowed"
                         >
                           <ShieldAlert className="w-3.5 h-3.5" />
                           {t.busyBadgeLabel}
@@ -1097,7 +1080,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       ) : (
                         <a
                           href={getContactGoUrl('provider', expert.id, 'tel', undefined, 'home-featured')}
-                          className="min-h-[42px] rounded-xl bg-[#071A3E] hover:bg-[#0A2A5E] text-white text-xs font-black flex items-center justify-center gap-1.5"
+                          className="min-h-[44px] sm:min-h-[42px] rounded-xl bg-[#071A3E] hover:bg-[#0A2A5E] text-white text-xs font-black flex items-center justify-center gap-1.5"
                         >
                           <Phone className="w-3.5 h-3.5 text-[#FFC107]" />
                           {t.callNormalBtn}
@@ -1119,7 +1102,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         )}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="min-h-[42px] rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-xs font-black flex items-center justify-center gap-1.5"
+                        className="min-h-[44px] sm:min-h-[42px] rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-xs font-black flex items-center justify-center gap-1.5"
                       >
                         <MessageCircle className="w-3.5 h-3.5" />
                         {t.whatsappBtn}
@@ -1129,7 +1112,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onSelectExpert(expert)}
-                      className="w-full min-h-[42px] rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-xs font-black flex items-center justify-center gap-1.5"
+                      className="w-full min-h-[44px] sm:min-h-[42px] rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-xs font-black flex items-center justify-center gap-1.5"
                     >
                       <MessageCircle className="w-3.5 h-3.5" />
                       {tx(lang, 'Contacter via la plateforme', 'Solola na NAYOPRO', 'Contact via platform', 'Wasiliana kupitia NAYOPRO')}
@@ -1273,36 +1256,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 )}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-xs font-black"
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[44px] sm:min-h-0 rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] text-xs font-black"
               >
                 <MessageCircle className="w-4 h-4" />
                 <span>{tx(lang, 'Ouvrir sur WhatsApp', 'Fungola na WhatsApp', 'Open on WhatsApp', 'Fungua kwa WhatsApp')}</span>
                 <ExternalLink className="w-3 h-3 opacity-80" />
               </a>
-              <a
-                href="https://play.google.com/store"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-3 py-2 rounded-xl bg-[#071A3E] text-white text-xs font-bold hover:opacity-90"
-              >
-                Google Play
-              </a>
-              <a
-                href="https://www.apple.com/app-store/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-3 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold hover:opacity-90"
-              >
-                App Store
-              </a>
-              <a
-                href="https://appgallery.huawei.com/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 text-xs font-bold"
-              >
-                AppGallery
-              </a>
+              {/* Réactiver au lancement public Play Store */}
+              {false && (
+                <a
+                  href="https://play.google.com/store/apps/details?id=pro.nayopro.twa"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center px-3 py-2 min-h-[44px] sm:min-h-0 rounded-xl bg-[#071A3E] text-white text-xs font-bold hover:opacity-90"
+                >
+                  Google Play
+                </a>
+              )}
             </div>
           </div>
         </div>

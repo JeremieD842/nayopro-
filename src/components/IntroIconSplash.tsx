@@ -37,7 +37,7 @@ export const IntroIconSplash: React.FC<IntroIconSplashProps> = ({ onComplete }) 
     <div
       id="splash"
       role="presentation"
-      className="fixed inset-0 z-[9999] bg-white flex items-center justify-center overflow-hidden select-none"
+      className="fixed inset-0 z-[9999] bg-white flex items-center justify-center overflow-hidden select-none pt-safe pb-safe"
     >
       <div
         id="scene"

@@ -45,7 +45,6 @@ import { SosModal } from './components/SosModal.tsx';
 import { StandbyScreensaver } from './components/StandbyScreensaver.tsx';
 import { SubscriptionPage } from './components/SubscriptionPage.tsx';
 import { SubscriptionTickerBanner } from './components/SubscriptionTickerBanner.tsx';
-import { TestUploadPage } from './components/TestUploadPage.tsx';
 import {
   INITIAL_DEPARTMENTS,
   INITIAL_SITE_SETTINGS,
@@ -268,11 +267,6 @@ function isConditionsUrl(pathname?: string): boolean {
   return (pathname ?? window.location.pathname).toLowerCase().endsWith('/conditions-nayopro');
 }
 
-function isTestUploadUrl(pathname?: string): boolean {
-  if (typeof window === 'undefined') return false;
-  return (pathname ?? window.location.pathname).toLowerCase().includes('/test-upload');
-}
-
 interface SosContext {
   counterpartName?: string;
   counterpartMatricule?: string;
@@ -489,7 +483,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
 
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => {
     if (typeof window === 'undefined') return null;
-    if (isHiddenAdminUrl(window.location.pathname) || isTestUploadUrl(window.location.pathname)) {
+    if (isHiddenAdminUrl(window.location.pathname)) {
       const restored = getSavedAdminSession();
       if (restored) {
         setAuthToken(restored.token);
@@ -1509,7 +1503,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const isAdminSurface =
-      isHiddenAdminUrl(currentPathname) || currentUser?.role === 'ADMIN' || isTestUploadUrl(currentPathname);
+      isHiddenAdminUrl(currentPathname) || currentUser?.role === 'ADMIN';
     const existing = document.querySelector('meta[name="robots"][data-nayopro-admin="1"]');
     if (isAdminSurface && !existing) {
       const m = document.createElement('meta');
@@ -2042,10 +2036,6 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     };
   }, [isViewOnly]);
 
-  if (isTestUploadUrl(currentPathname) && isAuthenticatedAdmin) {
-    return <TestUploadPage />;
-  }
-
   // ROUTE ADMIN SECRÈTE : si non connecté en Admin, afficher DIRECTEMENT la page Connexion Admin (aucune redirection /login ou clients)
   if (isLocked) {
     return <AdminLoginPage onAuthenticated={handleAdminAuthenticated} />;
@@ -2055,7 +2045,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   if (isBlockedTotal) {
     return (
       <div
-        className="fixed inset-0 z-[200] bg-[#071A3E] flex items-center justify-center p-6 text-white text-center"
+        className="fixed inset-0 z-[200] bg-[#071A3E] flex items-center justify-center p-6 pt-safe pb-safe text-white text-center"
         dir={String(lang) === 'ar' ? 'rtl' : 'ltr'}
       >
         <div className="max-w-md w-full bg-slate-900 border-2 border-red-500 rounded-3xl p-8 space-y-6 shadow-2xl">
@@ -2690,7 +2680,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F5F7FB] dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors pb-24 lg:pb-0">
+    <div className="min-h-screen flex flex-col overflow-x-clip bg-[#F5F7FB] dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors pb-24 lg:pb-0">
       {showIconSplash && !isLocked && (
         <IntroIconSplash onComplete={handleIconSplashComplete} />
       )}
@@ -2698,7 +2688,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         <div
           role="dialog"
           aria-label={tr.splash_title}
-          className="fixed inset-0 z-[120] bg-[#071A3E] flex flex-col justify-between overflow-hidden"
+          className="fixed inset-0 z-[120] bg-[#071A3E] flex flex-col justify-between overflow-hidden pt-safe pb-safe"
         >
           <img
             src={splashPhotoSrc}
@@ -2837,7 +2827,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       )}
 
       {securityBlockedMsg && (
-        <div className="fixed inset-0 z-[100] bg-[#071A3E]/95 text-white flex items-center justify-center p-6">
+        <div className="fixed inset-0 z-[100] bg-[#071A3E]/95 text-white flex items-center justify-center p-6 pt-safe pb-safe">
           <div className="max-w-md w-full rounded-3xl bg-red-600/95 border-2 border-white/30 p-7 text-center space-y-4 shadow-2xl">
             <ShieldAlert className="w-12 h-12 mx-auto text-white" />
             <h2 className="font-display font-black text-2xl">Accès refusé. Compte bloqué.</h2>
@@ -2852,7 +2842,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       {isAdminInClientPreview && (
         <div
           data-client-preview-banner="true"
-          className="sticky top-0 z-50 bg-[#FFC107] text-[#071A3E] border-b-2 border-[#071A3E] px-4 py-2.5 shadow-lg"
+          className="sticky top-0 z-50 bg-[#FFC107] text-[#071A3E] border-b-2 border-[#071A3E] px-4 py-2.5 pt-safe shadow-lg"
         >
           <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2.5">
@@ -3439,7 +3429,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       {viewOnlyBlockedOpen && (
         <div
           data-allow-view-only="true"
-          className="fixed inset-0 z-[220] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[220] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4 pt-safe pb-safe"
           dir={String(lang) === 'ar' ? 'rtl' : 'ltr'}
         >
           <div className="max-w-md w-full bg-white dark:bg-slate-900 border-2 border-amber-500 rounded-3xl p-6 sm:p-7 text-center shadow-2xl space-y-4">

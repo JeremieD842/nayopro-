@@ -101,7 +101,7 @@ export const IncompletePhoneFixModal: React.FC<IncompletePhoneFixModalProps> = (
 
   return (
     <div
-      className="fixed inset-0 z-[240] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-[240] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 pt-safe pb-safe"
       role="dialog"
       aria-modal="true"
       aria-labelledby="incomplete-phone-title"

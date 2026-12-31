@@ -723,7 +723,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
         handleTvTouchStart(e);
       }}
       onTouchEnd={handleTvTouchEnd}
-      className="fixed inset-0 z-[150] bg-[#041026] text-white flex flex-col justify-between overflow-hidden select-none"
+      className="fixed inset-0 z-[150] bg-[#041026] text-white flex flex-col justify-between overflow-hidden select-none pt-safe pb-safe"
     >
       {/* Logo animé discret seul en haut à gauche (roue + main, sans aucun texte) */}
       <div

@@ -300,7 +300,7 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
     const poll = window.setInterval(() => {
       if (document.hidden) return;
       runLoad();
-    }, 60_000);
+    }, 300_000);
     return () => {
       unsubRealtime();
       document.removeEventListener('visibilitychange', onVisibility);

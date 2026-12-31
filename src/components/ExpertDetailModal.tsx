@@ -222,8 +222,8 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
-      <div className="bg-white w-full sm:max-w-2xl max-h-[92vh] rounded-t-3xl sm:rounded-3xl overflow-hidden flex flex-col shadow-2xl border border-slate-200">
+    <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 pt-safe">
+      <div className="bg-white w-full sm:max-w-2xl max-h-[92vh] rounded-t-3xl sm:rounded-3xl overflow-hidden flex flex-col shadow-2xl border border-slate-200 pb-safe">
         {/* Header modal */}
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-[#0A2A5E] text-white">
           <div className="min-w-0">

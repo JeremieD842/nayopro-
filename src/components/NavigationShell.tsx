@@ -148,17 +148,12 @@ export const TopBar: React.FC<TopBarProps> = ({
     });
 
     checkState();
-    const intervalTimer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      checkState();
-    }, 60_000);
 
     window.addEventListener('online', goOnline);
     window.addEventListener('offline', goOffline);
     return () => {
       active = false;
       unsubRealtime();
-      clearInterval(intervalTimer);
       window.removeEventListener('online', goOnline);
       window.removeEventListener('offline', goOffline);
     };
@@ -188,7 +183,10 @@ export const TopBar: React.FC<TopBarProps> = ({
     const syncFestive = () => {
       setFestiveBanner(getFestiveAnnouncement());
     };
+    let lastR32FetchAt = 0;
+    const R32_VISIBILITY_COOLDOWN_MS = 5 * 60_000;
     const refreshFromServer = () => {
+      lastR32FetchAt = Date.now();
       void api
         .getPublicR32Settings()
         .then((res) => {
@@ -200,7 +198,10 @@ export const TopBar: React.FC<TopBarProps> = ({
     };
     refreshFromServer();
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
+      if (
+        document.visibilityState === 'visible' &&
+        Date.now() - lastR32FetchAt >= R32_VISIBILITY_COOLDOWN_MS
+      ) {
         refreshFromServer();
       }
     };
@@ -239,8 +240,8 @@ export const TopBar: React.FC<TopBarProps> = ({
     <>
       <header className="sticky top-0 z-30 bg-white border-b border-slate-200 shadow-sm text-slate-900 pt-safe">
         <div
-          className={`max-w-7xl mx-auto px-4 lg:px-8 py-3 flex items-center justify-between gap-3 ${
-            showFestiveBanner ? 'flex-wrap lg:flex-nowrap' : 'gap-4'
+          className={`max-w-7xl mx-auto px-4 lg:px-8 py-3 flex flex-wrap lg:flex-nowrap items-center justify-between ${
+            showFestiveBanner ? 'gap-3' : 'gap-x-4 gap-y-2'
           }`}
         >
           {/* GAUCHE : Menu Hamburger ☰ + Logo + Slogan défilant */}
@@ -250,7 +251,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 type="button"
                 onClick={() => setDrawerOpen(true)}
                 aria-label={tr.btn_open_menu}
-                className="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-[#111111] transition-colors shrink-0"
+                className="w-11 h-11 sm:w-10 sm:h-10 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-[#111111] transition-colors shrink-0"
               >
                 <Menu className="w-5 h-5" />
               </button>
@@ -373,19 +374,19 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         {/* EN BAS DU HEADER : Menu simple Expert | Marché | Emploi | Entreprises + Veille */}
         {!locked && (
-          <div className="bg-white border-t border-slate-200 px-3 sm:px-4 py-2 flex flex-wrap items-center justify-center gap-3.5 sm:gap-8 text-xs font-bold text-[#111111]">
-            <button type="button" onClick={() => onNavigate('experts')} className="hover:text-[#1490A8] transition-colors py-1 whitespace-nowrap">{tr.nav_expert}</button>
-            <button type="button" onClick={() => onNavigate('market')} className="hover:text-[#1490A8] transition-colors py-1 whitespace-nowrap">{tr.nav_market}</button>
-            <button type="button" onClick={() => onNavigate('jobs')} className="hover:text-[#1490A8] transition-colors py-1 whitespace-nowrap">{tr.nav_jobs}</button>
-            <button type="button" onClick={() => onNavigate('companies')} className="hover:text-[#1490A8] transition-colors py-1 whitespace-nowrap">{tr.nav_companies}</button>
-            <button type="button" onClick={() => onNavigate('bibliotheque')} className="hover:text-[#1490A8] text-blue-600 transition-colors py-1 whitespace-nowrap flex items-center gap-1">📚 Bibliothèque</button>
-            <button type="button" onClick={() => onNavigate('communaute')} className="hover:text-[#1490A8] text-teal-600 transition-colors py-1 whitespace-nowrap flex items-center gap-1">🤝 Communauté</button>
-            <button type="button" onClick={() => onNavigate('espace')} className="hover:text-[#1490A8] text-[#00C2A8] transition-colors py-1 whitespace-nowrap flex items-center gap-1 font-black">✨ Espace Nayo</button>
+          <div className="bg-white border-t border-slate-200 px-3 sm:px-4 py-1 sm:py-2 flex flex-nowrap sm:flex-wrap items-center justify-start sm:justify-center gap-3.5 sm:gap-8 overflow-x-auto sm:overflow-visible no-scrollbar touch-pan-x text-xs font-bold text-[#111111]">
+            <button type="button" onClick={() => onNavigate('experts')} className="hover:text-[#1490A8] transition-colors py-1 min-h-[44px] sm:min-h-0 inline-flex items-center shrink-0 whitespace-nowrap">{tr.nav_expert}</button>
+            <button type="button" onClick={() => onNavigate('market')} className="hover:text-[#1490A8] transition-colors py-1 min-h-[44px] sm:min-h-0 inline-flex items-center shrink-0 whitespace-nowrap">{tr.nav_market}</button>
+            <button type="button" onClick={() => onNavigate('jobs')} className="hover:text-[#1490A8] transition-colors py-1 min-h-[44px] sm:min-h-0 inline-flex items-center shrink-0 whitespace-nowrap">{tr.nav_jobs}</button>
+            <button type="button" onClick={() => onNavigate('companies')} className="hover:text-[#1490A8] transition-colors py-1 min-h-[44px] sm:min-h-0 inline-flex items-center shrink-0 whitespace-nowrap">{tr.nav_companies}</button>
+            <button type="button" onClick={() => onNavigate('bibliotheque')} className="hover:text-[#1490A8] text-blue-600 transition-colors py-1 min-h-[44px] sm:min-h-0 inline-flex items-center gap-1 shrink-0 whitespace-nowrap">📚 Bibliothèque</button>
+            <button type="button" onClick={() => onNavigate('communaute')} className="hover:text-[#1490A8] text-teal-600 transition-colors py-1 min-h-[44px] sm:min-h-0 inline-flex items-center gap-1 shrink-0 whitespace-nowrap">🤝 Communauté</button>
+            <button type="button" onClick={() => onNavigate('espace')} className="hover:text-[#1490A8] text-[#00C2A8] transition-colors py-1 min-h-[44px] sm:min-h-0 inline-flex items-center gap-1 shrink-0 whitespace-nowrap font-black">✨ Espace Nayo</button>
             {cielOuvertActive && (
               <button
                 type="button"
                 onClick={() => onNavigate('ciel-ouvert')}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-400 text-[#071A3E] hover:brightness-105 text-[10.5px] sm:text-[11px] font-black tracking-wide shadow-sm transition-all whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-1 min-h-[44px] sm:min-h-0 shrink-0 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-400 text-[#071A3E] hover:brightness-105 text-[10.5px] sm:text-[11px] font-black tracking-wide shadow-sm transition-all whitespace-nowrap"
               >
                 <Radio className="w-3 h-3 text-red-600 animate-pulse" />
                 <span>CIEL OUVERT EN DIRECT</span>
@@ -395,7 +396,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               <button
                 type="button"
                 onClick={onEnterStandby}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#071A3E] text-[#FFC107] hover:bg-[#0A2A5E] text-[10.5px] sm:text-[11px] font-black tracking-wide transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1 px-2.5 py-1 min-h-[44px] sm:min-h-0 shrink-0 rounded-lg bg-[#071A3E] text-[#FFC107] hover:bg-[#0A2A5E] text-[10.5px] sm:text-[11px] font-black tracking-wide transition-colors whitespace-nowrap"
               >
                 <Moon className="w-3 h-3" />
                 <span>METTRE EN VEILLE</span>
@@ -451,7 +452,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             aria-hidden="true"
           />
           <aside
-            className="relative w-80 max-w-[86vw] h-full bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xl flex flex-col overflow-hidden border-r border-slate-200 dark:border-slate-800"
+            className="relative w-80 max-w-[86vw] h-full bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xl flex flex-col overflow-hidden border-r border-slate-200 dark:border-slate-800 pt-safe pb-safe pl-safe"
             aria-label={tr.nav_main_menu}
           >
             {/* Entête Tiroir */}
@@ -771,7 +772,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       )}
 
       {showCityModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 pt-safe pb-safe">
           <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-sm w-full p-5 border border-slate-200 dark:border-slate-700 shadow-xl space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-base text-[#071A3E] dark:text-white">
@@ -824,7 +825,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       )}
 
       {showInstallModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 pt-safe pb-safe">
           <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-sm w-full p-6 border border-slate-200 dark:border-slate-700 shadow-xl">
             <h3 className="font-display font-bold text-lg text-[#071A3E] dark:text-white">
               {t.installAppBtn} (NAYOPRO)
@@ -1111,7 +1112,7 @@ export const Footer: React.FC<{
   return (
     <footer
       style={{ backgroundColor: '#000000' }}
-      className={`text-white mt-10 ${locked ? 'pb-8' : 'pb-28 lg:pb-10'} border-t border-slate-800`}
+      className={`text-white mt-10 ${locked ? 'pb-8' : 'pb-28 lg:pb-10'} pb-safe border-t border-slate-800`}
     >
       <div className="max-w-7xl mx-auto px-4 lg:px-8 pt-8 pb-6 flex flex-col md:flex-row items-center justify-between gap-6">
         <div className="flex flex-col items-center md:items-start text-center md:text-left">

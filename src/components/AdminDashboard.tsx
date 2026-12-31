@@ -811,7 +811,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       fetchVisitorStatsStrict().catch(() => null),
       Promise.all([
         fetchBroadcastsOnline().catch(() => [] as BroadcastMessageRecord[]),
-        api.getPublicBroadcasts().then((r) => r.broadcasts).catch(() => [] as BroadcastMessageRecord[]),
+        silent
+          ? Promise.resolve([] as BroadcastMessageRecord[])
+          : api.getPublicBroadcasts().then((r) => r.broadcasts).catch(() => [] as BroadcastMessageRecord[]),
       ]),
       silent ? Promise.resolve(null) : fetchAppSettingsDocOnline().catch(() => null),
       silent ? Promise.resolve(null) : fetchBannersOnline(true).catch(() => null),
@@ -1323,7 +1325,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     {
       id: 'catalogue',
       keyId: 'catalogue-produits',
-      label: '25. Catalogue Produits',
+      label: '26. Catalogue Produits',
       icon: <Package className="w-4 h-4 text-[#00C2A8]" />,
       badge: (data.materials || []).length,
       isActive: menu === 'catalogue' && ops.catalogTab === 'products',
@@ -1335,7 +1337,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     {
       id: 'communaute-admin',
       keyId: 'videos-photos-admin',
-      label: '26. Vidéos & Photos',
+      label: '27. Vidéos & Photos',
       icon: <ImageIcon className="w-4 h-4 text-[#FFC107]" />,
       isActive: menu === 'communaute-admin' && bossPanelTab === 'videos',
       onSelect: () => {
