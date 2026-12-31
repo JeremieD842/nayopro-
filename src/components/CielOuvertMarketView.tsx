@@ -139,6 +139,7 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
   const [usdToCdf, setUsdToCdf] = useState<number>(() => liveAdminRates.usdToCdf);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [showLiveLobbyModal, setShowLiveLobbyModal] = useState(false);
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
   const [bannerErr, setBannerErr] = useState<string | null>(null);
   const [quotaAlertMsg, setQuotaAlertMsg] = useState<string | null>(null);
@@ -825,10 +826,15 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
                 </span>
               )}
               {liveSessions.length > 0 && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-600 text-white text-xs font-black animate-pulse">
+                <button
+                  type="button"
+                  onClick={() => setShowLiveLobbyModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs font-black animate-pulse transition-transform active:scale-95 cursor-pointer shadow"
+                  title="Voir la liste de tous les lives en cours"
+                >
                   <Radio className="w-3.5 h-3.5" />
-                  {liveSessions.length} Live(s) en cours
-                </span>
+                  {liveSessions.length} Live(s) en cours (Voir)
+                </button>
               )}
             </div>
             <h1 className="font-display font-black text-2xl sm:text-3xl tracking-tight">
@@ -2317,6 +2323,73 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
           }}
           onStatsUpdated={() => void loadState()}
         />
+      )}
+
+      {/* LIVE LOBBY MODAL (Liste de tous les lives en cours) */}
+      {showLiveLobbyModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display font-black text-lg text-[#071A3E] dark:text-white flex items-center gap-2">
+                <Radio className="w-5 h-5 text-rose-600 animate-pulse" />
+                Lives Ciel Ouvert en cours ({liveSessions.length})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowLiveLobbyModal(false)}
+                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="max-h-96 overflow-y-auto space-y-3 pr-1">
+              {liveSessions.length === 0 ? (
+                <p className="text-sm text-slate-500 dark:text-slate-400 text-center py-8">
+                  Aucun live vidéo en cours pour le moment.
+                </p>
+              ) : (
+                liveSessions.map((ls) => {
+                  const tblObj = tables.find((t) => t.id === ls.tableId);
+                  return (
+                    <div
+                      key={ls.tableId}
+                      className="bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3">
+                        <img
+                          src={ls.sellerPhotoUrl}
+                          alt={ls.sellerName}
+                          className="w-12 h-12 rounded-full object-cover border-2 border-rose-500"
+                        />
+                        <div>
+                          <p className="font-black text-sm text-[#071A3E] dark:text-white">{ls.sellerName}</p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            {ls.tableNumber} · {ls.title}
+                          </p>
+                          <p className="text-[11px] text-cyan-600 dark:text-cyan-400 font-semibold mt-0.5">
+                            {ls.viewerCount} spectateur(s) · {Math.round(ls.remainingSeconds / 60)} min restantes
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowLiveLobbyModal(false);
+                          if (tblObj) {
+                            setLiveModalState({ mode: 'VIEWER', table: tblObj });
+                          }
+                        }}
+                        className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs shrink-0"
+                      >
+                        Entrer
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

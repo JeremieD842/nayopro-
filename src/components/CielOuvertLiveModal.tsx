@@ -9,6 +9,7 @@ import {
 import { Track, RoomEvent } from 'livekit-client';
 import '@livekit/components-styles/index.css';
 import {
+  CheckCircle2,
   Clock,
   Eye,
   Heart,
@@ -17,6 +18,7 @@ import {
   Radio,
   Send,
   ShoppingBag,
+  UserCheck,
   UserPlus,
   Video,
   VideoOff,
@@ -75,8 +77,8 @@ const LiveRoomInner: React.FC<LiveRoomInnerProps> = ({
     { onlySubscribed: false }
   );
 
-  const [micMuted, setMicMuted] = useState(false);
-  const [camMuted, setCamMuted] = useState(false);
+  const [micMuted, setMicMuted] = useState(!isBroadcaster);
+  const [camMuted, setCamMuted] = useState(!isBroadcaster);
   const [likesCount, setLikesCount] = useState(table.likesCount || 0);
   const [followersCount, setFollowersCount] = useState(table.followersCount || 0);
   const [followed, setFollowed] = useState(() =>
@@ -89,6 +91,11 @@ const LiveRoomInner: React.FC<LiveRoomInnerProps> = ({
   const [commentInput, setCommentInput] = useState('');
   const [floatingHearts, setFloatingHearts] = useState<FloatingHeart[]>([]);
   const heartSeqRef = useRef(0);
+
+  // Co-host state
+  const [cohostRequested, setCohostRequested] = useState(false);
+  const [isCoHost, setIsCoHost] = useState(false);
+  const [cohostRequests, setCohostRequests] = useState<Array<{ peerId: string; viewerName: string }>>([]);
 
   const spawnFloatingHeart = () => {
     heartSeqRef.current += 1;
@@ -112,12 +119,31 @@ const LiveRoomInner: React.FC<LiveRoomInnerProps> = ({
     const handleData = (payload: Uint8Array) => {
       try {
         const str = new TextDecoder().decode(payload);
-        const data = JSON.parse(str) as { type: string; comment?: CielOuvertLiveComment };
+        const data = JSON.parse(str) as {
+          type: string;
+          comment?: CielOuvertLiveComment;
+          peerId?: string;
+          viewerName?: string;
+          targetPeerId?: string;
+        };
         if (data.type === 'comment' && data.comment) {
           setComments((prev) => [...prev.slice(-119), data.comment!]);
         } else if (data.type === 'like') {
           setLikesCount((c) => c + 1);
           spawnFloatingHeart();
+        } else if (data.type === 'cohost-request' && isBroadcaster && data.peerId) {
+          setCohostRequests((prev) => {
+            if (prev.some((r) => r.peerId === data.peerId)) return prev;
+            return [...prev, { peerId: data.peerId!, viewerName: data.viewerName || 'Spectateur' }];
+          });
+        } else if (data.type === 'cohost-accept' && data.targetPeerId === room.localParticipant.identity) {
+          setIsCoHost(true);
+          setMicMuted(false);
+          setCamMuted(false);
+          void room.localParticipant.setMicrophoneEnabled(true);
+          void room.localParticipant.setCameraEnabled(true);
+        } else if (data.type === 'cohost-reject' && data.targetPeerId === room.localParticipant.identity) {
+          setCohostRequested(false);
         }
       } catch {
         // ignore
@@ -127,7 +153,7 @@ const LiveRoomInner: React.FC<LiveRoomInnerProps> = ({
     return () => {
       room.off(RoomEvent.DataReceived, handleData);
     };
-  }, [room]);
+  }, [room, isBroadcaster]);
 
   const publishCustomData = (payload: unknown) => {
     if (!room) return;
@@ -166,6 +192,26 @@ const LiveRoomInner: React.FC<LiveRoomInnerProps> = ({
     setFollowersCount((c) => c + 1);
   };
 
+  const handleRequestCohost = () => {
+    if (cohostRequested || isCoHost) return;
+    setCohostRequested(true);
+    publishCustomData({
+      type: 'cohost-request',
+      peerId: room?.localParticipant.identity,
+      viewerName: currentUser?.name || 'Client NAYOpro',
+    });
+  };
+
+  const handleAcceptCohost = (peerId: string) => {
+    setCohostRequests((prev) => prev.filter((r) => r.peerId !== peerId));
+    publishCustomData({ type: 'cohost-accept', targetPeerId: peerId });
+  };
+
+  const handleRejectCohost = (peerId: string) => {
+    setCohostRequests((prev) => prev.filter((r) => r.peerId !== peerId));
+    publishCustomData({ type: 'cohost-reject', targetPeerId: peerId });
+  };
+
   const handleSendComment = (e: React.FormEvent) => {
     e.preventDefault();
     const clean = commentInput.trim();
@@ -191,17 +237,18 @@ const LiveRoomInner: React.FC<LiveRoomInnerProps> = ({
     onClose();
   };
 
-  const cameraTrack = tracks.find(
-    (t) => t && t.publication && t.publication.source === Track.Source.Camera && !t.publication.isMuted
+  const primaryTrack = tracks.find(
+    (t) => t && t?.publication && t.publication.source === Track.Source.Camera && !t.publication.isMuted
   );
+  const otherTracks = tracks.filter((t) => t && t !== primaryTrack && t?.publication && !t.publication.isMuted);
 
   const viewerCount = Math.max(1, participants.length);
 
   return (
     <div className="relative w-full h-full bg-slate-950 text-white flex flex-col overflow-hidden flex-1">
       <div className="relative flex-1 bg-slate-900 overflow-hidden flex items-center justify-center">
-        {cameraTrack ? (
-          <VideoTrack trackRef={cameraTrack as any} className="w-full h-full object-cover" />
+        {primaryTrack ? (
+          <VideoTrack trackRef={primaryTrack as any} className="w-full h-full object-cover" />
         ) : (
           <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center gap-3 bg-gradient-to-b from-slate-900 to-black">
             <img
@@ -211,8 +258,19 @@ const LiveRoomInner: React.FC<LiveRoomInnerProps> = ({
             />
             <p className="font-bold text-base">{table.sellerName}</p>
             <p className="text-xs text-slate-300">
-              {isBroadcaster ? 'Votre caméra LiveKit est active.' : 'En attente de la vidéo du vendeur...'}
+              {isBroadcaster || isCoHost ? 'Votre flux vidéo LiveKit est actif.' : 'En attente de la vidéo du vendeur...'}
             </p>
+          </div>
+        )}
+
+        {/* Small PiP tiles for co-hosts / other participants */}
+        {otherTracks.length > 0 && (
+          <div className="absolute top-20 right-3 z-30 flex flex-col gap-2">
+            {otherTracks.map((tr, idx) => (
+              <div key={idx} className="w-28 h-36 rounded-2xl overflow-hidden border-2 border-white/30 shadow-lg bg-black">
+                <VideoTrack trackRef={tr as any} className="w-full h-full object-cover" />
+              </div>
+            ))}
           </div>
         )}
 
@@ -236,7 +294,7 @@ const LiveRoomInner: React.FC<LiveRoomInnerProps> = ({
                 {table.tableNumber} · {followersCount} abonnés
               </p>
             </div>
-            {!isBroadcaster && (
+            {!isBroadcaster && !isCoHost && (
               <button
                 type="button"
                 onClick={handleFollow}
@@ -273,8 +331,8 @@ const LiveRoomInner: React.FC<LiveRoomInnerProps> = ({
           </div>
         </div>
 
-        {/* Contrôles vendeur */}
-        {isBroadcaster && (
+        {/* Contrôles Vendeur / Co-host (Caméra & Micro indépendants) */}
+        {(isBroadcaster || isCoHost) && (
           <div className="absolute top-16 right-3 z-20 flex flex-col gap-2">
             <button
               type="button"
@@ -296,6 +354,58 @@ const LiveRoomInner: React.FC<LiveRoomInnerProps> = ({
             >
               {micMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
             </button>
+          </div>
+        )}
+
+        {/* Bouton spectateur « Demander à participer » */}
+        {!isBroadcaster && !isCoHost && (
+          <div className="absolute top-16 right-3 z-20">
+            <button
+              type="button"
+              onClick={handleRequestCohost}
+              disabled={cohostRequested}
+              className={`px-3.5 py-2 rounded-2xl text-xs font-black shadow-lg flex items-center gap-1.5 border border-white/25 ${
+                cohostRequested
+                  ? 'bg-amber-500/80 text-white cursor-wait'
+                  : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+              }`}
+            >
+              <UserPlus className="w-4 h-4" />
+              <span>{cohostRequested ? 'Demande envoyée...' : 'Demander à participer'}</span>
+            </button>
+          </div>
+        )}
+
+        {/* Panneau des demandes co-host pour le vendeur */}
+        {isBroadcaster && cohostRequests.length > 0 && (
+          <div className="absolute top-16 left-3 right-28 z-30 bg-black/85 backdrop-blur-md border border-[#FFC107] rounded-2xl p-3 space-y-2 shadow-xl">
+            <p className="text-xs font-black text-[#FFC107] flex items-center gap-1.5">
+              <UserCheck className="w-4 h-4" />
+              Demandes de co-diffusion ({cohostRequests.length})
+            </p>
+            <div className="space-y-1.5 max-h-32 overflow-y-auto">
+              {cohostRequests.map((req) => (
+                <div key={req.peerId} className="flex items-center justify-between gap-2 bg-white/10 p-2 rounded-xl text-xs">
+                  <span className="font-bold truncate">{req.viewerName} souhaite diffuser</span>
+                  <div className="flex gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleAcceptCohost(req.peerId)}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold"
+                    >
+                      Accepter
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRejectCohost(req.peerId)}
+                      className="px-2.5 py-1 rounded-lg bg-red-600 text-white font-bold"
+                    >
+                      Refuser
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
