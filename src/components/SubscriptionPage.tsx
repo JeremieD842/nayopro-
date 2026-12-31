@@ -288,7 +288,9 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
 
     const cfg = getPawaPayConfig();
     if (!isPawaPayOperational(cfg)) {
-      setPawaPayAlertMsg('PawaPay est indisponible pour le moment, utilise le paiement manuel par référence.');
+      setPawaPayAlertMsg(
+        'PawaPay est indisponible pour le moment, utilise le paiement manuel par référence (validation Admin).'
+      );
       setShowManualFallback(true);
       return;
     }
@@ -299,9 +301,6 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          mode: cfg.mode,
-          apiToken: cfg.apiToken,
-          merchantId: cfg.merchantId,
           planId: selectedPlanId,
           amountCdf: pawaPayConfirmData.amountCdf,
           operator,
@@ -310,33 +309,15 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
         }),
       });
       const json = await resp.json().catch(() => ({}));
-      if (!resp.ok || json.unavailable || !json.ok) {
-        setPawaPayAlertMsg(
-          json.message || 'PawaPay est indisponible pour le moment, utilise le paiement manuel par référence.'
-        );
-        if (json.unavailable !== false) {
-          setShowManualFallback(true);
-        }
-        return;
-      }
-
-      const { invoice } = activateSubscriptionExact({
-        userId: currentUser.id,
-        userName: pawaPayConfirmData.name,
-        userPhone: pawaPayConfirmData.phone,
-        accountCategory: effAccountCategory,
-        planId: selectedPlanId,
-        amountCdf: pawaPayConfirmData.amountCdf,
-        operator,
-        transactionRef: String(json.depositId || `PWP-${Date.now()}`),
-        paymentMode: 'PAWAPAY_AUTO',
-      });
-      setManualRefNotice({
-        type: 'ok',
-        text: `Paiement PawaPay validé ! Abonnement ${selectedPlan.label} activé immédiatement. Facture ${invoice.invoiceNumber} prête ci-dessus.`,
-      });
+      setPawaPayAlertMsg(
+        json.message ||
+          'PawaPay est indisponible pour le moment, utilise le paiement manuel par référence (validation Admin).'
+      );
+      setShowManualFallback(true);
     } catch {
-      setPawaPayAlertMsg('PawaPay est indisponible pour le moment, utilise le paiement manuel par référence.');
+      setPawaPayAlertMsg(
+        'PawaPay est indisponible pour le moment, utilise le paiement manuel par référence (validation Admin).'
+      );
       setShowManualFallback(true);
     } finally {
       setPawaPayBusy(false);

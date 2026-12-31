@@ -70,6 +70,7 @@ import { formatPubDate, formatWhatsappDisplay, buildCardWhatsappUrl, hasCardPhon
 import { formatSpaced } from '../lib/currency.tsx';
 import { AdminStaffAndBossPanel } from './AdminStaffAndBossPanel.tsx';
 import { BossCielOuvertEditor } from './BossCielOuvertEditor.tsx';
+import { AdminCielOuvertPendingPaymentsPanel } from './admin/AdminCielOuvertPendingPaymentsPanel.tsx';
 import { ADMIN_FOUNDER_EMAIL, ensureAdminFirebaseSession, firebaseAuth } from '../lib/firebase.ts';
 import {
   deleteBillboardAdOnline,
@@ -3021,6 +3022,11 @@ export const FounderAdminPanel: React.FC<FounderAdminPanelProps> = ({
                   text: `Enregistré pour tout le monde · MODIFIER MARCHÉ CIEL OUVERT (${nextSchedule.mode} · ${nextSchedule.dailyStartTime} → ${nextSchedule.dailyEndTime} Kinshasa · Commission ${nextSchedule.commissionPercent ?? 0}%).`,
                 });
               }}
+            />
+
+            {/* VALIDATION MANUELLE BOSS DES TABLES & COMMANDES CIEL OUVERT EN ATTENTE */}
+            <AdminCielOuvertPendingPaymentsPanel
+              onDecisionDone={(text) => setFeedbackMsg({ text })}
             />
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">

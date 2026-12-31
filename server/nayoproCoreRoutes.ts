@@ -314,7 +314,20 @@ function computeSellerRating(db: DatabaseState, sellerId: string): number {
   return Math.round(avg * 10) / 10;
 }
 
+function isCommerceEscrowCheckoutEnabled(): boolean {
+  return process.env.COMMERCE_ESCROW_CHECKOUT_ENABLED === 'true';
+}
+
+function isCommerceEscrowReleaseEnabled(): boolean {
+  return process.env.COMMERCE_ESCROW_RELEASE_ENABLED === 'true';
+}
+
+function isCommerceWithdrawalsEnabled(): boolean {
+  return process.env.COMMERCE_WITHDRAWALS_ENABLED === 'true';
+}
+
 function autoReleaseOverdueEscrow(db: DatabaseState) {
+  if (!isCommerceEscrowReleaseEnabled()) return;
   const now = Date.now();
   let changed = false;
   for (const order of db.commerceOrders || []) {
@@ -1293,6 +1306,15 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
     }
 
     const isClientPreview = Boolean(req.authUser?.isClientPreview);
+    if (!isClientPreview && !isCommerceEscrowCheckoutEnabled()) {
+      res.status(503).json({
+        ok: false,
+        unavailable: true,
+        error:
+          "Les commandes Escrow avec paiement en ligne sont temporairement suspendues jusqu'à l'activation d'une vérification de paiement serveur.",
+      });
+      return;
+    }
     const totalUsd = Math.round(product.priceUsd * quantity * 100) / 100;
     const commissionUsd = Math.round(totalUsd * 0.2 * 100) / 100;
     const sellerNetUsd = Math.round((totalUsd - commissionUsd) * 100) / 100;
@@ -1300,9 +1322,6 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
     const rawOrderNumber = `NP-${new Date().getFullYear()}-${String((db.commerceOrders?.length || 0) + 1001)}`;
     const orderNumber = isClientPreview ? `TEST-${rawOrderNumber}` : rawOrderNumber;
 
-    if (!isClientPreview) {
-      product.stock -= quantity;
-    }
     const order: CommerceOrder = {
       id: `${isClientPreview ? 'test-ord' : 'ord'}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
       orderNumber,
@@ -1321,8 +1340,8 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
       commissionUsd,
       sellerNetUsd,
       shippingAddress,
-      status: 'PAYE',
-      escrowStatus: 'LOCKED',
+      status: 'EN_ATTENTE_PAIEMENT',
+      escrowStatus: 'PENDING_PAYMENT',
       sellerNotifiedAt: undefined,
       ...(isClientPreview ? { isTestOrder: true } : {}),
       createdAt: nowIso,
@@ -1365,7 +1384,6 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
         : null;
       if (!saveDatabase(db)) {
         db.commerceOrders = db.commerceOrders!.filter((o) => o.id !== order.id);
-        product.stock += quantity;
         if (orderNotif && Array.isArray(db.adminNotifications)) {
           db.adminNotifications = db.adminNotifications.filter((n) => n.id !== orderNotif.id);
         }
@@ -1480,6 +1498,15 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
 
   // PROMPT 6 : Recevoir + Libération 80% vendeur / 20% Nayo Pro
   app.post('/api/commerce/orders/:id/confirm-receipt', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    if (!isCommerceEscrowReleaseEnabled()) {
+      res.status(503).json({
+        ok: false,
+        unavailable: true,
+        error:
+          "La libération des fonds Escrow est temporairement suspendue jusqu'à vérification des paiements côté serveur.",
+      });
+      return;
+    }
     const db = getDb();
     ensureCommerceCollections(db);
     const o = db.commerceOrders!.find((x) => x.id === req.params.id);
@@ -1492,7 +1519,7 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
       return;
     }
     if (o.escrowStatus !== 'LOCKED') {
-      res.status(400).json({ error: 'Les fonds ont déjà été traités.' });
+      res.status(400).json({ error: 'Les fonds ne sont pas confirmés en séquestre ou ont déjà été traités.' });
       return;
     }
     o.status = 'RECU';
@@ -1606,6 +1633,15 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
   });
 
   app.post('/api/commerce/wallet/withdraw', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    if (!isCommerceWithdrawalsEnabled()) {
+      res.status(503).json({
+        ok: false,
+        unavailable: true,
+        error:
+          "Les retraits du portefeuille sont temporairement suspendus jusqu'à l'audit et la vérification des paiements serveur.",
+      });
+      return;
+    }
     const db = getDb();
     ensureCommerceCollections(db);
     const w = getOrCreateWallet(db, req.authUser!.id);
@@ -1693,7 +1729,29 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
       return;
     }
     const o = db.commerceOrders!.find((x) => x.id === d.orderId);
-    const decision = req.body?.decision === 'REFUND_BUYER' ? 'REFUND_BUYER' : 'RELEASE_SELLER';
+    const rawDecision = String(req.body?.decision || '').trim().toUpperCase();
+    if (rawDecision !== 'REFUND_BUYER' && rawDecision !== 'RELEASE_SELLER') {
+      res.status(400).json({
+        error: 'Décision explicite requise : REFUND_BUYER ou RELEASE_SELLER.',
+      });
+      return;
+    }
+    if (rawDecision === 'RELEASE_SELLER' && !isCommerceEscrowReleaseEnabled()) {
+      res.status(503).json({
+        ok: false,
+        unavailable: true,
+        error:
+          "La libération vendeur est temporairement suspendue jusqu'à vérification des paiements côté serveur.",
+      });
+      return;
+    }
+    if (rawDecision === 'RELEASE_SELLER' && (!o || o.escrowStatus !== 'LOCKED')) {
+      res.status(400).json({
+        error: 'Impossible de libérer les fonds : aucun paiement vérifié en séquestre (LOCKED).',
+      });
+      return;
+    }
+    const decision = rawDecision;
     d.adminNote = sanitizeText(req.body?.adminNote, 300);
     d.resolvedAt = new Date().toISOString();
 

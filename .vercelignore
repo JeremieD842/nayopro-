@@ -1,0 +1,21 @@
+# Exclure les sauvegardes, clés, archives et fichiers internes du déploiement Vercel
+nayopro-backups-vault/
+backups/
+.backups/
+.restore-points/
+.aistudio/
+scripts/
+*.enc
+*.key
+*.sha256
+*.tar.gz
+*.tgz
+*.zip
+*.bak
+*.dump
+*.tmp
+firestore.rules.test.ts
+DRAFT_firestore.rules
+data/.admin-vault.key
+data/backups/
+data/nayopro-db.backup.json

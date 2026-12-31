@@ -3450,6 +3450,42 @@ export const api = {
       body: JSON.stringify({ code }),
     }),
 
+  adminValidateCielOuvertTablePayment: (
+    tableId: string,
+    payload: {
+      decision: 'VALIDER' | 'REFUSER';
+      transactionRef?: string;
+      note?: string;
+    }
+  ) =>
+    request<{
+      ok: boolean;
+      table: CielOuvertTableRecord;
+      decision: 'VALIDER' | 'REFUSER';
+      validationSource?: 'ADMIN_MANUAL';
+    }>(`/api/admin/ciel-ouvert/tables/${encodeURIComponent(tableId)}/validate-payment`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  adminValidateCielOuvertOrderPayment: (
+    orderId: string,
+    payload: {
+      decision: 'VALIDER' | 'REFUSER';
+      transactionRef?: string;
+      note?: string;
+    }
+  ) =>
+    request<{
+      ok: boolean;
+      order: CielOuvertOrderRecord;
+      decision: 'VALIDER' | 'REFUSER';
+      validationSource?: 'ADMIN_MANUAL';
+    }>(`/api/admin/ciel-ouvert/orders/${encodeURIComponent(orderId)}/validate-payment`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   // ========================
   // PARTIE 1 : CHAT NAYO.PRO INTÉGRÉ + DOUBLE GARDIEN + 3 COUPS
   // ========================

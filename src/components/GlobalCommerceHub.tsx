@@ -133,6 +133,7 @@ const UI_COPY: Record<
 };
 
 const ORDER_STATUS_LABEL: Record<CommerceOrderStatus, string> = {
+  EN_ATTENTE_PAIEMENT: 'En attente de paiement',
   PAYE: 'Payé',
   EN_PREPARATION: 'En préparation',
   ENVOYE: 'Envoyé',

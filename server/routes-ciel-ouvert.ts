@@ -5,6 +5,12 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { BRAND_INFO } from '../src/data/kinshasaData.ts';
 import { normalizeKinshasaPhone } from '../src/lib/geo.ts';
 import {
+  acquirePaymentRefLock,
+  findPaymentRefAcrossCollections,
+  normalizePaymentRefKey,
+  releasePaymentRefLock,
+} from '../shared/paymentValidation.ts';
+import {
   DEFAULT_CIEL_OUVERT_PRICES_USD,
   addAdminLog,
   computeCielOuvertMarketWindow,
@@ -18,6 +24,7 @@ import {
   getDefaultCielOuvertSchedule,
   getEffectiveCielOuvertFormulaDef,
   hashPassword,
+  recordAccountActivationLog,
   recordTraceability,
   sanitizePublicCielOuvertTable,
   sanitizePublicProvider,
@@ -67,6 +74,10 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
   // CIEL OUVERT 2026 : MARCHÉ PROGRAMMABLE, 4 FORMULES, STOCK AUTO, CODE+FACTURE, VRAI LIVE WEBSOCKET/WEBRTC
   // =========================================================================
   const CIEL_OUVERT_CLOSED_MESSAGE = 'Marché Ciel Ouvert temporairement fermé.';
+
+  function isCielOuvertAutoPayVerifyEnabled(): boolean {
+    return process.env.CIEL_OUVERT_AUTO_PAY_VERIFY_ENABLED === 'true';
+  }
 
   function isBossCaller(req: AuthenticatedRequest): boolean {
     return Boolean(
@@ -1304,6 +1315,28 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       res.status(400).json({ error: 'Référence de paiement Mobile Money requise pour confirmer la réservation.' });
       return;
     }
+    const normTblRef = isFounderFree ? transactionRef : normalizePaymentRefKey(transactionRef);
+    let tblRefLock: string | null = null;
+    if (!isFounderFree) {
+      tblRefLock = acquirePaymentRefLock(normTblRef);
+      if (!tblRefLock) {
+        res.status(409).json({
+          error: 'Cette référence de paiement est déjà en cours de traitement.',
+          code: 'DUPLICATE_REF_IN_FLIGHT',
+        });
+        return;
+      }
+      const existingRef = findPaymentRefAcrossCollections(db, normTblRef);
+      if (existingRef) {
+        releasePaymentRefLock(tblRefLock);
+        recordPlanetaryAttack(req, `Réutilisation référence paiement réservation Ciel Ouvert (${transactionRef})`, false);
+        res.status(409).json({
+          error: `Cette référence de paiement a déjà été utilisée (${existingRef.collection}). Paiement refusé.`,
+          code: 'DUPLICATE_REF',
+        });
+        return;
+      }
+    }
 
     const nowIso = new Date().toISOString();
     user.name = sellerName;
@@ -1363,17 +1396,20 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
         avatarKey: 'vendeur',
         hasContact: true,
         realizations: [],
-        subscriptionStatus: 'ACTIF',
+        subscriptionStatus: isFounderFree ? 'ACTIF' : 'EN ATTENTE',
         subscriptionCategory: 'C',
-        subscriptionStartAt: nowIso,
-        subscriptionEndAt: new Date(Date.now() + 30 * 86400000).toISOString(),
+        subscriptionStartAt: isFounderFree ? nowIso : null,
+        subscriptionEndAt: isFounderFree ? new Date(Date.now() + 30 * 86400000).toISOString() : null,
+        activationSource: isFounderFree ? 'EXEMPT_ADMIN' : 'EN_ATTENTE',
         createdAt: nowIso,
       };
       db.providers.unshift(provider);
       user.providerId = provider.id;
     } else {
       provider.accountCategory = provider.accountCategory === 'EXPERT' ? 'VENDEUR' : provider.accountCategory;
-      provider.subscriptionStatus = 'ACTIF';
+      if (isFounderFree) {
+        provider.subscriptionStatus = 'ACTIF';
+      }
       provider.photoUrl = sellerPhotoUrl;
       provider.avatarDataUrl = sellerPhotoUrl;
     }
@@ -1414,7 +1450,11 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       isFreeFounderReservation: isFounderFree,
       conditionsAccepted: true,
       conditionsAcceptedAt: nowIso,
-      status: 'ACTIF',
+      operator,
+      transactionRef: normTblRef,
+      paymentStatus: isFounderFree ? 'PAYÉ' : 'EN ATTENTE',
+      activationSource: isFounderFree ? 'EXEMPT_ADMIN' : 'EN_ATTENTE',
+      status: isFounderFree ? 'ACTIF' : 'EN ATTENTE',
       assignedAt: nowIso,
       expiresAt,
       photos: [sellerPhotoUrl],
@@ -1435,10 +1475,13 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       actorMatricule: user.matricule,
       province,
       commune,
-      summary: `Réservation Table ${tableNumber} (${formulaId}) -> Conversion automatique en VENDEUR (${pricePaidUsd} USD / ${pricePaidCdf} CDF).`,
-      refCode: transactionRef,
+      summary: isFounderFree
+        ? `Réservation Table Fondateur ${tableNumber} (${formulaId}) — gratuite.`
+        : `Demande réservation Table ${tableNumber} (${formulaId}) — EN ATTENTE de validation Admin (${pricePaidUsd} USD / ${pricePaidCdf} CDF).`,
+      refCode: normTblRef,
     });
     saveDatabase();
+    if (tblRefLock) releasePaymentRefLock(tblRefLock);
 
     const refreshedToken =
       user.role === 'ADMIN'
@@ -1450,6 +1493,10 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       user: sanitizeUser(user),
       provider: sanitizePublicProvider(provider),
       table,
+      paymentStatus: table.paymentStatus,
+      message: isFounderFree
+        ? 'Table Fondateur activée.'
+        : 'Réservation enregistrée : en attente de validation manuelle Admin après vérification du paiement.',
     });
   });
 
@@ -1724,17 +1771,31 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     const submittedRef = sanitizeText(req.body?.transactionRef, 80);
     const transactionRef = submittedRef || `CO-PAY-${Date.now().toString(36).toUpperCase()}`;
 
-    // Anti-faux paiement : une référence ne peut JAMAIS être réutilisée
-    const normRef = transactionRef.trim().toLowerCase();
-    if (
-      submittedRef &&
-      (db.cielOuvertOrders || []).some((o) => (o.transactionRef || '').trim().toLowerCase() === normRef)
-    ) {
-      recordPlanetaryAttack(req, `Réutilisation référence paiement Ciel Ouvert (${submittedRef})`, false);
-      res.status(409).json({
-        error: 'Cette référence de paiement a déjà été utilisée. Paiement refusé.',
-      });
-      return;
+    // Anti-faux paiement : une référence ne peut JAMAIS être réutilisée dans aucune collection
+    const normRef = normalizePaymentRefKey(transactionRef);
+    let orderRefLock: string | null = null;
+    if (submittedRef) {
+      orderRefLock = acquirePaymentRefLock(normRef);
+      if (!orderRefLock) {
+        res.status(409).json({
+          error: 'Cette référence de paiement est déjà en cours de traitement.',
+          code: 'DUPLICATE_REF_IN_FLIGHT',
+        });
+        return;
+      }
+      const existingGlobal = findPaymentRefAcrossCollections(db, normRef);
+      const existingLocalOrder = (db.cielOuvertOrders || []).some(
+        (o) => normalizePaymentRefKey(o.transactionRef) === normRef
+      );
+      if (existingGlobal || existingLocalOrder) {
+        releasePaymentRefLock(orderRefLock);
+        recordPlanetaryAttack(req, `Réutilisation référence paiement Ciel Ouvert (${submittedRef})`, false);
+        res.status(409).json({
+          error: 'Cette référence de paiement a déjà été utilisée. Paiement refusé.',
+          code: 'DUPLICATE_REF',
+        });
+        return;
+      }
     }
 
     const authUser = req.authUser ? db.users.find((u) => u.id === req.authUser!.id) : undefined;
@@ -1742,21 +1803,26 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
     const buyerPhone = sanitizeText(req.body?.buyerPhone, 40) || authUser?.phone || '+243000000000';
 
     const totalAmountCdf = product.priceCdf * quantity;
-    // Vérification paiement côté serveur : confirmé uniquement si référence reçue officiellement
-    const matchedReceipt = submittedRef
-      ? (db.payments || []).find(
-          (r) =>
-            r.status === 'Validé' &&
-            String(r.transactionRef || '').trim().toLowerCase() === normRef &&
-            Number(r.paidAmountCdf || r.amountCdf || 0) >= totalAmountCdf
-        )
-      : undefined;
+    // Vérification paiement côté serveur : désactivée par défaut jusqu'à intégration vérifiée
+    const matchedReceipt =
+      submittedRef && isCielOuvertAutoPayVerifyEnabled()
+        ? (db.payments || []).find(
+            (r) =>
+              r.status === 'Validé' &&
+              normalizePaymentRefKey(r.referenceTransaction || r.transactionRef) === normRef &&
+              Number(r.paidAmountCdf || r.amountCdf || 0) >= totalAmountCdf
+          )
+        : undefined;
     const verifiedPaymentStatus: 'PAYÉ' | 'EN ATTENTE' = matchedReceipt ? 'PAYÉ' : 'EN ATTENTE';
 
-    product.soldQuantity = (product.soldQuantity || 0) + quantity;
-    product.updatedAt = new Date().toISOString();
+    if (verifiedPaymentStatus === 'PAYÉ') {
+      product.soldQuantity = (product.soldQuantity || 0) + quantity;
+      product.updatedAt = new Date().toISOString();
+    }
     const remainingAfterOrder =
-      product.stockQuantity === null ? null : Math.max(0, product.stockQuantity - product.soldQuantity);
+      product.stockQuantity === null
+        ? null
+        : Math.max(0, product.stockQuantity - (product.soldQuantity || 0));
 
     const isClientPreview = Boolean(req.authUser?.isClientPreview);
     const nowIso = new Date().toISOString();
@@ -1819,7 +1885,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       invoiceId: invoice.id,
       invoiceNumber,
       createdAt: nowIso,
-      paidAt: nowIso,
+      paidAt: !isClientPreview && verifiedPaymentStatus === 'PAYÉ' ? nowIso : '',
     };
     db.cielOuvertOrders.unshift(order);
 
@@ -1832,21 +1898,24 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       targetMatricule: table.sellerMatricule,
       province: table.province,
       commune: table.commune,
-      summary: `Achat Ciel Ouvert (${table.tableNumber}) : ${product.name} × ${quantity} (${totalAmountCdf.toLocaleString('fr-FR')} CDF) — Code ${pickupCode} · Facture ${invoiceNumber}.`,
+      summary: `Achat Ciel Ouvert (${table.tableNumber}) : ${product.name} × ${quantity} (${totalAmountCdf.toLocaleString('fr-FR')} CDF) — Statut: ${order.paymentStatus} · Code ${pickupCode} · Facture ${invoiceNumber}.`,
       refCode: pickupCode,
     });
     saveDatabase();
+    if (orderRefLock) releasePaymentRefLock(orderRefLock);
 
     res.status(201).json({
       order,
       invoice,
       table: sanitizePublicCielOuvertTable(table),
       stockSummary:
-        remainingAfterOrder === null
-          ? `${product.soldQuantity} payé(s)`
-          : remainingAfterOrder === 0
-            ? 'Quantité vide / Épuisé'
-            : `${product.soldQuantity} payés, ${remainingAfterOrder} restants`,
+        order.paymentStatus !== 'PAYÉ'
+          ? 'En attente de validation du paiement (stock non débité)'
+          : remainingAfterOrder === null
+            ? `${product.soldQuantity} payé(s)`
+            : remainingAfterOrder === 0
+              ? 'Quantité vide / Épuisé'
+              : `${product.soldQuantity} payés, ${remainingAfterOrder} restants`,
     });
   });
 
@@ -1891,4 +1960,278 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
       order,
     });
   });
+
+  // ROUTE ADMIN 1/2 : VALIDATION MANUELLE RÉSERVATION DE TABLE CIEL OUVERT EN ATTENTE
+  app.post(
+    '/api/admin/ciel-ouvert/tables/:tableId/validate-payment',
+    requireAuth,
+    requireRole('ADMIN'),
+    (req: AuthenticatedRequest, res) => {
+      if (!isBossCaller(req)) {
+        res.status(403).json({ error: 'Action réservée exclusivement au Boss Admin.' });
+        return;
+      }
+      const db = getDb();
+      const table = (db.cielOuvertTables || []).find((t) => t.id === req.params.tableId);
+      if (!table) {
+        res.status(404).json({ error: 'Réservation de table introuvable.' });
+        return;
+      }
+      const rawDecision = String(req.body?.decision || '').trim().toUpperCase();
+      if (rawDecision !== 'VALIDER' && rawDecision !== 'REFUSER') {
+        res.status(400).json({ error: 'Décision explicite requise : VALIDER ou REFUSER.' });
+        return;
+      }
+      const refInput = sanitizeText(req.body?.transactionRef, 80) || table.transactionRef || '';
+      const normRef = normalizePaymentRefKey(refInput);
+      const adminNote = sanitizeText(req.body?.note, 260);
+      const nowIso = new Date().toISOString();
+
+      if (rawDecision === 'REFUSER') {
+        table.status = 'SUSPENDU';
+        table.paymentStatus = 'REFUSÉ';
+        table.validatedAt = nowIso;
+        table.validatedBy = 'Boss NAYOpro';
+        addAdminLog(
+          'Refus réservation Ciel Ouvert',
+          `Table ${table.tableNumber} (${table.sellerName}) — ${adminNote || 'Paiement non confirmé'}`,
+          'Boss NAYOpro',
+          getClientIp(req)
+        );
+        recordTraceability({
+          category: 'ABONNEMENT',
+          actorName: 'Boss NAYOpro',
+          actorMatricule: 'ADMIN-NAYO',
+          targetName: table.sellerName,
+          targetMatricule: table.sellerMatricule,
+          summary: `Refus manuel réservation Table ${table.tableNumber} (${normRef || 'sans réf'}). ${adminNote}`.trim(),
+          refCode: normRef || table.tableNumber,
+        });
+        saveDatabase();
+        broadcastLiveLobbyUpdate();
+        res.json({ ok: true, table, decision: 'REFUSER' });
+        return;
+      }
+
+      if (table.paymentStatus === 'PAYÉ' && table.status === 'ACTIF') {
+        res.status(409).json({ error: 'Cette réservation de table est déjà validée.' });
+        return;
+      }
+      if (!normRef || normRef.length < 4) {
+        res.status(400).json({ error: 'Référence de paiement valide requise avant validation.' });
+        return;
+      }
+      const refLock = acquirePaymentRefLock(normRef);
+      if (!refLock) {
+        res.status(409).json({ error: 'Cette référence est déjà en cours de validation.' });
+        return;
+      }
+      try {
+        const conflict = findPaymentRefAcrossCollections(db, normRef, {
+          excludeCollection: 'cielOuvertTables',
+          excludeId: table.id,
+        });
+        if (conflict) {
+          res.status(409).json({
+            error: `Référence déjà utilisée dans ${conflict.collection} (${conflict.recordId}). Validation refusée.`,
+            code: 'DUPLICATE_REF',
+          });
+          return;
+        }
+        const fDef = getEffectiveCielOuvertFormulaDef(db.cielOuvertSchedule, table.formulaId);
+        const liveMinutes =
+          table.formulaId === '24H' ? fDef.maxLiveMinutes * (table.durationDays || 1) : fDef.maxLiveMinutes;
+        table.transactionRef = normRef;
+        table.paymentStatus = 'PAYÉ';
+        table.status = 'ACTIF';
+        table.activationSource = 'ADMIN_MANUAL';
+        table.validatedAt = nowIso;
+        table.validatedBy = 'Boss NAYOpro';
+        table.expiresAt = new Date(Date.now() + liveMinutes * 60000).toISOString();
+
+        const provider = table.providerId
+          ? db.providers.find((p) => p.id === table.providerId)
+          : db.providers.find((p) => p.userId === table.userId);
+        const linkedUser = db.users.find((u) => u.id === table.userId);
+        const paidEndIso = new Date(Date.now() + 30 * 86400000).toISOString();
+        if (provider) {
+          provider.subscriptionStatus = 'ACTIF';
+          provider.subscriptionStartAt = nowIso;
+          provider.subscriptionEndAt = paidEndIso;
+          provider.activationSource = 'ADMIN_MANUAL';
+          provider.activatedAt = nowIso;
+          provider.activatedBy = 'Admin NAYOpro (validation manuelle)';
+        }
+        if (linkedUser) {
+          linkedUser.subscriptionStatus = 'ACTIF';
+          linkedUser.subscriptionStartAt = nowIso;
+          linkedUser.subscriptionEndAt = paidEndIso;
+          linkedUser.activationSource = 'ADMIN_MANUAL';
+          linkedUser.activatedAt = nowIso;
+          linkedUser.activatedBy = 'Admin NAYOpro (validation manuelle)';
+        }
+        recordAccountActivationLog({
+          targetUserId: table.userId,
+          targetProviderId: provider?.id,
+          targetName: table.sellerName,
+          targetCategory: provider?.accountCategory || 'VENDEUR',
+          source: 'ADMIN_MANUAL',
+          actorName: 'Boss NAYOpro',
+          reference: normRef,
+          note: `Validation manuelle Table Ciel Ouvert ${table.tableNumber} (${table.pricePaidCdf} CDF)${adminNote ? ` — ${adminNote}` : ''}`,
+        });
+        addAdminLog(
+          'Validation manuelle Table Ciel Ouvert',
+          `Table ${table.tableNumber} (${table.sellerName}) — Réf ${normRef} [ADMIN_MANUAL]`,
+          'Boss NAYOpro',
+          getClientIp(req)
+        );
+        recordTraceability({
+          category: 'ABONNEMENT',
+          actorName: 'Boss NAYOpro',
+          actorMatricule: 'ADMIN-NAYO',
+          targetName: table.sellerName,
+          targetMatricule: table.sellerMatricule,
+          summary: `Validation manuelle ADMIN_MANUAL Table ${table.tableNumber} (${table.pricePaidCdf} CDF, Réf ${normRef}).`,
+          refCode: normRef,
+        });
+        saveDatabase();
+        broadcastLiveLobbyUpdate();
+        res.json({ ok: true, table, decision: 'VALIDER', validationSource: 'ADMIN_MANUAL' });
+      } finally {
+        releasePaymentRefLock(refLock);
+      }
+    }
+  );
+
+  // ROUTE ADMIN 2/2 : VALIDATION MANUELLE COMMANDE CIEL OUVERT EN ATTENTE
+  app.post(
+    '/api/admin/ciel-ouvert/orders/:orderId/validate-payment',
+    requireAuth,
+    requireRole('ADMIN'),
+    (req: AuthenticatedRequest, res) => {
+      if (!isBossCaller(req)) {
+        res.status(403).json({ error: 'Action réservée exclusivement au Boss Admin.' });
+        return;
+      }
+      const db = getDb();
+      const order = (db.cielOuvertOrders || []).find((o) => o.id === req.params.orderId);
+      if (!order) {
+        res.status(404).json({ error: 'Commande Ciel Ouvert introuvable.' });
+        return;
+      }
+      const rawDecision = String(req.body?.decision || '').trim().toUpperCase();
+      if (rawDecision !== 'VALIDER' && rawDecision !== 'REFUSER') {
+        res.status(400).json({ error: 'Décision explicite requise : VALIDER ou REFUSER.' });
+        return;
+      }
+      const refInput = sanitizeText(req.body?.transactionRef, 80) || order.transactionRef || '';
+      const normRef = normalizePaymentRefKey(refInput);
+      const adminNote = sanitizeText(req.body?.note, 260);
+      const nowIso = new Date().toISOString();
+
+      if (rawDecision === 'REFUSER') {
+        if (order.paymentStatus === 'PAYÉ') {
+          res.status(409).json({ error: 'Impossible de refuser une commande déjà validée PAYÉ.' });
+          return;
+        }
+        order.paymentStatus = 'REFUSÉ';
+        order.validatedAt = nowIso;
+        order.validatedBy = 'Boss NAYOpro';
+        order.validationSource = 'ADMIN_MANUAL';
+        addAdminLog(
+          'Refus commande Ciel Ouvert',
+          `Commande ${order.orderNumber} (${order.buyerName}) — ${adminNote || 'Paiement non confirmé'}`,
+          'Boss NAYOpro',
+          getClientIp(req)
+        );
+        recordTraceability({
+          category: 'FACTURE',
+          actorName: 'Boss NAYOpro',
+          actorMatricule: 'ADMIN-NAYO',
+          targetName: order.buyerName,
+          summary: `Refus manuel commande Ciel Ouvert ${order.orderNumber} (${normRef || 'sans réf'}). ${adminNote}`.trim(),
+          refCode: order.orderNumber,
+        });
+        saveDatabase();
+        res.json({ ok: true, order, decision: 'REFUSER' });
+        return;
+      }
+
+      if (order.paymentStatus === 'PAYÉ') {
+        res.status(409).json({ error: 'Cette commande est déjà validée PAYÉ.' });
+        return;
+      }
+      if (!normRef || normRef.length < 4) {
+        res.status(400).json({ error: 'Référence de paiement valide requise avant validation.' });
+        return;
+      }
+      const refLock = acquirePaymentRefLock(normRef);
+      if (!refLock) {
+        res.status(409).json({ error: 'Cette référence est déjà en cours de validation.' });
+        return;
+      }
+      try {
+        const conflict = findPaymentRefAcrossCollections(db, normRef, {
+          excludeCollection: 'cielOuvertOrders',
+          excludeId: order.id,
+        });
+        if (conflict) {
+          res.status(409).json({
+            error: `Référence déjà utilisée dans ${conflict.collection} (${conflict.recordId}). Validation refusée.`,
+            code: 'DUPLICATE_REF',
+          });
+          return;
+        }
+        const table = (db.cielOuvertTables || []).find((t) => t.id === order.tableId);
+        const product = table?.products.find((p) => p.id === order.productId);
+        if (product && product.stockQuantity !== null) {
+          const remaining = Math.max(0, product.stockQuantity - (product.soldQuantity || 0));
+          if (order.quantity > remaining) {
+            res.status(409).json({
+              error: `Stock insuffisant pour valider la commande (${remaining} disponible(s) pour ${order.quantity} demandé(s)).`,
+            });
+            return;
+          }
+          product.soldQuantity = (product.soldQuantity || 0) + order.quantity;
+          product.updatedAt = nowIso;
+          order.remainingAfterOrder = Math.max(0, product.stockQuantity - product.soldQuantity);
+        } else if (product) {
+          product.soldQuantity = (product.soldQuantity || 0) + order.quantity;
+          product.updatedAt = nowIso;
+        }
+
+        order.transactionRef = normRef;
+        order.paymentStatus = 'PAYÉ';
+        order.paidAt = nowIso;
+        order.validatedAt = nowIso;
+        order.validatedBy = 'Boss NAYOpro';
+        order.validationSource = 'ADMIN_MANUAL';
+
+        const inv = db.invoices.find((i) => i.id === order.invoiceId);
+        if (inv) {
+          inv.description = `${inv.description.replace(/Statut paiement:.*$/i, '').trim()} Statut paiement: PAYÉ (ADMIN_MANUAL)`;
+        }
+
+        addAdminLog(
+          'Validation manuelle Commande Ciel Ouvert',
+          `Commande ${order.orderNumber} (${order.totalAmountCdf.toLocaleString('fr-FR')} CDF) — Réf ${normRef} [ADMIN_MANUAL]`,
+          'Boss NAYOpro',
+          getClientIp(req)
+        );
+        recordTraceability({
+          category: 'FACTURE',
+          actorName: 'Boss NAYOpro',
+          actorMatricule: 'ADMIN-NAYO',
+          targetName: order.buyerName,
+          summary: `Validation manuelle ADMIN_MANUAL commande ${order.orderNumber} (${order.totalAmountCdf.toLocaleString('fr-FR')} CDF, Réf ${normRef}).`,
+          refCode: normRef,
+        });
+        saveDatabase();
+        res.json({ ok: true, order, decision: 'VALIDER', validationSource: 'ADMIN_MANUAL' });
+      } finally {
+        releasePaymentRefLock(refLock);
+      }
+    }
+  );
 }

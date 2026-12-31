@@ -188,3 +188,268 @@ export function validatePayerIdentity(params: {
     normalizedPhone: `+${normDigits}`,
   };
 }
+
+export type PaymentRefCollectionName =
+  | 'payments'
+  | 'paiementsRecus'
+  | 'blockedAttempts'
+  | 'billboardAds'
+  | 'cielOuvertOrders'
+  | 'cielOuvertTables';
+
+export interface PaymentRefMatch {
+  collection: PaymentRefCollectionName;
+  recordId: string;
+  normalizedRef: string;
+  rawRef: string;
+  status?: string;
+  ownerName?: string;
+  amountCdf?: number;
+  operator?: string;
+  createdAt?: string;
+}
+
+export interface PaymentRefDbLike {
+  payments?: Array<{
+    id?: string;
+    transactionRef?: string | null;
+    referenceTransaction?: string | null;
+    status?: string;
+    providerName?: string;
+    nomExpert?: string;
+    amountCdf?: number;
+    paidAmountCdf?: number;
+    operator?: string;
+    createdAt?: string;
+  }>;
+  paiementsRecus?: Array<{
+    id?: string;
+    transactionRef?: string | null;
+    referenceTransaction?: string | null;
+    reference?: string | null;
+    senderName?: string;
+    nomExpert?: string;
+    amountCdf?: number;
+    montant?: number;
+    operator?: string;
+    createdAt?: string;
+    receivedAtIso?: string;
+  }>;
+  blockedAttempts?: Array<{
+    id?: string;
+    transactionRef?: string | null;
+    userName?: string;
+    paidAmountCdf?: number;
+    operator?: string;
+    detail?: string;
+    createdAt?: string;
+  }>;
+  billboardAds?: Array<{
+    id?: string;
+    transactionRef?: string | null;
+    status?: string;
+    sponsorName?: string;
+    title?: string;
+    amountCdf?: number;
+    operator?: string;
+    createdAt?: string;
+  }>;
+  cielOuvertOrders?: Array<{
+    id?: string;
+    transactionRef?: string | null;
+    paymentStatus?: string;
+    buyerName?: string;
+    totalAmountCdf?: number;
+    operator?: string;
+    createdAt?: string;
+  }>;
+  cielOuvertTables?: Array<{
+    id?: string;
+    transactionRef?: string | null;
+    status?: string;
+    paymentStatus?: string;
+    sellerName?: string;
+    pricePaidCdf?: number;
+    operator?: string;
+    assignedAt?: string;
+  }>;
+}
+
+/**
+ * Normalizes a payment reference for cross-collection uniqueness checks.
+ */
+export function normalizePaymentRefKey(raw?: string | null): string {
+  return String(raw || '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .trim()
+    .toUpperCase()
+    .replace(/[\s\-_.]+/g, '');
+}
+
+/**
+ * Placeholder / exempt internal references that do not represent external Mobile Money refs.
+ */
+export function isExemptInternalRef(raw?: string | null): boolean {
+  const upper = String(raw || '').trim().toUpperCase();
+  if (!upper) return true;
+  return (
+    upper.startsWith('BOSS-FREE-') ||
+    upper.startsWith('FOUNDER') ||
+    upper === 'EXTERNE-DIRECT' ||
+    upper === 'ONLINE-FIRESTORE' ||
+    upper === 'BANNERS-FIRESTORE' ||
+    upper === 'TEST-'
+  );
+}
+
+/**
+ * Searches all payment-bearing collections for an already-used reference.
+ */
+export function findPaymentRefAcrossCollections(
+  db: PaymentRefDbLike | null | undefined,
+  rawRef: string | null | undefined,
+  options?: { excludeCollection?: PaymentRefCollectionName; excludeId?: string }
+): PaymentRefMatch | null {
+  if (!db) return null;
+  const rawTrimmed = String(rawRef || '').trim();
+  if (!rawTrimmed || isExemptInternalRef(rawTrimmed)) return null;
+  const norm = normalizePaymentRefKey(rawTrimmed);
+  if (norm.length < 4) return null;
+
+  const isExcluded = (col: PaymentRefCollectionName, id?: string) =>
+    Boolean(options?.excludeCollection === col && options?.excludeId && id === options.excludeId);
+
+  for (const p of db.payments || []) {
+    if (!p || isExcluded('payments', p.id)) continue;
+    const candidate = p.referenceTransaction || p.transactionRef || '';
+    if (normalizePaymentRefKey(candidate) === norm) {
+      return {
+        collection: 'payments',
+        recordId: String(p.id || ''),
+        normalizedRef: norm,
+        rawRef: candidate,
+        status: p.status,
+        ownerName: p.nomExpert || p.providerName,
+        amountCdf: Number(p.paidAmountCdf ?? p.amountCdf ?? 0),
+        operator: p.operator,
+        createdAt: p.createdAt,
+      };
+    }
+  }
+
+  for (const pr of db.paiementsRecus || []) {
+    if (!pr || isExcluded('paiementsRecus', pr.id)) continue;
+    const candidate = pr.referenceTransaction || pr.transactionRef || pr.reference || '';
+    if (normalizePaymentRefKey(candidate) === norm) {
+      return {
+        collection: 'paiementsRecus',
+        recordId: String(pr.id || ''),
+        normalizedRef: norm,
+        rawRef: candidate,
+        status: 'Reçu',
+        ownerName: pr.senderName || pr.nomExpert,
+        amountCdf: Number(pr.amountCdf ?? pr.montant ?? 0),
+        operator: pr.operator,
+        createdAt: pr.receivedAtIso || pr.createdAt,
+      };
+    }
+  }
+
+  for (const b of db.blockedAttempts || []) {
+    if (!b || isExcluded('blockedAttempts', b.id)) continue;
+    const candidate = b.transactionRef || '';
+    if (normalizePaymentRefKey(candidate) === norm) {
+      return {
+        collection: 'blockedAttempts',
+        recordId: String(b.id || ''),
+        normalizedRef: norm,
+        rawRef: candidate,
+        status: 'BLOQUÉE',
+        ownerName: b.userName,
+        amountCdf: Number(b.paidAmountCdf ?? 0),
+        operator: b.operator,
+        createdAt: b.createdAt,
+      };
+    }
+  }
+
+  for (const ad of db.billboardAds || []) {
+    if (!ad || isExcluded('billboardAds', ad.id)) continue;
+    const candidate = ad.transactionRef || '';
+    if (!candidate || isExemptInternalRef(candidate)) continue;
+    if (normalizePaymentRefKey(candidate) === norm) {
+      return {
+        collection: 'billboardAds',
+        recordId: String(ad.id || ''),
+        normalizedRef: norm,
+        rawRef: candidate,
+        status: ad.status,
+        ownerName: ad.sponsorName || ad.title,
+        amountCdf: Number(ad.amountCdf ?? 0),
+        operator: ad.operator,
+        createdAt: ad.createdAt,
+      };
+    }
+  }
+
+  for (const ord of db.cielOuvertOrders || []) {
+    if (!ord || isExcluded('cielOuvertOrders', ord.id)) continue;
+    const candidate = ord.transactionRef || '';
+    if (!candidate || candidate.startsWith('TEST-')) continue;
+    if (normalizePaymentRefKey(candidate) === norm) {
+      return {
+        collection: 'cielOuvertOrders',
+        recordId: String(ord.id || ''),
+        normalizedRef: norm,
+        rawRef: candidate,
+        status: ord.paymentStatus,
+        ownerName: ord.buyerName,
+        amountCdf: Number(ord.totalAmountCdf ?? 0),
+        operator: ord.operator,
+        createdAt: ord.createdAt,
+      };
+    }
+  }
+
+  for (const tbl of db.cielOuvertTables || []) {
+    if (!tbl || isExcluded('cielOuvertTables', tbl.id)) continue;
+    const candidate = tbl.transactionRef || '';
+    if (!candidate || isExemptInternalRef(candidate)) continue;
+    if (normalizePaymentRefKey(candidate) === norm) {
+      return {
+        collection: 'cielOuvertTables',
+        recordId: String(tbl.id || ''),
+        normalizedRef: norm,
+        rawRef: candidate,
+        status: tbl.paymentStatus || tbl.status,
+        ownerName: tbl.sellerName,
+        amountCdf: Number(tbl.pricePaidCdf ?? 0),
+        operator: tbl.operator,
+        createdAt: tbl.assignedAt,
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Single-process in-memory lock to serialize concurrent checks for the same payment reference.
+ * LIMITATION: On multi-instance serverless deployments (e.g. Vercel), this mutex only guards
+ * a single runtime instance. Global cross-instance uniqueness requires Firestore transactions.
+ */
+const inFlightPaymentRefs = new Set<string>();
+
+export function acquirePaymentRefLock(rawRef: string | null | undefined): string | null {
+  const norm = normalizePaymentRefKey(rawRef);
+  if (!norm || norm.length < 4) return null;
+  if (inFlightPaymentRefs.has(norm)) return null;
+  inFlightPaymentRefs.add(norm);
+  return norm;
+}
+
+export function releasePaymentRefLock(normRef: string | null | undefined): void {
+  if (!normRef) return;
+  inFlightPaymentRefs.delete(normRef);
+}
+

@@ -498,7 +498,7 @@ export interface AccountActivationLogEntry {
   targetProviderId?: string;
   targetName: string;
   targetCategory: string;
-  source: 'AUTO_PAIEMENT' | 'MANUEL_BOSS' | 'PASSAGE_EN_ATTENTE' | 'REFUSE_BOSS';
+  source: 'AUTO_PAIEMENT' | 'ADMIN_MANUAL' | 'MANUEL_BOSS' | 'PASSAGE_EN_ATTENTE' | 'REFUSE_BOSS';
   actorName: string;
   actorEmail?: string;
   reference?: string;

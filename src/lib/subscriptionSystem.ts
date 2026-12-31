@@ -196,42 +196,34 @@ export function getFourPlanPrice(category: AccountCategory, planId: Subscription
 
 export function getPawaPayConfig(): PawaPayConfigState {
   try {
-    const raw = localStorage.getItem(LS_PAWAPAY_CFG);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<PawaPayConfigState>;
-      return {
-        mode: parsed.mode === 'PAWAPAY_AUTO' ? 'PAWAPAY_AUTO' : 'MANUEL',
-        apiToken: typeof parsed.apiToken === 'string' && parsed.apiToken.trim() ? parsed.apiToken : '[EN ATTENTE]',
-        merchantId: typeof parsed.merchantId === 'string' && parsed.merchantId.trim() ? parsed.merchantId : '[EN ATTENTE]',
-        updatedAt: parsed.updatedAt || new Date().toISOString(),
-      };
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(LS_PAWAPAY_CFG);
     }
   } catch {
-    // fallback
+    // ignore storage errors
   }
-  return DEFAULT_PAWAPAY_CONFIG;
-}
-
-export function savePawaPayConfig(partial: Partial<PawaPayConfigState>): PawaPayConfigState {
-  const cur = getPawaPayConfig();
-  const next: PawaPayConfigState = {
-    ...cur,
-    ...partial,
-    updatedAt: new Date().toISOString(),
+  return {
+    mode: 'MANUEL',
+    apiToken: '',
+    merchantId: '',
+    updatedAt: DEFAULT_PAWAPAY_CONFIG.updatedAt,
   };
-  localStorage.setItem(LS_PAWAPAY_CFG, JSON.stringify(next));
-  emitSubscriptionUpdate();
-  return next;
 }
 
-export function isPawaPayOperational(cfg?: PawaPayConfigState): boolean {
-  const active = cfg || getPawaPayConfig();
-  if (active.mode !== 'PAWAPAY_AUTO') return false;
-  const tok = (active.apiToken || '').trim();
-  const mid = (active.merchantId || '').trim();
-  if (!tok || tok === '[EN ATTENTE]' || tok.length < 8) return false;
-  if (!mid || mid === '[EN ATTENTE]' || mid.length < 3) return false;
-  return true;
+export function savePawaPayConfig(_partial: Partial<PawaPayConfigState>): PawaPayConfigState {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(LS_PAWAPAY_CFG);
+    }
+  } catch {
+    // ignore storage errors
+  }
+  emitSubscriptionUpdate();
+  return getPawaPayConfig();
+}
+
+export function isPawaPayOperational(_cfg?: PawaPayConfigState): boolean {
+  return false;
 }
 
 export function normalizePhoneKey(raw?: string): string {
@@ -462,6 +454,11 @@ export function activateSubscriptionExact(params: {
   paymentMode: 'PAWAPAY_AUTO' | 'MANUEL_REFERENCE';
   requestId?: string;
 }): { subscription: UserSubscriptionRecord; invoice: SubscriptionInvoice } {
+  if (params.paymentMode === 'PAWAPAY_AUTO') {
+    throw new Error(
+      "Activation PawaPay automatique désactivée côté client. Validation serveur vérifiée ou validation manuelle Admin requise."
+    );
+  }
   const plan = getPlanDef(params.planId);
   const nowMs = Date.now();
   const activatedAt = new Date(nowMs).toISOString();

@@ -2618,7 +2618,7 @@ export function registerAdminRoutes(app: Express): void {
       if (!provider.subscriptionStartAt) provider.subscriptionStartAt = now.toISOString();
       provider.subscriptionStatus = 'ACTIF';
       provider.subscriptionEndAt = end.toISOString();
-      if (provider.activationSource !== 'AUTO_PAIEMENT') {
+      if (provider.activationSource !== 'AUTO_PAIEMENT' && provider.activationSource !== 'ADMIN_MANUAL') {
         provider.verified = false;
         provider.activationSource = 'MANUEL_BOSS';
       }

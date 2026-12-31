@@ -68,6 +68,7 @@ export type AccountCategory = 'EXPERT' | 'VENDEUR' | 'FOURNISSEUR' | 'ENTREPRISE
 export type SubscriptionStatus = 'EN ATTENTE' | 'ACTIF' | 'EXPIRÉ' | 'SUSPENDU' | 'INACTIF';
 export type AccountActivationSource =
   | 'AUTO_PAIEMENT'
+  | 'ADMIN_MANUAL'
   | 'MANUEL_BOSS'
   | 'EN_ATTENTE'
   | 'EXEMPT_ADMIN'
@@ -1055,6 +1056,7 @@ export interface CommerceProduct {
 }
 
 export type CommerceOrderStatus =
+  | 'EN_ATTENTE_PAIEMENT'
   | 'PAYE'
   | 'EN_PREPARATION'
   | 'ENVOYE'
@@ -1084,7 +1086,7 @@ export interface CommerceOrder {
   sellerNetUsd: number;
   shippingAddress: string;
   status: CommerceOrderStatus;
-  escrowStatus: 'LOCKED' | 'RELEASED' | 'REFUNDED';
+  escrowStatus: 'PENDING_PAYMENT' | 'LOCKED' | 'RELEASED' | 'REFUNDED';
   carrier?: string;
   trackingNumber?: string;
   shippedAt?: string;
@@ -1970,7 +1972,13 @@ export interface CielOuvertTableRecord {
   isFreeFounderReservation?: boolean;
   conditionsAccepted: boolean;
   conditionsAcceptedAt: string;
-  status: 'ACTIF' | 'EXPIRE' | 'SUSPENDU';
+  operator?: string;
+  transactionRef?: string;
+  paymentStatus?: 'PAYÉ' | 'EN ATTENTE' | 'REFUSÉ';
+  validatedAt?: string;
+  validatedBy?: string;
+  activationSource?: AccountActivationSource;
+  status: 'EN ATTENTE' | 'ACTIF' | 'EXPIRE' | 'SUSPENDU';
   assignedAt: string;
   expiresAt: string;
   photos: string[];
@@ -2004,13 +2012,16 @@ export interface CielOuvertOrderRecord {
   buyerPhone: string;
   operator: string;
   transactionRef: string;
-  paymentStatus: 'PAYÉ' | 'EN ATTENTE';
+  paymentStatus: 'PAYÉ' | 'EN ATTENTE' | 'REFUSÉ';
   pickupCode: string; // e.g. NYP-482910
   codeStatus: 'VALIDE' | 'UTILISÉ';
   invoiceId: string;
   invoiceNumber: string;
   createdAt: string;
   paidAt: string;
+  validatedAt?: string;
+  validatedBy?: string;
+  validationSource?: 'ADMIN_MANUAL' | 'AUTO_PAIEMENT';
   verifiedAt?: string;
   verifiedByName?: string;
 }

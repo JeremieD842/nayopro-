@@ -1594,52 +1594,13 @@ export function registerCommerceRoutes(app: Express): void {
     res.json({ ok: true });
   });
 
-  app.post('/api/pawapay/initiate', (req, res) => {
-    const body = req.body || {};
-    const apiToken = typeof body.apiToken === 'string' ? body.apiToken.trim() : '';
-    const merchantId = typeof body.merchantId === 'string' ? body.merchantId.trim() : '';
-    const mode = body.mode === 'PAWAPAY_AUTO' ? 'PAWAPAY_AUTO' : 'MANUEL';
-    const payerName = typeof body.payerName === 'string' ? body.payerName.trim() : '';
-    const payerPhone = typeof body.payerPhone === 'string' ? body.payerPhone.trim() : '';
-
-    const db = getDb();
-    const identityCheck = validatePayerIdentity({
-      fullName: payerName,
-      phone: payerPhone,
-      paymentNumbers: db.paymentNumbers || db.subscriptionConfig?.paymentNumbers,
-    });
-    if (!identityCheck.ok) {
-      res.status(400).json({
-        ok: false,
-        unavailable: false,
-        message: identityCheck.message,
-      });
-      return;
-    }
-
-    if (
-      mode !== 'PAWAPAY_AUTO' ||
-      !apiToken ||
-      apiToken === '[EN ATTENTE]' ||
-      !merchantId ||
-      merchantId === '[EN ATTENTE]'
-    ) {
-      res.status(503).json({
-        ok: false,
-        unavailable: true,
-        message: 'PawaPay est indisponible pour le moment, utilise le paiement manuel par référence.',
-      });
-      return;
-    }
-
-    // PawaPay Deposits API integration hook (Janvier ready)
-    const depositId = `pwp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    res.json({
-      ok: true,
-      unavailable: false,
-      depositId,
-      status: 'ACCEPTED',
-      message: 'Paiement PawaPay validé automatiquement.',
+  app.post('/api/pawapay/initiate', requireAuth, (_req: AuthenticatedRequest, res) => {
+    res.status(503).json({
+      ok: false,
+      unavailable: true,
+      disabled: true,
+      message:
+        "PawaPay automatique est désactivé jusqu'à l'activation d'une intégration serveur vérifiée. Utilisez le paiement manuel par référence (validation Admin).",
     });
   });
 }

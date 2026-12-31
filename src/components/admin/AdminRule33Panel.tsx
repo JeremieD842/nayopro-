@@ -50,6 +50,7 @@ const PAYMENT_BADGE_STYLE: Record<string, string> = {
 
 const ACTIVATION_SOURCE_BADGE: Record<string, { label: string; cls: string }> = {
   AUTO_PAIEMENT: { label: 'AUTO · Paiement', cls: 'bg-emerald-100 text-emerald-800' },
+  ADMIN_MANUAL: { label: 'MANUEL · Admin (paiement vérifié)', cls: 'bg-teal-100 text-teal-800' },
   MANUEL_BOSS: { label: 'MANUEL · Boss (gratuit)', cls: 'bg-indigo-100 text-indigo-800' },
   PASSAGE_EN_ATTENTE: { label: 'EN ATTENTE', cls: 'bg-amber-100 text-amber-800' },
   REFUSE_BOSS: { label: 'REFUSÉ · Boss', cls: 'bg-rose-100 text-rose-800' },

@@ -6,6 +6,11 @@ import { BRAND_INFO } from '../src/data/kinshasaData.ts';
 import { normalizeKinshasaPhone } from '../src/lib/geo.ts';
 import { validateStrictPhone } from '../shared/phoneValidation.ts';
 import {
+  acquirePaymentRefLock,
+  findPaymentRefAcrossCollections,
+  releasePaymentRefLock,
+} from '../shared/paymentValidation.ts';
+import {
   SUBSCRIPTION_CATEGORIES,
   convertFromCdf,
   formatDateTimeExactCongo,
@@ -563,6 +568,39 @@ export function registerAdminOpsRoutes(app: Express): void {
     const telephoneInscription = sanitizeText(user.phone || provider?.phone, 40) || undefined;
     const transactionRef = sanitizeText(req.body?.referenceTransaction || req.body?.transactionRef, 80) || `ADMIN-VAL-${Date.now().toString().slice(-6)}`;
     const normTxRef = normalizeRefKey(transactionRef);
+    const hasExplicitExternalRef = Boolean(req.body?.referenceTransaction || req.body?.transactionRef);
+    let adminPayLock: string | null = null;
+    if (hasExplicitExternalRef && normTxRef) {
+      adminPayLock = acquirePaymentRefLock(normTxRef);
+      if (!adminPayLock) {
+        res.status(409).json({ error: 'Cette référence est déjà en cours de validation.' });
+        return;
+      }
+      const conflict = findPaymentRefAcrossCollections(db, normTxRef);
+      if (conflict && conflict.collection !== 'payments') {
+        releasePaymentRefLock(adminPayLock);
+        res.status(409).json({
+          error: `Référence déjà utilisée dans ${conflict.collection} (${conflict.recordId}). Validation refusée.`,
+          code: 'DUPLICATE_REF',
+        });
+        return;
+      }
+      if (conflict && conflict.collection === 'payments') {
+        const matchedPay = db.payments.find((p) => p.id === conflict.recordId);
+        const isSameMemberPending =
+          matchedPay &&
+          (matchedPay.status === 'En attente' || matchedPay.statut === 'en_attente') &&
+          (matchedPay.userId === user.id || matchedPay.accountUserId === user.id || (provider && matchedPay.providerId === provider.id));
+        if (!isSameMemberPending) {
+          releasePaymentRefLock(adminPayLock);
+          res.status(409).json({
+            error: `Référence déjà utilisée par un autre paiement (${conflict.recordId}). Validation refusée.`,
+            code: 'DUPLICATE_REF',
+          });
+          return;
+        }
+      }
+    }
     const proofImageName = sanitizeText(req.body?.proofImageName, 120) || undefined;
     const proofDataUrl = isSafeAttachmentDataUrl(req.body?.proofDataUrl);
     const nowIso = new Date().toISOString();
@@ -657,16 +695,16 @@ export function registerAdminOpsRoutes(app: Express): void {
     user.subscriptionStatus = 'ACTIF';
     user.subscriptionStartAt = nowIso;
     user.subscriptionEndAt = paidEndIso;
-    user.activationSource = 'AUTO_PAIEMENT';
+    user.activationSource = 'ADMIN_MANUAL';
     user.activatedAt = nowIso;
-    user.activatedBy = 'Système (Paiement vérifié)';
+    user.activatedBy = 'Admin NAYOpro (validation manuelle)';
     if (provider) {
       provider.subscriptionStatus = 'ACTIF';
       provider.subscriptionStartAt = nowIso;
       provider.subscriptionEndAt = paidEndIso;
-      provider.activationSource = 'AUTO_PAIEMENT';
+      provider.activationSource = 'ADMIN_MANUAL';
       provider.activatedAt = nowIso;
-      provider.activatedBy = 'Système (Paiement vérifié)';
+      provider.activatedBy = 'Admin NAYOpro (validation manuelle)';
     }
 
     syncLinkedClientExpertRecords(db, {
@@ -679,13 +717,14 @@ export function registerAdminOpsRoutes(app: Express): void {
       targetProviderId: provider?.id,
       targetName: user.name,
       targetCategory: provider?.accountCategory || user.role,
-      source: 'AUTO_PAIEMENT',
-      actorName: 'Système (Paiement)',
+      source: 'ADMIN_MANUAL',
+      actorName: 'Admin NAYOpro (validation manuelle)',
       reference: effectiveRef,
       note: `${operatorRaw} — ${amountCdf.toLocaleString('fr-FR')} CDF`,
     });
-    addAdminLog('Validation Paiement Administrateur', `${user.name} — ${operatorRaw} (${amountCdf.toLocaleString('fr-FR')} CDF) [Réf: ${effectiveRef}]`);
+    addAdminLog('Validation Paiement Administrateur', `${user.name} — ${operatorRaw} (${amountCdf.toLocaleString('fr-FR')} CDF) [Réf: ${effectiveRef}] [ADMIN_MANUAL]`);
     saveDatabase();
+    if (adminPayLock) releasePaymentRefLock(adminPayLock);
     triggerAutomaticBackup('AUTO_PAIEMENT');
     res.status(201).json({
       payment,
@@ -735,9 +774,9 @@ export function registerAdminOpsRoutes(app: Express): void {
         linkedUserForPay.subscriptionCategory = catCode;
         linkedUserForPay.subscriptionStartAt = nowIso;
         linkedUserForPay.subscriptionEndAt = endIso;
-        linkedUserForPay.activationSource = 'AUTO_PAIEMENT';
+        linkedUserForPay.activationSource = 'ADMIN_MANUAL';
         linkedUserForPay.activatedAt = nowIso;
-        linkedUserForPay.activatedBy = 'Système (Paiement vérifié)';
+        linkedUserForPay.activatedBy = 'Admin NAYOpro (validation manuelle)';
       }
       if (provider) {
         provider.subscriptionStatus = 'ACTIF';
@@ -746,9 +785,9 @@ export function registerAdminOpsRoutes(app: Express): void {
         provider.subscriptionEndAt = endIso;
         provider.subscriptionRejectionReason = undefined;
         // Règle 33 : le paiement active le compte, le badge vérifié vient uniquement du mérite (avis réels)
-        provider.activationSource = 'AUTO_PAIEMENT';
+        provider.activationSource = 'ADMIN_MANUAL';
         provider.activatedAt = nowIso;
-        provider.activatedBy = 'Système (Paiement vérifié)';
+        provider.activatedBy = 'Admin NAYOpro (validation manuelle)';
         provider.dispoNow = true;
       }
       recordAccountActivationLog({
@@ -756,8 +795,8 @@ export function registerAdminOpsRoutes(app: Express): void {
         targetProviderId: provider?.id,
         targetName: payment.providerName || linkedUserForPay?.name || 'Membre',
         targetCategory: provider?.accountCategory || payment.accountCategory || 'EXPERT',
-        source: 'AUTO_PAIEMENT',
-        actorName: 'Système (Paiement)',
+        source: 'ADMIN_MANUAL',
+        actorName: 'Admin NAYOpro (validation manuelle)',
         reference: payment.transactionRef,
         note: `${payment.amountCdf.toLocaleString('fr-FR')} CDF [${catMeta.shortLabel}]`,
       });
@@ -1055,9 +1094,9 @@ export function registerAdminOpsRoutes(app: Express): void {
       provider.subscriptionStatus = 'ACTIF';
       provider.subscriptionStartAt = nowIso;
       provider.subscriptionEndAt = endIso;
-      provider.activationSource = 'AUTO_PAIEMENT';
+      provider.activationSource = 'ADMIN_MANUAL';
       provider.activatedAt = nowIso;
-      provider.activatedBy = 'Système (Réclamation vérifiée)';
+      provider.activatedBy = 'Admin NAYOpro (réclamation vérifiée)';
       syncLinkedClientExpertRecords(db, {
         userId: provider.userId,
         providerId: provider.id,
@@ -1145,10 +1184,12 @@ export function registerAdminOpsRoutes(app: Express): void {
 
     const existingPayment = db.payments.find((p) => normalizeRefKey(p.transactionRef) === normKey);
     const blocked = (db.blockedAttempts || []).find((b) => normalizeRefKey(b.transactionRef) === normKey);
+    const globalMatch = findPaymentRefAcrossCollections(db, normKey);
 
     if (existingPayment) {
       res.json({
         exists: true,
+        collection: 'payments',
         status: existingPayment.status,
         payment: existingPayment,
         providerName: existingPayment.providerName,
@@ -1165,6 +1206,7 @@ export function registerAdminOpsRoutes(app: Express): void {
     if (blocked) {
       res.json({
         exists: true,
+        collection: 'blockedAttempts',
         status: 'BLOQUÉE',
         attempt: blocked,
         providerName: blocked.userName,
@@ -1177,11 +1219,26 @@ export function registerAdminOpsRoutes(app: Express): void {
       return;
     }
 
+    if (globalMatch) {
+      res.json({
+        exists: true,
+        collection: globalMatch.collection,
+        status: globalMatch.status || 'UTILISÉE',
+        providerName: globalMatch.ownerName || 'Inconnu',
+        validatedAt: globalMatch.createdAt || '',
+        amountCdf: globalMatch.amountCdf || 0,
+        operator: globalMatch.operator || '',
+        blocked: false,
+        message: `RÉFÉRENCE DÉJÀ PRÉSENTE dans ${globalMatch.collection} (${globalMatch.ownerName || globalMatch.recordId})${globalMatch.amountCdf ? ` pour ${globalMatch.amountCdf.toLocaleString('fr-FR')} CDF` : ''}. Statut: ${globalMatch.status || 'UTILISÉE'}.`,
+      });
+      return;
+    }
+
     res.json({
       exists: false,
       blocked: false,
       reference: queryRef,
-      message: 'RÉFÉRENCE JAMAIS UTILISÉE. Vous pouvez valider cette transaction en toute sécurité.',
+      message: 'RÉFÉRENCE JAMAIS UTILISÉE (vérifiée sur toutes les collections locales). Vous pouvez valider cette transaction en toute sécurité.',
     });
   });
 
@@ -1361,9 +1418,9 @@ export function registerAdminOpsRoutes(app: Express): void {
         subscriptionCategory: catCode,
         subscriptionStartAt: nowIso,
         subscriptionEndAt: endIso,
-        activationSource: amountCdf > 0 ? 'AUTO_PAIEMENT' : 'MANUEL_BOSS',
+        activationSource: amountCdf > 0 ? 'ADMIN_MANUAL' : 'MANUEL_BOSS',
         activatedAt: nowIso,
-        activatedBy: amountCdf > 0 ? 'Système (Paiement)' : 'Boss NAYOpro',
+        activatedBy: amountCdf > 0 ? 'Admin NAYOpro (validation manuelle)' : 'Boss NAYOpro',
         createdAt: nowIso,
       };
       db.providers.push(targetProvider);
@@ -1378,9 +1435,9 @@ export function registerAdminOpsRoutes(app: Express): void {
       targetProvider.subscriptionStartAt = nowIso;
       targetProvider.subscriptionEndAt = endIso;
       targetProvider.subscriptionRejectionReason = undefined;
-      targetProvider.activationSource = amountCdf > 0 ? 'AUTO_PAIEMENT' : 'MANUEL_BOSS';
+      targetProvider.activationSource = amountCdf > 0 ? 'ADMIN_MANUAL' : 'MANUEL_BOSS';
       targetProvider.activatedAt = nowIso;
-      targetProvider.activatedBy = amountCdf > 0 ? 'Système (Paiement)' : 'Boss NAYOpro';
+      targetProvider.activatedBy = amountCdf > 0 ? 'Admin NAYOpro (validation manuelle)' : 'Boss NAYOpro';
       targetProvider.dispoNow = true;
     }
 

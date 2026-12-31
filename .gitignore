@@ -31,6 +31,9 @@ data/backups/
 data/media/
 data/nayopro-db.json
 data/nayopro-db.backup.json
+*.enc
+*.key
+*.sha256
 .env*
 !.env.example
 !.env.production.example

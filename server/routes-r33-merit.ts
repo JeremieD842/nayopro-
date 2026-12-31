@@ -172,7 +172,11 @@ function buildRule33ActivationOverviewFromDb(): Rule33ActivationOverview {
         rejectionReason: p.activationRejectedReason || p.subscriptionRejectionReason,
       });
     } else if (st === 'ACTIF') {
-      if (hasRealPayment || p.activationSource === 'AUTO_PAIEMENT') {
+      if (
+        hasRealPayment ||
+        p.activationSource === 'AUTO_PAIEMENT' ||
+        p.activationSource === 'ADMIN_MANUAL'
+      ) {
         activeWithRealPaymentCount += 1;
       } else {
         activeWithoutRealPayment.push({

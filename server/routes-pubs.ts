@@ -6,6 +6,11 @@ import express from 'express';
 import type { Express, Response } from 'express';
 import { inferContinentFromCountry, normalizeSecretAdZone } from '../src/lib/geoZone.ts';
 import { validateStrictPhone } from '../shared/phoneValidation.ts';
+import {
+  acquirePaymentRefLock,
+  findPaymentRefAcrossCollections,
+  releasePaymentRefLock,
+} from '../shared/paymentValidation.ts';
 import { AD_PRICING } from '../src/data/kinshasaData.ts';
 import {
   SUBSCRIPTION_CATEGORIES,
@@ -652,38 +657,57 @@ export function registerPubsRoutes(app: Express): void {
       }
     }
 
-    // B) RÉFÉRENCE UNIQUE (1 SEULE UTILISATION À VIE) & CAPTURE UNIQUE
-    const existingUsedPayment = db.payments.find(
-      (p) =>
-        normalizeRefKey(p.referenceTransaction || p.transactionRef) === normRef ||
-        (finalProofHash && p.proofHash && p.proofHash === finalProofHash) ||
-        (proofDataUrl && p.proofDataUrl && p.proofDataUrl === proofDataUrl)
-    );
-    if (existingUsedPayment) {
-      const usedName = existingUsedPayment.nomExpert || existingUsedPayment.providerName || 'Membre NAYOpro';
-      const usedDate = existingUsedPayment.createdAt ? existingUsedPayment.createdAt.slice(0, 10) : 'date antérieure';
-      const fraudMsg = `RÉFÉRENCE DÉJÀ UTILISÉE par ${usedName} le ${usedDate} - TENTATIVE DE FRAUDE`;
-      if (!isManualRef) {
-        const attempt = blockUserAndRecordFraud(db, user, provider, {
-          operator: operatorRaw,
-          transactionRef: normRef,
-          paidAmountCdf,
-          recipientPhone: recipientPhoneInput,
-          reasonCode: 'DUPLICATE_REF',
-          detail: fraudMsg,
-        });
-        res.status(403).json({
-          error: fraudMsg,
-          code: 'ACCOUNT_BLOCKED_FRAUD',
-          attempt,
-        });
-      } else {
-        res.status(409).json({
-          error: fraudMsg,
-          code: 'DUPLICATE_REF',
-        });
-      }
+    // B) RÉFÉRENCE UNIQUE GLOBALE (1 SEULE UTILISATION À VIE TOUTES COLLECTIONS) & CAPTURE UNIQUE
+    const refLock = acquirePaymentRefLock(normRef);
+    if (!refLock) {
+      res.status(409).json({
+        error: 'Cette référence est déjà en cours de traitement. Réessayez dans un instant.',
+        code: 'DUPLICATE_REF_IN_FLIGHT',
+      });
       return;
+    }
+    try {
+      const globalRefMatch = findPaymentRefAcrossCollections(db, normRef);
+      const existingUsedPayment = db.payments.find(
+        (p) =>
+          normalizeRefKey(p.referenceTransaction || p.transactionRef) === normRef ||
+          (finalProofHash && p.proofHash && p.proofHash === finalProofHash) ||
+          (proofDataUrl && p.proofDataUrl && p.proofDataUrl === proofDataUrl)
+      );
+      if (globalRefMatch || existingUsedPayment) {
+        const usedName =
+          existingUsedPayment?.nomExpert ||
+          existingUsedPayment?.providerName ||
+          globalRefMatch?.ownerName ||
+          'Membre NAYOpro';
+        const usedDate = (existingUsedPayment?.createdAt || globalRefMatch?.createdAt || '')
+          .slice(0, 10) || 'date antérieure';
+        const usedCol = globalRefMatch && !existingUsedPayment ? ` (${globalRefMatch.collection})` : '';
+        const fraudMsg = `RÉFÉRENCE DÉJÀ UTILISÉE${usedCol} par ${usedName} le ${usedDate} - TENTATIVE DE FRAUDE`;
+        if (!isManualRef && existingUsedPayment) {
+          const attempt = blockUserAndRecordFraud(db, user, provider, {
+            operator: operatorRaw,
+            transactionRef: normRef,
+            paidAmountCdf,
+            recipientPhone: recipientPhoneInput,
+            reasonCode: 'DUPLICATE_REF',
+            detail: fraudMsg,
+          });
+          res.status(403).json({
+            error: fraudMsg,
+            code: 'ACCOUNT_BLOCKED_FRAUD',
+            attempt,
+          });
+        } else {
+          res.status(409).json({
+            error: fraudMsg,
+            code: 'DUPLICATE_REF',
+          });
+        }
+        return;
+      }
+    } finally {
+      releasePaymentRefLock(refLock);
     }
 
     // A) MONTANT / CATÉGORIE
