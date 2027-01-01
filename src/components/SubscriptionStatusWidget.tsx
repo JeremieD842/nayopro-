@@ -31,6 +31,7 @@ import {
 } from '../lib/subscriptionSystem.ts';
 import { resolveEffectiveSubscription } from '../lib/effectiveSubscription.ts';
 import type { AccountCategory, ExpertProfile, UserAccount } from '../types.ts';
+import { useLanguage, tx } from '../lib/i18n.tsx';
 
 interface SubscriptionStatusWidgetProps {
   currentUser?: UserAccount | null;
@@ -49,6 +50,7 @@ export const SubscriptionStatusWidget: React.FC<SubscriptionStatusWidgetProps> =
   showInvoices = false,
   contextLabel,
 }) => {
+  const { lang } = useLanguage();
   const [tick, setTick] = useState(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -129,16 +131,22 @@ export const SubscriptionStatusWidget: React.FC<SubscriptionStatusWidgetProps> =
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[#FFC107] text-[#071A3E] text-[10px] font-black uppercase tracking-wider">
               <Sparkles className="w-3 h-3" />
-              Abonnement NAYO PRO {contextLabel ? `· ${contextLabel}` : ''}
+              {tx(lang, 'Abonnement NAYO PRO', 'Abonnement NAYO PRO', 'NAYO PRO Subscription', 'Suscripción NAYO PRO')} {contextLabel ? `· ${contextLabel}` : ''}
             </span>
             <span className="text-[11px] font-bold text-[#00C2A8]">
               {pawapayCfg.mode === 'PAWAPAY_AUTO'
-                ? 'PawaPay Automatique (N°1)'
-                : 'Paiement M-Pesa / Orange / Airtel (Secours Manuel)'}
+                ? tx(lang, 'PawaPay Automatique (N°1)', 'PawaPay Automatique (N°1)', 'Automatic PawaPay (#1)', 'PawaPay Automático (N°1)')
+                : tx(lang, 'Paiement M-Pesa / Orange / Airtel (Secours Manuel)', 'Paiement M-Pesa / Orange / Airtel', 'Manual Mobile Money Backup', 'Pago M-Pesa / Orange / Airtel')}
             </span>
           </div>
           <p className="font-display font-black text-sm sm:text-base text-white">
-            4 Formules Exactes : 1 Jour (24h) · 4 Jours · 1 Semaine (7J) · 1 Mois (30J)
+            {tx(
+              lang,
+              '4 Formules Exactes : 1 Jour (24h) · 4 Jours · 1 Semaine (7J) · 1 Mois (30J)',
+              'Formules 4 : 1 Mokolo · 4 Mikolo · 1 Mpɔtɔ · 1 Sanza',
+              '4 Exact Plans: 1 Day (24h) · 4 Days · 1 Week (7D) · 1 Month (30D)',
+              '4 Planes Exactos: 1 Día (24h) · 4 Días · 1 Semana (7D) · 1 Mes (30D)'
+            )}
           </p>
         </div>
 
@@ -148,7 +156,7 @@ export const SubscriptionStatusWidget: React.FC<SubscriptionStatusWidgetProps> =
           className="px-4 py-2.5 rounded-xl bg-[#FFC107] hover:bg-amber-300 text-[#071A3E] font-black text-xs sm:text-sm inline-flex items-center gap-2 shadow-md transition-colors shrink-0 cursor-pointer"
         >
           <RefreshCw className="w-4 h-4" />
-          <span>RENOUVELER</span>
+          <span>{tx(lang, 'RENOUVELER', 'BONGISA', 'RENEW', 'RENOVAR')}</span>
         </button>
       </div>
 
@@ -168,12 +176,12 @@ export const SubscriptionStatusWidget: React.FC<SubscriptionStatusWidgetProps> =
                   {isExpiredOrBlocked ? (
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-red-600 text-white text-[10px] font-black">
                       <Lock className="w-3 h-3" />
-                      EXPIRÉ — BLOQUÉ AUTOMATIQUEMENT
+                      {tx(lang, 'EXPIRÉ — BLOQUÉ AUTOMATIQUEMENT', 'ESILI — EKANGAMI', 'EXPIRED — AUTOMATICALLY LOCKED', 'EXPIRADO — BLOQUEADO')}
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-emerald-600 text-white text-[10px] font-black">
                       <BadgeCheck className="w-3 h-3" />
-                      ABONNEMENT ACTIF · {activeSub.planLabel}
+                      {tx(lang, 'ABONNEMENT ACTIF', 'ABONNEMENT EZALI', 'ACTIVE SUBSCRIPTION', 'SUSCRIPCIÓN ACTIVA')} · {activeSub.planLabel}
                     </span>
                   )}
                   {activeSub.amountCdf > 0 && (
@@ -185,17 +193,23 @@ export const SubscriptionStatusWidget: React.FC<SubscriptionStatusWidgetProps> =
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-xs font-mono-num">
                   <div className="rounded-xl bg-white/80 dark:bg-slate-900/70 px-3 py-1.5 border border-black/5">
-                    <span className="block text-[10px] font-sans font-bold uppercase opacity-70">Activé le</span>
+                    <span className="block text-[10px] font-sans font-bold uppercase opacity-70">
+                      {tx(lang, 'Activé le', 'Efungwaki na', 'Activated on', 'Activado el')}
+                    </span>
                     <strong className="font-black">{activeSub.activatedAt ? formatExactSubDateTime(activeSub.activatedAt) : '—'}</strong>
                   </div>
                   <div className="rounded-xl bg-white/80 dark:bg-slate-900/70 px-3 py-1.5 border border-black/5">
-                    <span className="block text-[10px] font-sans font-bold uppercase opacity-70">Expire le</span>
+                    <span className="block text-[10px] font-sans font-bold uppercase opacity-70">
+                      {tx(lang, 'Expire le', 'Esila na', 'Expires on', 'Expira el')}
+                    </span>
                     <strong className="font-black">{activeSub.expiresAt ? formatExactSubDateTime(activeSub.expiresAt) : '—'}</strong>
                   </div>
                   <div className="rounded-xl bg-white/80 dark:bg-slate-900/70 px-3 py-1.5 border border-black/5">
-                    <span className="block text-[10px] font-sans font-bold uppercase opacity-70">Temps restant</span>
+                    <span className="block text-[10px] font-sans font-bold uppercase opacity-70">
+                      {tx(lang, 'Temps restant', 'Ntango etikala', 'Time remaining', 'Tiempo restante')}
+                    </span>
                     <strong className={`font-black ${isExpiredOrBlocked ? 'text-red-600' : 'text-emerald-700 dark:text-emerald-300'}`}>
-                      {remaining?.label || (isExpiredOrBlocked ? 'Expiré' : 'Actif')}
+                      {remaining?.label || (isExpiredOrBlocked ? tx(lang, 'Expiré', 'Esili', 'Expired', 'Expirado') : tx(lang, 'Actif', 'Ezali', 'Active', 'Activo'))}
                     </strong>
                   </div>
                 </div>
@@ -207,11 +221,11 @@ export const SubscriptionStatusWidget: React.FC<SubscriptionStatusWidgetProps> =
                 className={`px-4 py-2.5 rounded-xl font-black text-xs shrink-0 inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer ${
                   isExpiredOrBlocked
                     ? 'bg-red-600 hover:bg-red-700 text-white'
-                    : 'bg-[#071A3E] hover:bg-[#0A2A5E] text-[#FFC107]'
+                    : 'bg-[#071A3E] hover:bg-[#0B2A63] text-[#FFC107]'
                 }`}
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>{isExpiredOrBlocked ? 'RENOUVELER MAINTENANT' : 'RENOUVELER'}</span>
+                <span>{isExpiredOrBlocked ? tx(lang, 'RENOUVELER MAINTENANT', 'BONGISA SIKOYO', 'RENEW NOW', 'RENOVAR AHORA') : tx(lang, 'RENOUVELER', 'BONGISA', 'RENEW', 'RENOVAR')}</span>
               </button>
             </div>
           ) : pendingReq ? (
@@ -219,10 +233,10 @@ export const SubscriptionStatusWidget: React.FC<SubscriptionStatusWidgetProps> =
               <div className="space-y-1">
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-amber-500 text-[#071A3E] text-[10px] font-black uppercase">
                   <Clock className="w-3 h-3" />
-                  EN ATTENTE DE VÉRIFICATION
+                  {tx(lang, 'EN ATTENTE DE VÉRIFICATION', 'EZALI KOZELA', 'PENDING VERIFICATION', 'PENDIENTE DE VERIFICACIÓN')}
                 </span>
                 <p className="font-bold text-amber-950 dark:text-amber-100 flex items-center gap-1.5 flex-wrap">
-                  <span>{pendingReq.planLabel} · {formatSpaced(pendingReq.amountCdf)} CDF · Réf :</span>
+                  <span>{pendingReq.planLabel} · {formatSpaced(pendingReq.amountCdf)} CDF · {tx(lang, 'Réf :', 'Réf :', 'Ref:', 'Ref:')}</span>
                   <span className="font-mono-num">{pendingReq.smsReference}</span>
                   <span className="inline-flex items-center gap-1">
                     <PaymentLogo operator={pendingReq.operator} size="sm" />
@@ -230,7 +244,13 @@ export const SubscriptionStatusWidget: React.FC<SubscriptionStatusWidgetProps> =
                   </span>
                 </p>
                 <p className="text-[11px] text-amber-800 dark:text-amber-200">
-                  L’Administrateur vérifie votre référence SMS. Dès qu’il clique sur ACTIVER, votre durée exacte démarre immédiatement avec votre facture.
+                  {tx(
+                    lang,
+                    'L’Administrateur vérifie votre référence SMS. Dès qu’il clique sur ACTIVER, votre durée exacte démarre immédiatement avec votre facture.',
+                    'Bakambi bazali kotala reference na yo.',
+                    'The Administrator is verifying your SMS reference. Once activated, your exact duration starts immediately with your receipt.',
+                    'El Administrador está verificando su referencia SMS.'
+                  )}
                 </p>
               </div>
               <button
@@ -238,7 +258,7 @@ export const SubscriptionStatusWidget: React.FC<SubscriptionStatusWidgetProps> =
                 onClick={() => onRenewSubscription(pendingReq.planId)}
                 className="px-3.5 py-2 rounded-xl bg-[#071A3E] text-white font-black text-xs cursor-pointer"
               >
-                Voir Abonnement
+                {tx(lang, 'Voir Abonnement', 'Tala Abonnement', 'View Subscription', 'Ver Suscripción')}
               </button>
             </div>
           ) : (
@@ -247,10 +267,16 @@ export const SubscriptionStatusWidget: React.FC<SubscriptionStatusWidgetProps> =
                 <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
                 <div>
                   <p className="font-black text-[#071A3E] dark:text-white">
-                    Aucun abonnement actif pour {currentUser.name}
+                    {tx(lang, 'Aucun abonnement actif pour', 'Abonnement ezali te mpo na', 'No active subscription for', 'Ninguna suscripción activa para')} {currentUser.name}
                   </p>
                   <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                    Activé le : — · Expire le : — · Temps restant : 0h 00m (Choisissez 1 Jour 24h, 4 Jours, 1 Semaine ou 1 Mois)
+                    {tx(
+                      lang,
+                      'Activé le : — · Expire le : — · Temps restant : 0h 00m (Choisissez 1 Jour 24h, 4 Jours, 1 Semaine ou 1 Mois)',
+                      'Abonnement ezali te',
+                      'Activated on: — · Expires on: — · Time remaining: 0h 00m',
+                      'Activado el: — · Expira el: —'
+                    )}
                   </p>
                 </div>
               </div>
@@ -259,7 +285,7 @@ export const SubscriptionStatusWidget: React.FC<SubscriptionStatusWidgetProps> =
                 onClick={() => onRenewSubscription('1S')}
                 className="px-4 py-2 rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] font-black text-xs cursor-pointer"
               >
-                RENOUVELER / ACTIVER
+                {tx(lang, 'RENOUVELER / ACTIVER', 'BONGISA / FUNGOLA', 'RENEW / ACTIVATE', 'RENOVAR / ACTIVAR')}
               </button>
             </div>
           )

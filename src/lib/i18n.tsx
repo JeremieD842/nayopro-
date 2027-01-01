@@ -1316,6 +1316,64 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 };
 
+const DYNAMIC_TRANSLATIONS_EN: Record<string, string> = {
+  'maçon': 'Mason',
+  'électricien': 'Electrician',
+  'plombier': 'Plumber',
+  'mécanicien': 'Mechanic',
+  'peintre': 'Painter',
+  'menuisier': 'Carpenter',
+  'forgeron': 'Blacksmith',
+  'soudeur': 'Welder',
+  'chauffeur': 'Driver',
+  'ingénieur': 'Engineer',
+  'architecte': 'Architect',
+  'comptable': 'Accountant',
+  'avocat': 'Lawyer',
+  'docteur': 'Doctor',
+  'infirmier': 'Nurse',
+  'pharmacie': 'Pharmacy',
+  'quincaillerie': 'Hardware store',
+  'matériaux': 'Materials',
+  'ciment': 'Cement',
+  'brique': 'Brick',
+  'sable': 'Sand',
+  'gravier': 'Gravel',
+  'fer à béton': 'Rebar',
+  'grue': 'Crane',
+  'excavatrice': 'Excavator',
+  'camion': 'Truck',
+  'location': 'Rental',
+  'vente': 'Sale',
+  'service': 'Service',
+  'entreprise': 'Company',
+  'fournisseur': 'Supplier',
+  'vendeur': 'Seller',
+  'expert': 'Expert',
+  'abonnement': 'Subscription',
+  'renouvellement': 'Renewal',
+  'actif': 'Active',
+  'expiré': 'Expired',
+  'en attente': 'Pending',
+};
+
+export function translateDynamicContent(text: string, lang: AppLanguage): string {
+  if (!text || typeof text !== 'string') return '';
+  if (lang !== 'en') return text;
+  let translated = text;
+  for (const [fr, en] of Object.entries(DYNAMIC_TRANSLATIONS_EN)) {
+    const regex = new RegExp(`\\b${fr}\\b`, 'gi');
+    translated = translated.replace(regex, (match) => {
+      if (match[0] === match[0].toUpperCase()) {
+        return en.charAt(0).toUpperCase() + en.slice(1);
+      }
+      return en;
+    });
+  }
+  return translated;
+}
+
 export function useLanguage(): LanguageContextValue {
   return useContext(LanguageContext);
 }
+
