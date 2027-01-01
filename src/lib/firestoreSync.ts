@@ -3573,7 +3573,8 @@ function safeFiniteNumber(val: unknown, fallback = 0): number {
   return Number.isFinite(num) ? num : fallback;
 }
 
-function providerFromDoc(raw: Record<string, unknown>, id: string): ExpertProfile {
+function providerFromDoc(raw: Record<string, unknown>, id: string, includePrivateContact = false): ExpertProfile {
+  const canExposeContact = includePrivateContact && isFirebaseAdminSignedIn();
   const safeRatingRaw = safeFiniteNumber(raw.rating, 5);
   const safeRating = safeRatingRaw >= 0 && safeRatingRaw <= 5 ? safeRatingRaw : 5;
   const rawPriceNum = raw.priceCdf === null || raw.priceCdf === undefined || raw.priceCdf === '' ? null : Number(raw.priceCdf);
@@ -3614,9 +3615,9 @@ function providerFromDoc(raw: Record<string, unknown>, id: string): ExpertProfil
     deliveryToday: typeof raw.deliveryToday === 'boolean' ? raw.deliveryToday : undefined,
     stockCommune: raw.stockCommune ? String(raw.stockCommune) : undefined,
     stockQuantityLabel: raw.stockQuantityLabel ? String(raw.stockQuantityLabel) : undefined,
-    phone: stripBossPersonalPhone(raw.phone) || stripBossPersonalPhone(raw.whatsapp),
-    whatsapp: stripBossPersonalPhone(raw.whatsapp) || stripBossPersonalPhone(raw.phone),
-    email: '',
+    phone: canExposeContact ? (stripBossPersonalPhone(raw.phone) || stripBossPersonalPhone(raw.whatsapp)) : '',
+    whatsapp: canExposeContact ? (stripBossPersonalPhone(raw.whatsapp) || stripBossPersonalPhone(raw.phone)) : '',
+    email: canExposeContact ? String(raw.email || '') : '',
     priceCdf: safePriceCdf,
     priceLabel: String(raw.priceLabel || '').trim() || 'Sur devis',
     description: String(raw.description || ''),
@@ -3647,7 +3648,7 @@ function providerFromDoc(raw: Record<string, unknown>, id: string): ExpertProfil
     ...(activities.length > 0 ? { activities } : {}),
     ...(servicesList.length > 0 ? { servicesList } : {}),
     ...(productsSummary.length > 0 ? { productsSummary } : {}),
-    hasContact: Boolean(stripBossPersonalPhone(raw.phone) || stripBossPersonalPhone(raw.whatsapp)),
+    hasContact: Boolean(raw.hasContact || stripBossPersonalPhone(raw.phone) || stripBossPersonalPhone(raw.whatsapp)),
     subscriptionStatus: (raw.subscriptionStatus as ExpertProfile['subscriptionStatus']) || 'ACTIF',
     subscriptionStartAt: raw.subscriptionStartAt ? String(raw.subscriptionStartAt) : null,
     subscriptionEndAt: raw.subscriptionEndAt ? String(raw.subscriptionEndAt) : null,
@@ -3677,8 +3678,10 @@ export async function publishExpertDirectOnline(input: {
   const cleanVille = (input.ville || 'Kinshasa').trim().slice(0, 80) || 'Kinshasa';
   const cleanDomaine = (input.domaine || 'Expert').trim().slice(0, 160);
   const cleanAvis = (input.avis || '5/5 · Recommandé sur NAYOPRO').trim().slice(0, 400);
+  const isAdminWriter = isFirebaseAdminSignedIn();
   const payload: Record<string, unknown> = {
     id: safeId,
+    ...(firebaseAuth.currentUser?.uid ? { ownerUid: firebaseAuth.currentUser.uid } : {}),
     accountType: 'PRESTATAIRE',
     accountCategory: 'EXPERT',
     name: input.nom.trim().slice(0, 160),
@@ -3686,8 +3689,7 @@ export async function publishExpertDirectOnline(input: {
     departmentId: (input.departmentId || 'dept-01').slice(0, 80),
     province: cleanVille,
     commune: cleanVille,
-    phone: cleanWhatsapp,
-    whatsapp: cleanWhatsapp,
+    ...(isAdminWriter ? { phone: cleanWhatsapp, whatsapp: cleanWhatsapp } : {}),
     priceCdf: numericPrice ?? undefined,
     priceLabel: computedPriceLabel.slice(0, 100),
     description: (input.description || cleanAvis).trim().slice(0, 1000),
@@ -3702,10 +3704,10 @@ export async function publishExpertDirectOnline(input: {
     avatarDataUrl: safePhoto,
     photoUrl: safePhoto,
     hasContact: Boolean(cleanWhatsapp),
-    subscriptionStatus: 'ACTIF',
+    subscriptionStatus: isAdminWriter ? 'ACTIF' : 'EN ATTENTE',
   };
   await createPublicDocWithServerTimestamps(COLLECTIONS.experts, safeId, payload);
-  return providerFromDoc(payload, safeId);
+  return providerFromDoc(payload, safeId, isAdminWriter);
 }
 
 export function subscribeExpertsPaginated(
@@ -3716,11 +3718,16 @@ export function subscribeExpertsPaginated(
   const safeLimit = Math.max(20, Math.min(500, limitCount || 20));
   return subscribeFirestoreCollectionShared(
     COLLECTIONS.experts,
-    { orderByField: 'createdAt', orderDirection: 'desc', limitCount: safeLimit },
+    {
+      whereClauses: [{ field: 'subscriptionStatus', op: '==', value: 'ACTIF' }],
+      orderByField: 'createdAt',
+      orderDirection: 'desc',
+      limitCount: safeLimit,
+    },
     (payload) => {
       onUpdate(
         payload.docs
-          .map((d) => providerFromDoc(d, d.id))
+          .map((d) => providerFromDoc(d, d.id, false))
           .filter((p) => p.subscriptionStatus === 'ACTIF')
       );
     },
@@ -3740,7 +3747,7 @@ export function subscribeAllExpertsOnline(
     COLLECTIONS.experts,
     { orderByField: 'createdAt', orderDirection: 'desc', limitCount: safeLimit },
     (payload) => {
-      onUpdate(payload.docs.map((d) => providerFromDoc(d, d.id)));
+      onUpdate(payload.docs.map((d) => providerFromDoc(d, d.id, true)));
     },
     (err) => {
       console.warn('Firestore admin experts listener notice:', err);
@@ -3751,11 +3758,12 @@ export function subscribeAllExpertsOnline(
 export async function fetchOnlineProviders(adminMode = false): Promise<ExpertProfile[]> {
   const path = COLLECTIONS.experts;
   try {
-    const q = adminMode
+    const canAdminRead = adminMode && isFirebaseAdminSignedIn();
+    const q = canAdminRead
       ? query(collection(firestoreDb, path))
       : query(collection(firestoreDb, path), where('subscriptionStatus', '==', 'ACTIF'));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => providerFromDoc(d.data() as Record<string, unknown>, d.id));
+    return snap.docs.map((d) => providerFromDoc(d.data() as Record<string, unknown>, d.id, canAdminRead));
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (/permission/i.test(msg) || /insufficient/i.test(msg)) {
@@ -4064,14 +4072,15 @@ function materialFromDoc(raw: Record<string, unknown>, id: string): MaterialItem
   };
 }
 
-function cvFromDoc(raw: Record<string, unknown>, id: string): CvItem {
+function cvFromDoc(raw: Record<string, unknown>, id: string, includePrivateContact = false): CvItem {
+  const canExposeWhatsapp = includePrivateContact && isFirebaseAdminSignedIn();
   return {
     id,
     nom: String(raw.nom || ''),
     photoUrl: raw.photoUrl ? String(raw.photoUrl) : undefined,
     metier: String(raw.metier || ''),
     experience: String(raw.experience || ''),
-    whatsapp: String(raw.whatsapp || ''),
+    whatsapp: canExposeWhatsapp ? String(raw.whatsapp || '') : '',
     ville: String(raw.ville || 'Kinshasa'),
     description: raw.description ? String(raw.description) : undefined,
     createdAt: timestampToIso(raw.createdAt),
@@ -4092,6 +4101,7 @@ export async function publishCvOnline(input: {
   const cleanWhatsapp = (input.whatsapp || '').replace(/\s+/g, '').slice(0, 60);
   const payload: Record<string, unknown> = {
     id: safeId,
+    ...(firebaseAuth.currentUser?.uid ? { ownerUid: firebaseAuth.currentUser.uid } : {}),
     nom: input.nom.trim().slice(0, 160),
     photoUrl: safePhoto,
     metier: input.metier.trim().slice(0, 160),
@@ -4101,7 +4111,7 @@ export async function publishCvOnline(input: {
     description: input.description ? input.description.trim().slice(0, 600) : undefined,
   };
   await createPublicDocWithServerTimestamps(COLLECTIONS.cvs, safeId, payload);
-  return cvFromDoc(payload, safeId);
+  return cvFromDoc(payload, safeId, isFirebaseAdminSignedIn());
 }
 
 export function subscribeCvsPaginated(
@@ -4110,11 +4120,23 @@ export function subscribeCvsPaginated(
   onError?: (err: Error) => void
 ): () => void {
   const safeLimit = Math.max(20, Math.min(500, limitCount || 20));
+  const isAdmin = isFirebaseAdminSignedIn();
+  const currentUid = firebaseAuth.currentUser?.uid || '';
+  if (!isAdmin && !currentUid) {
+    onUpdate([]);
+    return () => {};
+  }
   return subscribeFirestoreCollectionShared(
     COLLECTIONS.cvs,
-    { orderByField: 'createdAt', orderDirection: 'desc', limitCount: safeLimit },
+    {
+      ...(isAdmin ? {} : { whereClauses: [{ field: 'ownerUid', op: '==', value: currentUid }] }),
+      orderByField: 'createdAt',
+      orderDirection: 'desc',
+      limitCount: safeLimit,
+    },
     (payload) => {
-      onUpdate(payload.docs.map((d) => cvFromDoc(d, d.id)));
+      const canSeePrivate = isFirebaseAdminSignedIn();
+      onUpdate(payload.docs.map((d) => cvFromDoc(d, d.id, canSeePrivate)));
     },
     (err) => {
       console.warn('Firestore cvs listener notice:', err);
@@ -4443,7 +4465,8 @@ export async function saveEntrepriseOnline(company: {
 export async function fetchOnlineEntreprises(adminMode = false): Promise<ExpertProfile[]> {
   const path = COLLECTIONS.entreprises;
   try {
-    const q = adminMode
+    const canAdminRead = adminMode && isFirebaseAdminSignedIn();
+    const q = canAdminRead
       ? query(collection(firestoreDb, path))
       : query(collection(firestoreDb, path), where('subscriptionStatus', '==', 'ACTIF'));
     const snap = await getDocs(q);
@@ -4466,9 +4489,9 @@ export async function fetchOnlineEntreprises(adminMode = false): Promise<ExpertP
         province: String(raw.province || '').trim() || 'Kinshasa',
         commune: safeCommune,
         zones: Array.isArray(raw.zones) ? normalizeStringArray(raw.zones) : [safeCommune],
-        phone: stripBossPersonalPhone(raw.phone) || stripBossPersonalPhone(raw.whatsapp),
-        whatsapp: stripBossPersonalPhone(raw.whatsapp) || stripBossPersonalPhone(raw.phone),
-        email: '',
+        phone: canAdminRead ? (stripBossPersonalPhone(raw.phone) || stripBossPersonalPhone(raw.whatsapp)) : '',
+        whatsapp: canAdminRead ? (stripBossPersonalPhone(raw.whatsapp) || stripBossPersonalPhone(raw.phone)) : '',
+        email: canAdminRead ? String(raw.email || '') : '',
         priceCdf: null,
         priceLabel: String(raw.priceLabel || '').trim() || 'Prix à discuter',
         description: String(raw.description || ''),
@@ -4758,7 +4781,7 @@ export async function fetchOnlinePublicCatalogFromServer(): Promise<OnlineCatalo
     fetchOnlinePartners(false),
     fetchOnlineProviders(false),
     fetchOnlineMaterials(false),
-    fetchOnlineSubscribers(false),
+    isFirebaseAdminSignedIn() ? fetchOnlineSubscribers(false) : Promise.resolve([]),
   ]);
   return {
     meta,

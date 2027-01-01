@@ -214,10 +214,8 @@ export function getSessionSecret(): string {
       .digest('hex');
     return cachedDerivedSessionSecret;
   } catch {
-    cachedDerivedSessionSecret = crypto
-      .createHash('sha256')
-      .update('nayopro-session-fallback-2026')
-      .digest('hex');
+    console.warn('[SECURITY] SESSION_SECRET non défini et clé du coffre inaccessible : génération d’un secret de session aléatoire en mémoire (sessions invalidées au redémarrage).');
+    cachedDerivedSessionSecret = crypto.randomBytes(32).toString('hex');
     return cachedDerivedSessionSecret;
   }
 }
@@ -2847,7 +2845,13 @@ export function planetarySecurityMiddleware(req: Request, res: Response, next: N
     return;
   }
 
-  if (req.body && typeof req.body === 'object' && hasDangerousObjectKeys(req.body)) {
+  if (
+    req.body &&
+    typeof req.body === 'object' &&
+    !Buffer.isBuffer(req.body) &&
+    req.path !== '/stripe/webhook' &&
+    hasDangerousObjectKeys(req.body)
+  ) {
     recordPlanetaryAttack(req, 'Injection NoSQL ou prototype pollution détectée', true);
     res.status(403).json({
       error: 'Requête bloquée par le bouclier de sécurité mondial NAYO PRO.',
@@ -3372,6 +3376,7 @@ export function notifyAdminClientEvent(
     commune?: string;
     refCode?: string;
     targetMenu: AdminNotificationTargetMenu;
+    dedupeKey?: string;
     emailSubject?: string;
     emailHtml?: string;
     whatsappText?: string;
@@ -3380,10 +3385,21 @@ export function notifyAdminClientEvent(
   if (!Array.isArray(state.adminNotifications)) {
     state.adminNotifications = [];
   }
+  const dedupeKey = opts.dedupeKey ? opts.dedupeKey.slice(0, 120) : undefined;
+  if (dedupeKey) {
+    const tenMinAgo = Date.now() - 10 * 60 * 1000;
+    const existing = state.adminNotifications.find(
+      (n) => n.dedupeKey === dedupeKey && Date.parse(n.createdAt) >= tenMinAgo
+    );
+    if (existing) {
+      return existing;
+    }
+  }
   const channelsCfg = getAdminNotificationChannelsConfig(state);
   const notif: AdminNotificationItem = {
     id: `notif-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
     type: opts.type,
+    ...(dedupeKey ? { dedupeKey } : {}),
     title: opts.title.slice(0, 140),
     summary: opts.summary.slice(0, 320),
     clientName: opts.clientName.slice(0, 120),

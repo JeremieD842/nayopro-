@@ -19,6 +19,7 @@ import {
   sanitizeUser,
   saveDatabase,
 } from './store.ts';
+import { resolveInvoiceCategory, sealInvoiceRecord } from './invoiceSecurity.ts';
 import type {
   ConversationMessage,
   CurrencyCode,
@@ -451,9 +452,34 @@ export function registerCommerceRoutes(app: Express): void {
 
     const service = sanitizeText(req.body?.service, 140) || linkedQuote?.service || provider.profession;
     const description = sanitizeText(req.body?.description, 500) || linkedQuote?.proposal?.description || linkedQuote?.details || service;
-    const amountCdf = Math.round(Number(req.body?.amountCdf) || linkedQuote?.proposal?.totalCdf || 0);
     const currencyRaw = sanitizeText(req.body?.currency, 10).toUpperCase();
     const currency: CurrencyCode = currencyRaw === 'USD' ? 'USD' : currencyRaw === 'EUR' ? 'EUR' : 'CDF';
+    const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+    type SafeLineItem = { label: string; quantity: number; unitPrice: number; total: number };
+    const safeItems: SafeLineItem[] = rawItems
+      .slice(0, 20)
+      .map((it: Record<string, unknown>): SafeLineItem | null => {
+        const label = sanitizeText(it?.label, 120);
+        const qty = Math.max(1, Math.min(10000, Math.round(Number(it?.quantity) || 1)));
+        const unit = Math.max(0, Math.round(Number(it?.unitPrice) || 0));
+        return label && unit > 0 ? { label, quantity: qty, unitPrice: unit, total: qty * unit } : null;
+      })
+      .filter((v: SafeLineItem | null): v is SafeLineItem => Boolean(v));
+
+    const computedFromItems = safeItems.reduce((sum: number, item: SafeLineItem) => sum + item.total, 0);
+    const amountCdf = computedFromItems > 0
+      ? computedFromItems
+      : Math.round(Number(req.body?.amountCdf) || linkedQuote?.proposal?.totalCdf || 0);
+    const quantity = safeItems.length > 0
+      ? safeItems.reduce((sum: number, item: SafeLineItem) => sum + item.quantity, 0)
+      : Math.max(1, Math.round(Number(req.body?.quantity) || linkedQuote?.proposal?.quantity || 1));
+    const unitPriceCdf = safeItems.length === 1
+      ? safeItems[0].unitPrice
+      : Math.round(amountCdf / quantity);
+    const originalCurrency = sanitizeText(req.body?.originalCurrency, 10).toUpperCase() || currency;
+    const rawOriginalAmount = Number(req.body?.originalAmount);
+    const originalAmount = Number.isFinite(rawOriginalAmount) && rawOriginalAmount > 0 ? rawOriginalAmount : amountCdf;
+
     const paymentMethod = (sanitizeText(req.body?.paymentMethod, 40) || 'Mobile Money') as InvoiceRecord['paymentMethod'];
     const beforePhotos = Array.isArray(req.body?.beforePhotos)
       ? req.body.beforePhotos.map((p: unknown) => isSafeAttachmentDataUrl(p)).filter((v: string | undefined): v is string => Boolean(v)).slice(0, 3)
@@ -467,11 +493,13 @@ export function registerCommerceRoutes(app: Express): void {
       return;
     }
 
+    // Référence unique STRICTEMENT générée côté serveur (jamais par le navigateur)
     const invoiceNumber = generateNextMatricule('FAC');
     const invoice: InvoiceRecord = {
       id: `fac-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
       invoiceNumber,
       quoteId: linkedQuote?.id,
+      invoiceCategory: resolveInvoiceCategory(provider.accountCategory || provider.accountType),
       clientId: clientUser?.id || linkedQuote?.clientId || 'client-direct',
       clientName: clientUser?.name || linkedQuote?.clientName || sanitizeText(req.body?.clientName, 80) || 'Client NAYOpro',
       clientMatricule: clientUser?.matricule || linkedQuote?.clientMatricule || clientMatriculeInput || 'NAYO-CL-DIRECT',
@@ -482,8 +510,11 @@ export function registerCommerceRoutes(app: Express): void {
       providerPhone: provider.phone,
       service,
       description,
+      quantity,
+      unitPriceCdf,
       amountCdf,
       currency,
+      items: safeItems.length > 0 ? safeItems : undefined,
       paymentMethod,
       tvaApplicable: false,
       beforePhotos,
@@ -492,6 +523,22 @@ export function registerCommerceRoutes(app: Express): void {
       disputeFlagged: false,
       createdAt: new Date().toISOString(),
     };
+
+    // Aucune facture manuelle marquée payée sans confirmation réelle côté serveur !
+    sealInvoiceRecord(invoice, db.exchangeRates, {
+      category: invoice.invoiceCategory,
+      actorName: user?.name || provider.name,
+      actorRole: user?.role || 'PRESTATAIRE',
+      originalAmount,
+      originalCurrency,
+      paymentConfirmed: false,
+    });
+
+    const prevQuoteInvoiceId = linkedQuote?.invoiceId;
+    const prevQuoteLocked = linkedQuote?.locked;
+    const prevQuoteStatus = linkedQuote?.status;
+    const prevRevenue = provider.declaredRevenueCdf;
+
     db.invoices.unshift(invoice);
     if (linkedQuote) {
       linkedQuote.invoiceId = invoice.id;
@@ -499,6 +546,31 @@ export function registerCommerceRoutes(app: Express): void {
       if (linkedQuote.status !== 'Terminée') linkedQuote.status = 'Terminée';
     }
     provider.declaredRevenueCdf += amountCdf;
+
+    if (!saveDatabase()) {
+      db.invoices = db.invoices.filter((i) => i.id !== invoice.id);
+      if (linkedQuote) {
+        linkedQuote.invoiceId = prevQuoteInvoiceId;
+        linkedQuote.locked = prevQuoteLocked;
+        if (prevQuoteStatus) linkedQuote.status = prevQuoteStatus;
+      }
+      provider.declaredRevenueCdf = prevRevenue;
+      res.status(503).json({
+        error: 'Enregistrement serveur impossible. La facture n’a pas été émise, veuillez réessayer.',
+      });
+      return;
+    }
+
+    notifyAdminClientEvent(db, {
+      type: 'FACTURE',
+      dedupeKey: `inv_issued:${invoice.id}`,
+      title: `Facture officielle ${invoiceNumber}`,
+      summary: `${provider.name} → ${invoice.clientName} : ${amountCdf.toLocaleString('fr-FR')} CDF (en attente de paiement).`,
+      clientName: invoice.clientName,
+      commune: provider.commune,
+      refCode: invoiceNumber,
+      targetMenu: 'quotes',
+    });
 
     recordTraceability({
       category: 'FACTURE',
@@ -510,10 +582,9 @@ export function registerCommerceRoutes(app: Express): void {
       targetMatricule: invoice.clientMatricule,
       province: provider.province,
       commune: provider.commune,
-      summary: `Facture officielle ${invoiceNumber} générée (${amountCdf.toLocaleString('fr-FR')} CDF — TVA non applicable).`,
+      summary: `Facture officielle signée ${invoiceNumber} générée (${amountCdf.toLocaleString('fr-FR')} CDF — en attente de paiement).`,
       refCode: invoiceNumber,
     });
-    saveDatabase();
     res.status(201).json({ invoice });
   });
 
@@ -820,10 +891,23 @@ export function registerCommerceRoutes(app: Express): void {
       return;
     }
     const db = getDb();
+    expireOutdatedSubscriptions();
     const materialId = sanitizeText(req.body?.materialId, 60);
     const material = db.materials.find((m) => m.id === materialId);
     if (!material) {
       res.status(404).json({ error: 'Matériau introuvable.' });
+      return;
+    }
+    if (material.visible === false) {
+      res.status(403).json({ error: 'Ce produit n’est plus disponible publiquement.' });
+      return;
+    }
+    const seller = (db.providers || []).find((p) => p.id === material.sellerId);
+    if (seller && seller.subscriptionStatus !== 'ACTIF') {
+      res.status(409).json({
+        error: 'Ce vendeur est actuellement expiré (conservé en corbeille). Ses produits ne sont plus disponibles à la commande.',
+        code: 'SELLER_EXPIRED_IN_TRASH',
+      });
       return;
     }
     if (material.inStock === false) {
@@ -1184,13 +1268,14 @@ export function registerCommerceRoutes(app: Express): void {
     res.status(201).json({ report, autoPaused });
   });
 
-  // MODULE EMPLOI & STAGES (SKILLS TO JOBS)
+  // MODULE EMPLOI & STAGES (SKILLS TO JOBS — PHASE 4 SÉCURISÉ)
   app.post('/api/jobs', requireAuth, requireRole('ENTREPRISE', 'ADMIN'), (req: AuthenticatedRequest, res) => {
     const db = getDb();
     const user = db.users.find((u) => u.id === req.authUser!.id)!;
     let companyId = 'comp-1';
     let companyName = 'Congo Bâtiment & Négoce SARL';
     let companyProvince = 'Kinshasa';
+    let companyCountry = 'RDC';
 
     if (user.role === 'ENTREPRISE') {
       const company = db.providers.find((p) => p.id === user.providerId);
@@ -1201,17 +1286,57 @@ export function registerCommerceRoutes(app: Express): void {
         });
         return;
       }
+      // Phase 4 : recrutement (local et international) réservé aux entreprises inscrites ET vérifiées
+      if (company.verified !== true) {
+        res.status(403).json({
+          error: 'Seules les entreprises inscrites et vérifiées par l’Admin NAYOpro peuvent publier des offres (y compris à l’international).',
+        });
+        return;
+      }
       companyId = company.id;
       companyName = company.name;
       companyProvince = company.province || 'Kinshasa';
+      companyCountry = (company as { country?: string }).country || 'RDC';
+
+      const jobRate = checkPublicActionRateLimit(`company-jobs:${companyId}`, 10, 24 * 60 * 60 * 1000);
+      if (!jobRate.allowed) {
+        res.setHeader('Retry-After', String(jobRate.retryAfterSec));
+        res.status(429).json({
+          code: 'QUOTA_EXCEEDED',
+          error: 'Quota journalier atteint : maximum 10 offres d’emploi soumises par 24h par entreprise.',
+        });
+        return;
+      }
+      const companyJobs = (db.jobs || []).filter((j) => j.companyId === companyId);
+      const pendingJobs = companyJobs.filter((j) => j.status === 'EN ATTENTE');
+      if (pendingJobs.length >= 10) {
+        res.status(403).json({
+          code: 'QUOTA_EXCEEDED',
+          error: 'Quota atteint : maximum 10 offres d’emploi en attente de validation par entreprise.',
+        });
+        return;
+      }
+      const activeOrPendingJobs = companyJobs.filter(
+        (j) => j.status === 'EN ATTENTE' || j.status === 'VALIDÉE'
+      );
+      if (activeOrPendingJobs.length >= 30) {
+        res.status(403).json({
+          code: 'QUOTA_EXCEEDED',
+          error: 'Quota serveur atteint : maximum 30 offres d’emploi actives ou en attente par entreprise.',
+        });
+        return;
+      }
     }
 
     const title = sanitizeText(req.body?.title, 120);
     const typeRaw = sanitizeText(req.body?.type, 40) as JobOfferType;
-    const validTypes: JobOfferType[] = ['Emploi CDI', 'CDD', 'Stage', 'Mission'];
+    const validTypes: JobOfferType[] = ['Emploi CDI', 'CDD', 'Stage', 'Mission', 'Freelance'];
+    const country = sanitizeText(req.body?.country, 80) || companyCountry || 'RDC';
+    const isInternational = Boolean(req.body?.isInternational) || country.toUpperCase() !== 'RDC';
     const province = sanitizeText(req.body?.province, 60) || companyProvince;
     const commune = sanitizeText(req.body?.commune, 60);
     const domain = sanitizeText(req.body?.domain, 80) || 'Services & Commerce';
+    const conditions = sanitizeText(req.body?.conditions, 400) || undefined;
     const salaryLabel = sanitizeText(req.body?.salaryLabel, 80) || 'À discuter';
     const rawSalaryCdf = Number(req.body?.salaryCdf);
     const salaryCdf =
@@ -1229,7 +1354,13 @@ export function registerCommerceRoutes(app: Express): void {
           .filter(Boolean);
 
     if (!title || !validTypes.includes(typeRaw) || !commune || !description || !deadline) {
-      res.status(400).json({ error: 'Veuillez compléter tous les champs de l’offre.' });
+      res.status(400).json({ error: 'Veuillez compléter tous les champs obligatoires de l’offre.' });
+      return;
+    }
+
+    const parsedDeadline = Date.parse(deadline);
+    if (!Number.isFinite(parsedDeadline)) {
+      res.status(400).json({ error: 'Date limite invalide (format attendu AAAA-MM-JJ).' });
       return;
     }
 
@@ -1245,6 +1376,9 @@ export function registerCommerceRoutes(app: Express): void {
       title,
       type: typeRaw,
       domain,
+      country,
+      isInternational,
+      conditions,
       province,
       commune,
       salaryCdf,
@@ -1253,13 +1387,20 @@ export function registerCommerceRoutes(app: Express): void {
       skills: skillsInput.slice(0, 8),
       deadline,
       positions,
+      reportCount: 0,
       // L'offre part en EN ATTENTE, l'ADMIN doit la valider avant publication
       status: 'EN ATTENTE',
       createdAt: new Date().toISOString(),
     };
 
     db.jobs.unshift(job);
-    saveDatabase();
+    if (!saveDatabase()) {
+      db.jobs = db.jobs.filter((j) => j.id !== job.id);
+      res.status(503).json({
+        error: 'Enregistrement temporairement indisponible. Votre offre n’a pas été soumise, veuillez réessayer.',
+      });
+      return;
+    }
     res.status(201).json({
       job,
       message: "Offre soumise ! Elle est en attente de validation par l'Admin NAYOpro avant publication.",
@@ -1279,26 +1420,78 @@ export function registerCommerceRoutes(app: Express): void {
       return;
     }
 
+    // Phase 4 : bloquer si l'entreprise n'est plus active/vérifiée (pour les offres rattachées)
+    const owningCompany = db.providers.find((p) => p.id === job.companyId);
+    if (owningCompany && (owningCompany.subscriptionStatus !== 'ACTIF' || owningCompany.verified !== true)) {
+      res.status(409).json({
+        error: 'Cette entreprise n’est actuellement plus active ou vérifiée. La candidature est bloquée par sécurité.',
+      });
+      return;
+    }
+
+    // Phase 4 : bloquer si la date limite est dépassée
+    const deadlineMs = Date.parse(job.deadline);
+    if (Number.isFinite(deadlineMs)) {
+      // Fin de journée UTC/locale pour la date limite au format AAAA-MM-JJ
+      const endOfDeadlineMs = /^\d{4}-\d{2}-\d{2}$/.test(job.deadline.trim())
+        ? deadlineMs + 24 * 60 * 60 * 1000 - 1
+        : deadlineMs;
+      if (Date.now() > endOfDeadlineMs) {
+        res.status(400).json({ error: 'La date limite de candidature pour cette offre est dépassée.' });
+        return;
+      }
+    }
+
+    // Phase 4 : empêcher les candidatures en double
+    const alreadyApplied = db.applications.some(
+      (a) => a.jobId === job.id && a.candidateUserId === user.id
+    );
+    if (alreadyApplied) {
+      res.status(409).json({ error: 'Vous avez déjà postulé à cette offre.' });
+      return;
+    }
+
+    // Phase 4 : consentement explicite obligatoire avant tout partage du CV/contact
+    const consentShare = req.body?.consentShare === true;
+    if (!consentShare) {
+      res.status(400).json({
+        error: 'Veuillez cocher votre consentement explicite avant de partager votre CV et vos coordonnées avec cette entreprise.',
+      });
+      return;
+    }
+
     const fullName = sanitizeText(req.body?.fullName, 120) || user.name;
     const whatsapp = sanitizeText(req.body?.whatsapp, 40) || user.phone;
-    const email = '';
+    const email = sanitizeText(req.body?.email, 160) || '';
     const province = sanitizeText(req.body?.province, 60) || user.province || job.province || 'Kinshasa';
     const commune = sanitizeText(req.body?.commune, 60) || user.commune;
     const skills = sanitizeText(req.body?.skills, 300);
     const presentation = sanitizeText(req.body?.presentation, 1000);
     const cvFileName = sanitizeText(req.body?.cvFileName, 120) || undefined;
-    const cvDataUrl = isSafeAttachmentDataUrl(req.body?.cvDataUrl);
+    const cvDataUrlRaw = req.body?.cvDataUrl;
+    const cvDataUrl = cvDataUrlRaw ? isSafeAttachmentDataUrl(cvDataUrlRaw) : undefined;
+
+    if (cvDataUrlRaw && !cvDataUrl) {
+      res.status(400).json({
+        error: 'Format de CV refusé. Seuls les fichiers PDF, PNG, JPEG ou WebP de taille raisonnable sont acceptés.',
+      });
+      return;
+    }
 
     if (!fullName || !whatsapp || !commune || !skills || !presentation) {
       res.status(400).json({ error: 'Veuillez renseigner votre nom, WhatsApp, ville/commune, compétences et présentation.' });
       return;
     }
 
+    const hadJobMatricule = Boolean(user.jobMatricule);
+    const prevJobMatricule = user.jobMatricule;
+    const prevJobStatus = user.jobStatus;
     if (!user.jobMatricule) {
       user.jobMatricule = generateNextMatricule('CV');
       user.jobStatus = 'EN ATTENTE';
     }
 
+    const nowIso = new Date().toISOString();
     const application = {
       id: `app-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
       jobId: job.id,
@@ -1317,11 +1510,13 @@ export function registerCommerceRoutes(app: Express): void {
       presentation,
       cvFileName,
       cvDataUrl,
+      consentShare: true,
+      consentAt: nowIso,
+      cvVisibility: 'ENTREPRISES_VERIFIEES' as const,
       status: 'Envoyée' as const,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
     };
-    db.applications.unshift(application);
-    db.cvLogs.unshift({
+    const cvLogEntry = {
       id: `cvl-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
       applicationId: application.id,
       jobId: job.id,
@@ -1330,9 +1525,24 @@ export function registerCommerceRoutes(app: Express): void {
       candidateMatricule: user.jobMatricule,
       companyId: job.companyId,
       companyName: job.companyName,
-      action: 'ENVOYÉ',
-      createdAt: new Date().toISOString(),
-    });
+      action: 'ENVOYÉ' as const,
+      createdAt: nowIso,
+    };
+    db.applications.unshift(application);
+    db.cvLogs.unshift(cvLogEntry);
+    if (!saveDatabase()) {
+      db.applications = db.applications.filter((a) => a.id !== application.id);
+      db.cvLogs = db.cvLogs.filter((l) => l.id !== cvLogEntry.id);
+      if (!hadJobMatricule) {
+        user.jobMatricule = prevJobMatricule;
+        user.jobStatus = prevJobStatus;
+      }
+      res.status(503).json({
+        error: 'Enregistrement serveur impossible pour le moment. Votre candidature n’a pas été confirmée, veuillez réessayer.',
+      });
+      return;
+    }
+
     recordTraceability({
       category: 'CV',
       actorUserId: user.id,
@@ -1342,16 +1552,15 @@ export function registerCommerceRoutes(app: Express): void {
       targetName: job.companyName,
       province,
       commune,
-      summary: `CV envoyé pour "${job.title}" (${user.jobMatricule}).`,
+      summary: `CV envoyé avec consentement explicite pour "${job.title}" (${user.jobMatricule}).`,
       refCode: user.jobMatricule,
     });
-    saveDatabase();
 
     res.status(201).json({
       application,
       user: sanitizeUser(user),
       jobMatricule: user.jobMatricule,
-      message: `Candidature envoyée avec votre Code Matricule ${user.jobMatricule}. Contactez l'Administrateur NAYOpro sur WhatsApp pour activation.`,
+      message: `Candidature enregistrée avec votre Code Matricule ${user.jobMatricule} et votre consentement de partage.`,
     });
   });
 
@@ -1361,6 +1570,13 @@ export function registerCommerceRoutes(app: Express): void {
     const user = db.users.find((u) => u.id === req.authUser!.id);
     if (!appItem || !user) {
       res.status(404).json({ error: 'Candidature introuvable.' });
+      return;
+    }
+    // Phase 4 : seule l'entreprise destinataire de la candidature ou l'Admin peut journaliser une consultation/contact
+    const isAdmin = user.role === 'ADMIN';
+    const isOwningCompany = user.role === 'ENTREPRISE' && Boolean(user.providerId) && appItem.companyId === user.providerId;
+    if (!isAdmin && !isOwningCompany) {
+      res.status(403).json({ error: 'Accès interdit : seule l’entreprise concernée ou l’Admin peut enregistrer une action sur ce CV.' });
       return;
     }
     const actionRaw = sanitizeText(req.body?.action, 20).toUpperCase();
@@ -1378,6 +1594,11 @@ export function registerCommerceRoutes(app: Express): void {
       createdAt: new Date().toISOString(),
     };
     db.cvLogs.unshift(entry);
+    if (!saveDatabase()) {
+      db.cvLogs = db.cvLogs.filter((l) => l.id !== entry.id);
+      res.status(503).json({ error: 'Enregistrement indisponible. Action non sauvegardée.' });
+      return;
+    }
     recordTraceability({
       category: 'CV',
       actorUserId: user.id,
@@ -1388,7 +1609,6 @@ export function registerCommerceRoutes(app: Express): void {
       summary: `CV ${action.toLowerCase()} par ${user.name} (${appItem.jobTitle}).`,
       refCode: appItem.matricule,
     });
-    saveDatabase();
     res.status(201).json({ log: entry });
   });
 
@@ -1409,8 +1629,13 @@ export function registerCommerceRoutes(app: Express): void {
       res.status(400).json({ error: 'Statut invalide.' });
       return;
     }
+    const prevStatus = appItem.status;
     appItem.status = status;
-    saveDatabase();
+    if (!saveDatabase()) {
+      appItem.status = prevStatus;
+      res.status(503).json({ error: 'Enregistrement indisponible. Statut non modifié.' });
+      return;
+    }
     res.json({ application: appItem });
   });
 

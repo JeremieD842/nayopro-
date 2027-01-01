@@ -28,6 +28,7 @@ import { ExpertsView, type ExpertMarketProduct } from './components/ExpertsView.
 import { CielOuvertMarketView } from './components/CielOuvertMarketView.tsx';
 import { HomeView } from './components/HomeView.tsx';
 import { IntroIconSplash } from './components/IntroIconSplash.tsx';
+import { InvoiceVerifyView } from './components/InvoiceVerifyView.tsx';
 import { JobsView } from './components/JobsView.tsx';
 import { MarketView } from './components/MarketView.tsx';
 import { NayoAssistantChat } from './components/NayoAssistantChat.tsx';
@@ -43,6 +44,7 @@ import { ProviderCompanyDashboard } from './components/ProviderCompanyDashboard.
 import { QuoteFlowModal } from './components/QuoteFlowModal.tsx';
 import { SosModal } from './components/SosModal.tsx';
 import { StandbyScreensaver } from './components/StandbyScreensaver.tsx';
+import { StripeReturnPage } from './components/StripeReturnPage.tsx';
 import { SubscriptionPage } from './components/SubscriptionPage.tsx';
 import { SubscriptionTickerBanner } from './components/SubscriptionTickerBanner.tsx';
 import {
@@ -159,6 +161,7 @@ import {
 } from './lib/security.ts';
 import { playQuoteChime } from './lib/v5Assets.ts';
 import type {
+  AppLanguage,
   AppSettingsConfig,
   BillboardAd,
   BillboardZonePricing,
@@ -267,6 +270,19 @@ function isConditionsUrl(pathname?: string): boolean {
   return (pathname ?? window.location.pathname).toLowerCase().endsWith('/conditions-nayopro');
 }
 
+function isVerifyInvoiceUrl(pathname?: string): boolean {
+  if (typeof window === 'undefined') return false;
+  return (pathname ?? window.location.pathname).toLowerCase().endsWith('/verifier-facture');
+}
+
+function isStripeReturnUrl(pathname?: string, search?: string): boolean {
+  if (typeof window === 'undefined') return false;
+  const cleanPath = (pathname ?? window.location.pathname).toLowerCase().replace(/\/+$/, '');
+  if (cleanPath.endsWith('/paiement-stripe')) return true;
+  const sp = new URLSearchParams(search ?? window.location.search);
+  return sp.has('stripe_status') || (sp.has('status') && sp.has('session_id'));
+}
+
 interface SosContext {
   counterpartName?: string;
   counterpartMatricule?: string;
@@ -282,7 +298,7 @@ interface AppContentProps {
 }
 
 function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
-  const { lang, tr, syncAdminLanguageConfig } = useLanguage();
+  const { lang, setLang, tr, syncAdminLanguageConfig } = useLanguage();
   const { currency } = useCurrency();
   const { country, detectedCountryCode } = useCountryLanguage();
   const [countryStatuses, setCountryStatuses] = useState<Record<string, CountryRestrictionStatus>>({});
@@ -358,6 +374,8 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
     if (typeof window === 'undefined') return 'home';
     if (isHiddenAdminUrl(window.location.pathname)) return 'home';
     if (isConditionsUrl(window.location.pathname)) return 'conditions';
+    if (isVerifyInvoiceUrl(window.location.pathname)) return 'verify-invoice';
+    if (isStripeReturnUrl(window.location.pathname, window.location.search)) return 'stripe-return';
     if (isClientLoginPathname(window.location.pathname) || isClientSignupPathname(window.location.pathname)) {
       return 'profile';
     }
@@ -1468,6 +1486,10 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       }
       if (isConditionsUrl(nextPath)) {
         setActiveTab('conditions');
+      } else if (isVerifyInvoiceUrl(nextPath)) {
+        setActiveTab('verify-invoice');
+      } else if (isStripeReturnUrl(nextPath, window.location.search)) {
+        setActiveTab('stripe-return');
       } else if (isClientLoginPathname(nextPath)) {
         setAuthInitialMode('login');
         setActiveTab('profile');
@@ -1494,7 +1516,11 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
         }
       } else if (nextHash === '#ciel-ouvert') {
         setActiveTab('ciel-ouvert');
-      } else if (activeTab === 'conditions') {
+      } else if (
+        activeTab === 'conditions' ||
+        activeTab === 'verify-invoice' ||
+        activeTab === 'stripe-return'
+      ) {
         setActiveTab('home');
       }
     };
@@ -1522,6 +1548,33 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       existing.remove();
     }
   }, [currentPathname, currentUser?.role]);
+
+  // Synchronise la langue explicitement choisie avec le compte connecté (sans jamais écraser un choix local explicite)
+  useEffect(() => {
+    if (!currentUser || isClientPreviewUser(currentUser)) return;
+    const onUserLangChanged = (ev: Event) => {
+      const nextLang = (ev as CustomEvent<string>).detail;
+      if (!nextLang || !['fr', 'en', 'ln', 'sw', 'pt', 'es'].includes(nextLang)) return;
+      if (currentUser.preferredLanguage === nextLang) return;
+      void api.updatePreferredLanguage(nextLang as AppLanguage).catch(() => {});
+    };
+    window.addEventListener('nayopro_user_lang_changed', onUserLangChanged);
+    return () => window.removeEventListener('nayopro_user_lang_changed', onUserLangChanged);
+  }, [currentUser]);
+
+  useEffect(() => {
+    if (!currentUser?.preferredLanguage) return;
+    try {
+      if (typeof window !== 'undefined' && window.localStorage?.getItem('nayopro_user_lang_choice')) {
+        return; // Ne jamais écraser un choix explicite local
+      }
+    } catch {
+      // ignore storage restrictions
+    }
+    if (currentUser.preferredLanguage !== lang) {
+      setLang(currentUser.preferredLanguage);
+    }
+  }, [currentUser?.id, currentUser?.preferredLanguage, lang, setLang]);
 
   const DEFAULT_TAB_ANCHOR: Partial<Record<MainTab, string>> = {
     home: 'accueil',
@@ -1559,7 +1612,17 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
       if (tab === 'conditions' && !window.location.pathname.endsWith('/conditions-nayopro')) {
         window.history.pushState(null, '', '/conditions-nayopro');
         setCurrentPathname('/conditions-nayopro');
-      } else if (tab !== 'conditions' && window.location.pathname.endsWith('/conditions-nayopro')) {
+      } else if (tab === 'verify-invoice' && !window.location.pathname.endsWith('/verifier-facture')) {
+        window.history.pushState(null, '', '/verifier-facture');
+        setCurrentPathname('/verifier-facture');
+      } else if (
+        tab !== 'conditions' &&
+        tab !== 'verify-invoice' &&
+        tab !== 'stripe-return' &&
+        (window.location.pathname.endsWith('/conditions-nayopro') ||
+          window.location.pathname.endsWith('/verifier-facture') ||
+          window.location.pathname.endsWith('/paiement-stripe'))
+      ) {
         window.history.pushState(null, '', '/');
         setCurrentPathname('/');
       }
@@ -3382,6 +3445,8 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
               />
             )}
 
+            {activeTab === 'verify-invoice' && <InvoiceVerifyView />}
+
             {activeTab === 'subscription' && (
               <SubscriptionPage
                 currentUser={currentUser}
@@ -3397,6 +3462,42 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
                 initialTier={standbySubTier}
                 initialPlanId={selectedSubPlanId}
                 globalMessage={globalMessage}
+              />
+            )}
+
+            {activeTab === 'stripe-return' && (
+              <StripeReturnPage
+                currentUser={currentUser}
+                onActivated={({ user, provider }) => {
+                  if (user) {
+                    setCurrentUser((prev) => (prev ? { ...prev, ...user } : user));
+                  }
+                  if (provider) {
+                    setCurrentProvider(provider);
+                  }
+                  void fetchBootstrap();
+                }}
+                onGoToSubscription={() => {
+                  if (typeof window !== 'undefined') {
+                    window.history.pushState(null, '', '/#abonnement');
+                    setCurrentPathname('/');
+                  }
+                  navigateTo('subscription');
+                }}
+                onGoToProfile={() => {
+                  if (typeof window !== 'undefined') {
+                    window.history.pushState(null, '', '/#profil');
+                    setCurrentPathname('/');
+                  }
+                  navigateTo('profile');
+                }}
+                onGoHome={() => {
+                  if (typeof window !== 'undefined') {
+                    window.history.pushState(null, '', '/');
+                    setCurrentPathname('/');
+                  }
+                  navigateTo('home');
+                }}
               />
             )}
 

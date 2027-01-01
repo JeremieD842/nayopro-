@@ -43,21 +43,7 @@ export const NayoProtectionClaimsModule: React.FC<NayoProtectionClaimsModuleProp
     if (saved) {
       try { return JSON.parse(saved); } catch { /* fallback */ }
     }
-    return [
-      {
-        id: 'claim-1',
-        vendorId: currentUser?.id || 'v-demo',
-        vendorName: currentUser?.name || 'Boutique Exemple Kinshasa',
-        clientName: 'Client Nayo',
-        reason: 'Retard de livraison et article non conforme',
-        severity: 'PETITE',
-        deadlineHours: 72,
-        createdAt: new Date(Date.now() - 20 * 3600000).toISOString(),
-        hoursElapsed: 20,
-        status: 'OUVERTE',
-        verifiedCount: 1,
-      },
-    ];
+    return [];
   });
 
   const [showNewClaimModal, setShowNewClaimModal] = useState(false);
@@ -93,10 +79,10 @@ export const NayoProtectionClaimsModule: React.FC<NayoProtectionClaimsModuleProp
     setClaimSuccessMsg(
       tx(
         lang,
-        'Réclamation enregistrée ! Message automatique envoyé au vendeur : "Tu as une réclamation. Tu dois passer au Centre NAYO PRO pour régler."',
-        'Réclamation enregistrée.',
-        'Claim registered! Automatic message sent to vendor.',
-        'Malalamishi yamesajiliwa!'
+        'Brouillon enregistré uniquement sur cet appareil. La transmission serveur et l’envoi automatique au vendeur ne sont pas encore activés : contactez l’Administrateur NAYOpro pour ouvrir une réclamation officielle.',
+        'Brouillon enregistré localement uniquement (aucun message envoyé au vendeur).',
+        'Draft saved locally on this device only. No automatic message was sent to the vendor.',
+        'Rasimu imehifadhiwa kwenye kifaa hiki pekee. Hakuna ujumbe uliotumwa kwa muuzaji.'
       )
     );
   };

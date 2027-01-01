@@ -221,8 +221,34 @@ export function registerChatRoutes(app: Express): void {
   app.post('/api/espace', requireAuth, (req: AuthenticatedRequest, res) => {
     const db = getDb();
     const user = db.users.find((u) => u.id === req.authUser!.id);
-    if (!user) {
-      res.status(404).json({ error: 'Compte introuvable.' });
+    if (!user || user.suspended) {
+      res.status(user ? 403 : 404).json({ error: user ? 'Compte suspendu : publication bloquée.' : 'Compte introuvable.' });
+      return;
+    }
+    const postRate = checkPublicActionRateLimit(`espace-post:${user.id}`, 5, 60 * 60 * 1000);
+    if (!postRate.allowed) {
+      res.setHeader('Retry-After', String(postRate.retryAfterSec));
+      res.status(429).json({
+        code: 'QUOTA_EXCEEDED',
+        error: `Limite atteinte : max 5 publications par heure. Réessayez dans ${Math.ceil(postRate.retryAfterSec / 60)} min.`,
+      });
+      return;
+    }
+    const oneDayAgoMs = Date.now() - 24 * 60 * 60 * 1000;
+    const userPosts = (db.espacePosts || []).filter((p) => p.authorUserId === user.id && !p.hidden);
+    const postsLast24h = userPosts.filter((p) => (Date.parse(p.createdAt) || 0) >= oneDayAgoMs).length;
+    if (user.role !== 'ADMIN' && postsLast24h >= 15) {
+      res.status(429).json({
+        code: 'QUOTA_EXCEEDED',
+        error: 'Quota journalier atteint : maximum 15 publications Communauté par 24h.',
+      });
+      return;
+    }
+    if (user.role !== 'ADMIN' && userPosts.length >= 100) {
+      res.status(403).json({
+        code: 'QUOTA_EXCEEDED',
+        error: 'Quota serveur atteint : maximum 100 publications actives par membre dans la Communauté.',
+      });
       return;
     }
     const typeRaw = sanitizeText(req.body?.type, 20).toUpperCase();
@@ -332,7 +358,7 @@ export function registerChatRoutes(app: Express): void {
 
     db.espacePosts.unshift(post);
     saveDatabase();
-    res.status(201).json({ post });
+    res.status(201).json({ post: req.authUser?.role === 'ADMIN' ? post : sanitizePublicEspacePost(post) });
   });
 
   app.post('/api/espace/:id/like', requireAuth, (req: AuthenticatedRequest, res) => {
@@ -347,7 +373,7 @@ export function registerChatRoutes(app: Express): void {
     if (idx >= 0) post.likes.splice(idx, 1);
     else post.likes.push(uid);
     saveDatabase();
-    res.json({ post });
+    res.json({ post: req.authUser?.role === 'ADMIN' ? post : sanitizePublicEspacePost(post) });
   });
 
   app.post('/api/espace/:id/comment', requireAuth, (req: AuthenticatedRequest, res) => {
@@ -356,6 +382,42 @@ export function registerChatRoutes(app: Express): void {
     const user = db.users.find((u) => u.id === req.authUser!.id);
     if (!post || !user) {
       res.status(404).json({ error: 'Publication introuvable.' });
+      return;
+    }
+    if (user.suspended) {
+      res.status(403).json({ error: 'Compte suspendu : commentaire bloqué.' });
+      return;
+    }
+    const cmtRate = checkPublicActionRateLimit(`espace-comment:${user.id}`, 15, 10 * 60 * 1000);
+    if (!cmtRate.allowed) {
+      res.setHeader('Retry-After', String(cmtRate.retryAfterSec));
+      res.status(429).json({
+        code: 'QUOTA_EXCEEDED',
+        error: 'Trop de commentaires envoyés en peu de temps. Patientez quelques minutes.',
+      });
+      return;
+    }
+    if ((post.comments || []).length >= 200) {
+      res.status(403).json({
+        code: 'QUOTA_EXCEEDED',
+        error: 'Limite atteinte : maximum 200 commentaires sur une même publication.',
+      });
+      return;
+    }
+    const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+    let userComments24h = 0;
+    for (const ep of db.espacePosts || []) {
+      for (const c of ep.comments || []) {
+        if (c.authorUserId === user.id && (Date.parse(c.createdAt) || 0) >= dayAgo) {
+          userComments24h += 1;
+        }
+      }
+    }
+    if (user.role !== 'ADMIN' && userComments24h >= 60) {
+      res.status(429).json({
+        code: 'QUOTA_EXCEEDED',
+        error: 'Quota journalier atteint : maximum 60 commentaires Communauté par 24h.',
+      });
       return;
     }
     const text = sanitizeText(req.body?.text, 400);
@@ -372,7 +434,7 @@ export function registerChatRoutes(app: Express): void {
       createdAt: new Date().toISOString(),
     });
     saveDatabase();
-    res.status(201).json({ post });
+    res.status(201).json({ post: req.authUser?.role === 'ADMIN' ? post : sanitizePublicEspacePost(post) });
   });
 
   app.post('/api/espace/:id/report', requireAuth, (req: AuthenticatedRequest, res) => {

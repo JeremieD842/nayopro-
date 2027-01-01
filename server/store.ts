@@ -60,6 +60,7 @@ import type {
   ContactMessageRecord,
   ConversationThread,
   CvActivityLog,
+  CvItem,
   DepartmentItem,
   EspacePost,
   ExchangeRates,
@@ -237,6 +238,16 @@ export interface DatabaseState {
   }>;
   jobs: JobOffer[];
   applications: JobApplication[];
+  candidateCvs?: CvItem[];
+  jobReports?: Array<{
+    id: string;
+    jobId: string;
+    jobTitle: string;
+    companyId: string;
+    reporterUserId: string;
+    reason: string;
+    createdAt: string;
+  }>;
   portfolio: PortfolioEntry[];
   adminLogs: AdminLogEntry[];
   activationLogs?: import('../shared/rule33Merit.ts').AccountActivationLogEntry[];
@@ -810,6 +821,7 @@ export const CIEL_OUVERT_FORMULA_DEFS: Record<CielOuvertFormulaId, Omit<CielOuve
     subtitle: '5 photos · 1 vidéo · Live max 2h',
     maxPhotos: 5,
     maxVideos: 1,
+    maxProducts: 5,
     maxLiveMinutes: 120,
     isMultiDayCapable: false,
   },
@@ -820,6 +832,7 @@ export const CIEL_OUVERT_FORMULA_DEFS: Record<CielOuvertFormulaId, Omit<CielOuve
     subtitle: '15 photos · 3 vidéos · Live max 6h',
     maxPhotos: 15,
     maxVideos: 3,
+    maxProducts: 15,
     maxLiveMinutes: 360,
     isMultiDayCapable: false,
   },
@@ -830,6 +843,7 @@ export const CIEL_OUVERT_FORMULA_DEFS: Record<CielOuvertFormulaId, Omit<CielOuve
     subtitle: '25 photos · 6 vidéos · Live max 10h',
     maxPhotos: 25,
     maxVideos: 6,
+    maxProducts: 30,
     maxLiveMinutes: 600,
     isMultiDayCapable: false,
   },
@@ -840,6 +854,7 @@ export const CIEL_OUVERT_FORMULA_DEFS: Record<CielOuvertFormulaId, Omit<CielOuve
     subtitle: '40 photos · 10 vidéos · Live du début à la fin programmée (× nb jours)',
     maxPhotos: 40,
     maxVideos: 10,
+    maxProducts: 60,
     maxLiveMinutes: 1440,
     isMultiDayCapable: true,
   },
@@ -886,6 +901,8 @@ export function getEffectiveCielOuvertFormulaDef(
   const custom = schedule?.formulaLimits?.[formulaId];
   const maxPhotos = Math.max(1, Math.min(500, Math.round(Number(custom?.maxPhotos ?? base.maxPhotos) || base.maxPhotos)));
   const maxVideos = Math.max(0, Math.min(100, Math.round(Number(custom?.maxVideos ?? base.maxVideos) ?? base.maxVideos)));
+  const baseMaxProducts = base.maxProducts ?? 10;
+  const maxProducts = Math.max(1, Math.min(500, Math.round(Number(custom?.maxProducts ?? baseMaxProducts) || baseMaxProducts)));
   const rawLive = custom?.maxLiveMinutes !== undefined ? Number(custom.maxLiveMinutes) : base.maxLiveMinutes;
   const maxLiveMinutes = Number.isFinite(rawLive)
     ? Math.max(0, Math.min(10080, Math.round(rawLive)))
@@ -923,6 +940,7 @@ export function getEffectiveCielOuvertFormulaDef(
     durationLabel,
     maxPhotos,
     maxVideos,
+    maxProducts,
     maxLiveMinutes: effectiveLiveMinutes,
     liveAllowed,
     bannerIncluded,
@@ -937,21 +955,25 @@ export function getDefaultCielOuvertLimits(): Record<CielOuvertFormulaId, CielOu
     '2H': {
       maxPhotos: CIEL_OUVERT_FORMULA_DEFS['2H'].maxPhotos,
       maxVideos: CIEL_OUVERT_FORMULA_DEFS['2H'].maxVideos,
+      maxProducts: CIEL_OUVERT_FORMULA_DEFS['2H'].maxProducts,
       maxLiveMinutes: CIEL_OUVERT_FORMULA_DEFS['2H'].maxLiveMinutes,
     },
     '6H': {
       maxPhotos: CIEL_OUVERT_FORMULA_DEFS['6H'].maxPhotos,
       maxVideos: CIEL_OUVERT_FORMULA_DEFS['6H'].maxVideos,
+      maxProducts: CIEL_OUVERT_FORMULA_DEFS['6H'].maxProducts,
       maxLiveMinutes: CIEL_OUVERT_FORMULA_DEFS['6H'].maxLiveMinutes,
     },
     '10H': {
       maxPhotos: CIEL_OUVERT_FORMULA_DEFS['10H'].maxPhotos,
       maxVideos: CIEL_OUVERT_FORMULA_DEFS['10H'].maxVideos,
+      maxProducts: CIEL_OUVERT_FORMULA_DEFS['10H'].maxProducts,
       maxLiveMinutes: CIEL_OUVERT_FORMULA_DEFS['10H'].maxLiveMinutes,
     },
     '24H': {
       maxPhotos: CIEL_OUVERT_FORMULA_DEFS['24H'].maxPhotos,
       maxVideos: CIEL_OUVERT_FORMULA_DEFS['24H'].maxVideos,
+      maxProducts: CIEL_OUVERT_FORMULA_DEFS['24H'].maxProducts,
       maxLiveMinutes: CIEL_OUVERT_FORMULA_DEFS['24H'].maxLiveMinutes,
     },
   };
@@ -1031,6 +1053,8 @@ export function getCielOuvertFormulasList(
 export function sanitizePublicCielOuvertTable(table: CielOuvertTableRecord): CielOuvertTableRecord {
   return {
     ...table,
+    sellerPhone: '',
+    transactionRef: undefined,
     voterCardRef: table.voterCardRef ? 'VÉRIFIÉE' : '',
     sellerEmail: undefined,
   };
@@ -3725,21 +3749,38 @@ export function sanitizeUserForAdmin(user: StoredUser): UserAccount {
 }
 
 export function sanitizePublicProvider(provider: ExpertProfile): ExpertProfile {
-  // Sécurité Règle 22 : on ne divulgue jamais l'email, l'avenue, la parcelle, le téléphone,
+  // Sécurité Règle 22 : on ne divulgue jamais l'email, l'avenue, la parcelle, le téléphone/WhatsApp,
   // ni aucun document privé (pièce d'identité KYC, diplôme, vidéo de vérification) publiquement.
-  const safeCopy = {
-    ...provider,
+  const raw = provider as ExpertProfile & {
+    telephone?: string;
+    voterCardRef?: string;
+    idDocPhotoUrl?: string;
+    verificationVideoUrl?: string;
+    avenue?: string;
+    parcelNumber?: string;
+    address?: string;
+  };
+  const {
+    telephone: _tel,
+    voterCardRef: _vcr,
+    idDocPhotoUrl: _idp,
+    verificationVideoUrl: _vvu,
+    avenue: _av,
+    parcelNumber: _pn,
+    address: _addr,
+    ...rest
+  } = raw;
+  const safeCopy: ExpertProfile = {
+    ...rest,
     verified: isExpertVerifiedStrict(provider),
     phone: '',
+    whatsapp: '',
     email: '',
     hasContact: true,
     idDocumentDataUrl: undefined,
     regulatedCertDataUrl: undefined,
     diplomaDocUrl: undefined,
     verificationVideoDataUrl: undefined,
-    avenue: undefined,
-    parcelNumber: undefined,
-    address: undefined,
   };
   return safeCopy;
 }
@@ -3959,7 +4000,10 @@ export function resolveBillboardAds(state: DatabaseState, publicOnly: boolean): 
 export function expireOutdatedSubscriptions(): void {
   const store = activeDb();
   const now = Date.now();
-  const todayIso = new Date(now).toISOString().slice(0, 10);
+  const nowIso = new Date(now).toISOString();
+  const ninetyDaysMs = 90 * 24 * 60 * 60 * 1000;
+  const retainUntilIso = new Date(now + ninetyDaysMs).toISOString();
+  const todayIso = nowIso.slice(0, 10);
   let changed = false;
   for (const p of store.providers) {
     if (p.subscriptionStatus === 'ACTIF' && p.subscriptionEndAt) {
@@ -3967,8 +4011,14 @@ export function expireOutdatedSubscriptions(): void {
       if (Number.isFinite(endMs) && endMs <= now) {
         p.subscriptionStatus = 'EXPIRÉ';
         p.dispoNow = false;
+        p.trashedAt = p.trashedAt || nowIso;
+        p.trashRetainUntil = p.trashRetainUntil || retainUntilIso;
         changed = true;
       }
+    } else if (p.subscriptionStatus === 'EXPIRÉ' && !p.trashedAt) {
+      p.trashedAt = nowIso;
+      p.trashRetainUntil = p.trashRetainUntil || retainUntilIso;
+      changed = true;
     }
     if (p.dispoNow && p.dispoUntil) {
       const dispoEnd = Date.parse(p.dispoUntil);
@@ -3977,6 +4027,24 @@ export function expireOutdatedSubscriptions(): void {
         p.dispoUntil = null;
         changed = true;
       }
+    }
+  }
+  for (const tbl of store.cielOuvertTables || []) {
+    if (tbl.status === 'ACTIF' && tbl.expiresAt) {
+      const endMs = Date.parse(tbl.expiresAt);
+      if (Number.isFinite(endMs) && endMs <= now) {
+        tbl.status = 'EXPIRE';
+        tbl.isLiveNow = false;
+        tbl.liveStartedAt = null;
+        tbl.trashedAt = tbl.trashedAt || nowIso;
+        tbl.trashRetainUntil = tbl.trashRetainUntil || retainUntilIso;
+        tbl.expiredReason = tbl.expiredReason || 'ABONNEMENT_EXPIRE';
+        changed = true;
+      }
+    } else if (tbl.status === 'EXPIRE' && !tbl.trashedAt) {
+      tbl.trashedAt = nowIso;
+      tbl.trashRetainUntil = tbl.trashRetainUntil || retainUntilIso;
+      changed = true;
     }
   }
   for (const pay of store.payments) {

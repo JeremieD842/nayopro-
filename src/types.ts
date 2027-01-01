@@ -11,6 +11,8 @@ export interface ExchangeRates {
   usdToCdf: number;
   eurToCdf: number;
   customRates?: Record<string, number>;
+  rateSource?: 'admin' | 'indicatif';
+  officialConfirmed?: boolean;
   updatedAt?: string;
 }
 
@@ -82,11 +84,13 @@ export type PaymentOperator =
   | 'Airtel Money'
   | 'M-Pesa'
   | 'Cash après livraison'
+  | 'Carte Bancaire (Stripe)'
   | 'Transfert Bancaire'
   | 'Western Union'
   | 'MoneyGram';
 
-export type JobOfferType = 'Emploi CDI' | 'CDD' | 'Stage' | 'Mission';
+export type JobOfferType = 'Emploi CDI' | 'CDD' | 'Stage' | 'Mission' | 'Freelance';
+export type CvVisibility = 'PRIVE' | 'ENTREPRISES_VERIFIEES' | 'ADMIN_UNIQUEMENT';
 
 export type JobModerationStatus = 'EN ATTENTE' | 'VALIDÉE' | 'REFUSÉE' | 'SUSPENDUE';
 
@@ -189,6 +193,10 @@ export interface UserAccount {
   suspendu?: boolean;
   countryCode?: string;
   country?: string;
+  preferredCountry?: string;
+  preferredCurrency?: string;
+  preferredLanguage?: AppLanguage;
+  countryConfirmedAt?: string;
   conditionsAccepted?: boolean;
   conditionsAcceptedAt?: string;
   hasContact?: boolean;
@@ -219,6 +227,8 @@ export interface UserAccount {
   activatedAt?: string | null;
   activatedBy?: string | null;
   activationRejectedReason?: string;
+  trashedAt?: string | null;
+  trashRetainUntil?: string | null;
 }
 
 export interface IndustrialSubcategory {
@@ -262,6 +272,8 @@ export interface ExpertProfile {
   accountCategory: AccountCategory;
   matricule?: string;
   linkedPersonId?: string;
+  trashedAt?: string | null;
+  trashRetainUntil?: string | null;
   name: string;
   profession: string;
   departmentId: string;
@@ -426,10 +438,33 @@ export interface QuoteRequest {
   createdAt: string;
 }
 
+export type InvoiceCategory = 'EXPERT' | 'VENDEUR' | 'FOURNISSEUR' | 'ENTREPRISE';
+export type InvoicePaymentStatus = 'EN_ATTENTE' | 'PAYEE_CONFIRMEE' | 'ANNULEE';
+export type InvoiceVerificationStatus = 'VALIDE' | 'ANNULEE' | 'INTROUVABLE';
+
+export interface InvoiceLineItem {
+  label: string;
+  quantity: number;
+  unitPrice: number;
+  total: number;
+}
+
+export interface InvoiceHistoryEntry {
+  id: string;
+  action: 'EMISE' | 'CORRECTION' | 'ANNULATION' | 'PAIEMENT_CONFIRME';
+  note: string;
+  actorName: string;
+  actorRole: string;
+  previousAmountCdf?: number;
+  nextAmountCdf?: number;
+  createdAt: string;
+}
+
 export interface InvoiceRecord {
   id: string;
   invoiceNumber: string; // NAYO-FAC-XXX
   quoteId?: string;
+  invoiceCategory?: InvoiceCategory;
   clientId: string;
   clientName: string;
   clientMatricule: string;
@@ -444,7 +479,27 @@ export interface InvoiceRecord {
   unitPriceCdf?: number;
   amountCdf: number;
   currency: CurrencyCode;
+  originalAmount?: number;
+  originalCurrency?: string;
+  exchangeRateSnapshot?: {
+    usdToCdf: number;
+    eurToCdf: number;
+    source: 'admin' | 'indicatif';
+    updatedAt?: string;
+  };
+  items?: InvoiceLineItem[];
   paymentMethod: PaymentOperator | 'Espèces' | 'Mobile Money' | 'Cash';
+  paymentStatus?: InvoicePaymentStatus;
+  paymentConfirmedAt?: string;
+  paymentConfirmedBy?: string;
+  paymentRef?: string;
+  status?: 'VALIDE' | 'ANNULEE';
+  signatureHmac?: string;
+  verificationCode?: string;
+  cancelledAt?: string;
+  cancelledBy?: string;
+  cancellationReason?: string;
+  history?: InvoiceHistoryEntry[];
   tvaApplicable: false;
   beforePhotos: string[];
   afterPhotos: string[];
@@ -684,7 +739,9 @@ export interface SubscriptionPayment {
   statut?: 'en_attente' | 'valide' | 'refuse' | 'expire';
   dateSoumission?: string;
   accountUserId?: string;
-  submissionMode?: 'SCREENSHOT' | 'MANUAL_REF';
+  submissionMode?: 'SCREENSHOT' | 'MANUAL_REF' | 'STRIPE_CHECKOUT';
+  stripeSessionId?: string;
+  stripePaymentIntentId?: string;
 }
 
 export type FraudReasonCode =
@@ -722,6 +779,10 @@ export interface JobOffer {
   domain: string;
   province?: string;
   commune: string;
+  country?: string;
+  conditions?: string;
+  isInternational?: boolean;
+  reportCount?: number;
   salaryCdf?: number | null;
   salaryLabel: string;
   description: string;
@@ -753,19 +814,32 @@ export interface JobApplication {
   passportPhotoDataUrl?: string;
   desiredTrade?: string;
   experience?: string;
+  consentShare?: boolean;
+  consentAt?: string;
+  cvVisibility?: CvVisibility;
   status: ApplicationStatus;
   createdAt: string;
 }
 
 export interface CvItem {
   id: string;
+  ownerUserId?: string;
   nom: string;
   photoUrl?: string;
   metier: string;
   experience: string;
   whatsapp: string;
   ville: string;
+  country?: string;
+  skills?: string[];
   description?: string;
+  visibility?: CvVisibility;
+  consentShare?: boolean;
+  consentAt?: string;
+  cvFileName?: string;
+  cvMimeType?: string;
+  cvDataUrl?: string;
+  hasDirectContact?: boolean;
   createdAt: string;
 }
 
@@ -1466,7 +1540,18 @@ export type AdminNotificationType =
   | 'DEVIS'
   | 'RESERVATION'
   | 'CONTACT'
-  | 'DEMANDE';
+  | 'DEMANDE'
+  | 'PAIEMENT'
+  | 'MESSAGE'
+  | 'ABONNEMENT'
+  | 'CANDIDATURE'
+  | 'OFFRE'
+  | 'FACTURE'
+  | 'RECLAMATION'
+  | 'REMBOURSEMENT'
+  | 'PUBLICATION_ATTENTE'
+  | 'VENTE_CIEL_OUVERT'
+  | 'EXPIRATION';
 
 export type AdminNotificationChannelStatus = 'sent' | 'pending' | 'not_configured' | 'failed';
 
@@ -1481,6 +1566,7 @@ export type AdminNotificationTargetMenu =
 export interface AdminNotificationItem {
   id: string;
   type: AdminNotificationType;
+  dedupeKey?: string;
   title: string;
   summary: string;
   clientName: string;
@@ -1543,7 +1629,13 @@ export interface PaiementRecu {
   recipientPhone?: string;
   receivedAtIso: string;
   rawSmsText?: string;
-  source: 'SMS_WEBHOOK' | 'MANUAL' | 'ADMIN_MANUAL' | 'validation_manuelle_admin';
+  source:
+    | 'SMS_WEBHOOK'
+    | 'MANUAL'
+    | 'ADMIN_MANUAL'
+    | 'validation_manuelle_admin'
+    | 'stripe_webhook'
+    | 'stripe_return_verify';
   createdAt: string;
   montant?: number;
   operateur?: string;
@@ -1864,6 +1956,7 @@ export type CielOuvertFormulaId = '2H' | '6H' | '10H' | '24H';
 export interface CielOuvertFormulaLimits {
   maxPhotos: number;
   maxVideos: number;
+  maxProducts?: number;
   maxLiveMinutes: number;
   liveAllowed?: boolean;
   bannerIncluded?: boolean;
@@ -1879,6 +1972,7 @@ export interface CielOuvertFormulaConfig {
   durationLabel?: string;
   maxPhotos: number;
   maxVideos: number;
+  maxProducts?: number;
   maxLiveMinutes: number;
   liveAllowed?: boolean;
   bannerIncluded?: boolean;
@@ -1965,6 +2059,7 @@ export interface CielOuvertTableRecord {
   durationDays: number;
   maxPhotos: number;
   maxVideos: number;
+  maxProducts?: number;
   maxLiveMinutes: number;
   usedLiveMinutes: number;
   pricePaidUsd: number;
@@ -1990,6 +2085,9 @@ export interface CielOuvertTableRecord {
   isLiveNow?: boolean;
   liveStartedAt?: string | null;
   liveTitle?: string;
+  trashedAt?: string | null;
+  trashRetainUntil?: string | null;
+  expiredReason?: string | null;
 }
 
 export interface CielOuvertOrderRecord {

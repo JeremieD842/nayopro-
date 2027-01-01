@@ -7,7 +7,7 @@
  */
 
 export const BOSS_EMAIL = 'dimbelejeremie50@gmail.com' as const;
-export const BOSS_UID = 'CBa2erbfivNE3Sdji5Zgc9ruerT2' as const;
+export const BOSS_UID = '1ckQjksRUlgsa59HWMDQI3qRVPu2' as const;
 export const BOSS_ROLES = ['admin', 'super-admin', 'fondateur'] as const;
 
 export function normalizeBossEmail(email?: string | null): string {

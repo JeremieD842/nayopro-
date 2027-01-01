@@ -8,7 +8,7 @@ import {
   CASH_WALLET_LOGO_PATH,
   PaymentLogo
 } from './PaymentLogo.tsx';
-import { Copy, X, CheckCircle2, ShieldCheck, ArrowRight } from 'lucide-react';
+import { Copy, X, CheckCircle2, ShieldCheck, ArrowRight, CreditCard } from 'lucide-react';
 import { formatSpaced } from '../lib/currency.tsx';
 
 export interface PaymentMethodsPanelProps {
@@ -52,6 +52,16 @@ export const PaymentLogoSvg: React.FC<{ operator: PaymentOperator | string; clas
         alt="Airtel Money"
         className={`${className} object-contain rounded bg-white p-0.5 border border-red-200 shrink-0`}
       />
+    );
+  }
+
+  if (operator === 'Carte Bancaire (Stripe)') {
+    return (
+      <div
+        className={`${className} rounded bg-[#071A3E] text-[#FFC107] border border-[#00C2A8]/50 flex items-center justify-center shrink-0`}
+      >
+        <CreditCard className="w-4 h-4" />
+      </div>
     );
   }
 
@@ -109,11 +119,27 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [modalError, setModalError] = useState<string | null>(null);
 
+  const SHOW_STRIPE_CARD_OPTION = false;
   // Subtitle is strictly "Mobile Money" (not "Mobile Money RDC")
   const operators: Array<{ id: PaymentOperator; label: string; sub: string }> = [
     { id: 'Orange Money', label: 'Orange Money', sub: 'Mobile Money' },
     { id: 'Airtel Money', label: 'Airtel Money', sub: 'Mobile Money' },
     { id: 'M-Pesa', label: 'M-Pesa', sub: 'Mobile Money' },
+    ...(SHOW_STRIPE_CARD_OPTION
+      ? [
+          {
+            id: 'Carte Bancaire (Stripe)' as PaymentOperator,
+            label: tx(
+              lang,
+              'Carte Bancaire (Stripe)',
+              'Karte ya Banki (Stripe)',
+              'Bank Card (Stripe)',
+              'Kadi ya Benki (Stripe)'
+            ),
+            sub: 'USD / EUR · Diaspora',
+          },
+        ]
+      : []),
   ];
 
   if (includeCash) {
@@ -157,6 +183,13 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
       if (typeof window !== 'undefined') {
         window.location.hash = '#profil';
         window.dispatchEvent(new CustomEvent('nayopro_goto_register'));
+      }
+      return;
+    }
+
+    if (opId === 'Carte Bancaire (Stripe)') {
+      if (typeof window !== 'undefined') {
+        window.location.hash = '#abonnement';
       }
       return;
     }

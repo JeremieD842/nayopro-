@@ -7,6 +7,7 @@ import { isSamePhoneNumber } from '../shared/boss.ts';
 import { validateStrictPhone } from '../shared/phoneValidation.ts';
 import { isRegistrationRoleAllowed } from '../shared/r32Settings.ts';
 import { resolveAuthoritativeR32Bundle } from './r32SettingsFirestore.ts';
+import { checkPublicActionRateLimit } from './serverContext.ts';
 import type {
   AdminNotificationItem,
   AdminNotificationTargetMenu,
@@ -100,6 +101,32 @@ const commerceEmailOtps = new Map<string, PendingEmailOtp>();
 
 function hashOtpCode(code: string): string {
   return crypto.createHash('sha256').update(`nayo-otp:${code}`).digest('hex');
+}
+
+function isSafeCommerceImageDataUrl(raw: unknown, maxLen = 700_000): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > maxLen) return '';
+  if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return '';
+}
+
+function isSafeCommercePhotoRef(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 700_000) return '';
+  if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^https?:\/\/[^\s"'<>]+$/i.test(trimmed) && trimmed.length <= 2048) {
+    return trimmed;
+  }
+  if (/^\/(?!\/)[^\s"'<>]+$/.test(trimmed) && trimmed.length <= 512) {
+    return trimmed;
+  }
+  return '';
 }
 
 function getCommerceKycList(db: DatabaseState): CommerceKycRecord[] {
@@ -332,6 +359,7 @@ function autoReleaseOverdueEscrow(db: DatabaseState) {
   let changed = false;
   for (const order of db.commerceOrders || []) {
     if (
+      !order.isTestOrder &&
       order.status === 'LIVRE' &&
       order.escrowStatus === 'LOCKED' &&
       order.autoReleaseAt &&
@@ -1010,12 +1038,11 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
       res.status(404).json({ error: 'Compte introuvable.' });
       return;
     }
-    const idRectoDataUrl = typeof req.body?.idRectoDataUrl === 'string' ? req.body.idRectoDataUrl.slice(0, 700_000) : '';
-    const selfieWithIdDataUrl =
-      typeof req.body?.selfieWithIdDataUrl === 'string' ? req.body.selfieWithIdDataUrl.slice(0, 700_000) : '';
+    const idRectoDataUrl = isSafeCommerceImageDataUrl(req.body?.idRectoDataUrl, 700_000);
+    const selfieWithIdDataUrl = isSafeCommerceImageDataUrl(req.body?.selfieWithIdDataUrl, 700_000);
     const address = sanitizeText(req.body?.address, 240);
     if (!idRectoDataUrl || !selfieWithIdDataUrl || !address) {
-      res.status(400).json({ error: 'Ajoute : photo pièce recto + selfie avec pièce + adresse.' });
+      res.status(400).json({ error: 'Ajoute des images valides (JPG, PNG ou WebP) : pièce recto + selfie avec pièce + adresse.' });
       return;
     }
     const list = getCommerceKycList(db);
@@ -1092,7 +1119,15 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
     const verifiedOnly = String(req.query.verifiedOnly || '') === 'true';
     const maxPrice = Number(req.query.maxPrice || 0);
 
-    let list = (db.commerceProducts || []).filter((p) => p.status === 'ONLINE');
+    const expiredProviderUserIds = new Set(
+      (db.providers || []).filter((prov) => prov.subscriptionStatus === 'EXPIRÉ').map((prov) => prov.userId)
+    );
+    const suspendedUserIds = new Set(
+      (db.users || []).filter((usr) => usr.suspended || usr.suspendu).map((usr) => usr.id)
+    );
+    let list = (db.commerceProducts || []).filter(
+      (p) => p.status === 'ONLINE' && !expiredProviderUserIds.has(p.sellerId) && !suspendedUserIds.has(p.sellerId)
+    );
 
     if (q) {
       list = list.filter(
@@ -1172,6 +1207,33 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
       return;
     }
 
+    const linkedProvider = u.providerId ? db.providers.find((p) => p.id === u.providerId) : undefined;
+    if (linkedProvider?.subscriptionStatus === 'EXPIRÉ') {
+      res.status(403).json({
+        code: 'SELLER_EXPIRED_TRASH',
+        error: 'Votre abonnement vendeur est expiré : vos produits sont conservés en corbeille pour renouvellement.',
+      });
+      return;
+    }
+
+    const sellerProductsCount = (db.commerceProducts || []).filter((p) => p.sellerId === u.id).length;
+    if (u.role !== 'ADMIN' && sellerProductsCount >= 50) {
+      res.status(403).json({
+        code: 'QUOTA_EXCEEDED',
+        error: 'Quota serveur atteint : maximum 50 produits par boutique e-commerce.',
+      });
+      return;
+    }
+    const commerceRate = checkPublicActionRateLimit(`commerce-prod:${u.id}`, 15, 60 * 60 * 1000);
+    if (!commerceRate.allowed) {
+      res.setHeader('Retry-After', String(commerceRate.retryAfterSec));
+      res.status(429).json({
+        code: 'QUOTA_EXCEEDED',
+        error: 'Limite atteinte : max 15 publications produits par heure.',
+      });
+      return;
+    }
+
     const avgRating = computeSellerRating(db, u.id);
     if (avgRating < 3) {
       res.status(403).json({
@@ -1190,11 +1252,11 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
     const weightKg = Math.max(0.1, Number(req.body?.weightKg || 1));
     const deliveryDelay = sanitizeText(req.body?.deliveryDelay, 60) || '5 à 10 jours';
     const rawPhotos = Array.isArray(req.body?.photos)
-      ? req.body.photos.filter((x: unknown) => typeof x === 'string' && x.trim()).slice(0, 5)
+      ? req.body.photos.map((x: unknown) => isSafeCommercePhotoRef(x)).filter(Boolean).slice(0, 5)
       : [];
 
     if (!name || !description || !Number.isFinite(priceUsd) || priceUsd <= 0 || rawPhotos.length === 0) {
-      res.status(400).json({ error: 'Remplis au moins : 1 photo (max 5), nom, description et prix en $.' });
+      res.status(400).json({ error: 'Remplis au moins : 1 photo valide (JPG/PNG/WebP ou URL https, max 5), nom, description et prix en $.' });
       return;
     }
 
@@ -1319,7 +1381,7 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
     const commissionUsd = Math.round(totalUsd * 0.2 * 100) / 100;
     const sellerNetUsd = Math.round((totalUsd - commissionUsd) * 100) / 100;
     const nowIso = new Date().toISOString();
-    const rawOrderNumber = `NP-${new Date().getFullYear()}-${String((db.commerceOrders?.length || 0) + 1001)}`;
+    const rawOrderNumber = `NP-${new Date().getFullYear()}-${String((db.commerceOrders?.length || 0) + 1001)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
     const orderNumber = isClientPreview ? `TEST-${rawOrderNumber}` : rawOrderNumber;
 
     const order: CommerceOrder = {
@@ -1459,12 +1521,19 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
       res.status(403).json({ error: 'Seul le vendeur peut marquer comme envoyé.' });
       return;
     }
+    if (o.escrowStatus !== 'LOCKED' || o.status === 'EN_ATTENTE_PAIEMENT' || o.status === 'RECU' || o.status === 'REMBOURSE') {
+      res.status(400).json({ error: 'Impossible d’expédier : le paiement séquestre doit être confirmé et la commande active.' });
+      return;
+    }
     o.carrier = sanitizeText(req.body?.carrier, 60) || 'DHL';
     o.trackingNumber = sanitizeText(req.body?.trackingNumber, 80) || `TRK-${Date.now()}`;
     o.shippedAt = sanitizeText(req.body?.shippedAt, 40) || new Date().toISOString();
     o.status = 'ENVOYE';
     o.updatedAt = new Date().toISOString();
-    saveDatabase(db);
+    if (!saveDatabase(db)) {
+      res.status(503).json({ error: 'Enregistrement serveur impossible. Réessayez.' });
+      return;
+    }
     res.json({ ok: true, order: o });
   });
 
@@ -1480,6 +1549,10 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
       res.status(403).json({ error: 'Non autorisé.' });
       return;
     }
+    if (o.escrowStatus !== 'LOCKED' || o.status === 'EN_ATTENTE_PAIEMENT' || o.status === 'RECU' || o.status === 'REMBOURSE') {
+      res.status(400).json({ error: 'Impossible de modifier le statut d’une commande non payée ou déjà clôturée.' });
+      return;
+    }
     const allowed: CommerceOrderStatus[] = ['EN_PREPARATION', 'ENVOYE', 'EN_TRANSIT', 'ARRIVE_KINSHASA', 'LIVRE'];
     const next = req.body?.status as CommerceOrderStatus;
     if (!allowed.includes(next)) {
@@ -1492,7 +1565,10 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
       o.deliveredAt = o.updatedAt;
       o.autoReleaseAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
     }
-    saveDatabase(db);
+    if (!saveDatabase(db)) {
+      res.status(503).json({ error: 'Enregistrement serveur impossible. Réessayez.' });
+      return;
+    }
     res.json({ ok: true, order: o });
   });
 
@@ -1518,21 +1594,44 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
       res.status(403).json({ error: 'Seul le client peut confirmer la réception.' });
       return;
     }
-    if (o.escrowStatus !== 'LOCKED') {
-      res.status(400).json({ error: 'Les fonds ne sont pas confirmés en séquestre ou ont déjà été traités.' });
+    if (o.escrowStatus !== 'LOCKED' || o.isTestOrder) {
+      res.status(400).json({ error: 'Les fonds ne sont pas confirmés en séquestre, concernent une commande TEST ou ont déjà été traités.' });
       return;
     }
+    const prevStatus = o.status;
+    const prevEscrow = o.escrowStatus;
+    const w = getOrCreateWallet(db, o.sellerId);
+    const prevBal = w.balanceUsd;
+    const prevEarned = w.totalEarnedUsd;
+    const prevSales = w.salesCount;
+    const prevComm = db.nayoCommissionTotalUsd || 0;
+
     o.status = 'RECU';
     o.escrowStatus = 'RELEASED';
     o.releasedAt = new Date().toISOString();
     o.updatedAt = o.releasedAt;
 
-    const w = getOrCreateWallet(db, o.sellerId);
     w.balanceUsd = Math.round((w.balanceUsd + o.sellerNetUsd) * 100) / 100;
     w.totalEarnedUsd = Math.round((w.totalEarnedUsd + o.sellerNetUsd) * 100) / 100;
     w.salesCount += 1;
-    db.nayoCommissionTotalUsd = Math.round(((db.nayoCommissionTotalUsd || 0) + o.commissionUsd) * 100) / 100;
-    saveDatabase(db);
+    db.nayoCommissionTotalUsd = Math.round((prevComm + o.commissionUsd) * 100) / 100;
+    addAdminLog(
+      `LIBÉRATION ESCROW ${o.orderNumber}`,
+      `Vendeur +${o.sellerNetUsd}$ · Commission NAYOpro +${o.commissionUsd}$`,
+      o.buyerName,
+      getClientIp(req)
+    );
+    if (!saveDatabase(db)) {
+      o.status = prevStatus;
+      o.escrowStatus = prevEscrow;
+      o.releasedAt = undefined;
+      w.balanceUsd = prevBal;
+      w.totalEarnedUsd = prevEarned;
+      w.salesCount = prevSales;
+      db.nayoCommissionTotalUsd = prevComm;
+      res.status(503).json({ error: 'Enregistrement serveur impossible : aucune libération confirmée.' });
+      return;
+    }
 
     res.json({
       ok: true,
@@ -1551,7 +1650,12 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
       return;
     }
     if (o.escrowStatus !== 'LOCKED') {
-      res.status(400).json({ error: 'Impossible d’ouvrir un litige sur une commande déjà clôturée.' });
+      res.status(400).json({ error: 'Impossible d’ouvrir un litige sur une commande non payée ou déjà clôturée.' });
+      return;
+    }
+    const existingOpen = db.commerceDisputes!.find((x) => x.orderId === o.id && x.status === 'OPEN');
+    if (existingOpen) {
+      res.status(409).json({ error: 'Un litige est déjà ouvert pour cette commande.' });
       return;
     }
     const reason = req.body?.reason as CommerceDispute['reason'];
@@ -1570,6 +1674,8 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
       res.status(400).json({ error: 'Explique brièvement le problème.' });
       return;
     }
+    const safePhoto = req.body?.photoDataUrl ? isSafeCommerceImageDataUrl(req.body.photoDataUrl, 600_000) : '';
+    const prevOrderStatus = o.status;
     const dispute: CommerceDispute = {
       id: `dsp-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
       orderId: o.id,
@@ -1581,14 +1687,20 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
       sellerName: o.sellerName,
       reason,
       explanation,
-      photoDataUrl: typeof req.body?.photoDataUrl === 'string' ? req.body.photoDataUrl.slice(0, 600_000) : undefined,
+      photoDataUrl: safePhoto || undefined,
       status: 'OPEN',
       createdAt: new Date().toISOString(),
     };
     o.status = 'PROBLEME';
     o.updatedAt = dispute.createdAt;
     db.commerceDisputes!.unshift(dispute);
-    saveDatabase(db);
+    addAdminLog(`LITIGE ESCROW ${o.orderNumber}`, `${reason} — ${explanation.slice(0, 80)}`, o.buyerName, getClientIp(req));
+    if (!saveDatabase(db)) {
+      db.commerceDisputes = db.commerceDisputes!.filter((x) => x.id !== dispute.id);
+      o.status = prevOrderStatus;
+      res.status(503).json({ error: 'Impossible d’enregistrer le litige sur le serveur. Réessayez.' });
+      return;
+    }
     res.status(201).json({
       ok: true,
       dispute,
@@ -1645,15 +1757,31 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
     const db = getDb();
     ensureCommerceCollections(db);
     const w = getOrCreateWallet(db, req.authUser!.id);
-    const amount = Number(req.body?.amountUsd || 0);
-    if (!Number.isFinite(amount) || amount <= 0 || amount > w.balanceUsd) {
-      res.status(400).json({ error: 'Montant de retrait invalide.' });
+    const rawAmount = Number(req.body?.amountUsd);
+    const amountCents = Math.round(rawAmount * 100);
+    const balanceCents = Math.round(w.balanceUsd * 100);
+    if (
+      !Number.isFinite(rawAmount) ||
+      amountCents < 100 ||
+      Math.abs(rawAmount * 100 - amountCents) > 0.001 ||
+      amountCents > balanceCents
+    ) {
+      res.status(400).json({ error: 'Montant de retrait invalide (minimum 1,00 $, max 2 décimales, <= solde disponible).' });
       return;
     }
-    w.balanceUsd = Math.round((w.balanceUsd - amount) * 100) / 100;
+    const amount = amountCents / 100;
+    const prevBal = w.balanceUsd;
+    const prevPending = w.pendingWithdrawUsd;
+    w.balanceUsd = (balanceCents - amountCents) / 100;
     w.pendingWithdrawUsd = Math.round((w.pendingWithdrawUsd + amount) * 100) / 100;
-    saveDatabase(db);
-    res.json({ ok: true, wallet: w, message: `Demande de retrait de ${amount}$ envoyée à Nayo Pro.` });
+    addAdminLog('DEMANDE RETRAIT WALLET', `${amount.toFixed(2)} $ — Utilisateur ${req.authUser!.id}`, undefined, getClientIp(req));
+    if (!saveDatabase(db)) {
+      w.balanceUsd = prevBal;
+      w.pendingWithdrawUsd = prevPending;
+      res.status(503).json({ error: 'Impossible d’enregistrer la demande de retrait. Réessayez.' });
+      return;
+    }
+    res.json({ ok: true, wallet: w, message: `Demande de retrait de ${amount.toFixed(2)}$ envoyée à Nayo Pro.` });
   });
 
   // Admin Commerce Moderation
@@ -1736,6 +1864,12 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
       });
       return;
     }
+    if (!o || o.escrowStatus !== 'LOCKED' || o.isTestOrder) {
+      res.status(400).json({
+        error: 'Impossible de résoudre le litige financièrement : aucun paiement réel vérifié en séquestre (LOCKED).',
+      });
+      return;
+    }
     if (rawDecision === 'RELEASE_SELLER' && !isCommerceEscrowReleaseEnabled()) {
       res.status(503).json({
         ok: false,
@@ -1745,23 +1879,15 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
       });
       return;
     }
-    if (rawDecision === 'RELEASE_SELLER' && (!o || o.escrowStatus !== 'LOCKED')) {
-      res.status(400).json({
-        error: 'Impossible de libérer les fonds : aucun paiement vérifié en séquestre (LOCKED).',
-      });
-      return;
-    }
     const decision = rawDecision;
     d.adminNote = sanitizeText(req.body?.adminNote, 300);
     d.resolvedAt = new Date().toISOString();
 
     if (decision === 'REFUND_BUYER') {
       d.status = 'REFUNDED_BUYER';
-      if (o) {
-        o.status = 'REMBOURSE';
-        o.escrowStatus = 'REFUNDED';
-        o.updatedAt = d.resolvedAt;
-      }
+      o.status = 'REMBOURSE';
+      o.escrowStatus = 'REFUNDED';
+      o.updatedAt = d.resolvedAt;
       const losses = (db.sellerDisputeLosses![d.sellerId] || 0) + 1;
       db.sellerDisputeLosses![d.sellerId] = losses;
       if (losses >= 3) {
@@ -1771,21 +1897,24 @@ export function registerNayoProCoreRoutes(app: Express, deps: CoreRouteDeps): vo
           seller.suspendu = true;
         }
       }
+      addAdminLog(`LITIGE RÉSOLU REMBOURSEMENT ${o.orderNumber}`, `${d.adminNote || 'Remboursement acheteur'}`, 'Admin NAYOpro', getClientIp(req));
     } else {
       d.status = 'RELEASED_SELLER';
-      if (o && o.escrowStatus === 'LOCKED') {
-        o.status = 'RECU';
-        o.escrowStatus = 'RELEASED';
-        o.releasedAt = d.resolvedAt;
-        o.updatedAt = d.resolvedAt;
-        const w = getOrCreateWallet(db, o.sellerId);
-        w.balanceUsd = Math.round((w.balanceUsd + o.sellerNetUsd) * 100) / 100;
-        w.totalEarnedUsd = Math.round((w.totalEarnedUsd + o.sellerNetUsd) * 100) / 100;
-        w.salesCount += 1;
-        db.nayoCommissionTotalUsd = Math.round(((db.nayoCommissionTotalUsd || 0) + o.commissionUsd) * 100) / 100;
-      }
+      o.status = 'RECU';
+      o.escrowStatus = 'RELEASED';
+      o.releasedAt = d.resolvedAt;
+      o.updatedAt = d.resolvedAt;
+      const w = getOrCreateWallet(db, o.sellerId);
+      w.balanceUsd = Math.round((w.balanceUsd + o.sellerNetUsd) * 100) / 100;
+      w.totalEarnedUsd = Math.round((w.totalEarnedUsd + o.sellerNetUsd) * 100) / 100;
+      w.salesCount += 1;
+      db.nayoCommissionTotalUsd = Math.round(((db.nayoCommissionTotalUsd || 0) + o.commissionUsd) * 100) / 100;
+      addAdminLog(`LITIGE RÉSOLU VENDEUR ${o.orderNumber}`, `Libéré ${o.sellerNetUsd}$ · Commission ${o.commissionUsd}$`, 'Admin NAYOpro', getClientIp(req));
     }
-    saveDatabase(db);
+    if (!saveDatabase(db)) {
+      res.status(503).json({ error: 'Enregistrement serveur impossible : décision non confirmée.' });
+      return;
+    }
     res.json({ ok: true, dispute: d });
   });
 }

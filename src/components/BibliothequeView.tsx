@@ -215,19 +215,18 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
           bookId: book.id,
           userEmail: currentUserEmail,
           currency: 'USD',
-          amount: book.priceUsd || 5,
         }),
       });
       const data = await res.json();
       if (res.ok) {
-        setLoadErrorNotice(null);
-        alert(data.message || 'Ouvrage acquis avec succès ! Retrouvez-le dans "Mes Livres".');
+        setLoadErrorNotice(data.message || 'Ouvrage gratuit ajouté à "Mes Livres".');
         setActiveTab('mes_livres');
       } else {
-        setLoadErrorNotice(data.error || 'Erreur lors de l’achat.');
+        setLoadErrorNotice(data.error || 'Paiement vérifié requis avant l’acquisition de cet ouvrage.');
       }
     } catch (err) {
       console.error('Erreur achat:', err);
+      setLoadErrorNotice('Connexion interrompue. Veuillez réessayer.');
     }
   };
 

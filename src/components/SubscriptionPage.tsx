@@ -5,7 +5,9 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  CreditCard,
   FileText,
+  Globe,
   Mail,
   MessageCircle,
   Phone,
@@ -17,6 +19,7 @@ import {
 } from 'lucide-react';
 import { BRAND_INFO } from '../data/kinshasaData.ts';
 import { api, buildWhatsAppLink } from '../lib/api.ts';
+import { computeStripePlanPricing, type StripeCardCurrency } from '../../shared/stripePricing.ts';
 import { resolveEffectiveSubscription } from '../lib/effectiveSubscription.ts';
 import {
   sanitizePayerNameForPrefill,
@@ -200,6 +203,10 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
   } | null>(null);
   const [manualRefBusy, setManualRefBusy] = useState(false);
   const [manualRefNotice, setManualRefNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const SHOW_STRIPE_CARD_PAYMENT = false;
+  const [stripeCurrency, setStripeCurrency] = useState<StripeCardCurrency>('USD');
+  const [stripeBusy, setStripeBusy] = useState(false);
+  const [stripeErrorMsg, setStripeErrorMsg] = useState<string | null>(null);
   const [proofImageName, setProofImageName] = useState('');
   const [proofDataUrl, setProofDataUrl] = useState<string | undefined>(undefined);
   const [proofHash, setProofHash] = useState<string>('');
@@ -321,6 +328,47 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
       setShowManualFallback(true);
     } finally {
       setPawaPayBusy(false);
+    }
+  };
+
+  const stripePricing = useMemo(
+    () =>
+      computeStripePlanPricing({
+        accountCategory: effAccountCategory,
+        planId: selectedPlanId,
+        currency: stripeCurrency,
+        rates,
+        customPriceCdf: selectedPlanPriceCdf,
+      }),
+    [effAccountCategory, selectedPlanId, stripeCurrency, rates, selectedPlanPriceCdf]
+  );
+
+  const handleStripeCheckout = async () => {
+    setStripeErrorMsg(null);
+    if (!currentUser) {
+      onGoToProfile();
+      return;
+    }
+    setStripeBusy(true);
+    try {
+      const res = await api.createStripeCheckoutSession({
+        planId: selectedPlanId,
+        currency: stripeCurrency,
+        accountCategory: effAccountCategory,
+      });
+      if (!res?.url) {
+        setStripeErrorMsg('Impossible de démarrer la page de paiement Stripe.');
+        return;
+      }
+      window.location.assign(res.url);
+    } catch (err) {
+      setStripeErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Erreur lors de la connexion au paiement sécurisé Stripe.'
+      );
+    } finally {
+      setStripeBusy(false);
     }
   };
 
@@ -1224,11 +1272,15 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
         )}
 
         <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-white">
-          Abonnement NAYO PRO (PawaPay N°1 · Secours Manuel par Référence)
+          {SHOW_STRIPE_CARD_PAYMENT
+            ? 'Abonnement NAYO PRO (Mobile Money CDF · Carte Stripe USD/EUR)'
+            : 'Abonnement NAYO PRO (Mobile Money CDF)'}
         </h1>
 
         <p className="text-sm text-slate-200 max-w-3xl leading-relaxed">
-          4 durées exactes à la seconde : 1 Jour (24 heures), 4 Jours, 1 Semaine (7 Jours), 1 Mois (30 Jours). PawaPay est le système automatique principal (N°1). Le paiement manuel M-Pesa / Orange Money / Airtel par référence SMS reste disponible en secours si PawaPay est indisponible.
+          {SHOW_STRIPE_CARD_PAYMENT
+            ? '4 durées exactes à la seconde : 1 Jour (24 heures), 4 Jours, 1 Semaine (7 Jours), 1 Mois (30 Jours). Payez en RDC via Mobile Money (PawaPay ou référence SMS manuelle) ou depuis la diaspora par Carte Bancaire internationale (USD / EUR via Stripe, activation automatique immédiate).'
+            : '4 durées exactes à la seconde : 1 Jour (24 heures), 4 Jours, 1 Semaine (7 Jours), 1 Mois (30 Jours). Payez via PawaPay (Mobile Money) ou par référence SMS manuelle.'}
         </p>
 
         <p className="text-xs font-bold text-[#00C2A8]">
@@ -1399,6 +1451,82 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
                 : `Payer avec PawaPay (Automatique N°1) · ${formatSpaced(selectedPlanPriceCdf)} CDF`}
             </span>
           </button>
+
+          {/* PAIEMENT CARTE BANCAIRE DIASPORA (STRIPE · USD / EUR) — Masqué tant que Stripe est désactivé */}
+          {SHOW_STRIPE_CARD_PAYMENT && (
+            <div
+              id="stripe-diaspora-panel"
+              className="mt-4 rounded-2xl border-2 border-indigo-500/40 dark:border-indigo-400/40 bg-gradient-to-br from-slate-50 via-indigo-50/40 to-emerald-50/40 dark:from-slate-800/90 dark:via-indigo-950/30 dark:to-slate-900 p-4 sm:p-5 space-y-3.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-1">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[#071A3E] text-[#FFC107] text-[10px] font-black uppercase tracking-wider">
+                    <Globe className="w-3.5 h-3.5 text-[#00C2A8]" />
+                    Diaspora &amp; International · Activation Automatique
+                  </span>
+                  <h3 className="font-display font-black text-base sm:text-lg text-[#071A3E] dark:text-white flex items-center gap-2">
+                    <CreditCard className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <span>Payer par Carte Bancaire (Visa / Mastercard · Stripe)</span>
+                  </h3>
+                </div>
+                <div className="inline-flex items-center rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 p-1 gap-1">
+                  {(['USD', 'EUR'] as const).map((cur) => {
+                    const active = stripeCurrency === cur;
+                    return (
+                      <button
+                        key={cur}
+                        type="button"
+                        onClick={() => {
+                          setStripeCurrency(cur);
+                          setStripeErrorMsg(null);
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-black transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#071A3E] text-[#FFC107]'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {cur === 'USD' ? '$ USD' : '€ EUR'}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-300">
+                <span>
+                  Formule : <strong className="text-[#071A3E] dark:text-white">{selectedPlan.label}</strong> ({effAccountCategory})
+                </span>
+                <span className="font-mono-num font-black text-sm text-indigo-700 dark:text-indigo-300">
+                  {stripePricing.formattedAmount} <span className="text-[11px] font-semibold text-slate-500">({formatSpaced(selectedPlanPriceCdf)} CDF)</span>
+                </span>
+              </div>
+
+              {stripeErrorMsg && (
+                <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-300 dark:border-red-700 text-red-800 dark:text-red-200 text-xs font-bold flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{stripeErrorMsg}</span>
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={stripeBusy}
+                onClick={() => void handleStripeCheckout()}
+                className="w-full min-h-[52px] rounded-2xl bg-[#071A3E] hover:bg-[#0B2A63] text-[#FFC107] font-display font-black text-sm sm:text-base shadow-md flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60 cursor-pointer border border-[#FFC107]/30"
+              >
+                <CreditCard className="w-5 h-5 text-[#00C2A8]" />
+                <span>
+                  {stripeBusy
+                    ? 'Ouverture du paiement sécurisé Stripe...'
+                    : `Payer par Carte (${stripeCurrency}) · ${stripePricing.formattedAmount}`}
+                </span>
+              </button>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Paiement 100 % sécurisé par Stripe Checkout (Visa, Mastercard, Apple Pay). Votre compte est activé automatiquement dès confirmation.
+              </p>
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <button

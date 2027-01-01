@@ -16,6 +16,7 @@ import {
   computeCielOuvertMarketWindow,
   convertCurrencyAmountToUsd,
   encryptSecretCode,
+  expireOutdatedSubscriptions,
   generateNextMatricule,
   getCielOuvertDailyWindowMinutes,
   getCielOuvertFormulasList,
@@ -685,6 +686,7 @@ export function registerCielOuvertRoutes(app: Express, httpServer?: http.Server)
         : Promise.resolve(),
     ]);
 
+    expireOutdatedSubscriptions();
     const reconciledTables: CielOuvertTableRecord[] = [];
     for (const tbl of db.cielOuvertTables || []) {
       const rec = reconcileTableLiveTime(tbl, schedule, false);

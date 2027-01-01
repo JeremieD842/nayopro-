@@ -182,7 +182,7 @@ export function firestoreDocToPlainObject(
 
 export function extractR32ActorFromRequest(req: Request & { authUser?: { id?: string; email?: string; name?: string } }): R32ActorInfo {
   const email = (req.authUser?.email || 'dimbelejeremie50@gmail.com').trim().slice(0, 160);
-  const uid = (req.authUser?.id || 'CBa2erbfivNE3Sdji5Zgc9ruerT2').trim().slice(0, 128);
+  const uid = (req.authUser?.id || '1ckQjksRUlgsa59HWMDQI3qRVPu2').trim().slice(0, 128);
   const name = (req.authUser?.name || 'Boss NAYO PRO').trim().slice(0, 120);
   return { email, uid, name };
 }

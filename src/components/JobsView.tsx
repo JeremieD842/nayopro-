@@ -5,11 +5,14 @@ import {
   Calendar,
   CheckCircle2,
   FileText,
+  Flag,
+  Globe,
   MapPin,
   MessageCircle,
   Phone,
   Plus,
   Search,
+  ShieldCheck,
   Trash2,
   Upload,
   Users,
@@ -18,13 +21,13 @@ import {
 import { BRAND_INFO, DRC_PROVINCES, KINSHASA_COMMUNES } from '../data/kinshasaData.ts';
 import { api, buildWhatsAppLink } from '../lib/api.ts';
 import { MultiPrice, extractCdfFromLabel } from '../lib/currency.tsx';
-import { formatHeureCongo, publishCvOnline, saveCandidatEmploiOnline } from '../lib/firestoreSync.ts';
+import { formatHeureCongo, saveCandidatEmploiOnline } from '../lib/firestoreSync.ts';
 import { buildCardWhatsappUrl, formatPubDate, formatWhatsappDisplay, hasCardPhone } from '../lib/cardFormat.ts';
 import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/formValidation.ts';
 import { tx, useLanguage } from '../lib/i18n.tsx';
 import { BusyLabel, useActionLock } from '../lib/useActionLock.ts';
 import { compressImageFile } from '../lib/v5Assets.ts';
-import type { CvItem, ExpertProfile, JobOffer, JobOfferType, PortfolioEntry, UserAccount } from '../types.ts';
+import type { CvItem, CvVisibility, ExpertProfile, JobOffer, JobOfferType, PortfolioEntry, UserAccount } from '../types.ts';
 import { DrcLocationFields } from './DrcLocationFields.tsx';
 import { MatriculeCard } from './MatriculeCard.tsx';
 
@@ -75,11 +78,24 @@ export const JobsView: React.FC<JobsViewProps> = ({
   const [cvVille, setCvVille] = useState(currentUser?.commune || currentUser?.province || 'Kinshasa');
   const [cvDesc, setCvDesc] = useState('');
   const [cvPhotoDataUrl, setCvPhotoDataUrl] = useState<string>('');
+  const [cvDocFileName, setCvDocFileName] = useState<string>('');
+  const [cvDocDataUrl, setCvDocDataUrl] = useState<string>('');
+  const [cvSkillsInput, setCvSkillsInput] = useState<string>('');
+  const [cvCountry, setCvCountry] = useState<string>('RDC');
+  const [cvVisibility, setCvVisibility] = useState<CvVisibility>('PRIVE');
+  const [cvConsentShare, setCvConsentShare] = useState<boolean>(false);
+  const [serverCvs, setServerCvs] = useState<CvItem[]>([]);
+  const [cvMetierFilter, setCvMetierFilter] = useState<string>('all');
   const [cvSaving, setCvSaving] = useState(false);
   const [cvSuccessMsg, setCvSuccessMsg] = useState<string | null>(null);
   const [cvErrorMsg, setCvErrorMsg] = useState<string | null>(null);
   const [cvSearchQ, setCvSearchQ] = useState('');
   const [failedCvPhotos, setFailedCvPhotos] = useState<Record<string, true>>({});
+  const [applyConsentShare, setApplyConsentShare] = useState<boolean>(false);
+  const [reportingJobId, setReportingJobId] = useState<string | null>(null);
+  const [reportReason, setReportReason] = useState<string>('');
+  const [reportFeedback, setReportFeedback] = useState<{ jobId: string; text: string; isError?: boolean } | null>(null);
+  const [reportSubmitting, setReportSubmitting] = useState(false);
 
   // Filtres offres
   const [searchQ, setSearchQ] = useState('');
@@ -127,6 +143,9 @@ export const JobsView: React.FC<JobsViewProps> = ({
   const [jobSalaryCdf, setJobSalaryCdf] = useState('250000');
   const [jobDescription, setJobDescription] = useState('');
   const [jobSkills, setJobSkills] = useState('');
+  const [jobCountry, setJobCountry] = useState('RDC');
+  const [jobIsInternational, setJobIsInternational] = useState(false);
+  const [jobConditions, setJobConditions] = useState('');
   const [jobDeadline, setJobDeadline] = useState('2026-12-30');
   const [jobPositions, setJobPositions] = useState(1);
   const [jobStatusMsg, setJobStatusMsg] = useState<string | null>(null);
@@ -145,6 +164,10 @@ export const JobsView: React.FC<JobsViewProps> = ({
     api
       .getPortfolio()
       .then((res) => setPortfolioEntries(res.entries))
+      .catch(() => {});
+    api
+      .getCvDirectory()
+      .then((res) => setServerCvs(res.cvs || []))
       .catch(() => {});
   }, [currentUser]);
 
@@ -295,9 +318,46 @@ export const JobsView: React.FC<JobsViewProps> = ({
     }
   };
 
+  const handleCvDocUpload = (file: File | null) => {
+    if (!file) return;
+    const allowed = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'];
+    if (!allowed.includes(file.type)) {
+      setCvErrorMsg(
+        tx(lang, 'Format invalide : PDF, PNG, JPEG ou WebP uniquement.', 'Format esimbami te: PDF, PNG, JPEG to WebP kaka.', 'Invalid format: PDF, PNG, JPEG or WebP only.', 'Muundo batili: PDF, PNG, JPEG au WebP pekee.')
+      );
+      return;
+    }
+    if (file.size > 1_800_000) {
+      setCvErrorMsg(
+        tx(lang, 'Le fichier CV doit faire moins de 1,8 Mo.', 'Fichier CV esengeli ezala na nse ya 1,8 Mo.', 'CV file must be under 1.8 MB.', 'Faili ya CV lazima iwe chini ya MB 1.8.')
+      );
+      return;
+    }
+    setCvDocFileName(file.name);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setCvDocDataUrl(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handlePublishCvSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setCvErrorMsg(null);
+    if (!currentUser) {
+      setCvErrorMsg(
+        tx(
+          lang,
+          'Veuillez vous connecter à votre compte NAYOpro pour enregistrer votre CV en toute sécurité.',
+          'Kota na compte na yo ya NAYOpro mpo na kobomba CV na yo.',
+          'Please sign in to your NAYOpro account to save your CV securely.',
+          'Tafadhali ingia kwenye akaunti yako ya NAYOpro kuhifadhi CV kwa usalama.'
+        )
+      );
+      return;
+    }
     if (!cvNom.trim() || !cvMetier.trim() || !cvWhatsapp.trim()) {
       setCvErrorMsg(
         tx(
@@ -310,46 +370,102 @@ export const JobsView: React.FC<JobsViewProps> = ({
       );
       return;
     }
+    if (cvVisibility === 'ENTREPRISES_VERIFIEES' && !cvConsentShare) {
+      setCvErrorMsg(
+        tx(
+          lang,
+          'Veuillez cocher votre consentement explicite avant de partager votre CV avec les entreprises vérifiées.',
+          'Ndima liboso ya kokabola CV na yo na ba entreprises ya solo.',
+          'Please check your explicit consent before sharing your CV with verified companies.',
+          'Tafadhali kubali kabla ya kushiriki CV yako na kampuni zilizothibitishwa.'
+        )
+      );
+      return;
+    }
     setCvSaving(true);
     try {
-      await publishCvOnline({
+      const res = await api.createManagedCv({
         nom: cvNom.trim(),
         photoUrl: cvPhotoDataUrl || undefined,
         metier: cvMetier.trim(),
         experience: cvExperience.trim() || 'Expérience confirmée',
         whatsapp: cvWhatsapp.trim(),
         ville: cvVille.trim() || 'Kinshasa',
+        country: cvCountry.trim() || 'RDC',
+        skills: cvSkillsInput.trim(),
         description: cvDesc.trim() || undefined,
+        visibility: cvVisibility,
+        consentShare: cvConsentShare,
+        cvFileName: cvDocFileName || undefined,
+        cvDataUrl: cvDocDataUrl || undefined,
       });
-      setCvSuccessMsg(
-        tx(
-          lang,
-          'Votre CV est publié en direct ! Les entreprises peuvent maintenant vous contacter sur WhatsApp.',
-          'CV na yo ebimi na direct ! Ba entreprises bakoki kobenga yo na WhatsApp.',
-          'Your CV is now live! Companies can contact you on WhatsApp.',
-          'CV yako imechapishwa moja kwa moja! Kampuni zinaweza kuwasiliana nawe WhatsApp.'
-        )
-      );
+      setServerCvs((prev) => [res.cv, ...prev.filter((c) => c.id !== res.cv.id)]);
+      setCvSuccessMsg(res.message);
       setCvMetier('');
       setCvExperience('');
+      setCvSkillsInput('');
       setCvDesc('');
       setCvPhotoDataUrl('');
+      setCvDocFileName('');
+      setCvDocDataUrl('');
+      setCvConsentShare(false);
+      setCvVisibility('PRIVE');
       setShowPublishCvModal(false);
       setSubTab('cvs');
     } catch (err) {
-      setCvErrorMsg(err instanceof Error ? err.message : 'Erreur lors de la publication du CV.');
+      setCvErrorMsg(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde du CV.');
     } finally {
       setCvSaving(false);
     }
   };
 
+  const mergedCvs = useMemo<CvItem[]>(() => {
+    const map = new Map<string, CvItem>();
+    for (const c of serverCvs) map.set(c.id, c);
+    for (const c of cvs) {
+      if (!map.has(c.id)) map.set(c.id, c);
+    }
+    return Array.from(map.values());
+  }, [serverCvs, cvs]);
+
+  const cvMetiers = useMemo(() => Array.from(new Set(mergedCvs.map((c) => c.metier).filter(Boolean))), [mergedCvs]);
+
   const filteredCvs = useMemo(() => {
     const q = cvSearchQ.trim().toLowerCase();
-    if (!q) return cvs;
-    return cvs.filter((c) =>
-      `${c.nom} ${c.metier} ${c.experience} ${c.ville} ${c.description || ''}`.toLowerCase().includes(q)
-    );
-  }, [cvs, cvSearchQ]);
+    return mergedCvs.filter((c) => {
+      if (cvMetierFilter !== 'all' && c.metier !== cvMetierFilter) return false;
+      if (!q) return true;
+      return `${c.nom} ${c.metier} ${c.experience} ${c.ville} ${c.country || ''} ${(c.skills || []).join(' ')} ${c.description || ''}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [mergedCvs, cvSearchQ, cvMetierFilter]);
+
+  const handleReportJobSubmit = async (jobId: string) => {
+    if (!currentUser) {
+      setReportFeedback({ jobId, text: 'Connectez-vous pour signaler une offre suspecte.', isError: true });
+      return;
+    }
+    if (reportReason.trim().length < 5) {
+      setReportFeedback({ jobId, text: 'Décrivez brièvement le motif (min 5 caractères).', isError: true });
+      return;
+    }
+    setReportSubmitting(true);
+    try {
+      const res = await api.reportJobOffer(jobId, reportReason.trim());
+      setReportFeedback({ jobId, text: res.message });
+      setReportingJobId(null);
+      setReportReason('');
+    } catch (err) {
+      setReportFeedback({
+        jobId,
+        text: err instanceof Error ? err.message : 'Erreur lors du signalement.',
+        isError: true,
+      });
+    } finally {
+      setReportSubmitting(false);
+    }
+  };
 
   const handleDirectCandidateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -402,31 +518,8 @@ export const JobsView: React.FC<JobsViewProps> = ({
           passportPhotoDataUrl,
         });
 
-        const targetOfferId = jobs[0]?.id;
-        if (targetOfferId) {
-          try {
-            const res = await api.applyToJob(targetOfferId, {
-              fullName: fullName.trim(),
-              whatsapp: whatsapp.trim(),
-              email: candidateEmail.trim(),
-              province,
-              commune,
-              skills: desiredTrade.trim(),
-              desiredTrade: desiredTrade.trim(),
-              experience: experience.trim(),
-              presentation: presentation.trim() || `Candidature directe ${desiredTrade.trim()}`,
-              cvFileName,
-              cvDataUrl,
-              passportPhotoDataUrl,
-            });
-            setApplyJobMatricule(res.jobMatricule);
-            if (res.user) onUserUpdated?.(res.user);
-          } catch {
-            // Firestore principal déjà réussi
-          }
-        }
-
-        setDirectSuccessMsg(`${tx(lang, 'Candidature enregistrée en ligne', 'Candidature ekomami na ligne', 'Application saved online', 'Ombi limehifadhiwa mtandaoni')} - ${formatHeureCongo()}`);
+        // Ne jamais transmettre automatiquement une candidature spontanée à une entreprise (jobs[0]) sans consentement explicite.
+        setDirectSuccessMsg(`${tx(lang, 'Candidature spontanée transmise à l’Admin NAYOpro (non partagée sans votre accord)', 'Candidature etindami na Admin NAYOpro kaka', 'Spontaneous application sent to NAYOpro Admin (not shared without your consent)', 'Maombi yametumwa kwa Msimamizi wa NAYOpro pekee')} - ${formatHeureCongo()}`);
         setDesiredTrade('');
         setExperience('');
         setPresentation('');
@@ -485,6 +578,30 @@ export const JobsView: React.FC<JobsViewProps> = ({
       focusAndShakeField(firstId);
       return;
     }
+    if (!applyConsentShare) {
+      setApplyErrorMsg(
+        tx(
+          lang,
+          'Veuillez cocher votre consentement explicite avant de transmettre votre CV et vos coordonnées à cette entreprise.',
+          'Ndima liboso ya kotinda CV mpe nimero na yo na entreprise oyo.',
+          'Please check your explicit consent before sharing your CV and contact details with this company.',
+          'Tafadhali kubali kabla ya kushiriki CV na mawasiliano yako na kampuni hii.'
+        )
+      );
+      return;
+    }
+    if (!currentUser) {
+      setApplyErrorMsg(
+        tx(
+          lang,
+          'Connectez-vous à votre compte NAYOpro pour postuler et suivre votre candidature en toute sécurité.',
+          'Kota na compte na yo ya NAYOpro mpo na kopostuler.',
+          'Please sign in to your NAYOpro account to apply and track your application safely.',
+          'Tafadhali ingia kwenye akaunti yako ya NAYOpro ili kuomba kazi kwa usalama.'
+        )
+      );
+      return;
+    }
     setFieldErrors((prev) => ({
       ...prev,
       'job-apply-fullname': '',
@@ -496,8 +613,31 @@ export const JobsView: React.FC<JobsViewProps> = ({
     await runLocked('job-apply-submit', async () => {
       setApplySubmitting(true);
       try {
+        // Validation serveur prioritaire : zéro fausse confirmation si refus (date dépassée, doublon, entreprise non vérifiée, écriture échouée)
+        const res = await api.applyToJob(selectedJob.id, {
+          fullName,
+          whatsapp,
+          email: candidateEmail,
+          province,
+          commune,
+          skills,
+          desiredTrade: desiredTrade || skills,
+          experience,
+          presentation,
+          cvFileName,
+          cvDataUrl,
+          passportPhotoDataUrl,
+          consentShare: true,
+        });
+        const matriculeOut = res.jobMatricule;
+        setApplyJobMatricule(res.jobMatricule);
+        if (res.user) {
+          onUserUpdated?.(res.user);
+        }
+
+        // Sauvegarde miroir Firestore optionnelle (sans masquer une erreur serveur)
         const candId = `cand_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-        await saveCandidatEmploiOnline({
+        saveCandidatEmploiOnline({
           id: candId,
           jobOfferId: selectedJob.id,
           jobTitle: selectedJob.title,
@@ -511,35 +651,11 @@ export const JobsView: React.FC<JobsViewProps> = ({
           cvFileName: cvFileName || undefined,
           cvDataUrl,
           passportPhotoDataUrl,
-        });
+        }).catch(() => {});
 
-        let matriculeOut = applyJobMatricule;
-        try {
-          const res = await api.applyToJob(selectedJob.id, {
-            fullName,
-            whatsapp,
-            email: candidateEmail,
-            province,
-            commune,
-            skills,
-            desiredTrade: desiredTrade || skills,
-            experience,
-            presentation,
-            cvFileName,
-            cvDataUrl,
-            passportPhotoDataUrl,
-          });
-          matriculeOut = res.jobMatricule;
-          setApplyJobMatricule(res.jobMatricule);
-          if (res.user) {
-            onUserUpdated?.(res.user);
-          }
-        } catch {
-          // Firestore déjà enregistré
-        }
-
-        setApplySuccessMsg(`${tx(lang, 'Candidature enregistrée', 'Candidature ekomami', 'Application saved', 'Ombi limehifadhiwa')} - ${formatHeureCongo()}${matriculeOut ? ` · ${tx(lang, 'Matricule', 'Matricule', 'ID', 'Namba')} ${matriculeOut}` : ''}`);
+        setApplySuccessMsg(`${tx(lang, 'Candidature confirmée', 'Candidature endimami', 'Application confirmed', 'Ombi limethibitishwa')} - ${formatHeureCongo()}${matriculeOut ? ` · ${tx(lang, 'Matricule', 'Matricule', 'ID', 'Namba')} ${matriculeOut}` : ''}`);
         setShowApplyForm(false);
+        setApplyConsentShare(false);
         setSkills('');
         setPresentation('');
         setCvFileName('');
@@ -624,6 +740,9 @@ export const JobsView: React.FC<JobsViewProps> = ({
         const res = await api.createJob({
           title: jobTitle.trim(),
           type: jobType,
+          country: jobCountry.trim() || 'RDC',
+          isInternational: jobIsInternational || (jobCountry.trim() || 'RDC').toUpperCase() !== 'RDC',
+          conditions: jobConditions.trim() || undefined,
           province: jobProvince,
           commune: jobCommune,
           domain: jobDomain,
@@ -638,6 +757,9 @@ export const JobsView: React.FC<JobsViewProps> = ({
         setJobTitle('');
         setJobDescription('');
         setJobSkills('');
+        setJobConditions('');
+        setJobCountry('RDC');
+        setJobIsInternational(false);
         onJobSubmitted();
       } catch (err) {
         setJobErrorMsg(
@@ -650,7 +772,9 @@ export const JobsView: React.FC<JobsViewProps> = ({
   };
 
   const isActiveCompany =
-    currentUser?.role === 'ENTREPRISE' && currentProvider?.subscriptionStatus === 'ACTIF';
+    currentUser?.role === 'ENTREPRISE' &&
+    currentProvider?.subscriptionStatus === 'ACTIF' &&
+    currentProvider?.verified === true;
 
   return (
     <div id="emploi" className="max-w-7xl mx-auto px-4 lg:px-8 py-6 space-y-6 scroll-mt-24">
@@ -751,6 +875,21 @@ export const JobsView: React.FC<JobsViewProps> = ({
                 className="w-full h-11 pl-10 pr-3 rounded-xl border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white text-sm focus:border-[#00C2A8] focus:outline-none"
               />
             </div>
+            {cvMetiers.length > 0 && (
+              <select
+                value={cvMetierFilter}
+                onChange={(e) => setCvMetierFilter(e.target.value)}
+                className="min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white px-3 text-xs font-bold"
+                aria-label="Filtrer par métier"
+              >
+                <option value="all">{tx(lang, 'Tous les métiers', 'Misala nyonso', 'All trades', 'Kazi zote')}</option>
+                {cvMetiers.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -1279,6 +1418,70 @@ export const JobsView: React.FC<JobsViewProps> = ({
                       {tr.btn_whatsapp}
                     </a>
                   </div>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    {job.isInternational || (job.country && job.country.toUpperCase() !== 'RDC') ? (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0A2A5E]">
+                        <Globe className="w-3.5 h-3.5 text-[#00C2A8]" />
+                        {job.country || 'International'}
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                        <ShieldCheck className="w-3.5 h-3.5 text-[#00C2A8]" />
+                        {tx(lang, 'Offre vérifiée', 'Offre ya solo', 'Verified offer', 'Tangazo lililothibitishwa')}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setReportingJobId((prev) => (prev === job.id ? null : job.id));
+                        setReportReason('');
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-700 hover:underline"
+                    >
+                      <Flag className="w-3 h-3" />
+                      {tx(lang, 'Signaler', 'Yebisa', 'Report', 'Ripoti')}
+                    </button>
+                  </div>
+                  {reportingJobId === job.id && (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 space-y-2"
+                    >
+                      <input
+                        type="text"
+                        value={reportReason}
+                        onChange={(e) => setReportReason(e.target.value)}
+                        placeholder={tx(lang, 'Motif (arnaque, fausse offre, frais demandés...)', 'Ntina ya koyebisa...', 'Reason (scam, fake offer...)', 'Sababu...')}
+                        className="w-full h-9 px-2.5 rounded-lg border border-rose-300 bg-white text-xs"
+                      />
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setReportingJobId(null)}
+                          className="text-[11px] font-bold text-slate-600 px-2 py-1"
+                        >
+                          {tx(lang, 'Annuler', 'Tika', 'Cancel', 'Ghairi')}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={reportSubmitting}
+                          onClick={() => void handleReportJobSubmit(job.id)}
+                          className="text-[11px] font-extrabold px-3 py-1 rounded-lg bg-rose-600 text-white disabled:opacity-60"
+                        >
+                          {reportSubmitting ? '...' : tx(lang, 'Envoyer', 'Tinda', 'Send', 'Tuma')}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {reportFeedback?.jobId === job.id && (
+                    <p
+                      onClick={(e) => e.stopPropagation()}
+                      className={`text-[11px] font-bold ${reportFeedback.isError ? 'text-rose-700' : 'text-emerald-700'}`}
+                    >
+                      {reportFeedback.text}
+                    </p>
+                  )}
                 </div>
               </div>
             ))}
@@ -1458,10 +1661,10 @@ export const JobsView: React.FC<JobsViewProps> = ({
                 {currentUser?.role === 'ENTREPRISE'
                   ? tx(
                       lang,
-                      `Votre entreprise est actuellement en statut : ${currentProvider?.subscriptionStatus || 'EN ATTENTE'}. Un abonnement actif est obligatoire pour publier.`,
-                      `Entreprise na yo ezali sikoyo : ${currentProvider?.subscriptionStatus || 'EN ATTENTE'}. Abonnement esengeli pona kotia offre.`,
-                      `Your company status is currently: ${currentProvider?.subscriptionStatus || 'PENDING'}. An active subscription is required to post.`,
-                      `Hali ya kampuni yako sasa ni: ${currentProvider?.subscriptionStatus || 'INASUBIRI'}. Usajili hai unahitajika ili kuchapisha.`
+                      `Votre entreprise doit avoir un abonnement ACTIF (statut : ${currentProvider?.subscriptionStatus || 'EN ATTENTE'}) ET être vérifiée par l’Admin (${currentProvider?.verified ? 'vérifiée' : 'non vérifiée'}) pour publier des offres locales ou internationales.`,
+                      `Entreprise na yo esengeli ezala na abonnement ACTIF (${currentProvider?.subscriptionStatus || 'EN ATTENTE'}) mpe endimami na Admin (${currentProvider?.verified ? 'endimami' : 'naino te'}).`,
+                      `Your company needs an ACTIVE subscription (${currentProvider?.subscriptionStatus || 'PENDING'}) AND Admin verification (${currentProvider?.verified ? 'verified' : 'unverified'}) to post local or international offers.`,
+                      `Kampuni yako inahitaji usajili HAI (${currentProvider?.subscriptionStatus || 'INASUBIRI'}) NA uthibitisho wa Msimamizi.`
                     )
                   : tx(
                       lang,
@@ -1535,8 +1738,53 @@ export const JobsView: React.FC<JobsViewProps> = ({
                     <option value="CDD">{tx(lang, 'CDD', 'Contrat ya ntango (CDD)', 'Fixed-term (CDD)', 'Mkataba wa Muda (CDD)')}</option>
                     <option value="Stage">{tx(lang, 'Stage', 'Stage', 'Internship', 'Mafunzo')}</option>
                     <option value="Mission">{tx(lang, 'Mission', 'Mission', 'Contract Mission', 'Kazi Maalum')}</option>
+                    <option value="Freelance">Freelance</option>
                   </select>
                 </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {tx(lang, 'Pays du poste', 'Ekolo ya musala', 'Job country', 'Nchi ya kazi')}
+                  </label>
+                  <input
+                    type="text"
+                    value={jobCountry}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setJobCountry(val);
+                      if (val.trim() && val.trim().toUpperCase() !== 'RDC') setJobIsInternational(true);
+                    }}
+                    placeholder="RDC, France, Belgique, Canada..."
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
+                  />
+                </div>
+                <div className="flex items-end pb-2">
+                  <label className="inline-flex items-center gap-2 text-xs font-bold text-[#0A2A5E] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={jobIsInternational}
+                      onChange={(e) => setJobIsInternational(e.target.checked)}
+                      className="w-4 h-4 rounded border-slate-300 accent-[#00C2A8]"
+                    />
+                    <Globe className="w-4 h-4 text-[#00C2A8]" />
+                    <span>{tx(lang, 'Recrutement international (entreprises vérifiées)', 'Recrutement international', 'International recruitment (verified companies)', 'Uajiri wa kimataifa')}</span>
+                  </label>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {tx(lang, 'Conditions (logement, visa, horaires, avantages...)', 'Makambo ya musala', 'Conditions (housing, visa, schedule...)', 'Masharti (makazi, visa, ratiba...)')}
+                </label>
+                <input
+                  type="text"
+                  value={jobConditions}
+                  onChange={(e) => setJobConditions(e.target.value)}
+                  placeholder={tx(lang, 'Ex. Temps plein, transport inclus, contrat local...', 'Ndakisa: Temps plein...', 'e.g. Full time, transport included...', 'Mfano: Muda wote...')}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
+                />
               </div>
 
               <DrcLocationFields
@@ -1832,9 +2080,72 @@ export const JobsView: React.FC<JobsViewProps> = ({
               </div>
             )}
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  {tx(lang, 'Pays', 'Ekolo', 'Country', 'Nchi')}
+                </label>
+                <input
+                  type="text"
+                  value={cvCountry}
+                  onChange={(e) => setCvCountry(e.target.value)}
+                  placeholder="RDC"
+                  className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  {tx(lang, 'Visibilité du CV *', 'Lolenge ya komona CV *', 'CV visibility *', 'Mwonekano wa CV *')}
+                </label>
+                <select
+                  value={cvVisibility}
+                  onChange={(e) => setCvVisibility(e.target.value as CvVisibility)}
+                  className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white px-3 text-sm bg-white"
+                >
+                  <option value="PRIVE">{tx(lang, 'Privé (moi et Admin uniquement)', 'Privé (ngai na Admin kaka)', 'Private (me & Admin only)', 'Binafsi (mimi na Msimamizi)')}</option>
+                  <option value="ENTREPRISES_VERIFIEES">{tx(lang, 'Entreprises vérifiées (avec mon accord)', 'Ba entreprises ya solo', 'Verified companies (with consent)', 'Kampuni zilizothibitishwa')}</option>
+                  <option value="ADMIN_UNIQUEMENT">{tx(lang, 'Admin NAYOpro uniquement', 'Admin kaka', 'NAYOpro Admin only', 'Msimamizi pekee')}</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  {tx(lang, 'Compétences (séparées par virgules)', 'Mayele (virgules)', 'Skills (comma separated)', 'Ujuzi (koma)')}
+                </label>
+                <input
+                  type="text"
+                  value={cvSkillsInput}
+                  onChange={(e) => setCvSkillsInput(e.target.value)}
+                  placeholder="Ex: Solaire, Câblage, Excel..."
+                  className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  {tx(lang, 'Fichier CV (PDF ou photo)', 'Fichier CV (PDF to photo)', 'CV file (PDF or photo)', 'Faili ya CV (PDF au picha)')}
+                </label>
+                <label className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 flex items-center gap-2 cursor-pointer font-bold text-[#071A3E] dark:text-white">
+                  <Upload className="w-4 h-4 text-[#00C2A8] shrink-0" />
+                  <span className="truncate">
+                    {cvDocFileName
+                      ? cvDocFileName
+                      : tx(lang, 'Joindre PDF / PNG / JPG', 'Tia PDF / PNG / JPG', 'Attach PDF / PNG / JPG', 'Ambatanisha PDF / JPG')}
+                  </span>
+                  <input
+                    type="file"
+                    accept=".pdf,image/png,image/jpeg,image/webp"
+                    onChange={(e) => handleCvDocUpload(e.target.files?.[0] || null)}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+            </div>
+
             <div className="text-xs">
               <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
-                {tx(lang, 'Compétences / Résumé (optionnel)', 'Mayele (soki olingi)', 'Skills / Summary (optional)', 'Ujuzi / Muhtasari (hiari)')}
+                {tx(lang, 'Résumé professionnel (sans numéro privé)', 'Ndimbola ya mosala', 'Professional summary (no private number)', 'Muhtasari wa kazi')}
               </label>
               <textarea
                 rows={2}
@@ -1845,14 +2156,32 @@ export const JobsView: React.FC<JobsViewProps> = ({
               />
             </div>
 
+            <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={cvConsentShare}
+                onChange={(e) => setCvConsentShare(e.target.checked)}
+                className="w-4 h-4 mt-0.5 accent-[#00C2A8] shrink-0"
+              />
+              <span>
+                {tx(
+                  lang,
+                  'J’accepte explicitement le partage de mon CV et de mes coordonnées uniquement avec les entreprises vérifiées si j’ai choisi cette visibilité. Mes CV privés ne sont jamais publics.',
+                  'Nandimi na motema moko kokabola CV na ngai kaka na ba entreprises ya solo. CV privé emonanaka libanda te.',
+                  'I explicitly consent to share my CV and contact details only with verified companies if I select that visibility. Private CVs are never public.',
+                  'Ninakubali wazi kushiriki CV na mawasiliano yangu na kampuni zilizothibitishwa pekee nikichagua chaguo hilo.'
+                )}
+              </span>
+            </label>
+
             <button
               type="submit"
               disabled={cvSaving}
               className="w-full min-h-[46px] rounded-xl bg-[#00C2A8] hover:bg-emerald-400 disabled:opacity-60 text-[#071A3E] font-black text-sm shadow-md"
             >
               {cvSaving
-                ? tx(lang, 'Publication en cours...', 'Ezali kobimisa...', 'Publishing...', 'Inachapisha...')
-                : tx(lang, 'Publier mon CV maintenant', 'Bimisa CV na ngai sikoyo', 'Publish my CV now', 'Chapisha CV yangu sasa')}
+                ? tx(lang, 'Enregistrement...', 'Ezali kobomba...', 'Saving...', 'Inahifadhi...')
+                : tx(lang, 'Enregistrer mon CV en sécurité', 'Bomba CV na ngai na kimia', 'Save my CV securely', 'Hifadhi CV yangu kwa usalama')}
             </button>
           </form>
         </div>
@@ -2088,6 +2417,24 @@ export const JobsView: React.FC<JobsViewProps> = ({
                       />
                     </label>
                   </div>
+
+                  <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={applyConsentShare}
+                      onChange={(e) => setApplyConsentShare(e.target.checked)}
+                      className="w-4 h-4 mt-0.5 accent-[#00C2A8] shrink-0"
+                    />
+                    <span>
+                      {tx(
+                        lang,
+                        'Je donne mon consentement explicite pour partager mon CV et mes coordonnées avec cette entreprise vérifiée pour cette candidature.',
+                        'Nandimi kotinda CV mpe nimero na ngai na entreprise oyo ya solo.',
+                        'I explicitly consent to share my CV and contact details with this verified company for this application.',
+                        'Ninakubali wazi kushiriki CV na mawasiliano yangu na kampuni hii iliyothibitishwa.'
+                      )}
+                    </span>
+                  </label>
 
                   <button
                     type="submit"

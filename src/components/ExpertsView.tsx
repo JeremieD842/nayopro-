@@ -609,7 +609,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
         whatsapp: waClean,
         ville: expVille.trim() || 'Kinshasa',
       });
-      setExpSuccess('Votre profil Expert est publié en direct sur NAYOPRO !');
+      setExpSuccess('Votre profil Expert a été enregistré en attente de validation par l’Administration NAYOpro. Vos coordonnées privées ne sont pas exposées publiquement.');
       setExpDomaine('');
       setExpPrix('');
       setExpAvis('');

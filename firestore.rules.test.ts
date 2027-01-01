@@ -174,7 +174,7 @@ export interface Phase1RuleCase {
   expected: 'ALLOW' | 'PERMISSION_DENIED';
 }
 
-const FOUNDER_UID = 'CBa2erbfivNE3Sdji5Zgc9ruerT2';
+const FOUNDER_UID = '1ckQjksRUlgsa59HWMDQI3qRVPu2';
 const FOUNDER_EMAIL = 'dimbelejeremie50@gmail.com';
 const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 const PRIVATE_PATH_RE = /^admin_private\/[a-zA-Z0-9_-]+\/.+$/;

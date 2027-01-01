@@ -7,7 +7,7 @@ service firebase.storage {
 
     function isAdminUser() {
       return isSignedIn()
-        && request.auth.uid == 'CBa2erbfivNE3Sdji5Zgc9ruerT2'
+        && request.auth.uid == '1ckQjksRUlgsa59HWMDQI3qRVPu2'
         && request.auth.token.email_verified == true;
     }
 
@@ -135,37 +135,46 @@ service firebase.storage {
       allow delete: if isAdminUser();
     }
 
-    // Anciens dossiers conservés (NAYOpro / Application Android)
+    // Anciens dossiers conservés (NAYOpro / Application Android) — types et tailles bornés
     match /users/{userId}/{allPaths=**} {
       allow read: if isAdminUser() || (isSignedIn() && request.auth.uid == userId);
-      allow write: if isSignedIn() && request.auth.uid == userId;
+      allow create, update: if (isAdminUser() || (isSignedIn() && request.auth.uid == userId))
+        && (isAllowedImageUpload() || isAllowedVideoUpload() || isAllowedAudioUpload() || isAllowedPublicPdfUpload());
+      allow delete: if isAdminUser() || (isSignedIn() && request.auth.uid == userId);
     }
 
     match /products/{allPaths=**} {
       allow read: if true;
-      allow create: if isAdminUser() || (isSignedIn() && request.resource.metadata != null && request.resource.metadata.ownerUid == request.auth.uid);
-      allow update: if isAdminUser() || (isSignedIn() && resource.metadata != null && resource.metadata.ownerUid == request.auth.uid && request.resource.metadata.ownerUid == request.auth.uid);
+      allow create: if (isAdminUser() || (isSignedIn() && request.resource.metadata != null && request.resource.metadata.ownerUid == request.auth.uid))
+        && (isAllowedImageUpload() || isAllowedVideoUpload());
+      allow update: if (isAdminUser() || (isSignedIn() && resource.metadata != null && resource.metadata.ownerUid == request.auth.uid && request.resource.metadata.ownerUid == request.auth.uid))
+        && (isAllowedImageUpload() || isAllowedVideoUpload());
       allow delete: if isAdminUser() || (isSignedIn() && resource.metadata != null && resource.metadata.ownerUid == request.auth.uid);
     }
 
     match /orders/{allPaths=**} {
       allow read: if isAdminUser() || (isSignedIn() && resource.metadata != null && resource.metadata.ownerUid == request.auth.uid);
-      allow create: if isAdminUser() || (isSignedIn() && request.resource.metadata != null && request.resource.metadata.ownerUid == request.auth.uid);
-      allow update: if isAdminUser() || (isSignedIn() && resource.metadata != null && resource.metadata.ownerUid == request.auth.uid && request.resource.metadata.ownerUid == request.auth.uid);
-      allow delete: if isAdminUser() || (isSignedIn() && resource.metadata != null && resource.metadata.ownerUid == request.auth.uid);
+      allow create: if (isAdminUser() || (isSignedIn() && request.resource.metadata != null && request.resource.metadata.ownerUid == request.auth.uid))
+        && (isAllowedImageUpload() || isAllowedPublicPdfUpload());
+      allow update: if isAdminUser() && (isAllowedImageUpload() || isAllowedPublicPdfUpload());
+      allow delete: if isAdminUser();
     }
 
     match /public/{allPaths=**} {
       allow read: if true;
-      allow create: if isAdminUser() || (isSignedIn() && request.resource.metadata != null && request.resource.metadata.ownerUid == request.auth.uid);
-      allow update: if isAdminUser() || (isSignedIn() && resource.metadata != null && resource.metadata.ownerUid == request.auth.uid && request.resource.metadata.ownerUid == request.auth.uid);
+      allow create: if (isAdminUser() || (isSignedIn() && request.resource.metadata != null && request.resource.metadata.ownerUid == request.auth.uid))
+        && (isAllowedImageUpload() || isAllowedVideoUpload() || isAllowedAudioUpload() || isAllowedPublicPdfUpload());
+      allow update: if (isAdminUser() || (isSignedIn() && resource.metadata != null && resource.metadata.ownerUid == request.auth.uid && request.resource.metadata.ownerUid == request.auth.uid))
+        && (isAllowedImageUpload() || isAllowedVideoUpload() || isAllowedAudioUpload() || isAllowedPublicPdfUpload());
       allow delete: if isAdminUser() || (isSignedIn() && resource.metadata != null && resource.metadata.ownerUid == request.auth.uid);
     }
 
     match /uploads/{allPaths=**} {
       allow read: if isAdminUser() || (isSignedIn() && resource.metadata != null && resource.metadata.ownerUid == request.auth.uid);
-      allow create: if isAdminUser() || (isSignedIn() && request.resource.metadata != null && request.resource.metadata.ownerUid == request.auth.uid);
-      allow update: if isAdminUser() || (isSignedIn() && resource.metadata != null && resource.metadata.ownerUid == request.auth.uid && request.resource.metadata.ownerUid == request.auth.uid);
+      allow create: if (isAdminUser() || (isSignedIn() && request.resource.metadata != null && request.resource.metadata.ownerUid == request.auth.uid))
+        && (isAllowedImageUpload() || isAllowedVideoUpload() || isAllowedAudioUpload() || isAllowedPublicPdfUpload());
+      allow update: if (isAdminUser() || (isSignedIn() && resource.metadata != null && resource.metadata.ownerUid == request.auth.uid && request.resource.metadata.ownerUid == request.auth.uid))
+        && (isAllowedImageUpload() || isAllowedVideoUpload() || isAllowedAudioUpload() || isAllowedPublicPdfUpload());
       allow delete: if isAdminUser() || (isSignedIn() && resource.metadata != null && resource.metadata.ownerUid == request.auth.uid);
     }
 

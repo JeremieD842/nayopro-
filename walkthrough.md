@@ -1,68 +1,111 @@
 # Security Summary
 
-**Reviewed Files**: `firestore.rules`, `firebase-blueprint.json`, `src/lib/firestoreSync.ts`, `server.ts`
-**Issues Resolved**: 6
+**Reviewed Files**: `firestore.rules`, `storage.rules`, `server/serverContext.ts`, `server/nayoproCoreRoutes.ts`, `server/routes-admin-ops.ts`, `server/routes-ciel-ouvert.ts`, `src/components/NayoWalletDebtModule.tsx`, `src/components/NayoProtectionClaimsModule.tsx`
+**Issues Resolved in Phase 1**: 10
 
-### Issues Resolved
-| Area | File | Line | What Was Happening | Impact | Status | How It Was Fixed |
-|---|---|---|---|---|---|---|
-| Default Fallback Rule | `firestore.rules` | 18 | The catch-all rule allowed broad access for the founder account instead of denying unmatched paths by default. | High | Fixed | Replaced with `match /{document=**} { allow read, write: if false; }`. |
-| Hardcoded Founder Email | `firestore.rules` | 11, 1736 | The Boss email address was written directly inside the rules file. | High | Fixed | Removed all email strings, API keys, and codes from `firestore.rules`; admin checks use the `admins` collection (and founder UID). |
-| Secret Ad Zone Exposure | `firestore.rules`, `src/lib/firestoreSync.ts` | 1300–1420 | Public queries could read ad documents containing secret targeting fields (`zone_secrete`, `continent_secret`, `pays_secret`, `province_secrete`, `ville_secrete`, `allProvinces`). | High | Fixed | Added `hasSecretAdFields()` blocker across `publications`, `pubs`, `videos`, `images`, `publicites`, `campagnes_publicitaires`, `panneau_publicitaire`, and `produits_marche`; locked `campagnes_publicitaires` and `panneau_publicitaire` reads to Admin only; public clients receive filtered, secret-stripped ads from `/api/public/bootstrap`. |
-| User Record Isolation | `firestore.rules` | 1711–1776 | Signed-in users could not properly read/update their own `users` / `utilisateurs` profile by Firebase Auth UID. | Medium | Fixed | Restricted `users` and `utilisateurs` reads/updates strictly to `request.auth.uid == userId` (no cross-user reads, no listing, no role/status escalation) or Admin. |
-| Missing Auth on Catalog Writes | `firestore.rules` | 1213, 1542 | `produits_marche` allowed unauthenticated creation; `publications` restricted creation to admins without owner rules. | High | Fixed | Required `isSignedIn()` for creating `publications`, `publicites`, and `produits_marche`, enforced `ownerUid`/`sellerId == request.auth.uid` for updates/deletes (or Admin), and blocked secret targeting fields on non-admin writes. |
-| Missing Moderation Rules | `firestore.rules` | 2192–2232 | `signalements` and `remarques_clients` had no dedicated ruleset blocks. | Medium | Fixed | Added validated blocks requiring sign-in to create and Admin-only access to read, update, or delete. |
+### Issues Resolved (Phase 1)
+| Area | File | What Was Happening | Impact | Status | How It Was Fixed |
+|---|---|---|---|---|---|
+| Session Signing Secret Fallback | `server/serverContext.ts` | When `SESSION_SECRET` was unset and the vault key was unavailable, the server fell back to a predictable static string. | High | Fixed | Replaced with a random 32-byte in-memory secret (`crypto.randomBytes(32)`) and logged a security warning. |
+| Admin Payment Double Validation & Lock Leak | `server/routes-admin-ops.ts` | Re-submitting an admin decision on an already-validated payment could extend the subscription again, and unexpected errors could leave a payment reference lock stuck. | High | Fixed | Rejected decisions on already-validated payments with HTTP 409, added cross-collection duplicate reference locking inside `try/finally`, and verified `saveDatabase()` succeeded before responding. |
+| Commerce Escrow & Wallet Protections | `server/nayoproCoreRoutes.ts` | Sellers could mark unpaid orders as shipped, buyers could open duplicate disputes, test orders could reach release/refund logic, withdrawal rounding allowed sub-cent values, and refunds lacked a locked-escrow check. | High | Fixed | Required `escrowStatus === 'LOCKED'` for shipping, status updates, and refunds; blocked duplicate open disputes; excluded test orders from wallet credits; enforced >= $1.00 and 2-decimal precision on withdrawals; added audit logging and `saveDatabase()` rollback checks. |
+| Uploaded Media Validation | `server/nayoproCoreRoutes.ts` | Commerce KYC photos, product photos, and dispute evidence photos did not enforce safe image MIME types or URL schemes. | Medium | Fixed | Restricted uploads to safe JPG/PNG/WebP base64 images or valid `https://` / relative paths. |
+| Client-Only Fake Debt Settlement | `src/components/NayoWalletDebtModule.tsx` | Module loaded a demo debt record and marked debts as `PAYEE` / `VALIDE` purely inside browser `localStorage` without server verification. | High | Fixed | Removed the demo debt record and replaced browser-only settlement with a clear notice that server-side Mobile Money verification and Admin approval are required. |
+| Client-Only Fake Claim Notification | `src/components/NayoProtectionClaimsModule.tsx` | Module loaded a demo claim record and displayed a confirmation claiming an automatic message had been sent to the vendor when nothing was sent. | Medium | Fixed | Removed the demo claim record and updated the confirmation to state clearly that the draft is stored locally only and no message was sent. |
+| Privileged User Profile Fields & Admin Verification | `firestore.rules` | Owner profile updates did not block modifying privileged subscription, wallet, or verification fields; `isFounderAdmin()` did not check `email_verified`. | High | Fixed | Added `email_verified == true` to founder admin checks and blocked owner modification of role, status, subscription, wallet, verification, and session version fields on `users` and `utilisateurs`. |
+| Payment Reference Pre-Poisoning | `firestore.rules` | Any signed-in user could write arbitrary standalone documents to `references_utilisees`. | High | Fixed | Restricted creation to strict field validation matching the app's atomic batch format and required an `abonnements` document created in the same batch via `existsAfter()`. |
+| Directory Creation Ownership | `firestore.rules` | Any signed-in user could create `experts`, `entreprises`, `abonnes`, or `cvs` records without ownership checks or pending subscription enforcement. | Medium | Fixed | Added ownership checks (`isValidOwnCreate`) and prevented non-admin creation with active subscription or verified status. |
+| Legacy Storage Upload Limits | `storage.rules` | Legacy paths (`users/`, `products/`, `orders/`, `public/`, `uploads/`) allowed unrestricted file sizes and types, and non-admins could overwrite or delete order files. | High | Fixed | Added size and media/PDF content-type restrictions across all legacy paths and restricted `orders/` updates and deletes to Admin only. |
 
-### Safeguards Verified
+### Safeguards Verified Earlier
 | Area | File | How It's Protected |
 |---|---|---|
-| Server-Side Ad Filtering | `server.ts:3033–3048` | `/api/public/bootstrap` filters by visitor zone and strips all 6 secret targeting fields before sending JSON (`SECRET_LEAKED: 0`). |
-| Admin Registry | `firestore.rules:1075–1090` | `admins` reads and writes are restricted strictly to authenticated Admins verified in the `admins` collection. |
-| Secrets & Email 2FA | `firestore.rules`, `server/nayoproCoreRoutes.ts` | Zero Resend keys, admin codes, or Boss email in Firestore rules; Email-only 2FA (10 min, zero OTP shown on screen) remains unchanged. |
-| Rules Static Validation | `firestore.rules` | Passed `npx eslint firestore.rules` and deployed via Firebase Rules deploy. |
+| Default Fallback Rule | `firestore.rules` | Unmatched paths default to `allow read, write: if false;`. |
+| Secret Ad Field Protection | `firestore.rules`, `server.ts` | `hasSecretAdFields()` prevents non-admin access to targeting fields; public API strips all 6 secret fields. |
+| Ciel Ouvert Server-Side Persistence | `server/cielOuvertFirestore.ts` | `ciel_ouvert_tables` and `ciel_ouvert_orders` are denied to direct browser clients and written only by the server. |
+| LiveKit Token Scopes | `server/routes-ciel-ouvert.ts` | Tokens read credentials strictly from environment variables, limit TTL explicitly, and grant publish rights only to the table owner. |
 
 ## PoC Verification
 
-### Public Read of Secret Ad Targeting Fields
+### Double Validation of Admin Payment Decisions
 #### Summary
 | Field | Value |
 |---|---|
-| Issue Type | Sensitive Field Exposure in Public Reads |
+| Issue Type | Duplicate Financial State Transition |
 | Impact | High |
-| Affected File | `firestore.rules:1299–1420`, `src/lib/firestoreSync.ts:2011–2056` |
-| Test Scenario | Unauthenticated visitor queries `/publicites`, `/campagnes_publicitaires`, or `/panneau_publicitaire` directly, or calls `/api/public/bootstrap`. |
+| Affected File | `server/routes-admin-ops.ts` (`POST /api/admin/payments/:id/decision`) |
+| Test Scenario | Sending `decision: "VALIDER"` or `decision: "REFUSER"` twice for the same payment ID. |
 
 #### How It Was Fixed
-Blocked non-admin reads on `campagnes_publicitaires` and `panneau_publicitaire`, blocked non-admin reads/writes on any `publicites` or `publications` document carrying secret targeting fields via `hasSecretAdFields()`, and routed public visitors through `/api/public/bootstrap`.
+Checked `payment.status === 'Validé' || payment.statut === 'valide'` before processing, returned HTTP 409 immediately, serialized reference checks with `acquirePaymentRefLock` inside `try/finally`, and checked `saveDatabase()` before returning success.
 
 #### Step-by-Step Trace
 | Step | What Happens in the Code | Outcome |
 |---|---|---|
-| 1 | Anonymous client queries `campagnes_publicitaires` or `panneau_publicitaire` | Rejected (`allow get/list: if isAdmin()`) |
-| 2 | Anonymous client queries `publicites` containing `zone_secrete` | Rejected (`!hasSecretAdFields(resource.data)` fails) |
-| 3 | Client fetches `/api/public/bootstrap` | All 6 secret fields stripped (`SECRET_LEAKED: 0 []`) |
+| 1 | First `VALIDER` request runs on pending payment | Lock acquired, duplicate ref checked, saved to disk, returns 200 |
+| 2 | Second `VALIDER` or `REFUSER` request runs on same payment | Returns HTTP 409 `PAYMENT_ALREADY_VALIDATED` |
+| 3 | Unexpected error during processing | `finally` block always releases the reference lock |
 
 #### Conclusion
-**Fix Verified** - No unauthenticated or non-admin user can read secret ad zone fields from Firestore or public API responses.
+**Fix Verified** - Verified via static code inspection, TypeScript compilation, and production build.
 
-### Cross-User Profile Access & Escalation
+### Unpaid Order Shipping, Duplicate Disputes, and Client-Side Debt Settlement
 #### Summary
 | Field | Value |
 |---|---|
-| Issue Type | Unauthorized Read/Modify of Other Users |
+| Issue Type | Financial Workflow Bypass & False Confirmation |
 | Impact | High |
-| Affected File | `firestore.rules:1710–1776` |
-| Test Scenario | Signed-in user A tries to `list` `/users`, `get` `/users/userB`, or `update` their own doc to set `role: "ADMIN"`. |
+| Affected File | `server/nayoproCoreRoutes.ts`, `src/components/NayoWalletDebtModule.tsx`, `src/components/NayoProtectionClaimsModule.tsx` |
+| Test Scenario | Attempting to ship an unpaid order, opening two disputes on one order, withdrawing sub-cent fractions, or settling a 20% vendor debt from the browser alone. |
 
 #### How It Was Fixed
-Enforced `request.auth.uid == userId` on `get`, `create`, and `update`, restricted `list` and `delete` to `isAdmin()`, and locked `role` and `status` unchanged during self-updates.
+Enforced `escrowStatus === 'LOCKED'` and excluded test orders on server escrow transitions, rejected duplicate open disputes with HTTP 409, enforced integer-cent validation >= $1.00 on withdrawals, removed fake demo records from client wallet/claims modules, and blocked browser-only `PAYEE` settlement.
 
 #### Step-by-Step Trace
 | Step | What Happens in the Code | Outcome |
 |---|---|---|
-| 1 | User A calls `list` on `/users` | Rejected (`allow list: if isAdmin()`) |
-| 2 | User A calls `get` on `/users/userB` | Rejected (`request.auth.uid == userId` is false) |
-| 3 | User A calls `update` on `/users/userA` with `role: "ADMIN"` | Rejected (`incoming().role == existing().role` and `affectedKeys().hasOnly(...)` fail) |
+| 1 | Seller calls `/ship` on `EN_ATTENTE_PAIEMENT` order | Returns HTTP 400 |
+| 2 | Buyer calls `/dispute` twice on same locked order | Second call returns HTTP 409 |
+| 3 | User submits withdrawal for `0.001` USD | Returns HTTP 400 |
+| 4 | Vendor submits debt screenshot in browser | No local `PAYEE` write; user sees honest notice requiring server verification |
 
 #### Conclusion
-**Fix Verified** - Users can only read and update permitted profile fields on their own UID document.
+**Fix Verified** - Verified via TypeScript compilation, Vite build, server unit tests (5/5), ESLint rules validation, and Firestore contract tests (20/20).
+
+### Privileged Field Tampering and Reference Poisoning in Security Rules
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Unauthorized Write / Data Tampering |
+| Impact | High |
+| Affected File | `firestore.rules`, `storage.rules` |
+| Test Scenario | Signed-in user attempts to modify `subscriptionStatus`/`verified`/`balanceUsd` on their profile, write a standalone `references_utilisees` record, or upload an unrestricted executable to Storage. |
+
+#### How It Was Fixed
+Blocked privileged field mutations on user profile updates, enforced `existsAfter()` batch integrity on `references_utilisees` creates, added `email_verified == true` to founder admin checks, and enforced file type and size limits on legacy Storage paths.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | User updates own doc changing `subscriptionStatus` to `ACTIF` | Denied by `hasNoPrivilegedUserFieldChange()` |
+| 2 | User creates standalone `references_utilisees` doc without `abonnements` doc | Denied by `existsAfter()` |
+| 3 | User uploads disallowed file type or overwrites `orders/` file in Storage | Denied by updated `storage.rules` |
+
+#### Conclusion
+**Fix Verified** - Passed `npx eslint firestore.rules` and `firestore.rules.test.ts` contract suite (20/20). Rules have NOT been deployed to production (dev-only awaiting founder authorization).
+
+## Phase 2 — Public PII Protection & Form Hardening
+
+### Issues Resolved (Phase 2)
+| Area | File | What Was Happening | Impact | Status | How It Was Fixed |
+|---|---|---|---|---|---|
+| Public CV & WhatsApp Scraping | `firestore.rules`, `src/lib/firestoreSync.ts`, `src/components/JobsView.tsx` | `cvs/{id}` allowed public reads including plaintext `whatsapp` numbers; `cvFromDoc()` returned them unconditionally; `JobsView.tsx` displayed them publicly. | Critical | Fixed | Restricted `cvs/{id}` reads to Admin or owner only; attached `ownerUid` on create; scoped `subscribeCvsPaginated()` to Admin/owner; stripped `whatsapp` in `cvFromDoc()` for non-admins; updated confirmation notice. |
+| Public Subscriber Registry | `firestore.rules`, `src/lib/firestoreSync.ts` | `abonnes/{id}` allowed unauthenticated public reads exposing subscriber statuses, dates, names, and matricules. | High | Fixed | Restricted `abonnes/{id}` reads to Admin or owner only; skipped public `fetchOnlineSubscribers(false)` when not Admin signed in. |
+| Directory PII & Inactive Profile Exposure | `firestore.rules`, `src/lib/firestoreSync.ts`, `src/components/ExpertsView.tsx` | `experts/{id}` and `entreprises/{id}` allowed public reads of non-active profiles and did not block legacy contact/KYC fields; `providerFromDoc()` and `fetchOnlineEntreprises()` returned phone/WhatsApp publicly. | High | Fixed | Added `hasPrivatePiiFields()` and `isPublicActiveDirectoryDoc()` requiring `ACTIF` and no phone/WhatsApp/email/KYC/address fields; filtered `subscribeExpertsPaginated()` by `ACTIF` in Firestore; stripped contacts for non-admins; enforced pending status for non-admin direct submissions. |
+| Server Public Sanitizers | `server/store.ts` | `sanitizePublicProvider()` omitted `whatsapp`/`telephone`/legacy KYC keys; `sanitizePublicCielOuvertTable()` returned `sellerPhone` and `transactionRef`. | High | Fixed | Stripped `whatsapp`, `telephone`, `voterCardRef`, `idDocPhotoUrl`, `verificationVideoUrl` from public provider responses and stripped `sellerPhone` and `transactionRef` from public Ciel Ouvert table responses. |
+| Subscription Proof Hash Spoofing | `server/routes-pubs.ts` | `rawProofHash || serverProofHash` trusted a client-supplied hash over the server SHA-256 hash, allowing duplicate-screenshot bypass. | High | Fixed | Always prefer `serverProofHash` over client-supplied `rawProofHash`. |
+| Bibliotheque Fake Purchase & Input Limits | `server/routes-bibliotheque.ts`, `src/components/BibliothequeView.tsx` | `/api/bibliotheque/buy` accepted client `amount` and falsely confirmed paid book purchases without verified payment; `/books` and `/view` lacked rate limits and strict media checks. | High | Fixed | Enforced server-side book prices and returned HTTP 402 (`PAYMENT_VERIFICATION_REQUIRED`) for paid books (free books only directly); added rate limits, signature image validation, cover URL validation, server-derived viewer keys, and replaced `window.alert()` with inline feedback. |
+
+### Phase 2 Verification Note
+- `firestore.rules` and `storage.rules` remain **UNDEPLOYED** in production, prepared locally awaiting separate founder authorization after verification on the real Admin account.
+

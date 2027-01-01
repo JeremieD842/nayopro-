@@ -73,7 +73,9 @@ export type MainTab =
   | 'privacy'
   | 'contact'
   | 'subscription'
+  | 'stripe-return'
   | 'conditions'
+  | 'verify-invoice'
   | 'bibliotheque'
   | 'communaute';
 

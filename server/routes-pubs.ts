@@ -126,10 +126,35 @@ export function registerPubsRoutes(app: Express): void {
       res.status(403).json({ error: 'Réservé aux Vendeurs Marché, Locations et Entreprises.' });
       return;
     }
+    if (provider.subscriptionStatus === 'EXPIRÉ') {
+      res.status(403).json({
+        code: 'SELLER_EXPIRED_TRASH',
+        error:
+          'Votre abonnement vendeur est expiré : vos produits sont conservés en corbeille et masqués du marché public. Renouvelez votre abonnement pour les restaurer ou en publier de nouveaux.',
+      });
+      return;
+    }
     const existingSellerProducts = db.materials.filter((m) => m.sellerId === provider.id);
     if (provider.subscriptionStatus !== 'ACTIF' && existingSellerProducts.length >= 1) {
       res.status(403).json({
-        error: 'Niveau 1 limité à 1 produit. Activez votre compte (Niveau 2) pour publier des produits illimités.',
+        code: 'QUOTA_EXCEEDED',
+        error: 'Niveau 1 limité à 1 produit. Activez votre compte (Niveau 2) pour publier davantage de produits.',
+      });
+      return;
+    }
+    const prodRate = checkPublicActionRateLimit(`seller-prod:${provider.id}`, 20, 60 * 60 * 1000);
+    if (!prodRate.allowed) {
+      res.setHeader('Retry-After', String(prodRate.retryAfterSec));
+      res.status(429).json({
+        code: 'QUOTA_EXCEEDED',
+        error: 'Limite horaire atteinte (20 produits / heure). Veuillez patienter avant de publier à nouveau.',
+      });
+      return;
+    }
+    if (existingSellerProducts.length >= 100) {
+      res.status(403).json({
+        code: 'QUOTA_EXCEEDED',
+        error: 'Quota serveur atteint : maximum 100 produits actifs en catalogue par vendeur.',
       });
       return;
     }
@@ -204,6 +229,14 @@ export function registerPubsRoutes(app: Express): void {
     const mat = db.materials.find((m) => m.id === req.params.id && m.sellerId === user?.providerId);
     if (!mat) {
       res.status(404).json({ error: 'Produit introuvable.' });
+      return;
+    }
+    const provider = db.providers.find((p) => p.id === user?.providerId);
+    if (provider?.subscriptionStatus === 'EXPIRÉ') {
+      res.status(403).json({
+        code: 'SELLER_EXPIRED_TRASH',
+        error: 'Boutique expirée (en corbeille) : renouvelez votre abonnement pour modifier et réafficher vos produits.',
+      });
       return;
     }
     if (typeof req.body?.name === 'string' && sanitizeText(req.body.name, 120)) mat.name = sanitizeText(req.body.name, 120);
@@ -558,7 +591,7 @@ export function registerPubsRoutes(app: Express): void {
     }
 
     const serverProofHash = proofDataUrl ? crypto.createHash('sha256').update(proofDataUrl).digest('hex') : undefined;
-    const finalProofHash = rawProofHash || serverProofHash;
+    const finalProofHash = serverProofHash || rawProofHash;
     const normRef = normalizeRefKey(transactionRef);
 
     // C) CAPTURE COMPLÈTE & INTÉGRITÉ (uniquement si mode capture d'écran)

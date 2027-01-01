@@ -47,6 +47,7 @@ import type {
   ConversationMessage,
   ConversationThread,
   CvActivityLog,
+  CvItem,
   DailyNayoReport,
   DepartmentItem,
   EspacePost,
@@ -1175,6 +1176,48 @@ export const api = {
       subscriptionConfig: SubscriptionConfig;
       exchangeRates: ExchangeRates;
     }>('/api/provider/dashboard', { timeoutMs: 6000 }),
+  getStripeConfig: () =>
+    request<{
+      configured: boolean;
+      webhookConfigured: boolean;
+      currencies: Array<'USD' | 'EUR'>;
+      minUnitAmountCents: number;
+    }>('/api/stripe/config'),
+  createStripeCheckoutSession: (payload: {
+    planId: '1J' | '4J' | '1S' | '1M';
+    currency: 'USD' | 'EUR';
+    accountCategory?: string;
+  }) =>
+    request<{
+      ok: boolean;
+      url: string;
+      sessionId: string;
+      currency: 'USD' | 'EUR';
+      unitAmountCents: number;
+      formattedAmount: string;
+      amountCdf: number;
+    }>('/api/stripe/create-checkout-session', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getStripeSessionStatus: (sessionId: string) =>
+    request<{
+      ok: boolean;
+      status: 'paid' | 'unpaid' | 'expired';
+      activated: boolean;
+      alreadyProcessed?: boolean;
+      sessionId: string;
+      planId: '1J' | '4J' | '1S' | '1M';
+      planLabel?: string;
+      currency: 'USD' | 'EUR';
+      formattedAmount?: string;
+      amountCdf?: number;
+      activatedAt?: string;
+      expiresAt?: string;
+      receiptCode?: string;
+      user?: UserAccount | null;
+      provider?: ExpertProfile | null;
+    }>(`/api/stripe/session-status?session_id=${encodeURIComponent(sessionId)}`),
   createSellerProduct: (payload: Record<string, unknown>) =>
     request<{ material: MaterialItem }>('/api/seller/products', { method: 'POST', body: JSON.stringify(payload) }),
   updateSellerProduct: (id: string, payload: Record<string, unknown>) =>
@@ -1263,6 +1306,133 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ status }),
     }),
+  reportJobOffer: (jobId: string, reason: string) =>
+    request<{ ok: boolean; reportCount: number; autoPaused: boolean; message: string }>(
+      `/api/jobs/${encodeURIComponent(jobId)}/report`,
+      { method: 'POST', body: JSON.stringify({ reason }) }
+    ),
+  createManagedCv: (payload: Record<string, unknown>) =>
+    request<{ cv: CvItem; message: string }>('/api/cvs', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getMyCvs: () => request<{ cvs: CvItem[] }>('/api/cvs/my'),
+  getCvDirectory: (metier?: string) =>
+    request<{ total: number; cvs: CvItem[]; byMetier: Record<string, CvItem[]> }>(
+      `/api/cvs/directory${metier ? `?metier=${encodeURIComponent(metier)}` : ''}`
+    ),
+  getJobRecommendations: (params?: { metier?: string; city?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.metier) qs.set('metier', params.metier);
+    if (params?.city) qs.set('city', params.city);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<{
+      recommendedCompanies: ExpertProfile[];
+      recommendedJobs: JobOffer[];
+      recommendedCandidates: CvItem[];
+    }>(`/api/jobs/recommendations${suffix}`);
+  },
+  getVerifiedCompanies: () =>
+    request<{ total: number; companies: ExpertProfile[] }>('/api/jobs/verified-companies'),
+  getInvoiceQr: (invoiceId: string) =>
+    request<{
+      invoiceId: string;
+      invoiceNumber: string;
+      verificationCode: string | null;
+      signatureHmac: string;
+      verifyUrl: string;
+      qrDataUrl: string;
+      theme: { category: string; title: string; badge: string; primaryColor: string; accentColor: string; providerLabel: string };
+      warning: string;
+    }>(`/api/invoices/${encodeURIComponent(invoiceId)}/qr`),
+  verifyPublicInvoice: (params: { ref?: string; code?: string; sig?: string }) => {
+    const qs = new URLSearchParams();
+    if (params.ref) qs.set('ref', params.ref);
+    if (params.code) qs.set('code', params.code);
+    if (params.sig) qs.set('sig', params.sig);
+    return request<{
+      verificationStatus: 'VALIDE' | 'ANNULEE' | 'INTROUVABLE';
+      found: boolean;
+      signatureVerified: boolean;
+      tamperDetected: boolean;
+      invoiceNumber?: string;
+      invoiceCategory?: string;
+      badge?: string;
+      title?: string;
+      issuedAt?: string;
+      amountCdf?: number;
+      originalAmount?: number;
+      originalCurrency?: string;
+      paymentStatus?: string;
+      issuerName?: string;
+      issuerMatricule?: string;
+      clientMatriculeMasked?: string;
+      cancelledAt?: string;
+      correctionsCount?: number;
+      message: string;
+      notice: string;
+    }>(`/api/public/invoices/verify?${qs.toString()}`);
+  },
+  confirmAdminInvoicePayment: (invoiceId: string, paymentRef: string) =>
+    request<{ invoice: InvoiceRecord; message: string }>(
+      `/api/admin/invoices/${encodeURIComponent(invoiceId)}/confirm-payment`,
+      { method: 'POST', body: JSON.stringify({ paymentRef }) }
+    ),
+  cancelAdminInvoice: (invoiceId: string, reason: string) =>
+    request<{ invoice: InvoiceRecord; message: string }>(
+      `/api/admin/invoices/${encodeURIComponent(invoiceId)}/cancel`,
+      { method: 'POST', body: JSON.stringify({ reason }) }
+    ),
+  correctAdminInvoice: (invoiceId: string, amountCdf: number, reason: string) =>
+    request<{ invoice: InvoiceRecord; message: string }>(
+      `/api/admin/invoices/${encodeURIComponent(invoiceId)}/correct`,
+      { method: 'POST', body: JSON.stringify({ amountCdf, reason }) }
+    ),
+  getLocalePreferences: () =>
+    request<{
+      detectedCountry: string;
+      confirmedCountry: string | null;
+      confirmedCurrency: string | null;
+      proposedCountry: string;
+      proposedCurrency: string;
+      supportsLocalCurrency: boolean;
+      referenceCurrencies: string[];
+      cdfForced: boolean;
+      exchangeRates: {
+        usdToCdf: number;
+        eurToCdf: number;
+        rateSource: 'admin' | 'indicatif';
+        officialConfirmed: boolean;
+        updatedAt: string | null;
+        disclaimer: string;
+      };
+    }>('/api/preferences/locale'),
+  updateLocalePreferences: (country: string, currency: string) =>
+    request<{
+      user: UserAccount;
+      preferredCountry: string;
+      preferredCurrency: string;
+      confirmedAt: string;
+      message: string;
+    }>('/api/preferences/locale', { method: 'PATCH', body: JSON.stringify({ country, currency }) }),
+  updatePreferredLanguage: (language: AppLanguage) =>
+    request<{
+      user: UserAccount;
+      preferredLanguage: AppLanguage;
+      message: string;
+    }>('/api/preferences/language', { method: 'PATCH', body: JSON.stringify({ language }) }),
+  getMyNotifications: () =>
+    request<{
+      notifications: Array<{
+        id: string;
+        dedupeKey: string;
+        category: string;
+        title: string;
+        summary: string;
+        createdAt: string;
+        verified: true;
+      }>;
+    }>('/api/notifications/my'),
 
   getEspacePosts: () => request<{ posts: EspacePost[] }>('/api/espace'),
   createEspacePost: (payload: {

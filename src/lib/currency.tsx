@@ -15,6 +15,8 @@ export * from './currencyMath.ts';
 interface CurrencyContextValue {
   currency: CurrencyCode;
   setCurrency: (next: CurrencyCode) => void;
+  country: string;
+  setCountry: (next: string) => void;
   rates: ExchangeRates;
   formatPrimary: (amountCdf: number) => string;
   formatTriple: (amountCdf: number) => string;
@@ -24,6 +26,8 @@ interface CurrencyContextValue {
 const CurrencyContext = createContext<CurrencyContextValue>({
   currency: 'CDF',
   setCurrency: () => {},
+  country: '',
+  setCountry: () => {},
   rates: DEFAULT_EXCHANGE_RATES,
   formatPrimary: (amountCdf) => formatPriceInCurrency(amountCdf, 'CDF', DEFAULT_EXCHANGE_RATES),
   formatTriple: (amountCdf) => formatAllThreeCurrencies(amountCdf, DEFAULT_EXCHANGE_RATES),
@@ -35,14 +39,21 @@ export const CurrencyProvider: React.FC<{
   children: React.ReactNode;
 }> = ({ rates, children }) => {
   const [currency, setCurrencyState] = useState<CurrencyCode>('CDF');
+  const [country, setCountryState] = useState<string>('');
 
   const setCurrency = (next: CurrencyCode) => {
     setCurrencyState(next);
   };
 
+  const setCountry = (next: string) => {
+    setCountryState(next);
+  };
+
   const value: CurrencyContextValue = {
     currency,
     setCurrency,
+    country,
+    setCountry,
     rates,
     formatPrimary: (amountCdf: number) => formatPriceInCurrency(amountCdf, currency, rates),
     formatTriple: (amountCdf: number) => formatAllThreeCurrencies(amountCdf, rates),
@@ -61,7 +72,7 @@ export const CurrencySelector: React.FC<{
   dark?: boolean;
 }> = ({ compact = false, dark = false }) => {
   const { lang } = useLanguage();
-  const { currency, setCurrency } = useCurrency();
+  const { currency, setCurrency, setCountry, rates } = useCurrency();
   const [showModal, setShowModal] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
 
@@ -181,6 +192,7 @@ export const CurrencySelector: React.FC<{
                     type="button"
                     onClick={() => {
                       setCurrency(c.code as CurrencyCode);
+                      setCountry(c.country);
                       setShowModal(false);
                     }}
                     className={`w-full flex items-center justify-between px-4 py-3 rounded-xl text-left transition-all ${
@@ -200,6 +212,30 @@ export const CurrencySelector: React.FC<{
                   </button>
                 );
               })}
+            </div>
+
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+              {rates.rateSource === 'admin' && rates.updatedAt ? (
+                <span>
+                  {tx(
+                    lang,
+                    `Taux gérés par l'Admin NAYOpro (mis à jour le ${new Date(rates.updatedAt).toLocaleDateString('fr-FR')}). USD et EUR toujours disponibles ; CDF non imposé.`,
+                    'Taux ebongisami na Admin NAYOpro. USD mpe EUR ezali ntango nyonso.',
+                    `Rates managed by NAYOpro Admin (updated ${new Date(rates.updatedAt).toLocaleDateString('en-US')}). USD and EUR always available; CDF not forced.`,
+                    'Viwango vinadhibitiwa na Admin NAYOpro. USD na EUR zinapatikana kila wakati.'
+                  )}
+                </span>
+              ) : (
+                <span>
+                  {tx(
+                    lang,
+                    "Taux indicatif interne (non officiel tant que l'Admin n'a pas validé le taux du jour). USD et EUR toujours disponibles ; CDF non imposé.",
+                    'Taux ya kolakisa kaka (ya leta te). USD mpe EUR ezali ntango nyonso.',
+                    'Internal indicative rate (not official until confirmed by Admin). USD and EUR always available; CDF not forced.',
+                    'Kiwango cha ndani cha makadirio (si rasmi hadi Admin athibitishe).'
+                  )}
+                </span>
+              )}
             </div>
 
             <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex justify-end">

@@ -901,225 +901,149 @@ export interface ConditionsTranslation {
 
 export const CONDITIONS_ARTICLES: Record<AppLanguage, ConditionsTranslation> = {
   fr: {
-    title: "Conditions d'utilisation NAYOpro - L'expertise sans frontières",
-    subtitle: "L'EXPERTISE SANS FRONTIÈRES",
-    updated: 'Version mise à jour — Décembre 2026',
-    intro: 'En utilisant NAYOpro, tu acceptes toutes ces conditions.',
-    closing: "J'ai lu et j'accepte les Conditions NAYOpro",
+    title: "Conditions d'utilisation NAYOpro — Projet à valider juridiquement",
+    subtitle: "PROJET NON VALIDÉ PAR UN JURISTE · VERSION DE DÉVELOPPEMENT",
+    updated: 'Projet mis à jour — Janvier 2027 (à faire valider par un juriste avant mise en production)',
+    intro:
+      "Ce texte est un projet de travail en environnement de développement. Il doit impérativement être revu et validé par un juriste compétent avant toute mise en production. Il n'est pas présenté comme un document juridique validé.",
+    closing: "J'ai lu et j'accepte ce projet de Conditions d'utilisation NAYOpro",
     articles: [
       {
         num: 1,
-        title: '1. Le site',
-        body: 'NAYOpro = Bibliothèque (livres, auteurs, lecture), Communauté (réseau, groupes, échanges), Marché (services, opportunités), NAYOpro TV, Panneau Publicitaire.',
+        title: '1. Objet et périmètre de la plateforme',
+        body: 'NAYOpro réunit plusieurs espaces : Bibliothèque (livres, auteurs, lecture), Communauté (échanges, groupes), Marché (services, matériaux, produits), Ciel Ouvert (ventes en direct), Emploi & CV (recrutement local et international), Entreprises, NAYOpro TV et Panneau Publicitaire.',
       },
       {
         num: 2,
-        title: '2. Comptes',
-        body: "Tu dois donner des vraies informations. 1 compte par personne. Tu es responsable de ton compte. Si tu triches, ton compte est bloqué. L'Admin peut modifier, suspendre ou supprimer tout compte.",
+        title: '2. Comptes, exactitude et sécurité',
+        body: 'Un compte par personne avec des informations exactes et vérifiables. Chaque utilisateur est responsable de la confidentialité de ses accès. Les fraudes, usurpations ou fausses preuves de paiement entraînent la suspension ou la fermeture du compte.',
       },
       {
         num: 3,
-        title: '3. Bibliothèque et Vues',
-        body: "Quand quelqu'un lit un livre, ça compte 1 vue. 1 vue par personne par jour. L'auteur ne compte pas ses propres vues. Les vues sont publiques, tout le monde les voit : clients, auteurs, Admin. Les vues servent au marketing et au classement.",
+        title: '3. Abonnements, quotas et commissions',
+        body: "L'accès à certains outils professionnels (publication de produits, services, livres, offres, tables Ciel Ouvert) dépend d'un abonnement actif et de quotas définis par l'Admin. Les tarifs et éventuelles commissions de mise en relation ou de service sont configurables par l'Admin et affichés avant validation. Aucun prix n'est définitivement figé dans le code.",
       },
       {
         num: 4,
-        title: '4. Panneau Publicitaire + NAYOpro TV - Automatique 7 jours',
-        body: "Le livre qui fait le plus de vues dans le trimestre est publié AUTOMATIQUEMENT sur le Panneau Publicitaire + NAYOpro TV pendant 7 jours. Après 7 jours, ça expire tout seul. L'Admin peut remplacer manuellement si besoin.",
+        title: '4. Ciel Ouvert et Corbeille 90 jours',
+        body: "Les vendeurs disposant d'un abonnement actif peuvent organiser des ventes en direct (Ciel Ouvert). À l'expiration de l'abonnement, le compte vendeur n'est pas supprimé immédiatement : il est placé en corbeille pendant 90 jours afin qu'un client ayant commandé en ligne ou en direct puisse retrouver l'identité autorisée et les coordonnées de suivi via son code d'achat ou sa facture. Toute suppression définitive après ce délai reste soumise aux règles légales et administratives.",
       },
       {
         num: 5,
-        title: '5. Communauté',
-        body: 'Tu peux publier, commenter, rejoindre des groupes. Pas de partage illégal de livre complet. Pas de contenu sexuel, violent, menaçant, harcelant, arnaque. Si tu ne respectes pas, ta publication est supprimée et ton compte bloqué. Les contenus sponsorisés sont marqués "Sponsorisé".',
+        title: '5. Paiements, réclamations, remboursements et protection transactionnelle',
+        body: "Aucun paiement n'est réputé réussi sans confirmation serveur vérifiée (référence réelle). Tant que les passerelles automatiques ou l'entiercement (escrow) ne sont pas activés, les paiements sont traités en attente jusqu'à vérification réelle. En cas de litige, de retard de livraison ou de non-conformité, le client peut déposer une réclamation tracée. Les remboursements sont examinés au cas par cas selon la preuve de paiement réelle et le statut de la prestation ou de la publication.",
       },
       {
         num: 6,
-        title: '6. Publications Payantes par Ville',
-        body: "Clients, prestataires, experts, vendeurs, fournisseurs, entreprises peuvent publier une publication / affiche / vidéo. Vidéo max 2 minutes. Publication d'abord BLOQUÉE, puis paiement, puis contrôle automatique du système. Si le contenu est compromettant, accès refusé. Si c'est bon, la pub s'affiche SEULEMENT dans la ville choisie, pour la durée choisie : heures / jours / semaines / mois. Pour Provincial, National, International, tu dois contacter NAYOpro. Le prix est fixé par NAYOpro.",
+        title: '6. Expiration et comptes inactifs',
+        body: "Un abonnement expiré suspend l'accès aux fonctionnalités payantes mais conserve l'historique des transactions et des factures selon les délais légaux de conservation. Les comptes inactifs peuvent faire l'objet de rappels avant toute mesure d'archivage.",
       },
       {
         num: 7,
-        title: '7. Paiements',
-        body: "Paiements par les moyens proposés dans le site. Aucun remboursement si la publication a déjà été affichée, sauf décision de l'Admin. Les prix sont configurables par l'Admin, aucun prix n'est définitif dans le code.",
+        title: '7. Factures officielles vérifiables',
+        body: "Chaque facture porte une référence unique créée côté serveur (NAYO-FAC-...), un thème distinct selon la catégorie (Expert, Vendeur, Fournisseur, Entreprise), le détail des articles, le montant et la devise d'origine, ainsi que le statut de paiement réel (en attente, payée confirmée ou annulée). Une signature numérique HMAC-SHA256 et un QR code permettent la vérification publique minimale sur /verifier-facture. Le QR seul n'est pas une preuve : il faut toujours comparer le numéro, le montant, la date et le statut. Les corrections et annulations autorisées sont journalisées.",
       },
       {
         num: 8,
-        title: '8. Langues',
-        body: "Avant d'entrer, tu choisis ta langue, le site se traduit déjà. Dans la plateforme, seules 2 langues sont disponibles : Français et Anglais.",
+        title: '8. Bibliothèque, vues et visibilité automatique',
+        body: "La lecture d'un livre compte au maximum 1 vue par personne et par jour (hors vues de l'auteur). Le livre en tête du trimestre peut être mis en avant sur le Panneau Publicitaire et NAYOpro TV pour une durée déterminée (7 jours par défaut), sous réserve du contrôle Admin.",
       },
       {
         num: 9,
-        title: '9. Assistant NAYOpro',
-        body: "L'Assistant répond à tes questions sur le fonctionnement du site. Il ne donne JAMAIS d'informations sur l'Admin, la sécurité, les codes, les serveurs, la protection du site. Pour ça, contacte le support NAYOpro.",
+        title: '9. Emploi, CV et recrutement international',
+        body: "Les candidats peuvent déposer un CV (PDF ou image) ou créer un CV guidé en choisissant sa visibilité (privé, sur candidature ou annuaire contrôlé). Les CV privés ne sont jamais exposés publiquement et tout partage avec un recruteur exige le consentement explicite du candidat. Seules les entreprises vérifiées et actives peuvent publier des offres d'emploi ou de recrutement international ; tout signalement d'offre frauduleuse est examiné.",
       },
       {
         num: 10,
-        title: '10. Modération',
-        body: "NAYOpro peut supprimer tout contenu non conforme, sans prévenir, et bloquer le compte. Le système automatique peut refuser une publication si elle ne correspond pas aux valeurs de la plateforme.",
+        title: '10. Communauté, modération et publications payantes',
+        body: "Sont interdits : le partage illégal d'œuvres protégées, les arnaques, le harcèlement, la violence et les contenus illicites. Les publications sponsorisées sont identifiées comme telles. Les contenus contraires aux règles peuvent être retirés ou refusés après modération.",
       },
       {
         num: 11,
-        title: "11. Pouvoir de l'Admin",
-        body: "L'Administrateur, le Boss, a le plein pouvoir : modifier, ajouter, supprimer tout contenu, tout champ, tout compte, partout dans le site.",
+        title: '11. Confidentialité et conservation des données',
+        body: "Les données personnelles privées (téléphones, e-mails, adresses, CV privés, pièces justificatives KYC) ne doivent pas être exposées publiquement. Elles sont destinées aux seules parties autorisées (propriétaire du compte, Admin et, avec consentement ou transaction légitime, contrepartie concernée). La durée de conservation des données de facturation, de litige et d'audit est définie selon les obligations applicables.",
       },
       {
         num: 12,
-        title: '12. Responsabilité',
-        body: "NAYOpro n'est pas responsable des échanges entre membres. Vérifie avant de payer un prestataire. En cas de problème, contacte le support.",
+        title: '12. Pays, monnaies et langues',
+        body: "L'utilisateur peut confirmer ou modifier son pays, sa devise (USD et EUR proposés en permanence, devise locale si prise en charge, CDF non imposé) et sa langue. Le français et l'anglais sont les langues principales ; des langues régionales/nationales (lingala, kiswahili, portugais, espagnol) sont proposées avec une couverture pouvant être partielle. Le choix explicite de l'utilisateur est conservé dans son compte et n'est jamais écrasé automatiquement.",
+      },
+      {
+        num: 13,
+        title: '13. Assistant, sécurité et responsabilité',
+        body: "L'Assistant informe sur l'usage de la plateforme et ne divulgue jamais de secrets techniques ni de données privées. NAYOpro met en œuvre des mesures raisonnables de sécurité mais ne garantit pas l'exécution directe des accords conclus hors plateforme entre membres. Vérifiez l'identité du prestataire ou vendeur et l'authenticité des factures avant tout versement.",
       },
     ],
   },
   en: {
-    title: "NAYOpro Terms of Use - L'expertise sans frontières",
-    subtitle: "L'EXPERTISE SANS FRONTIÈRES",
-    updated: 'Updated version — December 2026',
-    intro: 'By using NAYOpro, you accept all of these terms.',
-    closing: 'I have read and accept the NAYOpro Terms',
+    title: 'NAYOpro Terms of Use — Draft Pending Legal Review',
+    subtitle: 'NOT YET APPROVED BY LEGAL COUNSEL · DEVELOPMENT DRAFT',
+    updated: 'Draft updated — January 2027 (must be reviewed by a qualified lawyer before production)',
+    intro:
+      'This document is a development working draft. It must be reviewed and approved by qualified legal counsel before any production launch. It is not presented as legally validated.',
+    closing: 'I have read and accept this NAYOpro Terms of Use draft',
     articles: [
-      {
-        num: 1,
-        title: '1. The Platform',
-        body: 'NAYOpro = Library (books, authors, reading), Community (network, groups, discussions), Market (services, opportunities), NAYOpro TV, Advertising Billboard.',
-      },
-      {
-        num: 2,
-        title: '2. Accounts',
-        body: 'You must provide truthful information. 1 account per person. You are responsible for your account. If you cheat, your account will be blocked. The Admin may modify, suspend, or delete any account.',
-      },
-      {
-        num: 3,
-        title: '3. Library and Views',
-        body: 'When someone reads a book, it counts as 1 view. 1 view per person per day. The author does not count their own views. Views are public and visible to everyone: clients, authors, Admin. Views are used for marketing and rankings.',
-      },
-      {
-        num: 4,
-        title: '4. Advertising Billboard + NAYOpro TV - Automatic 7 Days',
-        body: 'The book with the most views in the quarter is AUTOMATICALLY published on the Advertising Billboard + NAYOpro TV for 7 days. After 7 days, it expires automatically. The Admin can replace it manually if needed.',
-      },
-      {
-        num: 5,
-        title: '5. Community',
-        body: 'You can post, comment, and join groups. No illegal sharing of complete books. No sexual, violent, threatening, harassing, or scam content. If you break the rules, your post will be deleted and your account blocked. Sponsored content is labeled "Sponsored".',
-      },
-      {
-        num: 6,
-        title: '6. Paid Posts by City',
-        body: 'Clients, service providers, experts, sellers, suppliers, and companies can publish a post, poster, or video. Video max 2 minutes. Posts start BLOCKED, followed by payment and automatic system screening. If content is compromising, access is refused. If approved, the ad is displayed ONLY in the chosen city for the selected duration: hours / days / weeks / months. For Provincial, National, or International reach, you must contact NAYOpro. Pricing is set by NAYOpro.',
-      },
-      {
-        num: 7,
-        title: '7. Payments',
-        body: 'Payments are made using the methods offered on the site. No refunds once a post has already been displayed, except by Admin decision. Prices are configurable by the Admin; no price is hardcoded.',
-      },
-      {
-        num: 8,
-        title: '8. Languages',
-        body: 'Before entering, you choose your language and the site translates automatically. Inside the platform, only 2 languages are available: French and English.',
-      },
-      {
-        num: 9,
-        title: '9. NAYOpro Assistant',
-        body: 'The Assistant answers questions about how the site works. It NEVER provides information about the Admin, security, codes, servers, or site protection. For those matters, contact NAYOpro support.',
-      },
-      {
-        num: 10,
-        title: '10. Moderation',
-        body: 'NAYOpro may remove any non-compliant content without prior notice and block the account. The automated system may reject any post that does not align with the platform values.',
-      },
-      {
-        num: 11,
-        title: '11. Admin Authority',
-        body: 'The Administrator, the Boss, has full authority to edit, add, or delete any content, field, or account anywhere on the site.',
-      },
-      {
-        num: 12,
-        title: '12. Liability',
-        body: 'NAYOpro is not responsible for transactions or exchanges between members. Verify before paying a service provider. In case of an issue, contact support.',
-      },
+      { num: 1, title: '1. Platform Scope', body: 'NAYOpro includes Library (books, authors), Community, Marketplace (services, materials, products), Ciel Ouvert (live commerce), Jobs & CV (local and international recruitment), Companies, NAYOpro TV, and Billboard.' },
+      { num: 2, title: '2. Accounts & Security', body: 'One account per person with accurate information. Users are responsible for keeping credentials confidential. Fraud, impersonation, or forged payment proofs lead to suspension or termination.' },
+      { num: 3, title: '3. Subscriptions, Quotas & Commissions', body: 'Professional features rely on active subscriptions and Admin-configured quotas. Pricing and applicable fees/commissions are configurable by Admin and shown before confirmation.' },
+      { num: 4, title: '4. Ciel Ouvert & 90-Day Recycle Bin', body: 'Active sellers may host live sales on Ciel Ouvert. When a subscription expires, the seller account is kept in a 90-day recycle bin so buyers with a purchase or invoice code can retrieve authorized seller contact details. Permanent deletion follows applicable legal and Admin rules.' },
+      { num: 5, title: '5. Payments, Disputes, Refunds & Transaction Protection', body: 'No payment is treated as paid without verified server-side confirmation (real payment reference). While automated gateways or escrow are disabled, payments remain pending until real verification. Disputes and refund claims are logged and reviewed on real evidence.' },
+      { num: 6, title: '6. Expiration & Inactive Accounts', body: 'Expired subscriptions pause paid tools while retaining transaction and invoice history per legal retention periods. Inactive accounts may receive reminders prior to archiving.' },
+      { num: 7, title: '7. Verifiable Official Invoices', body: 'Invoices carry a server-generated reference (NAYO-FAC-...), distinct category theme (Expert, Seller, Supplier, Company), line items, original amount/currency, and real payment status. An HMAC-SHA256 signature and QR code link to /verifier-facture with minimal public details. A QR code alone is not proof — always verify the reference, amount, date, and status. Authorized corrections and cancellations are audited.' },
+      { num: 8, title: '8. Library Views & Visibility', body: 'Reads count up to 1 view per person per day (excluding author self-views). The top quarterly book may be featured automatically on Billboard and NAYOpro TV subject to Admin control.' },
+      { num: 9, title: '9. Jobs, CVs & International Recruitment', body: 'Candidates may upload a PDF/image CV or build a guided CV and control visibility. Private CVs are never public and sharing requires explicit consent. Only verified active companies may post job or international recruitment offers.' },
+      { num: 10, title: '10. Community & Moderation', body: 'Pirated full books, scams, harassment, violence, and illegal content are prohibited. Sponsored content is labeled. Non-compliant posts may be removed.' },
+      { num: 11, title: '11. Privacy & Data Retention', body: 'Private personal data (phone numbers, emails, addresses, private CVs, KYC files) must not be publicly exposed. Access is limited to authorized parties (owner, Admin, and consented/transacting counterparties).' },
+      { num: 12, title: '12. Country, Currency & Languages', body: 'Users choose their country, currency (USD/EUR always available, local currency if supported, CDF not forced), and language. French and English are primary languages; regional languages (Lingala, Swahili, Portuguese, Spanish) are offered with partial coverage honestly noted. Explicit user choices are saved and never overwritten automatically.' },
+      { num: 13, title: '13. Assistant, Security & Liability', body: 'The Assistant helps explain platform usage without revealing technical secrets or private data. Verify counterparties and invoice authenticity before paying outside verified flows.' },
     ],
   },
   ln: {
-    title: "Mibeko ya kosalela NAYOpro - L'expertise sans frontières",
-    subtitle: "L'EXPERTISE SANS FRONTIÈRES",
-    updated: 'Version ya sika — Desɛmbɛ 2026',
-    intro: 'Soki osaleli NAYOpro, ondimi mibeko nyonso oyo.',
-    closing: "Natangi mpe nandimi Mibeko ya NAYOpro",
+    title: 'Mibeko ya NAYOpro — Projet (ebongisami mpo na juriste)',
+    subtitle: 'PROJET · EKOKI KOZALA YA KOBONGISAMA NA JURISTE',
+    updated: 'Projet — Yanuali 2027 (makomi mosusu ezali naino na Français / English)',
+    intro: 'Mokanda oyo ezali projet ya développement, endimami naino na juriste te. Tanga version mobimba na Français to English.',
+    closing: 'Natangi mpe nandimi projet ya Mibeko ya NAYOpro',
     articles: [
-      { num: 1, title: '1. Site', body: 'NAYOpro = Bibliothèque (babuku, bakomi, kotanga), Communauté (réseau, bagroupe, masolo), Marché (misala, mabaku), NAYOpro TV, Panneau Publicitaire.' },
-      { num: 2, title: '2. Bacompte', body: "Osengeli kopesa makambo ya solo. Compte 1 mpo na moto 1. Ozali mokumba ya compte na yo. Soki obubi, compte na yo ekokangama. Admin akoki kobongola, kotelemisa to kolongola compte nyonso." },
-      { num: 3, title: '3. Bibliothèque mpe ba Vues', body: "Soki moto atangi buku, etangami vue 1. Vue 1 mpo na moto 1 na mokolo. Mokomi atangaka ba vues na ye moko te. Ba vues emonanaka na bato nyonso : clients, bakomi, Admin." },
-      { num: 4, title: '4. Panneau Publicitaire + NAYOpro TV - Automatique mikolo 7', body: "Buku oyo ezwi ba vues mingi na trimestre ebimisamaka AUTOMATIQUE na Panneau Publicitaire + NAYOpro TV na mikolo 7. Sima ya mikolo 7, esilaka yango moko. Admin akoki kotia eloko mosusu soki esengeli." },
-      { num: 5, title: '5. Communauté', body: 'Okoki kobimisa, kopesa makanisi, kokota na bagroupe. Kopesa buku mobimba na ndingisa te epekisami. Makambo ya mabe, bitumba, koyiba, arnaque epekisami. Ba contenus sponsorisés ezali na elembo "Sponsorisé".' },
-      { num: 6, title: '6. Publications Payantes na Engumba', body: "Clients, prestataires, experts, vendeurs, fournisseurs, entreprises bakoki kobimisa affiche to vidéo (max minit 2). Publication ebandaka EKANGAMI, sima kofuta, sima vérification automatique. Ekomonanaka KAKA na engumba oyo oponi. Mpo na Provincial, National, International, benga NAYOpro." },
-      { num: 7, title: '7. Kofuta', body: "Kofuta na nzela oyo elakisami na site. Kozongisa mbongo te soki publication esili kolakisama, longola kaka mokano ya Admin. Admin abongisaka ntalo." },
-      { num: 8, title: '8. Minoko', body: "Liboso ya kokota, oponaka lokota na yo. Na kati ya plateforme, minoko 2 kaka ezali : Français mpe Anglais." },
-      { num: 9, title: '9. Assistant NAYOpro', body: "Assistant ayanolaka na mituna ya ndenge site esalaka. Apesaka ATA MOKO TE makambo ya Admin, sécurité, codes, serveurs. Mpo na yango, benga support NAYOpro." },
-      { num: 10, title: '10. Modération', body: "NAYOpro ekoki kolongola eloko nyonso oyo elandi mibeko te kozanga koyebisa, mpe kokanga compte." },
-      { num: 11, title: '11. Nguya ya Admin', body: "Administrateur, le Boss, azali na nguya nyonso : kobongola, kobakisa, kolongola eloko nyonso, champ nyonso, compte nyonso." },
-      { num: 12, title: '12. Mokumba', body: "NAYOpro ezali mokumba ya masolo kati na bamembre te. Tala malamu liboso ya kofuta. Soki likambo ebimi, benga support." },
+      { num: 1, title: '1. Site, ba Abonnement mpe Ciel Ouvert', body: 'NAYOpro ezali Bibliothèque, Communauté, Marché, Ciel Ouvert, Emploi & CV, Entreprises. Soki abonnement esili, compte ya moteki etikalaka na corbeille mikolo 90 mpo mosombi azwa ye na code ya faktire.' },
+      { num: 2, title: '2. Kofuta, Litige mpe Factures', body: 'Paiement moko te endimami soki serveur etali yango te. Facture ezali na signature mpe QR ya kotala na /verifier-facture. QR moko ekoki te.' },
+      { num: 3, title: '3. CV, Confidentialité mpe Minoko', body: 'CV ya moto moko etalaka bato nyonso te kozanga ndingisa. Minoko ya liboso ezali Français mpe Anglais; Lingala, Swahili, Português, Español ezali na biteni mosusu kaka.' },
     ],
   },
   sw: {
-    title: "Masharti ya matumizi NAYOpro - L'expertise sans frontières",
-    subtitle: "L'EXPERTISE SANS FRONTIÈRES",
-    updated: 'Toleo jipya — Desemba 2026',
-    intro: 'Kwa kutumia NAYOpro, unakubali masharti haya yote.',
-    closing: 'Nimesoma na ninakubali Masharti ya NAYOpro',
+    title: 'Masharti ya NAYOpro — Rasimu (haijathibitishwa kisheria)',
+    subtitle: 'RASIMU YA MAENDELEO · INASUBIRI MWANASHERIA',
+    updated: 'Rasimu — Januari 2027 (maelezo kamili yako kwa Kifaransa / Kiingereza)',
+    intro: 'Hii ni rasimu ya maendeleo; haijathibitishwa na mwanasheria. Tafadhali soma toleo kamili kwa Kifaransa au Kiingereza.',
+    closing: 'Nimesoma na ninakubali rasimu ya Masharti ya NAYOpro',
     articles: [
-      { num: 1, title: '1. Tovuti', body: 'NAYOpro = Maktaba (vitabu, waandishi, kusoma), Jumuiya (mtandao, vikundi, mijadala), Soko (huduma, fursa), NAYOpro TV, Ubao wa Matangazo.' },
-      { num: 2, title: '2. Akaunti', body: 'Lazima utoe taarifa za kweli. Akaunti 1 kwa mtu mmoja. Unawajibika kwa akaunti yako. Ukidanganya, akaunti itafungiwa. Admin anaweza kubadilisha, kusimamisha au kufuta akaunti yoyote.' },
-      { num: 3, title: '3. Maktaba na Mionekano', body: 'Mtu akisoma kitabu, inahesabiwa mionekano 1 kwa siku. Mwandishi hahesabu mionekano yake mwenyewe. Mionekano inaonekana kwa wote.' },
-      { num: 4, title: '4. Ubao wa Matangazo + NAYOpro TV - Siku 7 Kiotomatiki', body: 'Kitabu chenye mionekano mingi zaidi katika robo mwaka huchapishwa kiotomatiki kwenye Ubao wa Matangazo + NAYOpro TV kwa siku 7, kisha huisha vyenyewe.' },
-      { num: 5, title: '5. Jumuiya', body: 'Unaweza kuchapisha, kutoa maoni na kujiunga na vikundi. Hakuna kushiriki kitabu kizima kinyume cha sheria, maudhui ya ngono, vurugu au utapeli. Maudhui yaliyofadhiliwa yana alama "Sponsorisé".' },
-      { num: 6, title: '6. Matangazo ya Kulipia kwa Mji', body: 'Video max dakika 2. Chapisho huanza IMEFUNGIWA, kisha malipo na ukaguzi wa kiotomatiki. Tangazo huonekana TU katika mji uliochaguliwa. Kwa Mkoa, Taifa au Kimataifa, wasiliana na NAYOpro.' },
-      { num: 7, title: '7. Malipo', body: 'Hakuna kurejesha pesa ikiwa tangazo tayari limeonyeshwa, isipokuwa kwa uamuzi wa Admin. Bei zinawekwa na Admin.' },
-      { num: 8, title: '8. Lugha', body: 'Kabla ya kuingia unachagua lugha. Ndani ya jukwaa, lugha 2 pekee zinapatikana: Kifaransa na Kiingereza.' },
-      { num: 9, title: '9. Msaidizi wa NAYOpro', body: 'Msaidizi hujibu maswali ya matumizi. Hatoi KAMWE taarifa kuhusu Admin, usalama, misimbo au seva.' },
-      { num: 10, title: '10. Udhibiti', body: 'NAYOpro inaweza kufuta maudhui yasiyofuata sheria bila taarifa na kufunga akaunti.' },
-      { num: 11, title: '11. Mamlaka ya Admin', body: 'Msimamizi (Boss) ana mamlaka kamili ya kurekebisha, kuongeza au kufuta chochote kwenye tovuti.' },
-      { num: 12, title: '12. Wajibu', body: 'NAYOpro haiwajibiki kwa makubaliano kati ya wanachama. Hakikisha kabla ya kulipa.' },
+      { num: 1, title: '1. Jukwaa, Usajili na Ciel Ouvert', body: 'NAYOpro inajumuisha Maktaba, Jumuiya, Soko, Ciel Ouvert, Ajira & CV, Makampuni. Akaunti za wauzaji waliokwisha muda huhifadhiwa siku 90.' },
+      { num: 2, title: '2. Malipo, Migogoro na Ankara', body: 'Hakuna malipo yanayothibitishwa bila uthibitisho wa seva. Ankara zina saini na QR ya /verifier-facture. QR pekee si ushahidi.' },
+      { num: 3, title: '3. CV, Faragha na Lugha', body: 'CV binafsi hazifunuliwi hadharani bila idhini. Lugha kuu ni Kifaransa na Kiingereza; lugha nyingine zina tafsiri ya sehemu.' },
     ],
   },
   pt: {
-    title: "Termos de uso NAYOpro - L'expertise sans frontières",
-    subtitle: "L'EXPERTISE SANS FRONTIÈRES",
-    updated: 'Versão atualizada — Dezembro de 2026',
-    intro: 'Ao utilizar o NAYOpro, aceitas todos estes termos.',
-    closing: 'Li e aceito os Termos NAYOpro',
+    title: 'Termos NAYOpro — Rascunho para revisão jurídica',
+    subtitle: 'RASCUNHO · NÃO VALIDADO POR ADVOGADO',
+    updated: 'Rascunho — Janeiro de 2027 (texto completo em Francês / Inglês)',
+    intro: 'Este é um rascunho de desenvolvimento ainda não validado juridicamente. Consulte a versão completa em Francês ou Inglês.',
+    closing: 'Li e aceito este rascunho dos Termos NAYOpro',
     articles: [
-      { num: 1, title: '1. O site', body: 'NAYOpro = Biblioteca, Comunidade, Mercado, NAYOpro TV, Painel Publicitário.' },
-      { num: 2, title: '2. Contas', body: 'Informações verdadeiras e 1 conta por pessoa. O Admin pode alterar, suspender ou eliminar qualquer conta.' },
-      { num: 3, title: '3. Biblioteca e Visualizações', body: '1 visualização por pessoa por dia. O autor não conta as próprias visualizações. Visualizações públicas.' },
-      { num: 4, title: '4. Painel + NAYOpro TV - 7 dias automático', body: 'O livro mais visto do trimestre é publicado automaticamente por 7 dias no Painel e na NAYOpro TV.' },
-      { num: 5, title: '5. Comunidade', body: 'Proibida partilha ilegal de livros completos, conteúdo sexual, violento, assédio ou fraude. Conteúdos patrocinados são marcados.' },
-      { num: 6, title: '6. Publicações pagas por cidade', body: 'Vídeo máx 2 minutos. Bloqueado inicialmente até pagamento e verificação automática. Exibido apenas na cidade escolhida.' },
-      { num: 7, title: '7. Pagamentos', body: 'Sem reembolso após exibição, salvo decisão do Admin. Preços configuráveis pelo Admin.' },
-      { num: 8, title: '8. Idiomas', body: 'Na plataforma apenas 2 idiomas estão disponíveis: Francês e Inglês.' },
-      { num: 9, title: '9. Assistente NAYOpro', body: 'Nunca fornece informações sobre Admin, segurança, códigos ou servidores.' },
-      { num: 10, title: '10. Moderação', body: 'NAYOpro pode remover conteúdos não conformes e bloquear contas sem aviso prévio.' },
-      { num: 11, title: '11. Poder do Admin', body: 'O Administrador (Boss) tem poder total em todo o site.' },
-      { num: 12, title: '12. Responsabilidade', body: 'NAYOpro não é responsável pelas trocas entre membros. Verifica antes de pagar.' },
+      { num: 1, title: '1. Plataforma, Assinaturas e Ciel Ouvert', body: 'NAYOpro reúne Biblioteca, Comunidade, Mercado, Ciel Ouvert, Emprego & CV e Empresas. Contas expiradas ficam 90 dias na lixeira de acompanhamento.' },
+      { num: 2, title: '2. Pagamentos e Faturas Verificáveis', body: 'Nenhum pagamento é confirmado sem validação real do servidor. Faturas usam assinatura e QR em /verifier-facture. O QR sozinho não é prova.' },
+      { num: 3, title: '3. Privacidade e Idiomas', body: 'CVs privados nunca são públicos sem consentimento. Francês e Inglês são os idiomas principais; outros idiomas têm cobertura parcial.' },
     ],
   },
   es: {
-    title: "Condiciones de uso NAYOpro - L'expertise sans frontières",
-    subtitle: "L'EXPERTISE SANS FRONTIÈRES",
-    updated: 'Versión actualizada — Diciembre de 2026',
-    intro: 'Al utilizar NAYOpro, aceptas todas estas condiciones.',
-    closing: 'He leído y acepto las Condiciones NAYOpro',
+    title: 'Condiciones NAYOpro — Borrador pendiente de revisión legal',
+    subtitle: 'BORRADOR · NO VALIDADO POR UN JURISTA',
+    updated: 'Borrador — Enero de 2027 (texto completo en Francés / Inglés)',
+    intro: 'Este es un borrador de desarrollo aún no validado por un jurista. Consulta la versión completa en Francés o Inglés.',
+    closing: 'He leído y acepto este borrador de Condiciones NAYOpro',
     articles: [
-      { num: 1, title: '1. El sitio', body: 'NAYOpro = Biblioteca, Comunidad, Mercado, NAYOpro TV, Panel Publicitario.' },
-      { num: 2, title: '2. Cuentas', body: 'Información real y 1 cuenta por persona. El Admin puede modificar, suspender o eliminar cualquier cuenta.' },
-      { num: 3, title: '3. Biblioteca y Vistas', body: '1 vista por persona por día. El autor no cuenta sus propias vistas. Las vistas son públicas.' },
-      { num: 4, title: '4. Panel + NAYOpro TV - 7 días automático', body: 'El libro más visto del trimestre se publica automáticamente durante 7 días en el Panel y NAYOpro TV.' },
-      { num: 5, title: '5. Comunidad', body: 'Prohibido compartir libros completos ilegalmente, contenido sexual, violento, acoso o estafa. Contenido patrocinado etiquetado.' },
-      { num: 6, title: '6. Publicaciones pagadas por ciudad', body: 'Vídeo máx 2 minutos. Bloqueado hasta pago y control automático. Se muestra solo en la ciudad elegida.' },
-      { num: 7, title: '7. Pagos', body: 'Sin reembolso tras mostrarse, salvo decisión del Admin. Precios configurables por el Admin.' },
-      { num: 8, title: '8. Idiomas', body: 'En la plataforma solo están disponibles 2 idiomas: Francés e Inglés.' },
-      { num: 9, title: '9. Asistente NAYOpro', body: 'Nunca da información sobre Admin, seguridad, códigos o servidores.' },
-      { num: 10, title: '10. Moderación', body: 'NAYOpro puede eliminar contenido no conforme y bloquear cuentas sin previo aviso.' },
-      { num: 11, title: '11. Poder del Admin', body: 'El Administrador (Boss) tiene pleno poder en todo el sitio.' },
-      { num: 12, title: '12. Responsabilidad', body: 'NAYOpro no se responsabiliza de los intercambios entre miembros. Verifica antes de pagar.' },
+      { num: 1, title: '1. Plataforma, Suscripciones y Ciel Ouvert', body: 'NAYOpro incluye Biblioteca, Comunidad, Mercado, Ciel Ouvert, Empleo & CV y Empresas. Las cuentas expiradas se conservan 90 días en la papelera de seguimiento.' },
+      { num: 2, title: '2. Pagos y Facturas Verificables', body: 'Ningún pago se considera confirmado sin verificación real del servidor. Las facturas incluyen firma y QR en /verifier-facture. El QR solo no es prueba.' },
+      { num: 3, title: '3. Privacidad e Idiomas', body: 'Los CV privados nunca son públicos sin consentimiento. Francés e Inglés son los idiomas principales; otros idiomas tienen cobertura parcial.' },
     ],
   },
 };
@@ -1317,6 +1241,9 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setLangState(next);
     writeCookieLang(next);
     writeUserLangChoice(next);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('nayopro_user_lang_changed', { detail: next }));
+    }
   }, []);
 
   const syncAdminLanguageConfig = useCallback(
@@ -1341,19 +1268,12 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       const explicitChoice = hasExplicitUserLangChoice();
       setLangState((current) => {
-        if (!explicitChoice) {
-          writeCookieLang(nextDefault);
-          return nextDefault;
+        // Règle Phase 6 : ne JAMAIS modifier le choix explicite de l'utilisateur
+        if (explicitChoice) {
+          return explicitChoice;
         }
-        const effectiveSiteLang: SiteLanguage | null = SITE_LANG_CODES.includes(current)
-          ? current
-          : null;
-        if (!effectiveSiteLang || !nextEnabled.includes(effectiveSiteLang)) {
-          writeCookieLang(nextDefault);
-          writeUserLangChoice(nextDefault);
-          return nextDefault;
-        }
-        return current;
+        writeCookieLang(nextDefault);
+        return nextDefault;
       });
     },
     []

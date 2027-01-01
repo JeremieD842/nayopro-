@@ -1914,7 +1914,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
       const allAssertionsPassed = assertions.every((a) => a.passed);
 
       const journalDocId = `migration-phase2-${archiveStamp.replace(/[:.]/g, '-')}`;
-      const bossUid = firebaseAuth.currentUser?.uid || 'CBa2erbfivNE3Sdji5Zgc9ruerT2';
+      const bossUid = firebaseAuth.currentUser?.uid || '1ckQjksRUlgsa59HWMDQI3qRVPu2';
       const rollbackJournalPreview = {
         collection: 'sauvegardes_admin' as const,
         docId: journalDocId,
@@ -2600,7 +2600,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
 
       setRepairMsg('2. Journal d’abord dans sauvegardes_admin...');
       const repairJournalId = `reparation-miroir-jeremie-cl0003-${new Date().toISOString().replace(/[:.]/g, '-')}`;
-      const bossUid = firebaseAuth.currentUser?.uid || 'CBa2erbfivNE3Sdji5Zgc9ruerT2';
+      const bossUid = firebaseAuth.currentUser?.uid || '1ckQjksRUlgsa59HWMDQI3qRVPu2';
       const journalRef = doc(firestoreDb, 'sauvegardes_admin', repairJournalId);
       await setDoc(journalRef, {
         id: repairJournalId,
@@ -3257,7 +3257,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
 
       const opsToExecute = freshReport.phase2Plan;
       const journalDocId = freshReport.rollbackJournalPreview.docId;
-      const bossUid = firebaseAuth.currentUser?.uid || 'CBa2erbfivNE3Sdji5Zgc9ruerT2';
+      const bossUid = firebaseAuth.currentUser?.uid || '1ckQjksRUlgsa59HWMDQI3qRVPu2';
 
       // 2. ÉCRITURE DU JOURNAL DE ROLLBACK EN PREMIER dans sauvegardes_admin
       setExecProgress(`Écriture du journal de rollback sauvegardes_admin/${journalDocId} en premier...`);
@@ -4238,7 +4238,7 @@ export const AdminReconciliationPhase1: React.FC = () => {
                   <div className="rounded-xl border border-sky-300 bg-sky-50 p-3 text-sky-950 text-[10px] space-y-1">
                     <p className="font-black">Sécurité Option C &amp; limite transparente :</p>
                     <p>
-                      <code>firestore.rules</code> sur <code>auth_lookup</code> reste strictement inchangé (<code>create/update/delete</code> Admin uniquement, <code>allow list: if false</code>). Le calcul <code>scrypt</code> vérifie le jeton Firebase RS256 (UID Boss <code>CBa2erbfivNE3Sdji5Zgc9ruerT2</code> ou email Boss vérifié avec fiche <code>/admins/&#123;uid&#125;</code> ADMIN), en mémoire/HTTPS uniquement : aucun <code>codeSecret</code>, <code>secretHash</code> ni <code>passwordHash</code> n’est affiché, stocké ou journalisé.
+                      <code>firestore.rules</code> sur <code>auth_lookup</code> reste strictement inchangé (<code>create/update/delete</code> Admin uniquement, <code>allow list: if false</code>). Le calcul <code>scrypt</code> vérifie le jeton Firebase RS256 (UID Boss <code>1ckQjksRUlgsa59HWMDQI3qRVPu2</code> ou email Boss vérifié avec fiche <code>/admins/&#123;uid&#125;</code> ADMIN), en mémoire/HTTPS uniquement : aucun <code>codeSecret</code>, <code>secretHash</code> ni <code>passwordHash</code> n’est affiché, stocké ou journalisé.
                     </p>
                     <p className="font-mono-num">
                       Session Firebase active : <strong>{firebaseAuth.currentUser?.uid || 'non connecté'}</strong> {firebaseAuth.currentUser?.email ? `(${firebaseAuth.currentUser.email})` : ''}

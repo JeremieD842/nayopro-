@@ -140,9 +140,69 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
 
   const [searchQuery, setSearchQuery] = useState('');
   const [showLiveLobbyModal, setShowLiveLobbyModal] = useState(false);
+  const [showSellerLookupModal, setShowSellerLookupModal] = useState(false);
+  const [lookupCodeInput, setLookupCodeInput] = useState('');
+  const [lookupBusy, setLookupBusy] = useState(false);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [lookupResult, setLookupResult] = useState<{
+    source: string;
+    note: string;
+    seller: {
+      name: string;
+      matricule?: string;
+      tableNumber?: string;
+      province?: string;
+      commune?: string;
+      status: string;
+      inTrash: boolean;
+      trashedAt?: string | null;
+      trashRetainUntil?: string | null;
+      photoUrl?: string;
+      photos?: string[];
+      contactPhone?: string;
+    };
+    orderSummary: {
+      orderNumber?: string;
+      invoiceNumber?: string;
+      productName: string;
+      quantity: number;
+      totalAmountCdf: number;
+      paymentStatus: string;
+      createdAt: string;
+    };
+  } | null>(null);
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
   const [bannerErr, setBannerErr] = useState<string | null>(null);
   const [quotaAlertMsg, setQuotaAlertMsg] = useState<string | null>(null);
+
+  const handleSellerCodeLookup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = lookupCodeInput.trim();
+    if (cleaned.length < 4) {
+      setLookupError('Veuillez saisir votre code d’achat, de retrait ou numéro de facture.');
+      return;
+    }
+    setLookupBusy(true);
+    setLookupError(null);
+    setLookupResult(null);
+    try {
+      const res = await fetch('/api/public/expired-seller-lookup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: cleaned }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.found) {
+        setLookupError(data?.error || 'Aucun vendeur trouvé pour ce code.');
+      } else {
+        setLookupResult(data);
+      }
+    } catch {
+      setLookupError('Connexion interrompue. Veuillez réessayer.');
+    } finally {
+      setLookupBusy(false);
+    }
+  };
 
   // Live modal
   const [liveModalState, setLiveModalState] = useState<{
@@ -1704,6 +1764,18 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
             className="w-full pl-10 pr-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
           />
         </div>
+        <button
+          type="button"
+          onClick={() => {
+            setLookupError(null);
+            setLookupResult(null);
+            setShowSellerLookupModal(true);
+          }}
+          className="px-4 py-3 rounded-2xl bg-[#071A3E] hover:bg-[#0D2E68] text-white text-xs font-black flex items-center justify-center gap-2 shrink-0"
+        >
+          <KeyRound className="w-4 h-4 text-[#FFC107]" />
+          <span>Retrouver un vendeur (code / facture)</span>
+        </button>
       </div>
 
       {/* VITRINE DES TABLES VENDEURS (PROFIL FACILE + LIVE TIKTOK + STOCK + COMMANDE) */}
@@ -2416,6 +2488,96 @@ export const CielOuvertMarketView: React.FC<CielOuvertMarketViewProps> = ({
                     </div>
                   );
                 })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showSellerLookupModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-700 w-full max-w-lg shadow-2xl overflow-hidden">
+            <div className="p-5 bg-[#071A3E] text-white flex items-center justify-between">
+              <div>
+                <h3 className="font-black text-base">Retrouver un vendeur (corbeille 3 mois)</h3>
+                <p className="text-xs text-slate-300 mt-0.5">
+                  Entrez votre code d’achat, de retrait ou numéro de facture pour retrouver le vendeur.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSellerLookupModal(false)}
+                className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white"
+                aria-label="Fermer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <form onSubmit={handleSellerCodeLookup} className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={lookupCodeInput}
+                  onChange={(e) => setLookupCodeInput(e.target.value)}
+                  placeholder="Ex. code retrait, NAYO-COCMD-... ou facture"
+                  className="flex-1 px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                />
+                <button
+                  type="submit"
+                  disabled={lookupBusy}
+                  className="px-4 py-2.5 rounded-xl bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E] font-black text-xs disabled:opacity-60"
+                >
+                  {lookupBusy ? 'Recherche...' : 'Rechercher'}
+                </button>
+              </form>
+              {lookupError && (
+                <p className="text-xs font-semibold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 rounded-xl p-3">
+                  {lookupError}
+                </p>
+              )}
+              {lookupResult && (
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-4 space-y-3">
+                  <div className="flex items-center gap-3">
+                    {lookupResult.seller.photoUrl ? (
+                      <img
+                        src={lookupResult.seller.photoUrl}
+                        alt={lookupResult.seller.name}
+                        className="w-14 h-14 rounded-2xl object-cover border border-slate-200"
+                      />
+                    ) : (
+                      <div className="w-14 h-14 rounded-2xl bg-[#071A3E] text-[#FFC107] flex items-center justify-center font-black">
+                        {lookupResult.seller.name.slice(0, 2).toUpperCase()}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <p className="font-black text-sm text-[#071A3E] dark:text-white truncate">
+                        {lookupResult.seller.name}
+                      </p>
+                      <p className="text-xs text-slate-600 dark:text-slate-300">
+                        {lookupResult.seller.tableNumber ? `${lookupResult.seller.tableNumber} · ` : ''}
+                        {lookupResult.seller.commune || lookupResult.seller.province}
+                      </p>
+                      <p className="text-[11px] font-bold text-amber-600 dark:text-amber-400 mt-0.5">
+                        {lookupResult.seller.inTrash ? 'Vendeur expiré — conservé en corbeille' : `Statut : ${lookupResult.seller.status}`}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="text-xs text-slate-700 dark:text-slate-200 space-y-1 border-t border-slate-200 dark:border-slate-700 pt-2.5">
+                    <p><strong>Produit :</strong> {lookupResult.orderSummary.productName} × {lookupResult.orderSummary.quantity}</p>
+                    <p><strong>Montant :</strong> {lookupResult.orderSummary.totalAmountCdf.toLocaleString('fr-FR')} CDF ({lookupResult.orderSummary.paymentStatus})</p>
+                    {lookupResult.seller.contactPhone && (
+                      <p><strong>Contact suivi :</strong> {lookupResult.seller.contactPhone}</p>
+                    )}
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 pt-1">{lookupResult.note}</p>
+                  </div>
+                  {Array.isArray(lookupResult.seller.photos) && lookupResult.seller.photos.length > 0 && (
+                    <div className="grid grid-cols-3 gap-2 pt-1">
+                      {lookupResult.seller.photos.slice(0, 3).map((ph, idx) => (
+                        <img key={idx} src={ph} alt={`Photo ${idx + 1}`} className="w-full h-16 object-cover rounded-xl" />
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           </div>

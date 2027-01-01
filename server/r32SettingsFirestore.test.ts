@@ -33,7 +33,7 @@ import type { DatabaseState } from './store.ts';
 
 const TEST_ACTOR: R32ActorInfo = {
   email: 'dimbelejeremie50@gmail.com',
-  uid: 'CBa2erbfivNE3Sdji5Zgc9ruerT2',
+  uid: '1ckQjksRUlgsa59HWMDQI3qRVPu2',
   name: 'Boss NAYO PRO',
 };
 

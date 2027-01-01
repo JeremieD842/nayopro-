@@ -3133,7 +3133,7 @@ export function registerAdminRoutes(app: Express): void {
   });
 
   // Calcul scrypt réservé exclusivement au Boss Firebase vérifié :
-  // soit UID Fondateur (CBa2erbfivNE3Sdji5Zgc9ruerT2), soit email Boss vérifié (email_verified=true) + fiche Firestore /admins/{uid} ADMIN.
+  // soit UID Fondateur (1ckQjksRUlgsa59HWMDQI3qRVPu2), soit email Boss vérifié (email_verified=true) + fiche Firestore /admins/{uid} ADMIN.
   // Le jeton et codeSecret ne sont JAMAIS journalisés ni conservés côté serveur.
   app.post('/api/admin/auth-lookup/hash-scrypt', async (req, res) => {
     const authHeader = req.headers.authorization;

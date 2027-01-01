@@ -570,37 +570,36 @@ export function registerAdminOpsRoutes(app: Express): void {
     const normTxRef = normalizeRefKey(transactionRef);
     const hasExplicitExternalRef = Boolean(req.body?.referenceTransaction || req.body?.transactionRef);
     let adminPayLock: string | null = null;
-    if (hasExplicitExternalRef && normTxRef) {
-      adminPayLock = acquirePaymentRefLock(normTxRef);
-      if (!adminPayLock) {
-        res.status(409).json({ error: 'Cette référence est déjà en cours de validation.' });
-        return;
-      }
-      const conflict = findPaymentRefAcrossCollections(db, normTxRef);
-      if (conflict && conflict.collection !== 'payments') {
-        releasePaymentRefLock(adminPayLock);
-        res.status(409).json({
-          error: `Référence déjà utilisée dans ${conflict.collection} (${conflict.recordId}). Validation refusée.`,
-          code: 'DUPLICATE_REF',
-        });
-        return;
-      }
-      if (conflict && conflict.collection === 'payments') {
-        const matchedPay = db.payments.find((p) => p.id === conflict.recordId);
-        const isSameMemberPending =
-          matchedPay &&
-          (matchedPay.status === 'En attente' || matchedPay.statut === 'en_attente') &&
-          (matchedPay.userId === user.id || matchedPay.accountUserId === user.id || (provider && matchedPay.providerId === provider.id));
-        if (!isSameMemberPending) {
-          releasePaymentRefLock(adminPayLock);
+    try {
+      if (hasExplicitExternalRef && normTxRef) {
+        adminPayLock = acquirePaymentRefLock(normTxRef);
+        if (!adminPayLock) {
+          res.status(409).json({ error: 'Cette référence est déjà en cours de validation.' });
+          return;
+        }
+        const conflict = findPaymentRefAcrossCollections(db, normTxRef);
+        if (conflict && conflict.collection !== 'payments') {
           res.status(409).json({
-            error: `Référence déjà utilisée par un autre paiement (${conflict.recordId}). Validation refusée.`,
+            error: `Référence déjà utilisée dans ${conflict.collection} (${conflict.recordId}). Validation refusée.`,
             code: 'DUPLICATE_REF',
           });
           return;
         }
+        if (conflict && conflict.collection === 'payments') {
+          const matchedPay = db.payments.find((p) => p.id === conflict.recordId);
+          const isSameMemberPending =
+            matchedPay &&
+            (matchedPay.status === 'En attente' || matchedPay.statut === 'en_attente') &&
+            (matchedPay.userId === user.id || matchedPay.accountUserId === user.id || (provider && matchedPay.providerId === provider.id));
+          if (!isSameMemberPending) {
+            res.status(409).json({
+              error: `Référence déjà utilisée par un autre paiement (${conflict.recordId}). Validation refusée.`,
+              code: 'DUPLICATE_REF',
+            });
+            return;
+          }
+        }
       }
-    }
     const proofImageName = sanitizeText(req.body?.proofImageName, 120) || undefined;
     const proofDataUrl = isSafeAttachmentDataUrl(req.body?.proofDataUrl);
     const nowIso = new Date().toISOString();
@@ -722,19 +721,24 @@ export function registerAdminOpsRoutes(app: Express): void {
       reference: effectiveRef,
       note: `${operatorRaw} — ${amountCdf.toLocaleString('fr-FR')} CDF`,
     });
-    addAdminLog('Validation Paiement Administrateur', `${user.name} — ${operatorRaw} (${amountCdf.toLocaleString('fr-FR')} CDF) [Réf: ${effectiveRef}] [ADMIN_MANUAL]`);
-    saveDatabase();
-    if (adminPayLock) releasePaymentRefLock(adminPayLock);
-    triggerAutomaticBackup('AUTO_PAIEMENT');
-    res.status(201).json({
-      payment,
-      paiementRecu,
-      updatedAbonnementIds,
-      payments: db.payments,
-      paiementsRecus: db.paiementsRecus,
-      stats: computePlatformStats(),
-      logs: db.adminLogs,
-    });
+      addAdminLog('Validation Paiement Administrateur', `${user.name} — ${operatorRaw} (${amountCdf.toLocaleString('fr-FR')} CDF) [Réf: ${effectiveRef}] [ADMIN_MANUAL]`);
+      if (!saveDatabase()) {
+        res.status(503).json({ error: 'Sauvegarde serveur impossible : validation non confirmée.' });
+        return;
+      }
+      triggerAutomaticBackup('AUTO_PAIEMENT');
+      res.status(201).json({
+        payment,
+        paiementRecu,
+        updatedAbonnementIds,
+        payments: db.payments,
+        paiementsRecus: db.paiementsRecus,
+        stats: computePlatformStats(),
+        logs: db.adminLogs,
+      });
+    } finally {
+      if (adminPayLock) releasePaymentRefLock(adminPayLock);
+    }
   });
 
   app.post('/api/admin/payments/:id/decision', requireAuth, requireRole('ADMIN'), (req, res) => {
@@ -746,16 +750,47 @@ export function registerAdminOpsRoutes(app: Express): void {
       return;
     }
     const decision = sanitizeText(req.body?.decision, 20).toUpperCase() === 'REFUSER' ? 'REFUSER' : 'VALIDER';
+    if (payment.status === 'Validé' || payment.statut === 'valide') {
+      res.status(409).json({
+        error: decision === 'VALIDER'
+          ? 'Ce paiement a déjà été validé. Double validation bloquée.'
+          : 'Impossible de refuser un paiement déjà validé.',
+        code: 'PAYMENT_ALREADY_VALIDATED',
+      });
+      return;
+    }
     const reason = sanitizeText(req.body?.reason, 220) || 'Capture non conforme ou illisible.';
     const provider = db.providers.find((p) => p.id === payment.providerId || p.id === payment.expertId) || null;
     const nowIso = new Date().toISOString();
     let paiementRecu: PaiementRecu | null = null;
+    const decisionRef = normalizeRefKey(payment.referenceTransaction || payment.transactionRef);
+    let decisionLock: string | null = null;
+    if (decision === 'VALIDER' && decisionRef && decisionRef.length >= 4) {
+      decisionLock = acquirePaymentRefLock(decisionRef);
+      if (!decisionLock) {
+        res.status(409).json({ error: 'Cette référence est déjà en cours de validation.' });
+        return;
+      }
+      const conflict = findPaymentRefAcrossCollections(db, decisionRef, {
+        excludeCollection: 'payments',
+        excludeId: payment.id,
+      });
+      if (conflict && conflict.collection !== 'paiementsRecus') {
+        releasePaymentRefLock(decisionLock);
+        res.status(409).json({
+          error: `Référence déjà utilisée dans ${conflict.collection} (${conflict.recordId}). Validation refusée.`,
+          code: 'DUPLICATE_REF',
+        });
+        return;
+      }
+    }
 
-    if (decision === 'VALIDER') {
-      payment.status = 'Validé';
-      payment.statut = 'valide';
-      payment.validatedAt = nowIso;
-      payment.rejectionReason = undefined;
+    try {
+      if (decision === 'VALIDER') {
+        payment.status = 'Validé';
+        payment.statut = 'valide';
+        payment.validatedAt = nowIso;
+        payment.rejectionReason = undefined;
       payment.verificationStatus = 'CORRECT';
       const catCode: SubscriptionCategoryCode = (payment.categoryCode as SubscriptionCategoryCode) || 'C';
       const catMeta = SUBSCRIPTION_CATEGORIES[catCode] || SUBSCRIPTION_CATEGORIES.C;
@@ -879,17 +914,23 @@ export function registerAdminOpsRoutes(app: Express): void {
       });
     }
 
-    saveDatabase();
-    triggerAutomaticBackup('AUTO_PAIEMENT');
-    res.json({
-      payment,
-      paiementRecu,
-      payments: db.payments,
-      paiementsRecus: db.paiementsRecus,
-      provider,
-      stats: computePlatformStats(),
-      logs: db.adminLogs,
-    });
+      if (!saveDatabase()) {
+        res.status(503).json({ error: 'Sauvegarde serveur impossible : décision non confirmée.' });
+        return;
+      }
+      triggerAutomaticBackup('AUTO_PAIEMENT');
+      res.json({
+        payment,
+        paiementRecu,
+        payments: db.payments,
+        paiementsRecus: db.paiementsRecus,
+        provider,
+        stats: computePlatformStats(),
+        logs: db.adminLogs,
+      });
+    } finally {
+      if (decisionLock) releasePaymentRefLock(decisionLock);
+    }
   });
 
   // DÉFAUT 3 — [VÉRIFIER UNE RÉCLAMATION] Recherche unifiée par référence, téléphone payeur ou téléphone inscription

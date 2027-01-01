@@ -24,7 +24,9 @@ service cloud.firestore {
     }
 
     function isFounderAdmin() {
-      return isSignedIn() && request.auth.uid == 'CBa2erbfivNE3Sdji5Zgc9ruerT2';
+      return isSignedIn()
+        && request.auth.uid == '1ckQjksRUlgsa59HWMDQI3qRVPu2'
+        && request.auth.token.email_verified == true;
     }
 
     function isAdmin() {
@@ -46,6 +48,21 @@ service cloud.firestore {
 
     function isPublicSafeDoc(data) {
       return !hasSecretAdFields(data);
+    }
+
+    function hasPrivatePiiFields(data) {
+      return data.keys().hasAny([
+        'phone', 'telephone', 'whatsapp', 'email',
+        'idDocumentDataUrl', 'regulatedCertDataUrl', 'diplomaDocUrl',
+        'verificationVideoDataUrl', 'idDocPhotoUrl',
+        'avenue', 'parcelNumber', 'address', 'voterCardRef'
+      ]);
+    }
+
+    function isPublicActiveDirectoryDoc(data) {
+      return isPublicSafeDoc(data)
+        && !hasPrivatePiiFields(data)
+        && data.get('subscriptionStatus', '') == 'ACTIF';
     }
 
     function isApprovedPublicPublication(data) {
@@ -242,29 +259,77 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(id) && (isAdmin() || existing().sellerId == request.auth.uid);
     }
 
-    // Annuaires publics (lecture sans secrets, écriture connectée/Admin)
+    // Annuaires publics (actifs uniquement, zéro téléphone/email/KYC public) & registres privés (abonnes, cvs)
     match /experts/{id} {
-      allow get: if isValidId(id) && (isAdmin() || isPublicSafeDoc(resource.data));
-      allow list: if isAdmin() || isPublicSafeDoc(resource.data);
-      allow create: if isSignedIn() && isValidId(id) && (isAdmin() || (!hasSecretAdFields(incoming()) && (!('verified' in incoming()) || incoming().verified == false)));
+      allow get: if isValidId(id) && (
+        isAdmin()
+        || (isSignedIn() && resource.data.ownerUid == request.auth.uid)
+        || isPublicActiveDirectoryDoc(resource.data)
+      );
+      allow list: if isAdmin() || isPublicActiveDirectoryDoc(resource.data);
+      allow create: if isSignedIn() && isValidId(id) && (isAdmin() || (
+        isValidOwnCreate(incoming())
+        && !hasPrivatePiiFields(incoming())
+        && (!('verified' in incoming()) || incoming().verified == false)
+        && (!('subscriptionStatus' in incoming()) || incoming().subscriptionStatus == 'EN ATTENTE')
+      ));
       allow update, delete: if isValidId(id) && isAdmin();
     }
     match /entreprises/{id} {
-      allow get: if isValidId(id) && (isAdmin() || isPublicSafeDoc(resource.data));
-      allow list: if isAdmin() || isPublicSafeDoc(resource.data);
-      allow create: if isSignedIn() && isValidId(id) && (isAdmin() || (!hasSecretAdFields(incoming()) && (!('verified' in incoming()) || incoming().verified == false)));
+      allow get: if isValidId(id) && (
+        isAdmin()
+        || (isSignedIn() && resource.data.ownerUid == request.auth.uid)
+        || isPublicActiveDirectoryDoc(resource.data)
+      );
+      allow list: if isAdmin() || isPublicActiveDirectoryDoc(resource.data);
+      allow create: if isSignedIn() && isValidId(id) && (isAdmin() || (
+        isValidOwnCreate(incoming())
+        && !hasPrivatePiiFields(incoming())
+        && (!('verified' in incoming()) || incoming().verified == false)
+        && (!('subscriptionStatus' in incoming()) || incoming().subscriptionStatus == 'EN ATTENTE')
+      ));
       allow update, delete: if isValidId(id) && isAdmin();
     }
+    // Phase 4 (NON DÉPLOYÉ) : documents privés séparés (phone, email, whatsapp, adresse, KYC).
+    // Lecture/création/modification strictement propriétaire ou Admin. Liste/suppression Admin uniquement.
+    match /experts_private/{id} {
+      allow get: if isValidId(id) && (isAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid));
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(id) && (isAdmin() || (
+        !hasSecretAdFields(incoming())
+        && incoming().ownerUid == request.auth.uid
+      ));
+      allow update: if isSignedIn() && isValidId(id) && (isAdmin() || (
+        !hasSecretAdFields(incoming())
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+      ));
+      allow delete: if isValidId(id) && isAdmin();
+    }
+    match /entreprises_private/{id} {
+      allow get: if isValidId(id) && (isAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid));
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(id) && (isAdmin() || (
+        !hasSecretAdFields(incoming())
+        && incoming().ownerUid == request.auth.uid
+      ));
+      allow update: if isSignedIn() && isValidId(id) && (isAdmin() || (
+        !hasSecretAdFields(incoming())
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+      ));
+      allow delete: if isValidId(id) && isAdmin();
+    }
     match /abonnes/{id} {
-      allow get: if isValidId(id) && (isAdmin() || isPublicSafeDoc(resource.data));
-      allow list: if isAdmin() || isPublicSafeDoc(resource.data);
-      allow create: if isSignedIn() && isValidId(id) && (isAdmin() || incoming().subscriptionStatus == 'EN ATTENTE');
+      allow get: if isValidId(id) && (isAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(id) && (isAdmin() || (isValidOwnCreate(incoming()) && incoming().subscriptionStatus == 'EN ATTENTE'));
       allow update, delete: if isValidId(id) && isAdmin();
     }
     match /cvs/{id} {
-      allow get: if isValidId(id) && (isAdmin() || isPublicSafeDoc(resource.data));
-      allow list: if isAdmin() || isPublicSafeDoc(resource.data);
-      allow create: if isSignedIn() && isValidId(id) && !hasSecretAdFields(incoming());
+      allow get: if isValidId(id) && (isAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(id) && (isAdmin() || isValidOwnCreate(incoming()));
       allow update, delete: if isValidId(id) && isAdmin();
     }
 
@@ -283,19 +348,29 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
+    function hasNoPrivilegedUserFieldChange(nextData, prevData) {
+      return !nextData.diff(prevData).affectedKeys().hasAny([
+        'isBoss', 'isAdmin', 'role', 'status', 'suspended', 'suspendu',
+        'subscriptionStatus', 'subscriptionStartAt', 'subscriptionEndAt', 'subscriptionCategory',
+        'activationSource', 'activatedAt', 'activatedBy',
+        'verified', 'idVerified', 'verificationTier', 'sessionVersion',
+        'walletBalance', 'balanceUsd', 'pendingWithdrawUsd', 'totalEarnedUsd', 'jobStatus'
+      ]);
+    }
+
     // Utilisateurs : inscription publique validée (sans connexion admin préalable), lecture/modification strictement propriétaire ou Admin
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwnerUid(userId) || isAdmin());
       allow list: if isAdmin();
       allow create: if isValidId(userId) && (isAdmin() || isValidPublicUserRegistration(incoming()));
-      allow update: if isSignedIn() && isValidId(userId) && (isAdmin() || (isOwnerUid(userId) && incoming().role == existing().role && (!('status' in incoming()) || !('status' in existing()) || incoming().status == existing().status)));
+      allow update: if isSignedIn() && isValidId(userId) && (isAdmin() || (isOwnerUid(userId) && !hasSecretAdFields(incoming()) && hasNoPrivilegedUserFieldChange(incoming(), existing())));
       allow delete: if isValidId(userId) && isAdmin();
     }
     match /utilisateurs/{utilisateurId} {
       allow get: if isValidId(utilisateurId) && (isOwnerUid(utilisateurId) || isAdmin());
       allow list: if isAdmin();
       allow create: if isValidId(utilisateurId) && (isAdmin() || isValidPublicUserRegistration(incoming()));
-      allow update: if isSignedIn() && isValidId(utilisateurId) && (isAdmin() || (isOwnerUid(utilisateurId) && incoming().role == existing().role && incoming().status == existing().status));
+      allow update: if isSignedIn() && isValidId(utilisateurId) && (isAdmin() || (isOwnerUid(utilisateurId) && !hasSecretAdFields(incoming()) && hasNoPrivilegedUserFieldChange(incoming(), existing())));
       allow delete: if isValidId(utilisateurId) && isAdmin();
     }
 
@@ -622,10 +697,26 @@ service cloud.firestore {
       );
       allow update, delete: if isValidId(id) && isAdmin();
     }
+    function isValidReferenceUtiliseeCreate(data, docId) {
+      return !hasSecretAdFields(data)
+        && data.keys().hasAll(['id', 'normalizedRef', 'operator', 'subscriberName', 'amountCdf', 'usedAtIso', 'abonnementId', 'createdAt'])
+        && data.keys().hasOnly(['id', 'normalizedRef', 'operator', 'subscriberName', 'categoryCode', 'amountCdf', 'usedAtIso', 'abonnementId', 'createdAt'])
+        && data.id == docId
+        && data.normalizedRef is string && data.normalizedRef.size() >= 4 && data.normalizedRef.size() <= 80
+        && data.operator is string && data.operator.size() >= 1 && data.operator.size() <= 40
+        && data.subscriberName is string && data.subscriberName.size() >= 1 && data.subscriberName.size() <= 160
+        && (!('categoryCode' in data) || (data.categoryCode is string && data.categoryCode.size() <= 16))
+        && data.amountCdf is int && data.amountCdf >= 0 && data.amountCdf <= 100000000
+        && data.usedAtIso is string && data.usedAtIso.size() >= 10 && data.usedAtIso.size() <= 64
+        && data.abonnementId is string && isValidId(data.abonnementId)
+        && data.createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/abonnements/$(data.abonnementId));
+    }
+
     match /references_utilisees/{id} {
       allow get: if isValidId(id) && isSignedIn();
       allow list: if isAdmin();
-      allow create: if isSignedIn() && isValidId(id);
+      allow create: if isSignedIn() && isValidId(id) && (isAdmin() || isValidReferenceUtiliseeCreate(incoming(), id));
       allow update: if false;
       allow delete: if isValidId(id) && isAdmin();
     }

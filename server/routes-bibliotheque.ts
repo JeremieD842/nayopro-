@@ -4,11 +4,29 @@ import type { Express, Request, Response } from 'express';
 import { getDb, saveDatabase } from './store.ts';
 import {
   type AuthenticatedRequest,
+  checkPublicActionRateLimit,
+  getClientFingerprint,
+  isSafeAttachmentDataUrl,
   optionalAuth,
   requireAuth,
   requireRole,
   sanitizeText,
 } from './serverContext.ts';
+
+function isSafeBookCoverUrl(val: unknown): string {
+  const s = typeof val === 'string' ? val.trim() : '';
+  if (!s) return '';
+  if (s.startsWith('https://') || s.startsWith('http://')) return s.slice(0, 600);
+  return isSafeAttachmentDataUrl(s) ? s.slice(0, 600) : '';
+}
+
+function isSafeSignatureDataUrl(val: unknown): string | null {
+  if (typeof val !== 'string') return null;
+  const s = val.trim();
+  if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(s)) return null;
+  if (s.length > 300_000) return null;
+  return s;
+}
 
 function sanitizePublicBook(book: Record<string, any>) {
   const {
@@ -68,9 +86,61 @@ export function registerBibliothequeRoutes(app: Express): void {
         return;
       }
 
+      const fp = getClientFingerprint(req, req.authUser?.id);
+      const submitRate = checkPublicActionRateLimit(`bib-book-submit:${fp}`, 5, 60 * 60 * 1000);
+      if (!submitRate.allowed) {
+        res.status(429).json({
+          error: `Limite atteinte : max 5 dépôts par heure. Réessayez dans ${Math.ceil(submitRate.retryAfterSec / 60)} min.`,
+          retryAfterSec: submitRate.retryAfterSec,
+        });
+        return;
+      }
+
+      const safeSignature = isSafeSignatureDataUrl(handwrittenSignatureData);
+      if (!safeSignature) {
+        res.status(400).json({ error: 'Format de signature manuscrite invalide (image PNG, JPEG ou WEBP requise).' });
+        return;
+      }
+
+      const safePriceCdf = Number.isFinite(Number(priceCdf)) ? Math.max(0, Math.min(100_000_000, Math.round(Number(priceCdf)))) : 0;
+      const safePriceUsd = Number.isFinite(Number(priceUsd)) ? Math.max(0, Math.min(100_000, Math.round(Number(priceUsd) * 100) / 100)) : 0;
+
       const db = getDb();
       if (!db.bibliothequeLivres) db.bibliothequeLivres = [];
       if (!db.bibliothequeAuteurs) db.bibliothequeAuteurs = [];
+
+      if (req.authUser?.id) {
+        const caller = db.users.find((u) => u.id === req.authUser!.id);
+        if (caller?.suspended) {
+          res.status(403).json({ error: 'Compte suspendu : dépôt d’ouvrage bloqué.' });
+          return;
+        }
+      }
+
+      const normEmail = authorEmail ? sanitizeText(authorEmail, 160).toLowerCase() : '';
+      const authorBooks = db.bibliothequeLivres.filter((b: Record<string, any>) => {
+        if (req.authUser?.id && b.authorUserId) return b.authorUserId === req.authUser.id;
+        if (normEmail && b.authorEmail) return String(b.authorEmail).toLowerCase() === normEmail;
+        return false;
+      });
+      const pendingBooks = authorBooks.filter(
+        (b: Record<string, any>) => b.status === 'PENDING' || b.status === 'CHANGES_REQUESTED'
+      );
+      const isAdminCaller = req.authUser?.role === 'ADMIN';
+      if (!isAdminCaller && pendingBooks.length >= 10) {
+        res.status(403).json({
+          code: 'QUOTA_EXCEEDED',
+          error: 'Quota atteint : maximum 10 ouvrages en attente de validation par auteur.',
+        });
+        return;
+      }
+      if (!isAdminCaller && authorBooks.length >= 50) {
+        res.status(403).json({
+          code: 'QUOTA_EXCEEDED',
+          error: 'Quota atteint : maximum 50 ouvrages déposés par auteur.',
+        });
+        return;
+      }
 
       const nowIso = new Date().toISOString();
       const uniqueRef = `BIB-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
@@ -84,18 +154,18 @@ export function registerBibliothequeRoutes(app: Express): void {
         subtitle: subtitle ? sanitizeText(subtitle, 240) : '',
         authorName: sanitizeText(authorName, 160),
         publisher: publisher ? sanitizeText(publisher, 160) : '',
-        coverUrl: coverUrl ? sanitizeText(coverUrl, 600) : '',
+        coverUrl: isSafeBookCoverUrl(coverUrl),
         summary: sanitizeText(summary, 2500),
         language: sanitizeText(language, 20),
         category: sanitizeText(category, 100),
         departmentId: departmentId ? sanitizeText(departmentId, 60) : 'general',
         subServiceId: subServiceId ? sanitizeText(subServiceId, 100) : 'general',
-        priceCdf: Math.max(0, Number(priceCdf) || 0),
-        priceUsd: Math.max(0, Number(priceUsd) || 0),
+        priceCdf: safePriceCdf,
+        priceUsd: safePriceUsd,
         publicationDate: publicationDate ? sanitizeText(publicationDate, 40) : dateStr,
         keywords: Array.isArray(keywords) ? keywords.map((k) => sanitizeText(k, 40)).filter(Boolean).slice(0, 20) : [],
         rightsDeclaration: Boolean(rightsDeclaration),
-        handwrittenSignatureData: String(handwrittenSignatureData).slice(0, 300_000),
+        handwrittenSignatureData: safeSignature,
         signatureMeta: {
           date: dateStr,
           time: timeStr,
@@ -211,21 +281,48 @@ export function registerBibliothequeRoutes(app: Express): void {
         return;
       }
 
+      const bookPriceUsd = Math.max(0, Number(book.priceUsd) || 0);
+      const bookPriceCdf = Math.max(0, Number(book.priceCdf) || 0);
+      const isPaidBook = bookPriceUsd > 0 || bookPriceCdf > 0;
+      const requestedCurrency = sanitizeText(currency, 10).toUpperCase() === 'CDF' ? 'CDF' : 'USD';
+      const authoritativeAmount = requestedCurrency === 'CDF' ? bookPriceCdf : bookPriceUsd;
+      void amount; // Ne jamais faire confiance au montant envoyé par le navigateur
+
+      if (isPaidBook && req.authUser!.role !== 'ADMIN') {
+        res.status(402).json({
+          error:
+            "Paiement vérifié requis : l'achat direct d'un livre payant n'est pas encore activé automatiquement sans validation Mobile Money par l'Administration NAYOpro. Aucun débit ni achat n'a été confirmé.",
+          code: 'PAYMENT_VERIFICATION_REQUIRED',
+          authoritativePriceUsd: bookPriceUsd,
+          authoritativePriceCdf: bookPriceCdf,
+        });
+        return;
+      }
+
       const purchaseEmail = callerEmail || requestedEmail || caller.phone || caller.id;
+      const alreadyOwned = db.bibliothequeAchats.find(
+        (p) => p.bookId === bookId && (p.userId === caller.id || (purchaseEmail && String(p.userEmail || '').trim().toLowerCase() === purchaseEmail))
+      );
+      if (alreadyOwned) {
+        res.json({ ok: true, message: 'Cet ouvrage est déjà présent dans votre bibliothèque personnelle.', purchaseId: alreadyOwned.id, alreadyOwned: true });
+        return;
+      }
+
       const purchaseRecord = {
         id: `purch-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
         bookId,
         userId: caller.id,
         userEmail: purchaseEmail,
-        currency: sanitizeText(currency, 10) || 'USD',
-        amount: Math.max(0, Number(amount) || book.priceUsd || 0),
+        currency: requestedCurrency,
+        amount: authoritativeAmount,
+        paymentStatus: isPaidBook ? 'ADMIN_GRANTED' : 'FREE',
         purchasedAt: new Date().toISOString(),
       };
 
       db.bibliothequeAchats.unshift(purchaseRecord);
       saveDatabase(db);
 
-      res.json({ ok: true, message: 'Ouvrage acquis et ajouté à votre bibliothèque personnelle.', purchaseId: purchaseRecord.id });
+      res.json({ ok: true, message: 'Ouvrage gratuit ajouté à votre bibliothèque personnelle.', purchaseId: purchaseRecord.id });
     } catch (err) {
       console.error('Erreur POST /api/bibliotheque/buy:', err);
       res.status(500).json({ error: 'Erreur lors du traitement de l’achat.' });
@@ -405,16 +502,18 @@ export function registerBibliothequeRoutes(app: Express): void {
     return `${y}-T${t}`;
   };
 
-  app.post('/api/bibliotheque/books/:bookId/view', (req: Request, res: Response) => {
+  app.post('/api/bibliotheque/books/:bookId/view', optionalAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
-      const bookId = String(req.params.bookId || '').trim();
-      const { userId, estAuteurDuLivre, trimestre, date } = req.body || {};
-      if (!bookId || !userId) {
+      const bookId = sanitizeText(req.params.bookId, 128);
+      const { trimestre, date } = req.body || {};
+      if (!bookId) {
         res.status(400).json({ error: 'Paramètres manquants.' });
         return;
       }
-      if (estAuteurDuLivre) {
-        res.json({ counted: false });
+      const fp = getClientFingerprint(req, req.authUser?.id);
+      const viewRate = checkPublicActionRateLimit(`bib-view:${fp}:${bookId}`, 5, 10 * 60 * 1000);
+      if (!viewRate.allowed) {
+        res.json({ counted: false, throttled: true });
         return;
       }
       const db = getDb();
@@ -424,11 +523,18 @@ export function registerBibliothequeRoutes(app: Express): void {
         res.status(404).json({ error: 'Livre introuvable ou non publié.' });
         return;
       }
-      const cleanUser = String(userId).trim().toLowerCase();
-      if (book.authorEmail && cleanUser === String(book.authorEmail).trim().toLowerCase()) {
+      const callerEmail = String(req.authUser?.email || '').trim().toLowerCase();
+      const authorEmail = String(book.authorEmail || '').trim().toLowerCase();
+      if (
+        (req.authUser?.id && (book as { authorUserId?: string }).authorUserId === req.authUser.id) ||
+        (authorEmail && callerEmail && callerEmail === authorEmail)
+      ) {
         res.json({ counted: false, vues_total: Number(book.vues_total) || 0 });
         return;
       }
+      const cleanUser = req.authUser?.id
+        ? `u_${req.authUser.id}`
+        : `fp_${crypto.createHash('sha256').update(fp).digest('hex').slice(0, 16)}`;
       const aujourdHui =
         typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
           ? date

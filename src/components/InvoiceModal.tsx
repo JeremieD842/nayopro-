@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { AlertTriangle, CheckCircle2, CreditCard, Download, FileText, Lock, Printer, Share2, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AlertTriangle, CheckCircle2, Copy, CreditCard, Download, FileText, History, Lock, Printer, QrCode, Share2, X } from 'lucide-react';
 import { api, buildWhatsAppLink } from '../lib/api.ts';
 import { formatPriceInCurrency } from '../lib/currencyMath.ts';
 import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/formValidation.ts';
@@ -33,11 +33,68 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [paymentInfoOpen, setPaymentInfoOpen] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [verifyUrl, setVerifyUrl] = useState<string>('');
+  const [qrError, setQrError] = useState<string>('');
+  const [copied, setCopied] = useState(false);
   const { isLocked, runLocked } = useActionLock();
+
+  const cat = (invoice.invoiceCategory || 'EXPERT').toUpperCase();
+  const theme =
+    cat === 'VENDEUR'
+      ? { primary: '#0F766E', accent: '#F59E0B', badge: 'VENDEUR', title: 'Facture Vente Marchand' }
+      : cat === 'FOURNISSEUR'
+        ? { primary: '#92400E', accent: '#FBBF24', badge: 'FOURNISSEUR', title: 'Facture Fourniture & Matériaux' }
+        : cat === 'ENTREPRISE'
+          ? { primary: '#3730A3', accent: '#2DD4BF', badge: 'ENTREPRISE', title: 'Facture Entreprise Officielle' }
+          : { primary: '#071A3E', accent: '#00C2A8', badge: 'EXPERT', title: 'Facture Prestation Expert' };
+
+  const isCancelled = invoice.status === 'ANNULEE' || invoice.paymentStatus === 'ANNULEE';
+  const isConfirmedPaid = !isCancelled && invoice.paymentStatus === 'PAYEE_CONFIRMEE';
+  const paymentStatusLabel = isCancelled
+    ? tx(lang, 'ANNULÉE', 'EBOYAMI', 'CANCELLED', 'IMEGHAIRIWA')
+    : isConfirmedPaid
+      ? tx(lang, 'PAYÉE (CONFIRMÉE)', 'EFUTAMI (ENDIMAMI)', 'PAID (CONFIRMED)', 'IMELIPWA (IMETHIBITISHWA)')
+      : tx(lang, 'EN ATTENTE DE PAIEMENT', 'KOZELA KOFUTA', 'PENDING PAYMENT', 'INASUBIRI MALIPO');
+
+  useEffect(() => {
+    let active = true;
+    setQrError('');
+    api
+      .getInvoiceQr(invoice.id)
+      .then((res) => {
+        if (!active) return;
+        setQrDataUrl(res.qrDataUrl || '');
+        setVerifyUrl(res.verifyUrl || '');
+      })
+      .catch(() => {
+        if (!active) return;
+        setQrError(
+          tx(
+            lang,
+            'QR de vérification indisponible hors connexion.',
+            'QR ezali te sikoyo.',
+            'Verification QR unavailable right now.',
+            'QR ya uthibitisho haipatikani sasa.'
+          )
+        );
+      });
+    return () => {
+      active = false;
+    };
+  }, [invoice.id, lang]);
 
   const formattedTotal = formatPriceInCurrency(invoice.amountCdf, currency, exchangeRates);
   const qty = Math.max(1, invoice.quantity || 1);
   const unitPrice = invoice.unitPriceCdf || Math.round(invoice.amountCdf / qty);
+  const originalAmountDisplay =
+    invoice.originalCurrency && typeof invoice.originalAmount === 'number'
+      ? `${invoice.originalAmount.toLocaleString(dateLocale)} ${invoice.originalCurrency}`
+      : `${invoice.amountCdf.toLocaleString(dateLocale)} CDF`;
+  const rateSourceText =
+    invoice.exchangeRateSnapshot && exchangeRates.rateSource === 'admin'
+      ? tx(lang, 'Taux validé Admin', 'Taux endimami na Admin', 'Admin-confirmed rate', 'Kiwango kilichothibitishwa na Admin')
+      : tx(lang, 'Taux indicatif interne (non officiel)', 'Taux ya kolakisa kaka', 'Internal indicative rate (not official)', 'Kiwango cha ndani cha makadirio');
   const companyName = siteSettings?.invoiceCompanyName || siteSettings?.siteName || 'NAYOPRO RDC';
   const companyAddress =
     siteSettings?.invoiceAddress ||
@@ -66,11 +123,26 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
     void runLocked(
       'invoice-download',
       () => {
-        const html = buildOfficialInvoiceHtml(invoice, siteSettings, lang);
+        const html = buildOfficialInvoiceHtml(invoice, siteSettings, lang, false, qrDataUrl || undefined);
         downloadHtmlDocument(html, `${invoice.invoiceNumber}.html`);
       },
       { minSpinnerMs: 280 }
     );
+  };
+
+  const handleCopyInvoice = async () => {
+    try {
+      await navigator.clipboard.writeText(verifyUrl ? `${shareText}\nVérifier : ${verifyUrl}` : shareText);
+      setCopied(true);
+      setFeedback(
+        tx(lang, 'Facture copiée dans le presse-papiers.', 'Faktire ekopami.', 'Invoice copied to clipboard.', 'Ankara imenakiliwa.')
+      );
+      window.setTimeout(() => setCopied(false), 2500);
+    } catch {
+      setFeedback(
+        tx(lang, 'Copie automatique impossible sur ce navigateur.', 'Kokopa ekoki te.', 'Automatic copy unavailable in this browser.', 'Kunakili hakupatikani.')
+      );
+    }
   };
 
   const handleDispute = async (e: React.FormEvent) => {
@@ -133,8 +205,11 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 pt-safe pb-safe overflow-y-auto overscroll-contain">
       <div className="w-full max-w-2xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden my-auto sm:my-6">
-        {/* Top bar avec Logo & Nom Entreprise */}
-        <div className="bg-[#071A3E] text-white px-6 py-4 flex items-center justify-between gap-3">
+        {/* Top bar avec Logo, Catégorie distincte & Statut réel */}
+        <div
+          style={{ backgroundColor: theme.primary }}
+          className="text-white px-6 py-4 flex items-center justify-between gap-3"
+        >
           <div className="flex items-center gap-3">
             {siteSettings?.logoDataUrl ? (
               <img
@@ -143,16 +218,27 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                 className="w-11 h-11 rounded-xl object-contain bg-white p-1 shrink-0"
               />
             ) : (
-              <div className="w-10 h-10 rounded-xl bg-[#00C2A8] text-[#071A3E] flex items-center justify-center shrink-0">
+              <div
+                style={{ backgroundColor: theme.accent, color: theme.primary }}
+                className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+              >
                 <FileText className="w-5 h-5" />
               </div>
             )}
             <div>
-              <div className="text-[11px] font-bold uppercase tracking-wider text-[#00C2A8]">
-                {companyName} · {tx(lang, 'Facture Officielle', 'Faktire ya Leta', 'Official Invoice', 'Ankara Rasmi')}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span
+                  style={{ backgroundColor: theme.accent, color: theme.primary }}
+                  className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded"
+                >
+                  {theme.badge}
+                </span>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-white/90">
+                  {companyName} · {theme.title}
+                </span>
               </div>
               <div className="font-mono-num text-lg font-extrabold">{invoice.invoiceNumber}</div>
-              <div className="text-[10px] text-slate-300">{companyAddress}</div>
+              <div className="text-[10px] text-white/80">{companyAddress}</div>
             </div>
           </div>
           <button
@@ -207,27 +293,64 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
               </span>
             </div>
             <p className="text-xs text-slate-600">{invoice.description}</p>
-            <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 border border-slate-200 p-2.5 text-xs">
-              <div>
-                <span className="text-[10px] font-bold uppercase text-slate-400 block">
-                  {tx(lang, 'Quantité', 'Motango', 'Quantity', 'Idadi')}
-                </span>
-                <span className="font-mono-num font-extrabold text-[#071A3E]">{qty}</span>
+            {Array.isArray(invoice.items) && invoice.items.length > 0 ? (
+              <div className="rounded-xl bg-slate-50 border border-slate-200 overflow-hidden text-xs">
+                <div className="grid grid-cols-12 gap-2 px-3 py-1.5 bg-slate-100 text-[10px] font-bold uppercase text-slate-500">
+                  <span className="col-span-6">{tx(lang, 'Désignation', 'Nkombo', 'Item', 'Kipengee')}</span>
+                  <span className="col-span-2 text-right">{tx(lang, 'Qté', 'Qté', 'Qty', 'Idadi')}</span>
+                  <span className="col-span-2 text-right">{tx(lang, 'P.U.', 'P.U.', 'Unit', 'Bei')}</span>
+                  <span className="col-span-2 text-right">{tx(lang, 'Total', 'Mobimba', 'Total', 'Jumla')}</span>
+                </div>
+                {invoice.items.map((item, idx) => (
+                  <div key={idx} className="grid grid-cols-12 gap-2 px-3 py-2 border-t border-slate-200/70">
+                    <span className="col-span-6 font-bold text-slate-800">{item.label}</span>
+                    <span className="col-span-2 text-right font-mono-num">{item.quantity}</span>
+                    <span className="col-span-2 text-right font-mono-num">{Number(item.unitPrice).toLocaleString(dateLocale)}</span>
+                    <span className="col-span-2 text-right font-mono-num font-bold">{Number(item.total).toLocaleString(dateLocale)}</span>
+                  </div>
+                ))}
               </div>
-              <div>
-                <span className="text-[10px] font-bold uppercase text-slate-400 block">
-                  {tx(lang, 'Prix Unitaire', 'Ntalo ya Moko', 'Unit Price', 'Bei ya Kimoja')}
-                </span>
-                <span className="font-mono-num font-extrabold text-[#071A3E]">
-                  {unitPrice.toLocaleString(dateLocale)} CDF
-                </span>
+            ) : (
+              <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 border border-slate-200 p-2.5 text-xs">
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                    {tx(lang, 'Quantité', 'Motango', 'Quantity', 'Idadi')}
+                  </span>
+                  <span className="font-mono-num font-extrabold text-[#071A3E]">{qty}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                    {tx(lang, 'Prix Unitaire', 'Ntalo ya Moko', 'Unit Price', 'Bei ya Kimoja')}
+                  </span>
+                  <span className="font-mono-num font-extrabold text-[#071A3E]">
+                    {unitPrice.toLocaleString(dateLocale)} CDF
+                  </span>
+                </div>
+                <div className="text-right">
+                  <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                    {tx(lang, 'Total', 'Mobimba', 'Total', 'Jumla')}
+                  </span>
+                  <span className="font-mono-num font-extrabold text-[#00A38C]">{formattedTotal}</span>
+                </div>
               </div>
-              <div className="text-right">
-                <span className="text-[10px] font-bold uppercase text-slate-400 block">
-                  {tx(lang, 'Total', 'Mobimba', 'Total', 'Jumla')}
-                </span>
-                <span className="font-mono-num font-extrabold text-[#00A38C]">{formattedTotal}</span>
-              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-slate-50 rounded-xl px-3 py-2 border border-slate-200">
+              <span className="text-slate-600">
+                <strong>{tx(lang, 'Montant d’origine :', 'Motuya ya liboso :', 'Original amount:', 'Kiasi cha awali:')}</strong>{' '}
+                <span className="font-mono-num font-bold text-slate-900">{originalAmountDisplay}</span> · {rateSourceText}
+              </span>
+              <span
+                className={`font-extrabold uppercase px-2 py-0.5 rounded text-[10px] ${
+                  isCancelled
+                    ? 'bg-rose-100 text-rose-800'
+                    : isConfirmedPaid
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                {paymentStatusLabel}
+              </span>
             </div>
 
             <div className="pt-2 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -240,37 +363,87 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                   <Lock className="w-3.5 h-3.5 text-[#00C2A8]" />
                   {tx(
                     lang,
-                    'Document verrouillé & infalsifiable',
-                    'Mokanda ekangami mpe ekoki kobongolama te',
-                    'Locked & tamper-proof document',
-                    'Hati iliyofungwa na isiyoweza kughushiwa'
+                    'Référence créée côté serveur · Montant protégé',
+                    'Nimero esalami na serveur · Motuya ebatelami',
+                    'Server-issued reference · Protected amount',
+                    'Nambari imeundwa na seva · Kiasi kimelindwa'
                   )}
                 </div>
-              </div>
-
-              {/* Cachet Officiel + Signature */}
-              <div className="text-center shrink-0">
-                {siteSettings?.invoiceStampDataUrl ? (
-                  <img
-                    src={siteSettings.invoiceStampDataUrl}
-                    alt={tx(lang, 'Cachet Officiel', 'Kashe ya Leta', 'Official Stamp', 'Muhuri Rasmi')}
-                    className="h-14 w-auto mx-auto object-contain"
-                  />
-                ) : (
-                  <div className="inline-block border-2 border-[#071A3E] rounded-xl px-3 py-1.5 text-[10px] font-extrabold uppercase text-[#071A3E] tracking-wider -rotate-2">
-                    {tx(
-                      lang,
-                      'CACHET OFFICIEL · CERTIFIÉ',
-                      'KASHE YA LETA · ENDIMAMI',
-                      'OFFICIAL STAMP · CERTIFIED',
-                      'MUHURI RASMI · IMETHIBITISHWA'
-                    )}
+                {invoice.verificationCode && (
+                  <div className="text-[11px] text-slate-600 mt-0.5 font-mono-num">
+                    {tx(lang, 'Code de vérification :', 'Code ya kotala :', 'Verification code:', 'Msimbo wa uthibitisho:')}{' '}
+                    <strong>{invoice.verificationCode}</strong>
                   </div>
                 )}
-                <p className="text-[10px] font-bold text-slate-500 mt-1">{signatureLabel}</p>
+              </div>
+
+              <div className="flex items-center gap-3 shrink-0">
+                {/* QR de vérification */}
+                <div className="text-center">
+                  {qrDataUrl ? (
+                    <img
+                      src={qrDataUrl}
+                      alt={tx(lang, 'QR de vérification', 'QR ya kotala', 'Verification QR', 'QR ya uthibitisho')}
+                      className="w-20 h-20 rounded-xl border border-slate-200 p-1 bg-white mx-auto"
+                    />
+                  ) : (
+                    <div className="w-20 h-20 rounded-xl border border-dashed border-slate-300 bg-slate-50 flex flex-col items-center justify-center text-slate-400 text-[9px] p-1">
+                      <QrCode className="w-5 h-5 mb-0.5" />
+                      <span>{qrError ? 'Indispo.' : 'QR...'}</span>
+                    </div>
+                  )}
+                  <p className="text-[9px] font-semibold text-slate-500 max-w-[100px] leading-tight mt-1">
+                    {tx(lang, 'Le QR seul n’est pas une preuve.', 'QR moko ekoki te.', 'QR alone is not proof.', 'QR pekee si ushahidi.')}
+                  </p>
+                </div>
+
+                {/* Cachet Officiel + Signature (statut réel) */}
+                <div className="text-center shrink-0">
+                  {siteSettings?.invoiceStampDataUrl ? (
+                    <img
+                      src={siteSettings.invoiceStampDataUrl}
+                      alt={tx(lang, 'Cachet Officiel', 'Kashe ya Leta', 'Official Stamp', 'Muhuri Rasmi')}
+                      className="h-14 w-auto mx-auto object-contain"
+                    />
+                  ) : (
+                    <div
+                      style={{ borderColor: theme.primary, color: theme.primary }}
+                      className="inline-block border-2 rounded-xl px-2.5 py-1.5 text-[9px] font-extrabold uppercase tracking-wider -rotate-2"
+                    >
+                      {tx(lang, 'CACHET OFFICIEL', 'KASHE YA LETA', 'OFFICIAL STAMP', 'MUHURI RASMI')}
+                      <span
+                        className={`block mt-0.5 ${
+                          isCancelled ? 'text-rose-700' : isConfirmedPaid ? 'text-emerald-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {paymentStatusLabel}
+                      </span>
+                    </div>
+                  )}
+                  <p className="text-[10px] font-bold text-slate-500 mt-1">{signatureLabel}</p>
+                </div>
               </div>
             </div>
           </div>
+
+          {/* Historique des corrections / annulations */}
+          {Array.isArray(invoice.history) && invoice.history.length > 0 && (
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 space-y-2 text-xs">
+              <div className="flex items-center gap-1.5 font-extrabold text-slate-700">
+                <History className="w-4 h-4 text-slate-500" />
+                {tx(lang, 'Historique d’audit de la facture', 'Lisolo ya faktire', 'Invoice Audit History', 'Historia ya Ankara')}
+              </div>
+              <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                {invoice.history.map((entry, idx) => (
+                  <div key={entry.id || idx} className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-white rounded-lg px-2.5 py-1.5 border border-slate-200/70">
+                    <span className="font-bold text-slate-800">{entry.action}</span>
+                    <span className="text-slate-600">{entry.note}</span>
+                    <span className="text-slate-400 font-mono-num">{new Date(entry.createdAt).toLocaleDateString(dateLocale)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Photos Avant / Après */}
           {(invoice.beforePhotos.length > 0 || invoice.afterPhotos.length > 0) && (
@@ -430,6 +603,16 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => void handleCopyInvoice()}
+                className="inline-flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold px-3.5 py-2.5 rounded-xl"
+              >
+                <Copy className="w-4 h-4" />
+                {copied
+                  ? tx(lang, 'Copiée !', 'Ekopami!', 'Copied!', 'Imenakiliwa!')
+                  : tx(lang, 'Copier', 'Kopa', 'Copy', 'Nakili')}
+              </button>
+              <button
+                type="button"
                 onClick={handlePrint}
                 className="inline-flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold px-4 py-2.5 rounded-xl"
               >
@@ -437,7 +620,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                 {tx(lang, 'Imprimer / PDF', 'Nyata / PDF', 'Print / PDF', 'Chapisha / PDF')}
               </button>
               <a
-                href={buildWhatsAppLink(shareText, invoice.clientPhone || invoice.providerPhone)}
+                href={buildWhatsAppLink(verifyUrl ? `${shareText}\nVérifier : ${verifyUrl}` : shareText, invoice.clientPhone || invoice.providerPhone)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 bg-[#00C2A8] hover:bg-[#00b098] text-[#071A3E] text-xs font-extrabold px-4 py-2.5 rounded-xl"

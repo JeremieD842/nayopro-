@@ -169,7 +169,7 @@ export function sanitizeSafeImageSrc(rawSrc: unknown): string {
 
 // Empreinte SHA-256 de l'adresse secrète Fondateur (l'URL n'est jamais écrite en clair dans le code client)
 export const ADMIN_SECRET_PATH_SHA256 =
-  '0e00d89eb66861718f296cecda78d44180d62c4a2ead61b2a327be405a860f19';
+  '6e4f74b93ffe0be2bb1e955c26875abbdb7d921b9baadf2a2a2ffc9a56a8afaa';
 
 const SHA256_K = [
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -276,6 +276,8 @@ const KNOWN_PUBLIC_CLIENT_PATHS = new Set([
   '/inscription',
   '/register',
   '/conditions-nayopro',
+  '/verifier-facture',
+  '/paiement-stripe',
   '/test-upload',
 ]);
 

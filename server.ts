@@ -9,6 +9,9 @@ import { recordServerRuntimeError } from './server/controlCenterRule28.ts';
 import { registerAdminOpsRoutes } from './server/routes-admin-ops.ts';
 import { registerAdminRoutes } from './server/routes-admin.ts';
 import { registerBibliothequeRoutes } from './server/routes-bibliotheque.ts';
+import { registerPhase3Routes } from './server/routes-phase3.ts';
+import { registerPhase4Routes } from './server/routes-phase4.ts';
+import { registerPhase5Routes } from './server/routes-phase5.ts';
 import { registerChatRoutes } from './server/routes-chat.ts';
 import { registerCielOuvertRoutes } from './server/routes-ciel-ouvert.ts';
 import { registerCommerceRoutes } from './server/routes-commerce.ts';
@@ -16,6 +19,7 @@ import { registerEmployeeRoutes } from './server/routes-employees.ts';
 import { registerPubsRoutes } from './server/routes-pubs.ts';
 import { registerR32SettingsRoutes } from './server/routes-r32-settings.ts';
 import { registerRule33MeritRoutes } from './server/routes-r33-merit.ts';
+import { registerStripeRoutes } from './server/routes-stripe.ts';
 import { registerUsersRoutes } from './server/routes-users.ts';
 import {
   PORT,
@@ -108,7 +112,28 @@ export async function createApp(
   ];
   const standardJsonParser = express.json({ limit: '2mb' });
   const largeJsonParser = express.json({ limit: '60mb' });
+  const stripeRawParser = express.raw({ type: 'application/json', limit: '2mb' });
   app.use((req, res, next) => {
+    if (req.path === '/api/stripe/webhook') {
+      if (req.readableEnded && req.body !== undefined) {
+        (req as Request & { rawBody?: Buffer }).rawBody = Buffer.isBuffer(req.body)
+          ? req.body
+          : Buffer.from(typeof req.body === 'string' ? req.body : JSON.stringify(req.body));
+        next();
+        return;
+      }
+      stripeRawParser(req, res, (err) => {
+        if (err) {
+          res.status(400).json({ error: 'Corps webhook Stripe invalide.' });
+          return;
+        }
+        if (Buffer.isBuffer(req.body)) {
+          (req as Request & { rawBody?: Buffer }).rawBody = req.body;
+        }
+        next();
+      });
+      return;
+    }
     if (req.path === '/api/admin/media/upload/chunk' || req.path === '/api/media/upload/chunk') {
       next();
       return;
@@ -217,6 +242,10 @@ export async function createApp(
   registerR32SettingsRoutes(app);
   registerRule33MeritRoutes(app);
   registerBibliothequeRoutes(app);
+  registerPhase3Routes(app);
+  registerPhase4Routes(app);
+  registerPhase5Routes(app);
+  registerStripeRoutes(app);
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'Route API introuvable.' });

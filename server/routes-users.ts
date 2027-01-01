@@ -22,6 +22,7 @@ import {
   allocateUniqueMatriculeOnline,
   encryptSecretCode,
   ensureAdminAccount,
+  expireOutdatedSubscriptions,
   findExistingLinkedProviderForClient,
   generateNextMatricule,
   getDb,
@@ -145,6 +146,7 @@ export function registerUsersRoutes(app: Express): void {
   // ========================
   app.get('/api/public/bootstrap', optionalAuth, async (req: AuthenticatedRequest, res) => {
     const db = getDb();
+    expireOutdatedSubscriptions();
     const r32Settings = await resolveAuthoritativeR32Bundle(db);
     const todayIso = new Date().toISOString().slice(0, 10);
     // RÈGLE D'OR : Seuls les profils ACTIFS sont visibles aux clients (sans avenue ni numéro de parcelle ni téléphone brut)

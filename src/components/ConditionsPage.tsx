@@ -14,6 +14,10 @@ interface ConditionsPageProps {
 const LANG_BUTTONS: Array<{ code: AppLanguage; label: string }> = [
   { code: 'fr', label: 'FR' },
   { code: 'en', label: 'EN' },
+  { code: 'ln', label: 'LN' },
+  { code: 'sw', label: 'SW' },
+  { code: 'pt', label: 'PT' },
+  { code: 'es', label: 'ES' },
 ];
 
 const STORAGE_KEY = 'conditions_acceptees';
@@ -106,7 +110,7 @@ export const ConditionsPage: React.FC<ConditionsPageProps> = ({
         </div>
 
         <div className="space-y-1.5 pt-1">
-          <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#00C2A8] uppercase tracking-wider">
+          <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#FFC107] uppercase tracking-wider">
             <ShieldCheck className="w-4 h-4" />
             {content.subtitle}
           </span>
@@ -115,6 +119,28 @@ export const ConditionsPage: React.FC<ConditionsPageProps> = ({
           </h1>
           <p className="text-xs text-slate-300">{content.updated}</p>
           <p className="text-xs sm:text-sm text-slate-100 pt-1 leading-relaxed">{content.intro}</p>
+        </div>
+      </div>
+
+      <div className="rounded-2xl bg-amber-50 border border-amber-300 px-4 py-3 text-xs sm:text-sm text-amber-950 font-semibold flex items-start gap-2.5">
+        <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+        <div>
+          <strong>
+            {tx(
+              lang,
+              'Avertissement : projet à valider juridiquement (non validé par un juriste).',
+              'Kebisa : projet oyo esengeli kotalama na juriste.',
+              'Notice: draft pending legal review (not approved by a lawyer).',
+              'Ilani: rasimu inayohitaji uhakiki wa kisheria (haijathibitishwa na mwanasheria).'
+            )}
+          </strong>{' '}
+          {tx(
+            lang,
+            'Le français et l’anglais contiennent le texte complet ; les langues régionales affichent un résumé partiel.',
+            'Français mpe Anglais ezali na makomi mobimba; minoko mosusu ezali na résumé.',
+            'French and English contain the full text; regional languages show a partial summary.',
+            'Kifaransa na Kiingereza vina maandishi kamili; lugha nyingine zina muhtasari.'
+          )}
         </div>
       </div>
 

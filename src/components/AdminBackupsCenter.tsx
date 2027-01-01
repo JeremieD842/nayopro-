@@ -1088,6 +1088,109 @@ export const AdminBackupsCenter: React.FC<AdminBackupsCenterProps> = ({
           </div>
         </div>
       )}
+
+      {/* CALCULATEUR LOCAL SHA-256 ADMIN PATH */}
+      <AdminPathHasherWidget />
     </div>
   );
 };
+
+const AdminPathHasherWidget: React.FC = () => {
+  const [inputPath, setInputPath] = useState('');
+  const [hashResult, setHashResult] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const handleComputeHash = async (raw: string) => {
+    setErrorMsg(null);
+    const trimmed = raw.trim().toLowerCase().replace(/\/+$/, '');
+    if (!trimmed) {
+      setHashResult('');
+      return;
+    }
+    const normalized = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+    if (normalized.length < 3) {
+      setErrorMsg('Adresse trop courte.');
+      setHashResult('');
+      return;
+    }
+    try {
+      if (!crypto?.subtle) {
+        throw new Error('Crypto API non disponible dans ce contexte');
+      }
+      const msgUint8 = new TextEncoder().encode(normalized);
+      const hashBuffer = await crypto.subtle.digest('SHA-256', msgUint8);
+      const hashArray = Array.from(new Uint8Array(hashBuffer));
+      const hex = hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
+      setHashResult(hex);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Erreur calcul hachage');
+      setHashResult('');
+    }
+  };
+
+  return (
+    <div className="bg-white dark:bg-slate-900 rounded-3xl border-2 border-[#0A2A5E] p-6 space-y-4 shadow-md">
+      <div className="flex items-center gap-2.5">
+        <Lock className="w-6 h-6 text-[#00C2A8]" />
+        <div>
+          <h2 className="font-display font-black text-base sm:text-lg text-[#0A2A5E] dark:text-white">
+            Calculateur local SHA-256 de votre nouvelle adresse Admin
+          </h2>
+          <p className="text-xs text-slate-600 dark:text-slate-300">
+            Tapez votre nouvelle adresse secrète ci-dessous. Le hachage SHA-256 est calculé 100 % localement dans votre navigateur (rien n’est envoyé ni enregistré sur un serveur). Copiez ensuite le hash obtenu et donnez-le à l’assistant pour mettre à jour le code en toute sécurité.
+          </p>
+        </div>
+      </div>
+
+      <div className="space-y-3">
+        <div>
+          <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+            Votre nouvelle adresse secrète (ex. /bureau-secret-xyz) :
+          </label>
+          <input
+            type="text"
+            value={inputPath}
+            onChange={(e) => {
+              setInputPath(e.target.value);
+              void handleComputeHash(e.target.value);
+            }}
+            placeholder="/mon-adresse-secrete"
+            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-xs font-mono font-bold dark:text-white"
+          />
+        </div>
+
+        {errorMsg && <p className="text-xs font-bold text-red-600">{errorMsg}</p>}
+
+        {hashResult && (
+          <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-black uppercase text-emerald-900 dark:text-emerald-200">
+                Empreinte SHA-256 obtenue (à me copier) :
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (navigator.clipboard) {
+                    void navigator.clipboard.writeText(hashResult).then(() => {
+                      setCopied(true);
+                      setTimeout(() => setCopied(false), 2000);
+                    });
+                  }
+                }}
+                className="px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>{copied ? 'Copié !' : 'Copier le hash'}</span>
+              </button>
+            </div>
+            <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 font-mono text-xs font-black text-[#0A2A5E] dark:text-[#00C2A8] break-all select-all">
+              {hashResult}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+

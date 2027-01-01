@@ -60,23 +60,7 @@ export const NayoWalletDebtModule: React.FC<NayoWalletDebtModuleProps> = ({
         // fallback
       }
     }
-    return syncVendorDebtsLiveState([
-      {
-        id: 'debt-1',
-        vendorId: 'v-001',
-        vendorName: 'Quincaillerie Centrale Kinshasa',
-        vendorPhone: '+243 821 338 794',
-        vendorMatricule: 'NAYO-VD-2025-014',
-        orderNumber: 'NAYO-FAC-001',
-        saleAmountUsd: 100,
-        debtUsd: 20,
-        createdAt: new Date(Date.now() - 7 * 3600000).toISOString(),
-        hoursElapsed: 7,
-        status: 'IMPAYEE',
-        reminderCount: 1,
-        blocked: false,
-      },
-    ]);
+    return [];
   };
 
   const [debts, setDebts] = useState<VendorDebtRecord[]>(loadNormalizedDebts);
@@ -116,73 +100,27 @@ export const NayoWalletDebtModule: React.FC<NayoWalletDebtModuleProps> = ({
     if (!selectedDebt) return;
     setProofStatusMsg(null);
 
-    setUploadingProof(true);
-    window.setTimeout(() => {
-      const check = validateMobileMoneyCapture({
-        screenshotUrl: proofImage,
-        transactionRef: proofReference,
-        paymentDate: proofPaymentDate,
-        amount: selectedDebt.debtUsd,
-        expectedAmount: selectedDebt.debtUsd,
-      });
+    const check = validateMobileMoneyCapture({
+      screenshotUrl: proofImage,
+      transactionRef: proofReference,
+      paymentDate: proofPaymentDate,
+      amount: selectedDebt.debtUsd,
+      expectedAmount: selectedDebt.debtUsd,
+    });
 
-      if (!check.valid) {
-        setProofStatusMsg({
-          type: 'err',
-          text: check.reason || 'Capture refusée : preuve Mobile Money non authentique.',
-        });
-        setUploadingProof(false);
-        return;
-      }
-
-      const normalizedRef = check.normalizedRef || proofReference.trim().toUpperCase();
-      const updated = debts.map((d) =>
-        d.id === selectedDebt.id ? { ...d, status: 'PAYEE' as const, blocked: false } : d
-      );
-      setDebts(updated);
-      localStorage.setItem('nayopro_vendor_debts', JSON.stringify(updated));
-      window.dispatchEvent(new CustomEvent('nayopro_debts_updated', { detail: updated }));
-
-      try {
-        const capturesRaw = localStorage.getItem('nayopro_payment_captures');
-        const captures = capturesRaw ? JSON.parse(capturesRaw) : [];
-        const newCap = {
-          id: `pay-cap-debt-${Date.now()}`,
-          submittedAt: new Date().toISOString(),
-          payerName: currentUser?.name || selectedDebt.vendorName,
-          payerPhone: currentUser?.phone || selectedDebt.vendorPhone || '+243 821 338 794',
-          beneficiaryName: 'NAYO PRO Plateforme (Commission 20%)',
-          beneficiaryPhone: BRAND_INFO.phoneDisplay,
-          targetType: 'COMMISSION_20',
-          targetRef: selectedDebt.orderNumber,
-          amount: selectedDebt.debtUsd,
-          currency: 'USD',
-          operator: 'M-Pesa',
-          transactionRef: normalizedRef,
-          screenshotUrl: proofImage,
-          status: 'VALIDE',
-          verifiedAt: new Date().toISOString(),
-        };
-        captures.unshift(newCap);
-        localStorage.setItem('nayopro_payment_captures', JSON.stringify(captures));
-        window.dispatchEvent(new CustomEvent('nayopro_captures_updated', { detail: captures }));
-      } catch {
-        // ignore storage errors
-      }
-
+    if (!check.valid) {
       setProofStatusMsg({
-        type: 'ok',
-        text: 'Vraie capture acceptée ! Dette de 20% réglée et boutique débloquée immédiatement.',
+        type: 'err',
+        text: check.reason || 'Capture refusée : preuve Mobile Money non valide.',
       });
-      setUploadingProof(false);
-      window.setTimeout(() => {
-        setSelectedDebt(null);
-        setProofImage('');
-        setProofReference('');
-        setProofPaymentDate(getCurrentLocalDateTimeInput());
-        setProofStatusMsg(null);
-      }, 1600);
-    }, 500);
+      return;
+    }
+
+    setUploadingProof(false);
+    setProofStatusMsg({
+      type: 'err',
+      text: 'Validation automatique désactivée : aucune dette ne peut être marquée PAYÉE depuis le navigateur sans vérification serveur Mobile Money et validation Administrateur. Contactez le support NAYOpro avec votre référence.',
+    });
   };
 
   const myDebts = useMemo(() => {
