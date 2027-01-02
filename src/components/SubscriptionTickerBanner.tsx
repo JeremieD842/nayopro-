@@ -12,7 +12,7 @@ import {
   sanitizePaymentNumbers,
 } from '../lib/currencyMath.ts';
 import { DEFAULT_PUB_ZONE_PRICING } from '../lib/firestoreSync.ts';
-import { tx, useLanguage } from '../lib/i18n.tsx';
+import { translateDynamicContent, tx, useLanguage } from '../lib/i18n.tsx';
 import type {
   AppSettingsConfig,
   BillboardZonePricing,
@@ -203,7 +203,7 @@ export const SubscriptionTickerBanner: React.FC<SubscriptionTickerBannerProps> =
       ? [
           {
             key: 'global-msg',
-            text: globalMessage.subtitle,
+            text: translateDynamicContent(globalMessage.subtitle, lang),
             onClick: () => openSub(),
             title: tx(lang, 'Voir les offres', 'Tala ba offres', 'View plans'),
           },
@@ -213,7 +213,7 @@ export const SubscriptionTickerBanner: React.FC<SubscriptionTickerBannerProps> =
       ? [
           {
             key: 'latest-broadcast',
-            text: `ANNONCE : ${latestBroadcast.trim()}`,
+            text: `${tx(lang, 'ANNONCE', 'NSANGO', 'ANNOUNCEMENT', 'TANGAZO')} : ${translateDynamicContent(latestBroadcast.trim(), lang)}`,
             onClick: () => openSub(),
             title: tx(lang, 'Annonce officielle NAYOPRO', 'Nsango ya NAYOPRO', 'Official NAYOPRO announcement'),
           },

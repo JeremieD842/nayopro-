@@ -1,4 +1,5 @@
 import type { AppLanguage, DepartmentItem } from '../../types.ts';
+import { translateDynamicContent } from '../dynamicTranslate.ts';
 
 type Lang4 = { ln: string; en: string; sw: string };
 
@@ -368,9 +369,9 @@ export function getLocalizedDeptName(dept: Pick<DepartmentItem, 'id' | 'name'>, 
   const safeId = typeof dept?.id === 'string' ? dept.id : '';
   if (lang === 'fr') return safeName;
   if (lang === 'ln' || lang === 'en' || lang === 'sw') {
-    return DEPT_TRANSLATIONS[safeId]?.name[lang] || safeName;
+    return DEPT_TRANSLATIONS[safeId]?.name[lang] || (lang === 'en' ? translateDynamicContent(safeName, 'en') : safeName);
   }
-  return DEPT_TRANSLATIONS[safeId]?.name.en || safeName;
+  return DEPT_TRANSLATIONS[safeId]?.name.en || translateDynamicContent(safeName, 'en');
 }
 
 export function getLocalizedDeptDesc(dept: Pick<DepartmentItem, 'id' | 'description'>, lang: AppLanguage): string {
@@ -378,20 +379,20 @@ export function getLocalizedDeptDesc(dept: Pick<DepartmentItem, 'id' | 'descript
   const safeId = typeof dept?.id === 'string' ? dept.id : '';
   if (lang === 'fr') return safeDesc;
   if (lang === 'ln' || lang === 'en' || lang === 'sw') {
-    return DEPT_TRANSLATIONS[safeId]?.desc[lang] || safeDesc;
+    return DEPT_TRANSLATIONS[safeId]?.desc[lang] || (lang === 'en' ? translateDynamicContent(safeDesc, 'en') : safeDesc);
   }
-  return DEPT_TRANSLATIONS[safeId]?.desc.en || safeDesc;
+  return DEPT_TRANSLATIONS[safeId]?.desc.en || translateDynamicContent(safeDesc, 'en');
 }
 
 export function getLocalizedService(service: string, lang: AppLanguage): string {
   const safeService = typeof service === 'string' ? service : String(service || '');
   if (lang === 'fr') return safeService;
   const fallbackKey: 'ln' | 'en' | 'sw' = lang === 'ln' || lang === 'sw' || lang === 'en' ? lang : 'en';
-  return (
+  const exact =
     SERVICE_TRANSLATIONS[safeService]?.[fallbackKey] ||
-    SERVICE_TRANSLATIONS[safeService.trim()]?.[fallbackKey] ||
-    safeService
-  );
+    SERVICE_TRANSLATIONS[safeService.trim()]?.[fallbackKey];
+  if (exact) return exact;
+  return fallbackKey === 'en' ? translateDynamicContent(safeService, 'en') : safeService;
 }
 
 export function getLocalizedTransversalAction(action: string, lang: AppLanguage): string {
@@ -399,7 +400,7 @@ export function getLocalizedTransversalAction(action: string, lang: AppLanguage)
   if (lang === 'fr') return safeAction;
   if (lang === 'pt') return TRANSVERSAL_PT[safeAction] || TRANSVERSAL_TRANSLATIONS[safeAction]?.en || safeAction;
   if (lang === 'es') return TRANSVERSAL_ES[safeAction] || TRANSVERSAL_TRANSLATIONS[safeAction]?.en || safeAction;
-  return TRANSVERSAL_TRANSLATIONS[safeAction]?.[lang] || safeAction;
+  return TRANSVERSAL_TRANSLATIONS[safeAction]?.[lang] || (lang === 'en' ? translateDynamicContent(safeAction, 'en') : safeAction);
 }
 
 export function getLocalizedProblemDeptLabel(id: string, fallbackFr: string, lang: AppLanguage): string {

@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { BRAND_INFO } from '../data/kinshasaData.ts';
 import { buildWhatsAppLink } from '../lib/api.ts';
-import { tx, useLanguage } from '../lib/i18n.tsx';
+import { translateDynamicContent, tx, useLanguage } from '../lib/i18n.tsx';
 import { sanitizeSafeHttpUrl } from '../lib/security.ts';
 import type { CmsContentType, CmsPublicContent } from '../types.ts';
 import { NetflixVideoPlayer } from './NetflixVideoPlayer.tsx';
@@ -173,22 +173,22 @@ export const CmsPublicShowcaseSection: React.FC<CmsPublicShowcaseSectionProps> =
                     </span>
                     {item.category && (
                       <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-bold">
-                        {item.category}
+                        {translateDynamicContent(item.category, lang)}
                       </span>
                     )}
                     {item.priceLabel && (
                       <span className="px-2 py-0.5 rounded-md bg-[#FFC107] text-[#071A3E] text-[10px] font-black ml-auto">
-                        {item.priceLabel}
+                        {translateDynamicContent(item.priceLabel, lang)}
                       </span>
                     )}
                   </div>
 
                   <h3 className="font-display font-black text-sm sm:text-base text-[#071A3E] dark:text-white leading-snug">
-                    {item.title}
+                    {translateDynamicContent(item.title, lang)}
                   </h3>
                   {item.summary && (
                     <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2 leading-relaxed">
-                      {item.summary}
+                      {translateDynamicContent(item.summary, lang)}
                     </p>
                   )}
                 </div>
@@ -239,9 +239,9 @@ export const CmsPublicShowcaseSection: React.FC<CmsPublicShowcaseSectionProps> =
               <div className="min-w-0">
                 <p className="text-[11px] font-black text-[#00C2A8] uppercase">
                   {typeLabel(selectedItem.contentType)}
-                  {selectedItem.priceLabel ? ` · ${selectedItem.priceLabel}` : ''}
+                  {selectedItem.priceLabel ? ` · ${translateDynamicContent(selectedItem.priceLabel, lang)}` : ''}
                 </p>
-                <h3 className="font-display font-black text-base truncate">{selectedItem.title}</h3>
+                <h3 className="font-display font-black text-base truncate">{translateDynamicContent(selectedItem.title, lang)}</h3>
               </div>
               <button
                 type="button"
@@ -254,11 +254,11 @@ export const CmsPublicShowcaseSection: React.FC<CmsPublicShowcaseSectionProps> =
 
             <div className="p-5 overflow-y-auto overscroll-contain space-y-4 text-xs sm:text-sm">
               {selectedItem.summary && (
-                <p className="font-bold text-[#071A3E] dark:text-white">{selectedItem.summary}</p>
+                <p className="font-bold text-[#071A3E] dark:text-white">{translateDynamicContent(selectedItem.summary, lang)}</p>
               )}
               {selectedItem.body && (
                 <p className="text-slate-700 dark:text-slate-200 whitespace-pre-line leading-relaxed">
-                  {selectedItem.body}
+                  {translateDynamicContent(selectedItem.body, lang)}
                 </p>
               )}
 
@@ -288,7 +288,7 @@ export const CmsPublicShowcaseSection: React.FC<CmsPublicShowcaseSectionProps> =
                     >
                       <span className="inline-flex items-center gap-2">
                         <FileText className="w-4 h-4 text-[#FFC107]" />
-                        Ouvrir / Télécharger la fiche PDF
+                        {tx(lang, 'Ouvrir / Télécharger la fiche PDF', 'Fungola / Zwa fisi PDF', 'Open / Download PDF Sheet', 'Fungua / Pakua Karatasi ya PDF')}
                       </span>
                       <ExternalLink className="w-4 h-4" />
                     </a>

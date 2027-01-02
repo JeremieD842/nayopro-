@@ -12,6 +12,7 @@ import {
 } from '../lib/publicationsResilience.ts';
 import { formatDecimalFr, formatSpaced, useCurrency } from '../lib/currency.tsx';
 import { getAuthToken } from '../lib/api.ts';
+import { tx, useLanguage, translateDynamicContent } from '../lib/i18n.tsx';
 
 interface BookItem {
   id: string;
@@ -56,6 +57,7 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
   currentUserEmail = '',
 }) => {
   const { rates } = useCurrency();
+  const { lang } = useLanguage();
   const [books, setBooks] = useState<BookItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadErrorNotice, setLoadErrorNotice] = useState<string | null>(null);
@@ -219,14 +221,14 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
       });
       const data = await res.json();
       if (res.ok) {
-        setLoadErrorNotice(data.message || 'Ouvrage gratuit ajouté à "Mes Livres".');
+        setLoadErrorNotice(data.message || tx(lang, 'Ouvrage gratuit ajouté à "Mes Livres".', 'Buku ya ofele ebakisami na "Buku na Ngai".', 'Free book added to "My Books".', 'Kitabu cha bure kimeongezwa kwenye "Vitabu Vyangu".'));
         setActiveTab('mes_livres');
       } else {
-        setLoadErrorNotice(data.error || 'Paiement vérifié requis avant l’acquisition de cet ouvrage.');
+        setLoadErrorNotice(data.error || tx(lang, 'Paiement vérifié requis avant l’acquisition de cet ouvrage.', 'Futa ya solo esengeli liboso ya kozwa buku oyo.', 'Verified payment required before acquiring this book.', 'Malipo yaliyothibitishwa yanahitajika kabla ya kupata kitabu hiki.'));
       }
     } catch (err) {
       console.error('Erreur achat:', err);
-      setLoadErrorNotice('Connexion interrompue. Veuillez réessayer.');
+      setLoadErrorNotice(tx(lang, 'Connexion interrompue. Veuillez réessayer.', 'Connexion ekatanaki. Meka lisusu.', 'Connection interrupted. Please try again.', 'Muunganisho umekatika. Tafadhali jaribu tena.'));
     }
   };
 
@@ -255,7 +257,7 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
           aria-current="page"
           className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-black flex items-center gap-1.5 shadow"
         >
-          <BookOpen className="w-4 h-4" /> NAYOpro Bibliothèque
+          <BookOpen className="w-4 h-4" /> NAYOpro {tx(lang, 'Bibliothèque', 'Bibliothèque', 'Library', 'Maktaba')}
         </button>
         {onOpenCommunaute && (
           <button
@@ -263,7 +265,7 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
             onClick={() => onOpenCommunaute()}
             className="px-4 py-2 rounded-xl bg-slate-950 hover:bg-teal-900/40 text-[#00C2A8] border border-[#00C2A8]/30 text-xs font-bold flex items-center gap-1.5 transition"
           >
-            <Users className="w-4 h-4" /> NAYOpro Communauté
+            <Users className="w-4 h-4" /> NAYOpro {tx(lang, 'Communauté', 'Communauté', 'Community', 'Jamii')}
           </button>
         )}
         {onOpenMarket && (
@@ -272,7 +274,7 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
             onClick={onOpenMarket}
             className="px-4 py-2 rounded-xl bg-slate-950 hover:bg-amber-900/30 text-[#FFC107] border border-amber-500/30 text-xs font-bold flex items-center gap-1.5 transition"
           >
-            <ShoppingBag className="w-4 h-4" /> Marché NAYOpro
+            <ShoppingBag className="w-4 h-4" /> {tx(lang, 'Marché NAYOpro', 'Zando NAYOpro', 'NAYOpro Market', 'Soko ya NAYOpro')}
           </button>
         )}
         {onOpenEspaceNayo && (
@@ -281,7 +283,7 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
             onClick={onOpenEspaceNayo}
             className="px-4 py-2 rounded-xl bg-slate-950 hover:bg-teal-900/40 text-[#00C2A8] border border-[#00C2A8]/30 text-xs font-bold flex items-center gap-1.5 transition"
           >
-            <Sparkles className="w-4 h-4 text-[#FFC107]" /> Espace Nayo
+            <Sparkles className="w-4 h-4 text-[#FFC107]" /> {tx(lang, 'Espace Nayo', 'Espace Nayo', 'NAYO Space', 'Eneo la Nayo')}
           </button>
         )}
       </nav>
@@ -295,20 +297,30 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-xs uppercase tracking-wider bg-blue-500/20 text-blue-300 px-3 py-1 rounded-full border border-blue-500/30 font-bold">
-                  NAYO PRO BIBLIOTHÈQUE V9
+                  NAYO PRO {tx(lang, 'BIBLIOTHÈQUE V9', 'BIBLIOTHÈQUE V9', 'LIBRARY V9', 'MAKTABA V9')}
                 </span>
                 <span className="text-xs text-emerald-400 font-semibold flex items-center gap-1">
-                  <ShieldCheck className="w-4 h-4" /> Certifié & Sécurisé
+                  <ShieldCheck className="w-4 h-4" /> {tx(lang, 'Certifié & Sécurisé', 'Endimami & Ebatelami', 'Certified & Secure', 'Imethibitishwa & Salama')}
                 </span>
               </div>
-              <h1 className="text-2xl md:text-4xl font-black text-white mt-1.5">La Connaissance sans Frontières</h1>
-              <p className="text-sm text-slate-300">Relié aux 20 départements et sous-services Nayo Pro • Multilingue sans limite</p>
+              <h1 className="text-2xl md:text-4xl font-black text-white mt-1.5">
+                {tx(lang, 'La Connaissance sans Frontières', 'Boyebi Kozanga Ndelo', 'Knowledge Without Borders', 'Maarifa Bila Mipaka')}
+              </h1>
+              <p className="text-sm text-slate-300">
+                {tx(
+                  lang,
+                  'Relié aux 20 départements et sous-services Nayo Pro • Multilingue sans limite',
+                  'Esalisami mpo na ba départements 20 • Multilingue',
+                  'Connected to the 20 departments & sub-services • Unlimited Multilingual',
+                  'Imeunganishwa na idara 20 • Lugha nyingi bila kikomo'
+                )}
+              </p>
               {bestReader && (
                 <div className="mt-3 inline-flex flex-wrap items-center gap-2 px-3.5 py-2 rounded-xl bg-amber-400/15 border border-amber-400/40 text-amber-200 text-xs font-bold">
-                  <span>🏆 MEILLEUR LECTEUR DU MOIS :</span>
+                  <span>{tx(lang, '🏆 MEILLEUR LECTEUR DU MOIS :', '🏆 MOTEKI BUKU YA MALAMU :', '🏆 TOP READER OF THE MONTH:', '🏆 MSOMAJI BORA WA MWEZI:')}</span>
                   <strong className="text-white">{bestReader.readerName}</strong>
                   <span className="text-amber-300/90">
-                    ({bestReader.booksOpened} ouvert(s) · {bestReader.booksCompleted} terminé(s) · {bestReader.readingMinutes.toFixed(1)} min lues)
+                    ({bestReader.booksOpened} {tx(lang, 'ouvert(s)', 'efungwama', 'opened', 'imefunguliwa')} · {bestReader.booksCompleted} {tx(lang, 'terminé(s)', 'esila', 'completed', 'imekamilika')} · {bestReader.readingMinutes.toFixed(1)} {tx(lang, 'min lues', 'min etangama', 'min read', 'dak zilisomwa')})
                   </span>
                 </div>
               )}
@@ -321,7 +333,7 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
                 onClick={onBackToMain}
                 className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl font-semibold text-sm flex items-center gap-2 transition border border-slate-700"
               >
-                <ArrowLeft className="w-4 h-4" /> Retour NAYOpro
+                <ArrowLeft className="w-4 h-4" /> {tx(lang, 'Retour NAYOpro', 'Zonga NAYOpro', 'Back to NAYOpro', 'Rudi NAYOpro')}
               </button>
             )}
             <div className="flex bg-slate-900 p-1 rounded-xl border border-slate-800">
@@ -331,7 +343,7 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
                   activeTab === 'catalogue' ? 'bg-blue-600 text-white shadow' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                Catalogue Public
+                {tx(lang, 'Catalogue Public', 'Katalogi ya Bato Nyonso', 'Public Catalog', 'Katalogi ya Umma')}
               </button>
               <button
                 onClick={() => setActiveTab('mes_livres')}
@@ -339,7 +351,7 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
                   activeTab === 'mes_livres' ? 'bg-blue-600 text-white shadow' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                <BookMarked className="w-4 h-4" /> Mes Livres
+                <BookMarked className="w-4 h-4" /> {tx(lang, 'Mes Livres', 'Buku na Ngai', 'My Books', 'Vitabu Vyangu')}
               </button>
               <button
                 onClick={() => setActiveTab('espace_auteur')}
@@ -347,7 +359,7 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
                   activeTab === 'espace_auteur' ? 'bg-blue-600 text-white shadow' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                <UserCheck className="w-4 h-4" /> Espace Auteur
+                <UserCheck className="w-4 h-4" /> {tx(lang, 'Espace Auteur', 'Esika ya Mokomi', 'Author Space', 'Eneo la Mwandishi')}
               </button>
             </div>
           </div>
@@ -363,7 +375,7 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
               onClick={() => void fetchBooks()}
               className="px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 font-bold"
             >
-              Réessayer
+              {tx(lang, 'Réessayer', 'Meka lisusu', 'Retry', 'Jaribu tena')}
             </button>
           </div>
         )}
@@ -375,7 +387,7 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
                 <Search className="absolute left-4 top-3.5 w-5 h-5 text-slate-400" />
                 <input
                   type="text"
-                  placeholder="Rechercher titre, auteur, résumé..."
+                  placeholder={tx(lang, 'Rechercher titre, auteur, résumé...', 'Luka titre, mokomi...', 'Search title, author, summary...', 'Tafuta kichwa, mwandishi, muhtasari...')}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-700 rounded-2xl pl-12 pr-4 py-3 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500 transition"
@@ -390,7 +402,7 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
                 >
                   {categories.map((cat) => (
                     <option key={cat} value={cat}>
-                      {cat === 'TOUS' ? 'Toutes les catégories' : cat}
+                      {cat === 'TOUS' ? tx(lang, 'Toutes les catégories', 'Ba catégories nyonso', 'All categories', 'Kategoria zote') : translateDynamicContent(cat, lang)}
                     </option>
                   ))}
                 </select>
@@ -402,10 +414,10 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
                   onChange={(e) => setSelectedLanguage(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-700 rounded-2xl px-4 py-3 text-sm text-slate-100 focus:outline-none focus:border-blue-500 transition"
                 >
-                  <option value="TOUS">Toutes les langues ({customLanguages.length})</option>
+                  <option value="TOUS">{tx(lang, 'Toutes les langues', 'Minoko nyonso', 'All languages', 'Lugha zote')} ({customLanguages.length})</option>
                   {customLanguages.map((l) => (
                     <option key={l} value={l}>
-                      Langue : {l.toUpperCase()}
+                      {tx(lang, 'Langue', 'Monoko', 'Language', 'Lugha')}: {l.toUpperCase()}
                     </option>
                   ))}
                 </select>
@@ -417,10 +429,10 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
                   onChange={(e) => setSelectedDepartment(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-700 rounded-2xl px-4 py-3 text-sm text-slate-100 focus:outline-none focus:border-blue-500 transition"
                 >
-                  <option value="TOUS">Tous les départements (20)</option>
+                  <option value="TOUS">{tx(lang, 'Tous les départements (20)', 'Ba départements nyonso (20)', 'All departments (20)', 'Idara zote (20)')}</option>
                   {INITIAL_DEPARTMENTS.map((dept) => (
                     <option key={dept.id} value={dept.id}>
-                      {dept.name}
+                      {translateDynamicContent(dept.name, lang)}
                     </option>
                   ))}
                 </select>
@@ -430,7 +442,7 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
               <form onSubmit={handleAddLanguage} className="flex gap-2">
                 <input
                   type="text"
-                  placeholder="Ajouter langue (ex: zh, de...)"
+                  placeholder={tx(lang, 'Ajouter langue (ex: zh, de...)', 'Bakisa monoko (ex: zh, de...)', 'Add language (e.g. zh, de...)', 'Ongeza lugha (mfano: zh, de...)')}
                   value={newLangInput}
                   onChange={(e) => setNewLangInput(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-700 rounded-2xl px-3 py-3 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500"
@@ -445,13 +457,13 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
             {loading ? (
               <div className="text-center py-24">
                 <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500 mx-auto mb-4"></div>
-                <p className="text-slate-400">Chargement de la bibliothèque officielle...</p>
+                <p className="text-slate-400">{tx(lang, 'Chargement de la bibliothèque officielle...', 'Kotia bibliothèque...', 'Loading the official library...', 'Inapakia maktaba rasmi...')}</p>
               </div>
             ) : filteredBooks.length === 0 ? (
               <div className="bg-slate-900/50 border border-slate-800 rounded-3xl p-16 text-center max-w-lg mx-auto shadow-xl">
                 <BookMarked className="w-16 h-16 text-slate-600 mx-auto mb-4" />
-                <h3 className="text-xl font-bold text-white mb-2">Aucun ouvrage trouvé</h3>
-                <p className="text-sm text-slate-400 mb-6">Aucun livre validé ne correspond à votre recherche dans la bibliothèque.</p>
+                <h3 className="text-xl font-bold text-white mb-2">{tx(lang, 'Aucun ouvrage trouvé', 'Buku moko emonani te', 'No books found', 'Hakuna vitabu vilivyopatikana')}</h3>
+                <p className="text-sm text-slate-400 mb-6">{tx(lang, 'Aucun livre validé ne correspond à votre recherche dans la bibliothèque.', 'Buku moko ekokani na boluki na yo te.', 'No verified book matches your search in the library.', 'Hakuna kitabu kilichothibitishwa kinacholingana na utafutaji wako.')}</p>
                 <button
                   onClick={() => {
                     setSearchQuery('');
@@ -461,7 +473,7 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
                   }}
                   className="px-6 py-3 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-2xl text-sm transition shadow-lg shadow-blue-600/30"
                 >
-                  Réinitialiser les filtres
+                  {tx(lang, 'Réinitialiser les filtres', 'Longola ba filtres', 'Reset filters', 'Weka upya vichujio')}
                 </button>
               </div>
             ) : (
@@ -478,12 +490,12 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
                         ) : (
                           <div className="text-center p-6">
                             <BookOpen className="w-16 h-16 text-blue-500/40 mx-auto mb-3" />
-                            <span className="text-xs text-slate-400 uppercase font-black tracking-wider">{book.category}</span>
+                            <span className="text-xs text-slate-400 uppercase font-black tracking-wider">{translateDynamicContent(book.category, lang)}</span>
                           </div>
                         )}
                         {book.exemple && (
                           <span className="absolute top-4 left-4 bg-slate-950/85 backdrop-blur-md text-[#FFC107] border border-amber-500/40 text-[10px] px-2.5 py-1 rounded-full font-black shadow-lg">
-                            Exemple
+                            {tx(lang, 'Exemple', 'Ndakisa', 'Sample', 'Mfano')}
                           </span>
                         )}
                         <span className="absolute top-4 right-4 bg-blue-600/90 backdrop-blur-md text-white text-xs px-3 py-1 rounded-full font-black shadow-lg">
@@ -492,23 +504,23 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
                       </div>
                       <div className="p-6">
                         <div className="flex items-center justify-between gap-2 mb-2">
-                          <span className="text-xs text-blue-400 font-bold uppercase">{book.category}</span>
+                          <span className="text-xs text-blue-400 font-bold uppercase">{translateDynamicContent(book.category, lang)}</span>
                           <span className="text-xs font-black text-emerald-400 bg-emerald-500/10 px-2.5 py-0.5 rounded-full border border-emerald-500/20">
-                            {book.priceUsd ? `${formatDecimalFr(book.priceUsd, 2)} $ / ${formatSpaced(book.priceCdf || Math.round(book.priceUsd * (rates.usdToCdf || 2300)))} FC` : 'Gratuit'}
+                            {book.priceUsd ? `${formatDecimalFr(book.priceUsd, 2)} $ / ${formatSpaced(book.priceCdf || Math.round(book.priceUsd * (rates.usdToCdf || 2300)))} FC` : tx(lang, 'Gratuit', 'Ofele', 'Free', 'Bure')}
                           </span>
                         </div>
                         <h3 className="text-lg font-black text-white line-clamp-1 group-hover:text-blue-400 transition">{book.title}</h3>
                         {book.subtitle && <p className="text-xs text-slate-400 line-clamp-1 mt-1">{book.subtitle}</p>}
-                        <p className="text-sm font-bold text-slate-300 mt-2">Par {book.authorName}</p>
+                        <p className="text-sm font-bold text-slate-300 mt-2">{tx(lang, 'Par', 'Na', 'By', 'Na')} {book.authorName}</p>
                         <button
                           id={idx === 0 ? 'btn-voir-vues' : undefined}
                           type="button"
                           onClick={() => setReadingBook(book)}
                           className="text-xs font-semibold text-amber-300 hover:text-amber-200 mt-1 inline-flex items-center gap-1"
                         >
-                          👁️ {book.vues_total ?? 0} vues
+                          👁️ {book.vues_total ?? 0} {tx(lang, 'vues', 'botali', 'views', 'maoni')}
                         </button>
-                        {book.publisher && <p className="text-xs text-slate-500">Édition : {book.publisher}</p>}
+                        {book.publisher && <p className="text-xs text-slate-500">{tx(lang, 'Édition', 'Édition', 'Publisher', 'Mchapishaji')}: {book.publisher}</p>}
                         <p className="text-xs text-slate-400 mt-3 line-clamp-3 leading-relaxed">{book.summary}</p>
                       </div>
                     </div>
@@ -522,7 +534,13 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
                         >
                           <Users className="w-3.5 h-3.5 shrink-0" />
                           <span className="truncate">
-                            Ce livre parle de {book.category} → Rejoindre le groupe {suggestedGroupNames[book.category] || 'Entrepreneurs et PME'}
+                            {tx(
+                              lang,
+                              `Ce livre parle de ${book.category} → Rejoindre le groupe ${suggestedGroupNames[book.category] || 'Entrepreneurs et PME'}`,
+                              `Buku oyo elobeli ${book.category} → Kota na groupe ${suggestedGroupNames[book.category] || 'Entrepreneurs et PME'}`,
+                              `About ${translateDynamicContent(book.category, lang)} → Join group ${suggestedGroupNames[book.category] || 'Entrepreneurs & SMEs'}`,
+                              `Kuhusu ${book.category} → Jiunge na kikundi ${suggestedGroupNames[book.category] || 'Wajasiriamali na SME'}`
+                            )}
                           </span>
                         </button>
                       )}
@@ -532,12 +550,12 @@ export const BibliothequeView: React.FC<BibliothequeViewProps> = ({
                           onClick={() => setReadingBook(book)}
                           className="flex-1 py-3 bg-blue-600 hover:bg-blue-500 text-white rounded-2xl font-bold text-sm transition flex items-center justify-center gap-2 shadow-xl shadow-blue-600/30"
                         >
-                          <BookOpen className="w-4 h-4" /> Lire
+                          <BookOpen className="w-4 h-4" /> {tx(lang, 'Lire', 'Tanga', 'Read', 'Soma')}
                         </button>
                         <button
                           id={idx === 0 ? 'btn-acheter-livre' : undefined}
                           onClick={() => handleBuyBook(book)}
-                          title="Acquérir l'ouvrage"
+                          title={tx(lang, "Acquérir l'ouvrage", 'Zwa buku', 'Get this book', 'Pata kitabu')}
                           className="px-4 py-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-2xl font-bold text-sm transition shadow-xl shadow-emerald-600/30 flex items-center justify-center"
                         >
                           <ShoppingBag className="w-4 h-4" />

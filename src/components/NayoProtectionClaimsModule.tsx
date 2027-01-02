@@ -157,7 +157,7 @@ export const NayoProtectionClaimsModule: React.FC<NayoProtectionClaimsModuleProp
             <button
               type="button"
               onClick={() => setClaimSuccessMsg(null)}
-              aria-label="Fermer"
+              aria-label={tx(lang, 'Fermer', 'Kanga', 'Close', 'Funga')}
               className="p-1 rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-900"
             >
               <X className="w-4 h-4" />

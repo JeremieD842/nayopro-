@@ -4,6 +4,7 @@ import type {
   FestiveColorTheme,
   FestiveEventType,
 } from '../lib/adminLiveBridge.ts';
+import { translateDynamicContent, tx, useLanguage } from '../lib/i18n.tsx';
 
 export const FESTIVE_TYPE_OPTIONS: Array<{
   value: FestiveEventType;
@@ -97,6 +98,7 @@ export const FestiveBanner: React.FC<FestiveBannerProps> = ({
   forceShow = false,
   className = '',
 }) => {
+  const { lang } = useLanguage();
   const cleanText = (config.text || '').trim();
   if (!forceShow && (!config.enabled || !cleanText)) {
     return null;
@@ -107,7 +109,15 @@ export const FestiveBanner: React.FC<FestiveBannerProps> = ({
   const colorMeta =
     FESTIVE_COLOR_OPTIONS.find((opt) => opt.value === config.color) || FESTIVE_COLOR_OPTIONS[0];
 
-  const displayText = cleanText || "Aperçu de votre annonce de fête NAYOpro";
+  const displayText = cleanText
+    ? translateDynamicContent(cleanText, lang)
+    : tx(
+        lang,
+        'Aperçu de votre annonce de fête NAYOpro',
+        'Elakiseli ya nsango ya fɛti na yo NAYOpro',
+        'Preview of your NAYOpro festive announcement',
+        'Mwonekano wa tangazo lako la sherehe NAYOpro'
+      );
 
   return (
     <div

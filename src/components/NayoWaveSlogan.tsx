@@ -1,25 +1,19 @@
 import React from 'react';
 import { useLanguage } from '../lib/i18n.tsx';
+import { resolveEffectiveSlogan } from '../lib/adminLiveBridge.ts';
 
 export interface NayoWaveSloganProps {
   text?: string;
   className?: string;
 }
 
-/**
- * Slogan Vivant officiel NAYOpro au bas de la grande image :
- * - Affiche une seule fois "L'expertise sans frontières" (sans "NAYOPRO -")
- * - Lettres vivantes en vagues douces (montent et descendent lentement comme l'eau)
- * - Dégradé turquoise (#00C2A8) et blanc
- * - Trait ondulé sous le slogan avec turquoise et accent jaune NAYOpro (#FFC107)
- * - En Mode Léger ou prefers-reduced-motion : rendu statique net et performant
- */
 export const NayoWaveSlogan: React.FC<NayoWaveSloganProps> = ({
-  text = "L'expertise sans frontières",
+  text,
   className = '',
 }) => {
-  const { lightMode } = useLanguage();
-  const words = text.split(' ');
+  const { lang, tr, lightMode } = useLanguage();
+  const displayText = text || resolveEffectiveSlogan(lang) || tr.splash_tagline;
+  const words = displayText.split(' ');
   let letterCounter = 0;
 
   return (

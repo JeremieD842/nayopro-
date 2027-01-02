@@ -265,7 +265,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 if (!locked) onNavigate('home');
               }}
               className="flex items-center gap-2.5 text-left focus:outline-none min-w-0"
-              aria-label="nayo.PRO Accueil"
+              aria-label={`nayo.PRO ${tx(lang, 'Accueil', 'Ebandeli', 'Home', 'Nyumbani')}`}
             >
               <div className="hidden min-[380px]:flex items-center shrink-0">
                 <NayoLivingLogo size="header" variant="light" showText={false} />
@@ -346,7 +346,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               className="px-2.5 py-2 rounded-xl bg-[#071A3E] text-[#FFC107] text-[11px] font-display font-black flex items-center gap-1 shadow-xs hover:opacity-90 transition-all whitespace-nowrap"
             >
               <span>🌍</span>
-              <span className="hidden sm:inline">{country.flag} Pays / Langue</span>
+              <span className="hidden sm:inline">{country.flag} {tx(lang, 'Pays / Langue', 'Mboka / Lokota', 'Country / Language', 'Nchi / Lugha')}</span>
             </button>
 
             {!currentUser ? (
@@ -381,9 +381,9 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button type="button" onClick={() => onNavigate('market')} className="hover:text-[#1490A8] transition-colors py-1 min-h-[44px] sm:min-h-0 inline-flex items-center shrink-0 whitespace-nowrap">{tr.nav_market}</button>
             <button type="button" onClick={() => onNavigate('jobs')} className="hover:text-[#1490A8] transition-colors py-1 min-h-[44px] sm:min-h-0 inline-flex items-center shrink-0 whitespace-nowrap">{tr.nav_jobs}</button>
             <button type="button" onClick={() => onNavigate('companies')} className="hover:text-[#1490A8] transition-colors py-1 min-h-[44px] sm:min-h-0 inline-flex items-center shrink-0 whitespace-nowrap">{tr.nav_companies}</button>
-            <button type="button" onClick={() => onNavigate('bibliotheque')} className="hover:text-[#1490A8] text-blue-600 transition-colors py-1 min-h-[44px] sm:min-h-0 inline-flex items-center gap-1 shrink-0 whitespace-nowrap">📚 Bibliothèque</button>
-            <button type="button" onClick={() => onNavigate('communaute')} className="hover:text-[#1490A8] text-teal-600 transition-colors py-1 min-h-[44px] sm:min-h-0 inline-flex items-center gap-1 shrink-0 whitespace-nowrap">🤝 Communauté</button>
-            <button type="button" onClick={() => onNavigate('espace')} className="hover:text-[#1490A8] text-[#00C2A8] transition-colors py-1 min-h-[44px] sm:min-h-0 inline-flex items-center gap-1 shrink-0 whitespace-nowrap font-black">✨ Espace Nayo</button>
+            <button type="button" onClick={() => onNavigate('bibliotheque')} className="hover:text-[#1490A8] text-blue-600 transition-colors py-1 min-h-[44px] sm:min-h-0 inline-flex items-center gap-1 shrink-0 whitespace-nowrap">📚 {tx(lang, 'Bibliothèque', 'Bibliothèque', 'Library', 'Maktaba')}</button>
+            <button type="button" onClick={() => onNavigate('communaute')} className="hover:text-[#1490A8] text-teal-600 transition-colors py-1 min-h-[44px] sm:min-h-0 inline-flex items-center gap-1 shrink-0 whitespace-nowrap">🤝 {tx(lang, 'Communauté', 'Communauté', 'Community', 'Jamii')}</button>
+            <button type="button" onClick={() => onNavigate('espace')} className="hover:text-[#1490A8] text-[#00C2A8] transition-colors py-1 min-h-[44px] sm:min-h-0 inline-flex items-center gap-1 shrink-0 whitespace-nowrap font-black">✨ {tx(lang, 'Espace Nayo', 'Espace Nayo', 'NAYO Space', 'Eneo la Nayo')}</button>
             {cielOuvertActive && (
               <button
                 type="button"
@@ -391,7 +391,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1 min-h-[44px] sm:min-h-0 shrink-0 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-400 text-[#071A3E] hover:brightness-105 text-[10.5px] sm:text-[11px] font-black tracking-wide shadow-sm transition-all whitespace-nowrap"
               >
                 <Radio className="w-3 h-3 text-red-600 animate-pulse" />
-                <span>CIEL OUVERT EN DIRECT</span>
+                <span>{tx(lang, 'CIEL OUVERT EN DIRECT', 'ZANDO YA CIEL OUVERT', 'OPEN SKY LIVE', 'SOKO WAZI LIVE')}</span>
               </button>
             )}
             {onEnterStandby && (
@@ -401,7 +401,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 className="inline-flex items-center gap-1 px-2.5 py-1 min-h-[44px] sm:min-h-0 shrink-0 rounded-lg bg-[#071A3E] text-[#FFC107] hover:bg-[#0A2A5E] text-[10.5px] sm:text-[11px] font-black tracking-wide transition-colors whitespace-nowrap"
               >
                 <Moon className="w-3 h-3" />
-                <span>METTRE EN VEILLE</span>
+                <span>{tx(lang, 'METTRE EN VEILLE', 'TIA NA POMA', 'STANDBY MODE', 'HALI YA USINGIZI')}</span>
               </button>
             )}
           </div>
@@ -510,7 +510,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 >
                   <span className="flex items-center gap-2.5">
                     <Moon className="w-4 h-4 text-[#00C2A8]" />
-                    METTRE EN VEILLE
+                    {tx(lang, 'METTRE EN VEILLE', 'TIA NA POMA', 'STANDBY MODE', 'HALI YA USINGIZI')}
                   </span>
                   <ChevronRight className="w-4 h-4 opacity-75" />
                 </button>
@@ -545,7 +545,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               >
                 <span className="flex items-center gap-2.5">
                   <Sparkles className="w-4 h-4 text-[#00C2A8]" />
-                  <span>Espace Nayo (Publications)</span>
+                  <span>{tx(lang, 'Espace Nayo (Publications)', 'Espace Nayo (Masolo)', 'NAYO Space (Posts)', 'Eneo la Nayo (Machapisho)')}</span>
                 </span>
                 <ChevronRight className="w-4 h-4 opacity-50" />
               </button>
@@ -868,7 +868,7 @@ export const BottomNav: React.FC<{ activeTab: MainTab; onNavigate: (tab: MainTab
   activeTab,
   onNavigate,
 }) => {
-  const { t, tr } = useLanguage();
+  const { lang, t, tr } = useLanguage();
   const [cielOuvertActive, setCielOuvertActive] = useState(false);
 
   useEffect(() => {
@@ -902,7 +902,7 @@ export const BottomNav: React.FC<{ activeTab: MainTab; onNavigate: (tab: MainTab
           {
             id: 'ciel-ouvert' as MainTab,
             focusId: 'ciel-ouvert',
-            label: 'EN DIRECT',
+            label: tx(lang, 'EN DIRECT', 'NA LIVE', 'LIVE', 'MOJA KWA MOJA'),
             icon: <Radio className="w-5 h-5 text-[#FFC107] animate-pulse" />,
             isCielOuvert: true,
           },
@@ -1005,6 +1005,7 @@ export const AdminBottomBar: React.FC<{
     };
   }, []);
 
+  const { lang } = useLanguage();
   const items: Array<{
     id: AdminBottomTarget;
     label: string;
@@ -1012,13 +1013,15 @@ export const AdminBottomBar: React.FC<{
     isGoldLive?: boolean;
   }> = [
     { id: 'admin', label: 'Admin', icon: <ShieldCheck className="w-4 h-4 sm:w-5 sm:h-5" /> },
-    { id: 'home', label: 'Accueil', icon: <Home className="w-4 h-4 sm:w-5 sm:h-5" /> },
-    { id: 'experts', label: 'Expert', icon: <Wrench className="w-4 h-4 sm:w-5 sm:h-5" /> },
-    { id: 'market', label: 'Marché', icon: <ShoppingBag className="w-4 h-4 sm:w-5 sm:h-5" /> },
-    { id: 'profile', label: 'Profil', icon: <User className="w-4 h-4 sm:w-5 sm:h-5" /> },
+    { id: 'home', label: tx(lang, 'Accueil', 'Ebandeli', 'Home', 'Nyumbani'), icon: <Home className="w-4 h-4 sm:w-5 sm:h-5" /> },
+    { id: 'experts', label: tx(lang, 'Expert', 'Expert', 'Expert', 'Mtaalamu'), icon: <Wrench className="w-4 h-4 sm:w-5 sm:h-5" /> },
+    { id: 'market', label: tx(lang, 'Marché', 'Zando', 'Market', 'Soko'), icon: <ShoppingBag className="w-4 h-4 sm:w-5 sm:h-5" /> },
+    { id: 'profile', label: tx(lang, 'Profil', 'Profil', 'Profile', 'Wasifu'), icon: <User className="w-4 h-4 sm:w-5 sm:h-5" /> },
     {
       id: 'ciel-ouvert',
-      label: cielOuvertActive ? 'Ciel LIVE' : 'Ciel Ouvert',
+      label: cielOuvertActive
+        ? tx(lang, 'Ciel LIVE', 'Ciel LIVE', 'Sky LIVE', 'Anga LIVE')
+        : tx(lang, 'Ciel Ouvert', 'Ciel Ouvert', 'Open Sky', 'Anga Wazi'),
       icon: <Radio className={`w-4 h-4 sm:w-5 sm:h-5 ${cielOuvertActive ? 'text-[#FFC107] animate-pulse' : ''}`} />,
       isGoldLive: cielOuvertActive,
     },
@@ -1028,7 +1031,7 @@ export const AdminBottomBar: React.FC<{
   return (
     <nav
       className="fixed bottom-0 left-0 right-0 z-40 bg-[#071A3E]/95 backdrop-blur-md border-t-2 border-[#FFC107] shadow-2xl pb-safe"
-      aria-label="Barre de navigation Plein Pouvoir Admin"
+      aria-label={tx(lang, 'Barre de navigation Plein Pouvoir Admin', 'Barre ya navigation Admin', 'Admin navigation bar', 'Upau wa urambazaji wa Msimamizi')}
     >
       <div className="max-w-7xl mx-auto grid grid-cols-7 h-16 items-center px-1 sm:px-4 gap-0.5">
         {items.map((item) => {

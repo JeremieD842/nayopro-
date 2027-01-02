@@ -1001,11 +1001,16 @@ export function saveCustomSlogan(slogan: string): string {
 
 export function resolveEffectiveSlogan(lang: string = 'fr'): string {
   const current = getCustomSlogan();
+  const cleanNorm = (str: string) =>
+    (str || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[’']/g, "'")
+      .trim()
+      .toUpperCase();
+  const defNorm = cleanNorm(DEFAULT_OFFICIAL_SLOGAN);
   // Si le slogan est celui par défaut (ou vide), conserver les traductions officielles
-  if (
-    !current ||
-    current.trim().toUpperCase() === DEFAULT_OFFICIAL_SLOGAN.toUpperCase()
-  ) {
+  if (!current || cleanNorm(current) === defNorm) {
     switch (lang) {
       case 'ln':
         return 'BOYEBI KOZANGA NDELO';

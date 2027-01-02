@@ -17,7 +17,7 @@ import { api, getAuthToken } from '../lib/api.ts';
 import { ADMIN_FOUNDER_EMAIL, ensureAdminFirebaseSession, firebaseAuth } from '../lib/firebase.ts';
 import { deleteBillboardAdOnline, markAdIdLocallyDeleted, recordPubActionOnline } from '../lib/firestoreSync.ts';
 import { formatViewsCountFr } from '../lib/geoZone.ts';
-import { useLanguage, tx } from '../lib/i18n.tsx';
+import { translateDynamicContent, useLanguage, tx } from '../lib/i18n.tsx';
 import {
   isStandbyActive,
   normalizeClientLink,
@@ -886,7 +886,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                   {current.priceLabel && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span className="text-[#00C2A8] font-black">{current.priceLabel}</span>
+                      <span className="text-[#00C2A8] font-black">{translateDynamicContent(current.priceLabel, lang)}</span>
                     </>
                   )}
                   <span aria-hidden="true">·</span>
@@ -895,15 +895,15 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                   </span>
                   <span aria-hidden="true">·</span>
                   <span className="tabular-nums text-slate-200">
-                    👁️ {formatViewsCountFr(getAdExactViews(current))} vues
+                    👁️ {formatViewsCountFr(getAdExactViews(current))} {tx(lang, 'vues', 'botali', 'views', 'mitazamo')}
                   </span>
                 </div>
                 <p className="font-display font-black text-sm sm:text-base text-white line-clamp-2 whitespace-normal break-words leading-snug">
-                  {current.title}
+                  {translateDynamicContent(current.title, lang)}
                 </p>
                 {current.description && (
                   <p className="text-xs text-slate-300 line-clamp-2 whitespace-normal break-words">
-                    {current.description}
+                    {translateDynamicContent(current.description, lang)}
                   </p>
                 )}
               </div>
@@ -991,10 +991,10 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                     <Trash2 className="w-3.5 h-3.5 shrink-0" />
                     <span>
                       {deletingAdId === current.id
-                        ? 'Suppression...'
+                        ? tx(lang, 'Suppression...', 'Ezali kolongola...', 'Deleting...', 'Inafuta...')
                         : confirmDeleteAdId === current.id
-                          ? 'Confirmer ?'
-                          : 'Supprimer'}
+                          ? tx(lang, 'Confirmer ?', 'Ondima ?', 'Confirm?', 'Thibitisha?')
+                          : tx(lang, 'Supprimer', 'Longola', 'Delete', 'Futa')}
                     </span>
                   </button>
                 )}
@@ -1014,14 +1014,16 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                       onClick={() => void handleReconnectGoogle()}
                       className="px-3 py-1.5 rounded-lg bg-[#FFC107] text-[#071A3E] font-black text-[11px]"
                     >
-                      {reconnectingAuth ? 'Connexion...' : 'Se reconnecter Google'}
+                      {reconnectingAuth
+                        ? tx(lang, 'Connexion...', 'Ezali kokota...', 'Signing in...', 'Inaingia...')
+                        : tx(lang, 'Se reconnecter Google', 'Kota lisusu Google', 'Reconnect Google', 'Ingia tena Google')}
                     </button>
                   )}
                   <button
                     type="button"
                     onClick={() => setDeleteError(null)}
                     className="p-1 rounded bg-white/15 hover:bg-white/25"
-                    aria-label="Fermer"
+                    aria-label={tx(lang, 'Fermer', 'Kanga', 'Close', 'Funga')}
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1078,7 +1080,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                   </span>
                   {viewerIsExternal && (
                     <span className="px-2 py-0.5 rounded-md bg-sky-500 text-white text-[10px] font-black uppercase">
-                      Partenaire
+                      {tx(lang, 'Partenaire', 'Moninga', 'Partner', 'Mshirika')}
                     </span>
                   )}
                   {viewerMedias.length > 1 && (
@@ -1087,7 +1089,7 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                     </span>
                   )}
                   <span className="px-2 py-0.5 rounded-md bg-white/10 text-slate-200 text-[10px] font-bold tabular-nums">
-                    👁️ {formatViewsCountFr(getAdExactViews(viewerAd))} vues
+                    👁️ {formatViewsCountFr(getAdExactViews(viewerAd))} {tx(lang, 'vues', 'botali', 'views', 'mitazamo')}
                   </span>
                 </div>
                 <button
@@ -1155,11 +1157,11 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
               <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-white/15">
                 <div className="space-y-1 min-w-0">
                   <p className="font-display font-black text-base sm:text-xl text-white whitespace-normal break-words">
-                    {viewerAd.title}
+                    {translateDynamicContent(viewerAd.title, lang)}
                   </p>
                   {viewerAd.description && (
                     <p className="text-xs sm:text-sm text-slate-200 whitespace-normal break-words">
-                      {viewerAd.description}
+                      {translateDynamicContent(viewerAd.description, lang)}
                     </p>
                   )}
                 </div>
@@ -1226,10 +1228,10 @@ export const BillboardPanel: React.FC<BillboardPanelProps> = ({
                       <Trash2 className="w-4 h-4 shrink-0" />
                       <span>
                         {deletingAdId === viewerAd.id
-                          ? 'Suppression...'
+                          ? tx(lang, 'Suppression...', 'Ezali kolongola...', 'Deleting...', 'Inafuta...')
                           : confirmDeleteAdId === viewerAd.id
-                            ? 'Confirmer ?'
-                            : 'Supprimer'}
+                            ? tx(lang, 'Confirmer ?', 'Ondima ?', 'Confirm?', 'Thibitisha?')
+                            : tx(lang, 'Supprimer', 'Longola', 'Delete', 'Futa')}
                       </span>
                     </button>
                   )}

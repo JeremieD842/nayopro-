@@ -32,7 +32,7 @@ import {
 } from '../lib/cielOuvertSync.ts';
 import { hasCardPhone } from '../lib/cardFormat.ts';
 import { DEFAULT_MAX_PRICE_FILTER, MultiPrice, formatSpaced, useCurrency } from '../lib/currency.tsx';
-import { LANGUAGE_LABELS, tx, useLanguage } from '../lib/i18n.tsx';
+import { LANGUAGE_LABELS, tx, useLanguage, translateDynamicContent } from '../lib/i18n.tsx';
 import { getLocalizedDeptName, getLocalizedService } from '../lib/translations/departments.ts';
 import { usePWAInstall } from '../lib/usePWAInstall.ts';
 import { parseVoiceQuery, speakNayo } from '../lib/v5Assets.ts';
@@ -179,7 +179,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       }
       setCielOuvertHoursLabel(
         schedule.mode === 'OUVERT'
-          ? 'Ouvert en continu (Kinshasa)'
+          ? tx(lang, 'Ouvert en continu (Kinshasa)', 'Efongwami tango nyonso (Kinshasa)', 'Open 24/7 (Kinshasa)', 'Wazi saa zote (Kinshasa)')
           : `${schedule.dailyStartTime} - ${schedule.dailyEndTime} (Kinshasa)`
       );
       setCielOuvertBannerText(schedule.bannerText || 'MARCHÉ CIEL OUVERT - EN DIRECT');
@@ -241,11 +241,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
     for (const sub of INDUSTRIAL_CATALOG_AJ) {
       for (const item of sub.services) {
-        if (item.toLowerCase().includes(q) && results.length < 15) {
+        const locItem = translateDynamicContent(item, lang);
+        const locSub = translateDynamicContent(sub.title, lang);
+        if ((item.toLowerCase().includes(q) || locItem.toLowerCase().includes(q)) && results.length < 15) {
           results.push({
             kind: 'service',
-            label: item,
-            sublabel: sub.title,
+            label: locItem,
+            sublabel: locSub,
             query: item,
             target: 'experts',
             departmentId: 'dept-17',
@@ -255,12 +257,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
     }
 
     for (const exp of experts) {
-      const hay = `${exp.name} ${exp.profession} ${exp.commune} ${exp.quartier || ''}`.toLowerCase();
+      const locProf = translateDynamicContent(exp.profession, lang);
+      const hay = `${exp.name} ${exp.profession} ${locProf} ${exp.commune} ${exp.quartier || ''}`.toLowerCase();
       if (hay.includes(q) && results.length < 18) {
         results.push({
           kind: 'expert',
           label: exp.name,
-          sublabel: `${exp.profession} · ${exp.currentCommune || exp.commune}`,
+          sublabel: `${locProf} · ${exp.currentCommune || exp.commune}`,
           query: exp.profession,
           target: 'experts',
           expert: exp,
@@ -454,7 +457,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             />
           ) : panneauEtat?.pauseMessage?.trim() ? (
             <div className="rounded-2xl border border-amber-200 bg-amber-50/80 dark:bg-amber-950/30 dark:border-amber-800 px-4 py-3 text-center text-xs font-bold text-amber-900 dark:text-amber-200">
-              {panneauEtat.pauseMessage.trim()}
+              {translateDynamicContent(panneauEtat.pauseMessage.trim(), lang)}
             </div>
           ) : null}
           {partenairesConfig?.bannerEnabled !== false && (
@@ -494,7 +497,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 alt={tr.hero_img_alt}
                 referrerPolicy="no-referrer"
                 onError={() => setFailedImages((p) => ({ ...p, hero: true }))}
-                className="w-full h-full object-cover object-center"
+                className="w-full h-full object-cover object-center animate-nayo-electricien-mouvement will-change-transform"
               />
             ) : (
               <div className="w-full h-full flex flex-col items-center justify-center p-4 text-center text-white bg-[#071A3E]">
@@ -686,15 +689,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
               <div>
                 <p className="font-display font-black text-sm sm:text-base tracking-tight text-[#071A3E]">
-                  {cielOuvertBannerText}{cielOuvertLiveCount > 0 ? ` · ${cielOuvertLiveCount} LIVE(S)` : ''}
+                  {translateDynamicContent(cielOuvertBannerText, lang)}{cielOuvertLiveCount > 0 ? ` · ${cielOuvertLiveCount} LIVE(S)` : ''}
                 </p>
                 <p className="text-[11px] font-semibold opacity-90 mt-0.5">
-                  Formules 2H / 6H / 10H / 24H · {cielOuvertHoursLabel} · {cielOuvertCommission}% Commission →
+                  {tx(lang, 'Formules', 'Ba formules', 'Plans', 'Mipango')} 2H / 6H / 10H / 24H · {translateDynamicContent(cielOuvertHoursLabel, lang)} · {cielOuvertCommission}% {tx(lang, 'Commission', 'Commission', 'Commission', 'Kamisheni')} →
                 </p>
               </div>
             </div>
             <span className="px-3 py-1.5 rounded-xl text-xs font-black shrink-0 shadow-xs bg-[#071A3E] text-[#FFC107]">
-              ENTRER →
+              {tx(lang, 'ENTRER →', 'KOTA →', 'ENTER →', 'INGIA →')}
             </span>
           </button>
         </section>
@@ -704,7 +707,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       <SubscriptionStatusWidget
         currentUser={currentUser}
         compact
-        contextLabel="Accueil"
+        contextLabel={tx(lang, 'Accueil', 'Ebandeli', 'Home', 'Nyumbani')}
         onRenewSubscription={(planId) => {
           if (onOpenSubscription) onOpenSubscription(planId);
           else onNavigateBlock('profile');
@@ -923,10 +926,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
                 <div>
                   <h3 className="font-display font-extrabold text-xs sm:text-sm text-[#071A3E] dark:text-white leading-snug line-clamp-2">
-                    {mat.name}
+                    {translateDynamicContent(mat.name, lang)}
                   </h3>
                   <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                    {mat.supplier}
+                    {translateDynamicContent(mat.supplier, lang)}
                   </p>
                 </div>
 
@@ -1032,7 +1035,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         >
                           {expert.name}
                         </button>
-                        <p className="text-xs font-extrabold text-[#1490A8] truncate">{expert.profession}</p>
+                        <p className="text-xs font-extrabold text-[#1490A8] truncate">{translateDynamicContent(expert.profession, lang)}</p>
                         <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-slate-600 dark:text-slate-300">
                           {Number(expert.reviewCount || 0) > 0 && Number(expert.rating || 0) > 0 && (
                             <span className="inline-flex items-center gap-1 font-bold text-amber-500 tabular-nums">
@@ -1061,7 +1064,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         {expert.currentCommune || expert.commune}
                       </span>
                       <span className="font-black text-[#071A3E] dark:text-white shrink-0 tabular-nums">
-                        {expert.priceCdf ? formatPrimary(expert.priceCdf) : expert.priceLabel}
+                        {expert.priceCdf ? formatPrimary(expert.priceCdf) : translateDynamicContent(expert.priceLabel || '', lang)}
                       </span>
                     </div>
                   </div>
@@ -1216,7 +1219,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           >
             <img
               src="/assets/aistudio/t_l_chargement_65007543.png"
-              alt="QR Code officiel NAYOPRO"
+              alt={tx(lang, 'QR Code officiel NAYOPRO', 'QR Code ya NAYOPRO', 'Official NAYOPRO QR Code', 'QR Code rasmi ya NAYOPRO')}
               width={116}
               height={116}
               className="w-[116px] h-[116px] object-contain block"

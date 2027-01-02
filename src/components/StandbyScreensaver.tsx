@@ -35,7 +35,7 @@ import {
 import { api } from '../lib/api.ts';
 import { DEFAULT_PUB_ZONE_PRICING, getLocallyDeletedAdIds, recordPubActionOnline } from '../lib/firestoreSync.ts';
 import { formatViewsCountFr } from '../lib/geoZone.ts';
-import { tx, useLanguage } from '../lib/i18n.tsx';
+import { translateDynamicContent, tx, useLanguage } from '../lib/i18n.tsx';
 import {
   clearActiveVideoIfMatches,
   normalizeClientLink,
@@ -1032,10 +1032,10 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
               <div className="w-full h-full p-6 sm:p-10 flex flex-col items-center justify-center text-center bg-[#071A3E] gap-4">
                 <Megaphone className="w-12 h-12 text-[#FFC107]" />
                 <h3 className="font-display font-black text-2xl sm:text-3xl text-white">
-                  Aucune publicité pour le moment
+                  {tx(lang, 'Aucune publicité pour le moment', 'Pub moko te sikoyo', 'No ads at the moment', 'Hakuna matangazo kwa sasa')}
                 </h3>
                 <p className="text-sm text-slate-300 max-w-md">
-                  Publiez vos annonces photos ou vidéos sur le Panneau Publicitaire NAYOPRO · {numbersText}
+                  {tx(lang, 'Publiez vos annonces photos ou vidéos sur le Panneau Publicitaire NAYOPRO', 'Bimisa ba pubs na yo ya photo to vidéo na Panneau Publicitaire NAYOPRO', 'Publish your photo or video ads on the NAYOPRO Billboard', 'Chapisha matangazo yako ya picha au video kwenye Ubao wa NAYOPRO')} · {numbersText}
                 </p>
               </div>
             )}
@@ -1048,11 +1048,11 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
               <div className="flex items-center gap-2.5">
                 <ShieldCheck className="w-6 h-6 text-[#00C2A8]" />
                 <h2 className="font-display font-black text-xl sm:text-3xl text-white">
-                  PARTENAIRES NAYOPRO
+                  {tx(lang, 'PARTENAIRES NAYOPRO', 'BANINGA YA NAYOPRO', 'NAYOPRO PARTNERS', 'WASHIRIKA WA NAYOPRO')}
                 </h2>
               </div>
               <span className="text-xs font-black text-[#FFC107] bg-white/10 px-3 py-1 rounded-xl">
-                {currentSlide.partners.length} PARTENAIRES ACTIFS
+                {currentSlide.partners.length} {tx(lang, 'PARTENAIRES ACTIFS', 'BANINGA ACTIFS', 'ACTIVE PARTNERS', 'WASHIRIKA HAI')}
               </span>
             </div>
 
@@ -1113,10 +1113,10 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
               <div className="rounded-2xl bg-white/10 border border-white/15 p-6 text-center space-y-2">
                 <Building2 className="w-10 h-10 text-[#FFC107] mx-auto" />
                 <p className="font-display font-black text-lg text-white">
-                  Réseau Officiel des Partenaires NAYOPRO RDC
+                  {tx(lang, 'Réseau Officiel des Partenaires NAYOPRO RDC', 'Réseau officiel ya baninga NAYOPRO RDC', 'Official NAYOPRO DRC Partner Network', 'Mtandao Rasmi wa Washirika wa NAYOPRO DRC')}
                 </p>
                 <p className="text-xs text-slate-300">
-                  Entreprises, fournisseurs de matériaux et institutions partenaires sur les 26 provinces.
+                  {tx(lang, 'Entreprises, fournisseurs de matériaux et institutions partenaires sur les 26 provinces.', 'Ba entreprises, fournisseurs mpe baninga na provinces 26.', 'Companies, material suppliers, and partner institutions across all 26 provinces.', 'Makampuni, wasambazaji wa vifaa na taasisi washirika katika mikoa yote 26.')}
                 </p>
               </div>
             )}
@@ -1150,7 +1150,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
           const tickerLinks: Array<{ key: string; text: string; onClick: () => void }> = [
             {
               key: 'exp',
-              text: `EXPERTS : 1S = ${fmtCdfUsd(priceExpA)} | 15J = ${fmtCdfUsd(priceExpB)} | 1M = ${fmtCdfUsd(priceExpC)}`,
+              text: `${tx(lang, 'EXPERTS', 'EXPERTS', 'EXPERTS', 'WATAALAMU')} : ${tx(lang, '1S', '1S', '1W', 'W1')} = ${fmtCdfUsd(priceExpA)} | ${tx(lang, '15J', '15J', '15D', 'S15')} = ${fmtCdfUsd(priceExpB)} | 1M = ${fmtCdfUsd(priceExpC)}`,
               onClick: () => {
                 exitStandby();
                 onOpenSubscription?.({ category: 'EXPERT', tier: 'A' });
@@ -1158,7 +1158,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
             },
             {
               key: 'vend',
-              text: `VENDEURS : 1S = ${fmtCdfUsd(priceVendA)} | 15J = ${fmtCdfUsd(priceVendB)} | 1M = ${fmtCdfUsd(priceVendC)}`,
+              text: `${tx(lang, 'VENDEURS', 'BATEKISI', 'SELLERS', 'WAUZAJI')} : ${tx(lang, '1S', '1S', '1W', 'W1')} = ${fmtCdfUsd(priceVendA)} | ${tx(lang, '15J', '15J', '15D', 'S15')} = ${fmtCdfUsd(priceVendB)} | 1M = ${fmtCdfUsd(priceVendC)}`,
               onClick: () => {
                 exitStandby();
                 onOpenSubscription?.({ category: 'VENDEUR', tier: 'A' });
@@ -1166,7 +1166,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
             },
             {
               key: 'fourn',
-              text: `FOURNISSEURS : 1S = ${fmtCdfUsd(priceFournA)} | 15J = ${fmtCdfUsd(priceFournB)} | 1M = ${fmtCdfUsd(priceFournC)}`,
+              text: `${tx(lang, 'FOURNISSEURS', 'FOURNISSEURS', 'SUPPLIERS', 'WASAMBAZAJI')} : ${tx(lang, '1S', '1S', '1W', 'W1')} = ${fmtCdfUsd(priceFournA)} | ${tx(lang, '15J', '15J', '15D', 'S15')} = ${fmtCdfUsd(priceFournB)} | 1M = ${fmtCdfUsd(priceFournC)}`,
               onClick: () => {
                 exitStandby();
                 onOpenSubscription?.({ category: 'FOURNISSEUR', tier: 'A' });
@@ -1174,7 +1174,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
             },
             {
               key: 'ent',
-              text: `ENTREPRISES : 1S = ${fmtCdfUsd(priceEntA)} | 15J = ${fmtCdfUsd(priceEntB)} | 1M = ${fmtCdfUsd(priceEntC)}`,
+              text: `${tx(lang, 'ENTREPRISES', 'ENTREPRISES', 'COMPANIES', 'MAKAMPUNI')} : ${tx(lang, '1S', '1S', '1W', 'W1')} = ${fmtCdfUsd(priceEntA)} | ${tx(lang, '15J', '15J', '15D', 'S15')} = ${fmtCdfUsd(priceEntB)} | 1M = ${fmtCdfUsd(priceEntC)}`,
               onClick: () => {
                 exitStandby();
                 onOpenSubscription?.({ category: 'ENTREPRISE', tier: 'A' });
@@ -1182,7 +1182,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
             },
             {
               key: 'pubs',
-              text: `PANNEAU PUBLICITAIRE : Province = ${fmtCdfUsd(pubProvinceCdf)} | Pays = ${fmtCdfUsd(pubPaysCdf)} | International = ${fmtCdfUsd(pubIntlCdf)}`,
+              text: `${tx(lang, 'PANNEAU PUBLICITAIRE', 'PANNEAU PUBLICITAIRE', 'BILLBOARD', 'UBAO WA MATANGAZO')} : ${tx(lang, 'Province', 'Province', 'Province', 'Mkoa')} = ${fmtCdfUsd(pubProvinceCdf)} | ${tx(lang, 'Pays', 'Mboka', 'Country', 'Nchi')} = ${fmtCdfUsd(pubPaysCdf)} | International = ${fmtCdfUsd(pubIntlCdf)}`,
               onClick: () => {
                 exitStandby();
                 if (onOpenPubs) onOpenPubs();
@@ -1191,7 +1191,13 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
             },
             {
               key: 'biblio',
-              text: 'BIBLIOTHÈQUE : Acheter ou publier vos livres (prix libre par livre)',
+              text: tx(
+                lang,
+                'BIBLIOTHÈQUE : Acheter ou publier vos livres (prix libre par livre)',
+                'BIBLIOTHÈQUE : Somba to bimisa babuku na yo (ntalo libre)',
+                'LIBRARY: Buy or publish your books (price set per book)',
+                'MAKTABA: Nunua au chapisha vitabu vyako (bei huru)'
+              ),
               onClick: () => {
                 exitStandby();
                 onOpenBibliotheque?.();
@@ -1199,7 +1205,13 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
             },
             {
               key: 'market',
-              text: 'MARCHÉ : Matériaux & produits (prix libre par produit)',
+              text: tx(
+                lang,
+                'MARCHÉ : Matériaux & produits (prix libre par produit)',
+                'ZANDO : Biloko ya kotonga (ntalo libre)',
+                'MARKET: Materials & products (price set per product)',
+                'SOKO: Vifaa & bidhaa (bei huru)'
+              ),
               onClick: () => {
                 exitStandby();
                 onOpenMarket?.();
@@ -1207,7 +1219,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
             },
             {
               key: 'pay',
-              text: `PAYEZ SUR ${numbersText} · Taux : 1 $ = ${formatSpaced(rates.usdToCdf)} FC | 1 € = ${formatSpaced(rates.eurToCdf)} FC`,
+              text: `${tx(lang, 'PAYEZ SUR', 'FUTA NA', 'PAY ON', 'LIPA KWA')} ${numbersText} · ${tx(lang, 'Taux', 'Taux', 'Rate', 'Kiwango')} : 1 $ = ${formatSpaced(rates.usdToCdf)} FC | 1 € = ${formatSpaced(rates.eurToCdf)} FC`,
               onClick: () => {
                 exitStandby();
                 onOpenSubscription?.();
@@ -1217,7 +1229,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
               ? [
                   {
                     key: 'tv-ticker-custom',
-                    text: tvTickerText.trim(),
+                    text: translateDynamicContent(tvTickerText.trim(), lang),
                     onClick: () => {
                       exitStandby();
                       onOpenSubscription?.();
@@ -1229,7 +1241,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
               ? [
                   {
                     key: 'tv-latest-broadcast',
-                    text: `ANNONCE : ${latestBroadcast.trim()}`,
+                    text: `${tx(lang, 'ANNONCE', 'NSANGO', 'ANNOUNCEMENT', 'TANGAZO')} : ${translateDynamicContent(latestBroadcast.trim(), lang)}`,
                     onClick: () => {
                       exitStandby();
                       onOpenSubscription?.();
@@ -1244,11 +1256,11 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-[#FFC107] text-[#071A3E] text-xs font-black">
                   <Sparkles className="w-4 h-4" />
-                  {`TARIFS OFFICIELS FC & USD (1 $ = ${formatSpaced(rates.usdToCdf)} FC)`}
+                  {`${tx(lang, 'TARIFS OFFICIELS FC & USD', 'BA NTALO OFFICIELS FC & USD', 'OFFICIAL RATES FC & USD', 'BEI RASMI FC & USD')} (1 $ = ${formatSpaced(rates.usdToCdf)} FC)`}
                 </span>
                 {globalMessage?.enabled !== false && globalMessage?.subtitle && (
                   <span className="text-xs font-bold text-[#00C2A8]">
-                    {globalMessage.subtitle}
+                    {translateDynamicContent(globalMessage.subtitle, lang)}
                   </span>
                 )}
               </div>
@@ -1266,14 +1278,14 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
                       }}
                       className="w-full text-left font-black text-[#FFC107] hover:underline flex items-center justify-between"
                     >
-                      <span>{cat}</span>
-                      <span className="text-[10px] text-[#00C2A8]">Abonnement →</span>
+                      <span>{translateDynamicContent(cat, lang)}</span>
+                      <span className="text-[10px] text-[#00C2A8]">{tx(lang, 'Abonnement →', 'Abonnement →', 'Subscription →', 'Usajili →')}</span>
                     </button>
                     <div className="space-y-1">
                       {([
-                        { tier: 'A' as const, label: '1 Semaine (7J)' },
-                        { tier: 'B' as const, label: '15 Jours' },
-                        { tier: 'C' as const, label: '1 Mois (30J)' },
+                        { tier: 'A' as const, label: tx(lang, '1 Semaine (7J)', 'Pɔsɔ 1 (7J)', '1 Week (7D)', 'Wiki 1 (7S)') },
+                        { tier: 'B' as const, label: tx(lang, '15 Jours', 'Mikolo 15', '15 Days', 'Siku 15') },
+                        { tier: 'C' as const, label: tx(lang, '1 Mois (30J)', 'Sanza 1 (30J)', '1 Month (30D)', 'Mwezi 1 (30S)') },
                       ]).map((item) => (
                         <button
                           key={item.tier}
@@ -1308,11 +1320,11 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
                   className="text-left rounded-2xl bg-white/10 border border-white/15 hover:border-[#FFC107] p-3.5 transition-colors space-y-1"
                 >
                   <div className="flex items-center justify-between font-black text-[#FFC107]">
-                    <span>PANNEAU PUBS</span>
-                    <span className="text-[10px] text-[#00C2A8]">Publier →</span>
+                    <span>{tx(lang, 'PANNEAU PUBS', 'PANNEAU PUBS', 'AD BILLBOARD', 'UBAO WA MATANGAZO')}</span>
+                    <span className="text-[10px] text-[#00C2A8]">{tx(lang, 'Publier →', 'Bimisa →', 'Publish →', 'Chapisha →')}</span>
                   </div>
                   <p className="text-[11px] text-slate-200 leading-snug">
-                    Province : <strong>{fmtCdfUsd(pubProvinceCdf)}</strong> · Pays : <strong>{fmtCdfUsd(pubPaysCdf)}</strong> · Intl : <strong>{fmtCdfUsd(pubIntlCdf)}</strong>
+                    {tx(lang, 'Province', 'Province', 'Province', 'Mkoa')} : <strong>{fmtCdfUsd(pubProvinceCdf)}</strong> · {tx(lang, 'Pays', 'Mboka', 'Country', 'Nchi')} : <strong>{fmtCdfUsd(pubPaysCdf)}</strong> · Intl : <strong>{fmtCdfUsd(pubIntlCdf)}</strong>
                   </p>
                 </button>
                 <button
@@ -1326,11 +1338,11 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
                   className="text-left rounded-2xl bg-white/10 border border-white/15 hover:border-[#FFC107] p-3.5 transition-colors space-y-1"
                 >
                   <div className="flex items-center justify-between font-black text-[#FFC107]">
-                    <span>BIBLIOTHÈQUE</span>
-                    <span className="text-[10px] text-[#00C2A8]">Ouvrir →</span>
+                    <span>{tx(lang, 'BIBLIOTHÈQUE', 'BIBLIOTHÈQUE', 'LIBRARY', 'MAKTABA')}</span>
+                    <span className="text-[10px] text-[#00C2A8]">{tx(lang, 'Ouvrir →', 'Fungola →', 'Open →', 'Fungua →')}</span>
                   </div>
                   <p className="text-[11px] text-slate-200 leading-snug">
-                    Livres à acheter ou publier · prix libre par livre en FC / USD
+                    {tx(lang, 'Livres à acheter ou publier · prix libre par livre en FC / USD', 'Babuku ya kosomba to kobimisa · ntalo libre na FC / USD', 'Books to buy or publish · price set per book in FC / USD', 'Vitabu vya kununua au kuchapisha · bei huru kwa FC / USD')}
                   </p>
                 </button>
                 <button
@@ -1344,11 +1356,11 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
                   className="text-left rounded-2xl bg-white/10 border border-white/15 hover:border-[#FFC107] p-3.5 transition-colors space-y-1"
                 >
                   <div className="flex items-center justify-between font-black text-[#FFC107]">
-                    <span>MARCHÉ</span>
-                    <span className="text-[10px] text-[#00C2A8]">Ouvrir →</span>
+                    <span>{tx(lang, 'MARCHÉ', 'ZANDO', 'MARKET', 'SOKO')}</span>
+                    <span className="text-[10px] text-[#00C2A8]">{tx(lang, 'Ouvrir →', 'Fungola →', 'Open →', 'Fungua →')}</span>
                   </div>
                   <p className="text-[11px] text-slate-200 leading-snug">
-                    Matériaux & produits · prix libre par produit en FC / USD
+                    {tx(lang, 'Matériaux & produits · prix libre par produit en FC / USD', 'Biloko ya kotonga · ntalo libre na FC / USD', 'Materials & products · price set per product in FC / USD', 'Vifaa & bidhaa · bei huru kwa FC / USD')}
                   </p>
                 </button>
               </div>
@@ -1384,16 +1396,16 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
           <div className="w-full max-w-4xl mx-auto rounded-3xl border-2 border-[#00C2A8]/60 bg-gradient-to-br from-[#071A3E] via-[#0B2A63] to-[#041026] p-6 sm:p-10 shadow-2xl space-y-6 text-center">
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 border border-[#FFC107]/50 text-[#FFC107] text-[11px] font-black uppercase tracking-widest">
               <Sparkles className="w-3.5 h-3.5" />
-              <span>NAYOPRO · PLATEFORME OFFICIELLE</span>
+              <span>{tx(lang, 'NAYOPRO · PLATEFORME OFFICIELLE', 'NAYOPRO · PLATEFORME OFFICIELLE', 'NAYOPRO · OFFICIAL PLATFORM', 'NAYOPRO · JUKWAA RASMI')}</span>
             </div>
 
             <div className="space-y-2">
               <h2 className="font-display font-black text-2xl sm:text-4xl text-white leading-tight">
-                {officialSlogan?.trim() || resolveEffectiveSlogan(lang)}
+                {officialSlogan?.trim() ? translateDynamicContent(officialSlogan.trim(), lang) : resolveEffectiveSlogan(lang)}
               </h2>
               {latestBroadcast && latestBroadcast.trim().length > 0 && (
                 <p className="text-sm sm:text-base font-bold text-[#00C2A8] max-w-2xl mx-auto">
-                  {latestBroadcast.trim()}
+                  {translateDynamicContent(latestBroadcast.trim(), lang)}
                 </p>
               )}
             </div>
@@ -1406,7 +1418,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-left">
               <div className="rounded-2xl bg-black/35 border border-white/15 p-4 space-y-1">
-                <p className="text-[10px] font-black uppercase tracking-wider text-[#FFC107]">Taux du jour</p>
+                <p className="text-[10px] font-black uppercase tracking-wider text-[#FFC107]">{tx(lang, 'Taux du jour', 'Taux ya lelo', "Today's rates", 'Viwango vya leo')}</p>
                 <p className="text-sm sm:text-base font-black text-white font-mono-num">
                   1 $ = {formatSpaced(rates.usdToCdf)} FC
                 </p>
@@ -1416,10 +1428,10 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
               </div>
               <div className="rounded-2xl bg-black/35 border border-white/15 p-4 space-y-1 sm:col-span-2">
                 <p className="text-[10px] font-black uppercase tracking-wider text-[#00C2A8]">
-                  Rejoignez NAYOpro &amp; devenez partenaire
+                  {tx(lang, 'Rejoignez NAYOpro & devenez partenaire', 'Kota NAYOpro mpe koma moninga', 'Join NAYOpro & become a partner', 'Jiunge na NAYOpro na uwe mshirika')}
                 </p>
                 <p className="text-xs sm:text-sm font-semibold text-slate-200 leading-snug">
-                  Experts, vendeurs, fournisseurs, entreprises et auteurs : publiez vos services, vos produits, vos livres et vos campagnes publicitaires.
+                  {tx(lang, 'Experts, vendeurs, fournisseurs, entreprises et auteurs : publiez vos services, vos produits, vos livres et vos campagnes publicitaires.', 'Experts, batekisi, fournisseurs, entreprises mpe bakomi : bimisa misala, biloko, babuku mpe ba pubs na bino.', 'Experts, sellers, suppliers, companies and authors: publish your services, products, books and ad campaigns.', 'Wataalamu, wauzaji, wasambazaji, makampuni na waandishi: chapisheni huduma, bidhaa, vitabu na matangazo yenu.')}
                 </p>
               </div>
             </div>
@@ -1435,7 +1447,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
                 }}
                 className="px-5 py-3 rounded-2xl bg-[#FFC107] hover:bg-amber-300 text-[#071A3E] text-xs sm:text-sm font-black shadow-lg cursor-pointer"
               >
-                Rejoindre / S&apos;abonner
+                {tx(lang, "Rejoindre / S'abonner", 'Kota / Kosala abonnement', 'Join / Subscribe', 'Jiunge / Jisajili')}
               </button>
               <button
                 type="button"
@@ -1448,7 +1460,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
                 }}
                 className="px-5 py-3 rounded-2xl bg-[#00C2A8] hover:bg-[#00a892] text-[#071A3E] text-xs sm:text-sm font-black shadow-lg cursor-pointer"
               >
-                Devenir partenaire / Publier une pub
+                {tx(lang, 'Devenir partenaire / Publier une pub', 'Koma moninga / Bimisa pub', 'Become a partner / Post an ad', 'Kuwa mshirika / Weka tangazo')}
               </button>
             </div>
           </div>
@@ -1470,7 +1482,7 @@ export const StandbyScreensaver: React.FC<StandbyScreensaverProps> = ({
                 setIsTvVideoScrubbing(false);
                 setSlideIndex(idx);
               }}
-              aria-label={`Diapositive ${idx + 1}`}
+              aria-label={`${tx(lang, 'Diapositive', 'Diapositive', 'Slide', 'Slaidi')} ${idx + 1}`}
               className={`h-1.5 rounded-full transition-all cursor-pointer ${
                 idx === safeSlideIndex ? 'w-7 bg-[#FFC107]' : 'w-1.5 bg-white/35 hover:bg-white/60'
               }`}

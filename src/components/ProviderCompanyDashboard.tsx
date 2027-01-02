@@ -1655,7 +1655,13 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
                   'Compte efungwami ofele na Boss (etalami nanu te)',
                   'Account Activated free by Boss (unverified)'
                 )
-              : `Abonnement Validé - Catégorie ${catLabel} jusqu'au ${endDateExact} - Compte Actif`
+              : tx(
+                  lang,
+                  `Abonnement Validé - Catégorie ${catLabel} jusqu'au ${endDateExact} - Compte Actif`,
+                  `Abonnement Endimami - Catégorie ${catLabel} kino ${endDateExact} - Compte Ezali Kopela`,
+                  `Subscription Validated - Category ${catLabel} until ${endDateExact} - Active Account`,
+                  `Usajili Umethibitishwa - Kitengo ${catLabel} hadi ${endDateExact} - Akaunti Inafanya Kazi`
+                )
             : hasPendingPayment
               ? tx(lang, 'En attente d’activation — Paiement en cours de vérification', 'En attente d’activation — Futa ezali kotalama', 'Pending activation — Payment under review')
               : isExpiredOrInactive
@@ -1691,24 +1697,55 @@ export const ProviderCompanyDashboard: React.FC<ProviderCompanyDashboardProps> =
                   <div className="space-y-0.5 text-xs">
                     {isBossFreeActive ? (
                       <p className="font-bold text-amber-900">
-                        Votre compte est actif sur la plateforme grâce au Boss,{' '}
-                        <strong>sans badge vérifié ni panneau publicitaire</strong> tant qu’aucun abonnement payé et avis clients réels ne sont réunis (Règle 33).
+                        {tx(
+                          lang,
+                          'Votre compte est actif sur la plateforme grâce au Boss, sans badge vérifié ni panneau publicitaire tant qu’aucun abonnement payé et avis clients réels ne sont réunis (Règle 33).',
+                          'Compte na yo ezali kopela na ndingisa ya Boss, kasi ezali na badge vérifié te to panneau te kino okofuta abonnement (Règle 33).',
+                          'Your account is active via the Boss, without a verified badge or billboard until a paid subscription and real client reviews are met (Rule 33).',
+                          'Akaunti yako iko hai kupitia Boss, bila beji iliyothibitishwa wala bango hadi usajili uliofanyika na maoni halisi ya wateja (Kanuni 33).'
+                        )}
                       </p>
                     ) : (
                       <>
                         <p className="font-bold text-emerald-800 dark:text-emerald-300">
-                          Ton abonnement Catégorie {catLabel} finit le {endDateExact} - Il te reste{' '}
-                          <strong className="font-mono-num">{countdown.days} Jours et {countdown.hours} Heures</strong>.
+                          {tx(
+                            lang,
+                            `Ton abonnement Catégorie ${catLabel} finit le ${endDateExact} - Il te reste `,
+                            `Abonnement na yo Catégorie ${catLabel} ekosila ${endDateExact} - Etikali `,
+                            `Your Category ${catLabel} subscription ends on ${endDateExact} - Remaining: `,
+                            `Usajili wako wa Kitengo ${catLabel} unaisha ${endDateExact} - Imebaki `
+                          )}
+                          <strong className="font-mono-num">
+                            {tx(
+                              lang,
+                              `${countdown.days} Jours et ${countdown.hours} Heures`,
+                              `Mikolo ${countdown.days} mpe Ngonga ${countdown.hours}`,
+                              `${countdown.days} Days and ${countdown.hours} Hours`,
+                              `Siku ${countdown.days} na Saa ${countdown.hours}`
+                            )}
+                          </strong>.
                         </p>
                         {provider.subscriptionStartAt && (
                           <p className="text-[11px] text-slate-600 font-mono-num">
-                            Début exact : {startDateExact} · Fin exacte : {endDateExact}
+                            {tx(
+                              lang,
+                              `Début exact : ${startDateExact} · Fin exacte : ${endDateExact}`,
+                              `Ebandeli : ${startDateExact} · Suka : ${endDateExact}`,
+                              `Exact start: ${startDateExact} · Exact end: ${endDateExact}`,
+                              `Mwanzo kamili: ${startDateExact} · Mwisho kamili: ${endDateExact}`
+                            )}
                           </p>
                         )}
                       </>
                     )}
                     <p className="text-[11px] text-slate-600">
-                      Votre profil est <strong>VISIBLE et ACTIF</strong> pour tous les clients de Kinshasa et de la RDC.
+                      {tx(
+                        lang,
+                        'Votre profil est VISIBLE et ACTIF pour tous les clients de Kinshasa et de la RDC.',
+                        'Profil na yo ezali KOMONANA mpe EZALI KOPELA mpo na bakiliya nyonso ya Kinshasa mpe RDC.',
+                        'Your profile is VISIBLE and ACTIVE to all clients in Kinshasa and across the DRC.',
+                        'Wasifu wako UNAONEKANA na UPO HAI kwa wateja wote wa Kinshasa na DRC.'
+                      )}
                     </p>
                   </div>
                 ) : (

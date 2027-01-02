@@ -26,7 +26,7 @@ export const IntroIconSplash: React.FC<IntroIconSplashProps> = ({ onComplete }) 
   useEffect(() => {
     const finishTimer = window.setTimeout(() => {
       onComplete();
-    }, 2800);
+    }, 3000);
 
     return () => {
       window.clearTimeout(finishTimer);
@@ -43,18 +43,30 @@ export const IntroIconSplash: React.FC<IntroIconSplashProps> = ({ onComplete }) 
         id="scene"
         className="relative w-[300px] h-[220px] animate-nayo-colle"
       >
-        <img
+        <div
           id="bulle-bleue"
-          src={BULLE_BLEUE_SRC}
-          alt=""
-          className="absolute left-0 top-[30px] w-[150px] h-auto object-contain opacity-0 animate-nayo-vient-bleue will-change-transform"
-        />
-        <img
+          className="absolute left-0 top-[30px] w-[150px] opacity-0 animate-nayo-vient-bleue will-change-transform"
+        >
+          <img
+            src={BULLE_BLEUE_SRC}
+            alt=""
+            loading="eager"
+            decoding="sync"
+            className="w-full h-auto object-contain animate-nayo-tv-wheel will-change-transform"
+          />
+        </div>
+        <div
           id="bulle-noire"
-          src={BULLE_NOIRE_SRC}
-          alt=""
-          className="absolute right-0 top-[30px] w-[150px] h-auto object-contain opacity-0 animate-nayo-vient-noire will-change-transform"
-        />
+          className="absolute right-0 top-[30px] w-[150px] opacity-0 animate-nayo-vient-noire will-change-transform"
+        >
+          <img
+            src={BULLE_NOIRE_SRC}
+            alt=""
+            loading="eager"
+            decoding="sync"
+            className="w-full h-auto object-contain animate-nayo-tv-hands will-change-transform"
+          />
+        </div>
         <div
           id="lumiere"
           aria-hidden="true"

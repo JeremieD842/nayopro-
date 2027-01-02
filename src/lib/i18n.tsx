@@ -8,7 +8,9 @@ import {
   type SiteTranslations,
 } from './translations/index.ts';
 
-export { SITE_LANGUAGES, formatTranslation, getSiteTranslations, translations, type SiteTranslations };
+import { translateDynamicContent } from './dynamicTranslate.ts';
+
+export { SITE_LANGUAGES, formatTranslation, getSiteTranslations, translations, translateDynamicContent, type SiteTranslations };
 
 export interface Dictionary {
   heroTitleFr: string;
@@ -1141,23 +1143,23 @@ function writeCookieLang(lang: AppLanguage): void {
 export function tx(
   lang: AppLanguage,
   fr: string,
-  ln: string,
-  en: string,
+  ln?: string,
+  en?: string,
   sw?: string,
   pt?: string,
   es?: string
 ): string {
   switch (lang) {
     case 'ln':
-      return ln;
+      return ln || fr;
     case 'en':
-      return en;
+      return en || translateDynamicContent(fr, 'en');
     case 'sw':
-      return sw || en;
+      return sw || en || fr;
     case 'pt':
-      return pt || en;
+      return pt || en || fr;
     case 'es':
-      return es || en;
+      return es || en || fr;
     default:
       return fr;
   }
@@ -1315,63 +1317,6 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     </LanguageContext.Provider>
   );
 };
-
-const DYNAMIC_TRANSLATIONS_EN: Record<string, string> = {
-  'maçon': 'Mason',
-  'électricien': 'Electrician',
-  'plombier': 'Plumber',
-  'mécanicien': 'Mechanic',
-  'peintre': 'Painter',
-  'menuisier': 'Carpenter',
-  'forgeron': 'Blacksmith',
-  'soudeur': 'Welder',
-  'chauffeur': 'Driver',
-  'ingénieur': 'Engineer',
-  'architecte': 'Architect',
-  'comptable': 'Accountant',
-  'avocat': 'Lawyer',
-  'docteur': 'Doctor',
-  'infirmier': 'Nurse',
-  'pharmacie': 'Pharmacy',
-  'quincaillerie': 'Hardware store',
-  'matériaux': 'Materials',
-  'ciment': 'Cement',
-  'brique': 'Brick',
-  'sable': 'Sand',
-  'gravier': 'Gravel',
-  'fer à béton': 'Rebar',
-  'grue': 'Crane',
-  'excavatrice': 'Excavator',
-  'camion': 'Truck',
-  'location': 'Rental',
-  'vente': 'Sale',
-  'service': 'Service',
-  'entreprise': 'Company',
-  'fournisseur': 'Supplier',
-  'vendeur': 'Seller',
-  'expert': 'Expert',
-  'abonnement': 'Subscription',
-  'renouvellement': 'Renewal',
-  'actif': 'Active',
-  'expiré': 'Expired',
-  'en attente': 'Pending',
-};
-
-export function translateDynamicContent(text: string, lang: AppLanguage): string {
-  if (!text || typeof text !== 'string') return '';
-  if (lang !== 'en') return text;
-  let translated = text;
-  for (const [fr, en] of Object.entries(DYNAMIC_TRANSLATIONS_EN)) {
-    const regex = new RegExp(`\\b${fr}\\b`, 'gi');
-    translated = translated.replace(regex, (match) => {
-      if (match[0] === match[0].toUpperCase()) {
-        return en.charAt(0).toUpperCase() + en.slice(1);
-      }
-      return en;
-    });
-  }
-  return translated;
-}
 
 export function useLanguage(): LanguageContextValue {
   return useContext(LanguageContext);

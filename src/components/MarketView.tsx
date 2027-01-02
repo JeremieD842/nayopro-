@@ -34,7 +34,7 @@ import {
 import { buildCardWhatsappUrl, formatPubDate, formatWhatsappDisplay, hasCardPhone } from '../lib/cardFormat.ts';
 import { MultiPrice, useCurrency } from '../lib/currency.tsx';
 import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/formValidation.ts';
-import { formatTranslation, tx, useLanguage } from '../lib/i18n.tsx';
+import { formatTranslation, translateDynamicContent, tx, useLanguage } from '../lib/i18n.tsx';
 import {
   MAX_VIDEO_DURATION_SECONDS,
   MEDIA_UPLOAD_LIMIT_BANNER,
@@ -842,7 +842,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
       <SubscriptionStatusWidget
         currentUser={currentUser}
         compact
-        contextLabel="Page Marché"
+        contextLabel={tx(lang, 'Page Marché', 'Lokasa ya Zando', 'Market Page', 'Ukurasa wa Soko')}
         onRenewSubscription={(planId) => {
           if (onOpenSubscription) onOpenSubscription(planId);
           else onBecomeSeller();
@@ -1242,9 +1242,9 @@ export const MarketView: React.FC<MarketViewProps> = ({
                       </span>
                       <span className="shrink-0 font-semibold">{formatPubDate(mat.createdAt)}</span>
                     </div>
-                    <h2 className="font-display font-black text-base text-slate-900 dark:text-white mt-1 leading-snug">{mat.name}</h2>
+                    <h2 className="font-display font-black text-base text-slate-900 dark:text-white mt-1 leading-snug">{translateDynamicContent(mat.name, lang)}</h2>
                     <p className="text-xs font-semibold text-[#071A3E] dark:text-[#00C2A8] mt-1 truncate">
-                      {tx(lang, 'Vendeur', 'Moteki', 'Seller', 'Muuzaji')} : {mat.supplier}
+                      {tx(lang, 'Vendeur', 'Moteki', 'Seller', 'Muuzaji')} : {translateDynamicContent(mat.supplier, lang)}
                       {mat.stockQuantityLabel ? ` · ${tx(lang, 'Stock', 'Stock', 'Stock', 'Akiba')} : ${mat.stockQuantityLabel}` : ''}
                     </p>
                     <p className="text-xs font-mono-num font-bold text-slate-600 dark:text-emerald-300 mt-0.5 truncate">
@@ -1902,7 +1902,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
                           <div>
                             <label className="w-full h-10 rounded-lg border border-dashed border-[#00C2A8] bg-white dark:bg-slate-900 px-3 flex items-center justify-center gap-2 cursor-pointer font-bold text-[#071A3E] dark:text-white">
                               <Upload className="w-4 h-4 text-[#00C2A8]" />
-                              <span>{reserveCaptureUrl ? 'Capture Mobile Money chargée ✓' : 'Envoyer la preuve (Capture d’écran) *'}</span>
+                              <span>{reserveCaptureUrl ? tx(lang, 'Capture Mobile Money chargée ✓', 'Capture Mobile Money etiami ✓', 'Mobile Money screenshot uploaded ✓', 'Picha ya Mobile Money imepakiwa ✓') : tx(lang, 'Envoyer la preuve (Capture d’écran) *', 'Tinda preuve (Capture d’écran) *', 'Upload proof (Screenshot) *', 'Pakia uthibitisho (Picha) *')}</span>
                               <input
                                 type="file"
                                 accept="image/*"
@@ -1915,7 +1915,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
                                     setReserveCaptureUrl(dataUrl);
                                     setReserveError(null);
                                   } catch {
-                                    setReserveError('Impossible de lire l’image de capture.');
+                                    setReserveError(tx(lang, 'Impossible de lire l’image de capture.', 'Ekoki te kotanga fɔtɔ ya capture.', 'Unable to read screenshot image.', 'Imeshindwa kusoma picha.'));
                                   }
                                 }}
                               />
@@ -1975,7 +1975,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
                 type="button"
                 onClick={() => setShowSellModal(false)}
                 className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500"
-                aria-label="Fermer"
+                aria-label={tx(lang, 'Fermer', 'Kanga', 'Close', 'Funga')}
               >
                 <X className="w-5 h-5" />
               </button>
@@ -2167,7 +2167,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
               {sellSaving
                 ? tx(lang, 'Publication en cours...', 'Ezali kobimisa...', 'Publishing...', 'Inachapisha...')
                 : sellMediaUploading
-                  ? `Chargement média ${sellMediaProgress}%...`
+                  ? `${tx(lang, 'Chargement média', 'Ezali kotya média', 'Uploading media', 'Inapakia media')} ${sellMediaProgress}%...`
                   : tx(lang, 'Publier ce produit maintenant', 'Bimisa eloko sikoyo', 'Publish this product now', 'Chapisha bidhaa hii sasa')}
             </button>
           </form>

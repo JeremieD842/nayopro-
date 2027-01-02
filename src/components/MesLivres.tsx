@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { BookMarked, BookOpen, ShieldCheck, ShoppingBag } from 'lucide-react';
 import { getAuthToken } from '../lib/api.ts';
+import { tx, useLanguage } from '../lib/i18n.tsx';
 
 interface BookItem {
   id: string;
@@ -22,6 +23,7 @@ interface MesLivresProps {
 }
 
 export const MesLivres: React.FC<MesLivresProps> = ({ userEmail, onReadBook }) => {
+  const { lang } = useLanguage();
   const [myBooks, setMyBooks] = useState<BookItem[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -63,21 +65,21 @@ export const MesLivres: React.FC<MesLivresProps> = ({ userEmail, onReadBook }) =
           <BookMarked className="w-8 h-8" />
         </div>
         <div>
-          <h2 className="text-2xl font-extrabold text-white">Mes Livres & Bibliothèque Personnelle</h2>
-          <p className="text-sm text-slate-400">Retrouvez tous vos ouvrages achetés ou déposés en tant qu'auteur</p>
+          <h2 className="text-2xl font-extrabold text-white">{tx(lang, 'Mes Livres & Bibliothèque Personnelle', 'Buku na Ngai & Bibliothèque', 'My Books & Personal Library', 'Vitabu Vyangu & Maktaba Binafsi')}</h2>
+          <p className="text-sm text-slate-400">{tx(lang, "Retrouvez tous vos ouvrages achetés ou déposés en tant qu'auteur", 'Buku nyonso osombi to otindi lokola mokomi', 'Find all your purchased or author-submitted books', 'Pata vitabu vyako vyote ulivyonunua au kuwasilisha')}</p>
         </div>
       </div>
 
       {loading ? (
         <div className="text-center py-20">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500 mx-auto mb-4"></div>
-          <p className="text-slate-400">Chargement de vos ouvrages...</p>
+          <p className="text-slate-400">{tx(lang, 'Chargement de vos ouvrages...', 'Kotia buku na yo...', 'Loading your books...', 'Inapakia vitabu vyako...')}</p>
         </div>
       ) : myBooks.length === 0 ? (
         <div className="text-center py-16 bg-slate-950/50 rounded-2xl border border-slate-800">
           <BookMarked className="w-16 h-16 text-slate-600 mx-auto mb-3" />
-          <h3 className="text-lg font-bold text-white mb-1">Votre bibliothèque est vide</h3>
-          <p className="text-sm text-slate-400 mb-6">Vous n'avez pas encore acquis ou déposé d'ouvrages.</p>
+          <h3 className="text-lg font-bold text-white mb-1">{tx(lang, 'Votre bibliothèque est vide', 'Bibliothèque na yo ezali mpamba', 'Your library is empty', 'Maktaba yako haina vitabu')}</h3>
+          <p className="text-sm text-slate-400 mb-6">{tx(lang, "Vous n'avez pas encore acquis ou déposé d'ouvrages.", 'Ozwi to otindi nanu buku te.', 'You have not acquired or submitted any books yet.', 'Bado hujanunua au kuwasilisha kitabu chochote.')}</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -88,8 +90,8 @@ export const MesLivres: React.FC<MesLivresProps> = ({ userEmail, onReadBook }) =
                   {book.category} • {book.language.toUpperCase()}
                 </span>
                 <h4 className="text-lg font-bold text-white mt-3">{book.title}</h4>
-                <p className="text-sm text-slate-300 mt-1">Par {book.authorName}</p>
-                <p className="text-xs font-semibold text-amber-300 mt-1">👁️ {book.vues_total ?? 0} vues</p>
+                <p className="text-sm text-slate-300 mt-1">{tx(lang, 'Par', 'Na', 'By', 'Na')} {book.authorName}</p>
+                <p className="text-xs font-semibold text-amber-300 mt-1">👁️ {book.vues_total ?? 0} {tx(lang, 'vues', 'botali', 'views', 'maoni')}</p>
                 <p className="text-xs text-slate-400 mt-2 line-clamp-3">{book.summary}</p>
               </div>
 
@@ -98,7 +100,7 @@ export const MesLivres: React.FC<MesLivresProps> = ({ userEmail, onReadBook }) =
                   onClick={() => onReadBook(book)}
                   className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl font-bold text-xs transition flex items-center gap-2 shadow-lg shadow-blue-600/30"
                 >
-                  <BookOpen className="w-4 h-4" /> Lire l'ouvrage
+                  <BookOpen className="w-4 h-4" /> {tx(lang, "Lire l'ouvrage", 'Tanga buku', 'Read book', 'Soma kitabu')}
                 </button>
               </div>
             </div>

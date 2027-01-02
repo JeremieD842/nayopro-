@@ -24,7 +24,7 @@ import { uploadUserMediaToStorage } from '../lib/firestoreSync.ts';
 import { mirrorEspacePostToFirestore } from '../lib/publicationsResilience.ts';
 import { formatPriceInCurrency } from '../lib/currencyMath.ts';
 import { fieldErrorClass, FieldErrorText, focusAndShakeField } from '../lib/formValidation.ts';
-import { tx, useLanguage } from '../lib/i18n.tsx';
+import { translateDynamicContent, tx, useLanguage } from '../lib/i18n.tsx';
 import {
   MAX_VIDEO_DURATION_SECONDS,
   MEDIA_UPLOAD_LIMIT_BANNER,
@@ -171,7 +171,7 @@ export const EspaceNayoView: React.FC<EspaceNayoViewProps> = ({
       }
       setMediaUploading(true);
       setMediaProgress(5);
-      setMediaStatus(`Chargement photo (${(file.size / (1024 * 1024)).toFixed(1)} Mo)...`);
+      setMediaStatus(`${tx(lang, 'Chargement photo', 'Ezali kotya fɔtɔ', 'Uploading photo', 'Inapakia picha')} (${(file.size / (1024 * 1024)).toFixed(1)} MB)...`);
       try {
         if (file.size <= 4_000_000) {
           const compressed = await compressImageFile(file, 1024, 0.78);
@@ -215,12 +215,12 @@ export const EspaceNayoView: React.FC<EspaceNayoViewProps> = ({
       return;
     }
     if (dur > MAX_VIDEO_DURATION_SECONDS) {
-      setFeedback({ type: 'err', text: 'Vidéo trop longue (max 5 minutes / 500 Mo).' });
+      setFeedback({ type: 'err', text: tx(lang, 'Vidéo trop longue (max 5 minutes / 500 Mo).', 'Video eleki molai (max miniti 5 / 500 Mo).', 'Video too long (max 5 minutes / 500 MB).', 'Video ni ndefu mno (upeo dakika 5 / 500 MB).') });
       return;
     }
     setMediaUploading(true);
     setMediaProgress(2);
-    setMediaStatus(`Compression auto & envoi vidéo (${(file.size / (1024 * 1024)).toFixed(1)} Mo)...`);
+    setMediaStatus(`${tx(lang, 'Compression auto & envoi vidéo', 'Ezali kotinda video', 'Compressing & uploading video', 'Inapakia video')} (${(file.size / (1024 * 1024)).toFixed(1)} MB)...`);
     try {
       const url = await uploadUserMediaToStorage(file, {
         onProgress: (pct) => setMediaProgress(Math.max(2, Math.min(100, Math.round(pct)))),
@@ -231,7 +231,7 @@ export const EspaceNayoView: React.FC<EspaceNayoViewProps> = ({
     } catch (err) {
       setFeedback({
         type: 'err',
-        text: err instanceof Error ? err.message : "Échec de l'envoi vidéo.",
+        text: err instanceof Error ? err.message : tx(lang, "Échec de l'envoi vidéo.", 'Kotinda video ekweyi.', 'Video upload failed.', 'Upakiaji wa video umeshindwa.'),
       });
     } finally {
       setMediaUploading(false);
@@ -336,7 +336,7 @@ export const EspaceNayoView: React.FC<EspaceNayoViewProps> = ({
     if (threat.malicious) {
       setFieldErrors((prev) => ({
         ...prev,
-        [fieldKey]: 'Contenu bloqué pour raisons de sécurité.',
+        [fieldKey]: tx(lang, 'Contenu bloqué pour raisons de sécurité.', 'Makambo ekangami mpo na bokɛngɛli.', 'Content blocked for security reasons.', 'Maudhui yamezuiwa kwa sababu za kiusalama.'),
       }));
       focusAndShakeField(fieldKey);
       return;
@@ -657,7 +657,7 @@ export const EspaceNayoView: React.FC<EspaceNayoViewProps> = ({
           {(mediaUploading || mediaProgress > 0) && (
             <div className="p-3 rounded-xl bg-slate-50 border border-[#00C2A8]/50 space-y-1.5">
               <div className="flex items-center justify-between text-xs font-bold text-[#071A3E]">
-                <span className="truncate">{mediaStatus || 'Chargement média...'}</span>
+                <span className="truncate">{mediaStatus || tx(lang, 'Chargement média...', 'Ezali kotya média...', 'Uploading media...', 'Inapakia media...')}</span>
                 <span className="font-mono-num">{mediaProgress}%</span>
               </div>
               <div className="w-full h-2.5 rounded-full bg-slate-200 overflow-hidden">
@@ -749,7 +749,7 @@ export const EspaceNayoView: React.FC<EspaceNayoViewProps> = ({
                         <span className="font-mono-num text-[11px] font-bold text-[#0A2A5E] bg-slate-100 px-2 py-0.5 rounded-md">
                           {post.authorMatricule}
                         </span>
-                        <span className="text-xs text-slate-500">· {post.authorRole}</span>
+                        <span className="text-xs text-slate-500">· {translateDynamicContent(post.authorRole, lang)}</span>
                       </div>
                       <div className="flex items-center gap-1.5 text-xs text-slate-500 mt-0.5">
                         <MapPin className="w-3.5 h-3.5 text-[#00C2A8]" />
@@ -774,8 +774,8 @@ export const EspaceNayoView: React.FC<EspaceNayoViewProps> = ({
                 </div>
 
                 <div>
-                  <h3 className="text-base sm:text-lg font-extrabold text-slate-900">{post.title}</h3>
-                  <p className="text-sm text-slate-700 mt-1 whitespace-pre-line">{post.description}</p>
+                  <h3 className="text-base sm:text-lg font-extrabold text-slate-900">{translateDynamicContent(post.title, lang)}</h3>
+                  <p className="text-sm text-slate-700 mt-1 whitespace-pre-line">{translateDynamicContent(post.description, lang)}</p>
                 </div>
 
                 {(post.priceCdf || post.quantityLabel || post.deliveryToday) && (

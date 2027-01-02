@@ -1273,14 +1273,26 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
 
         <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-white">
           {SHOW_STRIPE_CARD_PAYMENT
-            ? 'Abonnement NAYO PRO (Mobile Money CDF · Carte Stripe USD/EUR)'
-            : 'Abonnement NAYO PRO (Mobile Money CDF)'}
+            ? tx(lang, 'Abonnement NAYO PRO (Mobile Money CDF · Carte Stripe USD/EUR)', 'Abonnement NAYO PRO (Mobile Money CDF · Carte Stripe USD/EUR)', 'NAYO PRO Subscription (Mobile Money CDF · Stripe Card USD/EUR)', 'Usajili wa NAYO PRO (Mobile Money CDF · Kadi ya Stripe USD/EUR)')
+            : tx(lang, 'Abonnement NAYO PRO (Mobile Money CDF)', 'Abonnement NAYO PRO (Mobile Money CDF)', 'NAYO PRO Subscription (Mobile Money CDF)', 'Usajili wa NAYO PRO (Mobile Money CDF)')}
         </h1>
 
         <p className="text-sm text-slate-200 max-w-3xl leading-relaxed">
           {SHOW_STRIPE_CARD_PAYMENT
-            ? '4 durées exactes à la seconde : 1 Jour (24 heures), 4 Jours, 1 Semaine (7 Jours), 1 Mois (30 Jours). Payez en RDC via Mobile Money (PawaPay ou référence SMS manuelle) ou depuis la diaspora par Carte Bancaire internationale (USD / EUR via Stripe, activation automatique immédiate).'
-            : '4 durées exactes à la seconde : 1 Jour (24 heures), 4 Jours, 1 Semaine (7 Jours), 1 Mois (30 Jours). Payez via PawaPay (Mobile Money) ou par référence SMS manuelle.'}
+            ? tx(
+                lang,
+                '4 durées exactes à la seconde : 1 Jour (24 heures), 4 Jours, 1 Semaine (7 Jours), 1 Mois (30 Jours). Payez en RDC via Mobile Money (PawaPay ou référence SMS manuelle) ou depuis la diaspora par Carte Bancaire internationale (USD / EUR via Stripe, activation automatique immédiate).',
+                'Ntango 4 ya sikisiki : Mokolo 1 (24h), Mikolo 4, Poso 1 (7J), Sanza 1 (30J). Futa na RDC na Mobile Money (PawaPay to SMS) to na Carte Bancaire (USD / EUR na Stripe).',
+                '4 exact durations: 1 Day (24 hours), 4 Days, 1 Week (7 Days), 1 Month (30 Days). Pay in DRC via Mobile Money (PawaPay or manual SMS reference) or from abroad by international Card (USD / EUR via Stripe, instant auto-activation).',
+                'Muda 4 kamili: Siku 1 (Saa 24), Siku 4, Wiki 1 (Siku 7), Mwezi 1 (Siku 30). Lipa DRC kupitia Mobile Money (PawaPay au SMS) au Kadi ya kimataifa (USD / EUR kupitia Stripe).'
+              )
+            : tx(
+                lang,
+                '4 durées exactes à la seconde : 1 Jour (24 heures), 4 Jours, 1 Semaine (7 Jours), 1 Mois (30 Jours). Payez via PawaPay (Mobile Money) ou par référence SMS manuelle.',
+                'Ntango 4 ya sikisiki : Mokolo 1 (24h), Mikolo 4, Poso 1 (7J), Sanza 1 (30J). Futa na PawaPay (Mobile Money) to na SMS.',
+                '4 exact durations: 1 Day (24 hours), 4 Days, 1 Week (7 Days), 1 Month (30 Days). Pay via PawaPay (Mobile Money) or manual SMS reference.',
+                'Muda 4 kamili: Siku 1 (Saa 24), Siku 4, Wiki 1 (Siku 7), Mwezi 1 (Siku 30). Lipa kupitia PawaPay (Mobile Money) au SMS.'
+              )}
         </p>
 
         <p className="text-xs font-bold text-[#00C2A8]">
@@ -1298,7 +1310,7 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
         currentUser={currentUser}
         currentProvider={currentProvider}
         showInvoices
-        contextLabel="Statut & Factures"
+        contextLabel={tx(lang, 'Statut & Factures', 'Statut & Ba Factures', 'Status & Invoices', 'Hali & Ankara')}
         onRenewSubscription={(planId) => {
           if (planId) setSelectedPlanId(planId);
           document.getElementById('pawapay-primary-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1313,10 +1325,10 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[#00C2A8]/15 text-[#071A3E] dark:text-[#00C2A8] text-[11px] font-black uppercase">
-              Système Principal N°1 · Automatique
+              {tx(lang, 'Système Principal N°1 · Automatique', 'Système N°1 · Automatique', 'Primary System #1 · Automatic', 'Mfumo Mkuu #1 · Otomatiki')}
             </span>
             <h2 className="font-display font-black text-xl text-[#071A3E] dark:text-white mt-1.5">
-              Activer ou Renouveler mon Abonnement via PawaPay
+              {tx(lang, 'Activer ou Renouveler mon Abonnement via PawaPay', 'Fungola to Futela Abonnement na PawaPay', 'Activate or Renew My Subscription via PawaPay', 'Washa au Sasisha Usajili Wangu kupitia PawaPay')}
             </h2>
           </div>
           <span className="px-3.5 py-1.5 rounded-xl bg-[#071A3E] text-[#FFC107] font-mono-num text-sm font-black">
@@ -1327,7 +1339,7 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
         {/* Étape 1 : Choix parmi les 4 durées exactes */}
         <div className="space-y-2">
           <label className="block text-xs font-black text-slate-700 dark:text-slate-200 uppercase">
-            1. Choisissez votre durée d&apos;abonnement :
+            {tx(lang, "1. Choisissez votre durée d'abonnement :", '1. Pona ntango ya abonnement na yo :', '1. Choose your subscription duration:', '1. Chagua muda wa usajili wako:')}
           </label>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {SUBSCRIPTION_PLANS.map((plan) => {
@@ -1812,21 +1824,21 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
       <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 space-y-4 shadow-sm overflow-x-auto">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-display font-extrabold text-base text-[#071A3E] dark:text-white uppercase tracking-wider">
-            Grille Officielle des Tarifs d’Abonnement (4 Durées · CDF uniquement)
+            {tx(lang, 'Grille Officielle des Tarifs d’Abonnement (4 Durées · CDF uniquement)', 'Talo ya Abonnement (Ntango 4 · CDF kaka)', 'Official Subscription Pricing Table (4 Durations · CDF only)', 'Jedwali Rasmi la Bei za Usajili (Muda 4 · CDF pekee)')}
           </h2>
           <span className="text-xs text-slate-500">
-            1 Jour (24h) · 4 Jours · 1 Semaine (7J) · 1 Mois (30J)
+            {tx(lang, '1 Jour (24h) · 4 Jours · 1 Semaine (7J) · 1 Mois (30J)', 'Mokolo 1 (24h) · Mikolo 4 · Poso 1 (7J) · Sanza 1 (30J)', '1 Day (24h) · 4 Days · 1 Week (7D) · 1 Month (30D)', 'Siku 1 (24h) · Siku 4 · Wiki 1 (7D) · Mwezi 1 (30D)')}
           </span>
         </div>
 
         <table className="w-full text-left text-xs border-collapse">
           <thead>
             <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-500 font-bold">
-              <th className="py-2.5 px-3">PROFIL</th>
-              <th className="py-2.5 px-3">1 Jour (24 heures)</th>
-              <th className="py-2.5 px-3">4 Jours</th>
-              <th className="py-2.5 px-3">1 Semaine (7 Jours)</th>
-              <th className="py-2.5 px-3">1 Mois (30 Jours)</th>
+              <th className="py-2.5 px-3">{tx(lang, 'PROFIL', 'PROFIL', 'PROFILE', 'WASIFU')}</th>
+              <th className="py-2.5 px-3">{tx(lang, '1 Jour (24 heures)', 'Mokolo 1 (24h)', '1 Day (24 hours)', 'Siku 1 (saa 24)')}</th>
+              <th className="py-2.5 px-3">{tx(lang, '4 Jours', 'Mikolo 4', '4 Days', 'Siku 4')}</th>
+              <th className="py-2.5 px-3">{tx(lang, '1 Semaine (7 Jours)', 'Poso 1 (7 Jours)', '1 Week (7 Days)', 'Wiki 1 (Siku 7)')}</th>
+              <th className="py-2.5 px-3">{tx(lang, '1 Mois (30 Jours)', 'Sanza 1 (30 Jours)', '1 Month (30 Days)', 'Mwezi 1 (Siku 30)')}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-medium">
@@ -2375,7 +2387,7 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowConditionsModal(false)}
-                      aria-label="Fermer"
+                      aria-label={tx(lang, 'Fermer', 'Kanga', 'Close', 'Funga')}
                       className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white ml-1"
                     >
                       <X className="w-4 h-4" />
@@ -2493,7 +2505,7 @@ export const SubscriptionPage: React.FC<SubscriptionPageProps> = ({
                 type="button"
                 onClick={() => setPawaPayConfirmOpen(false)}
                 className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer"
-                aria-label="Fermer"
+                aria-label={tx(lang, 'Fermer', 'Kanga', 'Close', 'Funga')}
               >
                 <X className="w-4 h-4" />
               </button>

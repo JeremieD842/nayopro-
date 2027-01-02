@@ -89,24 +89,36 @@ export const NayoLivingLogo: React.FC<NayoLivingLogoProps> = ({
           isReduced ? '' : 'animate-nayo-living-glow'
         }`}
       >
-        <img
-          src={BULLE_BLEUE_SRC}
-          alt=""
-          loading="eager"
-          decoding="async"
-          className={`object-contain select-none z-10 ${iconConfig.blue} ${
-            isReduced ? '' : 'animate-nayo-living-wheel'
+        <span
+          className={`shrink-0 z-10 flex items-center justify-center ${iconConfig.blue} ${
+            isReduced ? '' : 'animate-nayo-living-blue'
           }`}
-        />
-        <img
-          src={BULLE_NOIRE_SRC}
-          alt=""
-          loading="eager"
-          decoding="async"
-          className={`object-contain select-none z-0 ${iconConfig.black} ${
-            isReduced ? '' : 'animate-nayo-living-hands'
+        >
+          <img
+            src={BULLE_BLEUE_SRC}
+            alt=""
+            loading="eager"
+            decoding="sync"
+            className={`w-full h-full object-contain select-none will-change-transform ${
+              isReduced ? '' : 'animate-nayo-living-wheel'
+            }`}
+          />
+        </span>
+        <span
+          className={`shrink-0 z-0 flex items-center justify-center ${iconConfig.black} ${
+            isReduced ? '' : 'animate-nayo-living-black'
           }`}
-        />
+        >
+          <img
+            src={BULLE_NOIRE_SRC}
+            alt=""
+            loading="eager"
+            decoding="sync"
+            className={`w-full h-full object-contain select-none will-change-transform ${
+              isReduced ? '' : 'animate-nayo-living-hands'
+            }`}
+          />
+        </span>
       </div>
 
       {/* Nom exact demandé par le Boss : nayo.PRO */}

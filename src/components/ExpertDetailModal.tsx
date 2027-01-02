@@ -27,7 +27,7 @@ import {
   type GeoPoint,
 } from '../lib/geo.ts';
 import type { ExpertProfile, Review, UserAccount } from '../types.ts';
-import { tx, useLanguage } from '../lib/i18n.tsx';
+import { translateDynamicContent, tx, useLanguage } from '../lib/i18n.tsx';
 import { ExpertAvatar, RealizationVisual } from './BrandVisuals.tsx';
 import { DrcLocationFields } from './DrcLocationFields.tsx';
 
@@ -252,7 +252,7 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
           <div className="flex items-start gap-4">
             <ExpertAvatar name={expert.name} avatarKey={expert.avatarKey} size="lg" />
             <div className="flex-1 min-w-0">
-              <p className="font-display font-bold text-base text-[#0A2A5E]">{expert.profession}</p>
+              <p className="font-display font-bold text-base text-[#0A2A5E]">{translateDynamicContent(expert.profession, lang)}</p>
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
                 <span className="inline-flex items-center gap-1">
                   <MapPin className="w-3.5 h-3.5 text-[#00C2A8]" />
@@ -299,7 +299,7 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
                   return effectivePriceCdf ? (
                     <MultiPrice amountCdf={effectivePriceCdf} inline size="xs" />
                   ) : (
-                    <span className="font-mono-num font-bold text-[#0A2A5E]">{expert.priceLabel}</span>
+                    <span className="font-mono-num font-bold text-[#0A2A5E]">{translateDynamicContent(expert.priceLabel || '', lang)}</span>
                   );
                 })()}
                 {(expert.verificationTier === 'VERIFIE' || expert.verified) ? (
@@ -793,7 +793,7 @@ export const ExpertDetailModal: React.FC<ExpertDetailModalProps> = ({
             }`}
           >
             <Heart className={`w-4 h-4 ${isFollowed ? 'fill-pink-500 text-pink-500' : 'text-pink-500'}`} />
-            {isFollowed ? 'Suivi ✓' : 'Suivre'}
+            {isFollowed ? tx(lang, 'Suivi ✓', 'Olandaki ✓', 'Following ✓', 'Unamfuata ✓') : tx(lang, 'Suivre', 'Landa', 'Follow', 'Fuata')}
           </button>
           {onStartConversation && (
             <button

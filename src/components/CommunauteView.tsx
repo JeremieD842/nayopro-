@@ -33,6 +33,7 @@ import {
 } from '../lib/publicationsResilience.ts';
 import type { ExpertProfile } from '../types.ts';
 import { PublicationsVillePanel } from './PublicationsVillePanel.tsx';
+import { tx, useLanguage } from '../lib/i18n.tsx';
 
 interface CommunauteViewProps {
   onNavigateBibliotheque: () => void;
@@ -78,6 +79,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
   currentUserName = '',
   isAdmin = false,
 }) => {
+  const { lang } = useLanguage();
   const [recherchePro, setRecherchePro] = useState(initialThemeFilter || '');
   const [publications, setPublications] = useState<CommunautePublication[]>([]);
   const [groupes, setGroupes] = useState<CommunauteGroupe[]>([]);
@@ -134,8 +136,8 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
         if (!pubsRes.ok) {
           notice =
             res.items.length > 0
-              ? 'Connexion Firebase temporairement interrompue : affichage des dernières publications réelles connues (aucun exemple démo).'
-              : 'Impossible de lire les publications Communauté depuis Firebase pour le moment. Réessayez dans un instant.';
+              ? tx(lang, 'Connexion Firebase temporairement interrompue : affichage des dernières publications réelles connues (aucun exemple démo).', 'Connexion Firebase ekatanaki mwa moke : tozali kolakisa mikanda ya solo ya suka.', 'Firebase connection temporarily interrupted: showing latest known real posts (no demo examples).', 'Muunganisho wa Firebase umekatika kwa muda: inaonyesha machapisho halisi ya mwisho.')
+              : tx(lang, 'Impossible de lire les publications Communauté depuis Firebase pour le moment. Réessayez dans un instant.', 'Ekoki te kotanga mikanda ya Communauté sikoyo. Meka lisusu.', 'Unable to read Community posts from Firebase right now. Please retry shortly.', 'Imeshindwa kusoma machapisho ya Jumuiya kwa sasa. Jaribu tena.');
         }
         return res.items;
       });
@@ -149,8 +151,8 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
         if (!grpsRes.ok && !notice) {
           notice =
             res.items.length > 0
-              ? 'Connexion Firebase temporairement interrompue : affichage des derniers groupes réels connus.'
-              : 'Impossible de lire les groupes Communauté depuis Firebase pour le moment.';
+              ? tx(lang, 'Connexion Firebase temporairement interrompue : affichage des derniers groupes réels connus.', 'Connexion Firebase ekatanaki : tozali kolakisa ba groupes ya solo ya suka.', 'Firebase connection temporarily interrupted: showing latest known real groups.', 'Muunganisho wa Firebase umekatika: inaonyesha vikundi halisi vya mwisho.')
+              : tx(lang, 'Impossible de lire les groupes Communauté depuis Firebase pour le moment.', 'Ekoki te kotanga ba groupes ya Communauté sikoyo.', 'Unable to read Community groups from Firebase right now.', 'Imeshindwa kusoma vikundi vya Jumuiya kwa sasa.');
         }
         return res.items;
       });
@@ -160,7 +162,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [isAdmin]);
+  }, [isAdmin, lang]);
 
   useEffect(() => {
     void loadData();
@@ -172,7 +174,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
     if (!clean) return;
     if (!firebaseUid) {
       setFeedback({
-        text: 'Connectez-vous avec votre compte Google/Firebase pour publier dans la Communauté.',
+        text: tx(lang, 'Connectez-vous avec votre compte Google/Firebase pour publier dans la Communauté.', 'Kota na compte na yo ya Google/Firebase mpo na kokoma na Communauté.', 'Sign in with your Google/Firebase account to post in the Community.', 'Ingia na akaunti yako ya Google/Firebase kuchapisha katika Jumuiya.'),
         ok: false,
       });
       return;
@@ -182,10 +184,10 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
     try {
       await publierCommunaute(firebaseUid, clean, selectedGroupeId, currentUserName || 'Membre NAYOpro');
       setNewTexte('');
-      setFeedback({ text: 'Publication envoyée ! Elle sera visible en public après approbation de l’Administrateur.', ok: true });
+      setFeedback({ text: tx(lang, 'Publication envoyée ! Elle sera visible en public après approbation de l’Administrateur.', 'Mokanda etindami ! Ekomonana soki Admin andimi.', 'Post submitted! It will appear publicly after Admin approval.', 'Chapisho limetumwa! Litaonekana baada ya idhini ya Msimamizi.'), ok: true });
       await loadData();
     } catch {
-      setFeedback({ text: "Impossible d'envoyer la publication. Vérifiez votre connexion.", ok: false });
+      setFeedback({ text: tx(lang, "Impossible d'envoyer la publication. Vérifiez votre connexion.", 'Ekoki te kotinda mokanda. Tala connexion na yo.', 'Unable to send post. Check your connection.', 'Imeshindwa kutuma chapisho. Angalia mtandao wako.'), ok: false });
     } finally {
       setSubmitting(false);
     }
@@ -196,7 +198,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
     if (!clean) return;
     if (!firebaseUid) {
       setFeedback({
-        text: 'Connectez-vous avec votre compte pour commenter dans la Communauté.',
+        text: tx(lang, 'Connectez-vous avec votre compte pour commenter dans la Communauté.', 'Kota na compte na yo mpo na kopesa likanisi na Communauté.', 'Sign in with your account to comment in the Community.', 'Ingia na akaunti yako kutoa maoni katika Jumuiya.'),
         ok: false,
       });
       return;
@@ -213,9 +215,9 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
       });
       setCommentTexte('');
       setCommentTargetId(null);
-      setFeedback({ text: 'Commentaire enregistré !', ok: true });
+      setFeedback({ text: tx(lang, 'Commentaire enregistré !', 'Likanisi ekomami !', 'Comment saved!', 'Maoni yamehifadhiwa!'), ok: true });
     } catch {
-      setFeedback({ text: "Impossible d'envoyer le commentaire.", ok: false });
+      setFeedback({ text: tx(lang, "Impossible d'envoyer le commentaire.", 'Ekoki te kotinda likanisi.', 'Unable to send comment.', 'Imeshindwa kutuma maoni.'), ok: false });
     } finally {
       setCommentBusy(false);
     }
@@ -224,7 +226,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
   const handleRejoindre = async (groupeId: string, nomGroupe: string) => {
     if (!firebaseUid) {
       setFeedback({
-        text: 'Connectez-vous avec votre compte pour rejoindre ce groupe.',
+        text: tx(lang, 'Connectez-vous avec votre compte pour rejoindre ce groupe.', 'Kota na compte na yo mpo na kokota na groupe oyo.', 'Sign in with your account to join this group.', 'Ingia na akaunti yako kujiunga na kikundi hiki.'),
         ok: false,
       });
       return;
@@ -238,15 +240,15 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
       await rejoindreGroupe(firebaseUid, groupeId);
       setMesGroupes((prev) => [...prev, groupeId]);
       setSelectedGroupeId(groupeId);
-      setFeedback({ text: `Vous avez rejoint le groupe « ${nomGroupe} » !`, ok: true });
+      setFeedback({ text: tx(lang, `Vous avez rejoint le groupe « ${nomGroupe} » !`, `Okoti na groupe « ${nomGroupe} » !`, `You joined the group "${nomGroupe}"!`, `Umejiunga na kikundi "${nomGroupe}"!`), ok: true });
     } catch {
-      setFeedback({ text: 'Impossible de rejoindre ce groupe pour le moment.', ok: false });
+      setFeedback({ text: tx(lang, 'Impossible de rejoindre ce groupe pour le moment.', 'Ekoki te kokota na groupe oyo sikoyo.', 'Unable to join this group right now.', 'Imeshindwa kujiunga na kikundi hiki kwa sasa.'), ok: false });
     }
   };
 
   const handleLike = async (pubId: string) => {
     if (!firebaseUid) {
-      setFeedback({ text: 'Connectez-vous pour aimer une publication.', ok: false });
+      setFeedback({ text: tx(lang, 'Connectez-vous pour aimer une publication.', 'Kota mpo na kosepela na mokanda.', 'Sign in to like a post.', 'Ingia kupenda chapisho.'), ok: false });
       return;
     }
     try {
@@ -267,10 +269,10 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
       await creerGroupeAdmin(adminGrpNom, adminGrpTheme, adminGrpDesc);
       setAdminGrpNom('');
       setAdminGrpDesc('');
-      setFeedback({ text: 'Groupe créé dans la Communauté !', ok: true });
+      setFeedback({ text: tx(lang, 'Groupe créé dans la Communauté !', 'Groupe esalemi na Communauté !', 'Group created in the Community!', 'Kikundi kimeundwa katika Jumuiya!'), ok: true });
       await loadData();
     } catch {
-      setFeedback({ text: 'Création de groupe réservée à l’Admin.', ok: false });
+      setFeedback({ text: tx(lang, 'Création de groupe réservée à l’Admin.', 'Kosala groupe ezali kaka mpo na Admin.', 'Group creation is reserved for Admin.', 'Kuunda kikundi ni kwa Msimamizi pekee.'), ok: false });
     }
   };
 
@@ -360,7 +362,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
               onClick={onBackToMain}
               className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1.5 border border-slate-700 transition"
             >
-              <ArrowLeft className="w-3.5 h-3.5" /> Accueil
+              <ArrowLeft className="w-3.5 h-3.5" /> {tx(lang, 'Accueil', 'Ndako', 'Home', 'Nyumbani')}
             </button>
           )}
           <button
@@ -368,27 +370,27 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
             onClick={onNavigateBibliotheque}
             className="px-4 py-2 rounded-xl bg-slate-950 hover:bg-blue-900/40 text-blue-300 border border-blue-500/30 text-xs font-bold flex items-center gap-1.5 transition"
           >
-            <BookOpen className="w-4 h-4" /> NAYOpro Bibliothèque
+            <BookOpen className="w-4 h-4" /> NAYOpro {tx(lang, 'Bibliothèque', 'Bibliothèque', 'Library', 'Maktaba')}
           </button>
           <button
             type="button"
             aria-current="page"
             className="px-4 py-2 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-black flex items-center gap-1.5 shadow"
           >
-            <Users className="w-4 h-4" /> NAYOpro Communauté
+            <Users className="w-4 h-4" /> NAYOpro {tx(lang, 'Communauté', 'Communauté', 'Community', 'Jamii')}
           </button>
           <button
             type="button"
             onClick={onNavigateMarket}
             className="px-4 py-2 rounded-xl bg-slate-950 hover:bg-amber-900/30 text-[#FFC107] border border-amber-500/30 text-xs font-bold flex items-center gap-1.5 transition"
           >
-            <ShoppingBag className="w-4 h-4" /> Marché NAYOpro
+            <ShoppingBag className="w-4 h-4" /> {tx(lang, 'Marché NAYOpro', 'Zando NAYOpro', 'NAYOpro Market', 'Soko ya NAYOpro')}
           </button>
           <a
             href="#publications-ville"
             className="px-4 py-2 rounded-xl bg-slate-950 hover:bg-teal-900/30 text-[#00C2A8] border border-[#00C2A8]/30 text-xs font-bold flex items-center gap-1.5 transition"
           >
-            <Sparkles className="w-4 h-4" /> Publications par Ville
+            <Sparkles className="w-4 h-4" /> {tx(lang, 'Publications par Ville', 'Masolo na Engumba', 'Posts by City', 'Machapisho kwa Jiji')}
           </a>
           {onNavigateEspaceNayo && (
             <button
@@ -396,7 +398,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
               onClick={onNavigateEspaceNayo}
               className="px-4 py-2 rounded-xl bg-slate-950 hover:bg-teal-900/30 text-[#00C2A8] border border-[#00C2A8]/30 text-xs font-bold flex items-center gap-1.5 transition"
             >
-              <Sparkles className="w-4 h-4 text-[#FFC107]" /> Espace Nayo
+              <Sparkles className="w-4 h-4 text-[#FFC107]" /> {tx(lang, 'Espace Nayo', 'Espace Nayo', 'NAYO Space', 'Eneo la Nayo')}
             </button>
           )}
         </nav>
@@ -410,17 +412,23 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
               </div>
               <div>
                 <span className="text-[11px] uppercase tracking-wider text-[#00C2A8] font-black">
-                  Réseau Professionnel & Groupes
+                  {tx(lang, 'Réseau Professionnel & Groupes', 'Rɛzo Pro & Ba Groupes', 'Professional Network & Groups', 'Mtandao wa Kitaalamu & Vikundi')}
                 </span>
-                <h2 className="text-2xl md:text-4xl font-black text-white">NAYOpro Communauté</h2>
+                <h2 className="text-2xl md:text-4xl font-black text-white">NAYOpro {tx(lang, 'Communauté', 'Communauté', 'Community', 'Jamii')}</h2>
                 <p className="text-sm text-slate-300">
-                  Échangez avec les experts, partenaires, fournisseurs et lecteurs NAYOpro.
+                  {tx(
+                    lang,
+                    'Échangez avec les experts, partenaires, fournisseurs et lecteurs NAYOpro.',
+                    'Solola na ba experts, partenaires, bateki mpe batangi NAYOpro.',
+                    'Connect with experts, partners, suppliers, and NAYOpro readers.',
+                    'Wasiliana na wataalamu, washirika, wasambazaji na wasomaji wa NAYOpro.'
+                  )}
                 </p>
               </div>
             </div>
             {initialThemeFilter && (
               <div className="text-xs px-3.5 py-2 rounded-xl bg-blue-500/15 border border-blue-400/30 text-blue-200 font-semibold">
-                Passerelle Bibliothèque : thème « {initialThemeFilter} »
+                {tx(lang, 'Passerelle Bibliothèque', 'Passerelle Bibliothèque', 'Library Gateway')} : « {initialThemeFilter} »
               </div>
             )}
           </div>
@@ -432,7 +440,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
               type="text"
               value={recherchePro}
               onChange={(e) => setRecherchePro(e.target.value)}
-              placeholder="Rechercher un professionnel, partenaire, fournisseur..."
+              placeholder={tx(lang, 'Rechercher un professionnel, partenaire, fournisseur...', 'Luka moto ya mosala, partenaire...', 'Search professional, partner, supplier...', 'Tafuta mtaalamu, mshirika, msambazaji...')}
               className="w-full bg-slate-950 border border-slate-700 rounded-2xl pl-12 pr-4 py-3 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-[#00C2A8] transition"
             />
           </div>
@@ -484,7 +492,9 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-[#00C2A8]">
-                  {activeGroupObj ? `Publier dans « ${activeGroupObj.nom} »` : 'Publier sur le fil général'}
+                  {activeGroupObj
+                    ? tx(lang, `Publier dans « ${activeGroupObj.nom} »`, `Tia na « ${activeGroupObj.nom} »`, `Post in "${activeGroupObj.nom}"`, `Chapisha katika "${activeGroupObj.nom}"`)
+                    : tx(lang, 'Publier sur le fil général', 'Tia na nzela ya bato nyonso', 'Post to general feed', 'Chapisha kwenye mlisho mkuu')}
                 </span>
                 {activeGroupObj && (
                   <button
@@ -492,7 +502,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
                     onClick={() => setSelectedGroupeId(null)}
                     className="text-xs text-slate-400 hover:text-white underline"
                   >
-                    Revenir au fil global
+                    {tx(lang, 'Revenir au fil global', 'Zonga na nzela mobimba', 'Back to global feed', 'Rudi kwenye mlisho mkuu')}
                   </button>
                 )}
               </div>
@@ -501,7 +511,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
                 maxLength={2000}
                 value={newTexte}
                 onChange={(e) => setNewTexte(e.target.value)}
-                placeholder="Partagez une actualité, une recherche de partenaire, un retour d'expérience..."
+                placeholder={tx(lang, "Partagez une actualité, une recherche de partenaire, un retour d'expérience...", 'Kabola sango, boluki ya moninga ya mosala...', 'Share news, a partner search, or experience feedback...', 'Shiriki habari, utafutaji wa mshirika au uzoefu...')}
                 className="w-full bg-slate-950 border border-slate-700 rounded-2xl p-3.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-[#00C2A8] resize-none"
               />
               <div className="flex justify-end">
@@ -511,20 +521,20 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
                   disabled={submitting || !newTexte.trim()}
                   className="px-5 py-2.5 bg-[#00C2A8] hover:bg-emerald-400 disabled:opacity-50 text-[#071A3E] font-black rounded-xl text-sm flex items-center gap-2 transition"
                 >
-                  <Send className="w-4 h-4" /> Publier
+                  <Send className="w-4 h-4" /> {tx(lang, 'Publier', 'Tia', 'Publish', 'Chapisha')}
                 </button>
               </div>
             </form>
 
             <div id="filActualite" className="space-y-4">
               {loading ? (
-                <div className="text-center py-12 text-slate-400 text-sm">Chargement du fil Communauté...</div>
+                <div className="text-center py-12 text-slate-400 text-sm">{tx(lang, 'Chargement du fil Communauté...', 'Kotia masolo ya Communauté...', 'Loading Community feed...', 'Inapakia mlisho wa Jamii...')}</div>
               ) : filteredPublications.length === 0 ? (
                 <div className="bg-slate-900/60 border border-slate-800 rounded-3xl p-10 text-center space-y-2">
                   <Sparkles className="w-10 h-10 text-slate-600 mx-auto" />
-                  <h3 className="text-base font-bold text-white">Aucune publication pour le moment</h3>
+                  <h3 className="text-base font-bold text-white">{tx(lang, 'Aucune publication pour le moment', 'Lisakoli ezali nanu te', 'No posts yet', 'Hakuna machapisho bado')}</h3>
                   <p className="text-xs text-slate-400">
-                    Soyez le premier à partager une actualité ou rejoignez un groupe thématique.
+                    {tx(lang, 'Soyez le premier à partager une actualité ou rejoignez un groupe thématique.', 'Zala ya liboso kokabola sango to kota na groupe.', 'Be the first to share news or join a topic group.', 'Kuwa wa kwanza kushiriki habari au jiunge na kikundi.')}
                   </p>
                 </div>
               ) : (
@@ -538,7 +548,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <div className="flex items-center gap-2">
                           <strong className="text-white text-sm">
-                            {pub.auteurNom || 'Membre NAYOpro'}
+                            {pub.auteurNom || tx(lang, 'Membre NAYOpro', 'Mosaleli NAYOpro', 'NAYOpro Member', 'Mwanachama NAYOpro')}
                           </strong>
                           {grp && (
                             <span className="px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/25 font-semibold">
@@ -547,17 +557,17 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
                           )}
                           {pub.sponsorise && (
                             <span className="px-2 py-0.5 rounded bg-amber-500/20 text-[#FFC107] font-bold">
-                              Sponsorisé
+                              {tx(lang, 'Sponsorisé', 'Ya mbongo', 'Sponsored', 'Imedhaminiwa')}
                             </span>
                           )}
                           {pub.exemple && (
                             <span className="px-2 py-0.5 rounded bg-slate-700/80 text-slate-300 font-bold">
-                              Exemple
+                              {tx(lang, 'Exemple', 'Ndakisa', 'Sample', 'Mfano')}
                             </span>
                           )}
                         </div>
                         {pub.date && (
-                          <span className="text-slate-500">{pub.date.toLocaleDateString('fr-FR')}</span>
+                          <span className="text-slate-500">{pub.date.toLocaleDateString(lang === 'en' ? 'en-US' : 'fr-FR')}</span>
                         )}
                       </div>
                       <p className="text-sm text-slate-200 whitespace-pre-wrap leading-relaxed">{pub.texte}</p>
@@ -575,7 +585,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
                           onClick={() => setCommentTargetId(commentTargetId === pub.id ? null : pub.id)}
                           className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-400 hover:text-[#00C2A8] transition"
                         >
-                          <MessageSquare className="w-4 h-4" /> Commenter
+                          <MessageSquare className="w-4 h-4" /> {tx(lang, 'Commenter', 'Pesa likanisi', 'Comment', 'Toa maoni')}
                         </button>
                       </div>
                       {commentTargetId === pub.id && (
@@ -585,7 +595,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
                             maxLength={1000}
                             value={commentTexte}
                             onChange={(e) => setCommentTexte(e.target.value)}
-                            placeholder="Écrire un commentaire..."
+                            placeholder={tx(lang, 'Écrire un commentaire...', 'Koma likanisi...', 'Write a comment...', 'Andika maoni...')}
                             className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#00C2A8]"
                           />
                           <button
@@ -594,7 +604,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
                             onClick={() => void handleEnvoyerCommentaire(pub.id)}
                             className="px-3.5 py-2 rounded-xl bg-[#00C2A8] text-[#071A3E] text-xs font-black disabled:opacity-50"
                           >
-                            Envoyer
+                            {tx(lang, 'Envoyer', 'Tinda', 'Send', 'Tuma')}
                           </button>
                         </div>
                       )}
@@ -610,7 +620,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
             <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 space-y-4 shadow-xl">
               <div className="flex items-center justify-between">
                 <h3 className="text-base font-black text-white flex items-center gap-2">
-                  <Users className="w-5 h-5 text-[#00C2A8]" /> Groupes ({filteredGroupes.length})
+                  <Users className="w-5 h-5 text-[#00C2A8]" /> {tx(lang, 'Groupes', 'Ba Groupes', 'Groups', 'Vikundi')} ({filteredGroupes.length})
                 </h3>
                 {selectedGroupeId && (
                   <button
@@ -618,14 +628,14 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
                     onClick={() => setSelectedGroupeId(null)}
                     className="text-xs text-[#00C2A8] hover:underline font-bold"
                   >
-                    Tous
+                    {tx(lang, 'Tous', 'Nyonso', 'All', 'Vyote')}
                   </button>
                 )}
               </div>
 
               {filteredGroupes.length === 0 ? (
                 <div className="text-xs text-slate-400 space-y-3 bg-slate-950 p-4 rounded-2xl border border-slate-800">
-                  <p>Aucun groupe enregistré dans Firestore pour le moment.</p>
+                  <p>{tx(lang, 'Aucun groupe enregistré dans Firestore pour le moment.', 'Groupe moko ekomami nanu te.', 'No groups registered yet.', 'Hakuna vikundi vilivyosajiliwa bado.')}</p>
                   {canAdminWrite && (
                     <button
                       type="button"
@@ -633,7 +643,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
                       onClick={() => void handleInitStarterGroups()}
                       className="w-full py-2 bg-[#00C2A8] text-[#071A3E] font-black rounded-xl text-xs hover:bg-emerald-400 transition"
                     >
-                      Initialiser les 4 groupes de base
+                      {tx(lang, 'Initialiser les 4 groupes de base', 'Fungola ba groupes 4 ya liboso', 'Initialize the 4 starter groups', 'Anzisha vikundi 4 vya awali')}
                     </button>
                   )}
                 </div>
@@ -657,13 +667,13 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
                               <span>{grp.nom}</span>
                               {grp.exemple && (
                                 <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px] font-bold">
-                                  Exemple
+                                  {tx(lang, 'Exemple', 'Ndakisa', 'Sample', 'Mfano')}
                                 </span>
                               )}
                             </h4>
                             <span className="text-[11px] text-blue-300 font-semibold">
                               {grp.theme}
-                              {typeof grp.membres === 'number' ? ` • ${grp.membres} membres` : ''}
+                              {typeof grp.membres === 'number' ? ` • ${grp.membres} ${tx(lang, 'membres', 'bato', 'members', 'wanachama')}` : ''}
                             </span>
                           </div>
                         </div>
@@ -681,7 +691,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
                                 : 'bg-[#00C2A8] hover:bg-emerald-400 text-[#071A3E]'
                             }`}
                           >
-                            {joined ? 'Membre ✓ (Filtrer)' : 'Rejoindre'}
+                            {joined ? tx(lang, 'Membre ✓ (Filtrer)', 'Mosaleli ✓ (Filtrer)', 'Member ✓ (Filter)', 'Mwanachama ✓ (Chuja)') : tx(lang, 'Rejoindre', 'Kota', 'Join', 'Jiunge')}
                           </button>
                         </div>
                       </div>
@@ -697,12 +707,12 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
                   className="pt-4 border-t border-slate-800 space-y-2.5"
                 >
                   <p className="text-xs font-bold text-[#FFC107] flex items-center gap-1.5">
-                    <PlusCircle className="w-4 h-4" /> Créer un groupe (Admin)
+                    <PlusCircle className="w-4 h-4" /> {tx(lang, 'Créer un groupe (Admin)', 'Sala groupe (Admin)', 'Create a group (Admin)', 'Unda kikundi (Admin)')}
                   </p>
                   <input
                     type="text"
                     maxLength={120}
-                    placeholder="Nom du groupe (ex: Entrepreneurs et PME)"
+                    placeholder={tx(lang, 'Nom du groupe (ex: Entrepreneurs et PME)', 'Kombo ya groupe', 'Group name (e.g. Entrepreneurs & SMEs)', 'Jina la kikundi')}
                     value={adminGrpNom}
                     onChange={(e) => setAdminGrpNom(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500"
@@ -710,7 +720,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
                   <input
                     type="text"
                     maxLength={100}
-                    placeholder="Thème (ex: Économie & Gestion)"
+                    placeholder={tx(lang, 'Thème (ex: Économie & Gestion)', 'Thème', 'Topic (e.g. Economy & Management)', 'Mada')}
                     value={adminGrpTheme}
                     onChange={(e) => setAdminGrpTheme(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500"
@@ -718,7 +728,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
                   <input
                     type="text"
                     maxLength={400}
-                    placeholder="Description courte..."
+                    placeholder={tx(lang, 'Description courte...', 'Ndimbola mokuse...', 'Short description...', 'Maelezo mafupi...')}
                     value={adminGrpDesc}
                     onChange={(e) => setAdminGrpDesc(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500"
@@ -727,7 +737,7 @@ export const CommunauteView: React.FC<CommunauteViewProps> = ({
                     type="submit"
                     className="w-full py-2 bg-[#FFC107] text-[#071A3E] font-black rounded-xl text-xs hover:brightness-105 transition"
                   >
-                    Ajouter le groupe
+                    {tx(lang, 'Ajouter le groupe', 'Bakisa groupe', 'Add group', 'Ongeza kikundi')}
                   </button>
                 </form>
               )}

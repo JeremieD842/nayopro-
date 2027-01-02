@@ -31,7 +31,7 @@ import {
 } from 'lucide-react';
 import type { DepartmentItem, ExpertProfile } from '../types.ts';
 import { BRAND_INFO, isExpertVerifiedStrict } from '../data/kinshasaData.ts';
-import { tx, useLanguage } from '../lib/i18n.tsx';
+import { translateDynamicContent, tx, useLanguage } from '../lib/i18n.tsx';
 import { useCurrency } from '../lib/currency.tsx';
 import { getContactGoUrl } from '../lib/api.ts';
 import { hasCardPhone } from '../lib/cardFormat.ts';
@@ -355,7 +355,7 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
                             }`}
                           >
                             <Heart className={`w-3 h-3 ${followed ? 'fill-[#FFC107] text-[#FFC107]' : ''}`} />
-                            <span>{followed ? 'Suivi ✓' : 'Suivre'}</span>
+                            <span>{followed ? tx(lang, 'Suivi ✓', 'Olandaki ✓', 'Following ✓', 'Unamfuata ✓') : tx(lang, 'Suivre', 'Landa', 'Follow', 'Fuata')}</span>
                           </button>
                         </div>
 
@@ -394,7 +394,7 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
                             {exp.quartier ? ` · ${exp.quartier}` : ''}
                           </span>
                           <span className="font-black text-[#071A3E] dark:text-white">
-                            {exp.priceCdf ? formatPrimary(exp.priceCdf) : exp.priceLabel}
+                            {exp.priceCdf ? formatPrimary(exp.priceCdf) : translateDynamicContent(exp.priceLabel || '', lang)}
                           </span>
                         </div>
                       </div>
@@ -539,7 +539,7 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
                 type="button"
                 onClick={() => setBandDeptId(null)}
                 className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0"
-                aria-label="Fermer"
+                aria-label={tx(lang, 'Fermer', 'Kanga', 'Close', 'Funga')}
               >
                 <X className="w-5 h-5" />
               </button>
@@ -588,7 +588,7 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
                     : 'bg-amber-50 dark:bg-amber-950/30 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 hover:bg-amber-100'
                 }`}
               >
-                <span className="truncate">+ AUTRE (Préciser)</span>
+                <span className="truncate">{tx(lang, '+ AUTRE (Préciser)', '+ MOSUSU (Limbola)', '+ OTHER (Specify)', '+ NYINGINE (Bainisha)')}</span>
                 <span className="text-xs font-black shrink-0 ml-2">→</span>
               </button>
             </div>
@@ -598,7 +598,7 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
                   type="text"
                   value={autreCustomText}
                   onChange={(e) => setAutreCustomText(e.target.value)}
-                  placeholder={`Précisez un autre métier dans ${cleanBandDeptName}...`}
+                  placeholder={tx(lang, `Précisez un autre métier dans ${cleanBandDeptName}...`, `Limbola mosala mosusu na ${cleanBandDeptName}...`, `Specify another trade in ${cleanBandDeptName}...`, `Bainisha kazi nyingine katika ${cleanBandDeptName}...`)}
                   className="flex-1 h-10 px-3 rounded-xl border border-amber-300 bg-white dark:bg-slate-800 text-xs dark:text-white"
                 />
                 <button
@@ -613,7 +613,7 @@ export const DepartmentsServicesBrowser: React.FC<DepartmentsServicesBrowserProp
                   }}
                   className="h-10 px-4 rounded-xl bg-[#071A3E] text-[#FFC107] text-xs font-black whitespace-nowrap"
                 >
-                  Trouver cet expert
+                  {tx(lang, 'Trouver cet expert', 'Zwa expert oyo', 'Find this expert', 'Pata mtaalamu huyu')}
                 </button>
               </div>
             )}

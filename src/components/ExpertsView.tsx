@@ -57,7 +57,7 @@ import {
   haversineDistanceKm,
   type GeoPoint,
 } from '../lib/geo.ts';
-import { tx, useLanguage } from '../lib/i18n.tsx';
+import { translateDynamicContent, tx, useLanguage } from '../lib/i18n.tsx';
 import {
   getLocalizedDeptName,
   getLocalizedService,
@@ -1182,7 +1182,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                             setDepartmentId(d.id);
                             setKeyword(e.target.value);
                           }}
-                          placeholder={`Précisez votre besoin AUTRE dans ${deptTitle}...`}
+                          placeholder={tx(lang, `Précisez votre besoin AUTRE dans ${deptTitle}...`, `Limbola bosɛnga na yo MOSUSU na ${deptTitle}...`, `Specify your OTHER need in ${deptTitle}...`, `Bainisha hitaji lako JINGINE katika ${deptTitle}...`)}
                           className="flex-1 h-9 px-3 rounded-xl border border-amber-300 bg-white text-xs text-slate-900"
                         />
                         <button
@@ -1195,7 +1195,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                           }}
                           className="h-9 px-3.5 rounded-xl bg-[#071A3E] text-[#FFC107] text-xs font-black whitespace-nowrap"
                         >
-                          Rechercher
+                          {tx(lang, 'Rechercher', 'Luka', 'Search', 'Tafuta')}
                         </button>
                       </div>
                     )}
@@ -1994,14 +1994,14 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                         type="search"
                         value={quickExpertSearch}
                         onChange={(e) => setQuickExpertSearch(e.target.value)}
-                        placeholder="Rechercher un expert ou métier (ex: Plombier, Maçon, Électricien...)"
+                        placeholder={tx(lang, 'Rechercher un expert ou métier (ex: Plombier, Maçon, Électricien...)', 'Luka expert to mosala (ndakisa: Plombier, Maçon...)', 'Search an expert or trade (e.g. Plumber, Mason, Electrician...)', 'Tafuta mtaalamu au kazi (mf. Fundi bomba, Mwashi...)')}
                         className="w-full h-11 pl-10 pr-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm outline-none focus:border-[#00C2A8]"
                       />
                     </div>
 
                     {quickFilteredExperts.length === 0 ? (
                       <div className="p-6 text-center bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-500">
-                        Aucun expert trouvé pour « {quickExpertSearch} ». Essayez Plombier, Maçon ou Électricien.
+                        {tx(lang, `Aucun expert trouvé pour « ${quickExpertSearch} ». Essayez Plombier, Maçon ou Électricien.`, `Expert amonani te mpo na « ${quickExpertSearch} ».`, `No expert found for "${quickExpertSearch}". Try Plumber, Mason or Electrician.`, `Hakuna mtaalamu aliyepatikana kwa "${quickExpertSearch}".`)}
                       </div>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
@@ -2652,7 +2652,13 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
           {smartRanked.items.length === 0 ? (
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 text-center space-y-3 shadow-sm">
               <p className="font-display font-bold text-sm sm:text-base text-[#071A3E] dark:text-white">
-                Aucun expert pour le moment à {commune !== 'all' ? commune : referenceCommune || 'Gombe'} - Clique ici pour laisser ta demande à NAYOPRO
+                {tx(
+                  lang,
+                  `Aucun expert pour le moment à ${commune !== 'all' ? commune : referenceCommune || 'Gombe'} - Clique ici pour laisser ta demande à NAYOPRO`,
+                  `Expert azali nanu te na ${commune !== 'all' ? commune : referenceCommune || 'Gombe'} - Finika awa mpo na kotika bosɛnga na NAYOPRO`,
+                  `No expert available right now in ${commune !== 'all' ? commune : referenceCommune || 'Gombe'} - Click here to leave your request with NAYOPRO`,
+                  `Hakuna mtaalamu kwa sasa katika ${commune !== 'all' ? commune : referenceCommune || 'Gombe'} - Bofya hapa kuacha ombi lako kwa NAYOPRO`
+                )}
               </p>
               <button
                 type="button"
@@ -2661,7 +2667,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                 }}
                 className="px-5 py-2.5 rounded-xl bg-[#00C2A8] text-[#071A3E] font-black text-xs hover:bg-emerald-400 shadow-sm"
               >
-                Laisser ma demande à NAYOPRO
+                {tx(lang, 'Laisser ma demande à NAYOPRO', 'Tika bosɛnga na ngai na NAYOPRO', 'Leave my request with NAYOPRO', 'Acha ombi langu kwa NAYOPRO')}
               </button>
             </div>
           ) : (
@@ -2762,14 +2768,18 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                       </div>
 
                       <p className="text-xs text-slate-600 dark:text-slate-300 mt-3 line-clamp-2 leading-relaxed">
-                        {expert.avis || expert.description || ''}
+                        {translateDynamicContent(expert.avis || expert.description || '', lang)}
                       </p>
 
                       <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
                         {Number(expert.priceCdf) > 0 ? (
                           <MultiPrice amountCdf={Number(expert.priceCdf)} size="sm" />
                         ) : (
-                          <span className="font-mono-num font-bold text-[#071A3E] dark:text-white">{expert.priceLabel || 'Sur devis'}</span>
+                          <span className="font-mono-num font-bold text-[#071A3E] dark:text-white">
+                            {expert.priceLabel
+                              ? translateDynamicContent(expert.priceLabel, lang)
+                              : tx(lang, 'Sur devis', 'Na devis', 'On quote', 'Kwa makadirio')}
+                          </span>
                         )}
                         {isVerifiedL2 ? (
                           <span className="inline-flex items-center gap-1 text-[#071A3E] dark:text-emerald-300 font-extrabold shrink-0">
@@ -2839,7 +2849,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
                               followedIds.includes(expert.id) ? 'fill-pink-500 text-pink-500' : 'text-pink-500'
                             }`}
                           />
-                          {followedIds.includes(expert.id) ? 'Suivi ✓' : 'Suivre'}
+                          {followedIds.includes(expert.id) ? tx(lang, 'Suivi ✓', 'Olandaki ✓', 'Following ✓', 'Unamfuata ✓') : tx(lang, 'Suivre', 'Landa', 'Follow', 'Fuata')}
                         </button>
                         {isBusy ? (
                           <button
@@ -3040,7 +3050,7 @@ export const ExpertsView: React.FC<ExpertsViewProps> = ({
               <div className="flex items-center gap-2">
                 <Wrench className="w-5 h-5 text-[#00C2A8]" />
                 <h2 className="font-display font-extrabold text-lg text-[#071A3E] dark:text-white">
-                  Devenir Expert sur NAYOPRO
+                  {tx(lang, 'Devenir Expert sur NAYOPRO', 'Kokoma Expert na NAYOPRO', 'Become an Expert on NAYOPRO', 'Kuwa Mtaalamu kwenye NAYOPRO')}
                 </h2>
               </div>
               <button

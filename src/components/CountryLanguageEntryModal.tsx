@@ -73,7 +73,7 @@ export const CountryLanguageEntryModal: React.FC = () => {
             nayo.<span className="text-[#1490A8]">PRO</span> — {isEn ? 'Welcome' : 'Bienvenue'}
           </h2>
           <p className="text-xs sm:text-sm font-semibold text-slate-500 dark:text-slate-400">
-            {isEn ? "L'expertise sans frontières" : "L'expertise sans frontières"}
+            {isEn ? 'EXPERTISE WITHOUT BORDERS' : "L'expertise sans frontières"}
           </p>
         </div>
 

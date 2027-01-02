@@ -1970,7 +1970,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
                 type="button"
                 onClick={() => setShowPublishCvModal(false)}
                 className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500"
-                aria-label="Fermer"
+                aria-label={tx(lang, 'Fermer', 'Kanga', 'Close', 'Funga')}
               >
                 <X className="w-5 h-5" />
               </button>

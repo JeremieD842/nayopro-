@@ -240,7 +240,7 @@ export const AuthBottomDrawer: React.FC<AuthBottomDrawerProps> = ({
             type="button"
             onClick={onClose}
             className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
-            aria-label="Fermer"
+            aria-label={tx(lang, 'Fermer', 'Kanga', 'Close', 'Funga')}
           >
             <X className="w-5 h-5" />
           </button>

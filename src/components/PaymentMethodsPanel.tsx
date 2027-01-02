@@ -268,13 +268,14 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
               <div className="flex items-center gap-2.5">
                 <PaymentLogoSvg operator={activeModalOp} className="w-10 h-7" />
                 <h3 className="font-display font-black text-base text-[#071A3E] dark:text-white">
-                  Case de Paiement · {activeModalOp}
+                  {tx(lang, 'Case de Paiement', 'Esika ya kofuta', 'Payment Window', 'Dirisha la Malipo')} · {activeModalOp}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setActiveModalOp(null)}
                 className="p-1 rounded-full hover:bg-slate-100 text-slate-500 cursor-pointer"
+                aria-label={tx(lang, 'Fermer', 'Kanga', 'Close', 'Funga')}
               >
                 <X className="w-5 h-5" />
               </button>
@@ -283,7 +284,7 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
             {/* CHOIX : ABONNEMENT / ACHAT / VENDRE */}
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                Type d'opération :
+                {tx(lang, "Type d'opération :", 'Lolenge ya mosala :', 'Operation type:', 'Aina ya muamala:')}
               </label>
               <div className="grid grid-cols-3 gap-1.5">
                 {(['Abonnement', 'Achat', 'Vendre'] as const).map((act) => (
@@ -297,7 +298,11 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
                         : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200'
                     }`}
                   >
-                    {act}
+                    {act === 'Abonnement'
+                      ? tx(lang, 'Abonnement', 'Abonnement', 'Subscription', 'Usajili')
+                      : act === 'Achat'
+                        ? tx(lang, 'Achat', 'Kosomba', 'Purchase', 'Ununuzi')
+                        : tx(lang, 'Vendre', 'Koteka', 'Sell', 'Uza')}
                   </button>
                 ))}
               </div>
@@ -306,7 +311,7 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
             {/* CHOIX DE DEVISE : FRANC OU DOLLAR (INTERNATIONAL) */}
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                Choix de la devise :
+                {tx(lang, 'Choix de la devise :', 'Pona mbongo :', 'Currency:', 'Sarafu:')}
               </label>
               <div className="grid grid-cols-2 gap-2">
                 <button
@@ -318,7 +323,7 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
                       : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
                   }`}
                 >
-                  Franc Congolais (CDF)
+                  {tx(lang, 'Franc Congolais (CDF)', 'Franc Congolais (CDF)', 'Congolese Franc (CDF)', 'Faranga ya Kongo (CDF)')}
                 </button>
                 <button
                   type="button"
@@ -329,7 +334,7 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
                       : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
                   }`}
                 >
-                  Dollar Américain (USD)
+                  {tx(lang, 'Dollar Américain (USD)', 'Dollar Américain (USD)', 'US Dollar (USD)', 'Dola ya Marekani (USD)')}
                 </button>
               </div>
             </div>
@@ -337,7 +342,7 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
             {/* NUMÉRO OFFICIEL DE L'ADMINISTRATEUR / FONDATEUR */}
             <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-1.5">
               <span className="text-[10px] font-black uppercase text-[#00C2A8]">
-                Numéro Officiel Administrateur ({activeModalOp}) :
+                {tx(lang, 'Numéro Officiel Administrateur', 'Nimero ya mokambi', 'Official Admin Number', 'Namba Rasmi ya Msimamizi')} ({activeModalOp}) :
               </span>
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono-num font-black text-base text-[#071A3E] dark:text-white">
@@ -349,11 +354,11 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
                   className="px-2.5 py-1 rounded-lg bg-[#071A3E] text-[#FFC107] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Copy className="w-3.5 h-3.5" />
-                  <span>{copiedNumber ? 'Copié !' : 'Copier'}</span>
+                  <span>{copiedNumber ? tx(lang, 'Copié !', 'Ekopiami !', 'Copied!', 'Imenakiliwa!') : tx(lang, 'Copier', 'Kopia', 'Copy', 'Nakili')}</span>
                 </button>
               </div>
               <p className="text-[11px] text-slate-500">
-                Titulaire : {officialFounderNumbers[activeModalOp]?.name || 'Direction NAYOPRO'}
+                {tx(lang, 'Titulaire', 'Nkolo', 'Holder', 'Mmiliki')} : {officialFounderNumbers[activeModalOp]?.name || 'Direction NAYOPRO'}
               </p>
             </div>
 
@@ -361,7 +366,7 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
             <div className="space-y-3">
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Montant à payer ({modalCurrency}) *
+                  {tx(lang, 'Montant à payer', 'Mbongo ya kofuta', 'Amount to pay', 'Kiasi cha kulipa')} ({modalCurrency}) *
                 </label>
                 <input
                   type="text"
@@ -374,7 +379,7 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Référence du paiement SMS *
+                  {tx(lang, 'Référence du paiement SMS *', 'Référence ya paiement SMS *', 'SMS Payment Reference *', 'Kumbukumbu ya malipo ya SMS *')}
                 </label>
                 <input
                   type="text"
@@ -404,7 +409,7 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
             {submitSuccess && (
               <div className="p-3 rounded-xl bg-emerald-50 text-emerald-900 border border-emerald-300 text-xs font-bold flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Paiement transmis avec succès à l'Administrateur pour validation !</span>
+                <span>{tx(lang, "Paiement transmis avec succès à l'Administrateur pour validation !", 'Paiement etindami na mokambi mpo na kondima !', 'Payment successfully submitted to the Administrator for validation!', 'Malipo yametumwa kwa Msimamizi kwa uthibitisho!')}</span>
               </div>
             )}
 
@@ -412,7 +417,7 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
               type="button"
               onClick={() => {
                 if (!refInput.trim()) {
-                  setModalError('Veuillez saisir votre référence SMS de paiement.');
+                  setModalError(tx(lang, 'Veuillez saisir votre référence SMS de paiement.', 'Koma référence SMS ya paiement na yo.', 'Please enter your SMS payment reference.', 'Tafadhali weka kumbukumbu yako ya malipo ya SMS.'));
                   return;
                 }
                 setModalError(null);
@@ -423,7 +428,7 @@ export const PaymentMethodsPanel: React.FC<PaymentMethodsPanelProps> = ({
               }}
               className="w-full py-3 rounded-2xl bg-[#00C2A8] text-[#071A3E] font-black text-xs hover:bg-[#00b098] cursor-pointer shadow-md inline-flex items-center justify-center gap-2"
             >
-              <span>Valider &amp; Transmettre au Boss</span>
+              <span>{tx(lang, 'Valider & Transmettre', 'Ndima & Tinda', 'Confirm & Submit', 'Thibitisha & Tuma')}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>

@@ -292,14 +292,20 @@ export const SubscriptionStatusWidget: React.FC<SubscriptionStatusWidgetProps> =
         ) : (
           <div className="rounded-2xl border border-[#00C2A8]/35 bg-[#00C2A8]/10 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
             <span className="font-bold text-[#071A3E] dark:text-slate-100">
-              Durées exactes à la seconde près (Ex : activé aujourd&apos;hui à 14h00 → expire demain à 14h00 pour 1 Jour 24h).
+              {tx(
+                lang,
+                "Durées exactes à la seconde près (Ex : activé aujourd'hui à 14h00 → expire demain à 14h00 pour 1 Jour 24h).",
+                'Ntango ya sikisiki (Ndakisa: lelo 14h00 → lobi 14h00 mpo na 1 Mokolo 24h).',
+                'Exact durations to the second (e.g. activated today at 2:00 PM → expires tomorrow at 2:00 PM for 1 Day 24h).',
+                'Muda kamili kwa sekunde (Mfano: imewashwa leo saa 8:00 → itaisha kesho saa 8:00).'
+              )}
             </span>
             <button
               type="button"
               onClick={() => onRenewSubscription('1S')}
               className="px-3.5 py-2 rounded-xl bg-[#071A3E] text-[#FFC107] font-black text-xs cursor-pointer"
             >
-              RENOUVELER
+              {tx(lang, 'RENOUVELER', 'BONGISA', 'RENEW', 'RENOVAR')}
             </button>
           </div>
         )}
@@ -309,6 +315,16 @@ export const SubscriptionStatusWidget: React.FC<SubscriptionStatusWidgetProps> =
           {SUBSCRIPTION_PLANS.map((plan) => {
             const price = getFourPlanPrice(accountCat, plan.id);
             const isCurrentPlan = activeSub?.planId === plan.id && !isExpiredOrBlocked;
+            const planLabelLocalized =
+              plan.id === '1J'
+                ? tx(lang, '1 Jour (24h)', '1 Mokolo (24h)', '1 Day (24h)', 'Siku 1 (24h)')
+                : plan.id === '4J'
+                  ? tx(lang, '4 Jours', '4 Mikolo', '4 Days', 'Siku 4')
+                  : plan.id === '1S'
+                    ? tx(lang, '1 Semaine (7J)', '1 Mpɔtɔ (7J)', '1 Week (7D)', 'Wiki 1 (7S)')
+                    : plan.id === '1M'
+                      ? tx(lang, '1 Mois (30J)', '1 Sanza (30J)', '1 Month (30D)', 'Mwezi 1 (30S)')
+                      : plan.label;
             return (
               <button
                 key={plan.id}
@@ -325,18 +341,18 @@ export const SubscriptionStatusWidget: React.FC<SubscriptionStatusWidgetProps> =
                     {plan.id}
                   </span>
                   <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
-                    {plan.durationHours}h exactes
+                    {plan.durationHours}{tx(lang, 'h exactes', 'h sikisiki', 'h exact', 'h kamili')}
                   </span>
                 </div>
                 <p className="font-display font-black text-xs sm:text-sm text-[#071A3E] dark:text-white leading-tight">
-                  {plan.label}
+                  {planLabelLocalized}
                 </p>
                 <div className="flex items-center justify-between gap-1 pt-1">
                   <span className="font-mono-num font-black text-sm text-emerald-700 dark:text-[#00C2A8]">
                     {formatSpaced(price)} CDF
                   </span>
                   <span className="text-[10px] font-black text-[#071A3E] dark:text-[#FFC107] underline">
-                    RENOUVELER →
+                    {tx(lang, 'RENOUVELER →', 'BONGISA →', 'RENEW →', 'RENOVAR →')}
                   </span>
                 </div>
               </button>
@@ -350,13 +366,13 @@ export const SubscriptionStatusWidget: React.FC<SubscriptionStatusWidgetProps> =
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-display font-black text-xs sm:text-sm text-[#071A3E] dark:text-white flex items-center gap-1.5 uppercase">
                 <FileText className="w-4 h-4 text-[#00C2A8]" />
-                <span>Mes Factures d&apos;Abonnement ({invoices.length})</span>
+                <span>{tx(lang, "Mes Factures d'Abonnement", 'Ba Factures ya Abonnement', 'My Subscription Invoices', 'Ankara Zangu za Usajili')} ({invoices.length})</span>
               </h3>
             </div>
 
             {invoices.length === 0 ? (
               <p className="text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/60 rounded-xl p-3">
-                Aucune facture générée pour le moment. Votre facture officielle apparaîtra automatiquement dès activation de votre abonnement.
+                {tx(lang, 'Aucune facture générée pour le moment. Votre facture officielle apparaîtra automatiquement dès activation de votre abonnement.', 'Facture moko ezali nanu te.', 'No invoice generated yet. Your official receipt will appear automatically once your subscription is activated.', 'Hakuna ankara iliyotolewa bado.')}
               </p>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -375,19 +391,19 @@ export const SubscriptionStatusWidget: React.FC<SubscriptionStatusWidgetProps> =
                     </div>
                     <div className="space-y-0.5 text-[11px] text-slate-700 dark:text-slate-300">
                       <p>
-                        <strong>Nom :</strong> {inv.userName} ({inv.userPhone})
+                        <strong>{tx(lang, 'Nom :', 'Kombo :', 'Name:', 'Jina:')}</strong> {inv.userName} ({inv.userPhone})
                       </p>
                       <p>
-                        <strong>Abonnement :</strong> {inv.planLabel}
+                        <strong>{tx(lang, 'Abonnement :', 'Abonnement :', 'Subscription:', 'Usajili:')}</strong> {inv.planLabel}
                       </p>
                       <p className="font-mono-num">
-                        <strong>Activé le :</strong> {formatExactSubDateTime(inv.activatedAt)}
+                        <strong>{tx(lang, 'Activé le :', 'Efungwaki na :', 'Activated on:', 'Imewashwa tarehe:')}</strong> {formatExactSubDateTime(inv.activatedAt)}
                       </p>
                       <p className="font-mono-num">
-                        <strong>Expire le :</strong> {formatExactSubDateTime(inv.expiresAt)}
+                        <strong>{tx(lang, 'Expire le :', 'Esila na :', 'Expires on:', 'Inaisha tarehe:')}</strong> {formatExactSubDateTime(inv.expiresAt)}
                       </p>
                       <p className="font-mono-num text-[10px] opacity-80 flex items-center gap-1.5">
-                        <span>Réf : {inv.transactionRef} ·</span>
+                        <span>{tx(lang, 'Réf :', 'Réf :', 'Ref:', 'Ref:')} {inv.transactionRef} ·</span>
                         <PaymentLogo operator={inv.operator} size="sm" />
                         <span>{inv.operator}</span>
                       </p>
@@ -399,7 +415,7 @@ export const SubscriptionStatusWidget: React.FC<SubscriptionStatusWidgetProps> =
                         className="flex-1 min-w-[110px] py-2 px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 font-black text-[11px] text-[#071A3E] dark:text-white inline-flex items-center justify-center gap-1.5 hover:border-[#00C2A8] cursor-pointer"
                       >
                         {copiedId === inv.id ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                        <span>{copiedId === inv.id ? 'Copié ✓' : 'Copier Facture'}</span>
+                        <span>{copiedId === inv.id ? tx(lang, 'Copié ✓', 'Ekopami ✓', 'Copied ✓', 'Imenakiliwa ✓') : tx(lang, 'Copier Facture', 'Kopia Facture', 'Copy Invoice', 'Nakili Ankara')}</span>
                       </button>
                       <button
                         type="button"
@@ -407,7 +423,7 @@ export const SubscriptionStatusWidget: React.FC<SubscriptionStatusWidgetProps> =
                         className="flex-1 min-w-[130px] py-2 px-3 rounded-xl bg-[#071A3E] hover:bg-[#0A2A5E] text-[#FFC107] font-black text-[11px] inline-flex items-center justify-center gap-1.5 cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" />
-                        <span>Télécharger Image</span>
+                        <span>{tx(lang, 'Télécharger Image', 'Kamata Image', 'Download Image', 'Pakua Picha')}</span>
                       </button>
                     </div>
                   </div>

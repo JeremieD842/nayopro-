@@ -1391,9 +1391,19 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
           <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs">
               <p className="font-black text-[#071A3E] dark:text-white">
-                Mode actif : <span className="text-[#00C2A8]">{activeProfileRole}</span> (1 seul compte, plusieurs rôles)
+                {tx(lang, 'Mode actif :', 'Mode oyo ezali :', 'Active mode:', 'Hali inayotumika:')}{' '}
+                <span className="text-[#00C2A8]">{activeProfileRole}</span>{' '}
+                {tx(lang, '(1 seul compte, plusieurs rôles)', '(compte moko, bisika mingi)', '(1 single account, multiple roles)', '(akaunti 1, majukumu mengi)')}
               </p>
-              <p className="text-[11px] text-slate-500">Passez de Client à Vendeur, Fournisseur, Expert ou Entreprise en 1 clic.</p>
+              <p className="text-[11px] text-slate-500">
+                {tx(
+                  lang,
+                  'Passez de Client à Vendeur, Fournisseur, Expert ou Entreprise en 1 clic.',
+                  'Leka na Client kino Vendeur, Fournisseur, Expert to Entreprise na clic moko.',
+                  'Switch from Client to Seller, Supplier, Expert or Company in 1 click.',
+                  'Badili kutoka Mteja kwenda Muuzaji, Msambazaji, Mtaalamu au Kampuni kwa kubofya 1.'
+                )}
+              </p>
             </div>
             <div className="flex flex-wrap gap-1.5">
               {(['CLIENT', 'VENDEUR', 'FOURNISSEUR', 'EXPERT', 'ENTREPRISE'] as const).map((r) => {
@@ -2375,7 +2385,13 @@ export const ProfileAuthView: React.FC<ProfileAuthViewProps> = ({
                 />
                 <span className="leading-snug">
                   <strong>{t.acceptTermsLabel}.</strong>{' '}
-                  Logo / photo réelle obligatoire (appareil photo, images IA interdites), pièce ou référence carte d&apos;électeur requise pour Vendeur / Ciel Ouvert (Réserver une table = Devenir Vendeur). Un compte sans photo conforme peut être suspendu.{' '}
+                  {tx(
+                    lang,
+                    "Logo / photo réelle obligatoire (appareil photo, images IA interdites), pièce ou référence carte d'électeur requise pour Vendeur / Ciel Ouvert (Réserver une table = Devenir Vendeur). Un compte sans photo conforme peut être suspendu.",
+                    "Logo / fɔtɔ ya solo esengeli (appareil photo, bilili ya IA te), mokanda to référence ya carte d'électeur esengeli mpo na Vendeur / Ciel Ouvert. Compte oyo ezangi fɔtɔ ya solo ekoki kokangama.",
+                    'Real logo / photo required (camera photo, AI images forbidden), ID or voter card reference required for Seller / Open Sky (Reserve a table = Become a Seller). Accounts without a compliant photo may be suspended.',
+                    'Nembo / picha halisi inahitajika (kamera, picha za AI zimepigwa marufuku), kitambulisho kinahitajika kwa Muuzaji / Anga Wazi. Akaunti bila picha halisi inaweza kusimamishwa.'
+                  )}{' '}
                   {onOpenConditions && (
                     <button
                       type="button"

@@ -2780,7 +2780,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
           <img
             src={splashPhotoSrc}
             alt={prioritySplash.title || tr.splash_title}
-            className="absolute inset-0 w-full h-full object-cover object-center"
+            className="absolute inset-0 w-full h-full object-cover object-center animate-nayo-electricien-mouvement will-change-transform"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-[#071A3E]/95 via-[#071A3E]/55 to-[#071A3E]/40" />
 
@@ -2824,8 +2824,7 @@ function AppContent({ exchangeRates, onRatesUpdated }: AppContentProps) {
 
             <div className="w-48 h-1 bg-white/25 rounded-full mx-auto overflow-hidden">
               <div
-                className="h-full bg-[#FFC107] rounded-full transition-all duration-[3900ms] ease-linear w-full"
-                style={{ animation: 'none' }}
+                className="h-full bg-[#FFC107] rounded-full animate-nayo-splash-progress"
               />
             </div>
           </div>

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useCurrency } from '../lib/currency.tsx';
+import { useLanguage } from '../lib/i18n.tsx';
 import {
   Search,
   Globe,
@@ -35,11 +36,56 @@ type HubLang = 'fr' | 'en' | 'ln' | 'tr';
 type HubCurrency = 'USD' | 'CDF' | 'EUR' | 'TRY';
 type RoleCard = 'VENDEUR' | 'FOURNISSEUR' | 'ENTREPRISE' | 'EXPERT';
 
-const ROLE_CARDS: Array<{ id: RoleCard; title: string; desc: string; bg: string }> = [
-  { id: 'VENDEUR', title: 'Vendeur', desc: 'Vends tes produits partout dans le monde avec protection Escrow.', bg: '#0A8CA6' },
-  { id: 'FOURNISSEUR', title: 'Fournisseur', desc: 'Fournis aux vendeurs et entreprises en gros en toute sécurité.', bg: '#1A1A1A' },
-  { id: 'ENTREPRISE', title: 'Entreprise', desc: 'Vends et achète en grand volume avec suivi international.', bg: '#0A8CA6' },
-  { id: 'EXPERT', title: 'Expert', desc: 'Aide les autres à vendre, acheter, importer et livrer.', bg: '#1A1A1A' },
+const ROLE_CARDS: Array<{
+  id: RoleCard;
+  bg: string;
+  title: Record<HubLang, string>;
+  desc: Record<HubLang, string>;
+}> = [
+  {
+    id: 'VENDEUR',
+    bg: '#0A8CA6',
+    title: { fr: 'Vendeur', en: 'Seller', ln: 'Moteki', tr: 'Satıcı' },
+    desc: {
+      fr: 'Vends tes produits partout dans le monde avec protection Escrow.',
+      en: 'Sell your products worldwide with Escrow protection.',
+      ln: 'Teka biloko na yo bipai nyonso na libateli ya Escrow.',
+      tr: 'Ürünlerini Escrow korumasıyla dünyaya sat.',
+    },
+  },
+  {
+    id: 'FOURNISSEUR',
+    bg: '#1A1A1A',
+    title: { fr: 'Fournisseur', en: 'Supplier', ln: 'Fournisseur', tr: 'Tedarikçi' },
+    desc: {
+      fr: 'Fournis aux vendeurs et entreprises en gros en toute sécurité.',
+      en: 'Supply sellers and companies wholesale in total safety.',
+      ln: 'Pesa biloko ya en-gros na bateki mpe ba entreprises na kimya.',
+      tr: 'Satıcılara ve şirketlere güvenle toptan tedarik sağla.',
+    },
+  },
+  {
+    id: 'ENTREPRISE',
+    bg: '#0A8CA6',
+    title: { fr: 'Entreprise', en: 'Company', ln: 'Entreprise', tr: 'Şirket' },
+    desc: {
+      fr: 'Vends et achète en grand volume avec suivi international.',
+      en: 'Buy and sell in bulk with international tracking.',
+      ln: 'Somba mpe teka mingi na bolandeli ya mokili mobimba.',
+      tr: 'Uluslararası takiple büyük hacimde alım satım yap.',
+    },
+  },
+  {
+    id: 'EXPERT',
+    bg: '#1A1A1A',
+    title: { fr: 'Expert', en: 'Expert', ln: 'Expert', tr: 'Uzman' },
+    desc: {
+      fr: 'Aide les autres à vendre, acheter, importer et livrer.',
+      en: 'Help others sell, buy, import and deliver.',
+      ln: 'Salisa basusu koteka, kosomba, koya na biloko mpe komema yango.',
+      tr: 'Diğerlerine satma, alma, ithalat ve teslimatta yardımcı ol.',
+    },
+  },
 ];
 
 const UI_COPY: Record<
@@ -165,8 +211,14 @@ export const GlobalCommerceHub: React.FC<GlobalCommerceHubProps> = ({
   onOpenAuth,
   onOpenExperts,
 }) => {
+  const { lang: siteLang } = useLanguage();
   const [tab, setTab] = useState<HubTab>('catalog');
-  const [lang, setLang] = useState<HubLang>('fr');
+  const [lang, setLang] = useState<HubLang>(() => (siteLang === 'en' ? 'en' : siteLang === 'ln' ? 'ln' : 'fr'));
+  useEffect(() => {
+    if (siteLang === 'en' || siteLang === 'ln' || siteLang === 'fr') {
+      setLang(siteLang as HubLang);
+    }
+  }, [siteLang]);
   const [currency, setCurrency] = useState<HubCurrency>('USD');
   const { rates: liveAdminRates } = useCurrency();
   const [rates, setRates] = useState<Record<string, number>>(() => ({
@@ -837,8 +889,24 @@ export const GlobalCommerceHub: React.FC<GlobalCommerceHubProps> = ({
               signupStep === 'form' ? (
                 <div className="space-y-4">
                   <div>
-                    <h3 className="font-black text-base text-[#1A1A1A]">Choisis ton profil NAYO.PRO</h3>
-                    <p className="text-xs text-slate-500">1 Email = 1 compte • 1 téléphone = 1 compte • Mot de passe 8+ caractères &amp; 1 chiffre</p>
+                    <h3 className="font-black text-base text-[#1A1A1A]">
+                      {lang === 'en'
+                        ? 'Choose your NAYO.PRO profile'
+                        : lang === 'ln'
+                          ? 'Pona profil na yo NAYO.PRO'
+                          : lang === 'tr'
+                            ? 'NAYO.PRO profilini seç'
+                            : 'Choisis ton profil NAYO.PRO'}
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      {lang === 'en'
+                        ? '1 Email = 1 account • 1 phone = 1 account • Password 8+ chars & 1 digit'
+                        : lang === 'ln'
+                          ? 'Email 1 = compte 1 • Téléphone 1 = compte 1 • Mot de passe 8+ na chiffre 1'
+                          : lang === 'tr'
+                            ? '1 E-posta = 1 hesap • 1 telefon = 1 hesap • Şifre 8+ karakter & 1 rakam'
+                            : '1 Email = 1 compte • 1 téléphone = 1 compte • Mot de passe 8+ caractères & 1 chiffre'}
+                    </p>
                   </div>
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
                     {ROLE_CARDS.map((card) => {
@@ -853,8 +921,8 @@ export const GlobalCommerceHub: React.FC<GlobalCommerceHubProps> = ({
                           }`}
                           style={{ backgroundColor: card.bg }}
                         >
-                          <div className="font-black text-sm">{card.title}</div>
-                          <div className="text-[11px] text-white/90 mt-1 leading-snug">{card.desc}</div>
+                          <div className="font-black text-sm">{card.title[lang] || card.title.fr}</div>
+                          <div className="text-[11px] text-white/90 mt-1 leading-snug">{card.desc[lang] || card.desc.fr}</div>
                         </button>
                       );
                     })}
@@ -866,7 +934,7 @@ export const GlobalCommerceHub: React.FC<GlobalCommerceHubProps> = ({
                         required
                         value={signupForm.name}
                         onChange={(e) => setSignupForm({ ...signupForm, name: e.target.value })}
-                        placeholder="Nom complet"
+                        placeholder={lang === 'en' ? 'Full name' : lang === 'ln' ? 'Kombo mobimba' : lang === 'tr' ? 'Ad soyad' : 'Nom complet'}
                         className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
                       />
                       <input
@@ -881,14 +949,14 @@ export const GlobalCommerceHub: React.FC<GlobalCommerceHubProps> = ({
                         required
                         value={signupForm.phone}
                         onChange={(e) => setSignupForm({ ...signupForm, phone: e.target.value })}
-                        placeholder="Téléphone WhatsApp (+243... / +90...)"
+                        placeholder={lang === 'en' ? 'WhatsApp Phone (+243... / +90...)' : 'Téléphone WhatsApp (+243... / +90...)'}
                         className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
                       />
                       <input
                         required
                         value={signupForm.country}
                         onChange={(e) => setSignupForm({ ...signupForm, country: e.target.value })}
-                        placeholder="Pays (ex: RDC, Turquie)"
+                        placeholder={lang === 'en' ? 'Country (e.g., DRC, Turkey)' : lang === 'tr' ? 'Ülke (ör: KDC, Türkiye)' : 'Pays (ex: RDC, Turquie)'}
                         className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
                       />
                       <input
